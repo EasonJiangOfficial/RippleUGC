@@ -144,6 +144,9 @@ vi.mock("@/components/posts/PlannerEmptyState", () => ({
   FirstRunChecklist: () => <div data-testid="first-run-checklist" />,
   TrendingInspirationStrip: () => <div data-testid="trending-strip" />,
 }));
+vi.mock("@/components/creator/CreatorOnboardingRoadmapCard", () => ({
+  CreatorOnboardingRoadmapCard: () => <div data-testid="getting-started-roadmap" />,
+}));
 vi.mock("@/components/posts/composer/NewVideoComposer", () => ({
   NewVideoComposer: () => <div data-testid="new-video-composer" />,
 }));
@@ -254,6 +257,21 @@ describe("Auto Poster · tab switcher", () => {
     ).toBe("true");
     expect(screen.getByTestId("planner-table")).toBeTruthy();
     expect(screen.queryByTestId("new-video-composer")).toBeNull();
+  });
+
+  it("Getting started mounts on New video by default — the thin first-run card is gone", async () => {
+    await renderPage();
+    expect(screen.getByTestId("getting-started-roadmap")).toBeTruthy();
+    expect(screen.getByTestId("new-video-composer")).toBeTruthy();
+    expect(screen.queryByTestId("first-run-checklist")).toBeNull();
+  });
+
+  it("Planner tab still shows Getting started (not only the New video tab)", async () => {
+    mockSearch = "tab=planner";
+    await renderPage();
+    expect(screen.getByTestId("getting-started-roadmap")).toBeTruthy();
+    expect(screen.getByTestId("planner-table")).toBeTruthy();
+    expect(screen.queryByTestId("first-run-checklist")).toBeNull();
   });
 
   it("an unknown ?tab value falls back to New video", async () => {
@@ -482,7 +500,7 @@ describe("Auto Poster · accounts modal (D5/D6 — /accounts is deleted)", () =>
 });
 
 describe("Auto Poster · situational empty states", () => {
-  it("shows the first-run checklist when no account is connected", async () => {
+  it("shows Getting started AND the composer when no account is connected — the thin first-run card is gone", async () => {
     fetchMock.mockImplementation((url: RequestInfo | URL) => {
       const u = String(url);
       if (u.includes("/api/campaigns")) {
@@ -498,9 +516,10 @@ describe("Auto Poster · situational empty states", () => {
     });
     await renderPage();
     await waitFor(() =>
-      expect(screen.getByTestId("first-run-checklist")).toBeTruthy(),
+      expect(screen.getByTestId("getting-started-roadmap")).toBeTruthy(),
     );
-    expect(screen.queryByTestId("new-video-composer")).toBeNull();
+    expect(screen.queryByTestId("first-run-checklist")).toBeNull();
+    expect(screen.getByTestId("new-video-composer")).toBeTruthy();
   });
 
   /* ---------------------------------------------------------------- *
@@ -667,7 +686,7 @@ describe("Auto Poster · situational empty states", () => {
     );
   });
 
-  it("a GENUINELY new creator — no account AND no posts — still gets the checklist", async () => {
+  it("a GENUINELY new creator — no account AND no posts — still gets Getting started on Planner, plus the planner itself", async () => {
     // The guard must not over-correct: requiring an empty planner cannot cost
     // a real first-run user their onboarding.
     fetchMock.mockImplementation((url: RequestInfo | URL) => {
@@ -684,8 +703,10 @@ describe("Auto Poster · situational empty states", () => {
     await renderPage();
 
     await waitFor(() =>
-      expect(screen.getByTestId("first-run-checklist")).toBeTruthy(),
+      expect(screen.getByTestId("getting-started-roadmap")).toBeTruthy(),
     );
+    expect(screen.queryByTestId("first-run-checklist")).toBeNull();
+    expect(screen.getByTestId("planner-table")).toBeTruthy();
   });
 
   it("Retry re-fetches, and a recovered load resolves to the real state", async () => {

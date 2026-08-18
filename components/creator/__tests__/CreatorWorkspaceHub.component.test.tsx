@@ -148,7 +148,7 @@ describe("CreatorWorkspaceHub", () => {
     expect(screen.getByRole("button", { name: /weekly goals/i })).toBeInTheDocument();
   });
 
-  it("focusMode shows onboarding and community roadmaps without todos/goals tabs", async () => {
+  it("focusMode no longer hides community todos — Ripple Getting started is not in this hub", async () => {
     const fetchMock = vi.fn(async (url: string) => {
       if (url.includes("roadmap-summaries")) {
         return { ok: true, json: async () => ({ summaries: [{ communityId: "c1" }] }) };
@@ -176,19 +176,17 @@ describe("CreatorWorkspaceHub", () => {
 
     render(<CreatorWorkspaceHub />);
 
-    expect(screen.getByTestId("onboarding-roadmap")).toHaveTextContent("full");
+    expect(screen.queryByTestId("onboarding-roadmap")).not.toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByTestId("roadmap-next-up")).toBeInTheDocument();
     });
-    expect(screen.queryByRole("navigation", { name: /creator workspace/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /to-dos/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /weekly goals/i })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("onboarding-roadmap")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /to-dos/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /weekly goals/i })).toBeInTheDocument();
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("roadmap-summaries"));
-      expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("member/todos"));
-      expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("self-todos"));
-      expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("weekly-goals"));
+      expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("member/todos"));
     });
   });
 
@@ -229,7 +227,7 @@ describe("CreatorWorkspaceHub", () => {
     // alwaysShow flips only after counts.communityRoadmaps lands — next-up
     // can mount one paint earlier while counts is still null.
     await waitFor(() => {
-      expect(screen.getByTestId("onboarding-roadmap")).toHaveTextContent("compact always");
+      expect(screen.queryByTestId("onboarding-roadmap")).not.toBeInTheDocument();
     });
   });
 
@@ -273,7 +271,7 @@ describe("CreatorWorkspaceHub", () => {
     render(<CreatorWorkspaceHub />);
 
     await waitFor(() => {
-      expect(screen.getByTestId("onboarding-roadmap")).toHaveTextContent("compact always");
+      expect(screen.queryByTestId("onboarding-roadmap")).not.toBeInTheDocument();
     });
     expect(screen.getByTestId("roadmap-next-up")).toBeInTheDocument();
   });
@@ -315,7 +313,7 @@ describe("CreatorWorkspaceHub", () => {
     const user = userEvent.setup();
     render(<CreatorWorkspaceHub />);
 
-    expect(screen.getByTestId("onboarding-roadmap")).toHaveTextContent("compact");
+    expect(screen.queryByTestId("onboarding-roadmap")).not.toBeInTheDocument();
     expect(screen.getByTestId("roadmap-next-up")).toBeInTheDocument();
     expect(screen.queryByTestId("my-todos")).not.toBeInTheDocument();
 
@@ -518,7 +516,7 @@ describe("CreatorWorkspaceHub — dashboard-blocks visibility (2026-07-17)", () 
     // Only ONE tab worth of content left (roadmap) → the tab nav itself
     // doesn't render (visibleTabs.length > 1 gate), same as any other
     // single-visible-tab case; the content shows directly.
-    expect(screen.queryByRole("navigation", { name: /creator workspace/i })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("onboarding-roadmap")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /to-dos/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /weekly goals/i })).not.toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("member/todos"));
@@ -604,7 +602,7 @@ describe("CreatorWorkspaceHub — dashboard-blocks visibility (2026-07-17)", () 
     );
     render(<CreatorWorkspaceHub />);
     await waitFor(() => {
-      expect(screen.getByTestId("onboarding-roadmap")).toBeInTheDocument();
+      expect(screen.queryByTestId("onboarding-roadmap")).not.toBeInTheDocument();
     });
     expect(screen.queryByTestId("hide-roadmap-block")).not.toBeInTheDocument();
   });
@@ -662,7 +660,7 @@ describe("CreatorWorkspaceHub — dashboard-blocks visibility (2026-07-17)", () 
     const { rerender } = render(<CreatorWorkspaceHub />);
 
     // Onboarding checklist renders even while visibility loads (focus mode).
-    expect(screen.getByTestId("onboarding-roadmap")).toBeInTheDocument();
+    expect(screen.queryByTestId("onboarding-roadmap")).not.toBeInTheDocument();
     // Gated community card suppressed while loading — the mount-race guard.
     expect(screen.queryByTestId("roadmap-next-up")).not.toBeInTheDocument();
     // The hub also fired no data fetch for the still-loading block.
@@ -678,7 +676,7 @@ describe("CreatorWorkspaceHub — dashboard-blocks visibility (2026-07-17)", () 
     });
     rerender(<CreatorWorkspaceHub />);
     await waitFor(() => {
-      expect(screen.getByTestId("onboarding-roadmap")).toBeInTheDocument();
+      expect(screen.queryByTestId("onboarding-roadmap")).not.toBeInTheDocument();
     });
     expect(screen.queryByTestId("roadmap-next-up")).not.toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalledWith(

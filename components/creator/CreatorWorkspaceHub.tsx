@@ -9,7 +9,6 @@ import { MyTodosCard } from "@/components/community/MyTodosCard";
 import { MyProgressLogCard } from "@/components/community/MyProgressLogCard";
 import { AssignedWeeklyGoalsCard } from "@/components/community/AssignedWeeklyGoalsCard";
 import { MyWeeklyGoalsCard } from "@/components/community/MyWeeklyGoalsCard";
-import { CreatorOnboardingRoadmapCard } from "@/components/creator/CreatorOnboardingRoadmapCard";
 import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
 import { useDashboardBlockVisibility } from "@/components/creator/useDashboardBlockVisibility";
 import { tabClass } from "@/components/ui/Tabs";
@@ -93,25 +92,12 @@ export function CreatorWorkspaceHub() {
   const [tab, setTab] = useState<TabId>("roadmap");
   const [defaultTabSet, setDefaultTabSet] = useState(false);
 
-  const focusMode = roadmap?.focusMode ?? false;
-  // The Roadmap tab is only worth showing when it has content: focus mode
-  // (onboarding card renders — unaffected by roadmapVisible), or the
-  // dashboard-visibility toggle is on AND ≥1 visible community/brand
-  // roadmap card exists. While counts are still loading, keep it visible to
-  // avoid a flash.
+  // The Roadmap tab is only worth showing when a community/brand
+  // roadmap card exists. Ripple Getting started lives on Auto Poster chrome.
+  // While counts are still loading, keep it visible to avoid a flash.
   const hasRoadmapContent =
-    focusMode ||
-    (roadmapVisible && (counts === null || counts.communityRoadmaps > 0));
-  // Community member with ≥1 visible community roadmap: the "Getting
-  // started" checklist must stay visible alongside RoadmapNextUpCard even
-  // after onboarding completes, so a community member always sees BOTH
-  // roadmaps — not just the community one (owner 2026-07-22). Solo creators
-  // (counts.communityRoadmaps === 0, or still loading) keep the original
-  // self-hide-when-complete behavior.
-  const isCommunityMember = counts !== null && counts.communityRoadmaps > 0;
-  const visibleTabs = focusMode
-    ? TABS.filter((t) => t.id === "roadmap")
-    : TABS.filter((t) => {
+    roadmapVisible && (counts === null || counts.communityRoadmaps > 0);
+  const visibleTabs = TABS.filter((t) => {
         if (t.id === "roadmap") return hasRoadmapContent;
         if (t.id === "todos" || t.id === "weekly-goals") return todosVisible;
         return true;
@@ -154,7 +140,7 @@ export function CreatorWorkspaceHub() {
         : Promise.resolve({ summaries: [] }),
     ];
 
-    if (!focusMode && todosVisible) {
+    if (todosVisible) {
       requests.push(
         fetch("/api/community/member/todos")
           .then((r) => (r.ok ? r.json() : { summaries: [] }))
@@ -177,7 +163,7 @@ export function CreatorWorkspaceHub() {
       // Indices 1-4 only exist in `results` when the todos/goals requests
       // were actually pushed above (!focusMode && todosVisible) — a hidden
       // (org- or self-hidden) block must count as zero, same as focus mode.
-      const todosRequested = !focusMode && todosVisible;
+      const todosRequested = todosVisible;
       const roadmaps = results[0] as { summaries?: unknown[] };
       const assignedTodos = !todosRequested
         ? { summaries: [] }
@@ -241,13 +227,13 @@ export function CreatorWorkspaceHub() {
     return () => {
       active = false;
     };
-  }, [onboardingLoading, visibilityLoading, focusMode, roadmapVisible, todosVisible]);
+  }, [onboardingLoading, visibilityLoading, roadmapVisible, todosVisible]);
 
   useEffect(() => {
     if (defaultTabSet || onboardingLoading || visibilityLoading || !counts || !roadmap)
       return;
     setTab(
-      focusMode ? "roadmap" : resolveDefaultTab(counts, roadmapVisible, todosVisible),
+      resolveDefaultTab(counts, roadmapVisible, todosVisible),
     );
     setDefaultTabSet(true);
   }, [
@@ -256,7 +242,6 @@ export function CreatorWorkspaceHub() {
     onboardingLoading,
     visibilityLoading,
     roadmap,
-    focusMode,
     roadmapVisible,
     todosVisible,
   ]);
@@ -309,7 +294,7 @@ export function CreatorWorkspaceHub() {
   if (onboardingLoading) return null;
   // Both blocks hidden (org and/or self) and not onboarding → nothing left
   // for this hub to show.
-  if (!focusMode && visibleTabs.length === 0) return null;
+  if (visibleTabs.length === 0) return null;
 
   return (
     <div className="surface-card overflow-hidden">
@@ -352,7 +337,7 @@ export function CreatorWorkspaceHub() {
           <>
             {/* Self-hide affordance — never shown during onboarding focus
                 mode (the checklist isn't hideable) or once already hidden. */}
-            {!focusMode && roadmapReady && (
+            {roadmapReady && (
               <div className="flex justify-end">
                 <button
                   type="button"
@@ -365,7 +350,6 @@ export function CreatorWorkspaceHub() {
                 </button>
               </div>
             )}
-            <CreatorOnboardingRoadmapCard compact={!focusMode} alwaysShow={isCommunityMember} />
             {roadmapReady && <RoadmapNextUpCard />}
           </>
         )}

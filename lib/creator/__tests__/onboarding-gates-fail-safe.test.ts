@@ -78,7 +78,7 @@ describe("UNCONFIGURED DISCORD MUST NOT BLOCK ANYTHING", () => {
     expect(step?.skipped).toBe(true);
     // Skipped steps are excluded from the countable total, so an unconfigured
     // deployment shows the SAME progress it did before this feature existed.
-    expect(r.total).toBe(4);
+    expect(r.total).toBe(3);
     expect(r.steps.filter((s) => !s.skipped).some((s) => s.id === "discord")).toBe(false);
   });
 
@@ -157,7 +157,7 @@ describe("UNCONFIGURED DISCORD MUST NOT BLOCK ANYTHING", () => {
     expect(step?.completed).toBe(false);
     expect(step?.optional).toBe(false);
     // Countable, first in the checklist, and therefore the next thing to do.
-    expect(r.total).toBe(5);
+    expect(r.total).toBe(4);
     expect(r.nextStep?.id).toBe("discord");
     // And it really gates the route, rather than being a mandatory-in-name-only
     // step that locks nothing.
@@ -201,7 +201,7 @@ describe("UNCONFIGURED DISCORD MUST NOT BLOCK ANYTHING", () => {
         plannedPostCount: 1,
         publishedPostCount: 1,
       });
-      expect(r.total).toBe(4);
+      expect(r.total).toBe(3);
       expect(r.pct).toBe(100);
       expect(r.nextStep).toBeNull();
     });
@@ -278,7 +278,7 @@ describe("AN UNCONFIGURED / NOT-APPLICABLE PARTNER CALL MUST NOT BLOCK ANYTHING"
       partnerCallRequired: false,
     });
     expect(r.steps.find((s) => s.id === "partner-call")?.skipped).toBe(true);
-    expect(r.total).toBe(4);
+    expect(r.total).toBe(3);
   });
 
   it("the accounts surface stays open on its ORIGINAL rule when the call is not required", () => {

@@ -294,10 +294,9 @@ describe("getCreatorOnboardingRoadmap", () => {
     // drive step was asserted `skipped: false`. A PRO creator's roadmap now
     // has no drive step at all.
     expect(roadmap.requiresDrive).toBe(false);
-    expect(roadmap.nextStep?.id).toBe("publish");
+    expect(roadmap.nextStep).toBeNull();
     // Plan step is complete (plannedPosts: 2) — owner directive 2026-07-17:
-    // focusMode now clears at plan, not publish, so it's false here even
-    // though publish is still the nextStep.
+    // focusMode now clears at plan, not publish. Publish is checklist-only.
     expect(roadmap.focusMode).toBe(false);
     expect(roadmap.steps.map((s) => s.id)).not.toContain("drive");
   });
@@ -327,8 +326,8 @@ describe("getCreatorOnboardingRoadmap", () => {
     expect(pro.requiresDrive).toBe(false);
     expect(free.steps.map((s) => s.id)).not.toContain("drive");
     expect(pro.steps.map((s) => s.id)).toEqual(free.steps.map((s) => s.id));
-    expect(free.total).toBe(4);
-    expect(pro.total).toBe(4);
+    expect(free.total).toBe(3);
+    expect(pro.total).toBe(3);
     expect(free.nextStep?.id).toBe("accounts");
     expect(pro.nextStep?.id).toBe("accounts");
   });
@@ -681,7 +680,7 @@ describe("admin roadmap overrides reach the creator", () => {
     // outage on the creator dashboard.
     mocks.getSiteSettings.mockRejectedValue(new Error("P2022 column does not exist"));
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
-    expect(roadmap.steps.find((s) => s.id === "campaign")?.title).toBe("Set up your campaign");
+    expect(roadmap.steps.find((s) => s.id === "campaign")?.title).toBe("Set up your deal");
     expect(roadmap.steps.map((s) => s.id)).toEqual([
       "discord",
       "campaign",
@@ -695,7 +694,7 @@ describe("admin roadmap overrides reach the creator", () => {
   it("a garbage blob is ignored rather than applied", async () => {
     mocks.getSiteSettings.mockResolvedValue({ creatorRoadmapOverrides: "not an object" });
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
-    expect(roadmap.steps.find((s) => s.id === "campaign")?.title).toBe("Set up your campaign");
+    expect(roadmap.steps.find((s) => s.id === "campaign")?.title).toBe("Set up your deal");
   });
 
   /**
@@ -732,6 +731,6 @@ describe("admin roadmap overrides reach the creator", () => {
     mocks.getPartnerCallBookingUrl.mockRejectedValue(new Error("P2022"));
     mocks.getSiteSettings.mockRejectedValue(new Error("P2022"));
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
-    expect(roadmap.steps.find((s) => s.id === "campaign")?.title).toBe("Set up your campaign");
+    expect(roadmap.steps.find((s) => s.id === "campaign")?.title).toBe("Set up your deal");
   });
 });
