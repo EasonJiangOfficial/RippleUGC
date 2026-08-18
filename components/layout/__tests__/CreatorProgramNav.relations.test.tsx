@@ -5,8 +5,10 @@
  * The owner's rule, verbatim: *"I should be able to [see my own community],
  * whereas as a part of the team I shouldn't see it on the sidebar."*
  *
- *   MEMBER (joined) -> the member-view tab deep links (unchanged)
- *   OWNER  (created) -> an "Owner" pill + Leader dashboard + Student view
+ *   MEMBER (joined) -> a "Student · <name>" section of tab deep links
+ *   OWNER  (created) -> an "Owner · <name>" section: Leader dashboard +
+ *                       Student view (the dashboard link drops when the
+ *                       sidebar already renders that org's leader nav)
  *   STAFF  (helping run) -> nothing at all
  *
  * The OWNER row deliberately does NOT get the tab deep links: a founder holds no
@@ -49,42 +51,64 @@ beforeEach(() => {
 });
 
 describe("CreatorProgramNav · relation rendering", () => {
-  it("renders a JOINED community with its member-view tab links", async () => {
+  it("renders a JOINED community with its member-view tab links under a Student heading", async () => {
     stubPrograms([program({ relation: "MEMBER" })]);
     render(<CreatorProgramNav />);
-    expect(await screen.findByText("Creator Catalyst")).toBeTruthy();
-    const members = screen.getByText("Members").closest("a");
-    expect(members?.getAttribute("href")).toBe("/community-view/community-1?tab=members");
+    expect(await screen.findByText("Student · Creator Catalyst")).toBeTruthy();
+    const course = screen.getByText("Course").closest("a");
+    expect(course?.getAttribute("href")).toBe("/community-view/community-1?tab=course");
+    expect(screen.getByText("Resources").closest("a")?.getAttribute("href")).toBe(
+      "/community-view/community-1?tab=resources",
+    );
+    expect(screen.queryByText("Members")).toBeNull();
     expect(screen.queryByText("Student view")).toBeNull();
-    expect(screen.queryByText("Owner")).toBeNull();
+    expect(screen.queryByText("Owner · Creator Catalyst")).toBeNull();
   });
 
-  it("renders an OWNED community with an Owner pill, the leader dashboard, and Student view", async () => {
+  it("renders an OWNED community under an Owner heading, with the leader dashboard and Student view", async () => {
     stubPrograms([program({ relation: "OWNER" })]);
     render(<CreatorProgramNav />);
-    expect(await screen.findByText("Creator Catalyst")).toBeTruthy();
-    expect(screen.getByText("Owner")).toBeTruthy();
+    expect(await screen.findByText("Owner · Creator Catalyst")).toBeTruthy();
     expect(
       screen.getByText("Leader dashboard").closest("a")?.getAttribute("href"),
     ).toBe("/community/dashboard");
     expect(screen.getByText("Student view")).toBeTruthy();
   });
 
+  it("drops the OWNED community's Leader dashboard when the sidebar already renders that leader nav (no duplicate row)", async () => {
+    stubPrograms([program({ relation: "OWNER" })]);
+    render(<CreatorProgramNav hasLeaderNav />);
+    expect(await screen.findByText("Owner · Creator Catalyst")).toBeTruthy();
+    expect(screen.queryByText("Leader dashboard")).toBeNull();
+    // Student view is the entry the leader nav does NOT already carry.
+    expect(screen.getByText("Student view")).toBeTruthy();
+  });
+
+  it("a person who is BOTH a member and an owner of DIFFERENT orgs gets one labelled section per hat", async () => {
+    stubPrograms([
+      program({ id: "joined", name: "Joined Co", relation: "MEMBER" }),
+      program({ id: "owned", name: "My Community", relation: "OWNER" }),
+    ]);
+    render(<CreatorProgramNav />);
+    expect(await screen.findByText("Student · Joined Co")).toBeTruthy();
+    expect(screen.getByText("Owner · My Community")).toBeTruthy();
+  });
+
   it("does NOT give an OWNED community the member tab deep links (they would 404 — no membership)", async () => {
     stubPrograms([program({ relation: "OWNER" })]);
     render(<CreatorProgramNav />);
-    await screen.findByText("Creator Catalyst");
-    for (const label of ["Members", "Course", "Roadmap", "Opportunities", "To-Dos", "Weekly Goals"]) {
+    await screen.findByText("Owner · Creator Catalyst");
+    for (const label of ["Members", "Course", "Roadmap", "Opportunities", "Resources", "To-Dos", "Weekly Goals"]) {
       expect(screen.queryByText(label)).toBeNull();
     }
   });
 
-  it("HIDES a STAFF-only community entirely — no row, and no 'Communities' header", async () => {
+  it("HIDES a STAFF-only community entirely — no row, no heading", async () => {
     stubPrograms([program({ relation: "STAFF" })]);
-    render(<CreatorProgramNav />);
+    const { container } = render(<CreatorProgramNav />);
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    expect(screen.queryByText("Creator Catalyst")).toBeNull();
-    expect(screen.queryByText("Communities")).toBeNull();
+    expect(screen.queryByText(/Creator Catalyst/)).toBeNull();
+    expect(container.firstChild).toBeNull();
   });
 
   it("shows owned + joined together while dropping the staffed one", async () => {
@@ -94,23 +118,23 @@ describe("CreatorProgramNav · relation rendering", () => {
       program({ id: "staffed", name: "Someone Elses", relation: "STAFF" }),
     ]);
     render(<CreatorProgramNav />);
-    expect(await screen.findByText("Joined Co")).toBeTruthy();
-    expect(screen.getByText("My Community")).toBeTruthy();
-    expect(screen.queryByText("Someone Elses")).toBeNull();
+    expect(await screen.findByText("Student · Joined Co")).toBeTruthy();
+    expect(screen.getByText("Owner · My Community")).toBeTruthy();
+    expect(screen.queryByText(/Someone Elses/)).toBeNull();
   });
 
   it("drops BRAND-orgType rows (no member-facing surface exists for them)", async () => {
     stubPrograms([program({ orgType: "BRAND", relation: "OWNER", name: "Axle" })]);
     render(<CreatorProgramNav />);
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    expect(screen.queryByText("Axle")).toBeNull();
+    expect(screen.queryByText(/Axle/)).toBeNull();
   });
 
   it("fails CLOSED on an unrecognized relation (never renders it as a member row)", async () => {
     stubPrograms([program({ relation: "SOMETHING_NEW" })]);
     render(<CreatorProgramNav />);
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    expect(screen.queryByText("Creator Catalyst")).toBeNull();
+    expect(screen.queryByText(/Creator Catalyst/)).toBeNull();
   });
 
   it("omits tabs the org has switched off, for a joined community", async () => {
@@ -118,10 +142,12 @@ describe("CreatorProgramNav · relation rendering", () => {
       program({ relation: "MEMBER", roadmapEnabled: false, opportunitiesEnabled: false }),
     ]);
     render(<CreatorProgramNav />);
-    await screen.findByText("Creator Catalyst");
+    await screen.findByText("Student · Creator Catalyst");
     expect(screen.queryByText("Roadmap")).toBeNull();
     expect(screen.queryByText("Opportunities")).toBeNull();
+    expect(screen.queryByText("Members")).toBeNull();
     expect(screen.getByText("Course")).toBeTruthy();
+    expect(screen.getByText("Resources")).toBeTruthy();
   });
 
   it("Student view POSTs the start route for THAT community and follows the returned redirect", async () => {
@@ -156,8 +182,8 @@ describe("CreatorProgramNav · relation rendering", () => {
 
   it("renders nothing at all when the fetch fails (fail-silent empty)", async () => {
     fetchMock.mockRejectedValue(new Error("network"));
-    render(<CreatorProgramNav />);
+    const { container } = render(<CreatorProgramNav />);
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    expect(screen.queryByText("Communities")).toBeNull();
+    expect(container.firstChild).toBeNull();
   });
 });

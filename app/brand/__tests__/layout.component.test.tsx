@@ -18,6 +18,7 @@ import type { AdminImpersonationStatusState } from "@/lib/admin/use-admin-impers
 // --- Controllable mocks -----------------------------------------------------
 let sessionState: { status: string; data: { user: unknown } | null };
 let hookState: AdminImpersonationStatusState;
+let pathname: string;
 const push = vi.fn();
 const retry = vi.fn();
 
@@ -27,6 +28,7 @@ vi.mock("next-auth/react", () => ({
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push }),
+  usePathname: () => pathname,
 }));
 
 vi.mock("@/lib/admin/use-admin-impersonation", () => ({
@@ -85,8 +87,52 @@ const renderLayout = () =>
 beforeEach(() => {
   push.mockReset();
   retry.mockReset();
+  pathname = "/brand/dashboard";
   sessionState = authed(ADMIN_NO_BRAND);
   hookState = hook({});
+});
+
+describe("BrandLayout — staff routes follow the SEAT, not the primary role", () => {
+  // Same seam as the community layout and the sidebar: the guard read
+  // sessionSeesStaffNav, which only knew role BRAND / coach-only, so a brand
+  // OWNER whose primary role is CREATOR was ejected from /brand/team.
+  it("brand OWNER whose primary role is CREATOR stays on /brand/team", async () => {
+    pathname = "/brand/team";
+    sessionState = authed({
+      role: "CREATOR",
+      isCoachingAccount: false,
+      teamMemberships: [{ orgType: "BRAND", role: "OWNER" }],
+    });
+    hookState = hook({ status: "not-impersonating" });
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({ hiddenNavItems: ["staff:manager:team"] }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderLayout();
+    expect(screen.getByText("brand-content")).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(push).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it("creator-primary EDITOR seat on /brand/team with Team hidden → redirects", async () => {
+    pathname = "/brand/team";
+    sessionState = authed({
+      role: "CREATOR",
+      isCoachingAccount: false,
+      teamMemberships: [{ orgType: "BRAND", role: "EDITOR" }],
+    });
+    hookState = hook({ status: "not-impersonating" });
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({ hiddenNavItems: ["staff:editor:team"] }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderLayout();
+    await vi.waitFor(() => expect(push).toHaveBeenCalledWith("/brand/dashboard"));
+    vi.unstubAllGlobals();
+  });
 });
 
 describe("BrandLayout — admin act-as gate resilience", () => {

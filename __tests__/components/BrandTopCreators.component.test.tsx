@@ -18,6 +18,10 @@
  *  - Prev/Next PAGE the ranking via the server cursor ("1–5 of N") — the
  *    unified dashboard pager (replaces the old "Show more" append).
  *  - An initial-load failure shows the full-card error + Retry.
+ *  - RE-HOMED (2026-08-08): the platform-chip TINT guard (incl. the FACEBOOK
+ *    fall-through regression) and the handle-chip / row-click isolation pin,
+ *    both moved off `components/leaderboard/*` when the leaderboard stopped
+ *    rendering @handles. See the block comment above that describe.
  *
  * framer-motion is stubbed to inert passthroughs CACHED PER TAG (an uncached
  * Proxy mock remounts the subtree on every render).
@@ -200,6 +204,126 @@ describe("BrandTopCreators · profile click-throughs", () => {
     // The handle still renders, but as plain text — no anchor in the row.
     expect(row.getByText("@odd_handle")).toBeInTheDocument();
     expect(row.queryAllByRole("link")).toHaveLength(0);
+  });
+});
+
+/**
+ * RE-HOMED GUARDS (2026-08-08).
+ *
+ * The leaderboard used to render the same platform-handle chip through the
+ * SHARED `components/leaderboard/shared.tsx` `AccountHandle`. The owner asked
+ * for the @handle lines under each creator name to be removed ("I only wanted
+ * the usernames removed"), which left that shared chip with zero consumers, so
+ * it was deleted along with its two guards' SUBJECT:
+ *
+ *   - `components/leaderboard/__tests__/CreatorLeaderboard.test.tsx`'s
+ *     "renders a FACEBOOK handle chip in FB blue (no YouTube fall-through)"
+ *   - `components/leaderboard/__tests__/account-handle-link.test.tsx`'s
+ *     link / non-link / no-row-hijack assertions
+ *
+ * Neither could FAIL any more where it lived, and a guard that cannot fail is
+ * worse than no guard. `app/brand/dashboard/BrandTopCreatorsSection.tsx` keeps
+ * its own LIVE fork of the chip (`accountChipParts` + `AccountHandle`), so the
+ * bugs those guards caught are re-pinned HERE, against that live fork.
+ *
+ * The link (Instagram/TikTok/YouTube/Facebook hrefs, new tab, noopener) and
+ * NON-link cases are already covered by the "profile click-throughs" block
+ * directly above; what follows is the rest.
+ */
+describe("BrandTopCreators · handle chip tints — re-homed from the leaderboard", () => {
+  /** Every platform's chip tint, and the token it must NOT fall through to.
+   *  FACEBOOK is the regression: a 3-way if/else with no FACEBOOK branch fell
+   *  through to the YouTube red. */
+  const TINTS: ReadonlyArray<{
+    platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
+    username: string;
+    expected: string;
+    forbidden: string[];
+  }> = [
+    {
+      platform: "FACEBOOK",
+      username: "alice_fb",
+      expected: "chart-facebook",
+      forbidden: ["text-red", "color-tiktok-accent", "text-instagram"],
+    },
+    {
+      platform: "YOUTUBE",
+      username: "alice_yt",
+      expected: "text-red",
+      forbidden: ["chart-facebook", "color-tiktok-accent", "text-instagram"],
+    },
+    {
+      platform: "TIKTOK",
+      username: "alice_tt",
+      expected: "color-tiktok-accent",
+      forbidden: ["chart-facebook", "text-red", "text-instagram"],
+    },
+    {
+      platform: "INSTAGRAM",
+      username: "alice_ig",
+      expected: "text-instagram",
+      forbidden: ["chart-facebook", "text-red", "color-tiktok-accent"],
+    },
+  ];
+
+  it.each(TINTS)(
+    "a $platform chip carries its own brand tint, never another platform's",
+    async ({ platform, username, expected, forbidden }) => {
+      const fetcher = vi.fn<FetchTopCreators>(async () =>
+        pageOf(
+          [creator("tint", { accounts: [{ platform, username }] })],
+          null,
+          1,
+        ),
+      );
+      render(<BrandTopCreators fetchTopCreators={fetcher} />);
+      // The @text lives in an inner `<span class="truncate">`; the TINT sits
+      // on its parent (the anchor, or the plain-span fallback).
+      const chip = (await screen.findByText(`@${username}`)).parentElement!;
+      const cls = chip.getAttribute("class") ?? "";
+      expect(cls).toContain("inline-flex");
+      expect(cls).toContain(expected);
+      for (const other of forbidden) {
+        expect(cls).not.toContain(other);
+      }
+    },
+  );
+
+  it("the handle chip never hijacks — and is never hijacked by — a row click", async () => {
+    const fetcher = vi.fn<FetchTopCreators>(async () =>
+      pageOf(
+        [
+          creator("inert", {
+            accounts: [{ platform: "INSTAGRAM", username: "inert_ig" }],
+          }),
+        ],
+        null,
+        1,
+      ),
+    );
+    render(<BrandTopCreators fetchTopCreators={fetcher} />);
+    const li = (await screen.findByLabelText("rank 1")).closest("li")!;
+
+    // The chip is a real anchor to the profile …
+    const anchor = within(li).getByRole("link", {
+      name: "Open @inert_ig on Instagram",
+    });
+    expect(anchor).toHaveAttribute("href", "https://www.instagram.com/inert_ig/");
+
+    // … and the ROW around it is inert: no button, no in-app link, nothing a
+    // chip click could also trigger. THIS IS THE LIVE HALF of the deleted
+    // `account-handle-link.test.tsx` "clicking the handle does NOT trigger the
+    // surrounding row's onSelect" test: if this row is ever made clickable,
+    // this goes RED and whoever does it must re-add the stopPropagation the
+    // shared chip used to carry.
+    expect(li.tagName.toLowerCase()).toBe("li");
+    expect(within(li).queryAllByRole("button")).toHaveLength(0);
+    expect(li.closest("button")).toBeNull();
+    expect(li.closest("a")).toBeNull();
+    // The only links inside the row are the profile chips themselves.
+    for (const link of within(li).getAllByRole("link")) {
+      expect(link.getAttribute("href")).toContain("instagram.com");
+    }
   });
 });
 

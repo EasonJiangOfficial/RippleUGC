@@ -53,17 +53,23 @@ vi.mock("@/components/brand/BrandThemeStyle", () => ({
 }));
 
 // Capture the props CommunityMemberTabs receives (the SSR-validated flag).
-const tabsProps: { communityId?: string; opportunitiesEnabled?: boolean }[] = [];
+const tabsProps: {
+  communityId?: string;
+  opportunitiesEnabled?: boolean;
+  courseEnabled?: boolean;
+}[] = [];
 vi.mock("@/components/community/CommunityMemberTabs", () => ({
   CommunityMemberTabs: (props: {
     communityId: string;
     opportunitiesEnabled?: boolean;
+    courseEnabled?: boolean;
   }) => {
     tabsProps.push(props);
     return (
       <div
         data-testid="member-tabs"
         data-opportunities={String(props.opportunitiesEnabled)}
+        data-course={String(props.courseEnabled)}
       />
     );
   },
@@ -100,6 +106,10 @@ function seedSession(userId: string | null) {
 function seedOrg(
   orgRow: { role: string; orgType: string } | null,
   opportunitiesEnabled = true,
+  // Per-block member visibility (owner, 2026-08-08). Read on the SAME sensitive
+  // query as brandColors/opportunitiesEnabled — so the ordering guard below
+  // covers it for free: a non-member never learns which blocks are hidden.
+  hiddenMemberBlocks: string[] = [],
 ) {
   mocks.prisma.user.findUnique.mockImplementation(
     (args: { select?: Record<string, unknown> }) => {
@@ -107,6 +117,8 @@ function seedOrg(
         return Promise.resolve({
           brandColors: { primary: "#111111", secondary: "#222222" },
           opportunitiesEnabled,
+          hiddenMemberBlocks,
+          showMemberCommunityAnalytics: true,
         });
       }
       return Promise.resolve(orgRow);
@@ -247,5 +259,102 @@ describe("member page authorization — a verified member is admitted with the v
     seedMembership(true);
     await renderPage();
     expect(tabsProps.at(-1)?.opportunitiesEnabled).toBe(true);
+  });
+
+  // ── Per-block member visibility (owner, 2026-08-08) ──────────────────────
+  it("course block hidden → CommunityMemberTabs receives courseEnabled=false", async () => {
+    seedSession("member-1");
+    seedOrg({ role: "BRAND", orgType: "COMMUNITY" }, true, ["course"]);
+    seedMembership(true);
+    await renderPage();
+    expect(tabsProps.at(-1)?.courseEnabled).toBe(false);
+  });
+
+  it("nothing hidden → courseEnabled=true (today's behaviour by default)", async () => {
+    seedSession("member-1");
+    seedOrg({ role: "BRAND", orgType: "COMMUNITY" }, true, []);
+    seedMembership(true);
+    await renderPage();
+    expect(tabsProps.at(-1)?.courseEnabled).toBe(true);
+  });
+
+  it("a PAYLOAD-only block (leaderboard) never gates the Course tab", async () => {
+    seedSession("member-1");
+    seedOrg({ role: "BRAND", orgType: "COMMUNITY" }, true, ["leaderboard"]);
+    seedMembership(true);
+    await renderPage();
+    expect(tabsProps.at(-1)?.courseEnabled).toBe(true);
+  });
+
+  it("?tab=roadmap 404s when the Features Roadmap kill is off", async () => {
+    seedSession("member-1");
+    mocks.prisma.user.findUnique.mockImplementation(
+      (args: { select?: Record<string, unknown> }) => {
+        if (args.select && "brandColors" in args.select) {
+          return Promise.resolve({
+            brandColors: { primary: "#111111", secondary: "#222222" },
+            opportunitiesEnabled: true,
+            hiddenMemberBlocks: [],
+            showMemberCommunityAnalytics: true,
+            showMemberDashboardRoadmap: true,
+            showMemberDashboardTodos: true,
+            roadmapEnabled: false,
+            todosAndWeeklyGoalsEnabled: true,
+          });
+        }
+        return Promise.resolve({ role: "BRAND", orgType: "COMMUNITY" });
+      },
+    );
+    seedMembership(true);
+    await expect(
+      CommunityMemberViewPage({
+        params: Promise.resolve({ communityId: "community-A" }),
+        searchParams: Promise.resolve({ tab: "roadmap" }),
+      }),
+    ).rejects.toThrow(NotFoundError);
+  });
+
+  it("?tab=dashboard 404s when the Dashboard member block is off", async () => {
+    seedSession("member-1");
+    mocks.prisma.user.findUnique.mockImplementation(
+      (args: { select?: Record<string, unknown> }) => {
+        if (args.select && "brandColors" in args.select) {
+          return Promise.resolve({
+            brandColors: { primary: "#111111", secondary: "#222222" },
+            opportunitiesEnabled: true,
+            hiddenMemberBlocks: ["dashboard"],
+            showMemberCommunityAnalytics: true,
+            showMemberDashboardRoadmap: true,
+            showMemberDashboardTodos: true,
+            roadmapEnabled: true,
+            todosAndWeeklyGoalsEnabled: true,
+          });
+        }
+        return Promise.resolve({ role: "BRAND", orgType: "COMMUNITY" });
+      },
+    );
+    seedMembership(true);
+    await expect(
+      CommunityMemberViewPage({
+        params: Promise.resolve({ communityId: "community-A" }),
+        searchParams: Promise.resolve({ tab: "dashboard" }),
+      }),
+    ).rejects.toThrow(NotFoundError);
+  });
+
+  it("the block columns ride the SAME post-auth query (no extra round trip)", async () => {
+    seedSession("member-1");
+    seedOrg({ role: "BRAND", orgType: "COMMUNITY" }, true, ["course"]);
+    seedMembership(true);
+    await renderPage();
+    const sensitive = mocks.prisma.user.findUnique.mock.calls.filter((c) => {
+      const select = (c[0] as { select?: Record<string, unknown> })?.select;
+      return Boolean(select && "brandColors" in select);
+    });
+    expect(sensitive.length).toBe(1);
+    const select = (sensitive[0][0] as { select: Record<string, unknown> })
+      .select;
+    expect(select.hiddenMemberBlocks).toBe(true);
+    expect(select.showMemberCommunityAnalytics).toBe(true);
   });
 });

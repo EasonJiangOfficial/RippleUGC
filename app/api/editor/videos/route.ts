@@ -11,9 +11,9 @@ import { requireEditor } from "@/lib/editor/auth";
 import { getEditorStudents } from "@/lib/editor/videos";
 
 export async function GET() {
-  const { creatorUserIds, error } = await requireEditor();
+  const { creatorUserIds, hasOrgRelationship, error } = await requireEditor();
   if (error) return error;
 
   const students = await getEditorStudents(creatorUserIds);
-  return NextResponse.json({ students });
+  return NextResponse.json({ students, hasOrgRelationship });
 }

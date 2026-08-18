@@ -132,7 +132,7 @@ describe("POST /api/community/impersonate/[creatorId] · start delegation", () =
     );
   });
 
-  it("returns 200 + cookie + redirect when the target is a member", async () => {
+  it("returns 200 + cookie + student-community redirect when the target is a member", async () => {
     mockStartImpersonation.mockResolvedValue({
       session: {
         sessionId: "sess-1",

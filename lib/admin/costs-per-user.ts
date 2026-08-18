@@ -27,6 +27,15 @@ import {
   type UsageQuantityRow,
 } from "@/lib/usage/cost-model";
 import { USAGE_METERING_COVERAGE_STARTS_AT } from "@/lib/usage/launch";
+import {
+  sortCostRows,
+  filterCostRows,
+  collectOrgNames,
+  DEFAULT_SORT_KEY,
+  DEFAULT_SORT_DIR,
+  type SortKey,
+  type SortDir,
+} from "@/lib/admin/costs-per-user-sort";
 
 export type DataQuality =
   | "metered"
@@ -67,14 +76,33 @@ export interface CostPerUserRow {
   name: string | null;
   email: string;
   currentTier: Plan;
+  /**
+   * Org names this creator belongs to (BrandMembership → the org User's
+   * brandName), split by `OrgType` and each sorted A→Z so the FIRST entry is a
+   * stable "primary" for the cell and the sort. Empty = unaffiliated.
+   * COMMUNITY (metrics-only leader org) and BRAND (pays creators) are kept
+   * apart because "what is this community costing me" and "what is this brand
+   * costing me" are two different questions the admin asks separately.
+   */
+  communities: string[];
+  brands: string[];
   posts: { qty: number; quality: DataQuality };
   storage: { bytes: string; quality: DataQuality }; // BigInt as decimal string
   usage: CostPerUserUsageEntry[];
+  /**
+   * The AI/API slice of estCostCents on its own. Exposed because "usage" and
+   * "cost" are different questions: raw metered quantities are in mixed units
+   * (tokens, seconds, requests) and cannot be summed into one comparable
+   * number, so the costed value is the only honest way to rank API usage.
+   */
+  usageCostCents: number;
   estCostCents: number;
   currentMrrCents: number;
   /** Why currentMrrCents is what it is — see MrrBasis. Drives the tier label. */
   mrrBasis: MrrBasis;
   marginCents: number;
+  /** `User.lastActiveDate` as ISO, or null when the user has never been active. */
+  lastActiveAt: string | null;
 }
 
 export interface CostsByCategoryCents {
@@ -95,11 +123,25 @@ export interface CostsPerUserResult {
   rows: CostPerUserRow[];
   page: number;
   limit: number;
+  /** Rows matching the current filter (the full table when unfiltered). */
   totalUsers: number;
   unallocatedCents: number;
   byCategory: CostsByCategoryCents;
   totalsCents: number;
   tierAverages: Record<string, TierAverage>;
+  /**
+   * Every org name in the UNFILTERED set, for the filter menus — so picking a
+   * community never empties the brand menu, and so the menus list orgs that
+   * are not on the current page.
+   */
+  orgs: { communities: string[]; brands: string[] };
+  /**
+   * Σ estimated cost and Σ MRR over the CURRENT SELECTION (all matching rows,
+   * not just the returned page). This is the "what is this community/brand
+   * costing me" number: filter to an org, read one line.
+   */
+  selectionCostCents: number;
+  selectionMrrCents: number;
 }
 
 /** "YYYY-MM" — strict, no other separators/lengths accepted. */
@@ -208,6 +250,7 @@ async function candidatePayingUsers(): Promise<
     stripeSubscriptionId: string | null;
     stripePriceId: string | null;
     trialDecisionMade: boolean;
+    lastActiveDate: Date | null;
     role: string;
     adminRole: string;
   }>
@@ -227,6 +270,7 @@ async function candidatePayingUsers(): Promise<
       email: true,
       ...EFFECTIVE_PLAN_SELECT,
       stripePriceId: true,
+      lastActiveDate: true,
       role: true,
       adminRole: true,
     },
@@ -246,6 +290,7 @@ async function fetchUserIdentities(userIds: readonly string[]): Promise<
       stripeSubscriptionId: string | null;
       stripePriceId: string | null;
       trialDecisionMade: boolean;
+      lastActiveDate: Date | null;
     }
   >
 > {
@@ -258,15 +303,158 @@ async function fetchUserIdentities(userIds: readonly string[]): Promise<
       email: true,
       ...EFFECTIVE_PLAN_SELECT,
       stripePriceId: true,
+      lastActiveDate: true,
     },
   });
   return new Map(rows.map((r) => [r.id, r]));
 }
 
+interface UsageRowLite {
+  userId: string | null;
+  provider: string;
+  operation: string;
+  model: string;
+  unit: string;
+  quantity: bigint;
+  estimatedQty: boolean;
+}
+
+/** Every candidate's raw metered usage rows for the month, in ONE query. */
+async function fetchUsageRows(
+  monthStart: Date,
+  userIds: readonly string[],
+): Promise<UsageRowLite[]> {
+  if (userIds.length === 0) return [];
+  return prisma.usageMonthly.findMany({
+    where: { month: monthStart, userId: { in: [...userIds] } },
+    select: {
+      userId: true,
+      provider: true,
+      operation: true,
+      model: true,
+      unit: true,
+      quantity: true,
+      estimatedQty: true,
+    },
+  });
+}
+
+interface UserOrgs {
+  communities: string[];
+  brands: string[];
+}
+
+/** Same label `filterCostRows` compares against — never a raw untrimmed name. */
+function orgDisplayName(brand: {
+  brandName: string | null;
+  name: string | null;
+  email: string;
+}): string {
+  return brand.brandName?.trim() || brand.name?.trim() || brand.email;
+}
+
+/**
+ * Org affiliations for every candidate, in ONE query (never per-row), split by
+ * `OrgType`. A creator can sit on several rosters, so each side is a list; both
+ * are sorted A→Z so the primary used by the community/brand sort is
+ * deterministic rather than insertion-ordered.
+ */
+async function fetchOrgsByUser(userIds: readonly string[]): Promise<Map<string, UserOrgs>> {
+  if (userIds.length === 0) return new Map();
+  const rows = await prisma.brandMembership.findMany({
+    where: { creatorId: { in: [...userIds] } },
+    select: {
+      creatorId: true,
+      brand: { select: { brandName: true, name: true, email: true, orgType: true } },
+    },
+  });
+  const byUser = new Map<string, UserOrgs>();
+  for (const row of rows) {
+    // brandName is the org's own display name; fall back through the account
+    // name to the email so an unnamed org is still identifiable (admin-only
+    // surface) instead of collapsing every unnamed org into one bucket.
+    const label = orgDisplayName(row.brand);
+    const orgs = byUser.get(row.creatorId) ?? { communities: [], brands: [] };
+    if (row.brand.orgType === "COMMUNITY") orgs.communities.push(label);
+    else orgs.brands.push(label);
+    byUser.set(row.creatorId, orgs);
+  }
+  for (const orgs of byUser.values()) {
+    orgs.communities.sort((a, b) => a.localeCompare(b));
+    orgs.brands.sort((a, b) => a.localeCompare(b));
+  }
+  return byUser;
+}
+
+/**
+ * Every BrandMembership creator on the filtered community and/or brand — the
+ * full roster, not the activity subset.
+ *
+ * Candidate discovery is usage/posts/storage/revenue. Filtering that set by
+ * org name silently drops students who did nothing in the selected month
+ * (Credit Catalyst Community showed 35 activity rows; the roster is larger).
+ * When a filter is on, union the roster in so the table paginates the real
+ * membership list. No query when both filters are empty.
+ */
+async function fetchRosterCreatorIds(
+  community: string | null,
+  brand: string | null,
+): Promise<Set<string>> {
+  if (!community && !brand) return new Set();
+
+  const types: Array<"COMMUNITY" | "BRAND"> = [];
+  if (community) types.push("COMMUNITY");
+  if (brand) types.push("BRAND");
+
+  const nameOr: Array<{ brandName: string } | { name: string } | { email: string }> = [];
+  if (community) {
+    nameOr.push({ brandName: community }, { name: community }, { email: community });
+  }
+  if (brand) {
+    nameOr.push({ brandName: brand }, { name: brand }, { email: brand });
+  }
+
+  const rows = await prisma.brandMembership.findMany({
+    where: { brand: { orgType: { in: types }, OR: nameOr } },
+    select: {
+      creatorId: true,
+      brand: { select: { brandName: true, name: true, email: true, orgType: true } },
+    },
+  });
+
+  const communityIds = new Set<string>();
+  const brandIds = new Set<string>();
+  for (const row of rows) {
+    const label = orgDisplayName(row.brand);
+    if (community && row.brand.orgType === "COMMUNITY" && label === community) {
+      communityIds.add(row.creatorId);
+    }
+    if (brand && row.brand.orgType === "BRAND" && label === brand) {
+      brandIds.add(row.creatorId);
+    }
+  }
+  if (community && brand) {
+    return new Set([...communityIds].filter((id) => brandIds.has(id)));
+  }
+  return community ? communityIds : brandIds;
+}
+
+const NO_ORGS: UserOrgs = { communities: [], brands: [] };
+
 export interface GetCostsPerUserOptions {
   month: string; // pre-validated "YYYY-MM"
   page: number;
   limit: number;
+  /** Pre-validated against the SORT_KEYS allow-list by the route. */
+  sortKey?: SortKey;
+  sortDir?: SortDir;
+  /**
+   * Narrow to one community and/or one brand. Free-text org NAMES, compared by
+   * equality in memory (never interpolated into a query); an unknown name
+   * simply matches no rows.
+   */
+  community?: string | null;
+  brand?: string | null;
 }
 
 export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<CostsPerUserResult> {
@@ -274,13 +462,17 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
   const monthEnd = nextMonthUtc(monthStart);
   const showStorage = isCurrentMonth(monthStart);
 
-  const [usageUserIds, postsByUser, storageByUser, payingCandidates, pfmTargetsByUser] =
+  const communityFilter = opts.community || null;
+  const brandFilter = opts.brand || null;
+
+  const [usageUserIds, postsByUser, storageByUser, payingCandidates, pfmTargetsByUser, rosterIds] =
     await Promise.all([
       usersWithUsage(monthStart),
       usersWithPosts(monthStart, monthEnd),
       showStorage ? usersWithStorage() : Promise.resolve(new Map<string, bigint>()),
       candidatePayingUsers(),
       countPfmAcceptedTargetsByUser(monthStart, monthEnd),
+      fetchRosterCreatorIds(communityFilter, brandFilter),
     ]);
 
   // Union every candidate source, then resolve identities for the ones NOT
@@ -290,6 +482,10 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
   for (const id of usageUserIds) if (!payingIds.has(id)) needsIdentity.add(id);
   for (const id of postsByUser.keys()) if (!payingIds.has(id)) needsIdentity.add(id);
   for (const id of storageByUser.keys()) if (!payingIds.has(id)) needsIdentity.add(id);
+  // Filtered view: quiet roster members have no usage/posts/revenue, so they
+  // never enter the union above. Add them here or the community filter only
+  // lists the activity subset (the 35-student bug).
+  for (const id of rosterIds) if (!payingIds.has(id)) needsIdentity.add(id);
   // PFM-target owners are ALSO candidates: a user whose ONLY activity this month
   // is owning a PFM-accepted target (its ScheduledPost may have been created in
   // an EARLIER month, so it never surfaces via usersWithPosts) would otherwise
@@ -311,30 +507,20 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
     stripeSubscriptionId: string | null;
     stripePriceId: string | null;
     trialDecisionMade: boolean;
+    lastActiveDate: Date | null;
   }
   const allCandidates = new Map<string, Candidate>();
   for (const u of payingCandidates) allCandidates.set(u.id, u);
   for (const [id, u] of extraIdentities) allCandidates.set(id, u);
 
-  // Fetch raw usage rows (already scoped to user:* attribution + this
-  // month) for every candidate in ONE query.
+  // Raw usage rows (already scoped to user:* attribution + this month) and org
+  // affiliations for every candidate — one bulk query each, never per-row.
   const candidateIds = [...allCandidates.keys()];
-  const usageRows =
-    candidateIds.length === 0
-      ? []
-      : await prisma.usageMonthly.findMany({
-          where: { month: monthStart, userId: { in: candidateIds } },
-          select: {
-            userId: true,
-            provider: true,
-            operation: true,
-            model: true,
-            unit: true,
-            quantity: true,
-            estimatedQty: true,
-          },
-        });
-  const usageByUser = new Map<string, typeof usageRows>();
+  const [usageRows, orgsByUser] = await Promise.all([
+    fetchUsageRows(monthStart, candidateIds),
+    fetchOrgsByUser(candidateIds),
+  ]);
+  const usageByUser = new Map<string, UsageRowLite[]>();
   for (const row of usageRows) {
     if (!row.userId) continue;
     const list = usageByUser.get(row.userId) ?? [];
@@ -415,13 +601,15 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
     //     users are NOT paying, so keep them and let the "(trial)"/"(granted)"
     //     label carry the meaning.
     const showAsTierRow = mrrBasis === "trial" || mrrBasis === "granted";
+    const onFilteredRoster = rosterIds.has(userId);
     if (
       postsQty === 0 &&
       storageBytes === BigInt(0) &&
       !hasUsage &&
       !hasRevenue &&
       pfmCostCents === 0 &&
-      !showAsTierRow
+      !showAsTierRow &&
+      !onFilteredRoster
     ) {
       continue;
     }
@@ -458,30 +646,75 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
       name: u.name,
       email: u.email,
       currentTier: tier,
+      communities: (orgsByUser.get(userId) ?? NO_ORGS).communities,
+      brands: (orgsByUser.get(userId) ?? NO_ORGS).brands,
       posts: { qty: postsQty, quality: "derived-retained-data" },
       storage: {
         bytes: storageBytes.toString(),
         quality: showStorage ? "snapshot-estimate" : "unavailable",
       },
       usage: usageEntries,
+      usageCostCents,
       estCostCents,
       currentMrrCents,
       mrrBasis,
       marginCents,
+      lastActiveAt: u.lastActiveDate?.toISOString() ?? null,
     });
 
-    usageCentsTotal += usageCostCents;
-    storageCentsTotal += storageCostCents;
-    pfmCentsTotal += pfmCostCents;
-    const bucket = tierBuckets.get(tier) ?? { count: 0, costSum: 0, marginSum: 0 };
-    bucket.count += 1;
-    bucket.costSum += estCostCents;
-    bucket.marginSum += marginCents;
-    tierBuckets.set(tier, bucket);
+    // Quiet roster-only rows exist so a community filter lists every student.
+    // They are $0 and must not change platform-wide rollups / tier averages
+    // (those stay activity-based, same as the unfiltered table).
+    const isQuietRosterOnly =
+      onFilteredRoster &&
+      postsQty === 0 &&
+      storageBytes === BigInt(0) &&
+      !hasUsage &&
+      !hasRevenue &&
+      pfmCostCents === 0 &&
+      !showAsTierRow;
+    if (!isQuietRosterOnly) {
+      usageCentsTotal += usageCostCents;
+      storageCentsTotal += storageCostCents;
+      pfmCentsTotal += pfmCostCents;
+      const bucket = tierBuckets.get(tier) ?? { count: 0, costSum: 0, marginSum: 0 };
+      bucket.count += 1;
+      bucket.costSum += estCostCents;
+      bucket.marginSum += marginCents;
+      tierBuckets.set(tier, bucket);
+    }
   }
 
-  // Sort desc by estCostCents (spec: "table sorted estCost desc").
-  rows.sort((a, b) => b.estCostCents - a.estCostCents || a.userId.localeCompare(b.userId));
+  // The filter menus list every org across the UNFILTERED set, so choosing a
+  // community never empties the brand menu (and both list orgs that are not on
+  // the current page).
+  const orgs = collectOrgNames(rows);
+
+  // FILTER, then SORT, then page — in that order, and all three on the FULL
+  // candidate set. Sorting or filtering a truncated page (client-side or
+  // otherwise) would show "the top spender on page 1" and silently mislabel it
+  // as the top spender overall. Key/direction are pre-validated against the
+  // SORT_KEYS allow-list at the route boundary; defaults preserve the
+  // historical estCost-desc ordering. See lib/admin/costs-per-user-sort.ts
+  // (incl. its NULLS-LAST rule).
+  const selectedRows = filterCostRows(rows, {
+    community: opts.community,
+    brand: opts.brand,
+  });
+  const sortedRows = sortCostRows(
+    selectedRows,
+    opts.sortKey ?? DEFAULT_SORT_KEY,
+    opts.sortDir ?? DEFAULT_SORT_DIR,
+  );
+
+  // The "what is this community/brand costing me" line: summed over every
+  // matching row, never just the page.
+  let selectionCostCents = 0;
+  let selectionMrrCents = 0;
+  for (const row of selectedRows) {
+    selectionCostCents += row.estCostCents;
+    selectionMrrCents += row.currentMrrCents;
+  }
 
   // PFM invariant guard. allocatePfmFlatFee spreads the flat $50 across EVERY
   // PFM-accepted-target owner (countPfmAcceptedTargetsByUser is intentionally
@@ -502,9 +735,12 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
   }
   const unallocatedCents = pfmAllocation.unallocatedCents + pfmFoldedBackCents;
 
-  // Full-set totals BEFORE pagination — the accumulators above already cover
-  // every candidate, independent of row order/pagination below.
-  const totalUsers = rows.length;
+  // Selection size BEFORE pagination. byCategory/totalsCents/tierAverages stay
+  // deliberately PLATFORM-WIDE (the accumulators above cover every candidate):
+  // the PFM $50 flat-fee allocation line must not appear to shrink just because
+  // the admin filtered to one org. Filtered money is reported separately, in
+  // selectionCostCents/selectionMrrCents.
+  const totalUsers = sortedRows.length;
 
   const tierAverages: Record<string, TierAverage> = {};
   for (const [tier, bucket] of tierBuckets) {
@@ -515,7 +751,10 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
     };
   }
 
-  const paged = rows.slice((opts.page - 1) * opts.limit, (opts.page - 1) * opts.limit + opts.limit);
+  const paged = sortedRows.slice(
+    (opts.page - 1) * opts.limit,
+    (opts.page - 1) * opts.limit + opts.limit,
+  );
 
   return {
     month: opts.month,
@@ -532,5 +771,8 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
     },
     totalsCents: usageCentsTotal + storageCentsTotal + pfmCentsTotal,
     tierAverages,
+    orgs,
+    selectionCostCents,
+    selectionMrrCents,
   };
 }

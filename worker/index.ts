@@ -94,13 +94,17 @@ import {
 } from "@/lib/editor/raw-footage-signal";
 import {
   claimMatchingOpenSlot,
-  resolveFillCaption,
   resolveFillHashtags,
   resolveFillSchedule,
   rollbackSlotClaimArgs,
   type SlotCandidate,
   type SlotFillStore,
 } from "@/lib/drive/slot-fill";
+import {
+  resolveDriveAutoCaption,
+  resolveDriveIngestCaption,
+  stripDriveFilenameExtension,
+} from "@/lib/drive/auto-caption";
 import { isDriveFileDedupeViolation } from "@/lib/drive/ready-import";
 import { importUltraReadyFile, type UltraReadyImportResult } from "@/lib/drive/ready-attach";
 import { recoverFromReadyImportThrow } from "@/lib/ultra/ready-import-recovery";
@@ -233,6 +237,7 @@ import { runPostMilestoneEmails } from "./post-milestone-emails";
 import { runRoadmapReminderEmails } from "./roadmap-reminder-emails";
 import { runCreatorTodoReminders } from "./creator-todo-reminders";
 import { runWeeklyGoalReminders } from "./weekly-goal-reminders";
+import { runCreatorReminderEmails } from "./creator-reminder-emails";
 import { runDailyDiscordDigest } from "./daily-discord-digest";
 import { generateDailyWarmupTasks } from "@/lib/va/warmup-queue";
 import { markMissedWarmupTasks } from "@/lib/va/warmup-missed-sweep";
@@ -602,8 +607,8 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
     // Stale job check:
     // Every code path that enqueues a publish-post job MUST set
     // `post.publishJobId = job.id` in the same flow (see: app/api/posts/route.ts,
-    // app/api/posts/[id]/route.ts PATCH, app/api/videos/from-drive-batch/route.ts,
-    // and the drive-watch block further down in this file). If we're
+    // app/api/posts/[id]/route.ts PATCH, and the drive-watch block further
+    // down in this file). If we're
     // processing a job but the post has
     // a null publishJobId, something is wrong (legacy row pre-migration,
     // partial write, or a direct queue insert) — refuse to publish. The
@@ -2363,6 +2368,10 @@ if (roles.has("housekeeping")) cron.schedule("0 14 * * *", () => {
     const weeklyGoalSummary = await runWeeklyGoalReminders();
     console.log(
       `[cron] weekly-goal reminders: ${weeklyGoalSummary.memberEmails} member email(s)`,
+    );
+    const creatorReminderSummary = await runCreatorReminderEmails();
+    console.log(
+      `[cron] creator-reminder team emails: ${creatorReminderSummary.teamEmails} email(s) across ${creatorReminderSummary.reminders} reminder(s)`,
     );
   });
 });
@@ -4513,8 +4522,14 @@ async function processDriveWatchFolder(
         continue;
       }
 
-      // Build caption from filename (without extension)
-      const filenameWithoutExt = file.name.replace(/\.[^/.]+$/, "");
+      // Caption: filename (default) or the folder's one shared caption.
+      // Empty custom never becomes a blank post (falls back to the file name).
+      const filenameWithoutExt = stripDriveFilenameExtension(file.name);
+      const autoCaption = resolveDriveAutoCaption({
+        mode: folder.captionMode,
+        customCaption: folder.customCaption,
+        fileName: file.name,
+      }).caption;
 
       // Auto Feedback: an auto-imported drive-watch post into a brand-managed
       // campaign whose brand force-enabled approval is HELD at PENDING_APPROVAL
@@ -4578,6 +4593,8 @@ async function processDriveWatchFolder(
             creatorUserId: folder.userId,
             campaignId: folder.campaignId,
             campaignDefaultHashtags: folder.campaign.defaultHashtags,
+            captionMode: folder.captionMode,
+            customCaption: folder.customCaption,
             targetSeeds: ultraSeeds,
             now,
           });
@@ -4635,7 +4652,6 @@ async function processDriveWatchFolder(
         videoId: video.id,
         storagePath,
         fileName: file.name,
-        filenameCaption: filenameWithoutExt,
         needsApproval,
         status,
         targetSeeds,
@@ -4747,7 +4763,7 @@ async function processDriveWatchFolder(
                 userId: folder.userId,
                 campaignId: folder.campaignId,
                 videoId: video.id,
-                description: filenameWithoutExt,
+                description: autoCaption,
                 hashtags: folder.campaign.defaultHashtags,
                 scheduledAt: scheduleTime,
                 status,
@@ -4987,7 +5003,6 @@ async function fillPlannedSlot(args: {
   storagePath: string;
   /** Raw Drive file name (with extension) — the matching key. */
   fileName: string;
-  filenameCaption: string;
   needsApproval: boolean;
   status: "PENDING_APPROVAL" | "SCHEDULED";
   targetSeeds: DriveTargetSeed[];
@@ -5089,8 +5104,14 @@ async function fillPlannedSlot(args: {
       const rowWrite = await tx.scheduledPost.updateMany({
         where: { id: claimed.id, videoId: args.videoId, status: "SCHEDULED" },
         data: {
-          // Row caption wins; Drive filename only fills an empty caption.
-          description: resolveFillCaption(claimed.description, args.filenameCaption),
+          // Same helper as new-row ingest. Custom mode overwrites the
+          // planned caption; filename mode keeps a non-blank planned caption.
+          description: resolveDriveIngestCaption({
+            mode: folder.captionMode,
+            customCaption: folder.customCaption,
+            fileName: args.fileName,
+            existingCaption: claimed.description,
+          }),
           // Row hashtags win; campaign defaults are the fallback (new-row parity).
           hashtags: resolveFillHashtags(
             claimed.hashtags,

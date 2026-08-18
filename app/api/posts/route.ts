@@ -18,7 +18,7 @@ import { canCreatePost, incrementPostUsage, EFFECTIVE_PLAN_SELECT, type Effectiv
 import { createManagedUltraPost, isVaGridManaged } from "@/lib/ultra/snap-schedule";
 import { mintWarmupTasks } from "@/lib/ultra/dispatch-effects";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { getPublicUrl } from "@/lib/storage";
+import { getPublicUrlSafe } from "@/lib/media/safe-url";
 import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
 import { toNumOrNull } from "@/lib/money";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
@@ -889,9 +889,11 @@ export async function GET(req: NextRequest) {
     : false;
 
   const postsWithThumbnails = scopedPosts.map((post) => {
-    const thumbnailUrl = post.video?.thumbnailPath
-      ? getPublicUrl(post.video.thumbnailPath)
-      : null;
+    // getPublicUrlSafe, not getPublicUrl: this maps EVERY planner row, so a
+    // single unresolvable thumbnail used to throw out of the map and 500 the
+    // whole GET — the planner showed "Couldn't load your planner" while the
+    // posts sat intact in the database.
+    const thumbnailUrl = getPublicUrlSafe(post.video?.thumbnailPath);
     return {
       ...post,
       video: post.video

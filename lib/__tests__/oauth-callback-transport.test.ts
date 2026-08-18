@@ -177,7 +177,7 @@ describe("popupCloseOrRedirect — transport=popup / absent keeps the HTML bridg
 });
 
 describe("sessionExpiredResponse — never a bare JSON 401", () => {
-  it("redirect transport → 302 to /login?callbackUrl=<startPath> so re-auth resumes", async () => {
+  it("redirect transport → 302 to /auth/notice?callbackUrl=<startPath> so re-auth resumes", async () => {
     const res = sessionExpiredResponse(
       makeReq({ cookie: "oauth_transport=redirect" }),
       "instagram",
@@ -185,7 +185,11 @@ describe("sessionExpiredResponse — never a bare JSON 401", () => {
     );
     expect([302, 303, 307]).toContain(res.status);
     const loc = res.headers.get("location")!;
-    expect(loc).toContain("/login");
+    // Google Safe Browsing: an OAuth callback carrying `code`/`state` must NOT
+    // deposit the user on a page with a password field. /auth/notice has no
+    // form; it LINKS to /login carrying the same callbackUrl, so resume works.
+    expect(loc).toContain("/auth/notice");
+    expect(loc).not.toContain("/login");
     expect(loc).toContain(
       `callbackUrl=${encodeURIComponent("/api/oauth/instagram?campaignId=c1&transport=redirect")}`,
     );

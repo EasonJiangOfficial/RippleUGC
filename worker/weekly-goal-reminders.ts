@@ -23,8 +23,20 @@ export async function runWeeklyGoalReminders(
   const startOfTomorrow = new Date((todayDay + 1) * DAY_MS);
   let memberEmails = 0;
 
+  // Skip goals whose ASSIGNING org switched the To-Dos + Weekly Goals MASTER
+  // toggle off (owner, 2026-08-09) — "out of effect" includes sending, the same
+  // way alertsEnabled stops the trend crons. A creator's OWN personal goals
+  // (`brandId = null`) always keep their reminders: they belong to the creator,
+  // not to any org. `{ not: false }` = fail open on a NULL/absent column.
   const goals = await prisma.weeklyGoal.findMany({
-    where: { completedAt: null, dueDate: { lt: startOfTomorrow } },
+    where: {
+      completedAt: null,
+      dueDate: { lt: startOfTomorrow },
+      OR: [
+        { brandId: null },
+        { brand: { todosAndWeeklyGoalsEnabled: { not: false } } },
+      ],
+    },
     select: {
       id: true,
       creatorId: true,

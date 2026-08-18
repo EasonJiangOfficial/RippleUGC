@@ -31,6 +31,11 @@ import {
   parseInspirationCreatorFilter,
   inspirationSourceMatchesFilter,
 } from "@/lib/inspiration/video-creator-filter";
+import {
+  sortInspirationVideos,
+  type InspirationVideoSort,
+} from "@/lib/inspiration/video-sort";
+import { InspirationGridControls } from "@/components/inspiration/InspirationGridControls";
 
 interface InspirationVideo {
   id: string;
@@ -67,6 +72,26 @@ interface InspirationSectionProps {
   onUseTranscript?: (transcript: string, videoId: string) => void;
   /** ID of the video whose transcript is currently used — highlights that card */
   usedVideoId?: string | null;
+  /**
+   * Presentation-only slot for a control that scopes the WHOLE block, rendered
+   * as a strip immediately under the "Video Inspiration" header and *inside*
+   * the card — visible whether the block is expanded or collapsed.
+   *
+   * Added for the /inspiration "Tracked competitors" section (owner, 2026-08:
+   * "campaign selector should be built into the block"), whose campaign
+   * <select> used to float to the right of the section heading, outside this
+   * card. It gets its own full-width strip rather than a seat in the header
+   * row for three reasons: the header row is itself a single <button>, so a
+   * <select> nested in it would be invalid markup that swallows the toggle;
+   * a strip wraps instead of crushing at narrow widths; and it keeps the
+   * campaign picker visually separate from the add-source row's platform
+   * picker + Add button further down, so the block never reads as a bank of
+   * competing dropdowns.
+   *
+   * Undefined for every other caller (campaign detail page, planner slideout),
+   * which renders exactly as before.
+   */
+  headerAccessory?: React.ReactNode;
 }
 
 function renderSourceChip(
@@ -186,7 +211,7 @@ function renderShowMoreToggle(
  */
 type EditState = "unknown" | "readonly" | "editable";
 
-export function InspirationSection({ campaignId, compact = false, onUseTranscript, usedVideoId }: InspirationSectionProps) {
+export function InspirationSection({ campaignId, compact = false, onUseTranscript, usedVideoId, headerAccessory }: InspirationSectionProps) {
   const [expanded, setExpanded] = useState(true);
   // Read-only "View as" signal — carried on GET /api/campaigns/[id]/inspiration
   // (cookie-presence parity with the middleware's mutation block) now that the
@@ -216,7 +241,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
 
   // Filter, sort & pagination
   const [filterCreator, setFilterCreator] = useState<string>("all");
-  const [sortBy, setSortBy] = useState<"recent" | "views">("recent");
+  const [sortBy, setSortBy] = useState<InspirationVideoSort>("recent");
   const [currentPage, setCurrentPage] = useState(1);
   const PAGE_SIZE = 5;
 
@@ -435,16 +460,10 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
       )
       .map((s) => s.username),
   );
-  const filteredVideos = allVideos.filter((v) => matchingUsernames.has(v.username));
-
-  // Sort
-  if (sortBy === "views") {
-    filteredVideos.sort((a, b) => b.viewCount - a.viewCount);
-  } else {
-    filteredVideos.sort(
-      (a, b) => new Date(b.postedAt).getTime() - new Date(a.postedAt).getTime()
-    );
-  }
+  const filteredVideos = sortInspirationVideos(
+    allVideos.filter((v) => matchingUsernames.has(v.username)),
+    sortBy,
+  );
 
   // Find most recent scrape time across all sources
   const lastUpdated = sources
@@ -483,6 +502,18 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
           <ChevronDown className="w-5 h-5 text-themed/50" />
         )}
       </button>
+
+      {/* Block-scope control strip (see headerAccessory). Deliberately OUTSIDE
+          the AnimatePresence below: whatever scopes the block must stay
+          reachable when the block is collapsed. */}
+      {headerAccessory && (
+        <div
+          data-testid="inspiration-header-accessory"
+          className="flex flex-wrap items-center gap-2 border-t border-themed px-5 py-3"
+        >
+          {headerAccessory}
+        </div>
+      )}
 
       <AnimatePresence>
         {expanded && (
@@ -630,48 +661,21 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
 
               {/* Filter & Sort Controls */}
               {allVideos.length > 0 && (
-                <div className="flex items-center gap-2 flex-wrap">
-                  <select
-                    value={filterCreator}
-                    onChange={(e) => { setFilterCreator(e.target.value); setCurrentPage(1); }}
-                    className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
-                  >
-                    <option value="all">All tracked creators</option>
-                    <option value="campaign">Same campaign</option>
-                    {campaignNicheId ? (
-                      <option value="niche">Same niche</option>
-                    ) : null}
-                    {sources.map((s) => (
-                      <option key={s.id} value={s.username}>
-                        @{s.username} ({s.videos.length})
-                      </option>
-                    ))}
-                  </select>
-                  <div className="flex items-center surface-secondary border border-themed rounded-lg overflow-hidden">
-                    <button
-                        type="button"
-                      onClick={() => setSortBy("recent")}
-                      className={`px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                        sortBy === "recent"
-                          ? "bg-blue-600 text-white"
-                          : "text-themed/60 hover:text-themed"
-                      }`}
-                    >
-                      Most Recent
-                    </button>
-                    <button
-                        type="button"
-                      onClick={() => setSortBy("views")}
-                      className={`px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                        sortBy === "views"
-                          ? "bg-blue-600 text-white"
-                          : "text-themed/60 hover:text-themed"
-                      }`}
-                    >
-                      Most Viewed
-                    </button>
-                  </div>
-                </div>
+                <InspirationGridControls
+                  filterCreator={filterCreator}
+                  onFilterCreator={(value) => {
+                    setFilterCreator(value);
+                    setCurrentPage(1);
+                  }}
+                  sortBy={sortBy}
+                  onSortBy={setSortBy}
+                  sources={sources.map((s) => ({
+                    id: s.id,
+                    username: s.username,
+                    videoCount: s.videos.length,
+                  }))}
+                  campaignNicheId={campaignNicheId}
+                />
               )}
 
               {/* Video Grid */}

@@ -52,18 +52,18 @@ export function planFootageTransition(
   const { creativePhase, editorState, hasVideo, footageApprovedAt, editRevisionCount } = current;
 
   if (action === "HAND_OFF") {
-    if (creativePhase !== "FILMING") {
+    if (creativePhase !== "FILMING" && creativePhase !== "NOT_STARTED") {
       return {
         ok: false,
         status: 409,
-        message: "Only a video in the Filming phase can be handed off for editing.",
+        message: "Only a planned or filming video can be sent to your editor.",
       };
     }
     if (!hasVideo) {
       return {
         ok: false,
         status: 409,
-        message: "Upload your raw footage before handing off for editing.",
+        message: "Upload your clips before sending them to your editor.",
       };
     }
     return {

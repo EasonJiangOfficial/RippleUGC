@@ -31,6 +31,9 @@ import type {
   KpiDelta,
   MomentumRow,
 } from "@/lib/community/dashboard-types";
+// The single compact-number implementation (pure module, no client boundary —
+// see the re-export below).
+import { fmtCompact } from "@/components/leaderboard/format";
 
 // ───────────────────────────── palette ──────────────────────────────────
 //
@@ -48,13 +51,19 @@ export const PLATFORM_COLORS: Record<DashboardPlatform, string> = {
   FACEBOOK: "var(--chart-facebook)",
 } as const;
 
-/** Human labels for the platform discriminator. */
-export const PLATFORM_LABELS: Record<DashboardPlatform, string> = {
-  INSTAGRAM: "Instagram",
-  TIKTOK: "TikTok",
-  YOUTUBE: "YouTube",
-  FACEBOOK: "Facebook",
-} as const;
+/**
+ * Human labels for the platform discriminator — RE-EXPORTED, not defined here.
+ *
+ * The map itself moved to the pure `@/lib/community/platform-labels` module so
+ * that NON-chart surfaces (the creator-facing member view's own stats card)
+ * can name a platform without importing this "use client" recharts bundle and
+ * undoing their deliberate `dynamic(..., { ssr: false })` split. Every existing
+ * `import { PLATFORM_LABELS } from "./chart-kit"` keeps working unchanged.
+ *
+ * Same arrangement, same reason, as `fmtCompact` just below. SERVER components
+ * must import from the pure module directly.
+ */
+export { PLATFORM_LABELS } from "@/lib/community/platform-labels";
 
 /** Stable platform render order (legends, stacks, donuts). */
 export const PLATFORM_ORDER: readonly DashboardPlatform[] = [
@@ -97,15 +106,17 @@ export function seqColor(i: number): string {
 
 // ──────────────────────────── formatters ────────────────────────────────
 
-/** Compact integer formatter (12345 → "12.3K"). */
-export function fmtCompact(n: number): string {
-  const v = Number(n ?? 0);
-  if (!Number.isFinite(v)) return "0";
-  const abs = Math.abs(v);
-  if (abs >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
-  if (abs >= 1_000) return `${(v / 1_000).toFixed(1)}K`;
-  return String(Math.round(v));
-}
+/**
+ * Compact integer formatter (12345 → "12.3K").
+ *
+ * ONE implementation, re-exported: this module had a byte-identical copy of
+ * components/leaderboard/format.ts's `fmtCompact`, and the community creators
+ * roster carried a THIRD (a local `formatNumber`). Every existing
+ * `import { fmtCompact } from ".../chart-kit"` keeps working; surfaces that
+ * only need the number formatter (and not this client/recharts module) import
+ * the pure one directly.
+ */
+export { fmtCompact };
 
 /** Whole-dollar currency ($1,234). */
 export function fmtCurrency(n: number): string {
@@ -215,6 +226,8 @@ interface ChartCardProps {
   height?: number | "auto";
   delay?: number;
   className?: string;
+  /** Stable dashboard-card key — inventory + per-card hide. */
+  cardKey?: string;
   children: ReactNode;
 }
 
@@ -233,6 +246,7 @@ export function ChartCard({
   height = 240,
   delay = 0,
   className,
+  cardKey,
   children,
 }: ChartCardProps) {
   return (
@@ -241,6 +255,7 @@ export function ChartCard({
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1], delay }}
       className={className}
+      data-dashboard-card={cardKey}
     >
       <div className="chart-card h-full flex flex-col p-5 sm:p-6">
         <div className="mb-5 flex items-center gap-3 shrink-0">

@@ -33,7 +33,7 @@ import {
 } from "recharts";
 import { Layers, CalendarDays, UserPlus } from "lucide-react";
 import type { MemberTrendsData } from "@/lib/community/member-view/dashboard-types";
-import { SectionHeading } from "@/app/community/dashboard/charts/TrendsSection";
+import { SectionHeading, trendPairRowClass } from "@/app/community/dashboard/charts/TrendsSection";
 import {
   ChartCard,
   ChartEmpty,
@@ -70,6 +70,11 @@ interface MemberTrendsSectionProps {
   windowControl?: ReactNode;
   /** Heading title override — defaults to the community wording. */
   title?: string;
+  /**
+   * Stable block keys to omit from the pair-row (cadence / joins). Omitted
+   * cards are not mounted, so the leftover sibling goes full width.
+   */
+  hiddenCards?: ReadonlySet<string> | readonly string[];
 }
 
 function windowLabel(window: MemberTrendsData["window"]): string {
@@ -85,7 +90,11 @@ export function MemberTrendsSection({
   trends,
   windowControl,
   title = "Reach & growth over time",
+  hiddenCards,
 }: MemberTrendsSectionProps) {
+  const hidden = hiddenCards instanceof Set
+    ? hiddenCards
+    : new Set(hiddenCards ?? []);
   const { window, viewsByPlatform, cadence, newMembers } = trends;
   const span = windowLabel(window);
 
@@ -113,12 +122,20 @@ export function MemberTrendsSection({
   const membersEmpty =
     allZero(membersData.map((p) => p.joined)) &&
     allZero(membersData.map((p) => p.cumulative));
+  const showViewsTrend = !hidden.has("viewsTrend");
+  const showCadence = !hidden.has("cadence");
+  const showJoins = Boolean(newMembers) && !hidden.has("joins");
+  const pairCount = Number(showCadence) + Number(showJoins);
+  if (!showViewsTrend && pairCount === 0) {
+    return null;
+  }
 
   return (
     <section className="space-y-5">
       <SectionHeading eyebrow="Trends" title={title} action={windowControl} />
 
       {/* (1) Views over time, stacked by platform — full-width lead chart. */}
+      {showViewsTrend && (
       <ChartCard
         title="Views by platform"
         subtitle={`Daily views, stacked by platform · ${span}`}
@@ -126,6 +143,7 @@ export function MemberTrendsSection({
         accent="var(--chart-views)"
         height={300}
         delay={0.05}
+        cardKey="viewsTrend"
       >
         {viewsEmpty ? (
           <ChartEmpty
@@ -222,14 +240,15 @@ export function MemberTrendsSection({
           </ResponsiveContainer>
         )}
       </ChartCard>
+      )}
 
-      {/* 2-up: cadence · new members (NO earnings band — money-free). When the
-          new-members series is absent (campaign scope) the cadence chart takes
-          the full row instead. */}
+      {pairCount > 0 && (
       <div
-        className={`grid grid-cols-1 gap-4 ${newMembers ? "lg:grid-cols-2" : ""}`}
+        data-testid="trend-pair-row"
+        className={trendPairRowClass(pairCount)}
       >
         {/* (2) Posting cadence. */}
+        {showCadence && (
         <ChartCard
           title="Posting cadence"
           subtitle={`Posts per day · ${span}`}
@@ -237,6 +256,7 @@ export function MemberTrendsSection({
           accent="var(--chart-videos)"
           height={220}
           delay={0.1}
+          cardKey="cadence"
         >
           {cadenceEmpty ? (
             <ChartEmpty icon={CalendarDays} message="No posts in this window" />
@@ -283,10 +303,11 @@ export function MemberTrendsSection({
             </ResponsiveContainer>
           )}
         </ChartCard>
+        )}
 
         {/* (4) New members over time — only when the series exists (community
             scope; a campaign cohort has no joins lane). */}
-        {newMembers && (
+        {showJoins && (
         <ChartCard
           title="New members"
           subtitle={`Joins per day + cumulative · ${span}`}
@@ -294,6 +315,7 @@ export function MemberTrendsSection({
           accent="var(--chart-members)"
           height={220}
           delay={0.15}
+          cardKey="joins"
         >
           {membersEmpty ? (
             <ChartEmpty icon={UserPlus} message="No new members in this window" />
@@ -354,6 +376,7 @@ export function MemberTrendsSection({
         </ChartCard>
         )}
       </div>
+      )}
     </section>
   );
 }

@@ -282,6 +282,7 @@ async function attach(postId: string) {
     },
     videoId: "vid-1",
     hashtags: null,
+    description: "New video",
     targetSeeds: [
       { connectedAccountId: "acct-1", platform: "TIKTOK" } as never,
     ],

@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
     user: { findUnique: vi.fn() },
     // Used by requireBrandSession to resolve a non-BRAND user's membership
     // (deterministic findMany — see lib/brand-auth.ts requireOrgSession).
-    brandTeamMember: { findMany: vi.fn() },
+    brandTeamMember: { findMany: vi.fn(), findUnique: vi.fn() },
   },
   inviteTeamMember: vi.fn(),
   listTeam: vi.fn(),

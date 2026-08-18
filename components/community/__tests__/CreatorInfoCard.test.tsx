@@ -4,7 +4,14 @@
  * digest" checkbox (+ its "send test digest now" affordance) is GONE (owner
  * decision 2026-07-16, relocated to the Alerts page's per-creator list) while
  * every other field (phone, weekly meeting, portfolio) still round-trips
- * through /api/community/creators/[id]/info exactly as before.
+ * through `${apiPrefix}/[id]/info` exactly as before.
+ *
+ * PARITY: this card is now mounted by BOTH leader creator-detail pages
+ * (community + brand) via CreatorMemberOpsCard, each passing its own
+ * `apiPrefix`. Every case below therefore runs against BOTH prefixes and
+ * asserts the resolved URL, so a hardcoded `/api/community/...` sneaking back
+ * in (which would make the BRAND card read another org's route family and 403)
+ * fails here rather than in production.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
@@ -65,10 +72,15 @@ function mockGet(over: Partial<{
   });
 }
 
-describe("CreatorInfoCard · digest control removed", () => {
+const PREFIXES = [
+  "/api/community/creators",
+  "/api/brand/creators",
+] as const;
+
+describe.each(PREFIXES)("CreatorInfoCard [%s] · digest control removed", (apiPrefix) => {
   it("never renders the 'Daily Discord digest' checkbox or label", async () => {
     mockGet();
-    render(<CreatorInfoCard memberId="m1" />);
+    render(<CreatorInfoCard memberId="m1" apiPrefix={apiPrefix} />);
     expect(await screen.findByText("member@example.com")).toBeInTheDocument();
 
     expect(screen.queryByText("Daily Discord digest")).not.toBeInTheDocument();
@@ -77,7 +89,7 @@ describe("CreatorInfoCard · digest control removed", () => {
 
   it("never renders the 'Send test digest now' affordance", async () => {
     mockGet();
-    render(<CreatorInfoCard memberId="m1" />);
+    render(<CreatorInfoCard memberId="m1" apiPrefix={apiPrefix} />);
     await screen.findByText("member@example.com");
 
     expect(
@@ -85,17 +97,24 @@ describe("CreatorInfoCard · digest control removed", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("reads this org's OWN info route on mount (never the other side's)", async () => {
+    mockGet();
+    render(<CreatorInfoCard memberId="m1" apiPrefix={apiPrefix} />);
+    await screen.findByText("member@example.com");
+    expect(fetchMock).toHaveBeenCalledWith(`${apiPrefix}/m1/info`);
+  });
+
   it("save PATCH payload omits discordDigestEnabled entirely", async () => {
     mockGet({ phone: "555-1234" });
     fetchMock.mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ ok: true }) });
-    render(<CreatorInfoCard memberId="m1" />);
+    render(<CreatorInfoCard memberId="m1" apiPrefix={apiPrefix} />);
     await screen.findByText("member@example.com");
 
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
       expect(fetchMock).toHaveBeenLastCalledWith(
-        "/api/community/creators/m1/info",
+        `${apiPrefix}/m1/info`,
         expect.objectContaining({ method: "PATCH" }),
       ),
     );
@@ -111,7 +130,7 @@ describe("CreatorInfoCard · digest control removed", () => {
   });
 });
 
-describe("CreatorInfoCard · other fields still work", () => {
+describe.each(PREFIXES)("CreatorInfoCard [%s] · other fields still work", (apiPrefix) => {
   it("loads and edits phone/meeting/portfolio, saving the new values", async () => {
     mockGet({
       phone: "555-0000",
@@ -120,7 +139,7 @@ describe("CreatorInfoCard · other fields still work", () => {
       portfolioUrl: "https://example.com/portfolio",
     });
     fetchMock.mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ ok: true }) });
-    render(<CreatorInfoCard memberId="m1" />);
+    render(<CreatorInfoCard memberId="m1" apiPrefix={apiPrefix} />);
 
     const phoneInput = await screen.findByLabelText("Phone");
     expect(phoneInput).toHaveValue("555-0000");
@@ -130,7 +149,7 @@ describe("CreatorInfoCard · other fields still work", () => {
 
     await waitFor(() =>
       expect(fetchMock).toHaveBeenLastCalledWith(
-        "/api/community/creators/m1/info",
+        `${apiPrefix}/m1/info`,
         expect.objectContaining({
           method: "PATCH",
           body: JSON.stringify({

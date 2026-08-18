@@ -50,6 +50,8 @@ interface DashboardChartsProps {
    * single campaign and adds the videos-per-platform tile in Content.
    */
   variant?: DashboardVariant;
+  /** Org-hidden cards. `"trends"` drops the band; children reflow the pair-rows. */
+  hiddenCards?: ReadonlySet<string> | readonly string[];
 }
 
 export default function DashboardCharts({
@@ -61,9 +63,14 @@ export default function DashboardCharts({
   onWindowChange,
   isRefreshing,
   variant = "community",
+  hiddenCards,
 }: DashboardChartsProps) {
+  const hidden = hiddenCards instanceof Set
+    ? hiddenCards
+    : new Set(hiddenCards ?? []);
   return (
     <div className="space-y-10">
+      {!hidden.has("trends") && (
       <TrendsSection
         trends={trends}
         // A brand tracks its CREATORS, not its own spend curve — drop the
@@ -78,6 +85,7 @@ export default function DashboardCharts({
         // The "Engagement rate" over-time card renders on BOTH leader
         // dashboards (brand first; community gained it in the parity pass).
         showEngagementRate
+        hiddenCards={hidden}
         windowControl={
           <WindowToggle
             value={window}
@@ -86,7 +94,10 @@ export default function DashboardCharts({
           />
         }
       />
-      <CreatorsSection creators={creators} />
+      )}
+      {!hidden.has("roster") && (
+        <CreatorsSection creators={creators} hiddenCards={hidden} />
+      )}
       {/* Campaigns band — BRAND ONLY. The community "Program performance" /
           "Campaign performance — Views per campaign across all members
           (top 8)" band was REMOVED on owner request 2026-07-17: a community
@@ -97,6 +108,7 @@ export default function DashboardCharts({
       {variant === "brand" && campaigns && (
         <CampaignsSection campaigns={campaigns} variant={variant} />
       )}
+      {!hidden.has("content") && (
       <ContentSection
         content={content}
         variant={variant}
@@ -106,7 +118,9 @@ export default function DashboardCharts({
         // member-facing view uses ContentSection directly (no flag) and keeps
         // its static top-videos grid.
         platformMixOnly
+        hiddenCards={hidden}
       />
+      )}
     </div>
   );
 }

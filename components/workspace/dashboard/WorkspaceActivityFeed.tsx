@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { Activity, Film } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
 import { VideoThumbnail } from "@/components/posts/VideoThumbnail";
 import type { WorkspaceActivityItem } from "./types";
 import { formatActivityTime } from "./format";
@@ -29,27 +28,27 @@ export function WorkspaceActivityFeed({
   onSelect,
 }: WorkspaceActivityFeedProps) {
   return (
-    <GlassCard>
-      <div className="mb-4 flex items-center gap-2">
-        <Activity className="h-4 w-4 text-[var(--glass-text-dim)]" />
-        <h2 className="text-sm font-semibold text-themed">{title}</h2>
+    <section className="surface-card p-5">
+      <div className="flex items-center gap-2">
+        <Activity className="h-4 w-4 shrink-0 text-themed-dim" aria-hidden="true" />
+        <h2 className="text-heading-3 text-themed">{title}</h2>
       </div>
       {loading ? (
-        <ul className="space-y-3">
+        <ul className="mt-4 space-y-px" aria-busy="true">
           {[0, 1, 2, 3].map((i) => (
-            <li key={i} className="h-12 animate-pulse rounded-lg bg-[var(--surface-secondary)]" />
+            <li key={i} className="h-12 bg-[var(--surface-secondary)]" />
           ))}
         </ul>
       ) : items.length === 0 ? (
-        <p className="text-sm text-[var(--glass-text-muted)]">{emptyMessage}</p>
+        <p className="mt-4 text-body-sm text-themed-muted">{emptyMessage}</p>
       ) : (
-        <ul className="space-y-2">
+        <ul className="mt-4 divide-y divide-[var(--hairline)] border-y border-[var(--hairline)]">
           {items.map((item) => {
             const hasThumb = Boolean(item.thumbnailVideoId);
             const row = (
-              <div className="flex items-start gap-3 text-sm">
+              <div className="flex items-start gap-3 text-body-sm">
                 {hasThumb && (
-                  <div className="h-10 w-10 shrink-0 overflow-hidden rounded-md bg-black/5 dark:bg-white/10">
+                  <div className="h-10 w-10 shrink-0 overflow-hidden bg-[var(--surface-secondary)]">
                     {item.thumbnailVideoId ? (
                       <VideoThumbnail
                         videoId={item.thumbnailVideoId}
@@ -65,10 +64,10 @@ export function WorkspaceActivityFeed({
                 <div className="min-w-0 flex-1">
                   <p className="text-themed">{item.message}</p>
                   {(item.subtitle || item.durationLabel) && (
-                    <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-[var(--glass-text-muted)]">
+                    <p className="mt-1 flex flex-wrap items-center gap-x-2 font-mono text-micro uppercase text-themed-muted">
                       {item.subtitle && <span className="truncate">{item.subtitle}</span>}
                       {item.subtitle && item.durationLabel && (
-                        <span aria-hidden className="text-[var(--glass-text-dim)]">·</span>
+                        <span aria-hidden className="text-themed-dim">·</span>
                       )}
                       {item.durationLabel && (
                         <span className="tabular-nums">{item.durationLabel}</span>
@@ -77,7 +76,7 @@ export function WorkspaceActivityFeed({
                   )}
                 </div>
                 <time
-                  className="shrink-0 text-xs tabular-nums text-[var(--glass-text-dim)]"
+                  className="shrink-0 font-mono text-micro uppercase tabular-nums text-themed-dim"
                   dateTime={item.timestamp}
                 >
                   {formatActivityTime(item.timestamp)}
@@ -86,11 +85,12 @@ export function WorkspaceActivityFeed({
             );
 
             const canOpen = Boolean(onSelect && item.post);
-            const wrapperClass =
-              "rounded-lg border border-transparent px-2 py-1.5 transition hover:border-[var(--glass-border)] hover:bg-[var(--surface-secondary)]";
 
             return (
-              <li key={item.id} className={wrapperClass}>
+              <li
+                key={item.id}
+                className="px-1 py-2.5 transition-colors duration-state ease-state hover:bg-[var(--surface-secondary)]"
+              >
                 {canOpen ? (
                   <button
                     type="button"
@@ -111,6 +111,6 @@ export function WorkspaceActivityFeed({
           })}
         </ul>
       )}
-    </GlassCard>
+    </section>
   );
 }

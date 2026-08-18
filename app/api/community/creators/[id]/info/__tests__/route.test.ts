@@ -1,3 +1,12 @@
+/**
+ * End-to-end cover for the COMMUNITY info route: the real route file + the real
+ * shared handler (lib/org/member-ops-http.ts) behind it, with only prisma and
+ * the leader guard mocked. The lens-agnostic behaviour is also pinned directly
+ * on the shared module (lib/org/__tests__/member-ops-http.test.ts) and the
+ * brand twin's delegation in app/api/__tests__/member-ops-lens-parity.test.ts;
+ * this file stays as the wired-up proof that the community lens still works
+ * through the extracted module, not just in isolation.
+ */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -86,6 +95,10 @@ describe("GET /info", () => {
         meetingDayOfWeek: 3,
         meetingTime: "14:00",
         portfolioUrl: null,
+        // A membership row that predates the column reads null and the GET
+        // carries null — the tracker's Notes dropdown renders that as "—"
+        // rather than crashing on an absent key.
+        personalBrand: null,
       },
       email: "member@x.com",
       suggestedPortfolioUrl: "https://jane.rippleugc.com",
@@ -203,5 +216,104 @@ describe("PATCH /info — portfolioUrl scheme hardening (httpUrlSchema)", () => 
     expect(mockMembershipUpdate.mock.calls[0][0].data).toEqual({
       portfolioUrl: "https://valid.example/x",
     });
+  });
+});
+
+describe("PATCH /info — personalBrand (free text: bounded + cleaned)", () => {
+  it("saves a personal brand", async () => {
+    const res = await PATCH(
+      patchReq({ personalBrand: "Wander & Co." }),
+      params("u1"),
+    );
+    expect(res.status).toBe(200);
+    expect(mockMembershipUpdate.mock.calls[0][0].data).toEqual({
+      personalBrand: "Wander & Co.",
+    });
+  });
+
+  it("maps an empty string to null (clearing the field)", async () => {
+    await PATCH(patchReq({ personalBrand: "" }), params("u1"));
+    expect(mockMembershipUpdate.mock.calls[0][0].data).toEqual({
+      personalBrand: null,
+    });
+  });
+
+  it("400s over-long input and does NOT write a truncated value", async () => {
+    const res = await PATCH(
+      patchReq({ personalBrand: "b".repeat(201) }),
+      params("u1"),
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "Personal brand must be 200 characters or fewer",
+    });
+    expect(mockMembershipUpdate).not.toHaveBeenCalled();
+  });
+
+  it("accepts input exactly at the 200-character boundary", async () => {
+    const res = await PATCH(
+      patchReq({ personalBrand: "b".repeat(200) }),
+      params("u1"),
+    );
+    expect(res.status).toBe(200);
+    expect(mockMembershipUpdate.mock.calls[0][0].data).toEqual({
+      personalBrand: "b".repeat(200),
+    });
+  });
+
+  it("strips control characters and collapses the whitespace they leave", async () => {
+    await PATCH(
+      patchReq({ personalBrand: "  Acme\n\tStudios\u0000  " }),
+      params("u1"),
+    );
+    expect(mockMembershipUpdate.mock.calls[0][0].data).toEqual({
+      personalBrand: "Acme Studios",
+    });
+  });
+
+  it("strips the INVISIBLE bidi marks that would reorder the rendered text", async () => {
+    // U+202E (RIGHT-TO-LEFT OVERRIDE) renders the text after it in reverse, so
+    // a stored value could otherwise display as something other than itself in
+    // the leader's roster. Zero-width characters go the same way.
+    await PATCH(
+      patchReq({ personalBrand: `Acme\u202E\u200Bgpj.exe` }),
+      params("u1"),
+    );
+    expect(mockMembershipUpdate.mock.calls[0][0].data).toEqual({
+      personalBrand: "Acme gpj.exe",
+    });
+  });
+
+  it("counts length AFTER cleaning, so padding cannot be used to force a 400", async () => {
+    await PATCH(
+      patchReq({ personalBrand: `${"b".repeat(200)}\u200B\u200B` }),
+      params("u1"),
+    );
+    expect(mockMembershipUpdate.mock.calls[0][0].data).toEqual({
+      personalBrand: "b".repeat(200),
+    });
+  });
+
+  it("is a true partial PATCH: omitting it leaves the column untouched", async () => {
+    await PATCH(patchReq({ phone: "111" }), params("u1"));
+    expect(mockMembershipUpdate.mock.calls[0][0].data).toEqual({ phone: "111" });
+    expect(mockMembershipUpdate.mock.calls[0][0].data).not.toHaveProperty(
+      "personalBrand",
+    );
+  });
+
+  it("returns a stored personal brand on the GET", async () => {
+    mockMembershipFindUnique.mockResolvedValue({
+      id: "m1",
+      phone: null,
+      meetingDayOfWeek: null,
+      meetingTime: null,
+      portfolioUrl: null,
+      personalBrand: "Wander & Co.",
+    });
+    const body = (await (
+      await GET(new NextRequest("https://app/x"), params("u1"))
+    ).json()) as { info: { personalBrand: string | null } };
+    expect(body.info.personalBrand).toBe("Wander & Co.");
   });
 });

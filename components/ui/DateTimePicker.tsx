@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef, useEffect, useCallback, useId, useMemo } from "react";
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useId, useMemo } from "react";
 import { createPortal } from "react-dom";
 import {
   Calendar,
@@ -32,6 +32,7 @@ import {
   isTodayCell,
   parseDatetimeLocal,
 } from "@/lib/calendar-grid";
+import { computePopoverPlacement } from "@/lib/popover-placement";
 
 // Default lead is 0 (any future time accepted). Callers pass `minLeadMinutes`
 // to enforce a buffer — e.g., the post planner sets this to 5 when warmup is
@@ -274,12 +275,24 @@ export function DateTimePicker({
     return () => cancelAnimationFrame(id);
   }, [isOpen]);
 
-  // Escape closes and hands focus back to the trigger. (Previously the picker
-  // had no key handling at all — every caller gains this.)
+  // Escape closes. PINNED (click, or keyboard-opened) also hands focus back
+  // to the trigger and stops the key from reaching anything else — that's
+  // correct because focus is plausibly inside the popover.
+  //
+  // UNPINNED (hover preview, via `openOnHover`): the user never asked for
+  // this popover, so Escape wasn't aimed at it either — close the preview
+  // only, no stopPropagation, no focus move, and let the key keep travelling
+  // to whatever it was actually meant for (a modal, a slideout — several of
+  // which listen on `window` for Escape and would otherwise never see it,
+  // since `document` precedes `window` in the bubble path).
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      if (!pinnedRef.current) {
+        closePicker();
+        return;
+      }
       e.stopPropagation();
       closePicker();
       triggerRef.current?.focus();
@@ -300,13 +313,17 @@ export function DateTimePicker({
     }
   }, [value]);
 
-  // Calculate popover position
+  // Only a fallback for the very first measurement (before `popoverRef` has
+  // a rendered height to read) — never the placement source of truth. The
+  // hardcoded estimate standing in for the real height forever was the bug.
+  const POPOVER_HEIGHT_FALLBACK = 420;
+
+  // Calculate popover position — shares `computePopoverPlacement` with
+  // StatusPicker's menu so both popovers get the "never overlap the
+  // trigger" guarantee from one place.
   const updatePosition = useCallback(() => {
     if (!triggerRef.current) return;
     const rect = triggerRef.current.getBoundingClientRect();
-    const popoverHeight = 420;
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const showAbove = spaceBelow < popoverHeight && rect.top > popoverHeight;
 
     // Cap the popover width at 380px so it stays the compact original
     // size even when the trigger is inside a very wide container (e.g.
@@ -316,27 +333,28 @@ export function DateTimePicker({
     const triggerWidth = Math.max(rect.width, 320);
     const cappedWidth = Math.min(triggerWidth, 380);
 
-    // Clamp to the viewport. `left: rect.left` alone is fine for a trigger in a
-    // wide form, but not for one in a narrow, RIGHT-ALIGNED table column — the
-    // planner's date cell sits ~1215px into a 1440px viewport, so an unclamped
-    // popover ran 94px off-screen and took the Time tab, the Fri/Sat columns
-    // and half the quick picks with it. Mirrors StatusPicker.computePosition.
-    const GUTTER = 8;
-    const viewportW = typeof window === "undefined" ? 1024 : window.innerWidth;
-    let left = rect.left;
-    if (left + cappedWidth + GUTTER > viewportW) {
-      left = Math.max(GUTTER, viewportW - cappedWidth - GUTTER);
-    }
-    if (left < GUTTER) left = GUTTER;
+    // Measure the popover's ACTUAL rendered height — it's already in the
+    // DOM (portaled to document.body) by the time this runs. `offsetHeight`,
+    // NOT `getBoundingClientRect().height`: the popover opens with
+    // framer-motion's `initial={{ scale: 0.98 }}`, already applied at this
+    // first paint, and a rect's height includes that transform —
+    // undercounting the settled height by ~2% and placing the panel just far
+    // enough into the trigger to reproduce the exact bug being fixed here.
+    // `offsetHeight` is the untransformed layout box, immune to it.
+    const measuredHeight = popoverRef.current?.offsetHeight;
+    const popoverHeight =
+      measuredHeight && measuredHeight > 0 ? measuredHeight : POPOVER_HEIGHT_FALLBACK;
 
-    setPopoverPos({
-      top: showAbove ? rect.top - popoverHeight - 4 : rect.bottom + 4,
-      left,
-      width: cappedWidth,
-    });
+    const { top, left } = computePopoverPlacement(
+      rect,
+      { width: cappedWidth, height: popoverHeight },
+      { width: window.innerWidth, height: window.innerHeight },
+    );
+
+    setPopoverPos({ top, left, width: cappedWidth });
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (isOpen) {
       updatePosition();
       window.addEventListener("scroll", updatePosition, true);

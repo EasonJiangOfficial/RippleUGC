@@ -8,7 +8,9 @@
  *   - has an entry today          → "Logged today" (small green dot)
  *   - has an entry, but stale      → "Last update Nd ago", text-themed-dim
  *   - stale ≥PROGRESS_LOG_STALE_DAYS → same text, amber/warning tone
- *   - no entry ever                → "No updates yet", text-themed-dim, no icon
+ *   - no entry ever                → NOTHING (owner, 2026-08-14: "remove all
+ *     the unnecessary fluff like … no updates yet"). An absent update is not
+ *     news; the row should stay quiet rather than announce the emptiness.
  */
 import {
   computeProgressLogFreshness,
@@ -23,7 +25,7 @@ export function ProgressLogFreshnessChip({
   const freshness = computeProgressLogFreshness(latestEntry?.entryDate ?? null);
 
   if (freshness.kind === "never") {
-    return <span className="text-xs text-themed-dim">No updates yet</span>;
+    return null;
   }
 
   if (freshness.kind === "today") {

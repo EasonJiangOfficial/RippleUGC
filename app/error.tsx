@@ -22,6 +22,13 @@ export default function Error({
   // A stale-deploy chunk-load failure needs a hard reload, not a soft reset.
   const chunk = isChunkLoadError(error.name, error.message);
 
+  // 2026-08-09: the non-chunk copy used to end "there's nothing you need to
+  // do". It reached a creator who was blocked mid-task on /posts/create
+  // ("it won't allow me to schedule/post it") and told them to sit tight. This
+  // card only ever appears when the user IS stuck, so it now says the two true
+  // things instead: their saved work is safe, and this needs an action from
+  // them. Kept verbatim-identical to app/posts/create/error.tsx and
+  // app/global-error.tsx, which is the standing rule for these three.
   return (
     <div className="flex min-h-[60vh] items-center justify-center p-6">
       <div className="max-w-md w-full rounded-2xl border border-red-200 dark:border-red-900/50 bg-white dark:bg-gray-900 p-8 text-center shadow-lg">
@@ -36,7 +43,7 @@ export default function Error({
         <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">
           {chunk
             ? "The app was updated in the background. Reload to get the latest version."
-            : "This glitch was reported to us automatically — there's nothing you need to do. Try again, or head back to your dashboard."}
+            : "We've logged this automatically. Your saved work is safe — but this page won't work until it clears, so please try again. If it keeps happening, reload the page or head back to your dashboard."}
         </p>
         <div className="flex gap-3 justify-center">
           <button

@@ -406,7 +406,17 @@ export async function GET(req: NextRequest, { params }: Params) {
     }
 
     if (shouldEnqueueVideoMirror(row)) {
-      await enqueueVideoMirror({
+      // The return value is deliberately OBSERVED rather than discarded.
+      // `enqueueVideoMirror` never throws (by design — see its doc), so a
+      // dropped job used to be indistinguishable from a queued one right here:
+      // this branch answered `preparing` either way and the client polled for
+      // 58 s regardless. Logging the false case is what makes "the user saw
+      // Preparing but nothing was ever working on it" a greppable event
+      // instead of an inference. Still NOT an error to the caller: a mirror we
+      // could not queue is retried on the very next play (no
+      // `videoMirrorAttemptedAt` is stamped), so failing the request would
+      // turn a recoverable side-effect miss into a user-visible outage.
+      const queued = await enqueueVideoMirror({
         videoId: row.id,
         source,
         // TikTok has no CDN url to hand the worker (see module doc) — only
@@ -418,6 +428,12 @@ export async function GET(req: NextRequest, { params }: Params) {
         // Redis jobs — nothing on this path spawns yt-dlp any more.
         strategy: "yt-dlp",
       });
+
+      if (!queued) {
+        console.warn(
+          `[video-mirror] play route could NOT confirm a mirror job for ${source}/${row.id} — answering "preparing" anyway, but this play has nothing working on it`,
+        );
+      }
 
       if (probe) {
         return NextResponse.json(

@@ -15,6 +15,7 @@ const WEEKLY_GOAL_SELECT = {
   weekStartDate: true,
   dueDate: true,
   completedAt: true,
+  completedByUserId: true,
 } as const;
 
 type WeeklyGoalRow = {
@@ -25,6 +26,7 @@ type WeeklyGoalRow = {
   weekStartDate: Date;
   dueDate: Date;
   completedAt: Date | null;
+  completedByUserId?: string | null;
 };
 
 export function weekStartUtc(d: Date): Date {
@@ -43,6 +45,10 @@ export type WeeklyGoalView = CreatorTodoView & {
   weekStartDate: string;
   brandId: string | null;
   assigned: boolean;
+  /** null = the creator completed it themselves; non-null = a leader did, on their behalf. */
+  completedByUserId: string | null;
+  /** Resolved display name for {@link completedByUserId} — see {@link attachCompletedByNames}. Null until resolved. */
+  completedByName: string | null;
 };
 
 function toView(g: WeeklyGoalRow, now: Date): WeeklyGoalView {
@@ -57,7 +63,29 @@ function toView(g: WeeklyGoalRow, now: Date): WeeklyGoalView {
     status: stepStatus(g.dueDate, g.completedAt, now),
     brandId: g.brandId,
     assigned: g.brandId !== null,
+    completedByUserId: g.completedByUserId ?? null,
+    completedByName: null,
   };
+}
+
+/**
+ * Resolves {@link WeeklyGoalView.completedByName} for every goal that carries
+ * a `completedByUserId`, in ONE batched query (not per-goal) — mirrors
+ * `completedByName` resolution in lib/community/roadmap.ts for the identical
+ * roadmap-step attribution. Mutates and returns the same array.
+ */
+async function attachCompletedByNames(goals: WeeklyGoalView[]): Promise<WeeklyGoalView[]> {
+  const ids = [...new Set(goals.map((g) => g.completedByUserId).filter((id): id is string => !!id))];
+  if (ids.length === 0) return goals;
+  const completers = await prisma.user.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, name: true },
+  });
+  const nameById = new Map(completers.map((c) => [c.id, c.name]));
+  for (const g of goals) {
+    if (g.completedByUserId) g.completedByName = nameById.get(g.completedByUserId) ?? null;
+  }
+  return goals;
 }
 
 function compareGoals(a: WeeklyGoalView, b: WeeklyGoalView): number {
@@ -88,13 +116,37 @@ export interface OrgWeeklyGoalSummary {
   goals: WeeklyGoalView[];
 }
 
+/**
+ * The ORG-WIDE To-Dos + Weekly Goals MASTER toggle, expressed as a `WeeklyGoal`
+ * where-fragment (owner, 2026-08-09 — `User.todosAndWeeklyGoalsEnabled`).
+ *
+ * A goal is in effect when EITHER it is the creator's own personal goal
+ * (`brandId = null` — cross-org, theirs, and never an org's to remove) OR the
+ * org that assigned it still has the feature switched on. `{ not: false }`
+ * rather than `true` so a NULL/absent column reads as enabled, matching the
+ * fail-open rule in lib/org/todos-weekly-goals-guard.ts.
+ *
+ * Applied at the QUERY, not in the UI: a disabled org's assigned goals are
+ * never selected and never serialized, so the member payload, the dashboard
+ * cards, the reminder sweeps and the manager digest all stop seeing them at
+ * once, and no deep link or direct fetch can reach them.
+ */
+function inEffectGoalWhere() {
+  return {
+    OR: [
+      { brandId: null },
+      { brand: { todosAndWeeklyGoalsEnabled: { not: false } } },
+    ],
+  };
+}
+
 /** All goals for a creator (personal + assigned). Used by digests/reminders. */
 export async function getWeeklyGoalsForCreator(
   creatorId: string,
   now: Date = new Date(),
 ): Promise<WeeklyGoalView[]> {
   const rows = await prisma.weeklyGoal.findMany({
-    where: { creatorId },
+    where: { creatorId, ...inEffectGoalWhere() },
     select: WEEKLY_GOAL_SELECT,
   });
   return rows.map((g) => toView(g, now)).sort(compareGoals);
@@ -118,7 +170,7 @@ export async function getCurrentWeekGoalsForCreator(
 ): Promise<WeeklyGoalView[]> {
   const start = weekStartUtc(now);
   const rows = await prisma.weeklyGoal.findMany({
-    where: { creatorId, weekStartDate: start },
+    where: { creatorId, weekStartDate: start, ...inEffectGoalWhere() },
     select: WEEKLY_GOAL_SELECT,
   });
   return rows.map((g) => toView(g, now)).sort(compareGoals);
@@ -134,7 +186,7 @@ export async function getAssignedWeeklyGoalsForLeader(
     where: { brandId, creatorId },
     select: WEEKLY_GOAL_SELECT,
   });
-  return rows.map((g) => toView(g, now)).sort(compareGoals);
+  return attachCompletedByNames(rows.map((g) => toView(g, now)).sort(compareGoals));
 }
 
 /** Dashboard summaries grouped by org (current week only). */
@@ -143,12 +195,33 @@ export async function getAssignedWeeklyGoalSummariesForMember(
   now: Date = new Date(),
 ): Promise<OrgWeeklyGoalSummary[]> {
   const weekStart = weekStartUtc(now);
+  // Only orgs the member still belongs to AND that still have the To-Dos +
+  // Weekly Goals feature switched on (owner, 2026-08-09). Filtered per-ORG at
+  // the aggregation, not in the tab bar: one org disabling the feature must not
+  // blank out another org's assigned goals, and a disabled org's rows are never
+  // queried, so they cannot reach the browser through any path.
   const memberships = await prisma.brandMembership.findMany({
     where: { creatorId: memberId },
-    select: { brandId: true, brand: { select: { name: true, brandName: true, orgType: true } } },
+    select: {
+      brandId: true,
+      brand: {
+        select: {
+          name: true,
+          brandName: true,
+          orgType: true,
+          todosAndWeeklyGoalsEnabled: true,
+          showMemberDashboardTodos: true,
+        },
+      },
+    },
   });
-  if (memberships.length === 0) return [];
-  const brandIds = memberships.map((m) => m.brandId);
+  const enabledMemberships = memberships.filter(
+    (m) =>
+      m.brand.todosAndWeeklyGoalsEnabled !== false &&
+      m.brand.showMemberDashboardTodos !== false,
+  );
+  if (enabledMemberships.length === 0) return [];
+  const brandIds = enabledMemberships.map((m) => m.brandId);
 
   const rows = await prisma.weeklyGoal.findMany({
     where: {
@@ -159,15 +232,24 @@ export async function getAssignedWeeklyGoalSummariesForMember(
     select: WEEKLY_GOAL_SELECT,
   });
   if (rows.length === 0) return [];
+  const viewById = new Map(
+    (await attachCompletedByNames(rows.map((r) => toView(r, now)))).map((v) => [v.id, v]),
+  );
 
   const nameByBrand = new Map(
-    memberships.map((m) => [m.brandId, { name: m.brand.brandName ?? m.brand.name ?? "your team", orgType: m.brand.orgType }]),
+    enabledMemberships.map((m) => [
+      m.brandId,
+      {
+        name: m.brand.brandName ?? m.brand.name ?? "your team",
+        orgType: m.brand.orgType,
+      },
+    ]),
   );
   const byBrand = new Map<string, WeeklyGoalView[]>();
   for (const r of rows) {
     if (!r.brandId) continue;
     const list = byBrand.get(r.brandId) ?? [];
-    list.push(toView(r, now));
+    list.push(viewById.get(r.id)!);
     byBrand.set(r.brandId, list);
   }
 
@@ -288,6 +370,21 @@ export async function updateAssignedWeeklyGoal(
   return res.count > 0;
 }
 
+/**
+ * Creator marks one of THEIR OWN goals complete/incomplete.
+ *
+ * Gated on {@link inEffectGoalWhere}: a PERSONAL goal (`brandId = null`) is
+ * always writable — an org toggle must never reach into a creator's own list —
+ * while an ASSIGNED goal stops matching once its org switched the feature off,
+ * so the route 404s exactly as it does for a goal that does not exist. This is
+ * the ONE member write path for assigned goals; without the filter the tab
+ * could be withdrawn and a direct PATCH would still land.
+ *
+ * Always writes `completedByUserId: null` — a SELF-completion, by definition,
+ * is never leader-attributed. This is also what clears a stale leader
+ * attribution when the creator re-checks a goal a leader had marked done, or
+ * unchecks one entirely.
+ */
 export async function setWeeklyGoalCompletion(
   goalId: string,
   ownerId: string,
@@ -295,8 +392,44 @@ export async function setWeeklyGoalCompletion(
   now: Date = new Date(),
 ): Promise<boolean> {
   const res = await prisma.weeklyGoal.updateMany({
-    where: { id: goalId, creatorId: ownerId },
-    data: { completedAt: completed ? now : null },
+    where: { id: goalId, creatorId: ownerId, ...inEffectGoalWhere() },
+    data: { completedAt: completed ? now : null, completedByUserId: null },
+  });
+  return res.count > 0;
+}
+
+/**
+ * LEADER marks an ASSIGNED goal complete/incomplete for the target creator —
+ * the leader-mutation twin of {@link setWeeklyGoalCompletion}. Owner: "I
+ * should be able to change the completion status of all these weekly goals
+ * ... on the team side, not only creator side."
+ *
+ * `brandId: orgId` (never null) scopes this to goals THIS org assigned —
+ * mirrors `updateAssignedWeeklyGoal`/`deleteAssignedWeeklyGoal` exactly, so a
+ * personal goal (brandId null) or one assigned by a DIFFERENT org can never
+ * match, and the caller's own `requireOrgMember` tenancy check (the calling
+ * route) is what makes a stepId+memberId pair from another org 404 rather
+ * than silently no-op. `inEffectGoalWhere` still applies (an org that
+ * switched the feature off cannot reach into rows it can no longer serve).
+ *
+ * Writes `completedByUserId: actingUserId` on completion (the attribution
+ * signal a coaching product needs — self- vs coach-completion), and clears it
+ * to null on un-completion (there is no "who un-did it" concept to preserve).
+ */
+export async function setWeeklyGoalCompletionForLeader(
+  goalId: string,
+  orgId: string,
+  creatorId: string,
+  completed: boolean,
+  actingUserId: string,
+  now: Date = new Date(),
+): Promise<boolean> {
+  const res = await prisma.weeklyGoal.updateMany({
+    where: { id: goalId, brandId: orgId, creatorId, ...inEffectGoalWhere() },
+    data: {
+      completedAt: completed ? now : null,
+      completedByUserId: completed ? actingUserId : null,
+    },
   });
   return res.count > 0;
 }

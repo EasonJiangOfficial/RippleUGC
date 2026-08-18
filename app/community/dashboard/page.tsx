@@ -9,8 +9,9 @@
  *
  *   Header (name · members · refresh)
  *   → Overview band (shared BrandOverviewSection, variant="community":
- *     Members · Videos · Views · Audience tiles, range-filterable — no Cycle
- *     tab, no Payouts tile; fetches /api/community/overview)
+ *     Members · Videos · Views · Audience · Payouts tiles, range-filterable —
+ *     no Cycle tab; fetches the leader-gated /api/community/overview, whose
+ *     payouts total is the leader-only "earned by members" figure)
  *   → Trends · Creators · Content (the shared chart sections, with the
  *     month-grid posting calendar + engagement-rate graph + platform-mix
  *     Content band, exactly like the brand side)
@@ -25,7 +26,9 @@
  * REMOVED on owner request: the Brand-breakdown card (inside the Campaigns
  * band — "this doesn't make sense") and the bottom Members table (the unified
  * leaderboard already covers every member; its "View as" action now lives on
- * the leaderboard rows via `onSelect`).
+ * the leaderboard cards/rows as the explicit `onViewAs` control, beside the
+ * primary click that opens the member's detail page — the same pair of
+ * affordances the brand dashboard's leaderboard offers).
  *
  * The Campaigns band itself (community-only "Program performance" / per-
  * campaign views ranking) was REMOVED ENTIRELY on owner request 2026-07-17
@@ -61,6 +64,7 @@ import {
   type OverviewPeriod,
 } from "@/lib/brand/overview-period";
 import { AlertNotificationStrip } from "@/components/alerts/AlertNotificationStrip";
+import { CreatorRemindersDueCard } from "@/components/org/CreatorRemindersDueCard";
 import { CommunityRoadmapOverview } from "@/components/community/CommunityRoadmapOverview";
 import { EditorProductivitySection } from "@/components/community/EditorProductivitySection";
 import { BrandOverviewSection } from "@/app/brand/dashboard/BrandOverviewSection";
@@ -81,8 +85,10 @@ interface DashboardData {
   // lib/dashboard/org-dashboard.ts). The shared `DashboardCharts` component's
   // `campaigns` prop is optional for exactly this reason.
   content: ContentData;
-  /** All-time views ranking (money-free), FULL roster; rows carry @handles. */
+  /** All-time views ranking (money-free), FULL roster. Rows carry `accounts`
+   *  in the PAYLOAD; no leaderboard view renders the @handles. */
   leaderboard: CommunityLeaderboardEntry[];
+  hiddenBlocks?: string[];
 }
 
 const DashboardCharts = dynamic(() => import("./charts/DashboardCharts"), {
@@ -330,6 +336,8 @@ export default function CommunityDashboardPage() {
     return <DashboardSkeleton />;
   }
 
+  const hidden = new Set(data.hiddenBlocks ?? []);
+
   return (
     <div className="space-y-10">
       {/* Header */}
@@ -372,15 +380,24 @@ export default function CommunityDashboardPage() {
           MONEY-FREE: community alert rows carry no pay data. */}
       <AlertNotificationStrip variant="community" />
 
+      {/* Per-creator reminders this team set that have come due today (or
+          earlier). The SAME card the brand dashboard mounts — a manager's
+          private to-do about a student is not a side-specific feature. Renders
+          NOTHING unless somebody here scheduled something. */}
+      <CreatorRemindersDueCard variant="community" />
+
       {/* OVERVIEW band — the brand dashboard's range-filterable hero tiles
-          (shared component), money-free community variant: Members · Videos ·
-          Views · Audience with All time/Day/Week/Month/Custom tabs (no Cycle,
-          no Payouts). Replaces the fixed all-time HeroKpiRow (brand parity —
-          the brand page made the same swap). */}
+          (shared component), community variant: Members · Videos · Views ·
+          Audience · Payouts with All time/Day/Week/Month/Custom tabs (no
+          Cycle tab — a pay CYCLE is a money construct; the leader-only payouts
+          TOTAL still renders, same tile as the brand's). Replaces the fixed
+          all-time HeroKpiRow (brand parity — the brand page made the same
+          swap). */}
       <BrandOverviewSection
         key={`ov-${refreshNonce}`}
         variant="community"
         onPeriodChange={setPeriod}
+        hiddenCards={hidden}
       />
 
       {/* The 16 visuals — lazy recharts bundle. The 30d/90d toggle lives on the
@@ -392,6 +409,7 @@ export default function CommunityDashboardPage() {
         window={window}
         onWindowChange={setWindow}
         isRefreshing={isLoading}
+        hiddenCards={data.hiddenBlocks}
       />
 
       {/* Creator-share donuts — who drives videos / per-platform views /
@@ -402,32 +420,43 @@ export default function CommunityDashboardPage() {
         key={`share-${refreshNonce}`}
         endpoint="/api/community/creator-shares"
         period={period}
+        hiddenCards={hidden}
       />
 
       {/* The ONE combined leaderboard (shared with the brand dashboard) —
           Top-5 cards (default) ↔ all-creators medal rows. It starts from the
           baked all-time payload for first paint, then refetches from the
-          windowed endpoint keyed by the Overview selector. Cards/rows start
-          "View as" — the management action the removed Members table used to
-          carry. */}
+          windowed endpoint keyed by the Overview selector.
+          Affordances are IDENTICAL to the brand dashboard's leaderboard: the
+          card/row opens the MEMBER'S DETAIL PAGE (it used to fire "View as"
+          instead, so a leader could never reach /community/creators/[id] from
+          here), and the explicit per-card/row "View as" starts the read-only
+          session the removed Members table used to carry. */}
+      {!hidden.has("leaderboard") && (
       <WindowedCreatorLeaderboard
         key={`lb-${refreshNonce}`}
         initialEntries={data.leaderboard}
         endpoint="/api/community/dashboard-leaderboard"
         period={period}
         showAllCreatorsView
-        onSelect={viewAs}
+        onSelect={(creatorId) => router.push(`/community/creators/${creatorId}`)}
+        onViewAs={viewAs}
       />
+      )}
 
       {/* Roadmap overview — overall completion + who's behind (self-fetches
           /api/community/roadmap/overview; self-hides when no published roadmap).
           Sits by the leaderboard since both are member-management surfaces. */}
-      <CommunityRoadmapOverview key={`rm-${refreshNonce}`} />
+      {!hidden.has("roadmapOverview") && (
+        <CommunityRoadmapOverview key={`rm-${refreshNonce}`} />
+      )}
 
       {/* Editor productivity — per-editor videos edited + avg edit time. Owner +
           managers only (endpoint requireOrgLeader-gated); self-hides when the
           org has no editors. MONEY-FREE (counts + durations only). */}
-      <EditorProductivitySection key={`ep-${refreshNonce}`} />
+      {!hidden.has("editorProductivity") && (
+        <EditorProductivitySection key={`ep-${refreshNonce}`} />
+      )}
 
       {/* Top Videos + Latest Posts — side by side >=lg, stacked on mobile
           (owner 2026-07-17: "the top post and latest post should be two
@@ -436,11 +465,13 @@ export default function CommunityDashboardPage() {
           grid this card's own internal layout (range tabs stacked over sort
           tabs) is already built to fit at half width). Same data, same
           fetchers — visual restructure only. */}
+      {( !hidden.has("topVideos") || !hidden.has("latestPosts") ) && (
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* Top Videos — interactive (brand parity): owns its
             Day/Week/Month/Custom range tabs, views/recent sort + Prev/Next
             page pagination via /api/community/top-videos; the payload bakes the
             all-time first page. */}
+        {!hidden.has("topVideos") && (
         <BrandTopVideos
           key={`tv-${refreshNonce}`}
           initialVideos={data.content.topVideos}
@@ -455,11 +486,13 @@ export default function CommunityDashboardPage() {
           }
           campaignOptions={campaignOptions}
         />
+        )}
 
         {/* Latest Posts — the members' newest posts (postedAt desc), NOT
             de-duped: IG + TikTok copies are separate rows by design. Shared
             section pointed at /api/community/latest-posts with its own
             Prev/Next page pager over the server cursor. */}
+        {!hidden.has("latestPosts") && (
         <LatestPostsSection
           key={`lp-${refreshNonce}`}
           fetchLatestPosts={fetchLatestPosts}
@@ -469,7 +502,9 @@ export default function CommunityDashboardPage() {
           }
           campaignOptions={campaignOptions}
         />
+        )}
       </div>
+      )}
     </div>
   );
 }

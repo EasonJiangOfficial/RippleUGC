@@ -7,8 +7,11 @@
  * full roster — cards-only here, since the fuller list lives right below).
  * Below it, the member list with its 7d/30d/all window toggle and the SAME
  * medal-badge ranked rows the dashboards' "All creators" view renders.
- * Clicking a card or row starts a read-only "View as" session. Money-free.
- * See docs/plans/community-feature.md.
+ * Clicking a card or row opens the MEMBER'S DETAIL PAGE; the explicit per-card
+ * / per-row "View as" control starts the read-only session — the same pair of
+ * affordances both leader dashboards now offer (it used to be view-as-only
+ * here, which made /community/creators/[id] unreachable from the ranking).
+ * Money-free. See docs/plans/community-feature.md.
  */
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -27,7 +30,9 @@ export default function CommunityLeaderboardPage() {
 
   // One all-time fetch for the hero cards (the card row is all-time by design;
   // the fuller list below owns the 7d/30d window). The FULL roster feeds the
-  // cards so the Most Videos re-sort stays honest; rows carry @handles.
+  // cards so the Most Videos re-sort stays honest. (The payload still carries
+  // per-platform `accounts`; no leaderboard view renders them — see
+  // components/leaderboard/__tests__/avatar-not-handles.test.tsx.)
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -49,6 +54,15 @@ export default function CommunityLeaderboardPage() {
       cancelled = true;
     };
   }, []);
+
+  /** PRIMARY click — the member's detail page (non-destructive, and the only
+   *  way this ranking could reach /community/creators/[id]). */
+  const openMember = useCallback(
+    (creatorId: string) => {
+      router.push(`/community/creators/${creatorId}`);
+    },
+    [router],
+  );
 
   const viewAs = useCallback(
     async (creatorId: string) => {
@@ -99,14 +113,16 @@ export default function CommunityLeaderboardPage() {
       <CreatorLeaderboard
         entries={topEntries}
         isLoading={topLoading}
-        onSelect={viewAs}
+        onSelect={openMember}
+        onViewAs={viewAs}
       />
 
       {/* Fuller member list — 7d/30d/all window toggle + the shared
-          medal-badge ranked rows. */}
+          medal-badge ranked rows. Same two affordances as the hero cards. */}
       <CommunityLeaderboard
         apiPath="/api/community/leaderboard"
-        onSelect={viewAs}
+        onSelect={openMember}
+        onViewAs={viewAs}
         title="Top members"
       />
     </div>

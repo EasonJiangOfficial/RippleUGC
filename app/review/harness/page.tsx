@@ -16,6 +16,21 @@ export default function HarnessIndex() {
       label: "Ripple V2 — living design-language page (Signal · Grid · Klein; ?theme=dark)",
     },
     {
+      href: "/review/harness/owner-nav",
+      label:
+        "Sidebar — owner nav: staff rows for a seat-holding creator, the merged Student/Owner program sections, the community Settings row (?seat=OWNER|EDITOR|NONE, ?theme=, ?collapsed=1)",
+    },
+    {
+      href: "/review/harness/settings-visibility-cards",
+      label:
+        "Settings → What people see — Creators + Team members tabs, loaded vs load-FAILED (Save locked)",
+    },
+    {
+      href: "/review/harness/phase-pills",
+      label:
+        "Planner phase pills — all six states on card + page, both themes (contrast)",
+    },
+    {
       href: "/review/harness/popular-creator-panel",
       label: "Admin popular-creator panel — row states",
     },
@@ -255,6 +270,11 @@ export default function HarnessIndex() {
       href: "/review/harness/auto-poster?tab=planner",
       label:
         "Auto Poster — Planner; hover, tap or Enter on a row's date opens the calendar (§4-rev D12)",
+    },
+    {
+      href: "/review/harness/admin-costs-sorting",
+      label:
+        "Admin per-user costs — sortable columns + community/brand filters. Add ?costSort=cost&costDir=asc, or ?costCommunity=Apex Creators / ?costBrand=Northside Studio, to open on that view",
     },
   ];
 

@@ -34,10 +34,14 @@ function headerValue(rule: NextHeaderRule | undefined, key: string): string | un
 }
 
 describe("next.config headers() — auth surface noindex", () => {
-  it("emits X-Robots-Tag: noindex, nofollow on /api/auth/:path*", async () => {
+  it("emits X-Robots-Tag: noindex, nofollow on EVERY /api/:path* route", async () => {
+    // Widened from /api/auth/:path* on 2026-08-14: Safe Browsing flagged the
+    // site a second time and the samples included /api/oauth/google-drive/
+    // callback, an OAuth callback outside the NextAuth namespace. The broad
+    // rule covers /api/auth/* too, so the narrow one no longer carries it.
     const rules = await getHeaderRules();
-    const rule = findRule(rules, "/api/auth/:path*");
-    expect(rule, "expected an /api/auth/:path* header rule").toBeDefined();
+    const rule = findRule(rules, "/api/:path*");
+    expect(rule, "expected an /api/:path* header rule").toBeDefined();
     expect(headerValue(rule, "X-Robots-Tag")).toBe("noindex, nofollow");
   });
 

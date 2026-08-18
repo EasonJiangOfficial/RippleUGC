@@ -24,6 +24,8 @@ import { SidebarItemsSettingsCard } from "@/components/settings/SidebarItemsSett
 import {
   BRAND_HIDEABLE_NAV_ITEMS,
   COMMUNITY_HIDEABLE_NAV_ITEMS,
+  STAFF_NAV_KEYS,
+  withoutStaffNavItems,
 } from "@/lib/org/hideable-nav-items";
 
 const fetchMock = vi.fn();
@@ -64,9 +66,12 @@ describe("SidebarItemsSettingsCard · hydration", () => {
       />,
     );
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    for (const item of BRAND_HIDEABLE_NAV_ITEMS) {
+    for (const item of withoutStaffNavItems(BRAND_HIDEABLE_NAV_ITEMS)) {
       const toggle = await screen.findByTestId(`sidebar-item-${item.key}-toggle`);
       expect(toggle.getAttribute("aria-checked")).toBe("true");
+    }
+    for (const key of STAFF_NAV_KEYS) {
+      expect(screen.queryByTestId(`sidebar-item-${key}-toggle`)).toBeNull();
     }
   });
 
@@ -84,17 +89,9 @@ describe("SidebarItemsSettingsCard · hydration", () => {
         "aria-checked",
       ),
     ).toBe("false");
-    expect(
-      (await screen.findByTestId("sidebar-item-vas-toggle")).getAttribute(
-        "aria-checked",
-      ),
-    ).toBe("false");
-    // Untouched items stay checked (shown).
-    expect(
-      (await screen.findByTestId("sidebar-item-team-toggle")).getAttribute(
-        "aria-checked",
-      ),
-    ).toBe("true");
+    expect(screen.queryByTestId("sidebar-item-vas-toggle")).toBeNull();
+    expect(screen.queryByTestId("sidebar-item-team-toggle")).toBeNull();
+    expect(screen.queryByTestId("sidebar-item-editors-toggle")).toBeNull();
   });
 
   it("renders the COMMUNITY item set (Leaderboard instead of Creator Payments)", async () => {
@@ -107,7 +104,18 @@ describe("SidebarItemsSettingsCard · hydration", () => {
     );
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(await screen.findByTestId("sidebar-item-leaderboard-toggle")).toBeTruthy();
+    expect(await screen.findByTestId("sidebar-item-course-toggle")).toBeTruthy();
+    expect(await screen.findByTestId("sidebar-item-resources-toggle")).toBeTruthy();
+    expect(screen.queryByTestId("sidebar-item-opportunities-toggle")).toBeNull();
+    expect(screen.queryByTestId("sidebar-item-roadmap-toggle")).toBeNull();
+    expect(screen.queryByTestId("sidebar-item-alerts-toggle")).toBeNull();
     expect(screen.queryByTestId("sidebar-item-payments-toggle")).toBeNull();
+    for (const key of STAFF_NAV_KEYS) {
+      expect(screen.queryByTestId(`sidebar-item-${key}-toggle`)).toBeNull();
+    }
+    expect(screen.getByText(/your creator sidebar/i)).toBeTruthy();
+    expect(screen.queryByText(/and your members/i)).toBeNull();
+    expect(screen.queryByText(/settings always stay visible/i)).toBeNull();
   });
 });
 
@@ -178,7 +186,7 @@ describe("SidebarItemsSettingsCard · disabled (owner-only, authorization-UX fix
       />,
     );
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    for (const item of BRAND_HIDEABLE_NAV_ITEMS) {
+    for (const item of withoutStaffNavItems(BRAND_HIDEABLE_NAV_ITEMS)) {
       expect(
         await screen.findByTestId(`sidebar-item-${item.key}-toggle`),
       ).toBeDisabled();

@@ -9,8 +9,10 @@
  *  - Mounts with ONE all-time fetch (`?window=all`) against the supplied
  *    apiPath; the 7d/30d/all WINDOW control stays and refetches on change.
  *  - Rows carry the medal treatment: GOLD/SILVER/BRONZE chips on ranks 1/2/3
- *    only, plain numbers beyond; @handles render when the payload carries
- *    them.
+ *    only, plain numbers beyond; the AVATAR renders (image, or an initial
+ *    fallback) and NO @handle chip does — INVERTED 2026-08-08 after PR #1265
+ *    removed the avatars when the owner had asked for the usernames to go
+ *    ("I only wanted the usernames removed").
  *  - Row click delegates to `onSelect(creatorId)` (the page starts "View as")
  *    — unchanged surface behavior.
  *  - Long windows collapse to 15 rows with the shared "Show more" expander.
@@ -147,7 +149,13 @@ describe("CommunityLeaderboard · medal-badge rows", () => {
     expect(badges[3].textContent).toBe("4");
   });
 
-  it("renders @handles when the payload carries them, and stays money-free", async () => {
+  // INVERTED (was: "renders @handles when the payload carries them, and stays
+  // money-free"). PR #1265 removed the AVATAR when the owner had asked for the
+  // USERNAMES to go — "I only wanted the usernames removed". This windowed
+  // list renders the shared `RankedCreatorRows`, so it inherits the corrected
+  // contract: avatar + name, no @handle list. See
+  // components/leaderboard/__tests__/avatar-not-handles.test.tsx.
+  it("renders NO @handles even when the payload carries them, and stays money-free", async () => {
     stubFetch([
       entry(1, {
         accounts: [{ platform: "TIKTOK", username: "winner.tt" }],
@@ -157,9 +165,34 @@ describe("CommunityLeaderboard · medal-badge rows", () => {
     const { container } = render(
       <CommunityLeaderboard apiPath="/api/community/leaderboard" />,
     );
-    expect(await screen.findByText("@winner.tt")).toBeInTheDocument();
+    expect(await screen.findByText("Member 1")).toBeInTheDocument();
+    expect(screen.queryByText("@winner.tt")).toBeNull();
+    expect(container.innerHTML).not.toContain("winner.tt");
+    expect(container.textContent ?? "").not.toContain("@");
     expect(container.textContent).not.toContain("$");
     expect(container.textContent?.toLowerCase()).not.toContain("earn");
+  });
+
+  it("renders the AVATAR per row — the payload image, and an initial fallback when null", async () => {
+    stubFetch([
+      entry(1, { image: "https://cdn.example.invalid/m1.png" }),
+      entry(2, { image: null }),
+    ]);
+    const { container } = render(
+      <CommunityLeaderboard apiPath="/api/community/leaderboard" />,
+    );
+    await screen.findByText("Member 1");
+    const imgs = Array.from(container.querySelectorAll("img"));
+    expect(imgs).toHaveLength(1);
+    expect(imgs[0]).toHaveAttribute(
+      "src",
+      "https://cdn.example.invalid/m1.png",
+    );
+    expect(imgs[0]).toHaveAttribute("alt", "Member 1");
+    // Member 2 has no image → the initial circle stands in.
+    const row2 = screen.getAllByTestId("lb-row")[1];
+    const fallback = within(row2).getByText("M");
+    expect(fallback.className).toContain("rounded-full");
   });
 
   it("row click delegates to onSelect with the member's creatorId", async () => {

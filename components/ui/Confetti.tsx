@@ -12,14 +12,18 @@ interface ConfettiPiece {
   readonly size: number;
 }
 
+/* The data-viz ramp, which is the app's only sanctioned set of separable
+   decorative hues. These were pre-V2 Tailwind literals (two of them the same
+   blue twice), so the celebration burst neither followed the theme nor matched
+   anything else on screen. Inline styles, so no Tailwind safelist applies. */
 const COLORS = [
-  "#1d4ed8", // blue-700
-  "#3b82f6", // blue-500
-  "#f59e0b", // amber
-  "#10b981", // emerald
-  "#3b82f6", // blue
-  "#f97316", // orange
-  "#06b6d4", // cyan
+  "var(--chart-1)",
+  "var(--chart-2)",
+  "var(--chart-3)",
+  "var(--chart-4)",
+  "var(--chart-5)",
+  "var(--chart-6)",
+  "var(--chart-8)",
 ];
 
 function generatePieces(count: number): readonly ConfettiPiece[] {

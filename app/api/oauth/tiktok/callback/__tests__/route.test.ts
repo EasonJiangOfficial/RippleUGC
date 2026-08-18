@@ -296,7 +296,7 @@ describe("tiktok/callback — session absent degrades gracefully (no bare 401)",
     vi.restoreAllMocks();
   });
 
-  it("redirect transport → 302 to /login, resuming the SAME connect (campaignId + transport)", async () => {
+  it("redirect transport → 302 to /auth/notice, resuming the SAME connect (campaignId + transport)", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     mockRequireSession.mockResolvedValueOnce(sessionAbsent());
     const res = await GET(
@@ -305,7 +305,10 @@ describe("tiktok/callback — session absent degrades gracefully (no bare 401)",
     expect(res.status).not.toBe(401);
     expect([302, 303, 307]).toContain(res.status);
     const loc = res.headers.get("location")!;
-    expect(loc).toContain("/login");
+    // Safe Browsing: an OAuth callback carrying `code`/`state` must not land
+    // on a page with a password field. /auth/notice links to /login with the
+    // same callbackUrl, so re-auth still resumes this connect.
+    expect(loc).toContain("/auth/notice");
     const callbackUrl = decodeURIComponent(
       new URL(loc).searchParams.get("callbackUrl") ?? "",
     );

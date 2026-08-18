@@ -1,8 +1,14 @@
 /**
  * Leaderboard @handle decoration — attaches each TOP creator's connected-account
- * handles to ranked {@link CommunityLeaderboardEntry} rows so the top-5 card
- * leaderboard can render per-platform @handles (IG / TikTok / YouTube) under
- * each name.
+ * handles (IG / TikTok / YouTube / FB) to ranked
+ * {@link CommunityLeaderboardEntry} rows.
+ *
+ * NOTE (2026-08-08): the leaderboard VIEWS no longer render these handles —
+ * the owner asked for the username lines under each creator name to go ("I
+ * only wanted the usernames removed"), so identity there is avatar + name. The
+ * decoration stays because `accounts` is part of the entry payload shape
+ * (pinned by this module's and the route's own tests) and other consumers may
+ * want it; it is simply not painted by `components/leaderboard/*`.
  *
  * Server-only: imports `prisma`. Mirrors the `aggregateTopCreators` accounts
  * pattern exactly (#244): handles come ONLY from currently-connected accounts

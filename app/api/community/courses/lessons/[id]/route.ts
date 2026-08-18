@@ -291,11 +291,23 @@ async function patchHandler(
   // leader's lesson save. The cost of a dropped enqueue is that the row sits at
   // PENDING and the lesson serves its original — i.e. exactly today's
   // behaviour — and scripts/enqueue-lesson-transcodes.ts re-enqueues it.
+  //
+  // The boolean is NOT discarded. `false` means Redis never confirmed the job,
+  // and the DB cannot tell you that: a dropped enqueue and a queued-but-not-yet
+  // -picked-up job leave the row at exactly the same `PENDING`. Without this
+  // line the only symptom is a lesson that stays PENDING forever with nothing
+  // to correlate it to. Logged, never thrown — the PATCH already committed and
+  // the save is what the leader asked for.
   if (attachesNewVideo && parsed.data.videoPath) {
-    await enqueueLessonTranscode({
+    const queued = await enqueueLessonTranscode({
       lessonId: id,
       videoPath: parsed.data.videoPath,
     });
+    if (!queued) {
+      console.warn(
+        `[lesson-transcode] enqueue UNCONFIRMED for lesson ${id} (${parsed.data.videoPath}) — the lesson saved and plays from its original, but no worker may ever transcode it; scripts/enqueue-lesson-transcodes.ts is the recovery path`,
+      );
+    }
   }
 
   // Fresh read, post-commit (reads don't need to be inside the write

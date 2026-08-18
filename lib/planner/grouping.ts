@@ -259,10 +259,14 @@ export function platformsForPost(post: PlannerPost): string[] {
   return [...set].sort();
 }
 
+// `PHASE_PILL_STYLES` is deliberately NOT re-exported here any more: it moved
+// to `components/posts/phase-pill-styles.ts` because its Tailwind class
+// literals were being purged from `lib/`. Re-exporting it through a lib module
+// would let a consumer import it from a path that makes it look lib-owned
+// again, which is how it would drift back.
 export {
   CREATIVE_PHASES,
   PHASE_ORDER,
-  PHASE_PILL_STYLES,
   ACTIVE_PHASES,
   coerceCreativePhase,
   type CreativePhase,

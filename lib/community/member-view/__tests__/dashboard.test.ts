@@ -7,7 +7,9 @@
  * What's pinned here:
  *  - METRIC CORRECTNESS: hero totals (members/videos/views, de-duped video count,
  *    total-reach views), the trend series shapes (views-by-platform · cadence ·
- *    new-members), and that the creators/content bands are wired through.
+ *    new-members), and that the community-wide content band is wired through.
+ *  - PEER PRIVACY (owner, 2026-08-08): the bundle carries NO per-peer band —
+ *    no creators-health rows, no top-videos grid, no creator id/name anywhere.
  *  - SECURITY (the whole point): the bundle carries ZERO money-shaped keys
  *    anywhere; the money-free aggregators select NO pay column from PlatformPost;
  *    and the path NEVER queries the `campaign` table (the leader pay-rate source).
@@ -337,7 +339,7 @@ describe("buildMemberDashboard — assembled money-free bundle", () => {
     ]);
   }
 
-  it("assembles hero · trends · creators · content, fully shaped", async () => {
+  it("assembles hero · trends · content (community-wide only), fully shaped", async () => {
     seed();
     const dash = await buildMemberDashboard(COMMUNITY, [A, B], identities, "30d");
 
@@ -345,12 +347,48 @@ describe("buildMemberDashboard — assembled money-free bundle", () => {
     expect(dash.hero.totalMembers).toBe(2);
     expect(dash.hero.totalViews).toBe(11000);
     expect(dash.trends.viewsByPlatform.length).toBeGreaterThan(0);
-    // Creators-health: every identity classified (active/dormant total === 2).
-    expect(dash.creators.activity.total).toBe(2);
-    expect(dash.creators.engagement.length).toBe(2);
-    // Content: every platform slice present (IG/TT/YT/FB); top videos surfaced.
+    // Content: every platform slice present (IG/TT/YT/FB) — all community-wide.
     expect(dash.content.platformViews.length).toBe(4);
-    expect(dash.content.topVideos.length).toBeGreaterThan(0);
+    expect(dash.content.viewDistribution.length).toBeGreaterThan(0);
+  });
+
+  // PEER-ANALYTICS PRIVACY (owner, 2026-08-08). The bundle used to carry the
+  // creators-health band (per-member engagement/momentum/avg-views, NAMED) and
+  // the top-videos grid (each card carries creatorId + creatorName + views).
+  // Both are now withheld from members. These assertions were INVERTED from the
+  // ones above, not deleted.
+  it("carries NO per-peer band: no creators health, no top videos", async () => {
+    seed();
+    const dash = await buildMemberDashboard(COMMUNITY, [A, B], identities, "30d");
+
+    expect("creators" in dash).toBe(false);
+    expect("topVideos" in dash.content).toBe(false);
+    // The whole bundle names no member and mentions no creator id at all.
+    const serialized = JSON.stringify(dash);
+    for (const leak of [A, B, "Alice", "Bob", "creatorId", "creatorName"]) {
+      expect(serialized.includes(leak), `"${leak}" leaked into the member bundle`).toBe(
+        false,
+      );
+    }
+  });
+
+  it("keys are exactly window · hero · trends · content (a new band cannot ride along)", async () => {
+    seed();
+    const dash = await buildMemberDashboard(COMMUNITY, [A, B], identities, "30d");
+    expect(Object.keys(dash).sort()).toEqual([
+      "content",
+      "hero",
+      "trends",
+      "window",
+    ]);
+    // The content band is copied field-by-field in the builder (allowlist, not
+    // a spread), so this is the full identity-free set.
+    expect(Object.keys(dash.content).sort()).toEqual([
+      "platformVideos",
+      "platformViews",
+      "totalVideosDeduped",
+      "viewDistribution",
+    ]);
   });
 
   it("the ENTIRE assembled bundle carries ZERO money-shaped keys", async () => {

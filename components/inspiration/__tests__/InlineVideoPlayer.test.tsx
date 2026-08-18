@@ -307,12 +307,111 @@ describe("InlineVideoPlayer — preparing state (TikTok mirror in progress)", ()
     // The final poll's answer is what tips it into the timeout — assert the UI
     // actually reflects that before checking no further fetch occurs.
     const unavailable = screen.getByTestId("inline-video-player-unavailable");
-    expect(unavailable).toHaveTextContent(/still preparing this video\. check back in a minute\./i);
+    // INVERTED (2026-08), not deleted. This used to pin "Still preparing this
+    // video. Check back in a minute." — copy that ASSERTED the mirror was still
+    // in flight and would land. It only ever held when a worker was actually
+    // draining `inspiration-video-mirror`; production 2026-08 showed 4,603
+    // TrendVideo rows, 1,453 mirrored, and no live mirror failures recorded in
+    // 7 days, i.e. jobs that no worker was touching at all. Telling that reader
+    // to "check back" was advice that could not come true, and it pointed them
+    // away from the "Open on <platform>" link directly beneath it. The terminal
+    // state must now say only what is known.
+    expect(unavailable).toHaveTextContent(/we couldn't finish preparing this video in time\./i);
+    expect(unavailable).not.toHaveTextContent(/check back in a minute/i);
+    expect(unavailable).not.toHaveTextContent(/still preparing/i);
     expect(screen.getByRole("button", { name: /retry/i })).toBeInTheDocument();
 
     // No further poll — advancing well past another interval must not add calls.
     await flush(10_000);
     expect(fetchMock).toHaveBeenCalledTimes(23);
+  });
+
+  /**
+   * THE ESCAPE HATCH (owner, 2026-08: clicking a TikTok "sits on Preparing this
+   * video… forever").
+   *
+   * The poll was already bounded — MAX_POLLS = 23 across the ramp = 57.9s, as
+   * the test above pins — so the literal "forever" was not the defect. The
+   * defect was that those 57.9s offered the reader NOTHING: `postUrl` is a
+   * working link to the very video they clicked, it is known the whole time,
+   * and it was rendered ONLY in the terminal shell. A mirror that is never
+   * coming therefore held the user on a spinner for a full minute before
+   * admitting anything.
+   *
+   * The reveal is bounded from BOTH sides on purpose, and the two tests below
+   * are what make that non-vacuous: absent through the p50, present after it.
+   * A one-sided assertion would pass just as happily on a link that always
+   * showed (which would flash on every healthy cold play) or never did.
+   */
+  it("withholds the fallback link through a healthy cold play — it must not flash on every play", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(probeResponse({ state: "preparing", reason: "tiktok-mirror-pending" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <InlineVideoPlayer {...BASE} platform="TIKTOK" postUrl="https://www.tiktok.com/@c/video/1" />,
+    );
+    await flush(0);
+
+    // Walk to 6.9s — production mirror jobs finish at a p50 of ~6s, so a
+    // healthy play is already showing a <video> by this point.
+    for (const gap of [600, 900, 1200, 1800, 2400]) {
+      await flush(gap);
+    }
+
+    expect(screen.getByTestId("inline-video-player-preparing")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("inline-video-player-preparing-fallback"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers the fallback link once the wait outlasts a healthy mirror, WITHOUT cancelling the poll", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(probeResponse({ state: "preparing", reason: "tiktok-mirror-pending" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <InlineVideoPlayer {...BASE} platform="TIKTOK" postUrl="https://www.tiktok.com/@c/video/1" />,
+    );
+    await flush(0);
+
+    // 12.9s = PREPARING_ESCAPE_HATCH_POLLS (8 preparing answers) on the ramp.
+    for (const gap of [600, 900, 1200, 1800, 2400, 3000, 3000]) {
+      await flush(gap);
+    }
+
+    const link = screen.getByTestId("inline-video-player-preparing-fallback");
+    expect(link).toHaveAttribute("href", "https://www.tiktok.com/@c/video/1");
+    expect(link).toHaveTextContent(/tiktok/i);
+
+    // ADDITIVE, not a shortened ceiling: the spinner shell and its copy are
+    // still mounted and the poll is still running, so a mirror that lands a
+    // second later still promotes straight to <video>.
+    expect(screen.getByTestId("inline-video-player-preparing")).toBeInTheDocument();
+    expect(screen.getByText("Preparing this video…")).toBeInTheDocument();
+    const callsAtReveal = fetchMock.mock.calls.length;
+    await flush(3000);
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(callsAtReveal);
+  });
+
+  it("offers no fallback link when the caller supplied no postUrl — a url is never invented", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(probeResponse({ state: "preparing", reason: "tiktok-mirror-pending" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<InlineVideoPlayer {...BASE} platform="TIKTOK" />);
+    await flush(0);
+    for (const gap of [600, 900, 1200, 1800, 2400, 3000, 3000]) {
+      await flush(gap);
+    }
+
+    expect(screen.getByTestId("inline-video-player-preparing")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("inline-video-player-preparing-fallback"),
+    ).not.toBeInTheDocument();
   });
 
   it("never promises 'this only happens once' — that sentence was false in aggregate", async () => {

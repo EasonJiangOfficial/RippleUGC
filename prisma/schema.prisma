@@ -285,6 +285,51 @@ model User {
   /// lock-order step 1 (FOR SHARE) in lib/community/opportunities/lock-order.ts.
   opportunitiesEnabled Boolean @default(true)
 
+  /// Org-level (role=BRAND, orgType BRAND|COMMUNITY) MASTER feature toggle for
+  /// the combined To-Dos + Weekly Goals system (owner, 2026-08-09: *"it should
+  /// be an option in settings to hide it for students on their auto poster not
+  /// get rid of it from coaching side ... or brand side ... you can remove it
+  /// from community and brand side too but by default it should be on, you
+  /// should be able to disable it for everyone in settings"*).
+  ///
+  /// ONE flag for BOTH features, deliberately — the owner named them together
+  /// every time, the temporary 2026-08-08 hide this REPLACES covered both with
+  /// a single constant, and `showMemberDashboardTodos` above is already the
+  /// same combined pair per the 2026-07-17 directive ("To-dos and Weekly goals
+  /// are never split from each other").
+  ///
+  /// UNLIKE `showMemberDashboardTodos` (a MEMBER-DASHBOARD visibility
+  /// preference that takes nothing out of effect) and unlike
+  /// `hiddenMemberBlocks` (MEMBER-facing only), this is the MASTER shape of
+  /// roadmapEnabled/alertsEnabled/opportunitiesEnabled and it covers BOTH
+  /// lenses, because the owner asked for it off "for everyone":
+  ///   LEADER  the To-dos + Weekly goals tabs leave the creator-detail
+  ///           member-ops card on the community AND brand sides, and every
+  ///           leader `/api/{brand,community}/creators/[id]/{todos,weekly-goals}`
+  ///           route 404s `todos_and_weekly_goals_disabled`.
+  ///   MEMBER  the To-Dos + Weekly Goals tabs leave /community-view and the
+  ///           sidebar's per-program deep links, and the org's assigned rows
+  ///           are dropped from the member summary payloads entirely (the
+  ///           bytes are gone, not CSS-hidden) — so a `?tab=todos` deep link
+  ///           resets to Members and a direct API call returns nothing.
+  ///   SENDING the daily to-do + weekly-goal reminder sweeps skip the org, and
+  ///           the manager Discord digest omits its to-dos/goals.
+  ///
+  /// A creator's OWN personal to-dos/goals (`SelfTodo`, `WeeklyGoal` with
+  /// `brandId = null`) are NEVER gated by this: they are cross-org, they belong
+  /// to the creator and not to any org, and one org must not be able to delete
+  /// another org's members' private lists. Only ORG-ASSIGNED rows are affected.
+  ///
+  /// Nothing is ever deleted — CreatorTodo/WeeklyGoal rows are untouched, so
+  /// re-enabling instantly restores everything. Defaults ON: on deploy every
+  /// existing org gets these tabs BACK, which is exactly what the owner asked
+  /// for after the temporary 2026-08-08 hide.
+  ///
+  /// MIGRATION prisma/migrations/20260810120000_user_todos_weekly_goals_enabled
+  /// IS WRITTEN BUT NOT APPLIED — additive (ADD COLUMN ... DEFAULT true), but
+  /// still a schema change on a LIVE database, to be run deliberately.
+  todosAndWeeklyGoalsEnabled Boolean @default(true)
+
   /// Org-level (role=BRAND, orgType BRAND|COMMUNITY) VISIBILITY-ONLY preference
   /// (leader-UX item 3): stable nav-item keys (see
   /// lib/org/hideable-nav-items.ts) the org has opted to hide from its own +
@@ -342,6 +387,39 @@ model User {
   /// BRAND orgs, though only /community-view consumes it today (brand has no
   /// member-analytics surface). Defaults ON (current behavior preserved).
   showMemberCommunityAnalytics Boolean @default(true)
+  /// Org-level (role=BRAND, orgType BRAND|COMMUNITY) PER-BLOCK member-visibility
+  /// list (owner, 2026-08-08: "allow managers to turn off or on what blocks
+  /// students see"). Stores the stable block KEYS a manager has switched OFF for
+  /// members of this org — the inverse of the settings toggles, exactly like
+  /// `hiddenNavItems` above stores hidden nav keys. The key list, the labels,
+  /// and the reconciliation with `showMemberCommunityAnalytics` all live in ONE
+  /// shared module, lib/org/member-blocks.ts, imported by both the settings card
+  /// and every server-side filter, so a key can never exist in one place but not
+  /// the other.
+  ///
+  /// UNLIKE `hiddenNavItems` (visibility-only — the URL still works), every key
+  /// here is enforced at the SERVER: a hidden "payload" block's data is never
+  /// computed and never serialized into the member payload
+  /// (app/api/community/[communityId]/members-view), and the one "master" key
+  /// ("course") also 404s every member-facing course route
+  /// (lib/community/member-access.ts `requireCommunityMember(id, { block })`).
+  /// A display:none block would be a privacy setting that leaks to anyone who
+  /// opens devtools — this surface already withholds peer metrics at the server
+  /// for exactly that reason.
+  ///
+  /// PRECEDENCE with `showMemberCommunityAnalytics`: that coarse flag is the
+  /// MASTER for the five analytics blocks and, when false, hides all of them
+  /// regardless of this array; this array is the per-block REFINEMENT and can
+  /// only ever ADD to the hidden set. See resolveHiddenMemberBlocks().
+  ///
+  /// MIGRATION prisma/migrations/20260808160000_user_hidden_member_blocks IS
+  /// WRITTEN BUT NOT APPLIED — it is additive (ADD COLUMN ... DEFAULT '{}') and
+  /// low-risk, but it is still a schema change on a LIVE database and must be
+  /// run deliberately, not as a side effect of a deploy.
+  ///
+  /// Unknown/stale keys are ignored by the shared allowlist. Defaults to []
+  /// (nothing hidden — current behavior preserved for every existing org).
+  hiddenMemberBlocks String[] @default([])
 
   /// CREATOR-level (any role) self-hide preference — mirrors
   /// `showMemberDashboardRoadmap` but scoped to just this user's own
@@ -370,6 +448,40 @@ model User {
   /// device/browser. Defaults OFF (current behavior preserved — every user
   /// sees the card until they act on it once).
   joinDiscordDismissed Boolean @default(false)
+
+  /// The Discord SNOWFLAKE of the Discord account this user has linked, or null
+  /// when they have never linked one (the default for every existing row — the
+  /// column is nullable and UNIQUE, so "not linked" needs no backfill and the
+  /// unique index tolerates unlimited nulls).
+  ///
+  /// WHY IT EXISTS: a Discord slash-command interaction arrives carrying a
+  /// snowflake and NOTHING else — no session, no cookie, no email. Without this
+  /// column app/api/webhooks/discord cannot answer "which Ripple user is this?",
+  /// so a command that writes org-scoped private data about a named creator has
+  /// no safe way to proceed. Nothing else in an interaction may stand in for it:
+  /// a username is renameable and non-unique, a nickname is per-guild and
+  /// self-chosen, and a channel says where the message was typed, not who typed
+  /// it. See lib/discord/commands/roster.ts.
+  ///
+  /// IT IS AN IDENTITY, NOT A PERMISSION. Knowing the Ripple user says nothing
+  /// about which orgs they may write to; every command re-derives that from
+  /// BrandTeamMember/role server-side on every call, exactly as the web routes
+  /// do. Set ONLY by the `scope=identify` OAuth callback
+  /// (/api/oauth/discord/link/callback), which requires a live Ripple session,
+  /// so the two accounts are proven to be the same human in the same request.
+  ///
+  /// UNIQUE so one Discord account cannot act as two Ripple users: a second
+  /// Ripple account attempting to claim an already-linked snowflake is refused
+  /// (`discord=already_linked`) rather than silently stealing it.
+  ///
+  /// NO Discord TOKEN IS STORED anywhere. The OAuth access token is used once,
+  /// inside the callback, to read GET /users/@me, and thrown away — so there is
+  /// nothing here to encrypt, rotate, or leak.
+  discordUserId   String?   @unique
+  /// When the link above was established/refreshed. Null iff discordUserId is
+  /// null. Kept separate from createdAt so "linked, unlinked, relinked" is
+  /// legible in support.
+  discordLinkedAt DateTime?
 
   /// Delivery status from Resend / SES bounce + complaint webhooks.
   /// "ok"         — no delivery problems recorded
@@ -472,6 +584,7 @@ model User {
   orgProgressLogEntries      ProgressLogEntry[] @relation("OrgProgressLogEntries")
   creatorProgressLogEntries  ProgressLogEntry[] @relation("CreatorProgressLogEntries")
   authoredProgressLogEntries ProgressLogEntry[] @relation("AuthoredProgressLogEntries")
+  createdCreatorReminders    CreatorReminder[]  @relation("CreatedCreatorReminders")
   brandInvites           BrandInvite[]            @relation("BrandInvitesCreated")
   teamInvitesCreated     TeamInvite[]             @relation("TeamInvitesCreated")
   brandPayCycles         PayCycle[]               @relation("BrandPayCycles")
@@ -3028,6 +3141,18 @@ model CampaignMessaging {
   creatorChannels CreatorApprovalChannel[]
 
   @@unique([campaignId, platform])
+  // REVERSE lookup: guildId -> org. The Discord slash commands read this
+  // backwards — "this command came from guild X, whose roster am I writing
+  // to?" (lib/discord/commands/guild-org.ts) — which the (campaignId,
+  // platform) unique key above cannot serve. Without it, every /remind and
+  // /note is a sequential scan of every messaging connection in the system,
+  // inside Discord's 3-second interaction budget.
+  //
+  // NOT unique, deliberately: nothing in the schema stops two campaigns naming
+  // the same guild, and the resolver treats a multi-ORG answer as ambiguous and
+  // refuses rather than picking a row. Adding a unique constraint here would
+  // instead turn that into a failed WRITE on an unrelated settings save.
+  @@index([guildId])
 }
 
 // NEW (R1) — per-creator channel mapping. The brand maps each creator (by
@@ -3048,6 +3173,19 @@ model CreatorApprovalChannel {
 
   @@unique([campaignMessagingId, creatorUserId])
   @@index([creatorUserId])
+  // REVERSE lookup: channelId -> creator. The Discord slash commands
+  // (lib/discord/commands/channel-map.ts) read this mapping BACKWARDS — "I'm
+  // typing in this channel, so who is this note about?" — which the forward
+  // unique key above cannot serve. Without this index that read is a sequential
+  // scan on every /note and /remind sent from a mapped channel.
+  //
+  // NOT unique, and that is a real property of the data rather than an
+  // oversight: the unique key is (messaging, creator), so nothing prevents two
+  // creators inside ONE connection from sharing a channel, nor two different
+  // brands from mapping the same channel id. The reverse resolver therefore
+  // MUST handle a multi-row answer as genuinely ambiguous instead of taking the
+  // first row.
+  @@index([channelId])
 }
 
 model ApprovalRecord {
@@ -3128,6 +3266,12 @@ model DriveWatchFolder {
   // required per-post settings.
   igTrialReelType        String?
 
+  // Caption for new auto-imported posts. "filename" (default) uses the file
+  // name without the extension. "custom" uses customCaption for every video
+  // from this folder. Existing rows without these columns read as filename.
+  captionMode            String    @default("filename")
+  customCaption          String?   @db.Text
+
   // Google Drive OAuth
   driveAccessToken  String?   @db.Text // encrypted
   driveRefreshToken String?   @db.Text // encrypted
@@ -3197,11 +3341,15 @@ model BrandMembership {
   // wall-clock "HH:MM" STRING (NOT a DateTime) so it never day-shifts across
   // timezones (the UTC bug we hit on dated to-dos); meetingDayOfWeek is 0=Sun..
   // 6=Sat. portfolioUrl is typed manually or auto-filled from the member's live
-  // Ripple portfolio.
+  // Ripple portfolio. personalBrand is free text (the creator's brand/handle as
+  // the leader knows it) — length-bounded and stripped of control/bidi
+  // characters at the ONE write path (lib/org/member-ops-http.ts), never
+  // truncated silently.
   phone            String?
   meetingDayOfWeek Int?
   meetingTime      String?
   portfolioUrl     String?
+  personalBrand    String?
 
   // ─── Daily Discord digest (per-creator, leader-configured) ───────────────────
   // When enabled, the daily-discord-digest worker DMs this creator's private
@@ -3259,6 +3407,11 @@ model BrandMembership {
 
   brand   User @relation("BrandMembers", fields: [brandId], references: [id], onDelete: Cascade)
   creator User @relation("CreatorMemberships", fields: [creatorId], references: [id], onDelete: Cascade)
+
+  // Manager-private per-creator reminders. Cascades with this row: removing the
+  // creator from the roster (lib/remove-creator.ts deletes the membership) takes
+  // their reminders with it instead of leaving them dangling. See CreatorReminder.
+  reminders CreatorReminder[] @relation("MembershipCreatorReminders")
 
   @@unique([brandId, creatorId])
   @@index([brandId])
@@ -3341,6 +3494,30 @@ model ProgressLogEntry {
   // (mirrors CreatorTodo.dueDate convention) — server-defaulted to "today" at
   // write time for MEMBER entries; leader entries may backdate
   body      String   @db.Text
+  /// WHO MAY READ THIS ENTRY (owner, 2026-08-09: "it should be private, it only
+  /// pushes to the website, students shouldnt be able to see").
+  ///
+  /// SHARED  — the historical behaviour and the DEFAULT: the entry rides the
+  ///           member's own progress view alongside their self-reports. Every
+  ///           row that existed before this column, and every entry either web
+  ///           composer writes, is SHARED — so nothing a student can see today
+  ///           becomes hidden, and no existing writer changes meaning.
+  /// PRIVATE — org staff only. Written by the Discord `/note` slash command
+  ///           (lib/discord/commands/handle.ts). It appears on the leader
+  ///           timeline, badged, and is EXCLUDED from every creator-facing read
+  ///           (lib/org/progress-log.ts's CREATOR_VISIBLE_ENTRY_SCOPE, applied
+  ///           in lib/community/member-progress-log.ts).
+  ///
+  /// PRIVATE is legal ONLY on a LEADER entry. A MEMBER's own self-report marked
+  /// private would be hidden from the very person who wrote it, so
+  /// assertVisibilityForAuthorRole refuses the combination and a structure test
+  /// pins it.
+  ///
+  /// This is a DISCRIMINATOR on an append-only table, deliberately NOT a second
+  /// column on BrandMembership: `trackerNotes` is private but is ONE
+  /// overwritable text field, so appending to it from a chat command is a
+  /// read-modify-write and two managers typing at once lose one note for good.
+  visibility ProgressLogVisibility @default(SHARED)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -3358,6 +3535,109 @@ model ProgressLogEntry {
 enum ProgressLogAuthorRole {
   MEMBER
   LEADER
+}
+
+/// Who may READ one ProgressLogEntry. SHARED is the default and the historical
+/// behaviour (the member sees it on their own progress view); PRIVATE is org
+/// staff only and never leaves a leader surface. See ProgressLogEntry.visibility.
+enum ProgressLogVisibility {
+  SHARED
+  PRIVATE
+}
+
+// ─── Per-creator manager reminders (manager-private org to-dos) ──────────────
+
+/// A manager's PRIVATE reminder to check in on one roster creator on a given day
+/// (owner, 2026-08-09: "allow me to set reminders that will notify me on my
+/// dashboard to do a certain thing with a student on a specific date", refined
+/// the same day to "remind whoever set the reminder to check in on them").
+///
+/// NOT a creator-facing notification. Nothing here is ever shown to the creator
+/// it is about. The TEAM (org account + OWNER/MANAGER seats) is emailed on
+/// `dueOn` by worker/creator-reminder-emails.ts; the creator never is.
+/// In-app it surfaces on every org-authority dashboard, not only the author.
+/// See lib/org/creator-reminders.ts.
+///
+/// TWO KEYS, TWO DIFFERENT JOBS — both are load-bearing:
+///   · createdByUserId is WHO the reminder fires at, and the ONLY person who can
+///     see it. The owner asked to remind "whoever set the reminder", and an org
+///     can hold many BrandTeamMember manager seats; scoping by org alone would
+///     put one manager's private note about a named student on every colleague's
+///     dashboard. Private-by-default is the deliberate choice (see
+///     lib/org/creator-reminders.ts for the full argument).
+///   · membershipId is WHAT the reminder is about, and supplies the org scope +
+///     the cascade.
+/// Both predicates are applied on every read: a manager holding seats in two
+/// orgs sees only the reminders they wrote FOR THE ORG whose dashboard they are
+/// looking at.
+///
+/// KEYED ON BrandMembership, NOT on (brandId, creatorId) like ProgressLogEntry.
+/// The membership row IS the (org, creator) relationship and is already
+/// `@@unique([brandId, creatorId])`, so it is the same grain — but making it a
+/// real FK buys the CASCADE the feature needs: `removeCreatorFromOrg`
+/// (lib/remove-creator.ts) DELETEs the BrandMembership row when a creator leaves
+/// the roster, and reminders about a creator who is no longer a member must go
+/// with it rather than dangle. A denormalised orgId column would be faster to
+/// filter but could drift from `membership.brandId`; there is exactly one source
+/// of truth here and org-scoping is expressed as a relation filter
+/// (`membership: { brandId }`) that Prisma type-checks.
+///
+/// TIMEZONE: `dueOn` is a WALL-CLOCK CALENDAR DATE stored as a "YYYY-MM-DD"
+/// String, deliberately NOT a DateTime. It follows BrandMembership.meetingTime's
+/// precedent above ("a wall-clock STRING (NOT a DateTime) so it never day-shifts
+/// across timezones (the UTC bug we hit on dated to-dos)"). A reminder for the
+/// 14th is due at 00:00 on the 14th in whatever timezone the manager reading the
+/// dashboard is in, because "due" is the pure string comparison
+/// `dueOn <= <the viewer's own local YYYY-MM-DD>` — ISO-8601 dates sort
+/// lexicographically exactly as they sort chronologically. There is no stored
+/// instant, therefore no offset arithmetic that can fire it 8 hours early, and
+/// no stored tz offset to go stale across DST.
+model CreatorReminder {
+  id           String @id @default(cuid())
+  membershipId String
+  /// The calendar day this reminder becomes due, "YYYY-MM-DD" wall clock.
+  /// Snoozing rewrites THIS field (no separate snooze state) — see
+  /// lib/org/creator-reminders.ts's lifecycle note.
+  dueOn String
+  /// The manager's free text ("whatever thing I need to remind them about").
+  /// Untrusted input: length-capped at write (CREATOR_REMINDER_BODY_MAX),
+  /// stored as plain text, rendered by React's default escaping.
+  body String @db.Text
+  /// Acknowledgement. NULL = still live (shows on the dashboard once due, every
+  /// load, indefinitely — it never expires unacknowledged). Non-null = done;
+  /// the row is kept for audit and stays visible on the creator's own card, but
+  /// leaves the dashboard permanently, so a fired reminder cannot re-fire.
+  doneAt DateTime?
+  /// WHO SET IT — ATTRIBUTION ONLY, since 2026-08-09. It used to be the AUDIENCE
+  /// (a reminder was shown to its author and nobody else); the owner reversed
+  /// that — "whoever set it doesnt matter … it should just show the reminder to
+  /// whoever is logged in" — so the reminder is now visible to every team member
+  /// on the org and NOTHING FILTERS ON THIS COLUMN. It is kept because the
+  /// dashboard says "set by Sam", which is unreadable to drop.
+  ///
+  /// Usually the real signed-in manager; it is the ORG ACCOUNT's own id when an
+  /// unlinked Discord staff member ran /remind in the org's guild (see
+  /// lib/discord/commands/guild-org.ts) — both are real User rows, which is all
+  /// the FK requires.
+  ///
+  /// STILL REQUIRED + Cascade rather than optional + SetNull. Under org
+  /// visibility a null author would be survivable (the row stays visible, it just
+  /// loses its "set by"), so the cascade now means a deleted account takes
+  /// reminders the org still wanted. That is a known wart, NOT a design: fixing
+  /// it is a nullable-column migration on a live table and is left as an explicit
+  /// decision rather than smuggled in. Losing the SEAT (not the account) deletes
+  /// nothing at all any more — see lib/team/manage.ts.
+  createdByUserId String
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  membership BrandMembership @relation("MembershipCreatorReminders", fields: [membershipId], references: [id], onDelete: Cascade)
+  createdBy  User            @relation("CreatedCreatorReminders", fields: [createdByUserId], references: [id], onDelete: Cascade)
+
+  // The dashboard read (mine + due) leads on createdByUserId; the per-creator
+  // card leads on membershipId. One index each.
+  @@index([createdByUserId, doneAt, dueOn])
+  @@index([membershipId, createdByUserId])
 }
 
 // ─── Creator daily view snapshot (day-over-day delta for the Discord digest) ──
@@ -5917,6 +6197,12 @@ model WeeklyGoal {
   weekStartDate DateTime
   dueDate       DateTime
   completedAt   DateTime?
+  /// Attribution, same convention as RoadmapStepProgress.completedByUserId
+  /// (feat/leader-roadmap-checkoff): null = the creator completed it
+  /// themselves; non-null names the LEADER who did it on their behalf. No FK
+  /// — this model's own creatorId/brandId are already non-relational-style
+  /// String columns without a `references:` here, so this follows suit.
+  completedByUserId String?
   sortOrder     Int       @default(0)
   dueReminderSentAt DateTime?
   overdueSentAt     DateTime?
