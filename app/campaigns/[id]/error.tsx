@@ -55,7 +55,7 @@ export default function CampaignDetailError({
         <p className="mb-6 text-body text-themed-muted">
           {chunk
             ? "The app was updated in the background. Reload to get the latest version."
-            : "This glitch was reported to us automatically. There's nothing you need to do. Try again, or head back to your campaigns."}
+            : "This glitch was reported to us automatically. There's nothing you need to do. Try again, or head back to your deals."}
         </p>
         <div className="flex flex-col sm:flex-row justify-center gap-3">
           {/* The canonical button pair (app/globals.css), same as the other five
@@ -69,10 +69,10 @@ export default function CampaignDetailError({
             {chunk ? "Reload" : "Try Again"}
           </button>
           <button
-            onClick={() => (window.location.href = "/campaigns")}
+            onClick={() => (window.location.href = "/deals")}
             className="glass-button w-full sm:w-auto min-h-11 h-auto py-2 px-6 text-body-sm font-medium text-themed"
           >
-            Back to Campaigns
+            Back to Deals
           </button>
         </div>
       </div>

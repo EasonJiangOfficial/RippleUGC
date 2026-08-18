@@ -27,7 +27,7 @@
  *         campaign's niche, tracked or not
  *         (GET /api/campaigns/[id]/inspiration/niche-videos, which resolves
  *         the niche server-side via `resolveCampaignNicheId`).
- *   * Neither tab ever renders blank. "No campaign picked yet", "this campaign
+ *   * Neither tab ever renders blank. "No deal picked yet", "this campaign
  *     has no niche", and "nothing in <niche> yet" are three DIFFERENT true
  *     statements and each is said out loud, with a way onwards. The first of
  *     the three carries an inline campaign chooser when the opener supplies
@@ -183,10 +183,10 @@ export interface InspirationPickerPanelProps {
    * The campaigns the opener can switch this post between, and the callback to
    * do it. Supplied together or not at all.
    *
-   * They exist so the "No campaign picked yet" notice is an ACTION rather than
+   * They exist so the "No deal picked yet" notice is an ACTION rather than
    * an instruction. On the composer the campaign lives at the platforms step,
    * three steps AFTER the reference step the picker opens from — so telling the
-   * user to "choose this post's campaign" points at a control that is both
+   * user to "choose this post's deal" points at a control that is both
    * ahead of them and hidden behind this slideout, and the only way to obey it
    * is close → Continue ×3 → pick → Back ×3 → reopen. With the chooser inline,
    * the campaign is picked where it is needed and the tab fills in place. The
@@ -232,7 +232,7 @@ const TABS: ReadonlyArray<{ id: CatalogueTab; label: string }> = [
 
 /** The campaign-scoped tabs, in front of the catalogue ones. */
 const CAMPAIGN_TABS: ReadonlyArray<{ id: PickerTab; label: string }> = [
-  { id: "campaign", label: "This campaign" },
+  { id: "campaign", label: "This deal" },
   { id: "niche", label: "Niche" },
 ];
 
@@ -242,9 +242,9 @@ const CAMPAIGN_TABS: ReadonlyArray<{ id: PickerTab; label: string }> = [
  * names it instead.
  */
 const TAB_HINTS: Record<PickerTab, string> = {
-  campaign: "Videos scraped from the inspiration accounts added to this campaign.",
+  campaign: "Videos scraped from the inspiration accounts added to this deal.",
   niche:
-    "Everything in the library that shares this campaign's niche, not only the accounts it tracks.",
+    "Everything in the library that shares this deal's niche, not only the accounts it tracks.",
   all: "Everything in the inspiration library, newest first and spread across creators.",
   trend:
     "The fastest-moving videos right now, ranked by views per hour, same as Trending Now on the Inspiration page.",
@@ -252,7 +252,7 @@ const TAB_HINTS: Record<PickerTab, string> = {
 
 /** The hint once the campaign's niche is known — says WHICH niche, by name. */
 export function nicheHint(nicheName: string): string {
-  return `Everything in the library tagged “${nicheName}”: this campaign's niche, not only the accounts it tracks.`;
+  return `Everything in the library tagged “${nicheName}”: this deal's niche, not only the accounts it tracks.`;
 }
 
 const PAGE_SIZE = 24;
@@ -1028,11 +1028,11 @@ export function InspirationPickerPanel({
             // the choice, ask for it HERE instead of naming a control the user
             // has not reached yet.
             <PickerNotice
-              title="No campaign picked yet"
+              title="No deal picked yet"
               body={
                 campaignChooser
                   ? "Pick it here and this tab fills with the videos its inspiration accounts have posted."
-                  : "Choose this post's campaign and this tab fills with the videos its inspiration accounts have posted."
+                  : "Choose this post's deal and this tab fills with the videos its inspiration accounts have posted."
               }
               chooser={campaignChooser}
               onBrowseAll={() => setTab("all")}
@@ -1040,7 +1040,7 @@ export function InspirationPickerPanel({
           )
         ) : tab === "niche" && !campaignId ? (
           <PickerNotice
-            title="No campaign picked yet"
+            title="No deal picked yet"
             body={
               campaignChooser
                 ? "A campaign's niche is what scopes this tab. Pick one here and every library video in that niche shows up."
@@ -1054,7 +1054,7 @@ export function InspirationPickerPanel({
           // its brand's same-name master — all three resolved server-side).
           // Nothing the picker can fix, so it says who can and moves on.
           <PickerNotice
-            title="This campaign has no niche yet"
+            title="This deal has no niche yet"
             body="A niche is set on the campaign itself. Once it has one, every video tagged to that niche lands here."
             onBrowseAll={() => setTab("all")}
           />

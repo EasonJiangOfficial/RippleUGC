@@ -61,7 +61,7 @@ export function BoundElsewhereCard({
           {campaignName}”.
         </p>
         <p>
-          This campaign already has a {platformLabel} account. Assign the new
+          This deal already has a {platformLabel} account. Assign the new
           one from the Accounts page, or move the existing one off first.
         </p>
       </div>
@@ -76,7 +76,7 @@ export function BoundElsewhereCard({
         This {platformLabel} account is already connected to “{campaignName}”.
       </p>
       <p>
-        An account can post for one campaign at a time. Move it from the
+        An account can post for one deal at a time. Move it from the
         Accounts page, or connect a different {platformLabel} account.
       </p>
     </div>

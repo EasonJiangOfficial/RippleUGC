@@ -63,8 +63,8 @@ describe("the copy shown for a given state matches the amount that state charges
     mockGet(3, [normal("c1"), normal("c2"), normal("c3")]);
     render(<BoostedSlotPickerPage />);
 
-    await waitFor(() => expect(screen.getByText(/3 free boosted campaigns/i)).toBeInTheDocument());
-    expect(screen.getByText(/pick up to 3 of your campaigns/i)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(/3 free boosted deals/i)).toBeInTheDocument());
+    expect(screen.getByText(/pick up to 3 of your deals/i)).toBeInTheDocument();
     expect(screen.getByText(/0 of 3 selected/i)).toBeInTheDocument();
   });
 
@@ -75,9 +75,9 @@ describe("the copy shown for a given state matches the amount that state charges
     mockGet(3, [normal("c1"), normal("c2"), boosted("b1")]);
     render(<BoostedSlotPickerPage />);
 
-    await waitFor(() => expect(screen.getByText(/2 free boosted campaigns/i)).toBeInTheDocument());
-    expect(screen.getByText(/pick up to 2 of your campaigns/i)).toBeInTheDocument();
-    expect(screen.queryByText(/3 free boosted campaigns/i)).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(/2 free boosted deals/i)).toBeInTheDocument());
+    expect(screen.getByText(/pick up to 2 of your deals/i)).toBeInTheDocument();
+    expect(screen.queryByText(/3 free boosted deals/i)).not.toBeInTheDocument();
   });
 
   it("exactly 3 of 3 used: says slots are USED UP, not that the plan includes none", async () => {
@@ -91,7 +91,7 @@ describe("the copy shown for a given state matches the amount that state charges
     await waitFor(() =>
       expect(screen.getByText(/already used all 3/i)).toBeInTheDocument(),
     );
-    expect(screen.queryByText(/doesn't include any free boosted campaigns/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/doesn't include any free boosted deals/i)).not.toBeInTheDocument();
   });
 
   it("a plan with 0 included: says the plan includes none (this copy was always correct)", async () => {
@@ -99,7 +99,7 @@ describe("the copy shown for a given state matches the amount that state charges
     render(<BoostedSlotPickerPage />);
 
     await waitFor(() =>
-      expect(screen.getByText(/doesn't include any free boosted campaigns/i)).toBeInTheDocument(),
+      expect(screen.getByText(/doesn't include any free boosted deals/i)).toBeInTheDocument(),
     );
   });
 
@@ -110,7 +110,7 @@ describe("the copy shown for a given state matches the amount that state charges
     const user = userEvent.setup();
     render(<BoostedSlotPickerPage />);
 
-    await waitFor(() => expect(screen.getByText(/2 free boosted campaigns/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/2 free boosted deals/i)).toBeInTheDocument());
     await user.click(screen.getByRole("button", { name: "c1" }));
     await user.click(screen.getByRole("button", { name: "c2" }));
     expect(screen.getByText(/2 of 2 selected/i)).toBeInTheDocument();
@@ -152,15 +152,15 @@ describe("a 200 whose results all failed is NOT a successful boost", () => {
     const user = userEvent.setup();
     render(<BoostedSlotPickerPage />);
 
-    await waitFor(() => expect(screen.getByText(/3 free boosted campaigns/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/3 free boosted deals/i)).toBeInTheDocument());
     await user.click(screen.getByRole("button", { name: "c1" }));
     await user.click(screen.getByRole("button", { name: "c2" }));
     await user.click(screen.getByRole("button", { name: /boost 2 and continue/i }));
 
     await waitFor(() =>
-      expect(screen.getByText(/book a partner call for each selected campaign/i)).toBeInTheDocument(),
+      expect(screen.getByText(/book a partner call for each selected deal/i)).toBeInTheDocument(),
     );
-    expect(screen.queryByText(/campaigns boosted/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/deals boosted/i)).not.toBeInTheDocument();
   });
 });
 

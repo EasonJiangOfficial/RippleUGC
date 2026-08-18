@@ -198,6 +198,7 @@ export async function middleware(req: NextRequest) {
     // redesign (docs/plans/auto-poster-redesign-prd.md D5). The surface is
     // now a modal on /posts/create, which "/posts" below already covers.
     "/campaigns",
+    "/deals",
     "/engagement",
     "/finances",
     "/posts",

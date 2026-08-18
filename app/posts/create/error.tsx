@@ -62,7 +62,7 @@ export default function PostsCreateError({
         <p className="mb-6 text-body text-themed-muted">
           {chunk
             ? "The app was updated in the background. Reload to get the latest version."
-            : "We've logged this automatically. Your scheduled posts and campaigns are safe, but this page won't work until it clears, so please try again. If it keeps happening, reload the page or head back to your dashboard."}
+            : "We've logged this automatically. Your scheduled posts and deals are safe, but this page won't work until it clears, so please try again. If it keeps happening, reload the page or head back to your dashboard."}
         </p>
         <div className="flex flex-col sm:flex-row justify-center gap-3">
           <button

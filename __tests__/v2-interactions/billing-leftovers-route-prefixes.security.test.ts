@@ -48,6 +48,7 @@ describe("CREATOR_ROUTE_PREFIXES leftover — /billing is a creator page", () =>
     const prefixes = prefixesFromMiddlewareSource();
     expect(prefixes).toContain("/billing");
     expect(prefixes).toContain("/dashboard");
+    expect(prefixes).toContain("/deals");
     expect(prefixes).not.toContain("/brand/dashboard");
     expect(prefixes).not.toContain("/editor");
   });

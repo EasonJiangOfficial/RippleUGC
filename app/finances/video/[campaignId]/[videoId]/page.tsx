@@ -219,7 +219,7 @@ export default function VideoDetailPage() {
                   </p>
                 )}
                 <Link
-                  href={`/campaigns/${video.campaign.id}`}
+                  href={`/deals/${video.campaign.id}`}
                   className="ml-auto flex items-center gap-2 text-body-sm text-themed-muted transition-colors duration-state ease-state hover:text-themed"
                 >
                   {/* A campaign's own colour is data, not chrome — the dot is

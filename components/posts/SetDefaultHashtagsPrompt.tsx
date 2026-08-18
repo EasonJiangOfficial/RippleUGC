@@ -124,7 +124,7 @@ export function SetDefaultHashtagsPrompt({
         data-testid="set-default-hashtags-prompt"
       >
         <Hash className="w-3 h-3" />
-        Set default hashtags for this campaign
+        Set default hashtags for this deal
       </button>
     );
   }
@@ -149,7 +149,7 @@ export function SetDefaultHashtagsPrompt({
         }}
         maxLength={2200}
         placeholder="#brand #marketing #ugc"
-        aria-label="Default hashtags for this campaign"
+        aria-label="Default hashtags for this deal"
         className="w-full glass-input p-2.5 text-sm"
         data-testid="set-default-hashtags-input"
       />

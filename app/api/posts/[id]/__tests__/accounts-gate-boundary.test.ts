@@ -312,8 +312,8 @@ describe("the draft→real transition IS new work — refused at zero accounts",
 
     expect(res.status).toBe(403);
     const body = await res.json();
-    expect(body.error).toMatch(/campaign with a connected account/i);
-    expect(body.nextHref).toBe("/campaigns");
+    expect(body.error).toMatch(/deal with a connected account/i);
+    expect(body.nextHref).toBe("/deals");
     // Nothing was written.
     expect(currentRow.videoId).toBeNull();
     expect(prismaMock.scheduledPost.update).not.toHaveBeenCalled();

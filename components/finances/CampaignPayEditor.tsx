@@ -111,7 +111,7 @@ export function CampaignPayEditor({
         <button
           type="button"
           onClick={() => setEditing(true)}
-          title="Edit this campaign's pay structure"
+          title="Edit this deal's pay structure"
           aria-label="Edit pay structure"
           className="inline-flex shrink-0 items-center gap-1 border border-[var(--border-strong)] px-2 py-1 text-themed-muted transition-colors duration-state ease-state hover:text-themed"
         >

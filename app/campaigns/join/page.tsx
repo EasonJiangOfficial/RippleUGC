@@ -308,7 +308,7 @@ export default function JoinCampaignWizardPage() {
         const masterId = search.get("master");
         if (!masterId) {
           if (!stale()) {
-            setErrorMessage("No campaign was specified to join.");
+            setErrorMessage("No deal was specified to join.");
             setPhase("error");
           }
           return;
@@ -329,7 +329,7 @@ export default function JoinCampaignWizardPage() {
             kind: "error" as const,
             message:
               err instanceof DOMException && err.name === "AbortError"
-                ? "Timed out waiting for the campaign to load. Check your connection and retry."
+                ? "Timed out waiting for the deal to load. Check your connection and retry."
                 : "Couldn't reach the server. Check your connection and retry.",
           };
         }
@@ -444,7 +444,7 @@ export default function JoinCampaignWizardPage() {
         // to the error card, never leave `phase` on "loading" forever.
         if (!stale()) {
           setErrorMessage(
-            "Couldn't load this campaign. Refresh and try again.",
+            "Couldn't load this deal. Refresh and try again.",
           );
           setPhase("error");
         }
@@ -593,7 +593,7 @@ export default function JoinCampaignWizardPage() {
         // visit to this master starts fresh.
         clearWizardConnectState(masterId);
         const dest = withBoundElsewhereQuery(
-          `/campaigns/${outcome.campaignId}`,
+          `/deals/${outcome.campaignId}`,
           (body as { boundElsewhere?: unknown } | null)?.boundElsewhere,
         );
         // Never call /boost here. Every join creates a replica with
@@ -633,7 +633,7 @@ export default function JoinCampaignWizardPage() {
     // silently re-restore on the next visit.
     const masterId = masterIdRef.current;
     if (masterId) clearWizardConnectState(masterId);
-    router.push("/campaigns");
+    router.push("/deals");
   }, [router]);
 
   if (phase === "loading") {
@@ -642,7 +642,7 @@ export default function JoinCampaignWizardPage() {
         <div className="text-center">
           <Spinner size="lg" />
           <p className="mt-4 text-themed-muted text-sm animate-pulse">
-            Loading the campaign…
+            Loading the deal…
           </p>
         </div>
       </div>
@@ -653,18 +653,18 @@ export default function JoinCampaignWizardPage() {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[var(--background)] px-4">
         <GlassCard className="w-full max-w-md p-8 text-center space-y-4">
-          <h1 className="text-xl font-bold text-themed">Campaign limit reached</h1>
+          <h1 className="text-xl font-bold text-themed">Deal limit reached</h1>
           <p className="text-sm text-themed-muted">
-            You&apos;ve used every campaign your current plan allows. Upgrade to
-            join more, or archive a campaign you no longer need.
+            You&apos;ve used every deal your current plan allows. Upgrade to
+            join more, or archive a deal you no longer need.
           </p>
           <div className="flex gap-3 pt-2">
             <Button
               variant="ghost"
               className="flex-1"
-              onClick={() => router.push("/campaigns")}
+              onClick={() => router.push("/deals")}
             >
-              Back to campaigns
+              Back to deals
             </Button>
             <Button
               variant="primary"
@@ -689,15 +689,15 @@ export default function JoinCampaignWizardPage() {
           </h1>
           <p className="text-sm text-themed-muted">
             {errorMessage ||
-              "Something went wrong joining this campaign. Please try again."}
+              "Something went wrong joining this deal. Please try again."}
           </p>
           <div className="flex gap-3 pt-2">
             <Button
               variant="ghost"
               className="flex-1"
-              onClick={() => router.push("/campaigns")}
+              onClick={() => router.push("/deals")}
             >
-              Back to campaigns
+              Back to deals
             </Button>
             {/* Retry only for "error" (unknown/transient — timeout, network,
                 5xx). "notCreator" is a DEFINITIVE server answer; retrying it

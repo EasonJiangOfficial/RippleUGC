@@ -206,7 +206,7 @@ export function StepAccounts({
             setBoundElsewhere((prev) => ({
               ...prev,
               [platform]: {
-                campaignName: be.campaignName ?? "another campaign",
+                campaignName: be.campaignName ?? "another deal",
                 reason: be.reason ?? "bound_elsewhere",
               },
             }));
@@ -277,7 +277,7 @@ export function StepAccounts({
           setBoundElsewhere((prev) => ({
             ...prev,
             [platform]: {
-              campaignName: seeded.campaignName ?? "another campaign",
+              campaignName: seeded.campaignName ?? "another deal",
               reason: seeded.reason ?? "bound_elsewhere",
             },
           }));
@@ -455,7 +455,7 @@ export function StepAccounts({
             ))}
             {linked.length === 0 && !busy && !boundHere && (
               <p className="text-body-sm text-themed-muted">
-                Posts in this campaign publish to the accounts you connect.
+                Posts in this deal publish to the accounts you connect.
               </p>
             )}
             {!busy && boundHere && (
@@ -500,7 +500,7 @@ export function StepAccounts({
         icon={Share2}
         kicker={`Step ${stepNumber}`}
         title="Connect your accounts"
-        sub="Link the Instagram and TikTok accounts this campaign posts to. Use warmed-up accounts: you can always add more later from the Accounts page."
+        sub="Link the Instagram and TikTok accounts this deal posts to. Use warmed-up accounts: you can always add more later from the Accounts page."
       />
 
       {requiredPlatforms.length > 0 && (
@@ -509,7 +509,7 @@ export function StepAccounts({
           className="mb-4 border border-[var(--hairline)] surface-secondary px-4 py-3 text-body-sm"
         >
           <p className="text-themed-muted">
-            This campaign requires posting to:{" "}
+            This deal requires posting to:{" "}
             <span className="font-medium text-themed">
               {requiredPlatforms
                 .map(

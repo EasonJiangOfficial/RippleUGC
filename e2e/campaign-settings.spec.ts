@@ -9,8 +9,8 @@ async function createCampaignAndNavigate(page: Page): Promise<string> {
   const campaignName = `E2E Settings ${Date.now()}`;
 
   // Open the create modal
-  await page.getByRole('button', { name: /New Campaign/ }).click();
-  await expect(page.getByText('New Campaign').last()).toBeVisible({ timeout: 5_000 });
+  await page.getByRole('button', { name: /New Deal/ }).click();
+  await expect(page.getByText('New Deal').last()).toBeVisible({ timeout: 5_000 });
 
   await page.getByPlaceholder('Campaign name').fill(campaignName);
 

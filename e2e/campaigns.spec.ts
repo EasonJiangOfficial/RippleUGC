@@ -7,12 +7,12 @@ test.describe('Campaigns', () => {
     await page.waitForURL('**/dashboard', { timeout: 15_000 });
   });
 
-  test('campaigns page loads with header and New Campaign button', async ({ page }) => {
+  test('campaigns page loads with header and New Deal button', async ({ page }) => {
     await navigateTo(page, '/campaigns');
 
     // Use .first() to avoid strict mode failure — the sidebar also contains "Campaigns"
     await expect(page.getByRole('heading', { name: 'Campaigns' }).first()).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByRole('button', { name: /New Campaign/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /New Deal/ })).toBeVisible();
     await expect(page.getByRole('button', { name: /Join Brand/ })).toBeVisible();
   });
 
@@ -22,10 +22,10 @@ test.describe('Campaigns', () => {
     const campaignName = `Test Campaign ${Date.now()}`;
 
     // Open the create modal
-    await page.getByRole('button', { name: /New Campaign/ }).click();
+    await page.getByRole('button', { name: /New Deal/ }).click();
 
-    // The modal should appear with "New Campaign" heading
-    await expect(page.getByText('New Campaign').last()).toBeVisible({ timeout: 5_000 });
+    // The modal should appear with "New Deal" heading
+    await expect(page.getByText('New Deal').last()).toBeVisible({ timeout: 5_000 });
 
     // Fill in the campaign name
     await page.getByPlaceholder('Campaign name').fill(campaignName);
@@ -41,8 +41,8 @@ test.describe('Campaigns', () => {
     await navigateTo(page, '/campaigns');
 
     // Open the create modal
-    await page.getByRole('button', { name: /New Campaign/ }).click();
-    await expect(page.getByText('New Campaign').last()).toBeVisible({ timeout: 5_000 });
+    await page.getByRole('button', { name: /New Deal/ }).click();
+    await expect(page.getByText('New Deal').last()).toBeVisible({ timeout: 5_000 });
 
     // The campaign name input has `required` attribute, so the browser
     // should prevent form submission. We verify the input is required.
@@ -53,7 +53,7 @@ test.describe('Campaigns', () => {
     await page.getByRole('button', { name: 'Create' }).click();
 
     // The modal should still be open (form was not submitted)
-    await expect(page.getByText('New Campaign').last()).toBeVisible();
+    await expect(page.getByText('New Deal').last()).toBeVisible();
   });
 
   test('campaign list shows existing campaigns', async ({ page }) => {
@@ -62,7 +62,7 @@ test.describe('Campaigns', () => {
     // Wait for loading to finish
     await page.waitForLoadState('networkidle');
 
-    // Either we see campaign cards or the "No campaigns yet" empty state
+    // Either we see campaign cards or the "No deals yet" empty state
     const hasCampaigns = await page.getByRole('heading', { name: 'Your Campaigns' }).isVisible();
     expect(hasCampaigns).toBeTruthy();
   });

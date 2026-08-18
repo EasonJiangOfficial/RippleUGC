@@ -261,7 +261,7 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
 
     render(<CreateCampaignWizardPage />);
 
-    await screen.findByRole("heading", { name: /choose your campaign type/i });
+    await screen.findByRole("heading", { name: /choose your deal type/i });
     expect(rawDraft()).toBeNull();
     // After clearing, it fell through to the (unlimited) cap check.
     expect(calls.some((c) => c.url === "/api/campaigns/limit")).toBe(true);
@@ -277,8 +277,8 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
     render(<CreateCampaignWizardPage />);
     await screen.findByRole("heading", { name: /review & finish/i });
 
-    await userEvent.click(screen.getByRole("button", { name: /go to campaign/i }));
-    expect(pushSpy).toHaveBeenCalledWith("/campaigns/existing1");
+    await userEvent.click(screen.getByRole("button", { name: /go to deal/i }));
+    expect(pushSpy).toHaveBeenCalledWith("/deals/existing1");
     expect(rawDraft()).toBeNull();
   });
 
@@ -289,7 +289,7 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
     render(<CreateCampaignWizardPage />);
     await screen.findByRole("heading", { name: /review & finish/i });
 
-    expect(screen.getByRole("button", { name: /go to campaign/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /go to deal/i })).toBeDisabled();
     expect(screen.queryByTestId("fulfilment-choice")).not.toBeInTheDocument();
   });
 
@@ -300,9 +300,9 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
     render(<CreateCampaignWizardPage />);
     await screen.findByRole("heading", { name: /daily video limit/i });
 
-    await userEvent.click(screen.getByRole("button", { name: /back to campaigns/i }));
+    await userEvent.click(screen.getByRole("button", { name: /back to deals/i }));
     // Explicit choice dialog appears (a row exists).
-    await screen.findByRole("dialog", { name: /leave campaign setup/i });
+    await screen.findByRole("dialog", { name: /leave deal setup/i });
     await userEvent.click(screen.getByRole("button", { name: /discard draft/i }));
 
     await waitFor(() =>
@@ -311,7 +311,7 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
       ).toBe(true),
     );
     expect(rawDraft()).toBeNull();
-    expect(pushSpy).toHaveBeenCalledWith("/campaigns");
+    expect(pushSpy).toHaveBeenCalledWith("/deals");
   });
 
   it("Keep draft leaves the row + marker intact and resumable (no DELETE)", async () => {
@@ -321,11 +321,11 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
     render(<CreateCampaignWizardPage />);
     await screen.findByRole("heading", { name: /daily video limit/i });
 
-    await userEvent.click(screen.getByRole("button", { name: /back to campaigns/i }));
-    await screen.findByRole("dialog", { name: /leave campaign setup/i });
+    await userEvent.click(screen.getByRole("button", { name: /back to deals/i }));
+    await screen.findByRole("dialog", { name: /leave deal setup/i });
     await userEvent.click(screen.getByRole("button", { name: /keep draft/i }));
 
-    expect(pushSpy).toHaveBeenCalledWith("/campaigns");
+    expect(pushSpy).toHaveBeenCalledWith("/deals");
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
     // The draft is still there for next time.
     expect(rawDraft()).toEqual({ campaignId: "existing1", step: 4 });
@@ -341,8 +341,8 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
     render(<CreateCampaignWizardPage />);
     await screen.findByRole("heading", { name: /daily video limit/i });
 
-    await userEvent.click(screen.getByRole("button", { name: /back to campaigns/i }));
-    await screen.findByRole("dialog", { name: /leave campaign setup/i });
+    await userEvent.click(screen.getByRole("button", { name: /back to deals/i }));
+    await screen.findByRole("dialog", { name: /leave deal setup/i });
 
     // First attempt: DELETE 500 → error shown, draft PRESERVED, no navigation,
     // dialog still open (no orphan campaign with a lost resume path).
@@ -353,13 +353,13 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
     expect(rawDraft()).toEqual({ campaignId: "existing1", step: 4 });
     expect(pushSpy).not.toHaveBeenCalled();
     expect(
-      screen.getByRole("dialog", { name: /leave campaign setup/i }),
+      screen.getByRole("dialog", { name: /leave deal setup/i }),
     ).toBeInTheDocument();
 
     // Retry: DELETE now succeeds → draft cleared + navigated.
     await userEvent.click(screen.getByRole("button", { name: /discard draft/i }));
     await waitFor(() => expect(rawDraft()).toBeNull());
-    expect(pushSpy).toHaveBeenCalledWith("/campaigns");
+    expect(pushSpy).toHaveBeenCalledWith("/deals");
     expect(
       calls.filter((c) => c.url === "/api/campaigns/existing1" && c.method === "DELETE"),
     ).toHaveLength(2);
@@ -377,7 +377,7 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
     // A brand-linked row is not a create-your-own draft — clear it and start
     // fresh at Step 1 / fulfilment (this guards the parsed.brandId === null
     // resume gate).
-    await screen.findByRole("heading", { name: /choose your campaign type/i });
+    await screen.findByRole("heading", { name: /choose your deal type/i });
     expect(rawDraft()).toBeNull();
     expect(calls.some((c) => c.url === "/api/campaigns/limit")).toBe(true);
   });
@@ -387,11 +387,11 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
 
     render(<CreateCampaignWizardPage />);
 
-    await screen.findByRole("heading", { name: /campaign limit reached/i });
+    await screen.findByRole("heading", { name: /deal limit reached/i });
     expect(
-      screen.queryByRole("heading", { name: /create your campaign/i }),
+      screen.queryByRole("heading", { name: /create your deal/i }),
     ).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/campaign name/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/deal name/i)).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: /upgrade plan/i }));
     expect(pushSpy).toHaveBeenCalledWith("/pricing");
@@ -440,7 +440,7 @@ describe("CreateCampaignWizard · resume on refresh (owner, 2026-08-14)", () => 
 
     render(<CreateCampaignWizardPage />);
 
-    await screen.findByRole("heading", { name: /choose your campaign type/i });
+    await screen.findByRole("heading", { name: /choose your deal type/i });
     expect(
       screen.getByRole("radio", { name: /boosted: auto-posting and auto-warmup/i }),
     ).toBeChecked();
@@ -458,15 +458,15 @@ describe("CreateCampaignWizard · resume on refresh (owner, 2026-08-14)", () => 
 
     render(<CreateCampaignWizardPage />);
 
-    await screen.findByRole("heading", { name: /create your campaign/i });
-    expect(screen.getByLabelText(/campaign name/i)).toHaveValue("Half Typed");
+    await screen.findByRole("heading", { name: /create your deal/i });
+    expect(screen.getByLabelText(/deal name/i)).toHaveValue("Half Typed");
     expect(
       screen.getByRole("button", { name: /use color #10b981/i }),
     ).toBeInTheDocument();
 
     // The resumed draft still creates correctly from here.
     await userEvent.click(
-      screen.getByRole("button", { name: /create campaign/i }),
+      screen.getByRole("button", { name: /create deal/i }),
     );
     await waitFor(() =>
       expect(
@@ -481,8 +481,8 @@ describe("CreateCampaignWizard · resume on refresh (owner, 2026-08-14)", () => 
 
     render(<CreateCampaignWizardPage />);
 
-    await screen.findByRole("heading", { name: /campaign limit reached/i });
-    expect(screen.queryByLabelText(/campaign name/i)).not.toBeInTheDocument();
+    await screen.findByRole("heading", { name: /deal limit reached/i });
+    expect(screen.queryByLabelText(/deal name/i)).not.toBeInTheDocument();
   });
 
   it("Cancel from a PRE-creation draft clears it — the next visit does not resume a ghost", async () => {
@@ -490,12 +490,12 @@ describe("CreateCampaignWizard · resume on refresh (owner, 2026-08-14)", () => 
     installFetch();
 
     render(<CreateCampaignWizardPage />);
-    await screen.findByRole("heading", { name: /choose your campaign type/i });
+    await screen.findByRole("heading", { name: /choose your deal type/i });
 
     await userEvent.click(
-      screen.getByRole("button", { name: /back to campaigns/i }),
+      screen.getByRole("button", { name: /back to deals/i }),
     );
-    expect(pushSpy).toHaveBeenCalledWith("/campaigns");
+    expect(pushSpy).toHaveBeenCalledWith("/deals");
     expect(rawDraft()).toBeNull();
   });
 
@@ -564,10 +564,10 @@ describe("CreateCampaignWizard · resume on refresh (owner, 2026-08-14)", () => 
 
     render(<CreateCampaignWizardPage />);
     await screen.findByRole("heading", { name: /review & finish/i });
-    await userEvent.click(screen.getByRole("button", { name: /go to campaign/i }));
+    await userEvent.click(screen.getByRole("button", { name: /go to deal/i }));
 
     await waitFor(() =>
-      expect(pushSpy).toHaveBeenCalledWith("/campaigns/existing1"),
+      expect(pushSpy).toHaveBeenCalledWith("/deals/existing1"),
     );
     // The draft (including the BOOSTED choice) is gone — a refresh landing
     // "here" after this point has nothing to resume into that could replay

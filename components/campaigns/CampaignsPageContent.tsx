@@ -65,7 +65,7 @@ interface JoinableCampaign {
 type CreateTab = "join" | "create";
 
 const CREATE_TABS: readonly TabItem<CreateTab>[] = [
-  { id: "join", label: "Join a campaign" },
+  { id: "join", label: "Join a deal" },
   { id: "create", label: "Create your own" },
 ];
 
@@ -228,7 +228,7 @@ export function CampaignsPageContent({
     if (joiningId) return;
     setJoiningId(target.id);
     setShowCreate(false);
-    router.push(`/campaigns/join?master=${encodeURIComponent(target.id)}`);
+    router.push(`/deals/join?master=${encodeURIComponent(target.id)}`);
   };
 
   useEffect(() => {
@@ -265,7 +265,7 @@ export function CampaignsPageContent({
         }
       })
       .catch(() => {
-        toast.error("Failed to load campaigns");
+        toast.error("Failed to load deals");
       })
       .finally(() => setIsLoading(false));
   }, []);
@@ -288,13 +288,13 @@ export function CampaignsPageContent({
       const res = await fetch(`/api/campaigns/${campaignToDelete.id}`, { method: "DELETE" });
       if (res.ok) {
         setCampaigns((prev) => prev.filter((c) => c.id !== campaignToDelete.id));
-        toast.success("Campaign deleted");
+        toast.success("Deal deleted");
       } else {
         const d = await res.json().catch(() => ({}));
-        toast.error(d.error || "Failed to delete campaign");
+        toast.error(d.error || "Failed to delete deal");
       }
     } catch {
-      toast.error("Failed to delete campaign");
+      toast.error("Failed to delete deal");
     } finally {
       setIsDeleting(false);
       setCampaignToDelete(null);
@@ -328,12 +328,12 @@ export function CampaignsPageContent({
         disabled={atCampaignLimit}
         title={
           atCampaignLimit
-            ? "Campaign limit reached. Upgrade your plan to add more"
+            ? "Deal limit reached. Upgrade your plan to add more"
             : undefined
         }
       >
         <Plus className="mr-2 h-4 w-4 shrink-0" />
-        New Campaign
+        New Deal
       </Button>
     </>
   );
@@ -349,7 +349,7 @@ export function CampaignsPageContent({
       ) : (
         <PageHeader
           title="UGC Deals"
-          description="Track your posts and manage your campaigns."
+          description="Track your posts and manage your deals."
           actions={headerActions}
         />
       )}
@@ -362,7 +362,7 @@ export function CampaignsPageContent({
             atCampaignLimit ? "text-[var(--color-danger)]" : "text-themed-muted",
           )}
         >
-          {campaigns.length}/{campaignLimit ?? "∞"} campaigns used
+          {campaigns.length}/{campaignLimit ?? "∞"} deals used
         </span>
         {campaignsRemaining === 1 && (
           <span className="text-[var(--color-warning)]">(1 remaining)</span>
@@ -383,7 +383,7 @@ export function CampaignsPageContent({
         <div data-tutorial="campaign-list">
           <EmptyState
             icon={Folders}
-            title="No campaigns yet"
+            title="No deals yet"
             description="Create one to organize your posts and accounts, then track everything you publish in one place."
           />
         </div>
@@ -438,7 +438,7 @@ export function CampaignsPageContent({
               <TriangleAlert className="h-6 w-6 text-[var(--color-danger)]" />
             </div>
             <div>
-              <h2 className="text-heading-3 text-themed">Delete Campaign?</h2>
+              <h2 className="text-heading-3 text-themed">Delete Deal?</h2>
               <p className="mt-2 text-body-sm text-themed-muted">
                 <span className="font-medium text-themed">&ldquo;{campaignToDelete.name}&rdquo;</span> will be permanently deleted.
               </p>
@@ -485,7 +485,7 @@ export function CampaignsPageContent({
         onClose={() => setShowCreate(false)}
         width="max-w-2xl"
       >
-        <ModalHeader title="New Campaign" onClose={() => setShowCreate(false)} />
+        <ModalHeader title="New Deal" onClose={() => setShowCreate(false)} />
 
         {/* Join-vs-Create switch (Phase 2): joining an OPEN campaign needs no
             invite code — private brand campaigns keep the separate invite-code
@@ -495,7 +495,7 @@ export function CampaignsPageContent({
           value={createTab}
           onChange={setCreateTab}
           variant="segmented"
-          label="New campaign mode"
+          label="New deal mode"
           className="mb-6"
         />
 
@@ -506,22 +506,22 @@ export function CampaignsPageContent({
                 type="search"
                 value={joinSearch}
                 onChange={(e) => setJoinSearch(e.target.value)}
-                placeholder="Search by campaign, brand, or niche…"
+                placeholder="Search by deal, brand, or niche…"
                 className="glass-input w-full px-3 py-2 text-body-sm focus:outline-none"
               />
             )}
             {joinableLoading ? (
               <p className="py-6 text-center text-body-sm text-themed-muted">
-                Loading open campaigns…
+                Loading open deals…
               </p>
             ) : joinable.length === 0 ? (
               <div className="space-y-2 py-6 text-center">
                 <p className="text-body-sm text-themed-muted">
-                  No open campaigns right now.
+                  No open deals right now.
                 </p>
                 <p className="text-body-sm text-themed-dim">
-                  Have an invite code from a brand? Use &ldquo;Join brand
-                  campaign&rdquo; instead, or create your own.
+                  Have an invite code from a brand? Use &ldquo;Join
+                  Brand/Community&rdquo; instead, or create your own.
                 </p>
               </div>
             ) : (() => {
@@ -537,7 +537,7 @@ export function CampaignsPageContent({
               if (filtered.length === 0) {
                 return (
                   <p className="py-6 text-center text-body-sm text-themed-muted">
-                    No campaigns match &ldquo;{joinSearch.trim()}&rdquo;.
+                    No deals match &ldquo;{joinSearch.trim()}&rdquo;.
                   </p>
                 );
               }
@@ -610,7 +610,7 @@ export function CampaignsPageContent({
             </div>
             <div className="space-y-1.5">
               <p className="text-body font-medium text-themed">
-                Set up your campaign step by step
+                Set up your deal step by step
               </p>
               <p className="mx-auto max-w-sm text-body-sm text-themed-muted">
                 Name and color, default hashtags, daily posting cadence,
@@ -631,7 +631,7 @@ export function CampaignsPageContent({
                 type="button"
                 variant="primary"
                 className="flex-1"
-                onClick={() => router.push("/campaigns/new")}
+                onClick={() => router.push("/deals/new")}
               >
                 Start setup
               </Button>
@@ -651,7 +651,7 @@ export function CampaignsPageContent({
           onClose={() => { setShowJoinBrand(false); setJoinMessage(""); setInviteCode(""); }}
         />
         <p className="mb-4 text-body-sm text-themed-muted">
-          Enter the invite code shared by your brand or community to link their campaign.
+          Enter the invite code shared by your brand or community to link their deal.
         </p>
         <form
           onSubmit={async (e) => {
@@ -685,7 +685,7 @@ export function CampaignsPageContent({
               setInviteCode("");
               setJoinMessage("");
             } catch (err: any) {
-              setJoinMessage(err.message || "Failed to join campaign");
+              setJoinMessage(err.message || "Failed to join deal");
             } finally {
               setJoinLoading(false);
             }
@@ -714,7 +714,7 @@ export function CampaignsPageContent({
             </p>
           )}
           <Button type="submit" variant="primary" className="w-full" isLoading={joinLoading}>
-            Join Campaign
+            Join Deal
           </Button>
         </form>
       </CampaignModal>

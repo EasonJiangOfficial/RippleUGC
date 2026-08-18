@@ -78,7 +78,7 @@ describe("CampaignStatsCard — R3-W2 shadcn swap", () => {
     const { container } = render(<CampaignStatsCard campaignId="camp-1" />);
 
     await waitFor(() => {
-      expect(screen.getByText("Campaign performance")).toBeTruthy();
+      expect(screen.getByText("Deal performance")).toBeTruthy();
     });
 
     // globals.css `.surface-card` — raised background, 1px hairline,

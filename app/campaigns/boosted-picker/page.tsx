@@ -75,11 +75,11 @@ function DeadEnd({
           </Link>
         )}
         <Link
-          href="/campaigns"
+          href="/deals"
           data-testid="picker-back"
           className="text-body-sm text-themed-muted underline hover:text-themed"
         >
-          Go to campaigns
+          Go to deals
         </Link>
       </div>
     </div>
@@ -122,7 +122,7 @@ export default function BoostedSlotPickerPage() {
       const body: PickerData = await res.json();
       setData(body);
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "Could not load your campaigns.");
+      setLoadError(err instanceof Error ? err.message : "Could not load your deals.");
     } finally {
       setLoading(false);
     }
@@ -185,8 +185,8 @@ export default function BoostedSlotPickerPage() {
           );
           setSubmitError(
             callBlocked
-              ? "Book a partner call for each selected campaign before boosting. Open a campaign to book, then come back."
-              : body?.error || "Could not boost every selected campaign. Please try again.",
+              ? "Book a partner call for each selected deal before boosting. Open a deal to book, then come back."
+              : body?.error || "Could not boost every selected deal. Please try again.",
           );
           return;
         }
@@ -231,15 +231,15 @@ export default function BoostedSlotPickerPage() {
           <h1 className="text-heading-3 text-themed">
             {confirmedCount === 0
               ? "No changes made"
-              : `${confirmedCount} campaign${confirmedCount === 1 ? "" : "s"} boosted`}
+              : `${confirmedCount} deal${confirmedCount === 1 ? "" : "s"} boosted`}
           </h1>
           <p className="text-body-sm text-themed-muted">
             {confirmedCount === 0 ? (
-              "Every campaign is still on normal API posting. You can boost a campaign any time from its own page."
+              "Every deal is still on normal API posting. You can boost a deal any time from its own page."
             ) : (
               <>
-                Boosted campaigns are posted by a Ripple partner. You booked the
-                call for these campaigns. The partner attaches the accounts on
+                Boosted deals are posted by a Ripple partner. You booked the
+                call for these deals. The partner attaches the accounts on
                 that call. Nothing posts on that rail until the accounts are
                 attached.
               </>
@@ -252,8 +252,8 @@ export default function BoostedSlotPickerPage() {
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
             )}
-            <Button size="sm" variant="secondary" onClick={() => router.push("/campaigns")}>
-              Go to campaigns
+            <Button size="sm" variant="secondary" onClick={() => router.push("/deals")}>
+              Go to deals
             </Button>
           </div>
         </div>
@@ -272,8 +272,8 @@ export default function BoostedSlotPickerPage() {
   if (!data.eligible) {
     return (
       <DeadEnd upgrade testId="picker-ineligible">
-        Your plan doesn&apos;t include any free boosted campaigns. Upgrade to
-        Pro or Max to get one included, or boost a campaign for{" "}
+        Your plan doesn&apos;t include any free boosted deals. Upgrade to
+        Pro or Max to get one included, or boost a deal for{" "}
         {BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits a month from its own page.
       </DeadEnd>
     );
@@ -298,9 +298,9 @@ export default function BoostedSlotPickerPage() {
       <DeadEnd testId="picker-inclusion-spent">
         You&apos;ve already used all {totalIncluded}{" "}
         of your plan&apos;s included boosted{" "}
-        {totalIncluded === 1 ? "campaign" : "campaigns"}. Boost another for{" "}
+        {totalIncluded === 1 ? "deal" : "deals"}. Boost another for{" "}
         {BOOSTED_CAMPAIGN_CREDITS_PER_MONTH}{" "}
-        credits a month from that campaign&apos;s own page.
+        credits a month from that deal&apos;s own page.
       </DeadEnd>
     );
   }
@@ -313,7 +313,7 @@ export default function BoostedSlotPickerPage() {
         <p className={MICRO}>Included with your plan</p>
         <h1 className="mt-1 flex items-center gap-2 text-heading-2 text-themed">
           <Zap className="h-5 w-5 text-[var(--color-primary)]" aria-hidden="true" />
-          {limit} free boosted {limit === 1 ? "campaign" : "campaigns"}
+          {limit} free boosted {limit === 1 ? "deal" : "deals"}
         </h1>
         <p className="mt-2 text-body-sm text-themed">{BOOSTED_BENEFIT_HEADLINE}</p>
         <ul className="mt-1 list-disc space-y-0.5 pl-5 text-body-sm text-themed-muted">
@@ -323,8 +323,8 @@ export default function BoostedSlotPickerPage() {
         </ul>
         <p className="mt-2 text-body-sm text-themed-muted">
           At no extra cost up to your plan&apos;s included count. Pick up to{" "}
-          {limit} of your campaigns below, or skip this and decide later from
-          any campaign&apos;s own page.
+          {limit} of your deals below, or skip this and decide later from
+          any deal&apos;s own page.
         </p>
       </div>
 
@@ -337,8 +337,8 @@ export default function BoostedSlotPickerPage() {
       {normalCampaigns.length === 0 ? (
         <div className={`${CARD} p-5 text-body-sm text-themed-muted`}>
           {alreadyBoosted.length > 0
-            ? "Every one of your campaigns is already boosted."
-            : "You don't have any campaigns yet. Create one, then come back here to make it boosted, or boost it directly from its own page once it exists."}
+            ? "Every one of your deals is already boosted."
+            : "You don't have any deals yet. Create one, then come back here to make it boosted, or boost it directly from its own page once it exists."}
         </div>
       ) : (
         <div className="mb-6 flex flex-col gap-2">

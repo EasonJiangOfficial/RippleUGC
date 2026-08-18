@@ -134,6 +134,39 @@ describe("CampaignsPageContent · brands-only (Communities removed)", () => {
     // Campaigns" section heading, both renamed together) — both must survive
     // the Communities removal.
     expect(screen.getAllByText("UGC Deals").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByRole("button", { name: /new deal/i })).toBeInTheDocument();
+    expect(screen.getByText(/deals used/i)).toBeInTheDocument();
+  });
+});
+
+describe("CampaignsPageContent · deal language (owner 2026-08-17)", () => {
+  it("shows the empty state as No deals yet, not No campaigns yet", async () => {
+    stubFetch([]);
+    render(<CampaignsPageContent />);
+    expect(await screen.findByText("No deals yet")).toBeInTheDocument();
+    expect(screen.queryByText("No campaigns yet")).toBeNull();
+  });
+
+  it("opens New Deal with Join a deal and a deal search placeholder", async () => {
+    stubFetch([ownCampaign]);
+    fetchMock.mockImplementation((url: RequestInfo | URL) => {
+      const u = String(url);
+      if (u === "/api/campaigns/joinable") {
+        return jsonResponse({ campaigns: [] });
+      }
+      if (u.startsWith("/api/campaigns") && u.includes("archived=1")) {
+        return jsonResponse([]);
+      }
+      if (u.startsWith("/api/campaigns")) return jsonResponse([ownCampaign]);
+      if (u === "/api/campaigns/limit") return jsonResponse({ limit: null });
+      return jsonResponse({});
+    });
+    render(<CampaignsPageContent />);
+    await screen.findByText("My Own Campaign");
+    fireEvent.click(screen.getByRole("button", { name: /new deal/i }));
+    expect(await screen.findByRole("heading", { name: "New Deal" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /join a deal/i })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /join a campaign/i })).toBeNull();
   });
 });
 
@@ -161,7 +194,7 @@ describe("CampaignsPageContent · invite-code join refreshes the Sidebar's Commu
     fireEvent.click(screen.getByRole("button", { name: /join brand\/community/i }));
     const codeInput = await screen.findByLabelText(/invite code/i);
     fireEvent.change(codeInput, { target: { value: "ABC123" } });
-    fireEvent.click(screen.getByRole("button", { name: /^join campaign$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^join deal$/i }));
 
     await waitFor(() =>
       expect(

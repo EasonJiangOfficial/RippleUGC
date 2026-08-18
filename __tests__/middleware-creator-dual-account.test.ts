@@ -42,6 +42,7 @@ const CREATOR_PAGE_PREFIXES = [
   // No "/accounts": the Auto Poster redesign (D5) deleted that route. Its
   // surface is a modal on /posts/create, which "/posts" below already walls.
   "/campaigns",
+  "/deals",
   "/engagement",
   "/finances",
   "/posts",

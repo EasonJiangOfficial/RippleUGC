@@ -38,7 +38,7 @@ export function SponsoredClickStats({ campaignId }: Props) {
           Sponsored click-through
         </p>
         <p className="mt-1 text-body-sm text-themed">
-          You opened this campaign{" "}
+          You opened this deal{" "}
           <span className="font-mono tabular-nums">{stats.yourClicks}</span> time
           {stats.yourClicks === 1 ? "" : "s"} ·{" "}
           <span className="font-mono tabular-nums">{stats.totalClicks}</span> total

@@ -629,7 +629,7 @@ function AutoPosterPageInner() {
            `hideHeading` only drops its <h1>: this page already has one, and the
            New Campaign / Join Brand buttons stay. */
         <div data-testid="campaigns-tab-panel">
-          <SectionErrorBoundary name="campaigns" label="your campaigns">
+          <SectionErrorBoundary name="campaigns" label="your deals">
             <CampaignsPageContent hideHeading />
           </SectionErrorBoundary>
         </div>

@@ -1032,7 +1032,7 @@ export function DriveAutoPostSettings({
     // round-tripping to a message about `folderId`.
     if (resuming && driveWatchHasNoUsableFolder(driveWatch)) {
       toast.error(
-        `${action}: no Drive folder is saved for this campaign yet. Pick a folder, then press Save Settings.`,
+        `${action}: no Drive folder is saved for this deal yet. Pick a folder, then press Save Settings.`,
       );
       return;
     }
@@ -1179,7 +1179,7 @@ export function DriveAutoPostSettings({
               {campaigns.length === 0 ? (
                 <p className="text-sm text-themed-muted bg-black/5 dark:bg-white/5 p-4 rounded-xl border border-themed">
                   No campaigns found.{" "}
-                  <a href="/campaigns" className="text-[var(--color-primary)] hover:text-[var(--color-primary-hover)]">
+                  <a href="/deals" className="text-[var(--color-primary)] hover:text-[var(--color-primary-hover)]">
                     Create one first
                   </a>
                 </p>
@@ -1242,7 +1242,7 @@ export function DriveAutoPostSettings({
                       {driveCampaign.defaultHashtags?.trim() || "None set"}
                     </p>
                     <p className="text-xs text-themed-dim">
-                      Set by the brand for this campaign. Every video this folder
+                      Set by the brand for this deal. Every video this folder
                       schedules uses these.
                     </p>
                   </div>
@@ -1615,7 +1615,7 @@ export function DriveAutoPostSettings({
                         <div className="py-4 text-center border border-dashed border-themed rounded-xl">
                           <p className="text-sm text-themed-dim">No connected accounts.</p>
                           <a
-                            href={`/campaigns/${driveCampaignId}`}
+                            href={`/deals/${driveCampaignId}`}
                             className="text-xs text-[var(--color-primary)] hover:text-[var(--color-primary-hover)] mt-1 inline-block"
                           >
                             Connect accounts
@@ -1841,7 +1841,7 @@ export function DriveAutoPostSettings({
                     {resumeBlocked && (
                       <p className="text-xs text-amber-500 dark:text-amber-400">
                         Auto-post can&apos;t resume yet: no Drive folder is saved
-                        for this campaign. Pick a folder above, then press Save
+                        for this deal. Pick a folder above, then press Save
                         Settings.
                       </p>
                     )}

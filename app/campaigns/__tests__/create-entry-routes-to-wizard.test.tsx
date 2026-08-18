@@ -119,9 +119,9 @@ function installFetch() {
 
 async function openNewCampaignModal(user: ReturnType<typeof userEvent.setup>) {
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: /new campaign/i })).toBeEnabled(),
+    expect(screen.getByRole("button", { name: /new deal/i })).toBeEnabled(),
   );
-  await user.click(screen.getByRole("button", { name: /new campaign/i }));
+  await user.click(screen.getByRole("button", { name: /new deal/i }));
 }
 
 describe("Campaigns page · create-your-own routes into the wizard", () => {
@@ -144,12 +144,12 @@ describe("Campaigns page · create-your-own routes into the wizard", () => {
     await user.click(screen.getByRole("tab", { name: /create your own/i }));
 
     // The old inline form is gone — no campaign-name input remains.
-    expect(screen.queryByLabelText(/campaign name/i)).not.toBeInTheDocument();
-    expect(screen.queryByPlaceholderText(/campaign name/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/deal name/i)).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(/deal name/i)).not.toBeInTheDocument();
 
     // The CTA routes to the wizard route.
     await user.click(screen.getByRole("button", { name: /start setup/i }));
-    expect(pushSpy).toHaveBeenCalledWith("/campaigns/new");
+    expect(pushSpy).toHaveBeenCalledWith("/deals/new");
 
     // The page itself never POSTs to the create endpoint anymore.
     expect(
@@ -171,7 +171,7 @@ describe("Campaigns page · create-your-own routes into the wizard", () => {
     // NEW contract: Join navigates into the guided join wizard, seeded by the
     // master's id — the wizard performs the actual join at its own entry.
     await waitFor(() =>
-      expect(pushSpy).toHaveBeenCalledWith("/campaigns/join?master=open1"),
+      expect(pushSpy).toHaveBeenCalledWith("/deals/join?master=open1"),
     );
 
     // The campaigns page itself must NEVER hit the join endpoint anymore — a
@@ -184,6 +184,6 @@ describe("Campaigns page · create-your-own routes into the wizard", () => {
     ).toHaveLength(0);
 
     // And it must not route into the CREATE wizard.
-    expect(pushSpy).not.toHaveBeenCalledWith("/campaigns/new");
+    expect(pushSpy).not.toHaveBeenCalledWith("/deals/new");
   });
 });

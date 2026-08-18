@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 /**
- * The "No campaign picked yet" notice must be an ACTION, not an instruction.
+ * The "No deal picked yet" notice must be an ACTION, not an instruction.
  *
  * The two campaign-scoped tabs are shown on the new-video composer from the
  * moment the picker opens — but the composer's campaign `<select>` lives at the
  * PLATFORMS step, three steps after the reference step the picker opens from
  * (PLAN_STEPS, lib/planner/composer-steps.ts), and it is occluded by the
- * slideout while the picker is up. Copy that says "choose this post's campaign"
+ * slideout while the picker is up. Copy that says "choose this post's deal"
  * therefore names a control the user cannot reach, and both new tabs are a
  * permanent apology for anyone with 2+ campaigns.
  *
@@ -112,8 +112,8 @@ describe("InspirationPickerPanel — the no-campaign notice takes the choice", (
     const onCampaignChange = vi.fn();
     renderPanel({ campaignOptions: CAMPAIGNS, onCampaignChange });
 
-    await user.click(await screen.findByRole("tab", { name: "This campaign" }));
-    expect(await screen.findByText(/no campaign picked yet/i)).toBeInTheDocument();
+    await user.click(await screen.findByRole("tab", { name: "This deal" }));
+    expect(await screen.findByText(/no deal picked yet/i)).toBeInTheDocument();
 
     const select = await screen.findByTestId("picker-notice-campaign");
     expect(select).toBeInTheDocument();
@@ -132,7 +132,7 @@ describe("InspirationPickerPanel — the no-campaign notice takes the choice", (
     renderPanel({ campaignOptions: CAMPAIGNS, onCampaignChange });
 
     await user.click(await screen.findByRole("tab", { name: "Niche" }));
-    expect(await screen.findByText(/no campaign picked yet/i)).toBeInTheDocument();
+    expect(await screen.findByText(/no deal picked yet/i)).toBeInTheDocument();
 
     await user.selectOptions(
       await screen.findByTestId("picker-notice-campaign"),
@@ -145,10 +145,10 @@ describe("InspirationPickerPanel — the no-campaign notice takes the choice", (
     const user = userEvent.setup();
     renderPanel();
 
-    await user.click(await screen.findByRole("tab", { name: "This campaign" }));
-    expect(await screen.findByText(/no campaign picked yet/i)).toBeInTheDocument();
+    await user.click(await screen.findByRole("tab", { name: "This deal" }));
+    expect(await screen.findByText(/no deal picked yet/i)).toBeInTheDocument();
     expect(
-      screen.getByText(/Choose this post's campaign/i),
+      screen.getByText(/Choose this post's deal/i),
     ).toBeInTheDocument();
     expect(
       screen.queryByTestId("picker-notice-campaign"),
@@ -160,7 +160,7 @@ describe("InspirationPickerPanel — the no-campaign notice takes the choice", (
     renderPanel({ campaignOptions: [], onCampaignChange: vi.fn() });
 
     await user.click(await screen.findByRole("tab", { name: "Niche" }));
-    expect(await screen.findByText(/no campaign picked yet/i)).toBeInTheDocument();
+    expect(await screen.findByText(/no deal picked yet/i)).toBeInTheDocument();
     expect(
       screen.queryByTestId("picker-notice-campaign"),
     ).not.toBeInTheDocument();
@@ -170,7 +170,7 @@ describe("InspirationPickerPanel — the no-campaign notice takes the choice", (
     const user = userEvent.setup();
     renderPanel({ campaignOptions: CAMPAIGNS, onCampaignChange: vi.fn() });
 
-    await user.click(await screen.findByRole("tab", { name: "This campaign" }));
+    await user.click(await screen.findByRole("tab", { name: "This deal" }));
     await user.click(screen.getByRole("tab", { name: "Niche" }));
     await waitFor(() =>
       expect(

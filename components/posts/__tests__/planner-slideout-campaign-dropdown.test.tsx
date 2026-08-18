@@ -120,7 +120,7 @@ describe("PlannerSlideout — campaign picker is a dropdown", () => {
     // Exactly one combobox control on mount.
     expect(screen.getAllByRole("combobox")).toHaveLength(1);
     // The options are NOT persistent rows in the document before the
-    // dropdown is opened — the old UI rendered a <button> per campaign.
+    // dropdown is opened — the old UI rendered a <button> per deal.
     expect(screen.queryByRole("option")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Summer Drop" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Fall Launch" })).not.toBeInTheDocument();

@@ -34,7 +34,7 @@ export interface WizardStepDef {
 }
 
 export const WIZARD_STEPS: readonly WizardStepDef[] = [
-  { id: "campaign", label: "Choose your campaign" },
+  { id: "campaign", label: "Choose your deal" },
   { id: "hashtags", label: "Default hashtags" },
   { id: "daily-limit", label: "Daily video limit" },
   { id: "pay", label: "Pay structure" },

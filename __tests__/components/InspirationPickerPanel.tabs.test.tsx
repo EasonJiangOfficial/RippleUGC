@@ -117,7 +117,7 @@ describe("InspirationPickerPanel — tab labels", () => {
     );
 
     const labels = (await screen.findAllByRole("tab")).map((t) => t.textContent);
-    expect(labels).toEqual(["This campaign", "Niche", "All", "Trending"]);
+    expect(labels).toEqual(["This deal", "Niche", "All", "Trending"]);
   });
 
   it("keeps the wire values unchanged when a tab is selected", async () => {
@@ -160,7 +160,7 @@ describe("InspirationPickerPanel — active-tab explainer", () => {
     );
     await waitFor(() =>
       expect(screen.getByTestId("picker-tab-hint").textContent ?? "").toMatch(
-        /added to this campaign/i,
+        /added to this deal/i,
       ),
     );
   });

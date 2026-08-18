@@ -148,7 +148,7 @@ export type JoinOutcome =
   | { readonly kind: "notCreator"; readonly message: string }
   | { readonly kind: "error"; readonly message: string };
 
-const DEFAULT_ERROR = "Couldn't join this campaign. Please try again.";
+const DEFAULT_ERROR = "Couldn't join this deal. Please try again.";
 
 /**
  * Pull a human-readable message out of a join response body's `error`. The join
@@ -244,7 +244,7 @@ export function interpretPreviewResponse(
     // A 2xx we can't parse is a real failure — never open the wizard blank.
     return {
       kind: "error",
-      message: "Couldn't load this campaign. Refresh and try again.",
+      message: "Couldn't load this deal. Refresh and try again.",
     };
   }
   // 403 (not a creator) → the creator-required affordance; 404 / anything else
@@ -273,7 +273,7 @@ export function interpretJoinResponse(
     // unknown campaign.
     return {
       kind: "error",
-      message: "Joined, but your campaign didn't load. Refresh and try again.",
+      message: "Joined, but your deal didn't load. Refresh and try again.",
     };
   }
 

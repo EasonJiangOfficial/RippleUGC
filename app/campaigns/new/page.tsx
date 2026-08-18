@@ -74,9 +74,9 @@ function apiErrorMessage(data: unknown, fallback: string): string {
 function boostFailureMessage(body: unknown): string {
   const reason = (body as { reason?: unknown })?.reason;
   if (reason === "PARTNER_CALL_REQUIRED") {
-    return "Book a partner call for this campaign before boosting. The partner connects the accounts on that call.";
+    return "Book a partner call for this deal before boosting. The partner connects the accounts on that call.";
   }
-  return apiErrorMessage(body, "Couldn't boost this campaign.");
+  return apiErrorMessage(body, "Couldn't boost this deal.");
 }
 
 type Phase = "loading" | "capped" | "ready";
@@ -271,7 +271,7 @@ export default function CreateCampaignWizardPage() {
   // message, or null on success — same contract the onboarding steps expect.
   const saveCampaign = useCallback(
     async (data: Readonly<Record<string, unknown>>): Promise<string | null> => {
-      if (!campaign) return "No campaign yet. Create one first";
+      if (!campaign) return "No deal yet. Create one first";
       try {
         const res = await fetch(`/api/campaigns/${campaign.id}`, {
           method: "PATCH",
@@ -321,13 +321,13 @@ export default function CreateCampaignWizardPage() {
         } catch {
           setFinishing(false);
           setBoostError(
-            "Couldn't reach the server to boost this campaign. Check your connection and try again.",
+            "Couldn't reach the server to boost this deal. Check your connection and try again.",
           );
           return;
         }
       }
       clearCreateDraft();
-      router.push(`/campaigns/${campaign.id}`);
+      router.push(`/deals/${campaign.id}`);
     })();
   }, [finishing, campaign, fulfilment, router]);
 
@@ -337,7 +337,7 @@ export default function CreateCampaignWizardPage() {
     if (!campaign) return;
     setBoostError(null);
     clearCreateDraft();
-    router.push(`/campaigns/${campaign.id}`);
+    router.push(`/deals/${campaign.id}`);
   }, [campaign, router]);
 
   // Cancel is an explicit choice ONLY once a draft row exists; before Step 1
@@ -347,7 +347,7 @@ export default function CreateCampaignWizardPage() {
   const requestExit = useCallback(() => {
     if (!campaign) {
       clearCreateDraft();
-      router.push("/campaigns");
+      router.push("/deals");
       return;
     }
     setDiscardError(null);
@@ -357,7 +357,7 @@ export default function CreateCampaignWizardPage() {
   // Keep draft: the localStorage marker + the DB row both persist, so
   // /campaigns/new resumes them next time. Just leave.
   const handleKeepDraft = useCallback(() => {
-    router.push("/campaigns");
+    router.push("/deals");
   }, [router]);
 
   // Discard: delete the Step-1 row so it stops counting against the plan cap,
@@ -384,13 +384,13 @@ export default function CreateCampaignWizardPage() {
       if (!ok) {
         setDiscarding(false);
         setDiscardError(
-          "Couldn't discard this campaign. Check your connection and try again.",
+          "Couldn't discard this deal. Check your connection and try again.",
         );
         return;
       }
     }
     clearCreateDraft();
-    router.push("/campaigns");
+    router.push("/deals");
   }, [discarding, campaign, router]);
 
   if (phase === "loading") {
@@ -405,18 +405,18 @@ export default function CreateCampaignWizardPage() {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[var(--background)] px-4">
         <Card className="w-full max-w-md p-6 text-center space-y-4">
-          <h1 className="text-xl font-bold text-themed">Campaign limit reached</h1>
+          <h1 className="text-xl font-bold text-themed">Deal limit reached</h1>
           <p className="text-sm text-themed-muted">
-            You&apos;ve used every campaign your current plan allows. Upgrade to
-            add more, or archive a campaign you no longer need.
+            You&apos;ve used every deal your current plan allows. Upgrade to
+            add more, or archive a deal you no longer need.
           </p>
           <div className="flex gap-3 pt-2">
             <Button
               variant="ghost"
               className="flex-1"
-              onClick={() => router.push("/campaigns")}
+              onClick={() => router.push("/deals")}
             >
-              Back to campaigns
+              Back to deals
             </Button>
             <Button
               variant="primary"
@@ -530,7 +530,7 @@ export default function CreateCampaignWizardPage() {
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
-          aria-label="Leave campaign setup"
+          aria-label="Leave deal setup"
           onClick={(e) => {
             if (e.target === e.currentTarget && !discarding) {
               setDiscardError(null);

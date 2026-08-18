@@ -233,7 +233,7 @@ export function CampaignAnalyticsSection({
       value: fmtCompact(hero.totalCreators),
       icon: Users,
       accent: ACCENT.members,
-      note: "on this campaign",
+      note: "on this deal",
     },
     {
       label: "Videos",
@@ -268,9 +268,9 @@ export function CampaignAnalyticsSection({
       >
         <BarChart3 aria-hidden className="h-5 w-5 shrink-0 text-themed-muted" />
         <div className="min-w-0 flex-1 text-left">
-          <h3 className="text-heading-3 text-themed">Campaign analytics</h3>
+          <h3 className="text-heading-3 text-themed">Deal analytics</h3>
           <p className="mt-0.5 text-body-sm text-themed-muted">
-            How this campaign is performing across its{" "}
+            How this deal is performing across its{" "}
             {data.totalCreators === 1
               ? "creator"
               : `${data.totalCreators} creators`}
@@ -295,7 +295,7 @@ export function CampaignAnalyticsSection({
           {/* Solo cohort: analytics still render — flag that peers are absent. */}
           {data.totalCreators <= 1 && (
             <p className="text-body-sm italic text-themed-muted">
-              It&rsquo;s just you on this campaign so far. Peer comparisons
+              It&rsquo;s just you on this deal so far. Peer comparisons
               appear as more creators join.
             </p>
           )}

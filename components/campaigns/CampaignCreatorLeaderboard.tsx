@@ -243,7 +243,7 @@ function CreatorRow({
 
               {row.videos.length === 0 ? (
                 <p className="text-xs text-themed-dim italic">
-                  No videos on this campaign yet.
+                  No videos on this deal yet.
                 </p>
               ) : (
                 <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2">

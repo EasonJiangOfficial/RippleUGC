@@ -144,9 +144,9 @@ export function CreatorToolsHub() {
               <AccountsContent />
             ) : (
               <LockedToolPanel
-                title="Connect accounts after your campaign"
-                description="Set up a campaign first, then link Instagram, TikTok, or YouTube here."
-                nextHref={nextStep?.href ?? "/campaigns"}
+                title="Connect accounts after your deal"
+                description="Set up a deal first, then link Instagram, TikTok, or YouTube here."
+                nextHref={nextStep?.href ?? "/deals"}
                 nextLabel={nextStep?.title ?? "Continue setup"}
               />
             ))}

@@ -370,7 +370,7 @@ describe("PayStructureForm — lockedLanes freezes ONE lane, not the form", () =
   // replica verbatim (its brand strip drops every edit except `notes`). The
   // prop used to be passed unconditionally because finishSchema / JoinEdits did
   // not declare the keys — a schema limitation shown to an OPEN campaign's
-  // joiner as "Set by the campaign" with no brand anywhere (owner report
+  // joiner as "Set by the deal" with no brand anywhere (owner report
   // 2026-08). The commit accepts all six now, so a NOT-sponsored master passes
   // NOTHING here; see app/campaigns/join/__tests__/JoinCampaignWizard.flow.test.tsx.
   // This suite pins the FORM's contract, which is unchanged: a locked lane shows
@@ -405,9 +405,9 @@ describe("PayStructureForm — lockedLanes freezes ONE lane, not the form", () =
     );
   });
 
-  it("labels each locked lane 'Set by the campaign' rather than looking merely broken", () => {
+  it("labels each locked lane 'Set by the deal' rather than looking merely broken", () => {
     renderForm(CONFIGURED, { lockedLanes: LOCKED });
-    expect(screen.getAllByText("Set by the campaign")).toHaveLength(2);
+    expect(screen.getAllByText("Set by the deal")).toHaveLength(2);
     // The whole-form read-only banner is a DIFFERENT state and must not appear.
     expect(screen.queryByRole("note")).toBeNull();
   });
@@ -453,7 +453,7 @@ describe("PayStructureForm — lockedLanes freezes ONE lane, not the form", () =
     const onSubmit = vi.fn();
     renderForm(CONFIGURED, { onSubmit });
     expect(retainerToggle()).not.toBeDisabled();
-    expect(screen.queryByText("Set by the campaign")).toBeNull();
+    expect(screen.queryByText("Set by the deal")).toBeNull();
     const body = submitBody(onSubmit);
     expect(body.viewAggregationMode).toBe("COMBINED");
     expect(body.retainerAmount).toBe(250);

@@ -119,14 +119,14 @@ export function StepBasics({
         const msg =
           typeof (data as { error?: unknown })?.error === "string"
             ? (data as { error: string }).error
-            : "Failed to create campaign";
+            : "Failed to create deal";
         throw new Error(msg);
       }
       const created = parseWizardCampaign(data);
       if (!created) throw new Error("Unexpected response. Please try again");
       onCreated(created);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create campaign");
+      setError(err instanceof Error ? err.message : "Failed to create deal");
     } finally {
       setBusy(false);
     }
@@ -137,8 +137,8 @@ export function StepBasics({
       <StepHeading
         icon={Folders}
         kicker="Step 2"
-        title="Create your campaign"
-        sub="A campaign groups everything for one content project: accounts, scheduled posts, views, and earnings. Give it a name and color; you'll set up the rest over the next few screens."
+        title="Create your deal"
+        sub="A deal groups everything for one content project: accounts, scheduled posts, views, and earnings. Give it a name and color; you'll set up the rest over the next few screens."
       />
 
       <motion.div variants={stepItemVariants}>
@@ -148,7 +148,7 @@ export function StepBasics({
               htmlFor="create-campaign-name"
               className="block text-sm font-medium text-themed-muted mb-2"
             >
-              Campaign name
+              Deal name
             </label>
             <input
               id="create-campaign-name"
@@ -195,7 +195,7 @@ export function StepBasics({
       <StepError message={error} />
 
       <StepActions
-        primaryLabel={campaign ? "Continue" : "Create campaign"}
+        primaryLabel={campaign ? "Continue" : "Create deal"}
         onPrimary={() => void handleContinue()}
         primaryDisabled={name.trim().length === 0}
         loading={busy}

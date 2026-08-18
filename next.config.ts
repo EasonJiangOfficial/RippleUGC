@@ -40,7 +40,19 @@ const nextConfig: NextConfig = {
     },
   },
   async rewrites() {
-    return [];
+    // Creator-facing product language is Deals. Pages still live under
+    // app/campaigns; these rewrites keep the URL bar on /deals.
+    return [
+      { source: "/deals", destination: "/campaigns" },
+      { source: "/deals/new", destination: "/campaigns/new" },
+      { source: "/deals/join", destination: "/campaigns/join" },
+      { source: "/deals/boosted-picker", destination: "/campaigns/boosted-picker" },
+      {
+        source: "/deals/:id/videos/:videoId",
+        destination: "/campaigns/:id/videos/:videoId",
+      },
+      { source: "/deals/:id", destination: "/campaigns/:id" },
+    ];
   },
   async headers() {
     const securityHeaders = [

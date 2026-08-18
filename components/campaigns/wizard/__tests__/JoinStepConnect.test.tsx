@@ -1476,7 +1476,7 @@ describe("step 5 lists the creator's OWN accounts, and never claims they are att
     expect(screen.getByText("On Lifting Run")).toBeInTheDocument();
     expect(screen.getByText("On Writing Run")).toBeInTheDocument();
     // … and a bound row with no campaign name still says it is spoken for.
-    expect(screen.getByText("On another campaign")).toBeInTheDocument();
+    expect(screen.getByText("On another deal")).toBeInTheDocument();
 
     // The commit refuses to steal an in-use account, so it must not be
     // offerable: only the FREE handle is a checkbox.
@@ -1589,7 +1589,7 @@ describe("step 5 lists the creator's OWN accounts, and never claims they are att
     render(<JoinStepConnect {...baseProps()} />);
     expect(
       await screen.findByText(
-        /Every TikTok account you have is already posting for another campaign/i,
+        /Every TikTok account you have is already posting for another deal/i,
       ),
     ).toBeInTheDocument();
   });

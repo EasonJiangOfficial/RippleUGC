@@ -263,7 +263,7 @@ interface ExistingPost {
   video: { id: string; filename: string; sizeBytes: string; mimeType: string } | null;
   videoUrl: string | null;
   /**
-   * `brandId` decides whether a BRAND owns approval on this post's campaign —
+   * `brandId` decides whether a BRAND owns approval on this post's deal —
    * the same rule the compose form applies via the `campaigns` prop. Taken from
    * the POST's own campaign (GET /api/posts/[id] selects and returns it) rather
    * than looked up in the campaigns list, because the slide-out is frequently
@@ -4597,7 +4597,7 @@ export function PlannerSlideout({
                 No connected accounts.
               </p>
               <a
-                href={`/campaigns/${campaignId}`}
+                href={`/deals/${campaignId}`}
                 className="text-body-sm text-[var(--link)] hover:text-[var(--color-primary-hover)] mt-1 inline-block transition-colors duration-state ease-state"
               >
                 Connect accounts

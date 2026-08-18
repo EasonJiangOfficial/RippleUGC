@@ -51,13 +51,13 @@ describe("planRefusalAction · nextHref wins", () => {
     // and whose actual problem is an unlinked account would be a second dead
     // end, not a fix. The route said where to go; it wins.
     const action = planRefusalAction(LINKED_ACCOUNT_CAMPAIGN_REFUSAL);
-    expect(action).toEqual({ href: "/campaigns", label: "Set up a campaign" });
+    expect(action).toEqual({ href: "/deals", label: "Set up a deal" });
   });
 
   it("beats upgradeRequired when both are present", () => {
     expect(
-      planRefusalAction({ nextHref: "/campaigns", upgradeRequired: true })?.href,
-    ).toBe("/campaigns");
+      planRefusalAction({ nextHref: "/deals", upgradeRequired: true })?.href,
+    ).toBe("/deals");
   });
 
   it("gives an unrecognised but valid in-app path a generic label rather than no exit", () => {

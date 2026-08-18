@@ -55,9 +55,9 @@ export async function hasLinkedAccountCampaign(userId: string): Promise<boolean>
  */
 export const LINKED_ACCOUNT_CAMPAIGN_REFUSAL = Object.freeze({
   error:
-    "You need a campaign with a connected account before you can plan or post. Set one up at /campaigns.",
+    "You need a deal with a connected account before you can plan or post. Set one up at /deals.",
   code: "NO_LINKED_ACCOUNT_CAMPAIGN",
-  nextHref: "/campaigns",
+  nextHref: "/deals",
 } as const);
 
 /**

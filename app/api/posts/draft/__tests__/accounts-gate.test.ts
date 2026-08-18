@@ -70,8 +70,8 @@ describe("POST /api/posts/draft — accounts gate", () => {
     expect(res.status).toBe(403);
     const body = await res.json();
     // Names the next action — never a dead-end.
-    expect(body.error).toMatch(/campaign with a connected account/i);
-    expect(body.nextHref).toBe("/campaigns");
+    expect(body.error).toMatch(/deal with a connected account/i);
+    expect(body.nextHref).toBe("/deals");
     expect(scheduledPostCreateMock).not.toHaveBeenCalled();
   });
 

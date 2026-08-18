@@ -120,3 +120,17 @@ describe("public/robots.txt disallows the auth pages", () => {
     expect(robots).toMatch(/^Disallow: \/api\/$/m);
   });
 });
+
+describe("next.config rewrites() — creator deals URLs", () => {
+  it("rewrites /deals and /deals/new onto the campaigns pages", async () => {
+    const rules = (await nextConfig.rewrites!()) as Array<{
+      source: string;
+      destination: string;
+    }>;
+    const bySource = Object.fromEntries(rules.map((r) => [r.source, r.destination]));
+    expect(bySource["/deals"]).toBe("/campaigns");
+    expect(bySource["/deals/new"]).toBe("/campaigns/new");
+    expect(bySource["/deals/join"]).toBe("/campaigns/join");
+    expect(bySource["/deals/:id"]).toBe("/campaigns/:id");
+  });
+});

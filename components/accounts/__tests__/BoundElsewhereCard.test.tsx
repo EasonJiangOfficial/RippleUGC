@@ -43,7 +43,7 @@ describe("BoundElsewhereCard", () => {
   });
 
   it("renders the caller's already-resolved fallback text verbatim (no null-name special-casing)", () => {
-    // Callers pre-resolve `campaignName ?? "another campaign"` before
+    // Callers pre-resolve `campaignName ?? "another deal"` before
     // passing it down (see StepAccounts.tsx / campaigns/[id]/page.tsx) — the
     // component itself never sees null and must not double-apply a fallback.
     render(
@@ -84,7 +84,7 @@ describe("BoundElsewhereCard", () => {
         />,
       );
       expect(
-        screen.getByText(/This campaign already has a TikTok account/i),
+        screen.getByText(/This deal already has a TikTok account/i),
       ).toBeInTheDocument();
       expect(
         screen.queryByText(/connect a different TikTok account/i),

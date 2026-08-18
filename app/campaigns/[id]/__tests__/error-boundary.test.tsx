@@ -73,8 +73,8 @@ describe("CampaignDetailError", () => {
   it("secondary action returns to the campaigns list, not a generic dashboard", () => {
     render(<CampaignDetailError error={new Error("boom")} reset={vi.fn()} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Back to Campaigns" }));
-    expect(hrefValue).toBe("/campaigns");
+    fireEvent.click(screen.getByRole("button", { name: "Back to Deals" }));
+    expect(hrefValue).toBe("/deals");
   });
 
   it("a chunk-load-shaped error shows the reload variant instead", () => {

@@ -84,7 +84,7 @@ export function StepReview({
         icon={CheckCircle2}
         kicker="Step 7"
         title="Review &amp; finish"
-        sub="Here's your new campaign. Everything below is editable later from the campaign page. Finish now to start scheduling posts."
+        sub="Here's your new deal. Everything below is editable later from the deal page. Finish now to start scheduling posts."
       />
 
       <motion.div variants={stepItemVariants}>
@@ -97,7 +97,7 @@ export function StepReview({
                 aria-hidden
               />
             }
-            label="Campaign"
+            label="Deal"
           >
             <span className="font-medium">{campaign.name}</span>
           </ReviewRow>
@@ -134,7 +134,7 @@ export function StepReview({
             <span className="text-themed-muted">
               {fulfilment === "BOOSTED"
                 ? BOOSTED_EMPTY_ACCOUNTS_COPY
-                : "Accounts you connected are linked to this campaign. Add more anytime from the campaign page."}
+                : "Accounts you connected are linked to this deal. Add more anytime from the deal page."}
             </span>
           </ReviewRow>
         </Card>
@@ -143,7 +143,7 @@ export function StepReview({
       <StepError message={boostError ?? null} />
 
       <StepActions
-        primaryLabel="Go to campaign"
+        primaryLabel="Go to deal"
         onPrimary={onFinish}
         primaryDisabled={fulfilment === null}
         loading={finishing}

@@ -49,16 +49,16 @@ describe("PlanRefusalNotice renders a REAL route, not a sentence", () => {
   it("carries the route the SERVER named when it names one", () => {
     render(
       <PlanRefusalNotice
-        title="You need a campaign with a connected account."
+        title="You need a deal with a connected account."
         action={planRefusalAction({
           code: "NO_LINKED_ACCOUNT_CAMPAIGN",
-          nextHref: "/campaigns",
+          nextHref: "/deals",
         })}
       />,
     );
     expect(screen.getByTestId("plan-refusal-notice-action")).toHaveAttribute(
       "href",
-      "/campaigns",
+      "/deals",
     );
   });
 

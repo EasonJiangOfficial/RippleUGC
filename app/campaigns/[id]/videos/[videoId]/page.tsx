@@ -120,12 +120,12 @@ export default function PostedVideoDetailPage() {
     try {
       const res = await fetch(`/api/campaigns/${campaignId}/videos/${videoId}`);
       if (!res.ok) {
-        router.push(`/campaigns/${campaignId}`);
+        router.push(`/deals/${campaignId}`);
         return;
       }
       setVideo(await res.json());
     } catch {
-      router.push(`/campaigns/${campaignId}`);
+      router.push(`/deals/${campaignId}`);
     } finally {
       setIsLoading(false);
     }
@@ -247,7 +247,7 @@ export default function PostedVideoDetailPage() {
                   style={{ backgroundColor: video.campaign.color }}
                 />
                 <Link
-                  href={`/campaigns/${video.campaign.id}`}
+                  href={`/deals/${video.campaign.id}`}
                   className="text-body-sm text-themed-muted transition-colors duration-state ease-state hover:text-themed"
                 >
                   {video.campaign.name}
@@ -343,7 +343,7 @@ export default function PostedVideoDetailPage() {
                       unifiedVideoId={post.unifiedVideoId}
                       linkId={post.linkId}
                       onUnlinked={() => {
-                        router.push(`/campaigns/${campaignId}`);
+                        router.push(`/deals/${campaignId}`);
                       }}
                     />
                   )}

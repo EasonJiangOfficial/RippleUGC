@@ -407,7 +407,7 @@ describe("Resume is not offered when it cannot possibly succeed", () => {
 
     expect(button).toBeDisabled();
     expect(
-      screen.getByText(/no Drive folder is saved for this campaign/i),
+      screen.getByText(/no Drive folder is saved for this deal/i),
     ).toBeInTheDocument();
   });
 

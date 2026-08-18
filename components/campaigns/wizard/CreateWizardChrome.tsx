@@ -121,7 +121,7 @@ export function CreateWizardShell({
           <button
             type="button"
             onClick={onExit}
-            aria-label="Back to campaigns"
+            aria-label="Back to deals"
             className="flex items-center gap-1.5 text-sm font-medium text-themed-dim hover:text-themed transition-colors shrink-0"
           >
             <X className="h-4 w-4" />

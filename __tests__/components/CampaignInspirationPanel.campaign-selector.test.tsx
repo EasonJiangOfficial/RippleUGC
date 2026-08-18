@@ -116,14 +116,14 @@ beforeEach(() => {
 });
 
 function campaignSelect(): HTMLSelectElement {
-  return screen.getByLabelText("Choose campaign") as HTMLSelectElement;
+  return screen.getByLabelText("Choose deal") as HTMLSelectElement;
 }
 
 describe("CampaignInspirationPanel campaign selector", () => {
   it("fetches campaigns with excludeCommunities=1 (not programs / communities)", async () => {
     render(<CampaignInspirationPanel />);
     await waitFor(() => {
-      expect(screen.getByLabelText("Choose campaign")).toBeInTheDocument();
+      expect(screen.getByLabelText("Choose deal")).toBeInTheDocument();
     });
     const campaignListCalls = fetchMock.mock.calls
       .map((c) => String(c[0]))
@@ -135,7 +135,7 @@ describe("CampaignInspirationPanel campaign selector", () => {
   it("lists campaign names/ids — not the community UGC Program", async () => {
     render(<CampaignInspirationPanel />);
     await waitFor(() => {
-      expect(screen.getByLabelText("Choose campaign")).toBeInTheDocument();
+      expect(screen.getByLabelText("Choose deal")).toBeInTheDocument();
     });
     const select = campaignSelect();
     const labels = Array.from(select.options).map((o) => o.textContent);
@@ -181,7 +181,7 @@ describe("CampaignInspirationPanel campaign selector", () => {
     );
   });
 
-  it("empty state is No campaigns yet + create campaign, not a community picker", async () => {
+  it("empty state is No deals yet + create deal, not a community picker", async () => {
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes("/api/campaigns?excludeCommunities=1")) {
@@ -191,11 +191,11 @@ describe("CampaignInspirationPanel campaign selector", () => {
     });
     render(<CampaignInspirationPanel />);
     await waitFor(() => {
-      expect(screen.getByText("No campaigns yet")).toBeInTheDocument();
+      expect(screen.getByText("No deals yet")).toBeInTheDocument();
     });
-    const create = screen.getByRole("link", { name: "Create campaign" });
-    expect(create).toHaveAttribute("href", "/campaigns/new");
-    expect(screen.queryByLabelText("Choose campaign")).not.toBeInTheDocument();
+    const create = screen.getByRole("link", { name: "Create deal" });
+    expect(create).toHaveAttribute("href", "/deals/new");
+    expect(screen.queryByLabelText("Choose deal")).not.toBeInTheDocument();
     expect(
       screen.queryByText("Creator Catalyst UGC Program"),
     ).not.toBeInTheDocument();

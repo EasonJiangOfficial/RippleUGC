@@ -211,7 +211,7 @@ interface PostData {
     readonly paymentPerVideo: number | null;
     readonly viewBonuses: { views: number; bonus: number }[] | null;
     /**
-     * Does a BRAND own approval on this post's campaign? Returned by
+     * Does a BRAND own approval on this post's deal? Returned by
      * GET /api/posts/[id]. Read only to keep the resubmit copy honest about who
      * releases the post next, and to decide whether `creatorRequireApproval`
      * rides along on the re-queue — never to grant anything. Optional so older
@@ -1292,7 +1292,7 @@ export default function PostDetailPage() {
                   style={{ backgroundColor: post.campaign.color }}
                 />
                 <Link
-                  href={`/campaigns/${post.campaign.id}`}
+                  href={`/deals/${post.campaign.id}`}
                   className="text-body-sm text-themed-muted transition-colors duration-state ease-state hover:text-themed"
                 >
                   {post.campaign.name}

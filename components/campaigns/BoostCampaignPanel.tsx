@@ -273,7 +273,7 @@ export function BoostCampaignPanel({
             className="text-body-sm text-themed-muted"
           >
             {BOOSTED_BENEFIT_HEADLINE} Your plan does not include it. Pro
-            includes one boosted campaign and Max includes three.
+            includes one boosted deal and Max includes three.
           </p>
           {/* ⚠️ THE LINK THAT WAS NEVER HERE. This panel named the two plans
               that would fix the refusal and shipped nothing to press — the
@@ -295,7 +295,7 @@ export function BoostCampaignPanel({
 
       {preview.eligible && preview.blockedReason === "ARCHIVED" && (
         <p className="text-body-sm text-themed-muted">
-          This campaign is archived. Restore it to boost it.
+          This deal is archived. Restore it to boost it.
         </p>
       )}
 
@@ -304,7 +304,7 @@ export function BoostCampaignPanel({
       {preview.eligible && preview.blockedReason === "TRIAL_BOOST_CAP" && (
         <div>
           <p data-testid="boost-trial-cap" className="text-body-sm text-themed-muted">
-            Your trial includes 1 boosted campaign. Upgrade to Pro or Max to
+            Your trial includes 1 boosted deal. Upgrade to Pro or Max to
             boost more.
           </p>
           {/* Same refusal class as PLAN_NOT_ELIGIBLE above — a plan change is
@@ -350,7 +350,7 @@ export function BoostCampaignPanel({
             </ul>
           </div>
           <p className="text-body-sm text-themed">
-            Book a partner call for this campaign before boosting. The partner
+            Book a partner call for this deal before boosting. The partner
             connects the accounts on that call.
           </p>
           <div className="flex flex-wrap items-center gap-2">
@@ -417,14 +417,14 @@ export function BoostCampaignPanel({
           <p data-testid="boost-quote" className="text-body-sm text-themed">
             {preview.chargeCredits === 0 ? (
               <>
-                Boosting this campaign is{" "}
+                Boosting this deal is{" "}
                 <span className="font-mono tabular-nums">included</span> in your
                 plan, {preview.remainingIncluded} of {preview.entitledCount} still
                 free.
               </>
             ) : (
               <>
-                You have used every boosted campaign your plan includes, so this
+                You have used every boosted deal your plan includes, so this
                 one costs{" "}
                 <span className="font-mono tabular-nums">
                   {preview.chargeCredits}
@@ -445,7 +445,7 @@ export function BoostCampaignPanel({
               <span className="font-mono tabular-nums">
                 {preview.shortfallCredits}
               </span>{" "}
-              credits short. Top up to boost this campaign.
+              credits short. Top up to boost this deal.
             </p>
           )}
 
@@ -481,8 +481,8 @@ export function BoostCampaignPanel({
               disabled={preview.shortfallCredits > 0}
             >
               {preview.chargeCredits > 0
-                ? `Boost this campaign: ${preview.chargeCredits} credits a month`
-                : "Boost this campaign: included"}
+                ? `Boost this deal: ${preview.chargeCredits} credits a month`
+                : "Boost this deal: included"}
             </Button>
           )}
         </div>

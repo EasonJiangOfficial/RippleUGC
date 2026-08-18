@@ -772,7 +772,7 @@ export function JoinStepConnect({
       // connect is a same-tab redirect that unloads this page.
       onPersistBeforeRedirect();
 
-      const returnTo = `/campaigns/join?master=${encodeURIComponent(masterId)}`;
+      const returnTo = `/deals/join?master=${encodeURIComponent(masterId)}`;
       const launch = launchOAuthWithPopupFallback(
         `/api/oauth/${platform}?returnUrl=${encodeURIComponent(returnTo)}`,
       );
@@ -934,7 +934,7 @@ export function JoinStepConnect({
                       @{a.username}
                     </span>
                     <span className="ml-auto text-xs text-themed-dim">
-                      On {a.campaignName ?? "another campaign"}
+                      On {a.campaignName ?? "another deal"}
                     </span>
                   </div>
                 );
@@ -973,13 +973,13 @@ export function JoinStepConnect({
             })}
             {linked.length === 0 && !busy && (
               <p className="text-sm text-themed-dim">
-                Connect the {title} account this campaign posts from.
+                Connect the {title} account this deal posts from.
               </p>
             )}
             {linked.length > 0 && inUse.length === linked.length && !busy && (
               <p className="text-sm text-themed-dim">
                 Every {title} account you have is already posting for another
-                campaign. Connect another one to use it here.
+                deal. Connect another one to use it here.
               </p>
             )}
             {busy && (
@@ -1012,7 +1012,7 @@ export function JoinStepConnect({
         icon={Share2}
         kicker="Step 6"
         title="Connect accounts"
-        sub="Pick which of your accounts this campaign posts from, or connect a new one. Only the accounts you pick here attach when you finish. Anything already posting for another campaign stays where it is."
+        sub="Pick which of your accounts this deal posts from, or connect a new one. Only the accounts you pick here attach when you finish. Anything already posting for another deal stays where it is."
       />
 
       {errorMsg && (
@@ -1058,8 +1058,8 @@ export function JoinStepConnect({
 
       <p className="mt-4 text-xs text-themed-dim">
         Picking is optional: you can add or remove accounts anytime later from
-        the campaign page. Nothing here is attached until you finish, and an
-        account posting for another campaign is never moved.
+        the deal page. Nothing here is attached until you finish, and an
+        account posting for another deal is never moved.
       </p>
 
       {/* While a desktop-popup connect is in flight the opener stays

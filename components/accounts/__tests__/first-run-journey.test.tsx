@@ -176,14 +176,14 @@ describe("the accounts surface binds the account it connects", () => {
 // ─── The no-campaign-yet case: "connect an account" is meaningless first ─────
 
 describe("a creator with NO campaign is not left at a dead end", () => {
-  it("says what to do and links to /campaigns instead of silently orphaning the connect", async () => {
+  it("says what to do and links to /deals instead of silently orphaning the connect", async () => {
     installFetch([]);
     render(<AccountsContent hideHeading />);
 
     const notice = await screen.findByTestId("accounts-no-campaign-notice");
     expect(notice).toBeInTheDocument();
     const action = screen.getByTestId("accounts-no-campaign-notice-action");
-    expect(action).toHaveAttribute("href", "/campaigns");
+    expect(action).toHaveAttribute("href", "/deals");
   });
 
   it("hides the campaign target entirely — an empty picker would be its own dead end", async () => {
@@ -249,7 +249,7 @@ describe("the first-run checklist never asks for something that cannot be done",
       />,
     );
     expect(
-      screen.getByRole("button", { name: /Set up a campaign/i }),
+      screen.getByRole("button", { name: /Set up a deal/i }),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /Connect account/i }),
@@ -283,10 +283,10 @@ describe("the first-run checklist never asks for something that cannot be done",
       />,
     );
     expect(
-      screen.getByText(/Put your connected account on a campaign/i),
+      screen.getByText(/Put your connected account on a deal/i),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: /Choose a campaign/i }),
+      screen.getByRole("button", { name: /Choose a deal/i }),
     ).toBeInTheDocument();
   });
 

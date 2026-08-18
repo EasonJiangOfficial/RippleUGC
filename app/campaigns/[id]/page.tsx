@@ -738,7 +738,7 @@ export default function CampaignDetailPage() {
           setBoundElsewhere((prev) => ({
             ...prev,
             [P]: {
-              campaignName: seeded.campaignName ?? "another campaign",
+              campaignName: seeded.campaignName ?? "another deal",
               reason: seeded.reason ?? "bound_elsewhere",
             },
           }));
@@ -1010,7 +1010,7 @@ export default function CampaignDetailPage() {
             setBoundElsewhere((prev) => ({
               ...prev,
               [P]: {
-                campaignName: be.campaignName ?? "another campaign",
+                campaignName: be.campaignName ?? "another deal",
                 reason: be.reason ?? "bound_elsewhere",
               },
             }));
@@ -1218,7 +1218,7 @@ export default function CampaignDetailPage() {
         setBoundElsewhere((prev) => ({
           ...prev,
           [P]: {
-            campaignName: seeded.campaignName ?? "another campaign",
+            campaignName: seeded.campaignName ?? "another deal",
             reason: seeded.reason ?? "bound_elsewhere",
           },
         }));
@@ -1324,7 +1324,7 @@ export default function CampaignDetailPage() {
         setDraftHashtags(data.defaultHashtags ?? "");
         setDraftDailyVideos(data.dailyVideos ?? 1);
       } else {
-        router.push("/campaigns");
+        router.push("/deals");
       }
       if (refreshRes.ok) {
         const rd = await refreshRes.json();
@@ -1359,7 +1359,7 @@ export default function CampaignDetailPage() {
     if (!campaign || togglingActive) return;
     if (
       !window.confirm(
-        "Deactivate this campaign? It stops adding new daily planner rows and is hidden from your active surfaces. Your earnings and past posts are kept, and you can reactivate it anytime.",
+        "Deactivate this deal? It stops adding new daily planner rows and is hidden from your active surfaces. Your earnings and past posts are kept, and you can reactivate it anytime.",
       )
     )
       return;
@@ -1368,13 +1368,13 @@ export default function CampaignDetailPage() {
       const res = await fetch(`/api/campaigns/${id}/archive`, { method: "POST" });
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
-        toast.error(d.error ?? "Could not deactivate the campaign.");
+        toast.error(d.error ?? "Could not deactivate the deal.");
         return;
       }
-      toast.success("Campaign deactivated.");
+      toast.success("Deal deactivated.");
       await fetchCampaign();
     } catch {
-      toast.error("Could not deactivate the campaign.");
+      toast.error("Could not deactivate the deal.");
     } finally {
       setTogglingActive(false);
     }
@@ -1390,13 +1390,13 @@ export default function CampaignDetailPage() {
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
         // 409 carries the plan-cap message ("upgrade or archive another first").
-        toast.error(d.error ?? "Could not reactivate the campaign.");
+        toast.error(d.error ?? "Could not reactivate the deal.");
         return;
       }
-      toast.success("Campaign reactivated.");
+      toast.success("Deal reactivated.");
       await fetchCampaign();
     } catch {
-      toast.error("Could not reactivate the campaign.");
+      toast.error("Could not reactivate the deal.");
     } finally {
       setTogglingActive(false);
     }
@@ -1405,7 +1405,7 @@ export default function CampaignDetailPage() {
   const handleSaveName = async () => {
     const next = draftName.trim();
     if (!next) {
-      toast.error("Campaign name can't be empty");
+      toast.error("Deal name can't be empty");
       return;
     }
     if (next === campaign?.name) {
@@ -1423,13 +1423,13 @@ export default function CampaignDetailPage() {
       if (res.ok) {
         setCampaign((prev) => (prev ? { ...prev, name: data.name } : prev));
         setEditingName(false);
-        toast.success("Campaign renamed");
+        toast.success("Deal renamed");
       } else {
-        const msg = typeof data.error === "string" ? data.error : "Failed to rename campaign";
+        const msg = typeof data.error === "string" ? data.error : "Failed to rename deal";
         toast.error(msg);
       }
     } catch {
-      toast.error("Network error: could not rename campaign");
+      toast.error("Network error: could not rename deal");
     } finally {
       setSavingName(false);
     }
@@ -1451,7 +1451,7 @@ export default function CampaignDetailPage() {
       if (res.ok) {
         setCampaign((prev) => (prev ? { ...prev, color: data.color } : prev));
         setColorPickerOpen(false);
-        toast.success("Campaign color updated");
+        toast.success("Deal color updated");
       } else {
         const msg = typeof data.error === "string" ? data.error : "Failed to update color";
         toast.error(msg);
@@ -1557,7 +1557,7 @@ export default function CampaignDetailPage() {
   };
 
   const handleDisconnect = async (accountId: string) => {
-    if (!confirm("Unlink this account from the campaign? The account will remain in your database for easy re-linking.")) return;
+    if (!confirm("Unlink this account from the deal? The account will remain in your database for easy re-linking.")) return;
     setDisconnecting(accountId);
     try {
       const res = await fetch(`/api/campaigns/${campaign!.id}/accounts/${accountId}`, { method: "DELETE" });
@@ -2004,7 +2004,7 @@ export default function CampaignDetailPage() {
           action. The back-link stays above, per PageHeader's contract. */}
       <div>
         <Link
-          href="/campaigns"
+          href="/deals"
           className="mb-4 inline-flex items-center gap-1.5 text-body-sm text-themed-muted transition-colors duration-state ease-state hover:text-themed"
         >
           <ChevronLeft className="h-4 w-4" />
@@ -2037,8 +2037,8 @@ export default function CampaignDetailPage() {
                     type="button"
                     onClick={() => setColorPickerOpen((o) => !o)}
                     className="flex h-11 w-6 items-center justify-center"
-                    title="Change campaign color"
-                    aria-label="Change campaign color"
+                    title="Change deal color"
+                    aria-label="Change deal color"
                   >
                     <span
                       className="h-full w-1"
@@ -2126,8 +2126,8 @@ export default function CampaignDetailPage() {
                         setEditingName(true);
                       }}
                       className="shrink-0 text-themed-muted transition-colors duration-state ease-state hover:text-themed"
-                      title="Rename campaign"
-                      aria-label="Rename campaign"
+                      title="Rename deal"
+                      aria-label="Rename deal"
                     >
                       <Pencil className="h-4 w-4" />
                     </button>
@@ -2821,7 +2821,7 @@ export default function CampaignDetailPage() {
                   <EmptyState
                     icon={VideoIcon}
                     title="No scheduled posts"
-                    description="Nothing is queued for this campaign yet. Schedule a post and it will show up here with its platforms and status."
+                    description="Nothing is queued for this deal yet. Schedule a post and it will show up here with its platforms and status."
                     action={{ label: "Schedule a post", href: "/posts/create" }}
                   />
                 ) : (

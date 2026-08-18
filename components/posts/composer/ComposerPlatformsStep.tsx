@@ -115,7 +115,7 @@ export function PlatformsStep({
         <div className="rounded-xl border border-dashed border-themed px-4 py-8 text-center">
           <p className="text-sm text-themed-muted">
             {hasCampaigns
-              ? "No live accounts on this campaign yet."
+              ? "No live accounts on this deal yet."
               : "Create a campaign first, then connect an account to it."}
           </p>
           {/* Connecting an account IS the fix in both branches now: the

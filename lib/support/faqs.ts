@@ -140,7 +140,7 @@ export function buildSupportFaqs(): readonly SupportFaqSection[] {
             ...BOOSTED_BENEFIT_POINTS,
             `Both go out on your own connected accounts. Boosting is ${meteredPlans.join(" and ")} only, and it is the part that spends credits.`,
           ],
-          link: { href: "/campaigns", label: "Go to your campaigns" },
+          link: { href: "/deals", label: "Go to your deals" },
         },
       ],
     },

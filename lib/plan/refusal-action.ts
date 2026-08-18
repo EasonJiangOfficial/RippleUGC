@@ -36,7 +36,8 @@ export const PLAN_BILLING_HREF = "/billing";
 const LABELS: Readonly<Record<string, string>> = {
   "/pricing": "Choose a plan",
   "/pricing/decide": "Choose a plan",
-  "/campaigns": "Set up a campaign",
+  "/campaigns": "Set up a deal",
+  "/deals": "Set up a deal",
   [PLAN_BILLING_HREF]: "Manage billing",
 };
 

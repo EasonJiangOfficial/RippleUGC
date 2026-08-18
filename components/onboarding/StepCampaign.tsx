@@ -30,7 +30,7 @@ import { PLATFORM_LABELS } from "@/lib/campaign/required-platforms";
 
 /** The two sources a first campaign can come from. */
 const SOURCE_TABS = [
-  { id: "join", label: "Join a campaign" },
+  { id: "join", label: "Join a deal" },
   { id: "create", label: "Create your own" },
 ] as const;
 
@@ -108,12 +108,12 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null);
     if (!Array.isArray(list)) {
-      throw new Error("Joined, but could not load your campaign. Refresh and try again");
+      throw new Error("Joined, but could not load your deal. Refresh and try again");
     }
     const raw = list.find((c: { id?: string }) => c?.id === campaignId);
     const campaign = parseWizardCampaign(raw);
     if (!campaign) {
-      throw new Error("Joined, but campaign data was unexpected. Refresh and try again");
+      throw new Error("Joined, but deal data was unexpected. Refresh and try again");
     }
     return campaign;
   };
@@ -134,14 +134,14 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
         const msg =
           typeof (data as { error?: unknown })?.error === "string"
             ? (data as { error: string }).error
-            : "Failed to create campaign";
+            : "Failed to create deal";
         throw new Error(msg);
       }
       const campaign = parseWizardCampaign(data);
       if (!campaign) throw new Error("Unexpected response. Please try again");
       onCreated(campaign);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create campaign");
+      setError(err instanceof Error ? err.message : "Failed to create deal");
     } finally {
       setCreating(false);
     }
@@ -160,7 +160,7 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
         const msg =
           typeof (data as { error?: unknown })?.error === "string"
             ? (data as { error: string }).error
-            : "Failed to join campaign";
+            : "Failed to join deal";
         throw new Error(msg);
       }
       const campaignId = (data as { campaignId?: unknown })?.campaignId;
@@ -170,7 +170,7 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
       const campaign = await resolveCampaignById(campaignId);
       onCreated(campaign);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to join campaign");
+      setError(err instanceof Error ? err.message : "Failed to join deal");
     } finally {
       setJoiningId(null);
     }
@@ -191,11 +191,11 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
       <StepHeading
         icon={Folders}
         kicker="Step 1"
-        title={tab === "join" ? "Join a campaign" : "Create your campaign"}
+        title={tab === "join" ? "Join a deal" : "Create your deal"}
         sub={
           tab === "join"
-            ? "Already part of a brand? Browse open campaigns you can join, no invite code needed. Pay, hashtags, and limits come from the brand."
-            : "A campaign groups everything for one content project: accounts, scheduled posts, views, and earnings. This is your real campaign, not a demo."
+            ? "Already part of a brand? Browse open deals you can join, no invite code needed. Pay, hashtags, and limits come from the brand."
+            : "A deal groups everything for one content project: accounts, scheduled posts, views, and earnings. This is your real deal, not a demo."
         }
       />
 
@@ -209,7 +209,7 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
               setError(null);
             }}
             variant="segmented"
-            label="Where your first campaign comes from"
+            label="Where your first deal comes from"
           />
 
           {tab === "join" ? (
@@ -219,27 +219,27 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
                   type="search"
                   value={joinSearch}
                   onChange={(e) => setJoinSearch(e.target.value)}
-                  placeholder="Search by campaign, brand, or niche…"
+                  placeholder="Search by deal, brand, or niche…"
                   className="glass-input w-full px-3 py-2 text-body-sm focus:outline-none"
                 />
               )}
               {joinableLoading ? (
                 <p className="text-body-sm text-themed-muted text-center py-6">
-                  Loading open campaigns…
+                  Loading open deals…
                 </p>
               ) : joinable.length === 0 ? (
                 <div className="text-center py-6 space-y-2">
                   <p className="text-body-sm text-themed-muted">
-                    No open campaigns right now.
+                    No open deals right now.
                   </p>
                   <p className="text-body-sm text-themed-dim">
-                    Switch to &ldquo;Create your own&rdquo; to start a personal campaign, or
-                    ask your brand for an invite code from the campaigns page later.
+                    Switch to &ldquo;Create your own&rdquo; to start a personal deal, or
+                    ask your brand for an invite code from the deals page later.
                   </p>
                 </div>
               ) : filteredJoinable.length === 0 ? (
                 <p className="text-body-sm text-themed-muted text-center py-6">
-                  No campaigns match &ldquo;{joinSearch.trim()}&rdquo;.
+                  No deals match &ldquo;{joinSearch.trim()}&rdquo;.
                 </p>
               ) : (
                 filteredJoinable.map((j) => (
@@ -327,7 +327,7 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
                   htmlFor="wizard-campaign-name"
                   className="block font-mono text-micro uppercase text-themed-muted mb-2"
                 >
-                  Campaign name
+                  Deal name
                 </label>
                 <input
                   id="wizard-campaign-name"
@@ -377,7 +377,7 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
 
       {tab === "create" && (
         <StepActions
-          primaryLabel="Create campaign"
+          primaryLabel="Create deal"
           onPrimary={() => void handleCreate()}
           primaryDisabled={name.trim().length === 0}
           loading={creating}

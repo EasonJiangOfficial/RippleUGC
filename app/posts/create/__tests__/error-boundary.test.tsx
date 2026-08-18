@@ -51,7 +51,7 @@ describe("PostsCreateError", () => {
     expect(screen.queryByText(/nothing you need to do/i)).not.toBeInTheDocument();
     // The two things that ARE true and useful.
     expect(
-      screen.getByText(/Your scheduled posts and campaigns are safe/i),
+      screen.getByText(/Your scheduled posts and deals are safe/i),
     ).toBeInTheDocument();
     expect(screen.getByText(/please try again/i)).toBeInTheDocument();
   });

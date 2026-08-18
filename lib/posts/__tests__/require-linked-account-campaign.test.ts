@@ -70,7 +70,7 @@ describe("requireLinkedAccountCampaign", () => {
     const body = await result!.json();
     expect(body).toEqual(LINKED_ACCOUNT_CAMPAIGN_REFUSAL);
     // The refusal must say what to do next, not dead-end.
-    expect(body.error).toMatch(/campaign with a connected account/i);
-    expect(body.nextHref).toBe("/campaigns");
+    expect(body.error).toMatch(/deal with a connected account/i);
+    expect(body.nextHref).toBe("/deals");
   });
 });

@@ -226,7 +226,7 @@ export interface HarnessPickerCase {
   /** Pass `campaignScoped` — four tabs even when there is no campaign id. */
   readonly scoped?: boolean;
   /**
-   * The campaigns the opener offers inside the "No campaign picked yet" notice.
+   * The campaigns the opener offers inside the "No deal picked yet" notice.
    * Present ⇒ the notice renders its inline chooser, which is what the composer
    * does: its own campaign `<select>` is three steps further on and hidden
    * behind this slideout, so the choice has to be takeable here.

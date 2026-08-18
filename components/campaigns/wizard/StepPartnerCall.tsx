@@ -158,7 +158,7 @@ export function StepPartnerCall({
         ) : (
           <>
             <p className="text-body-sm text-themed">
-              Book a partner call for this campaign before boosting. The partner
+              Book a partner call for this deal before boosting. The partner
               connects the accounts on that call.
             </p>
             <div className="flex flex-wrap items-center gap-2">

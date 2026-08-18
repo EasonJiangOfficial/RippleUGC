@@ -44,7 +44,7 @@ export function CampaignInspirationPanel() {
         // Same data-layer filter as the campaigns page: COMMUNITY-org rows
         // (the "UGC Program") stay on Communities nav, not this picker.
         const res = await fetch("/api/campaigns?excludeCommunities=1");
-        if (!res.ok) throw new Error("Failed to load campaigns");
+        if (!res.ok) throw new Error("Failed to load deals");
         const data: InspirationCampaignSelectorRow[] = await res.json();
         if (cancelled) return;
         const options = inspirationCampaignOptions(data);
@@ -75,7 +75,7 @@ export function CampaignInspirationPanel() {
     !loading && !error && campaigns.length > 0 && selectedId ? (
       <div className="relative">
         <label htmlFor="campaign-picker" className="sr-only">
-          Choose campaign
+          Choose deal
         </label>
         <select
           id="campaign-picker"
@@ -111,7 +111,7 @@ export function CampaignInspirationPanel() {
             Tracked <em>competitors</em>
           </>
         }
-        description="Follow specific accounts per campaign. Their latest videos surface here while you write scripts."
+        description="Follow specific accounts per deal. Their latest videos surface here while you write scripts."
       />
 
       {loading ? (
@@ -124,9 +124,9 @@ export function CampaignInspirationPanel() {
       ) : campaigns.length === 0 ? (
         <EmptyState
           icon={Target}
-          title="No campaigns yet"
-          description="Create a campaign first, then add competitor accounts to watch their videos for inspiration."
-          action={{ label: "Create campaign", href: "/campaigns/new" }}
+          title="No deals yet"
+          description="Create a deal first, then add competitor accounts to watch their videos for inspiration."
+          action={{ label: "Create deal", href: "/deals/new" }}
         />
       ) : (
         selectedId && (

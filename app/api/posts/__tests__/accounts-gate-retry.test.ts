@@ -188,8 +188,8 @@ describe("the accounts gate vs a (batchRunId, batchItemRef) replay", () => {
     );
     expect(res.status).toBe(403);
     const body = await res.json();
-    expect(body.error).toMatch(/campaign with a connected account/i);
-    expect(body.nextHref).toBe("/campaigns");
+    expect(body.error).toMatch(/deal with a connected account/i);
+    expect(body.nextHref).toBe("/deals");
     expect(store.posts).toHaveLength(0);
   });
 

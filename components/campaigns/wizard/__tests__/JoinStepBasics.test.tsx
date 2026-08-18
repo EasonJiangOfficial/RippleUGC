@@ -67,7 +67,7 @@ describe("JoinStepBasics", () => {
       />,
     );
 
-    const nameInput = screen.getByLabelText(/campaign name/i) as HTMLInputElement;
+    const nameInput = screen.getByLabelText(/deal name/i) as HTMLInputElement;
     expect(nameInput.value).toBe("Solo Run");
     expect(
       screen.getByRole("button", { name: /use color #2563eb/i }),
@@ -81,7 +81,7 @@ describe("JoinStepBasics", () => {
       <JoinStepBasics campaign={seededCampaign()} onSave={onSave} onNext={onNext} />,
     );
 
-    const nameInput = screen.getByLabelText(/campaign name/i);
+    const nameInput = screen.getByLabelText(/deal name/i);
     await userEvent.clear(nameInput);
     expect(screen.getByRole("button", { name: /continue/i })).toBeDisabled();
 
@@ -97,7 +97,7 @@ describe("JoinStepBasics", () => {
       <JoinStepBasics campaign={seededCampaign()} onSave={onSave} onNext={onNext} />,
     );
 
-    const nameInput = screen.getByLabelText(/campaign name/i);
+    const nameInput = screen.getByLabelText(/deal name/i);
     await userEvent.clear(nameInput);
     await userEvent.type(nameInput, "   ");
     expect(screen.getByRole("button", { name: /continue/i })).toBeDisabled();
@@ -133,7 +133,7 @@ describe("JoinStepBasics", () => {
       />,
     );
 
-    const nameInput = screen.getByLabelText(/campaign name/i);
+    const nameInput = screen.getByLabelText(/deal name/i);
     await userEvent.clear(nameInput);
     await userEvent.type(nameInput, "  Renamed Run  ");
     await userEvent.click(screen.getByRole("button", { name: /continue/i }));
@@ -177,7 +177,7 @@ describe("JoinStepBasics", () => {
       />,
     );
 
-    const nameInput = screen.getByLabelText(/campaign name/i);
+    const nameInput = screen.getByLabelText(/deal name/i);
     await userEvent.clear(nameInput);
     await userEvent.type(nameInput, "Conflict Name");
     await userEvent.click(screen.getByRole("button", { name: /continue/i }));
@@ -206,7 +206,7 @@ describe("JoinStepBasics", () => {
       />,
     );
 
-    const nameInput = screen.getByLabelText(/campaign name/i) as HTMLInputElement;
+    const nameInput = screen.getByLabelText(/deal name/i) as HTMLInputElement;
     expect(nameInput.value).toBe(maliciousName); // prefilled verbatim, unescaped-as-text
     await userEvent.type(nameInput, "!");
     await userEvent.click(screen.getByRole("button", { name: /continue/i }));

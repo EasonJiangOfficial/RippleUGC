@@ -1,5 +1,5 @@
 /**
- * GET /api/campaigns/joinable — the creator "Join a campaign" picker.
+ * GET /api/campaigns/joinable — the creator "Join a deal" picker.
  *
  * Locks the visibility contract that drives whether the tab shows cards or the
  * "No open campaigns" empty state (owner report: the tab was always empty).

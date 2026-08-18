@@ -949,9 +949,9 @@ export default function DashboardPage() {
           // of a grey icon and a link.
           <EmptyState
             icon={Folders}
-            title="No campaign data yet"
-            description="Views appear here once a campaign has posts publishing through Ripple."
-            action={{ label: "Create a campaign", href: "/campaigns" }}
+            title="No deal data yet"
+            description="Views appear here once a deal has posts publishing through Ripple."
+            action={{ label: "Create a deal", href: "/deals" }}
           />
         )}
       </div>

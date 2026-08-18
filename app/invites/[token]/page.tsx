@@ -134,8 +134,8 @@ export default function InviteLandingPage({
         <EmptyState
           icon={Clock}
           title="Invite expired"
-          description={`This invite has expired. Ask ${invite.brand.brandName} to send a new one, or paste their invite code on the Campaigns page.`}
-          action={{ label: "Go to Campaigns", href: "/campaigns" }}
+          description={`This invite has expired. Ask ${invite.brand.brandName} to send a new one, or paste their invite code on the Deals page.`}
+          action={{ label: "Go to Deals", href: "/deals" }}
         />
       </InviteShell>
     );
@@ -148,7 +148,7 @@ export default function InviteLandingPage({
           icon={CheckCircle2}
           title="Already accepted"
           description="This invite has already been used."
-          action={{ label: "Go to Campaigns", href: "/campaigns" }}
+          action={{ label: "Go to Deals", href: "/deals" }}
         />
       </InviteShell>
     );

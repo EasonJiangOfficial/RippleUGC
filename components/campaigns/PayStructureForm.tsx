@@ -70,7 +70,7 @@ export type TierEvaluationMode =
  * brand really did commit to the numbers and finish-join copies them onto the
  * replica verbatim (its brand strip drops every edit except `notes`). It used
  * to lock them UNCONDITIONALLY because finishSchema / JoinEdits did not declare
- * the keys — a schema limitation shown to a joiner as "Set by the campaign" on
+ * the keys — a schema limitation shown to a joiner as "Set by the deal" on
  * a community campaign with no brand behind it (owner report 2026-08). The
  * commit now accepts all six for a NOT-sponsored master, so an OPEN campaign's
  * joiner edits their own counting rules, retainer and one-time flat rate.
@@ -301,7 +301,7 @@ export interface PayStructureFormProps {
    * Lanes frozen while the REST of the form stays editable — the JOIN wizard's
    * BRAND-SPONSORED case, where the pay step is the brand's and its counting
    * rules, retainer and one-time flat rate are copied verbatim from the master.
-   * Their controls render disabled with a "Set by the campaign" note, and
+   * Their controls render disabled with a "Set by the deal" note, and
    * their keys are OMITTED from the submitted body so a locked lane can never
    * be written. Defaults to none — which is what a NOT-sponsored (open /
    * community) master now passes, because nobody set those numbers for it.
@@ -562,11 +562,11 @@ export function PayStructureForm({
           : "text-themed-muted hover:text-themed"
     } ${frozen ? "cursor-not-allowed" : ""}`;
 
-  /** "Set by the campaign" chip for an individually frozen lane (join flow). */
+  /** "Set by the deal" chip for an individually frozen lane (join flow). */
   const lockNote = (
     <span className="inline-flex items-center gap-1 text-[10px] uppercase tracking-wider text-themed-dim">
       <Lock className="w-3 h-3" />
-      Set by the campaign
+      Set by the deal
     </span>
   );
 

@@ -128,7 +128,7 @@ describe("the wizard's boosted option", () => {
 
     // The reason still has to be on the page beside the control it explains.
     expect(screen.getByTestId("boosted-ineligible").textContent).toMatch(
-      /doesn't include boosted campaigns/i,
+      /doesn't include boosted deals/i,
     );
     await expectUpgradeLink("boosted-ineligible-upgrade");
   });
@@ -154,14 +154,14 @@ describe("the boosted picker — a full page reached only from a notification", 
     mountPicker(0, [], false);
     await expectUpgradeLink("picker-upgrade");
     expect((await screen.findByTestId("picker-back")).getAttribute("href")).toBe(
-      "/campaigns",
+      "/deals",
     );
   });
 
   it("a SPENT inclusion is not an upsell, but it still gets a way out", async () => {
     mountPicker(1, [{ id: "a", name: "a", color: null, boosted: true }]);
     expect((await screen.findByTestId("picker-back")).getAttribute("href")).toBe(
-      "/campaigns",
+      "/deals",
     );
     // Selling a plan to a PRO creator who simply used their inclusion is a lie
     // about what would change; the exit is navigation, not checkout.
@@ -179,7 +179,7 @@ describe("the boosted picker — a full page reached only from a notification", 
     render(<BoostedSlotPickerPage />);
     await waitFor(async () =>
       expect((await screen.findByTestId("picker-back")).getAttribute("href")).toBe(
-        "/campaigns",
+        "/deals",
       ),
     );
     expect(screen.queryByTestId("picker-upgrade")).toBeNull();

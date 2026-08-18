@@ -127,7 +127,7 @@ describe("⛔ A PAID BOOST IS TWO-STEP — one stray tap is not 50 credits", () 
   it("the first press only reveals the confirmation; it does NOT charge", async () => {
     mountWith(preview({ activeCount: 1, chargeCredits: 50, recurringCredits: 50 }));
 
-    fireEvent.click(await screen.findByRole("button", { name: /Boost this campaign/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Boost this deal/i }));
 
     const confirm = await screen.findByTestId("boost-confirm-copy");
     expect(confirm.textContent).toMatch(/every month until you turn/i);
@@ -138,7 +138,7 @@ describe("⛔ A PAID BOOST IS TWO-STEP — one stray tap is not 50 credits", () 
   it("the confirmation says the month is not refunded if they turn it off later", async () => {
     mountWith(preview({ activeCount: 1, chargeCredits: 50, recurringCredits: 50 }));
 
-    fireEvent.click(await screen.findByRole("button", { name: /Boost this campaign/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Boost this deal/i }));
 
     const confirm = await screen.findByTestId("boost-confirm-copy");
     expect(confirm.textContent).toMatch(/does not refund/i);
@@ -147,7 +147,7 @@ describe("⛔ A PAID BOOST IS TWO-STEP — one stray tap is not 50 credits", () 
   it("confirming POSTs", async () => {
     mountWith(preview({ activeCount: 1, chargeCredits: 50, recurringCredits: 50 }));
 
-    fireEvent.click(await screen.findByRole("button", { name: /Boost this campaign/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Boost this deal/i }));
     fireEvent.click(await screen.findByRole("button", { name: /Charge 50 credits/i }));
 
     await waitFor(() =>
@@ -158,7 +158,7 @@ describe("⛔ A PAID BOOST IS TWO-STEP — one stray tap is not 50 credits", () 
   it("a FREE boost is one-step — the friction is attached to the CHARGE, not the feature", async () => {
     mountWith(preview({ chargeCredits: 0, remainingIncluded: 1 }));
 
-    fireEvent.click(await screen.findByRole("button", { name: /Boost this campaign/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Boost this deal/i }));
 
     await waitFor(() =>
       expect(fetchMock.mock.calls.filter((c) => c[1]?.method === "POST")).toHaveLength(1),
@@ -217,7 +217,7 @@ describe("⛔ the silences", () => {
 
     const copy = await screen.findByTestId("boost-ineligible");
     expect(copy.textContent).toMatch(/Pro includes one/i);
-    expect(screen.queryByRole("button", { name: /Boost this campaign/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Boost this deal/i })).toBeNull();
   });
 
   it("renders NOTHING when the fulfilment migration is not deployed", async () => {
@@ -243,7 +243,7 @@ describe("⛔ the silences", () => {
 
     const short = await screen.findByTestId("boost-shortfall");
     expect(short.textContent).toContain("40");
-    const button = screen.getByRole("button", { name: /Boost this campaign/i });
+    const button = screen.getByRole("button", { name: /Boost this deal/i });
     expect((button as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -261,7 +261,7 @@ describe("⛔ the silences", () => {
       "https://calendar.app.google/qxYquvptmbEYugkJA",
     );
     expect(screen.getByTestId("boost-partner-call-attest")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /Boost this campaign/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Boost this deal/i })).toBeNull();
     expect(screen.queryByTestId("boost-quote")).toBeNull();
   });
 
@@ -291,7 +291,7 @@ describe("⛔ the silences", () => {
     fireEvent.click(await screen.findByTestId("boost-partner-call-attest"));
 
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: /Boost this campaign/i })).toBeTruthy(),
+      expect(screen.getByRole("button", { name: /Boost this deal/i })).toBeTruthy(),
     );
     expect(
       fetchMock.mock.calls.filter(
@@ -315,7 +315,7 @@ describe("⛔ the silences", () => {
     });
     render(<BoostCampaignPanel campaignId="c1" />);
 
-    fireEvent.click(await screen.findByRole("button", { name: /Boost this campaign/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Boost this deal/i }));
     fireEvent.click(await screen.findByRole("button", { name: /Charge 50 credits/i }));
 
     const err = await screen.findByTestId("boost-error");

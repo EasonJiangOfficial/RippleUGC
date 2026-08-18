@@ -68,19 +68,19 @@ export function FirstRunChecklist({
   const needsLinking = hasUnlinkedAccount && !hasAccount;
   const steps = [
     {
-      label: "Set up a campaign",
+      label: "Set up a deal",
       done: hasCampaign,
       action: (
-        <Link href="/campaigns">
+        <Link href="/deals">
           <Button type="button" variant="primary" size="sm">
-            Set up a campaign
+            Set up a deal
           </Button>
         </Link>
       ),
     },
     {
       label: needsLinking
-        ? "Put your connected account on a campaign"
+        ? "Put your connected account on a deal"
         : "Connect a TikTok or Instagram account",
       done: hasAccount,
       action: (
@@ -90,7 +90,7 @@ export function FirstRunChecklist({
           size="sm"
           onClick={onConnectAccounts}
         >
-          {needsLinking ? "Choose a campaign" : "Connect account"}
+          {needsLinking ? "Choose a deal" : "Connect account"}
         </Button>
       ),
     },

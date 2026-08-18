@@ -241,7 +241,7 @@ function AddToPlannerBody({
     setCampaignsError(null);
     try {
       const res = await fetch("/api/campaigns");
-      if (!res.ok) throw new Error("Failed to load campaigns");
+      if (!res.ok) throw new Error("Failed to load deals");
       const data = (await res.json()) as readonly CampaignWire[];
       // COMMUNITY-org campaigns are metrics-only surfaces — drafts can't be
       // planned into them. The endpoint already omits archived campaigns.
@@ -252,7 +252,7 @@ function AddToPlannerBody({
       setCampaignId((prev) => prev || (eligible[0]?.id ?? ""));
     } catch (err) {
       setCampaignsError(
-        err instanceof Error ? err.message : "Failed to load campaigns",
+        err instanceof Error ? err.message : "Failed to load deals",
       );
     } finally {
       setCampaignsLoading(false);
@@ -441,7 +441,7 @@ function AddToPlannerBody({
                   {campaignsLoading ? (
                     <option value="">Loading campaigns…</option>
                   ) : campaigns.length === 0 ? (
-                    <option value="">No campaigns yet</option>
+                    <option value="">No deals yet</option>
                   ) : (
                     campaigns.map((c) => (
                       <option key={c.id} value={c.id}>

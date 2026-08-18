@@ -97,15 +97,15 @@ export function FulfilmentChoice({
         <p className="mt-1 text-sm text-themed-muted">{PLAN_RAILS_SUMMARY}</p>
         {!allowBoosted && (
           <p className="mt-2 text-sm text-themed" data-testid="join-replica-rail-note">
-            A campaign you join stays on the program&apos;s posting rail.
-            Boosting is only for campaigns you create.
+            A deal you join stays on the program&apos;s posting rail.
+            Boosting is only for deals you create.
           </p>
         )}
       </div>
 
       <div
         role="radiogroup"
-        aria-label="Campaign fulfilment"
+        aria-label="Deal fulfilment"
         className={allowBoosted ? "grid gap-3 sm:grid-cols-2" : "grid gap-3"}
       >
         <label
@@ -202,13 +202,13 @@ export function FulfilmentChoice({
             <p className="text-xs text-themed" data-testid="boosted-price">
               {included > 0 && (
                 <>
-                  Included: {plural(included, "boosted campaign")} a month on
+                  Included: {plural(included, "boosted deal")} a month on
                   your plan.{" "}
                 </>
               )}
               Extra ones cost {BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits (
               {dollars(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH)}) a month, per
-              campaign. Every boosted post also costs{" "}
+              deal. Every boosted post also costs{" "}
               {plural(PREMIUM_POST_CREDITS, "credit")} (
               {dollars(PREMIUM_POST_CREDITS)}) per platform you post to.
             </p>
@@ -220,7 +220,7 @@ export function FulfilmentChoice({
                 className="text-xs text-[var(--color-warning)]"
                 data-testid="boosted-ineligible"
               >
-                Your plan doesn&apos;t include boosted campaigns. Upgrade to Pro
+                Your plan doesn&apos;t include boosted deals. Upgrade to Pro
                 or Max to have your accounts warmed up and your posts sent for
                 you.
               </p>

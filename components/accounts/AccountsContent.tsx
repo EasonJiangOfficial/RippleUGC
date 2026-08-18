@@ -1196,7 +1196,7 @@ export function AccountsContent({
           label="Set up first"
           title="Connect an account to a campaign, not to nothing."
           detail="A campaign is where your posts go. Make one first, then connect: the account joins it automatically and you can post straight away."
-          action={{ href: "/campaigns", label: "Set up a campaign" }}
+          action={{ href: "/deals", label: "Set up a deal" }}
         />
       )}
 

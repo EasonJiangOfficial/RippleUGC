@@ -374,7 +374,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
     e.preventDefault();
     if (!newUsername.trim()) return;
     if (!campaignId) {
-      setAddError("Select a campaign first.");
+      setAddError("Select a deal first.");
       return;
     }
 

@@ -124,7 +124,7 @@ describe("InspirationPickerPanel — the Niche tab exists and is scoped", () => 
     renderPanel({ campaignId: "camp-1" });
 
     expect(
-      await screen.findByRole("tab", { name: "This campaign" }),
+      await screen.findByRole("tab", { name: "This deal" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Niche" })).toBeInTheDocument();
     // The tabs it must not disturb.
@@ -171,7 +171,7 @@ describe("InspirationPickerPanel — the Niche tab exists and is scoped", () => 
 
     expect(screen.queryByRole("tab", { name: "Niche" })).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("tab", { name: "This campaign" }),
+      screen.queryByRole("tab", { name: "This deal" }),
     ).not.toBeInTheDocument();
   });
 });
@@ -185,7 +185,7 @@ describe("InspirationPickerPanel — honest empty states", () => {
     await user.click(await screen.findByRole("tab", { name: "Niche" }));
 
     expect(
-      await screen.findByText(/this campaign has no niche yet/i),
+      await screen.findByText(/this deal has no niche yet/i),
     ).toBeInTheDocument();
     // Not the generic "no inspiration videos yet" line — that would be false.
     expect(
@@ -217,18 +217,18 @@ describe("InspirationPickerPanel — honest empty states", () => {
 
     // Both campaign-scoped tabs are offered even with no campaign…
     const campaignTab = await screen.findByRole("tab", {
-      name: "This campaign",
+      name: "This deal",
     });
     expect(screen.getByRole("tab", { name: "Niche" })).toBeInTheDocument();
 
     await user.click(campaignTab);
     expect(
-      await screen.findByText(/no campaign picked yet/i),
+      await screen.findByText(/no deal picked yet/i),
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole("tab", { name: "Niche" }));
     expect(
-      await screen.findByText(/no campaign picked yet/i),
+      await screen.findByText(/no deal picked yet/i),
     ).toBeInTheDocument();
     expect(
       screen.getByText(/A campaign's niche is what scopes this tab/i),

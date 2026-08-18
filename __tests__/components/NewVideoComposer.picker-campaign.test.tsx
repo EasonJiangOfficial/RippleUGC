@@ -130,7 +130,7 @@ describe("NewVideoComposer — the picker's campaign tabs with several campaigns
   it("opens already scoped to the campaign chosen in step ①", async () => {
     const user = await openPickerOnPlanPath(THREE_CAMPAIGNS);
 
-    await user.click(await screen.findByRole("tab", { name: "This campaign" }));
+    await user.click(await screen.findByRole("tab", { name: "This deal" }));
 
     // Scoped to step ①'s campaign, with no second campaign control anywhere —
     // neither the old step-4 select nor the picker's own chooser.
@@ -161,7 +161,7 @@ describe("NewVideoComposer — the picker's campaign tabs with several campaigns
 
     expect(await screen.findByRole("tab", { name: "All" })).toBeInTheDocument();
     expect(
-      screen.queryByRole("tab", { name: "This campaign" }),
+      screen.queryByRole("tab", { name: "This deal" }),
     ).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Niche" })).not.toBeInTheDocument();
   });

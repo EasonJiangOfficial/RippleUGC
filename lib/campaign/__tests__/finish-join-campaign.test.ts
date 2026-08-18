@@ -394,7 +394,7 @@ describe("finishJoinOpenCampaign — (a2) COMMUNITY-org master persists the join
  * because these are open campaigns. There are no brands controlling them."
  *
  * The join wizard froze viewAggregationMode / viewFreezeDays / retainer* /
- * flatRate* on EVERY master with a "Set by the campaign" chip, because
+ * flatRate* on EVERY master with a "Set by the deal" chip, because
  * finishSchema + JoinEdits did not declare those keys — a schema limitation
  * presented as a business rule. JoinEdits now declares all six. This suite is
  * the money-shaped half of that change:

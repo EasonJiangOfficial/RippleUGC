@@ -67,8 +67,8 @@ interface TourPanel {
 const PANELS: readonly TourPanel[] = [
   {
     icon: Folders,
-    title: "Your campaign page",
-    body: "Home base for this campaign: connected accounts, scheduled posts, views, and your pay structure all live here. Everything you just set up can be fine-tuned on this page.",
+    title: "Your deal page",
+    body: "Home base for this deal: connected accounts, scheduled posts, views, and your pay structure all live here. Everything you just set up can be fine-tuned on this page.",
   },
   {
     icon: CalendarDays,
@@ -87,7 +87,7 @@ const PANELS: readonly TourPanel[] = [
   {
     icon: DollarSign,
     title: "Finances",
-    body: "Tracks what you've earned: base pay per posted video plus any view bonuses as your videos cross their milestones. Check in here to see your running total per campaign.",
+    body: "Tracks what you've earned: base pay per posted video plus any view bonuses as your videos cross their milestones. Check in here to see your running total per deal.",
   },
 ];
 
@@ -367,7 +367,7 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
             isLoading={finishing}
             className="min-w-[12rem]"
           >
-            Go to your campaign
+            Go to your deal
             {!finishing && <ChevronRight className="ml-1 h-4 w-4" />}
           </Button>
         ) : (

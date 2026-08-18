@@ -235,7 +235,7 @@ export function CampaignStatsCard({ campaignId, boosted = false }: CampaignStats
   return (
     <div className={`p-5 ${CARD}`}>
       <div>
-        <h2 className="mb-4 text-heading-3 text-themed">Campaign performance</h2>
+        <h2 className="mb-4 text-heading-3 text-themed">Deal performance</h2>
 
         {isLoading ? (
           <StatsSkeleton />

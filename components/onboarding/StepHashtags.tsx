@@ -103,8 +103,8 @@ export function StepHashtags({
         title="Default hashtags"
         sub={
           readOnly
-            ? "These default hashtags are set by the brand and auto-append to every post's caption in this campaign. They aren't editable from your side."
-            : "These auto-append to every post's caption in this campaign, so you never retype them. You can change them anytime on the campaign page."
+            ? "These default hashtags are set by the brand and auto-append to every post's caption in this deal. They aren't editable from your side."
+            : "These auto-append to every post's caption in this deal, so you never retype them. You can change them anytime on the deal page."
         }
       />
 

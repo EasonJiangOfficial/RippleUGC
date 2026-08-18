@@ -63,7 +63,7 @@ describe("StepBasics", () => {
     const onCreated = vi.fn();
     render(<StepBasics onCreated={onCreated} />);
 
-    const button = screen.getByRole("button", { name: /create campaign/i });
+    const button = screen.getByRole("button", { name: /create deal/i });
     expect(button).toBeDisabled();
 
     await userEvent.click(button);
@@ -76,9 +76,9 @@ describe("StepBasics", () => {
     const onCreated = vi.fn();
     render(<StepBasics onCreated={onCreated} />);
 
-    await userEvent.type(screen.getByLabelText(/campaign name/i), "   ");
+    await userEvent.type(screen.getByLabelText(/deal name/i), "   ");
     // Button stays disabled because the trimmed name is empty.
-    expect(screen.getByRole("button", { name: /create campaign/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /create deal/i })).toBeDisabled();
     expect(calls).toHaveLength(0);
     expect(onCreated).not.toHaveBeenCalled();
   });
@@ -89,10 +89,10 @@ describe("StepBasics", () => {
     render(<StepBasics onCreated={onCreated} />);
 
     await userEvent.type(
-      screen.getByLabelText(/campaign name/i),
+      screen.getByLabelText(/deal name/i),
       "  Study Content  ",
     );
-    await userEvent.click(screen.getByRole("button", { name: /create campaign/i }));
+    await userEvent.click(screen.getByRole("button", { name: /create deal/i }));
 
     await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
 
@@ -121,8 +121,8 @@ describe("StepBasics", () => {
     const onCreated = vi.fn();
     render(<StepBasics onCreated={onCreated} />);
 
-    await userEvent.type(screen.getByLabelText(/campaign name/i), "Dupe");
-    await userEvent.click(screen.getByRole("button", { name: /create campaign/i }));
+    await userEvent.type(screen.getByLabelText(/deal name/i), "Dupe");
+    await userEvent.click(screen.getByRole("button", { name: /create deal/i }));
 
     await waitFor(() =>
       expect(screen.getByRole("alert")).toHaveTextContent(/already exists/i),
@@ -141,8 +141,8 @@ describe("StepBasics", () => {
     const onCreated = vi.fn();
     render(<StepBasics onCreated={onCreated} />);
 
-    await userEvent.type(screen.getByLabelText(/campaign name/i), "Over Cap");
-    await userEvent.click(screen.getByRole("button", { name: /create campaign/i }));
+    await userEvent.type(screen.getByLabelText(/deal name/i), "Over Cap");
+    await userEvent.click(screen.getByRole("button", { name: /create deal/i }));
 
     await waitFor(() =>
       expect(screen.getByRole("alert")).toHaveTextContent(/limit reached/i),
@@ -156,8 +156,8 @@ describe("StepBasics", () => {
     const onCreated = vi.fn();
     render(<StepBasics onCreated={onCreated} />);
 
-    await userEvent.type(screen.getByLabelText(/campaign name/i), "Weird");
-    await userEvent.click(screen.getByRole("button", { name: /create campaign/i }));
+    await userEvent.type(screen.getByLabelText(/deal name/i), "Weird");
+    await userEvent.click(screen.getByRole("button", { name: /create deal/i }));
 
     await waitFor(() =>
       expect(screen.getByRole("alert")).toHaveTextContent(/unexpected response/i),
