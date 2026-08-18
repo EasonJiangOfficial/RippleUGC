@@ -15,6 +15,7 @@ import { UnlinkButton } from "@/components/campaigns/UnlinkButton";
 import { PostCommentThread } from "@/components/posts/PostCommentThread";
 import { PostTranscriptCard } from "@/components/posts/PostTranscriptCard";
 import { ReviewOutcomePanel } from "@/components/posts/ReviewOutcomePanel";
+import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
 import { AccountReconnectBanner } from "@/components/posts/AccountReconnectBanner";
 import { isReconnectNoticeMootForPostStatus } from "@/lib/posts/session-invalidated";
 import { ViewsOverTimeChart, type ViewHistorySeriesInput } from "@/components/posts/ViewsOverTimeChart";
@@ -1029,6 +1030,28 @@ export default function PostDetailPage() {
                 <Upload className="w-3.5 h-3.5" />
                 Replace Video
               </button>
+            </div>
+          )}
+          {/* Send clips to the assigned editor — the SAME control the planner
+              rows, the New video composer and the slideout render, so this
+              page cannot grow a second eligibility rule. Access comes from
+              GET /api/creator/editors.sendClips (resolveSendClipsAccess): a
+              Lite creator WITH an assigned editor is allowed here exactly as
+              they are everywhere else. No provider is needed — the hook
+              fetches for itself when there is none (see SendClipsAccess). */}
+          {post.video && (
+            <div className="px-3 pb-3">
+              <SendClipsToEditorButton
+                postId={post.id}
+                creativePhase={post.creativePhase}
+                hasVideo
+                size="panel"
+                onUpdated={(patch) =>
+                  setPost((prev) =>
+                    prev ? { ...prev, creativePhase: patch.creativePhase } : prev,
+                  )
+                }
+              />
             </div>
           )}
         </Card>
