@@ -222,14 +222,17 @@ describe("BUG 2 · one nav, not two", () => {
     stubSession({ role: "CREATOR", teamMemberships: [COMMUNITY_SEAT("OWNER")] });
     const { container } = render(<SidebarContent />);
 
-    const heading = await screen.findByText("Student · User Generated Money");
+    const label = await screen.findByText("Student · User Generated Money");
     expect(screen.queryByText("Communities")).toBeNull();
-    // Same heading treatment as the sidebar's own CREATOR / COMMUNITY labels.
-    expect(heading.className).toContain("uppercase");
-    expect(heading.className).toContain("tracking-[0.14em]");
+    // The heading is the group's collapse toggle, wearing the same treatment as
+    // the sidebar's own CREATOR / COMMUNITY labels.
+    const heading = label.closest("button");
+    expect(heading?.getAttribute("aria-expanded")).toBeTruthy();
+    expect(heading?.className).toContain("uppercase");
+    expect(heading?.className).toContain("tracking-[0.14em]");
     // ...and it lives INSIDE the one <nav>, not in a block beside it.
     const nav = container.querySelector('[data-testid="sidebar-nav"]');
-    expect(nav?.contains(heading)).toBe(true);
+    expect(nav?.contains(label)).toBe(true);
   });
 
   it("both hats stay legible: the leader section AND the student section for the same org", async () => {
@@ -266,7 +269,11 @@ describe("BUG 2 · one nav, not two", () => {
     stubSession({ role: "CREATOR", teamMemberships: [COMMUNITY_SEAT("OWNER")] });
     render(<SidebarContent collapsed />);
 
-    const todos = await screen.findByRole("link", { name: "To-Dos" });
+    // The rail names the org too — several program groups stack the same
+    // icons, so the label alone would not say which org a row belongs to.
+    const todos = await screen.findByRole("link", {
+      name: "To-Dos · User Generated Money",
+    });
     expect(todos.getAttribute("href")).toBe("/community-view/community-1?tab=todos");
     expect(screen.queryByText("Student · User Generated Money")).toBeNull();
   });

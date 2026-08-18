@@ -19,11 +19,19 @@
  * community they created — the reported bug ("I don't see my own community that
  * I've created as a creator. I only see the one I'm joined to").
  *
- * The `relation` tag is REPORTED, not acted on, here: the client decides what to
- * render (owner's rule: an owned community belongs in the list, one where they
- * are merely staff should not clutter it — see CreatorProgramNav). Keeping the
- * decision on the client and the FACT on the server means neither side has to
- * re-derive the other's rule.
+ * A person can hold MORE THAN ONE of these at once — ownership lives in
+ * `BrandTeamMember`, membership in `BrandMembership`, so "I own this community
+ * AND I am a student in it" is two rows in two tables, both true. This route
+ * used to collapse them to the single highest-ranked one, which silently threw
+ * the other away: an owner who was also a student saw only the student view
+ * (owner, 2026-08-18: *"for orgs though if im an owner and student I should be
+ * able to see both views ... or team member or student"*). It now reports ALL of
+ * them in `relations`, rank-ordered. `relation` stays as the highest-ranked one
+ * so an older client keeps working unchanged.
+ *
+ * The tags are REPORTED, not acted on, here: the client decides what to render
+ * (see CreatorProgramNav). Keeping the decision on the client and the FACT on
+ * the server means neither side has to re-derive the other's rule.
  *
  * This route grants NO access. It reports orgs the caller is already provably
  * attached to; every member/leader surface re-authorizes independently.
@@ -77,7 +85,13 @@ export interface CreatorProgramRow {
   showMemberDashboardTodos: boolean;
   dashboardEnabled: boolean;
   resourcesEnabled: boolean;
+  /**
+   * The highest-ranked relation. Kept so a client that has not been updated for
+   * `relations` behaves exactly as it did before.
+   */
   relation: CreatorProgramRelation;
+  /** EVERY relation the caller holds to this org, rank-ordered. Never empty. */
+  relations: CreatorProgramRelation[];
 }
 
 /** The org columns every branch of the union selects. */
@@ -114,13 +128,13 @@ type OrgRow = {
 };
 
 /**
- * Dedup precedence when a user is attached BOTH ways (production has zero such
- * users today, but the union makes it representable). LOWER wins.
+ * ORDER only — no longer a dedup precedence. It used to decide which single
+ * relation survived; it now decides which group the sidebar lists first, and
+ * which one `relation` reports for an older client.
  *
- * MEMBER outranks OWNER deliberately: `relation` describes how the row is
- * REACHABLE, and a live membership is the most direct route — real data, no
- * preview needed. Ranking MEMBER first is also the behavior-preserving choice:
- * a row that renders as MEMBER today keeps behaving exactly as it does today.
+ * MEMBER leads deliberately: it is the most direct route into the org — real
+ * data, no preview needed — and leading with it keeps a row that renders as
+ * MEMBER today behaving exactly as it does today.
  */
 const RELATION_RANK: Record<CreatorProgramRelation, number> = {
   MEMBER: 0,
@@ -128,7 +142,8 @@ const RELATION_RANK: Record<CreatorProgramRelation, number> = {
   STAFF: 2,
 };
 
-function toRow(org: OrgRow, relation: CreatorProgramRelation): CreatorProgramRow {
+function toRow(org: OrgRow, relations: CreatorProgramRelation[]): CreatorProgramRow {
+  const ranked = [...relations].sort((a, b) => RELATION_RANK[a] - RELATION_RANK[b]);
   return {
     id: org.id,
     name: org.brandName ?? org.name ?? "Untitled program",
@@ -144,7 +159,8 @@ function toRow(org: OrgRow, relation: CreatorProgramRelation): CreatorProgramRow
     showMemberDashboardTodos: org.showMemberDashboardTodos !== false,
     dashboardEnabled: !isMemberBlockHidden(org, "dashboard"),
     resourcesEnabled: !isMemberBlockHidden(org, "resources"),
-    relation,
+    relation: ranked[0],
+    relations: ranked,
   };
 }
 
@@ -181,25 +197,27 @@ export async function GET() {
     }),
   ]);
 
-  // Merge with precedence, keyed by org id.
-  const byId = new Map<string, CreatorProgramRow>();
-  const add = (row: CreatorProgramRow) => {
-    const existing = byId.get(row.id);
-    if (
-      !existing ||
-      RELATION_RANK[row.relation] < RELATION_RANK[existing.relation]
-    ) {
-      byId.set(row.id, row);
-    }
+  // Merge by org id, ACCUMULATING every relation rather than picking one.
+  const byId = new Map<
+    string,
+    { org: OrgRow; relations: Set<CreatorProgramRelation> }
+  >();
+  const add = (org: OrgRow, relation: CreatorProgramRelation) => {
+    const existing = byId.get(org.id);
+    if (existing) existing.relations.add(relation);
+    else byId.set(org.id, { org, relations: new Set([relation]) });
   };
 
-  for (const m of memberships) add(toRow(m.brand, "MEMBER"));
+  for (const m of memberships) add(m.brand, "MEMBER");
   for (const seat of teamSeats) {
-    add(toRow(seat.brand, seat.role === "OWNER" ? "OWNER" : "STAFF"));
+    add(seat.brand, seat.role === "OWNER" ? "OWNER" : "STAFF");
   }
   if (self && self.role === "BRAND" && self.orgType === COMMUNITY_ORG_TYPE) {
-    add(toRow(self, "OWNER"));
+    add(self, "OWNER");
   }
 
-  return NextResponse.json({ programs: [...byId.values()] });
+  const programs = [...byId.values()].map(({ org, relations }) =>
+    toRow(org, [...relations]),
+  );
+  return NextResponse.json({ programs });
 }

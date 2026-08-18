@@ -7,18 +7,26 @@
  * /community-view/[communityId]?tab=... and omitting any tab the org
  * disabled via its roadmapEnabled/opportunitiesEnabled master toggle.
  *
- * It used to be a "Communities" super-header over per-program COLLAPSIBLE
- * dropdowns — a visible second nav bar under the real one. It is now plain
- * sections in the sidebar's own heading pattern, led by the hat
- * ("Student · Acme" / "Owner · Acme"), with no super-header and no per-program
- * collapse control.
+ * It used to be a "Communities" super-header over per-program collapsible
+ * dropdowns — a visible second nav bar under the real one. The super-header is
+ * gone and the groups now use the sidebar's own heading pattern, led by the hat
+ * ("Student · Acme" / "Owner · Acme"). The per-program COLLAPSE stays: each
+ * heading is a real button with aria-expanded, the FIRST group is open by
+ * default, the group owning the current route is always open, and the choice
+ * persists under "ripple:program-nav-open".
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 
+let pathname = "/dashboard";
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/dashboard",
+  usePathname: () => pathname,
 }));
+
+/** Fold a group open/closed by clicking its heading button. */
+function toggleGroup(heading: string) {
+  screen.getByRole("button", { name: new RegExp(heading, "i") }).click();
+}
 
 import { CreatorProgramNav } from "@/components/layout/CreatorProgramNav";
 
@@ -71,6 +79,8 @@ function stubPrograms(
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal("fetch", fetchMock);
+  pathname = "/dashboard";
+  window.localStorage.clear();
 });
 
 describe("CreatorProgramNav · empty states", () => {
@@ -284,6 +294,12 @@ describe("CreatorProgramNav · community programs", () => {
 
     await screen.findByText("Student · Creator Catalyst");
     expect(screen.getByText("Student · Ripple Collective")).toBeTruthy();
+    // Only the first group is open by default — expand the second so both
+    // programs' own tab links are on screen at once.
+    toggleGroup("Student · Ripple Collective");
+    await waitFor(() =>
+      expect(screen.getAllByRole("link", { name: /resources/i })).toHaveLength(2),
+    );
     const resourceLinks = screen.getAllByRole("link", { name: /resources/i });
     expect(resourceLinks.map((l) => l.getAttribute("href")).sort()).toEqual([
       "/community-view/community-1?tab=resources",
@@ -291,7 +307,7 @@ describe("CreatorProgramNav · community programs", () => {
     ]);
   });
 
-  it("owner directive: NO per-program collapse control — one nav, not a second collapsible one", async () => {
+  it("owner directive: each group folds — the heading is a real button with aria-expanded", async () => {
     stubPrograms([
       {
         id: "community-1",
@@ -304,11 +320,150 @@ describe("CreatorProgramNav · community programs", () => {
     render(<CreatorProgramNav />);
 
     await screen.findByText("Student · Creator Catalyst");
-    // A joined program has no buttons at all (Student view is owner-only), so
-    // there is nothing left that can fold this block away independently.
-    expect(screen.queryAllByRole("button")).toHaveLength(0);
-    expect(screen.queryByRole("button", { name: /creator catalyst/i })).toBeNull();
+    const toggle = screen.getByRole("button", { name: /creator catalyst/i });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByRole("link", { name: /resources/i })).toBeTruthy();
+
+    toggle.click();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /creator catalyst/i }).getAttribute("aria-expanded")).toBe("false"),
+    );
+    // Folded: the heading survives, the ten tab rows do not.
+    expect(screen.queryByRole("link", { name: /resources/i })).toBeNull();
+    expect(screen.getByText("Student · Creator Catalyst")).toBeTruthy();
+  });
+
+  it("only the FIRST group is open by default — several orgs are not one flat wall", async () => {
+    stubPrograms([
+      {
+        id: "community-1",
+        name: "Creator Catalyst",
+        orgType: "COMMUNITY",
+        roadmapEnabled: true,
+        opportunitiesEnabled: true,
+      },
+      {
+        id: "community-2",
+        name: "Ripple Collective",
+        orgType: "COMMUNITY",
+        roadmapEnabled: true,
+        opportunitiesEnabled: true,
+      },
+    ]);
+    render(<CreatorProgramNav />);
+
+    await screen.findByText("Student · Creator Catalyst");
+    expect(
+      screen.getByRole("button", { name: /creator catalyst/i }).getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(
+      screen.getByRole("button", { name: /ripple collective/i }).getAttribute("aria-expanded"),
+    ).toBe("false");
+    // One org's rows, not two orgs' rows.
+    expect(screen.getAllByRole("link", { name: /resources/i })).toHaveLength(1);
+  });
+
+  it("the group owning the CURRENT route is open even when it is not the first", async () => {
+    pathname = "/community-view/community-2";
+    stubPrograms([
+      {
+        id: "community-1",
+        name: "Creator Catalyst",
+        orgType: "COMMUNITY",
+        roadmapEnabled: true,
+        opportunitiesEnabled: true,
+      },
+      {
+        id: "community-2",
+        name: "Ripple Collective",
+        orgType: "COMMUNITY",
+        roadmapEnabled: true,
+        opportunitiesEnabled: true,
+      },
+    ]);
+    render(<CreatorProgramNav />);
+
+    await screen.findByText("Student · Ripple Collective");
+    expect(
+      screen.getByRole("button", { name: /ripple collective/i }).getAttribute("aria-expanded"),
+    ).toBe("true");
+    // Its own tab links are on screen, not folded away.
+    expect(
+      screen
+        .getAllByRole("link", { name: /resources/i })
+        .map((l) => l.getAttribute("href")),
+    ).toContain("/community-view/community-2?tab=resources");
+  });
+
+  it("keeps the active group open even when the persisted state says it is closed", async () => {
+    pathname = "/community-view/community-2";
+    window.localStorage.setItem("ripple:program-nav-open", JSON.stringify([]));
+    stubPrograms([
+      {
+        id: "community-2",
+        name: "Ripple Collective",
+        orgType: "COMMUNITY",
+        roadmapEnabled: true,
+        opportunitiesEnabled: true,
+      },
+    ]);
+    render(<CreatorProgramNav />);
+
+    await screen.findByText("Student · Ripple Collective");
+    expect(screen.getByRole("link", { name: /resources/i })).toBeTruthy();
+  });
+
+  it("restores the persisted open groups instead of the default", async () => {
+    window.localStorage.setItem(
+      "ripple:program-nav-open",
+      JSON.stringify(["community-2:MEMBER"]),
+    );
+    stubPrograms([
+      {
+        id: "community-1",
+        name: "Creator Catalyst",
+        orgType: "COMMUNITY",
+        roadmapEnabled: true,
+        opportunitiesEnabled: true,
+      },
+      {
+        id: "community-2",
+        name: "Ripple Collective",
+        orgType: "COMMUNITY",
+        roadmapEnabled: true,
+        opportunitiesEnabled: true,
+      },
+    ]);
+    render(<CreatorProgramNav />);
+
+    await screen.findByText("Student · Creator Catalyst");
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /ripple collective/i }).getAttribute("aria-expanded"),
+      ).toBe("true"),
+    );
+    expect(
+      screen.getByRole("button", { name: /creator catalyst/i }).getAttribute("aria-expanded"),
+    ).toBe("false");
+  });
+
+  it("writes the open groups to localStorage so the fold survives a reload", async () => {
+    stubPrograms([
+      {
+        id: "community-1",
+        name: "Creator Catalyst",
+        orgType: "COMMUNITY",
+        roadmapEnabled: true,
+        opportunitiesEnabled: true,
+      },
+    ]);
+    render(<CreatorProgramNav />);
+
+    await screen.findByText("Student · Creator Catalyst");
+    toggleGroup("Student · Creator Catalyst");
+    await waitFor(() =>
+      expect(window.localStorage.getItem("ripple:program-nav-open")).toBe("[]"),
+    );
   });
 
   it("icon rail (collapsed): items stay, labels go sr-only, the heading becomes a plain rule", async () => {
@@ -325,11 +480,19 @@ describe("CreatorProgramNav · community programs", () => {
 
     // The links survive the rail (they are icon rows with an aria-label), so
     // the program nav collapses WITH the sidebar instead of vanishing.
-    const resources = await screen.findByRole("link", { name: "Resources" });
+    // The rail names the ORG in the accessible name — several orgs stack the
+    // same seven icons, so "Resources" alone would be ambiguous.
+    const resources = await screen.findByRole("link", {
+      name: "Resources · Creator Catalyst",
+    });
     expect(resources.getAttribute("href")).toBe(
       "/community-view/community-1?tab=resources",
     );
     expect(screen.queryByText("Student · Creator Catalyst")).toBeNull();
+    // No heading in a 64px rail means no chevron and nothing to fold — every
+    // item stays reachable as an icon row.
+    expect(screen.queryByRole("button", { name: /creator catalyst/i })).toBeNull();
+    expect(screen.getByRole("link", { name: "Course · Creator Catalyst" })).toBeTruthy();
   });
 });
 

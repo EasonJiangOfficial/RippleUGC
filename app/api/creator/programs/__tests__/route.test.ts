@@ -169,6 +169,7 @@ describe("GET /api/creator/programs — memberships (relation: MEMBER)", () => {
         showMemberDashboardRoadmap: true,
         showMemberDashboardTodos: true,
         relation: "MEMBER",
+        relations: ["MEMBER"],
       },
       {
         id: "brand-1",
@@ -184,6 +185,7 @@ describe("GET /api/creator/programs — memberships (relation: MEMBER)", () => {
         showMemberDashboardRoadmap: true,
         showMemberDashboardTodos: true,
         relation: "MEMBER",
+        relations: ["MEMBER"],
       },
     ]);
   });
@@ -382,6 +384,56 @@ describe("GET /api/creator/programs — ownership + staff (the reported bug)", (
       id: "community-org",
       relation: "OWNER",
     });
+  });
+
+  it("reports BOTH relations when the caller OWNS a community AND is a student in it", async () => {
+    seedActing();
+    // Ownership and membership live in different tables, so both are true at
+    // once. The route used to keep only the higher-ranked one, which is how the
+    // owner lost their leader view ("if im an owner and student I should be
+    // able to see both views").
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      { brand: org("both-1", "Creator Catalyst") },
+    ]);
+    mocks.prisma.brandTeamMember.findMany.mockResolvedValue([
+      { role: "OWNER", brand: org("both-1", "Creator Catalyst") },
+    ]);
+    const res = await GET();
+    const { programs } = await res.json();
+    expect(programs).toHaveLength(1);
+    expect(programs[0].relations).toEqual(["MEMBER", "OWNER"]);
+    // `relation` stays the highest-ranked one, so an older client is unchanged.
+    expect(programs[0].relation).toBe("MEMBER");
+  });
+
+  it("reports BOTH relations when the caller is a TEAM MEMBER of a community AND a student in it", async () => {
+    seedActing();
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      { brand: org("both-2", "User Generated Motion") },
+    ]);
+    mocks.prisma.brandTeamMember.findMany.mockResolvedValue([
+      { role: "EDITOR", brand: org("both-2", "User Generated Motion") },
+    ]);
+    const res = await GET();
+    const { programs } = await res.json();
+    expect(programs).toHaveLength(1);
+    expect(programs[0].relations).toEqual(["MEMBER", "STAFF"]);
+    expect(programs[0].relation).toBe("MEMBER");
+  });
+
+  it("reports OWNER once, not twice, when the org account holds an OWNER seat for itself too", async () => {
+    seedActing({ actingUserId: "community-org", sessionUserId: "community-org" });
+    mocks.prisma.brandTeamMember.findMany.mockResolvedValue([
+      { role: "OWNER", brand: org("community-org", "My Community") },
+    ]);
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      ...org("community-org", "My Community"),
+      role: "BRAND",
+    });
+    const res = await GET();
+    const { programs } = await res.json();
+    expect(programs).toHaveLength(1);
+    expect(programs[0].relations).toEqual(["OWNER"]);
   });
 
   it("does NOT treat a plain creator's own user row as a program (role/orgType must both match)", async () => {
