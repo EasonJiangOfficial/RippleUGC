@@ -55,3 +55,33 @@ export async function resolveSendClipsAccess(
     label: sendClipsToEditorLabel(editorName),
   };
 }
+
+/**
+ * ── The AUTO-EDITING UI gate lives in `lib/editor/send-clips-copy.ts` ──────
+ *
+ * `canSeeAutoEditingUi(hasAssignedEditor)` is NOT declared here on purpose:
+ * this module imports `@/lib/prisma`, so anything exported from it is
+ * server-only, and the gate has to be readable by a CLIENT component
+ * (`components/posts/SendClipsToEditorButton.tsx`). It sits in
+ * `send-clips-copy.ts`, which has no imports at all, next to the refusal
+ * copy it is always used with.
+ *
+ * How the two rules relate — they are NOT the same and must not be merged:
+ *
+ *   canUseEditing(plan, hasAssignedEditor)   ← SERVER AUTHORIZATION (here).
+ *       assigned editor OR a Pro-tier plan. Enforced by
+ *       `PATCH /api/posts/[id]` HAND_OFF and reported as
+ *       `resolveSendClipsAccess().allowed`. UNCHANGED — other callers depend
+ *       on it and narrowing it would 403 creators who can hand off today.
+ *
+ *   canSeeAutoEditingUi(hasAssignedEditor)   ← CLIENT VISIBILITY (there).
+ *       assigned editor ONLY (owner, 2026-08-18: *"dont gate it to plans
+ *       gate it to people with assigned editors"*). It STRICTLY IMPLIES
+ *       `canUseEditing` — an assigned editor is that function's first
+ *       branch — so the UI can never offer what the server would refuse. It
+ *       only ever offers LESS.
+ *
+ * Why narrower: a Pro creator with NO assigned editor passed `canUseEditing`
+ * and got an ENABLED "Upload clips to your editor" button with no editor to
+ * send to. The plan tier was never what made the feature usable.
+ */
