@@ -812,6 +812,7 @@ function AutoPosterPageInner() {
         roadmapSteps={roadmap?.steps ?? []}
         roadmapNavRules={roadmap?.navRules}
         nextStep={roadmap?.nextStep ?? null}
+        discordGate={roadmap?.discord}
         onAccountsChanged={refreshSetupState}
         initialSection={accountsSection}
       />

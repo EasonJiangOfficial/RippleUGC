@@ -43,12 +43,32 @@ import { HardDrive, Lock } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { AccountsContent } from "@/components/accounts/AccountsContent";
 import { DriveAutoPostSettings } from "@/components/posts/DriveAutoPostSettings";
+import { gateActionHref } from "@/components/discord/AutoEditGateNotice";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 import {
   navLockStep,
+  type CreatorDiscordJoinGateView,
   type CreatorNavRules,
   type CreatorOnboardingStep,
 } from "@/lib/creator/onboarding-roadmap-shared";
+import { DISCORD_LINK_START_PATH } from "@/lib/discord/link-status";
+
+/**
+ * Where the locked-panel CTA goes. Discord is special: the step's own href is
+ * `/settings` (the checklist home), but this popup's copy is "Join the Ripple
+ * Discord" so the link must be the same join/connect destinations the Roadmap
+ * Connect Discord button already uses: OAuth start, or the server's invite.
+ */
+function accountsLockCtaHref(
+  lockedBy: CreatorOnboardingStep | null,
+  nextHref: string | undefined,
+  discordGate: CreatorDiscordJoinGateView | null | undefined,
+): string {
+  if (lockedBy?.id === "discord") {
+    return discordGate ? gateActionHref(discordGate) : DISCORD_LINK_START_PATH;
+  }
+  return lockedBy?.href ?? nextHref ?? "/campaigns";
+}
 
 export interface AccountsModalProps {
   readonly open: boolean;
@@ -63,6 +83,12 @@ export interface AccountsModalProps {
   readonly roadmapNavRules?: CreatorNavRules;
   /** Where the roadmap says to go next, for the locked state's CTA. */
   readonly nextStep?: { readonly title: string; readonly href: string } | null;
+  /**
+   * Live Discord join gate from the roadmap. Used only when this modal is
+   * locked by the discord step, so "Join the Ripple Discord →" can follow
+   * `gateActionHref` (OAuth link vs the server's invite) instead of Settings.
+   */
+  readonly discordGate?: CreatorDiscordJoinGateView | null;
   /** Bubbled up so the host can refresh anything account-derived. */
   readonly onAccountsChanged?: () => void;
   /**
@@ -90,6 +116,7 @@ export function AccountsModal({
   roadmapSteps,
   roadmapNavRules,
   nextStep,
+  discordGate,
   onAccountsChanged,
   initialSection = "accounts",
 }: AccountsModalProps) {
@@ -186,7 +213,7 @@ export function AccountsModal({
                 "Finish the step above, then link Instagram, TikTok, or YouTube here."}
             </p>
             <Link
-              href={lockedBy?.href ?? nextStep?.href ?? "/campaigns"}
+              href={accountsLockCtaHref(lockedBy, nextStep?.href, discordGate)}
               className="mt-4 inline-flex text-sm font-medium text-[var(--color-primary)] hover:opacity-80"
             >
               {lockedBy?.title ?? nextStep?.title ?? "Continue setup"} →
