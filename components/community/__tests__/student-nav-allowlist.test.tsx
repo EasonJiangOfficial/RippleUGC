@@ -101,7 +101,7 @@ describe("student tab bar allowlist", () => {
 describe("student sidebar allowlist", () => {
   it("deep-links Course, Opportunities, Resources and hides Members", async () => {
     render(<CreatorProgramNav />);
-    await screen.findByText("Creator Catalyst");
+    await screen.findByText("Student · Creator Catalyst");
     expect(screen.getByRole("link", { name: /^course$/i }).getAttribute("href")).toBe(
       "/community-view/community-1?tab=course",
     );
@@ -140,7 +140,7 @@ describe("student sidebar allowlist", () => {
       return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
     });
     render(<CreatorProgramNav />);
-    await screen.findByText("Creator Catalyst");
+    await screen.findByText("Student · Creator Catalyst");
     await waitFor(() =>
       expect(screen.getByRole("link", { name: /^resources$/i })).toBeTruthy(),
     );

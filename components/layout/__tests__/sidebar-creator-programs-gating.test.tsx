@@ -116,7 +116,7 @@ describe("Sidebar · CreatorProgramNav mount gating", () => {
       status: "authenticated",
     });
     render(<SidebarContent />);
-    expect(await screen.findByText("Creator Catalyst")).toBeTruthy();
+    expect(await screen.findByText("Student · Creator Catalyst")).toBeTruthy();
     expect(programsCallCount()).toBeGreaterThanOrEqual(1);
   });
 
@@ -135,7 +135,7 @@ describe("Sidebar · CreatorProgramNav mount gating", () => {
     });
     render(<SidebarContent />);
     await waitFor(() => expect(programsCallCount()).toBeGreaterThanOrEqual(1));
-    expect(screen.queryByText("Communities")).toBeNull();
+    expect(screen.queryByText(/Creator Catalyst/)).toBeNull();
   });
 
   // REWRITTEN (was: "does NOT fetch … for a COMMUNITY org-owner session"). THIS
@@ -159,7 +159,7 @@ describe("Sidebar · CreatorProgramNav mount gating", () => {
       status: "authenticated",
     });
     render(<SidebarContent />);
-    expect(await screen.findByText("Creator Catalyst")).toBeTruthy();
+    expect(await screen.findByText("Owner · Creator Catalyst")).toBeTruthy();
     expect(programsCallCount()).toBeGreaterThanOrEqual(1);
   });
 

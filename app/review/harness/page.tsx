@@ -12,6 +12,11 @@ export default function HarnessIndex() {
 
   const pages = [
     {
+      href: "/review/harness/owner-nav",
+      label:
+        "Sidebar — owner nav: staff rows for a seat-holding creator, the merged Student/Owner program sections, the community Settings row (?seat=OWNER|EDITOR|NONE, ?theme=, ?collapsed=1)",
+    },
+    {
       href: "/review/harness/settings-visibility-cards",
       label:
         "Settings → What people see — Creators + Team members tabs, loaded vs load-FAILED (Save locked)",
