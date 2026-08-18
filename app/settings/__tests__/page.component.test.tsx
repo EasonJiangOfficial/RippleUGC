@@ -83,6 +83,8 @@ const managesCommunity = {
   orgType: "COMMUNITY",
 };
 const card = () => !!screen.queryByTestId("creator-account-card");
+const isOwnerFlag = (testId: string): string | undefined =>
+  (screen.getByTestId(testId) as HTMLElement).dataset.isOwner;
 
 describe("/settings facet groups — visibility keys on ownership", () => {
   beforeEach(() => {
@@ -258,6 +260,26 @@ describe("/settings facet groups — visibility keys on ownership", () => {
     expect(g.brand).toBe(true);
     expect(g.community).toBe(false);
     expect(card()).toBe(false);
+  });
+
+  it("13b. OWNER + STUDENT of the SAME community (2026-08-18 report) → BOTH settings groups render", () => {
+    // "if im both sutdent and owner, I should see settings for both".
+    // The student half is a BrandMembership, which carries no session claim —
+    // it is the plain non-BRAND session that yields the account/creator group.
+    // The owner half is the OWNER seat. Both groups must be reachable at once,
+    // which is what this pins; the sidebar half of the same report (a Settings
+    // row on the community nav) is pinned in
+    // components/layout/__tests__/sidebar-owner-nav.test.tsx.
+    sessionState = authed({
+      role: "CREATOR",
+      teamMemberships: [ownsCommunity],
+    });
+    render(<SettingsPage />);
+    expect(tabLabels()).toEqual(["Creator", "Community"]);
+    expect(groups().creator).toBe(true);
+    clickTab("Community");
+    expect(groups().community).toBe(true);
+    expect(isOwnerFlag("group-community")).toBe("true");
   });
 
   it("13. MANAGER of a community who is ALSO assigned to a brand → BOTH org groups render", () => {
