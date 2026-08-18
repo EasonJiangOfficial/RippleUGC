@@ -236,6 +236,28 @@ export async function removeCreatorFromOrg(
     //     (per-post) and accounts (daily). Side-effect teardown — not part of the
     //     reported counts.
     await cleanupCreatorPoolTasks(tx, { creatorUserId: creatorId, brandId: orgId });
+
+    // 4c. Drop THIS org's editor<->creator links. Without this the removal
+    //     leaves stale EditorAssignment rows, and the consumers split in two.
+    //     The ones that RE-SCOPE by org membership survive it: `requireEditor`
+    //     (lib/editor/auth.ts) double-scopes on brandId AND
+    //     `creator.creatorMemberships.some({ brandId })`, so the /editor
+    //     workspace itself never leaks. The ones that query by `creatorUserId`
+    //     ALONE do not: `resolveSendClipsAccess`
+    //     (lib/editor/editing-access.ts) would hold a FREE ex-member's paid
+    //     send-clips gate open forever; `notifyEditorsVideoHandedOff` /
+    //     `notifyEditorsRevisionRequested` (lib/notification-service.ts) would
+    //     keep mailing the departed org's editor the creator's name, video
+    //     label and revision notes; and `resolveFootageNotifyTargets`
+    //     (lib/editor/raw-footage-signal.ts) would both ping the wrong editor
+    //     AND short-circuit its platform-pool fallback, so nobody entitled gets
+    //     told. Deleting the row fixes all of them at the source.
+    //     SCOPED to `brandId: orgId` — a creator who is also a member of
+    //     another org keeps that org's editor link (contrast the admin Ultra
+    //     brand-MOVE, which is a full re-staffing and clears every org's rows).
+    await tx.editorAssignment.deleteMany({
+      where: { brandId: orgId, creatorUserId: creatorId },
+    });
     await transferOrCancelVaWarmup(tx, {
       creatorUserId: creatorId,
       scope: {
