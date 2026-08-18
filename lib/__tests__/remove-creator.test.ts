@@ -64,6 +64,9 @@ const mockPrisma = vi.hoisted(() => {
       updateMany: vi.fn(),
       deleteMany: vi.fn(),
     },
+    // (4c) Stale editor<->creator link teardown. Unlike the pool tasks this is
+    // a plain scoped deleteMany, so a single mock covers it.
+    editorAssignment: { deleteMany: vi.fn() },
     scheduledPost: { updateMany: vi.fn() },
     vaWarmupTask: { updateMany: vi.fn(), deleteMany: vi.fn() },
     warmupTask: { deleteMany: vi.fn() },
@@ -638,5 +641,68 @@ describe("removeCreatorFromOrg", () => {
     expect(err).toBeInstanceOf(Error);
     expect(err).not.toBeInstanceOf(RemoveCreatorConflictError);
     expect((err as Error).message).toBe("db exploded");
+  });
+
+  /**
+   * (4c) Stale EditorAssignment teardown.
+   *
+   * Removing a creator from an org deletes their BrandMembership, but the
+   * editor<->creator link is a SEPARATE row. Leaving it behind splits the
+   * consumers in two:
+   *
+   *   - re-scoped by org membership, so UNAFFECTED by a stale row:
+   *       lib/editor/auth.ts requireEditor        (brandId + creatorMemberships)
+   *       lib/editor/assignments.ts getOrgEditorData        (brandId)
+   *       lib/editor/leader-overview.ts (x2)                (brandId)
+   *       lib/editor/creator-roster.ts                      (brandId in orgIds)
+   *       worker/editor-trend-alerts.ts                     (brandId)
+   *   - keyed on creatorUserId ALONE, so BROKEN by a stale row:
+   *       lib/editor/editing-access.ts resolveSendClipsAccess
+   *       lib/notification-service.ts notifyEditorsVideoHandedOff
+   *       lib/notification-service.ts notifyEditorsRevisionRequested
+   *       lib/editor/raw-footage-signal.ts resolveFootageNotifyTargets
+   *
+   * The sibling teardown (admin Ultra brand-move) already clears these rows;
+   * this path did not. These tests pin the fix at the source.
+   */
+  describe("removeCreatorFromOrg — stale editor-assignment teardown (4c)", () => {
+    beforeEach(() => {
+      mockPrisma.editorAssignment.deleteMany.mockResolvedValue({ count: 1 });
+    });
+
+    it("deletes the creator's editor links for THIS org, inside the same tx", async () => {
+      await removeCreatorFromOrg(ORG, CREATOR);
+      expect(mockPrisma.editorAssignment.deleteMany).toHaveBeenCalledWith({
+        where: { brandId: ORG, creatorUserId: CREATOR },
+      });
+      // One transaction — the link teardown commits atomically with the
+      // membership delete, never as a separate best-effort write.
+      expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+    });
+
+    it("is ORG-SCOPED: never a blanket delete across the creator's other orgs", async () => {
+      await removeCreatorFromOrg(ORG, CREATOR);
+      const where = mockPrisma.editorAssignment.deleteMany.mock.calls[0][0].where;
+      // A creator may staff several orgs; removing them from ORG must not strip
+      // another org's editor link. `brandId` is the load-bearing half.
+      expect(where.brandId).toBe(ORG);
+      expect(where.creatorUserId).toBe(CREATOR);
+    });
+
+    it("does NOT run when the creator was not a member (IDOR-safe no-op)", async () => {
+      mockPrisma.brandMembership.deleteMany.mockResolvedValue({ count: 0 });
+      const result = await removeCreatorFromOrg(ORG, CREATOR);
+      expect(result.removed).toBe(false);
+      expect(mockPrisma.editorAssignment.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it("runs AFTER the membership claim, so a lost race tears nothing down", async () => {
+      await removeCreatorFromOrg(ORG, CREATOR);
+      const claimAt =
+        mockPrisma.brandMembership.deleteMany.mock.invocationCallOrder[0];
+      const linkAt =
+        mockPrisma.editorAssignment.deleteMany.mock.invocationCallOrder[0];
+      expect(claimAt).toBeLessThan(linkAt);
+    });
   });
 });

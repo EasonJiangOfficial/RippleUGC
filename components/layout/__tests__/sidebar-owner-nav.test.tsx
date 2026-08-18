@@ -1,0 +1,258 @@
+// @vitest-environment jsdom
+/**
+ * Sidebar · the owner-who-is-also-a-student report (2026-08-18), verbatim:
+ *
+ *   "im trying to find editors or team page but I cant from owner side, im an
+ *    owner and student in the community is that the problem, also theres 2
+ *    different parts of the nav bar for some reaosn, combine it into the
+ *    collapsable one, if im both sutdent and owner, I should see settings for
+ *    both"
+ *
+ * That account is role CREATOR with an OWNER `BrandTeamMember` seat on a
+ * COMMUNITY org AND a `BrandMembership` in the same community — so the sidebar
+ * renders its leader (Community) nav, and /api/creator/programs reports the
+ * community as MEMBER (a live membership outranks ownership in the route's
+ * dedup). Three things were wrong, one per describe below.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+
+vi.mock("framer-motion", () => {
+  const React = require("react");
+  const cache = new Map<string, unknown>();
+  const passthrough = (tag: string) => {
+    if (!cache.has(tag)) {
+      cache.set(
+        tag,
+        React.forwardRef((props: Record<string, unknown>, ref: unknown) => {
+          const {
+            initial,
+            animate,
+            exit,
+            transition,
+            whileTap,
+            layoutId,
+            ...rest
+          } = props;
+          return React.createElement(tag, { ...rest, ref });
+        }),
+      );
+    }
+    return cache.get(tag);
+  };
+  return {
+    AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
+    LayoutGroup: ({ children }: { children: React.ReactNode }) => children,
+    motion: new Proxy({}, { get: (_t, tag: string) => passthrough(tag) }),
+  };
+});
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/dashboard",
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() }),
+}));
+
+const mockUseSession = vi.hoisted(() => vi.fn());
+vi.mock("next-auth/react", () => ({ useSession: () => mockUseSession() }));
+vi.mock("@/lib/auth/logout", () => ({ fullLogout: vi.fn() }));
+vi.mock("@/lib/theme-context", () => ({
+  useTheme: () => ({ theme: "dark", toggle: vi.fn() }),
+}));
+vi.mock("@/lib/toast-context", () => ({
+  useToast: () => ({
+    success: vi.fn(),
+    error: vi.fn(),
+    warning: vi.fn(),
+    info: vi.fn(),
+    dismiss: vi.fn(),
+  }),
+}));
+vi.mock("@/lib/community/use-impersonation", () => ({
+  useImpersonationStatus: () => ({
+    impersonating: false,
+    name: null,
+    image: null,
+  }),
+}));
+
+import { SidebarContent } from "@/components/layout/Sidebar";
+
+const fetchMock = vi.fn();
+
+const COMMUNITY_SEAT = (role: string) => ({
+  brandId: "community-1",
+  role,
+  orgType: "COMMUNITY",
+});
+
+function stubSession(user: Record<string, unknown>) {
+  mockUseSession.mockReturnValue({
+    data: {
+      user: {
+        id: "user-1",
+        name: "Eason",
+        email: "eason@example.com",
+        ...user,
+      },
+    },
+    status: "authenticated",
+  });
+}
+
+/** One community: the leader nav's settings + the program row for the same org. */
+function stubFetch(opts: { hiddenNavItems?: string[]; programs?: unknown[] } = {}) {
+  const { hiddenNavItems = [], programs = [] } = opts;
+  fetchMock.mockImplementation((url: RequestInfo | URL) => {
+    const u = String(url);
+    if (u.includes("/api/creator/programs")) {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ programs }) });
+    }
+    if (u.includes("/settings")) {
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ hiddenNavItems }),
+      });
+    }
+    if (u.includes("/alerts?")) {
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ alerts: [], unreadCount: 0, total: 0 }),
+      });
+    }
+    return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+  });
+}
+
+const staffLinks = () => ({
+  team: !!screen.queryByRole("link", { name: /^team$/i }),
+  editors: !!screen.queryByRole("link", { name: /^editors$/i }),
+  vas: !!screen.queryByRole("link", { name: /^vas$/i }),
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.stubGlobal("fetch", fetchMock);
+  stubFetch();
+});
+
+describe("BUG 1 · staff nav follows the SEAT, not the primary role", () => {
+  it("REPRO: a community OWNER whose role is CREATOR sees Team, Editors and VAs", async () => {
+    stubSession({ role: "CREATOR", teamMemberships: [COMMUNITY_SEAT("OWNER")] });
+    render(<SidebarContent />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    await waitFor(() => expect(staffLinks().team).toBe(true));
+    expect(staffLinks()).toEqual({ team: true, editors: true, vas: true });
+  });
+
+  it("LOAD-BEARING NEGATIVE: a plain creator with no seat sees none of them", async () => {
+    stubSession({ role: "CREATOR", teamMemberships: [] });
+    render(<SidebarContent />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(staffLinks()).toEqual({ team: false, editors: false, vas: false });
+  });
+
+  it("an OWNER seat is UNGATED by the Team-members toggles (the settings copy's promise)", async () => {
+    stubFetch({
+      hiddenNavItems: [
+        "staff:manager:team",
+        "staff:editor:team",
+        "staff:va:team",
+        "staff:editor:editors",
+      ],
+    });
+    stubSession({ role: "CREATOR", teamMemberships: [COMMUNITY_SEAT("OWNER")] });
+    render(<SidebarContent />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    await waitFor(() => expect(staffLinks().team).toBe(true));
+    expect(staffLinks()).toEqual({ team: true, editors: true, vas: true });
+  });
+
+  it("an EDITOR seat sees staff chrome, but its own toggles still remove rows", async () => {
+    stubFetch({ hiddenNavItems: ["staff:editor:team"] });
+    stubSession({ role: "CREATOR", teamMemberships: [COMMUNITY_SEAT("EDITOR")] });
+    render(<SidebarContent />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    await waitFor(() => expect(staffLinks().team).toBe(false));
+    expect(staffLinks()).toEqual({ team: false, editors: true, vas: true });
+  });
+});
+
+describe("BUG 2 · one nav, not two", () => {
+  const MEMBER_ROW = {
+    id: "community-1",
+    name: "User Generated Money",
+    orgType: "COMMUNITY",
+    roadmapEnabled: true,
+    opportunitiesEnabled: true,
+    relation: "MEMBER",
+  };
+
+  it("the student block is a labelled SECTION of the one nav — no 'Communities' second nav", async () => {
+    stubFetch({ programs: [MEMBER_ROW] });
+    stubSession({ role: "CREATOR", teamMemberships: [COMMUNITY_SEAT("OWNER")] });
+    const { container } = render(<SidebarContent />);
+
+    const heading = await screen.findByText("Student · User Generated Money");
+    expect(screen.queryByText("Communities")).toBeNull();
+    // Same heading treatment as the sidebar's own CREATOR / COMMUNITY labels.
+    expect(heading.className).toContain("uppercase");
+    expect(heading.className).toContain("tracking-[0.14em]");
+    // ...and it lives INSIDE the one <nav>, not in a block beside it.
+    const nav = container.querySelector('[data-testid="sidebar-nav"]');
+    expect(nav?.contains(heading)).toBe(true);
+  });
+
+  it("both hats stay legible: the leader section AND the student section for the same org", async () => {
+    stubFetch({ programs: [MEMBER_ROW] });
+    stubSession({ role: "CREATOR", teamMemberships: [COMMUNITY_SEAT("OWNER")] });
+    render(<SidebarContent />);
+
+    await screen.findByText("Student · User Generated Money");
+    // The leader hat keeps the sidebar's existing "Community" heading...
+    expect(screen.getByText("Community")).toBeTruthy();
+    // ...with its leader rows, while the student hat has the member-view rows.
+    expect(
+      screen.getByRole("link", { name: /^creators$/i }).getAttribute("href"),
+    ).toBe("/community/creators");
+    expect(
+      screen.getByRole("link", { name: /^to-dos$/i }).getAttribute("href"),
+    ).toBe("/community-view/community-1?tab=todos");
+  });
+
+  it("an OWNED program does not repeat the leader dashboard the leader nav already carries", async () => {
+    stubFetch({
+      programs: [{ ...MEMBER_ROW, relation: "OWNER" }],
+    });
+    stubSession({ role: "CREATOR", teamMemberships: [COMMUNITY_SEAT("OWNER")] });
+    render(<SidebarContent />);
+
+    await screen.findByText("Owner · User Generated Money");
+    expect(screen.queryByText("Leader dashboard")).toBeNull();
+    expect(screen.getByText("Student view")).toBeTruthy();
+  });
+
+  it("the merged sections follow the sidebar into the icon rail instead of disappearing", async () => {
+    stubFetch({ programs: [MEMBER_ROW] });
+    stubSession({ role: "CREATOR", teamMemberships: [COMMUNITY_SEAT("OWNER")] });
+    render(<SidebarContent collapsed />);
+
+    const todos = await screen.findByRole("link", { name: "To-Dos" });
+    expect(todos.getAttribute("href")).toBe("/community-view/community-1?tab=todos");
+    expect(screen.queryByText("Student · User Generated Money")).toBeNull();
+  });
+});
+
+describe("BUG 3 · settings reachable from the org hat too", () => {
+  it("the community nav carries a Settings row (it used to be avatar-menu only)", async () => {
+    stubSession({ role: "CREATOR", teamMemberships: [COMMUNITY_SEAT("OWNER")] });
+    render(<SidebarContent />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const settings = await screen.findByRole("link", { name: /^settings$/i });
+    expect(settings.getAttribute("href")).toBe("/settings");
+  });
+});

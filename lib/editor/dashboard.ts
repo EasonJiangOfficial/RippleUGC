@@ -20,6 +20,14 @@ import {
   type EditorQueueSnapshot,
 } from "@/lib/editor/queue";
 import {
+  bucketEditDurations,
+  bucketRevisionCounts,
+  emptyDistribution,
+  DURATION_BUCKET_LABELS,
+  REVISION_BUCKET_LABELS,
+  type Distribution,
+} from "@/lib/editor/edit-distribution";
+import {
   VIEWER_POST_SELECT,
   projectViewerPost,
   type ProjectableScheduledPost,
@@ -76,6 +84,39 @@ export interface EditorDashboard {
   byStudent: EditorStudentStats[];
   queueSnapshot: EditorQueueSnapshot;
   recentActivity: EditorRecentActivity[];
+  /**
+   * Spread behind `overview.avgEditMs`. Built from the SAME rows and the SAME
+   * `resolveEditDurationMs` the average uses (see `buildEditDistributions`), so
+   * the histogram and the tile can never describe different numbers.
+   */
+  editTimeDistribution: Distribution;
+  /** Spread behind `overview.avgRevisionsPerVideo`. Same rows, same field. */
+  revisionDistribution: Distribution;
+}
+
+/**
+ * Both distributions, from ONE pass over the finished-edit rows.
+ *
+ * These rows carry the identical `where` clause `getEditorSelfPerformance`
+ * uses for the overview tiles (DONE + this editor + these creators +
+ * editDoneAt >= since), and each metric is derived by the same rule the tile
+ * is derived by:
+ *   - durations: `resolveEditDurationMs`
+ *   - revisions: `editRevisionCount ?? 0`
+ * Pinned by `lib/editor/__tests__/dashboard-distributions.test.ts`.
+ */
+export function buildEditDistributions(rows: readonly EditedPostRow[]): {
+  editTimeDistribution: Distribution;
+  revisionDistribution: Distribution;
+} {
+  return {
+    editTimeDistribution: bucketEditDurations(
+      rows.map((row) => resolveEditDurationMs(row)),
+    ),
+    revisionDistribution: bucketRevisionCounts(
+      rows.map((row) => row.editRevisionCount ?? 0),
+    ),
+  };
 }
 
 /** Pure daily bucketing for edit completions — testable without Prisma. */
@@ -128,6 +169,8 @@ export async function getEditorDashboard(
       byStudent: [],
       queueSnapshot: emptyEditorQueueSnapshot(),
       recentActivity: [],
+      editTimeDistribution: emptyDistribution(DURATION_BUCKET_LABELS),
+      revisionDistribution: emptyDistribution(REVISION_BUCKET_LABELS),
     };
   }
 
@@ -171,6 +214,8 @@ export async function getEditorDashboard(
         editDoneAt: true,
         editNetMs: true, // req F: student avg is net of breaks
         editBreakCount: true, // F5: disambiguates a genuine-zero net from legacy
+        // Feeds the revision distribution behind the "Avg revisions" tile.
+        editRevisionCount: true,
       },
     }),
     prisma.scheduledPost.findMany({
@@ -263,5 +308,6 @@ export async function getEditorDashboard(
     byStudent,
     queueSnapshot,
     recentActivity,
+    ...buildEditDistributions(doneForByStudent),
   };
 }

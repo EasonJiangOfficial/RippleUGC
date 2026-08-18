@@ -245,7 +245,11 @@ describe("Sidebar · community hidden nav items", () => {
     );
   });
 
-  it("navbar has no Settings link; profile menu still has Settings", async () => {
+  // CONTRACT CHANGE: the community navbar USED to have no Settings row while
+  // the brand navbar did, so a community owner had to know the avatar menu to
+  // reach settings at all ("if im both sutdent and owner, I should see settings
+  // for both"). /settings is faceted, so ONE row reaches both identities.
+  it("navbar HAS a Settings link, and the profile menu still has one too", async () => {
     stubSession("COMMUNITY");
     stubFetch({ settings: { hiddenNavItems: [] } });
     render(<SidebarContent />);
@@ -254,12 +258,14 @@ describe("Sidebar · community hidden nav items", () => {
     const navSettings = screen
       .queryAllByRole("link", { name: /settings/i })
       .filter((el) => el.getAttribute("href") === "/settings");
-    expect(navSettings).toHaveLength(0);
+    expect(navSettings).toHaveLength(1);
 
     fireEvent.click(screen.getByRole("button", { name: /user menu/i }));
-    expect(screen.getByRole("link", { name: /settings/i }).getAttribute("href")).toBe(
-      "/settings",
-    );
+    expect(
+      screen
+        .queryAllByRole("link", { name: /settings/i })
+        .filter((el) => el.getAttribute("href") === "/settings"),
+    ).toHaveLength(2);
   });
 
   it("stale Features keys in hiddenNavItems are no-ops; leader keeps Team", async () => {

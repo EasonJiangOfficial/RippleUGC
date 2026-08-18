@@ -134,8 +134,15 @@ const creatorNavigation: CreatorNavItem[] = creatorCoreNavigation;
 // Every item carries a stable `key` (see lib/org/hideable-nav-items.ts) —
 // the identity `filterOrgNavByFeatureFlags` below consults for the org's
 // hiddenNavItems visibility preference. dashboard/creators/settings keys are
-// intentionally absent from HIDEABLE_NAV_KEYS so they can NEVER be hidden.
-const brandNavigation = [
+// intentionally absent from HIDEABLE_NAV_KEYS, so the Creators tab can never
+// hide them; the Team members tab can, per staff seat, via the separate
+// `staff:<role>:<key>` list (lib/org/staff-role-visibility.ts).
+//
+// These two arrays are EXPORTED for lib/org/__tests__/
+// staff-navbar-covers-owner-nav.test.ts, which asserts that every row the
+// owner sees here has a Team-members toggle behind it — a new nav row with no
+// toggle is a row a leader can neither grant nor deny.
+export const brandNavigation = [
   { name: "Dashboard", href: "/brand/dashboard", icon: LayoutDashboard, key: "dashboard" },
   { name: "Creators", href: "/brand/creators", icon: Users, key: "creators" },
   { name: "Course", href: "/brand/course", icon: GraduationCap, key: "course" },
@@ -153,7 +160,7 @@ const brandNavigation = [
 
 // COMMUNITY orgs are metrics-only: drops "Creator Payments" (no payouts /
 // pay-cycles) and surfaces the community dashboard + leaderboard instead.
-const communityNavigation = [
+export const communityNavigation = [
   { name: "Dashboard", href: "/community/dashboard", icon: LayoutDashboard, key: "dashboard" },
   { name: "Creators", href: "/community/creators", icon: Users, key: "creators" },
   // Opportunities board (leader). Gated by the community's opportunitiesEnabled
@@ -168,7 +175,12 @@ const communityNavigation = [
   { name: "Team", href: "/community/team", icon: UserCog, key: "team" },
   { name: "Editors", href: "/community/team/editors", icon: Film, key: "editors" },
   { name: "VAs", href: "/community/team/va", icon: Flame, key: "vas" },
-  // Settings lives in the profile menu only — not a second navbar row.
+  // Settings USED to be profile-menu-only here while brandNavigation carried a
+  // row — so a community owner had no Settings entry in their nav at all and
+  // had to know the avatar menu ("if im both sutdent and owner, I should see
+  // settings for both"). The two org navs now agree, and /settings itself is
+  // already faceted, so one row reaches BOTH identities' settings.
+  { name: "Settings", href: "/settings", icon: Settings, key: "settings" },
 ];
 
 /** The org-settings feature flags that gate nav items (see
@@ -1034,18 +1046,25 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
               })}
             </div>
           ))}
-        </LayoutGroup>
 
-        {/* Community program group (leader-UX item 5): a labeled collapsible
-            group per community the user has JOINED (deep-linking into that
-            community's member-view tabs) or OWNS (leader dashboard + student
-            view). Hidden in the icon rail (no room for per-program text labels,
-            mirrors the plan CTAs/Join Discord card below). See
-            showsCommunityProgramNav above + CreatorProgramNav's own docstring
-            for why brand-org rows and staff-only rows aren't rendered here. */}
-        {!collapsed && showsCommunityProgramNav && (
-          <CreatorProgramNav onNavigate={onNavigate} />
-        )}
+          {/* Program (community) sections — the member/owner hat, rendered as
+              more labelled sections of THIS list rather than a second nav
+              underneath it (owner: "combine it into the collapsable one").
+              Inside the LayoutGroup and inside the same section flow, so a
+              reader scrolls one nav top to bottom; it follows the rail into
+              icon-only mode with the rest. `hasLeaderNav` drops an owned
+              program's "Leader dashboard" link when the leader nav above
+              already carries it. See showsCommunityProgramNav above +
+              CreatorProgramNav's docstring for why brand-org rows and
+              staff-only rows aren't rendered here. */}
+          {showsCommunityProgramNav && (
+            <CreatorProgramNav
+              onNavigate={onNavigate}
+              collapsed={collapsed}
+              hasLeaderNav={showsCommunityNav}
+            />
+          )}
+        </LayoutGroup>
 
         {/* Dual-account opt-in (round-3): an org owner / community leader who
             has NOT yet added a creator account gets this button. Clicking it

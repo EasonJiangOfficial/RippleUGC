@@ -23,7 +23,20 @@ export type StaffVisibilityRole = (typeof STAFF_VISIBILITY_ROLES)[number];
 
 export const STAFF_ROLE_PREFIX = "staff:";
 
-/** Real staff org sidebar. Brand drops Opportunities/Leaderboard; community drops Payments. */
+/**
+ * Real staff org sidebar. Brand drops Opportunities/Leaderboard; community
+ * drops Payments.
+ *
+ * This list is the Team-members tab's Navbar toggles, and it must COVER every
+ * row the OWNER's org nav can show for the same org kind — otherwise a leader
+ * can see an item they cannot grant or deny to a manager/editor/VA. `settings`
+ * was exactly that gap: it sat on the brand nav (and now on the community nav
+ * too) with no toggle behind it. Alerts is not here because it has its own
+ * master switch on the same card. Guarded by
+ * lib/org/__tests__/staff-navbar-covers-owner-nav.test.ts, which diffs this
+ * list against Sidebar.tsx's own nav arrays in BOTH directions — a new nav row
+ * with no toggle fails, and so does a toggle for a row that does not exist.
+ */
 export const STAFF_NAVBAR_ITEMS: ReadonlyArray<{ key: string; label: string }> =
   [
     { key: "dashboard", label: "Dashboard" },
@@ -38,6 +51,7 @@ export const STAFF_NAVBAR_ITEMS: ReadonlyArray<{ key: string; label: string }> =
     { key: "team", label: "Team" },
     { key: "editors", label: "Editors" },
     { key: "vas", label: "VAs" },
+    { key: "settings", label: "Settings" },
   ];
 
 export const STAFF_NAVBAR_KEYS: ReadonlySet<string> = new Set(

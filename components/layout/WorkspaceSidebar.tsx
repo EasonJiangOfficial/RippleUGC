@@ -78,6 +78,7 @@ interface WorkspaceSidebarContentProps {
   navItems: readonly WorkspaceNavItem[];
   /** Optional nested assignee list (students / creators). */
   assigneeNav?: WorkspaceAssigneeNavConfig;
+  assigneeNavPosition?: "top" | "bottom";
   onNavigate?: () => void;
   /** Toggles the desktop icon-rail collapse (desktop shell only). */
   onToggleCollapse?: () => void;
@@ -92,6 +93,7 @@ export const WorkspaceSidebarContent = ({
   homeHref,
   navItems,
   assigneeNav,
+  assigneeNavPosition = "top",
   onNavigate,
   onToggleCollapse,
   collapsed = false,
@@ -270,7 +272,7 @@ export const WorkspaceSidebarContent = ({
           {/* Nested assignee (students/creators) list — hidden in the icon rail
               (it is a labeled expandable sub-list with no icon-only form). It is
               reachable by expanding the sidebar. */}
-          {assigneeNav && !collapsed && (
+          {assigneeNav && !collapsed && assigneeNavPosition === "top" && (
             <WorkspaceAssigneeNav
               {...assigneeNav}
               onNavigate={onNavigate}
@@ -342,6 +344,12 @@ export const WorkspaceSidebarContent = ({
               linkEl
             );
           })}
+          {assigneeNav && !collapsed && assigneeNavPosition === "bottom" && (
+            <WorkspaceAssigneeNav
+              {...assigneeNav}
+              onNavigate={onNavigate}
+            />
+          )}
         </LayoutGroup>
 
         {!collapsed && (canEnableCreator || canSwitchToCreator || canDisableCreator) && (
@@ -508,6 +516,7 @@ interface WorkspaceSidebarProps {
   homeHref: string;
   navItems: readonly WorkspaceNavItem[];
   assigneeNav?: WorkspaceAssigneeNavConfig;
+  assigneeNavPosition?: "top" | "bottom";
   onToggleCollapse?: () => void;
   collapsed?: boolean;
 }
@@ -517,6 +526,7 @@ export const WorkspaceSidebar = ({
   homeHref,
   navItems,
   assigneeNav,
+  assigneeNavPosition,
   onToggleCollapse,
   collapsed = false,
 }: WorkspaceSidebarProps) => {
@@ -532,6 +542,7 @@ export const WorkspaceSidebar = ({
         homeHref={homeHref}
         navItems={navItems}
         assigneeNav={assigneeNav}
+        assigneeNavPosition={assigneeNavPosition}
         onToggleCollapse={onToggleCollapse}
         collapsed={collapsed}
       />

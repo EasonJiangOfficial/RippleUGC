@@ -14,6 +14,17 @@ export interface WorkspaceTrendPoint {
   count: number;
 }
 
+/** One bar of a distribution chart. Mirrors `lib/editor/edit-distribution`. */
+export interface WorkspaceDistributionBucket {
+  label: string;
+  count: number;
+}
+
+export interface WorkspaceDistribution {
+  buckets: WorkspaceDistributionBucket[];
+  sampleCount: number;
+}
+
 export interface WorkspacePersonMetric {
   label: string;
   value: string | number;
@@ -74,6 +85,15 @@ export interface EditorDashboardResponse {
   byStudent: WorkspacePersonRow[];
   queue: WorkspaceQueueBar[];
   activity: WorkspaceActivityItem[];
+  /**
+   * True when the editor belongs to a real (non-platform-pool) brand or
+   * community org. Optional so pre-existing fixtures still type-check.
+   */
+  hasOrgRelationship?: boolean;
+  /** Spread of per-edit durations behind `overview.avgEditMs` (net of breaks). */
+  editTimeDistribution?: WorkspaceDistribution;
+  /** Spread of revision rounds behind `overview.avgRevisionsPerVideo`. */
+  revisionDistribution?: WorkspaceDistribution;
 }
 
 export interface VaDashboardOverview {

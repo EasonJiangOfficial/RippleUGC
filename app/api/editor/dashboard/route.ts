@@ -51,6 +51,8 @@ function toResponse(dashboard: EditorDashboard): EditorDashboardResponse {
       ],
     })),
     queue,
+    editTimeDistribution: dashboard.editTimeDistribution,
+    revisionDistribution: dashboard.revisionDistribution,
     activity: dashboard.recentActivity.map((activity) => {
       const subtitle = [activity.campaignName, activity.studentName]
         .filter((part): part is string => Boolean(part))
@@ -75,7 +77,8 @@ function toResponse(dashboard: EditorDashboard): EditorDashboardResponse {
 }
 
 export async function GET(req: Request) {
-  const { userId, creatorUserIds, error } = await requireEditor();
+  const { userId, creatorUserIds, hasOrgRelationship, error } =
+    await requireEditor();
   if (error) return error;
 
   const { period, since } = parseWorkspacePeriod(
@@ -87,5 +90,8 @@ export async function GET(req: Request) {
     period,
   });
 
-  return NextResponse.json(toResponse(dashboard));
+  return NextResponse.json({
+    ...toResponse(dashboard),
+    hasOrgRelationship,
+  });
 }

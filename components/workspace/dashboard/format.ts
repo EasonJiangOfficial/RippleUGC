@@ -1,3 +1,16 @@
+import type { WorkspacePeriod } from "@/lib/workspace/period";
+
+export function withPeriod(label: string, period: WorkspacePeriod): string {
+  return `${label} (${period})`;
+}
+
+export function greeting(): string {
+  const h = new Date().getHours();
+  if (h < 12) return "Good morning";
+  if (h < 17) return "Good afternoon";
+  return "Good evening";
+}
+
 /** Human "2h 15m" / "8m" / "45s" from a duration in ms; `—` when null. */
 export function formatDurationMs(ms: number | null | undefined): string {
   if (ms == null || !Number.isFinite(ms) || ms < 0) return "—";

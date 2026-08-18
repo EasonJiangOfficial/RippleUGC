@@ -57,7 +57,7 @@ vi.mock("@/components/layout/WorkspaceShell", () => ({
 import EditorLayout from "../layout";
 
 describe("EditorLayout", () => {
-  it("renders WorkspaceShell with students section, Dashboard, and Overall", () => {
+  it("renders WorkspaceShell with clients section, Dashboard, and Queue", () => {
     render(
       <EditorLayout>
         <div>child</div>
@@ -68,15 +68,16 @@ describe("EditorLayout", () => {
       "data-role",
       "Editor",
     );
-    expect(screen.getByText("Your students")).toBeInTheDocument();
+    expect(screen.getByText("Your clients")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Dashboard" })).toHaveAttribute(
       "href",
       "/editor/dashboard",
     );
-    expect(screen.getByRole("link", { name: "Overall" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Queue" })).toHaveAttribute(
       "href",
-      "/editor/overall",
+      "/editor/queue",
     );
+    expect(screen.queryByRole("link", { name: "Overall" })).toBeNull();
     expect(screen.getByText("child")).toBeInTheDocument();
   });
 });
