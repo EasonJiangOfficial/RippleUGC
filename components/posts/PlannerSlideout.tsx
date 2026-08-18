@@ -4261,7 +4261,15 @@ export function PlannerSlideout({
               />
             </div>
           )}
-          {(persistedVideoId || file) && (
+          {/* `persistedVideoId` ONLY — not `|| file`. A picked-but-not-yet
+              uploaded file is not something the editor can be handed:
+              `handleBlankDraftFileUpload` sets `file` and CLEARS
+              `persistedVideoId` before the PUT, so `|| file` painted an
+              enabled control for the whole upload, and pressing it PATCHed
+              HAND_OFF against a draft with no video — a guaranteed server
+              rejection shown as an inline error. The video id is the only
+              state that means "there is footage to send". */}
+          {persistedVideoId && (
             <SendClipsToEditorButton
               postId={existingPost?.id ?? existingPostId ?? null}
               videoIdToAttach={persistedVideoId}
