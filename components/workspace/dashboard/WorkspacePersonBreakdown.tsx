@@ -10,10 +10,16 @@
  */
 
 import Link from "next/link";
-import { Avatar } from "@/components/ui/Avatar";
 import { Donut, type DonutSlice } from "@/app/community/dashboard/charts/chart-kit";
 import type { WorkspacePersonRow } from "./types";
 import { formatDurationMs } from "./format";
+
+function initials(name: string | null, email: string): string {
+  const base = (name ?? email).trim();
+  const parts = base.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return base.slice(0, 2).toUpperCase();
+}
 
 export interface WorkspacePersonBreakdownProps {
   title: string;
@@ -100,7 +106,18 @@ export function WorkspacePersonBreakdown({
                     style={{ background: swatch ?? "transparent" }}
                   />
                 )}
-                <Avatar name={row.name} fallback={row.email} src={row.image} size={32} />
+                {row.image ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={row.image}
+                    alt=""
+                    className="h-8 w-8 shrink-0 rounded-full object-cover ring-1 ring-black/5 dark:ring-white/10"
+                  />
+                ) : (
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--surface-secondary)] text-xs font-semibold text-themed">
+                    {initials(row.name, row.email)}
+                  </div>
+                )}
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-body-sm font-medium text-themed">
                     {row.name ?? row.email}
