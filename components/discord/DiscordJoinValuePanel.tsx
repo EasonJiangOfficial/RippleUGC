@@ -133,6 +133,7 @@ export function DiscordJoinValuePanel({
 
   return (
     <section
+      id="discord-join-value-panel"
       data-testid="discord-join-value-panel"
       data-status={status.label}
       data-channels={gate.channels}

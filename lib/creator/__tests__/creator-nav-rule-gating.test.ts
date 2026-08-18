@@ -93,11 +93,11 @@ describe("a gate saved in admin actually blocks, and removing it unblocks", () =
     expect(r.navRules[ACCOUNTS_SURFACE_PATH]).toEqual(["campaign"]);
   });
 
-  it("order within a rule decides which step the creator is told about", () => {
+  it("refuses an admin rule that would wait on first publish", () => {
     const r = buildCreatorOnboardingRoadmap(newCreator, "FREE", {
       navRules: { "/tools": ["publish", "campaign"] },
     });
-    expect(navLockStep("/tools", r.steps, r.navRules)?.id).toBe("publish");
+    expect(navLockStep("/tools", r.steps, r.navRules)?.id).not.toBe("publish");
   });
 });
 

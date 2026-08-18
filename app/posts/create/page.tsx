@@ -77,10 +77,8 @@ import { PostCalendar } from "@/components/posts/PostCalendar";
 import { PlannerViewMenu } from "@/components/posts/PlannerViewMenu";
 import { AccountsModal } from "@/components/posts/AccountsModal";
 import { NewVideoComposer } from "@/components/posts/composer/NewVideoComposer";
-import {
-  FirstRunChecklist,
-  TrendingInspirationStrip,
-} from "@/components/posts/PlannerEmptyState";
+import { TrendingInspirationStrip } from "@/components/posts/PlannerEmptyState";
+import { CreatorOnboardingRoadmapCard } from "@/components/creator/CreatorOnboardingRoadmapCard";
 import { CreatorWorkspaceHub } from "@/components/creator/CreatorWorkspaceHub";
 import { CampaignsPageContent } from "@/components/campaigns/CampaignsPageContent";
 import { CreditBalanceCard } from "@/components/credits/CreditBalanceCard";
@@ -419,9 +417,6 @@ function AutoPosterPageInner() {
   // work) while `showReconnectPrompt` below still only WARNS an established
   // creator, never hides their planner — the server is the real backstop
   // for "create" there (lib/posts/require-linked-account-campaign.ts).
-  const showFirstRun =
-    setupLoaded && !setupUnknown && !hasLinkedAccountCampaign && plannerIsEmpty;
-
   // An established creator with no linked-account campaign still needs
   // telling — their posts cannot publish and new ones will be refused — but
   // as a banner ABOVE their work, never instead of it.
@@ -436,21 +431,7 @@ function AutoPosterPageInner() {
   // of a four-deep ternary — the alternative was three copies of the boundary
   // or a wrapper that changes the layout. Nothing about which branch renders
   // has changed.
-  const plannerBody = showFirstRun ? (
-    <FirstRunChecklist
-      hasCampaign={hasCampaign}
-      // ⛳ ACCOUNTS GATE: "done" means LINKED, not merely connected — a raw
-      // `hasAccount` here would show step 2 checked while the campaign gate
-      // (hasLinkedAccountCampaign) is still what's blocking the composer/
-      // planner, which reads as "both steps done, why am I still stuck".
-      hasAccount={hasLinkedAccountCampaign}
-      // See `hasUnlinkedAccount`'s docblock: a live account with no campaign
-      // leaves this step unticked, and silence there was the second dead end.
-      hasUnlinkedAccount={hasAccount && !hasLinkedAccountCampaign}
-      onConnectAccounts={openAccounts}
-      onStartVideo={() => setActiveTab("new")}
-    />
-  ) : plannerView === "calendar" ? (
+  const plannerBody = plannerView === "calendar" ? (
     <div className="space-y-4">
       {/* D13: the standalone List/Calendar segmented control is gone — the
           same PlannerViewMenu the table uses lives here too, reduced to
@@ -635,18 +616,6 @@ function AutoPosterPageInner() {
         </div>
       ) : activeTab === "new" ? (
         <SectionErrorBoundary name="composer" label="the composer">
-          {showFirstRun ? (
-            <FirstRunChecklist
-              hasCampaign={hasCampaign}
-              // See the identical note on the Planner-tab FirstRunChecklist above.
-              hasAccount={hasLinkedAccountCampaign}
-              // A connection exists but nothing is on a campaign — step 2 then
-              // names the real blocker instead of asking for a second account.
-              hasUnlinkedAccount={hasAccount && !hasLinkedAccountCampaign}
-              onConnectAccounts={openAccounts}
-              onStartVideo={() => setActiveTab("new")}
-            />
-          ) : (
             <NewVideoComposer
               campaigns={campaigns.map((c) => ({
                 id: c.id,
@@ -680,7 +649,6 @@ function AutoPosterPageInner() {
               onOpenDriveAutoPost={openDriveAutoPost}
               editingAvailable={editingAvailable}
             />
-          )}
         </SectionErrorBoundary>
       ) : (
         <SectionErrorBoundary name="planner" label="your planner">
@@ -709,19 +677,12 @@ function AutoPosterPageInner() {
         <TrendingInspirationStrip />
       )}
 
-      {/* Roadmap + to-dos/weekly-goals hub — BELOW the Planner, and ONLY on
-          the Planner tab.
-          It used to sit between the header and the tabs. Seen rendered, that
-          was the old problem wearing new clothes: for a fully-onboarded
-          creator the hub is ~600px of to-do and progress-log chrome, so the
-          Post/Plan choice — the primary action this redesign exists to
-          surface — started below the fold on desktop AND mobile. §1's third
-          mechanism was "the primary action is missing… the user must scroll";
-          shipping a version where you scroll past a to-do list to reach it
-          would have re-created that with extra steps.
-          It stays on the Planner tab (still fully self-gating: focus mode and
-          the org/creator hide prefs are its own), because that is the working
-          surface where a to-do list belongs. */}
+      {/* ONE Ripple onboarding list, on both Auto Poster tabs. The thin
+          first-run card is gone. Community to-dos stay planner-only below. */}
+      {(activeTab === "new" || activeTab === "planner") && (
+        <CreatorOnboardingRoadmapCard />
+      )}
+
       {activeTab === "planner" && <CreatorWorkspaceHub />}
 
       {/* Row slide-out — everything that left the table (platforms, reference,

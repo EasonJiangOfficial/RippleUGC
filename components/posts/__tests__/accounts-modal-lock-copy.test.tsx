@@ -100,11 +100,11 @@ describe("the locked panel names the step that is ACTUALLY blocking", () => {
     open(steps);
     const panel = screen.getByTestId("accounts-modal-locked");
     expect(panel).toBeInTheDocument();
-    expect(screen.getByText("Set up your campaign first")).toBeInTheDocument();
+    expect(screen.getByText("Set up your deal first")).toBeInTheDocument();
     expect(
       panel.querySelector("[data-blocked-by='campaign']"),
     ).not.toBeNull();
-    expect(screen.getByRole("link", { name: /Set up your campaign/ })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: /Set up your deal/ })).toHaveAttribute(
       "href",
       "/campaigns",
     );

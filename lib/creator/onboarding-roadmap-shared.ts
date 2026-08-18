@@ -523,8 +523,8 @@ export function buildCreatorOnboardingRoadmap(
     },
     {
       id: "campaign",
-      title: "Set up your campaign",
-      description: "Create a campaign or join your brand's program.",
+      title: "Set up your deal",
+      description: "Create a deal or join your brand's program.",
       href: "/campaigns",
       completed: signals.campaignCount > 0,
       skipped: false,
@@ -595,6 +595,8 @@ export function buildCreatorOnboardingRoadmap(
       href: "/posts/create?tab=new",
       completed: signals.publishedPostCount > 0,
       skipped: false,
+      // Checklist only. Never a nav lock, never nextStep, never a wall.
+      optional: true,
     },
   ];
 
@@ -903,6 +905,14 @@ export function resolveCreatorNavRules(
         route,
         reason: "unknown-step",
         detail: `${route} names a step that does not exist: ${unknown.join(", ")}.`,
+      });
+      continue;
+    }
+    if (ids.includes("publish")) {
+      violations.push({
+        route,
+        reason: "unknown-step",
+        detail: `${route} cannot wait on publishing a first video. That step is a checklist item only.`,
       });
       continue;
     }

@@ -167,7 +167,7 @@ describe("editing copy and order changes what a creator sees", () => {
     ]);
     // `nextStep` follows the new order — the checklist's one CTA now points at
     // whatever the owner put first.
-    expect(r.nextStep?.id).toBe("publish");
+    expect(r.nextStep?.id).toBe("plan");
     expect(r.trail).toHaveLength(r.total);
   });
 
@@ -285,7 +285,7 @@ describe("required/optional toggling cannot open a gated route", () => {
     });
     expect(optional.steps.find((s) => s.id === "publish")!.optional).toBe(true);
     // Shown, excluded from the count, never the next step. Nothing else moves.
-    expect(optional.total).toBe(base.total - 1);
+    expect(optional.total).toBe(base.total);
     expect(optional.steps).toHaveLength(base.steps.length);
     expect(optional.nextStep?.id).not.toBe("publish");
 
@@ -293,7 +293,7 @@ describe("required/optional toggling cannot open a gated route", () => {
       steps: { publish: { hidden: true } },
     });
     expect(hidden.steps.find((s) => s.id === "publish")!.skipped).toBe(true);
-    expect(hidden.total).toBe(base.total - 1);
+    expect(hidden.total).toBe(base.total);
   });
 });
 
