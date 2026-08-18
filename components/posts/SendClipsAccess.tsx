@@ -4,6 +4,17 @@
  * One fetch of GET /api/creator/editors.sendClips for Auto Poster surfaces.
  * Callers: app/posts/create/page.tsx provider; SendClipsToEditorButton;
  * CreatorEditorRoster. Owner: planner + New video + slideout share the gate.
+ *
+ * THE SERVER IS THE AUTHORITY. `sendClips` comes straight from
+ * lib/editor/editing-access.ts `resolveSendClipsAccess` — Pro/Max OR an
+ * org-assigned editor, so a Lite creator WITH an assigned editor is allowed.
+ * No surface may recompute that rule from a plan string.
+ *
+ * The provider is an OPTIMISATION, not a requirement: it shares one fetch
+ * across the many planner rows on /posts/create. `useSendClipsAccess` fetches
+ * for itself when no provider is mounted, so a surface added outside one (the
+ * post detail page) still gets the real answer instead of sitting on the
+ * loading state forever and silently rendering nothing.
  */
 import {
   createContext,
@@ -66,14 +77,15 @@ function parseSendClips(data: unknown): SendClipsAccess {
   };
 }
 
-export function SendClipsAccessProvider({
-  children,
-}: {
-  readonly children: ReactNode;
-}) {
+/**
+ * The one fetch. `enabled` is false when a provider above us already did it,
+ * so the hook order stays identical either way (no conditional hooks).
+ */
+function useFetchedSendClipsAccess(enabled: boolean): SendClipsAccessState {
   const [value, setValue] = useState<SendClipsAccessState>(LOADING);
 
   useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
     void (async () => {
       try {
@@ -88,7 +100,17 @@ export function SendClipsAccessProvider({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [enabled]);
+
+  return value;
+}
+
+export function SendClipsAccessProvider({
+  children,
+}: {
+  readonly children: ReactNode;
+}) {
+  const value = useFetchedSendClipsAccess(true);
 
   return (
     <SendClipsAccessContext.Provider value={value}>
@@ -98,5 +120,7 @@ export function SendClipsAccessProvider({
 }
 
 export function useSendClipsAccess(): SendClipsAccessState {
-  return useContext(SendClipsAccessContext) ?? LOADING;
+  const shared = useContext(SendClipsAccessContext);
+  const own = useFetchedSendClipsAccess(shared === null);
+  return shared ?? own;
 }
