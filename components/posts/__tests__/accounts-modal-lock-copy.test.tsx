@@ -15,11 +15,17 @@
  * "the lock" and "the reason shown for the lock" the same fact rather than two
  * facts that can disagree.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import React from "react";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup } from "@testing-library/react";
 import { AccountsModal } from "@/components/posts/AccountsModal";
-import { buildCreatorOnboardingRoadmap } from "@/lib/creator/onboarding-roadmap-shared";
+import {
+  buildCreatorOnboardingRoadmap,
+  type CreatorDiscordJoinGateView,
+} from "@/lib/creator/onboarding-roadmap-shared";
+import { DISCORD_LINK_START_PATH } from "@/lib/discord/link-status";
 
 // The UNLOCKED branch renders the real accounts list, which needs a
 // ToastProvider and fires network calls. This suite is about the LOCKED
@@ -43,10 +49,49 @@ const base = {
   requiresDrive: false,
 };
 
-function open(steps: ReturnType<typeof buildCreatorOnboardingRoadmap>["steps"]) {
+function open(
+  steps: ReturnType<typeof buildCreatorOnboardingRoadmap>["steps"],
+  discordGate?: CreatorDiscordJoinGateView | null,
+) {
   return render(
-    <AccountsModal open onClose={() => {}} roadmapSteps={steps} />,
+    <AccountsModal
+      open
+      onClose={() => {}}
+      roadmapSteps={steps}
+      discordGate={discordGate}
+    />,
   );
+}
+
+function discordLockSteps() {
+  return buildCreatorOnboardingRoadmap({
+    ...base,
+    campaignCount: 1,
+    discordJoinConfigured: true,
+    discordJoined: false,
+  }).steps;
+}
+
+const SERVER_INVITE = "https://discord.gg/ripple-from-server";
+
+function discordGate(
+  over: Partial<CreatorDiscordJoinGateView> = {},
+): CreatorDiscordJoinGateView {
+  return {
+    allowed: false,
+    reason: "not_linked",
+    message: "Connect your Discord account so we know which member is you.",
+    joinUrl: SERVER_INVITE,
+    actionLabel: "Connect Discord",
+    userActionable: true,
+    channels: "unknown",
+    channelMessage: null,
+    ...over,
+  };
+}
+
+function discordLockCta() {
+  return screen.getByRole("link", { name: /Join the Ripple Discord/ });
 }
 
 describe("the locked panel names the step that is ACTUALLY blocking", () => {
@@ -107,5 +152,57 @@ describe("the locked panel names the step that is ACTUALLY blocking", () => {
   it("STILL fails open on an empty roadmap (a lock must never flash while loading)", () => {
     open([]);
     expect(screen.queryByTestId("accounts-modal-locked")).toBeNull();
+  });
+});
+
+/**
+ * Owner 2026-08-17: the Your-accounts lock popup titled "Join the Ripple
+ * Discord first" had a blue "Join the Ripple Discord →" link that went to
+ * Settings. It must go to Discord join/connect — the same destinations the
+ * Roadmap/Auto Poster Connect Discord button already uses.
+ */
+describe("the Discord lock CTA goes to Discord join/connect, never Settings", () => {
+  it("renders Join the Ripple Discord first with a CTA that does not href settings", () => {
+    open(discordLockSteps(), discordGate());
+    expect(screen.getByText("Join the Ripple Discord first")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("accounts-modal-locked").querySelector(
+        "[data-blocked-by='discord']",
+      ),
+    ).not.toBeNull();
+    const href = discordLockCta().getAttribute("href") ?? "";
+    expect(href).not.toBe("/settings");
+    expect(href).not.toBe("/settings/discord");
+    expect(href).not.toMatch(/^\/settings(\/|\?|$)/);
+  });
+
+  it("not_linked uses the same OAuth start path as Connect Discord", () => {
+    open(discordLockSteps(), discordGate({ reason: "not_linked" }));
+    expect(discordLockCta()).toHaveAttribute("href", DISCORD_LINK_START_PATH);
+  });
+
+  it("not_in_guild uses the invite URL the server already returned", () => {
+    open(
+      discordLockSteps(),
+      discordGate({
+        reason: "not_in_guild",
+        actionLabel: "Join the Discord",
+      }),
+    );
+    expect(discordLockCta()).toHaveAttribute("href", SERVER_INVITE);
+  });
+
+  it("without a gate payload still uses the OAuth connect path rather than settings", () => {
+    open(discordLockSteps());
+    expect(discordLockCta()).toHaveAttribute("href", DISCORD_LINK_START_PATH);
+    expect(discordLockCta().getAttribute("href")).not.toMatch(/settings/);
+  });
+
+  it("the Auto Poster threads the live discord gate into the accounts lock CTA", () => {
+    const src = readFileSync(
+      join(process.cwd(), "app/posts/create/page.tsx"),
+      "utf8",
+    );
+    expect(src).toMatch(/discordGate=\{roadmap\?\.discord/);
   });
 });

@@ -28,17 +28,12 @@
  *      the real page. A regression that re-points the nav at `/editing` is
  *      exactly what the source walk below still catches.
  *
- *   2. THE PLAN GATE STAYS SERVER-SIDE. `isEditRequestEligiblePlan` (PRO/MAX,
- *      off the EFFECTIVE plan) decides in `resolveCreatorEditRequestGate`,
- *      which every edit-request route calls, and `AutoEditPageView` renders
- *      the LITE "not part of your plan" absence and the plan refusal. So the
- *      item is deliberately NOT `proOnly`: `proFeaturesAvailable` EXCLUDES a
- *      trial-funded account, and auto-editing is one of the trial's three
- *      promised capabilities (a trialing creator gets `TRIAL_FREE_EDITS` real
- *      edits). Gating the nav on it would hide the page from precisely the
- *      creators Ripple subsidises edits for. THAT is what the FREE/LITE cases
- *      below assert: the item is present for everyone, and the honesty lives
- *      on the page.
+ *   2. THE ITEM IS STILL NOT `proOnly`. `proOnly` HIDES the item and also
+ *      excludes a trial-funded account. Auto-editing is a trial capability.
+ *      Owner 2026-08-17: LITE still SEES Editing (upsell), but the item is
+ *      greyed, not clickable, and the hover title is "Upgrade to Pro or Max".
+ *      `applyLiteEditingLock` + `redirectIfLiteEditingLocked` are the two
+ *      halves. FREE stays a normal link (page-level honesty); LITE is locked.
  *
  * framer-motion is mocked with a CACHED per-tag proxy (uncached proxies
  * remount subtrees per render — a known flake source, matches the other
@@ -47,7 +42,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { readFileSync } from "fs";
 import path from "path";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 vi.mock("framer-motion", () => {
   const React = require("react");
@@ -145,24 +140,58 @@ beforeEach(() => {
 import { SidebarContent } from "@/components/layout/Sidebar";
 
 describe("Sidebar · the Editing destination exists (owner 2026-08-14)", () => {
-  it.each(["FREE", "LITE", "PRO", "MAX"])(
-    "renders the Editing nav item for a %s creator",
+  it.each(["PRO", "MAX"])(
+    "renders a clickable Editing nav item for a %s creator",
     async (plan) => {
       stubPlan(plan);
       render(<SidebarContent />);
 
-      // Wait for the plan fetch to settle, so this is a resolved state and not
-      // merely "the nav has not finished deciding yet".
       await waitFor(() =>
         expect(
           fetchMock.mock.calls.some((c) => String(c[0]).includes("/api/user/plan")),
         ).toBe(true),
       );
 
-      // Present for EVERY plan, including FREE and LITE: the nav does not
-      // re-derive the editing plan rules, the page states them honestly.
       const link = await screen.findByRole("link", { name: "Editing" });
       expect(link.getAttribute("href")).toBe("/auto-edit");
+      expect(link.getAttribute("aria-disabled")).toBeNull();
+      expect(link.getAttribute("title")).toBeNull();
+    },
+  );
+
+  it.each(["LITE", "FREE"])(
+    "keeps Editing visible for a %s (normal-only) creator but greys it and blocks navigation",
+    async (plan) => {
+    stubPlan(plan);
+    const onNavigate = vi.fn();
+    render(<SidebarContent onNavigate={onNavigate} />);
+
+    const link = await screen.findByRole("link", { name: /Editing/ });
+    await waitFor(() => expect(link.getAttribute("href")).toBe("#"));
+    expect(link.getAttribute("aria-disabled")).toBe("true");
+    expect(link.getAttribute("title")).toBe("Upgrade to Pro or Max");
+    expect(link.className).toMatch(/opacity-40/);
+    expect(link.className).toMatch(/cursor-not-allowed/);
+    expect(link.className).not.toMatch(/shadow-\[inset_2px_0_0_var\(--link\)\]/);
+
+    const notPrevented = fireEvent.click(link);
+    expect(notPrevented).toBe(false);
+    expect(onNavigate).not.toHaveBeenCalled();
+  },
+  );
+
+  it.each(["PRO", "MAX"])(
+    "lets a %s creator click through to /auto-edit",
+    async (plan) => {
+      stubPlan(plan);
+      const onNavigate = vi.fn();
+      render(<SidebarContent onNavigate={onNavigate} />);
+
+      const link = await screen.findByRole("link", { name: "Editing" });
+      expect(link.getAttribute("href")).toBe("/auto-edit");
+      link.addEventListener("click", (e) => e.preventDefault());
+      fireEvent.click(link);
+      expect(onNavigate).toHaveBeenCalledTimes(1);
     },
   );
 
