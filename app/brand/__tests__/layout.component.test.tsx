@@ -106,13 +106,37 @@ describe("BrandLayout — staff routes follow the SEAT, not the primary role", (
     hookState = hook({ status: "not-impersonating" });
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
-      json: () => Promise.resolve({ hiddenNavItems: ["staff:manager:team"] }),
+      json: () => Promise.resolve({ hiddenNavItems: [] }),
     });
     vi.stubGlobal("fetch", fetchMock);
     renderLayout();
     expect(screen.getByText("brand-content")).toBeInTheDocument();
     await new Promise((r) => setTimeout(r, 0));
     expect(push).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  // 2026-08-18: owners and managers became ONE visibility group, so a manager
+  // key now applies to the owner too. This is the owner's own instruction
+  // ("include owners what they see with managers, they should be grouped").
+  // Before that, the test above hid `staff:manager:team` and still expected the
+  // owner to stay, which is exactly the behaviour that is no longer true.
+  it("brand OWNER is now subject to the manager key, and is redirected", async () => {
+    pathname = "/brand/team";
+    sessionState = authed({
+      role: "CREATOR",
+      isCoachingAccount: false,
+      teamMemberships: [{ orgType: "BRAND", role: "OWNER" }],
+    });
+    hookState = hook({ status: "not-impersonating" });
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({ hiddenNavItems: ["staff:manager:team"] }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderLayout();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(push).toHaveBeenCalledWith("/brand/dashboard");
     vi.unstubAllGlobals();
   });
 

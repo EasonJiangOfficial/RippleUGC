@@ -124,7 +124,25 @@ describe("CommunityLayout — admin act-as gate resilience", () => {
 
   // Community-specific: /community/login renders for anyone (even unauth),
   // unaffected by the act-as gate. Regression for Bugbot #211.
-  it("coach-only staff on /community/team with Team hidden → redirects to dashboard", async () => {
+  // ⚠️ LEGACY BARE KEYS DO NOT REACH THE OWNER+MANAGER GROUP. 2026-08-18.
+  //
+  // Bare `team`/`editors`/`vas` keys were written while the OWNER was exempt
+  // from these toggles, so at the time they could only ever mean "hide from
+  // staff". Owners and managers are now ONE group (owner's instruction:
+  // "include owners what they see with managers, they should be grouped"), and
+  // the two must therefore resolve identically — there is no longer a rule that
+  // can apply to one and not the other.
+  //
+  // That forces a choice, and both directions change something:
+  //   · honour bare keys for the group → every existing OWNER silently loses
+  //     nav rows on deploy, for a key they never consented to being subject to;
+  //   · skip them for the group → a manager REGAINS a row an org had hidden.
+  //
+  // Skipping wins: it never removes access someone already had, and a regained
+  // row is visible and re-hidable from the same card. Silent removal on deploy
+  // is the one outcome nobody can debug. Prefixed `staff:manager:*` keys still
+  // apply to the group in full, which is the path the current UI writes.
+  it("coach-only MANAGER with a LEGACY bare key stays: bare keys skip the group", async () => {
     pathname = "/community/team";
     sessionState = authed({
       role: "CREATOR",
@@ -139,6 +157,26 @@ describe("CommunityLayout — admin act-as gate resilience", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderLayout();
     expect(screen.getByText("community-content")).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(push).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  // The prefixed key, which the current UI writes, DOES reach a manager.
+  it("coach-only MANAGER with the prefixed key → redirects to dashboard", async () => {
+    pathname = "/community/team";
+    sessionState = authed({
+      role: "CREATOR",
+      isCoachingAccount: true,
+      teamMemberships: [{ orgType: "COMMUNITY", role: "MANAGER" }],
+    });
+    hookState = hook({ status: "not-impersonating" });
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({ hiddenNavItems: ["staff:manager:team"] }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderLayout();
     await vi.waitFor(() =>
       expect(push).toHaveBeenCalledWith("/community/dashboard"),
     );
@@ -159,13 +197,38 @@ describe("CommunityLayout — admin act-as gate resilience", () => {
     hookState = hook({ status: "not-impersonating" });
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
-      json: () => Promise.resolve({ hiddenNavItems: ["staff:manager:team"] }),
+      json: () => Promise.resolve({ hiddenNavItems: [] }),
     });
     vi.stubGlobal("fetch", fetchMock);
     renderLayout();
     expect(screen.getByText("community-content")).toBeInTheDocument();
     await new Promise((r) => setTimeout(r, 0));
     expect(push).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  // 2026-08-18: owners and managers became ONE visibility group, on the owner's
+  // own instruction ("include owners what they see with managers, they should
+  // be grouped"). So a manager key now reaches the owner. The test above used
+  // to hide `staff:manager:team` and still expect the owner to stay; that is
+  // the behaviour this replaces, and the seat check it was written for is
+  // still covered above with nothing hidden.
+  it("community OWNER is now subject to the manager key, and is redirected", async () => {
+    pathname = "/community/team";
+    sessionState = authed({
+      role: "CREATOR",
+      isCoachingAccount: false,
+      teamMemberships: [{ orgType: "COMMUNITY", role: "OWNER" }],
+    });
+    hookState = hook({ status: "not-impersonating" });
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({ hiddenNavItems: ["staff:manager:team"] }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderLayout();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(push).toHaveBeenCalledWith("/community/dashboard");
     vi.unstubAllGlobals();
   });
 
