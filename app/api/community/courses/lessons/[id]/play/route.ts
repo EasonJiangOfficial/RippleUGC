@@ -20,6 +20,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireCommunityMember } from "@/lib/community/member-access";
 import { getLessonForPlayback } from "@/lib/community/courses";
+import { memberBlockForCourseKind } from "@/lib/community/course-kind";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { resolveLessonVideoPlayback } from "@/lib/community/lesson-transcode";
 
@@ -46,7 +47,7 @@ export async function GET(
   // member who kept a lesson URL. Checked after membership inside the guard, so
   // a non-member never learns the block state. See lib/org/member-blocks.ts.
   const { error } = await requireCommunityMember(lesson.module.course.brandId, {
-    block: "course",
+    block: memberBlockForCourseKind(lesson.module.course.kind),
     // The Ripple editor-training course lives on the platform org; approved
     // editors are its members. No-op for every other org id.
     allowPlatformEditor: true,

@@ -118,6 +118,7 @@ export type MemberBlockKey =
   | "roadmapOverview"
   | "editorProductivity"
   | "course"
+  | "recorded-calls"
   | "dashboard"
   | "resources";
 
@@ -523,6 +524,15 @@ export const MEMBER_BLOCKS: readonly MemberBlock[] = [
     label: "Course",
     description:
       "The Course tab and its lessons. Off: the tab is gone and every member course route stops answering; your own course editor is unaffected.",
+    kind: "master",
+    coveredByAnalyticsMaster: false,
+    placement: "navbar",
+  },
+  {
+    key: "recorded-calls",
+    label: "Recorded calls",
+    description:
+      "The Recorded calls tab and its videos. Off: the tab is gone and every member recorded-calls route stops answering; your own editor is unaffected.",
     kind: "master",
     coveredByAnalyticsMaster: false,
     placement: "navbar",

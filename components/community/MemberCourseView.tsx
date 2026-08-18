@@ -34,7 +34,8 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from "react";
 import { useSearchParams } from "next/navigation";
-import { PlayCircle, CheckCircle2, FileText, FileType2, VideoOff, LinkIcon, GraduationCap } from "lucide-react";
+import { PlayCircle, CheckCircle2, FileText, FileType2, VideoOff, LinkIcon, GraduationCap, Video } from "lucide-react";
+import type { CourseKind } from "@/lib/community/course-kind";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { OrgResourceAttachmentList } from "@/components/community/OrgResourceAttachmentList";
@@ -102,23 +103,33 @@ function toResources(value: Lesson["resources"]): Resource[] {
   );
 }
 
-export function MemberCourseView({ communityId }: { communityId: string }) {
+export function MemberCourseView({
+  communityId,
+  kind = "COURSE",
+}: {
+  communityId: string;
+  kind?: CourseKind;
+}) {
+  const isRecordedCalls = kind === "RECORDED_CALLS";
   const [courses, setCourses] = useState<Course[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeId, setActiveId] = useState<string | null>(null);
   // Deep-link target from the roadmap: `?lesson=<id>` pre-selects that lesson.
   const focusLessonId = useSearchParams().get("lesson");
+  const memberUrl = isRecordedCalls
+    ? `/api/community/member/recorded-calls?communityId=${communityId}`
+    : `/api/community/member/course?communityId=${communityId}`;
 
   useEffect(() => {
     void (async () => {
       try {
-        const res = await fetch(`/api/community/member/course?communityId=${communityId}`);
+        const res = await fetch(memberUrl);
         if (res.ok) setCourses((await res.json()).courses ?? []);
       } finally {
         setLoading(false);
       }
     })();
-  }, [communityId]);
+  }, [memberUrl]);
 
   // Flatten for lookup + auto-selecting the first lesson once loaded.
   const allLessons = useMemo(
@@ -145,7 +156,7 @@ export function MemberCourseView({ communityId }: { communityId: string }) {
           variant="inline"
           hideLabel
           color="current"
-          label="Loading course"
+          label={isRecordedCalls ? "Loading recorded calls" : "Loading course"}
           size={24}
           className="text-themed-dim"
         />
@@ -155,9 +166,13 @@ export function MemberCourseView({ communityId }: { communityId: string }) {
   if (courses.length === 0 || allLessons.length === 0) {
     return (
       <EmptyState
-        icon={GraduationCap}
-        title="No lessons yet"
-        description="Your community hasn't published its course yet. When it does, every module and lesson shows up right here."
+        icon={isRecordedCalls ? Video : GraduationCap}
+        title={isRecordedCalls ? "No recorded calls yet" : "No lessons yet"}
+        description={
+          isRecordedCalls
+            ? "Your community has not published recorded calls yet. When it does, every item shows up right here. You can open any of them."
+            : "Your community hasn't published its course yet. When it does, every module and lesson shows up right here."
+        }
       />
     );
   }

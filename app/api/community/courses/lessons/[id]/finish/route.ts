@@ -34,6 +34,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireCommunityMember } from "@/lib/community/member-access";
+import { memberBlockForCourseKind, skipLessonVideoFinishGate } from "@/lib/community/course-kind";
 import {
   canFinishLesson,
   getLessonForPlayback,
@@ -60,7 +61,10 @@ async function postHandler(
   // (owner, 2026-08-08; see lib/org/member-blocks.ts).
   const { memberId, error } = await requireCommunityMember(
     lesson.module.course.brandId,
-    { block: "course", allowPlatformEditor: true },
+    {
+      block: memberBlockForCourseKind(lesson.module.course.kind),
+      allowPlatformEditor: true,
+    },
   );
   if (error) return error;
 
@@ -73,7 +77,10 @@ async function postHandler(
     return NextResponse.json({ finished: true, alreadyFinished: true, completedSteps: [] });
   }
 
-  if (!canFinishLesson(lesson, progress)) {
+  const finishUnlocked = skipLessonVideoFinishGate(lesson.module.course.kind)
+    ? lessonHasContent(lesson)
+    : canFinishLesson(lesson, progress);
+  if (!finishUnlocked) {
     return NextResponse.json(
       {
         error: "Watch to the end of the video before marking this lesson finished.",

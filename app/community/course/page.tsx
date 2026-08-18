@@ -19,6 +19,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   GraduationCap,
+  Video,
   Plus,
   Trash2,
   Eye,
@@ -62,6 +63,29 @@ import {
 import { uploadLessonFile } from "@/lib/upload/lesson-upload";
 import { isUploadCancelled } from "@/lib/upload/multipart-upload";
 import { adminPlatformScopeHeader } from "@/lib/community/admin-platform-scope";
+import type { CourseKind } from "@/lib/community/course-kind";
+
+const BUILDER_COPY = {
+  COURSE: {
+    title: "Course",
+    description: "Build the courses, sections, and lessons your members work through.",
+    placeholder: "New course title…",
+    add: "Add course",
+    emptyTitle: "No courses yet",
+    emptyDescription:
+      "Create your first one above, then fill it with sections and lessons your members can work through.",
+  },
+  RECORDED_CALLS: {
+    title: "Recorded calls",
+    description:
+      "Upload videos with titles, text, and PDFs. Creators can open any item. Nothing has to be finished first.",
+    placeholder: "New group title…",
+    add: "Add group",
+    emptyTitle: "No recorded calls yet",
+    emptyDescription:
+      "Create a group above, then add videos, titles, text, and PDFs.",
+  },
+} as const;
 
 interface Resource {
   label: string;
@@ -282,7 +306,17 @@ function ReorderError({ message, onDismiss }: { message: string; onDismiss: () =
   );
 }
 
-export default function CourseBuilderPage() {
+export default function CourseBuilderPage({
+  kind = "COURSE",
+}: {
+  kind?: CourseKind;
+} = {}) {
+  const copy = BUILDER_COPY[kind];
+  const Icon = kind === "RECORDED_CALLS" ? Video : GraduationCap;
+  const listUrl =
+    kind === "RECORDED_CALLS"
+      ? "/api/community/courses?kind=RECORDED_CALLS"
+      : "/api/community/courses";
   const [courses, setCourses] = useState<Course[]>([]);
   const [loading, setLoading] = useState(true);
   const [newCourse, setNewCourse] = useState("");
@@ -295,21 +329,24 @@ export default function CourseBuilderPage() {
 
   const reload = useCallback(async () => {
     try {
-      const data = await api("/api/community/courses", "GET");
+      const data = await api(listUrl, "GET");
       setCourses(data.courses ?? []);
     } catch {
       /* surfaced inline by individual actions */
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [listUrl]);
   useEffect(() => {
     void reload();
   }, [reload]);
 
   async function createCourse() {
     if (!newCourse.trim()) return;
-    await api("/api/community/courses", "POST", { title: newCourse.trim() });
+    await api("/api/community/courses", "POST", {
+      title: newCourse.trim(),
+      ...(kind === "RECORDED_CALLS" ? { kind } : {}),
+    });
     setNewCourse("");
     void reload();
   }
@@ -335,9 +372,9 @@ export default function CourseBuilderPage() {
     <div className="mx-auto max-w-4xl px-6 py-8">
       <PageHeader
         className="mb-8"
-        icon={GraduationCap}
-        title="Course"
-        description="Build the courses, sections, and lessons your members work through."
+        icon={Icon}
+        title={copy.title}
+        description={copy.description}
       />
 
       <div className={`mb-8 flex gap-2 ${CARD} p-5`}>
@@ -345,19 +382,19 @@ export default function CourseBuilderPage() {
           value={newCourse}
           onChange={(e) => setNewCourse(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && void createCourse()}
-          placeholder="New course title…"
+          placeholder={copy.placeholder}
           className={`flex-1 ${INPUT}`}
         />
         <button onClick={() => void createCourse()} className={BTN_PRIMARY}>
-          <Plus className="h-4 w-4" /> Add course
+          <Plus className="h-4 w-4" /> {copy.add}
         </button>
       </div>
 
       {courses.length === 0 && (
         <EmptyState
-          icon={GraduationCap}
-          title="No courses yet"
-          description="Create your first one above, then fill it with sections and lessons your members can work through."
+          icon={Icon}
+          title={copy.emptyTitle}
+          description={copy.emptyDescription}
         />
       )}
 
