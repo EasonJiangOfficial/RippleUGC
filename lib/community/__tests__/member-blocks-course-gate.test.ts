@@ -160,23 +160,40 @@ describe("requireCommunityMember — { block: 'course' }", () => {
 // Comments are stripped first: a route that only MENTIONS the gate in prose
 // must not satisfy this.
 describe("every member-facing course route is gated", () => {
-  const MEMBER_COURSE_ROUTES = [
-    "app/api/community/member/course/route.ts",
-    "app/api/community/courses/lessons/[id]/play/route.ts",
-    "app/api/community/courses/lessons/[id]/progress/route.ts",
-    "app/api/community/courses/lessons/[id]/finish/route.ts",
+  // The three lesson routes serve BOTH collections off the same Course tables,
+  // so their block is derived from the row's kind (memberBlockForCourseKind ->
+  // "course" | "recorded-calls", both MASTER blocks). The two collection routes
+  // are single-kind and still name their block literally.
+  const MEMBER_COURSE_ROUTES: [rel: string, expected: string][] = [
+    ["app/api/community/member/course/route.ts", 'block: "course"'],
+    [
+      "app/api/community/member/recorded-calls/route.ts",
+      'block: "recorded-calls"',
+    ],
+    [
+      "app/api/community/courses/lessons/[id]/play/route.ts",
+      "block: memberBlockForCourseKind(",
+    ],
+    [
+      "app/api/community/courses/lessons/[id]/progress/route.ts",
+      "block: memberBlockForCourseKind(",
+    ],
+    [
+      "app/api/community/courses/lessons/[id]/finish/route.ts",
+      "block: memberBlockForCourseKind(",
+    ],
   ];
 
   it("the derived route list is non-empty (this guard can fail)", () => {
     expect(MEMBER_COURSE_ROUTES.length).toBeGreaterThan(0);
   });
 
-  for (const rel of MEMBER_COURSE_ROUTES) {
-    it(`${rel} passes { block: "course" }`, () => {
+  for (const [rel, expected] of MEMBER_COURSE_ROUTES) {
+    it(`${rel} passes ${expected}`, () => {
       const src = stripComments(
         readFileSync(path.join(process.cwd(), rel), "utf8"),
       );
-      expect(src.includes('block: "course"')).toBe(true);
+      expect(src.includes(expected)).toBe(true);
     });
   }
 

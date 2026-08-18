@@ -17,6 +17,7 @@ describe("student nav allowlist", () => {
     expect([...STUDENT_NAV_TAB_IDS]).toEqual([
       "dashboard",
       "course",
+      "recorded-calls",
       "roadmap",
       "opportunities",
       "todos",
@@ -37,6 +38,7 @@ describe("student nav allowlist", () => {
     expect(
       visibleStudentNavTabs({
         courseEnabled: false,
+        recordedCallsEnabled: false,
         opportunitiesEnabled: false,
         roadmapEnabled: false,
         todosAndWeeklyGoalsEnabled: false,
@@ -50,6 +52,7 @@ describe("student nav allowlist", () => {
     expect(visibleStudentNavTabs({})).toEqual([
       "dashboard",
       "course",
+      "recorded-calls",
       "roadmap",
       "opportunities",
       "todos",
@@ -65,6 +68,7 @@ describe("student nav allowlist", () => {
     ).toEqual([
       "dashboard",
       "course",
+      "recorded-calls",
       "roadmap",
       "opportunities",
       "todos",
@@ -76,7 +80,14 @@ describe("student nav allowlist", () => {
         dashboardEnabled: false,
         resourcesEnabled: false,
       }),
-    ).toEqual(["course", "roadmap", "opportunities", "todos", "weekly-goals"]);
+    ).toEqual([
+      "course",
+      "recorded-calls",
+      "roadmap",
+      "opportunities",
+      "todos",
+      "weekly-goals",
+    ]);
   });
 
   it("is client-safe — the shared module imports nothing", () => {
