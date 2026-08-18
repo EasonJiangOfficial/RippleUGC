@@ -1,324 +1,104 @@
-# RippleUGC — Claude Code Handoff
+# RippleUGC handoff — 2026-08-17
 
-> **Last updated:** 2026-07-07  
-> **Repo:** `/Users/easonjiang/Downloads/Dev Projects Local/RippleUGC`  
-> **Remote:** `github.com/EasonJiangOfficial/RippleUGC`  
-> **Current `main`:** `e13e7247` (merged PR #686)
+**Verdict: Primary blue is done on the V2 epic (`60c5c07c`). Fill `#3791E3`, day text `#0B62C4`. Design 744 passed. TSC 0. VITEST 0 (35418). No push. No cutover. Freeze not changed. Do not move the user checkout.**
 
-This file is the **single source of truth** for Claude Code picking up development. Replace/update this file when major state changes.
+## 1. Current task + state
 
----
+### V2 epic — local only, gate green, do not push
 
-## 1. Required agent behaviors (read first)
+Epic `feat/ripple-v2-hyper-credits` HEAD `60c5c07c` (`fix(v2): keep chip labels and editing pills readable on the sky blue`) in `.claude/worktrees/ripple-v2`. **No upstream.** 898 ahead of `origin/main`. Ship wt detached at `0728cfcd` (stale).
 
-The owner wants Claude Code to operate as an **autonomous shipping fleet**, not a single-threaded coder.
+**Primary blue — DONE and verified this session.** Landed as two local commits on the epic (not a leftover `v2/primary-blue` branch):
 
-### 1.1 Auto-merge and push (non-negotiable)
+| SHA | What |
+|---|---|
+| `7b1046a4` | Spend `#3791E3` as the sky fill; keep `#0B62C4` for day text |
+| `60c5c07c` | Chip labels and editing pills stay readable on that fill |
 
-After a feature batch is complete and verified:
+Day tokens in `.claude/worktrees/ripple-v2/app/globals.css`: `--accent-fill: #3791E3` (:133), `--color-primary: #0B62C4` (:158), `--link: #0B62C4` (:111). Night keeps `#3791E3` fill and lifts text to `#7C96FF` (:284, :309). White-on-`#3791E3` is not used for small text.
 
-1. **Push** the branch: `git push -u origin HEAD`
-2. **Open PR** via `gh pr create` with Summary + Test plan
-3. **Poll CI** until the canonical Vercel check passes:
-   - Project: **`ripple-ugc`** only (not `rugc-main`)
-   - Command: `gh pr checks <number>`
-4. **Squash-merge immediately** when green — **do not ask the user for approval**
-   - `gh pr merge --squash --delete-branch`
-   - Or `gh pr merge --auto --squash` if checks still pending
-5. Ignore non-blocking third-party check failures unless GitHub branch protection blocks merge
+**Gate on `60c5c07c` (verified):** Design **744** passed. **TSC 0.** **VITEST 0** (35418 passed).
 
-This policy is also in `CLAUDE.md` under "PR merge policy (agents)".
+Also landed after the 2026-08-17 testing pause (`d896e341`) — do not rebuild:
 
-### 1.2 Multi-agent development pipeline (every feature)
+- `a7b89412` / `9e14a590` — org `editorsMayWorkOutside` (default true). Claim-only gate. In-flight jobs finish.
+- `4467a2c5` / `d1841080` — research agent effort back to `high` (`worker/inspiration-ask.ts:477`).
+- `178518b5` / `cf411781` — usable cutover **card** in `docs/V2-DEPLOY-RUNBOOK.md` §8. Docs only. **Do not run.**
 
-For **every** non-trivial change, run a **team of sub-agents** in this order:
+Already in (do not re-open): Ripple agent + confirm door + proposal schedule; trial 5 videos (no date FLAG); sheet `creator_email`; Drive decoy; Discord fail-closed; Roadmap media; `/billing` `CREATOR_ROUTE_PREFIXES`; Stripe packs SET on Vercel; leftover tests.
 
-```
-Implement → Test Author (edge cases) → Test Runner → Stress Tester
-    → Debug agent (fix failures) → Codex agent (review) → fix → re-test → merge
-```
+**User: keep V2 off prod.** No `git push` of `feat/ripple-v2-hyper-credits` or `v2/*`. No cutover. No first V2 deploy until they say ship V2.
 
-**Test Author agent** responsibilities:
-- Write **extensive** unit, API integration, and component tests
-- Enumerate **every edge case**: null inputs, race conditions, concurrent requests, auth boundaries, plan-gate bypass attempts, expired tokens, partial DB failures, idempotency, retry storms, timezone/DST, cap limits, duplicate webhooks, stale job IDs, etc.
-- Add tests **before or alongside** implementation (TDD when possible)
-- Target: `__tests__/`, `lib/**/__tests__/`, `app/api/**/__tests__/`
+### Main — shipped to prod (`ripple-ugc`)
 
-**Test Runner agent:** `npm test`, `npm run build`, `npm run lint`, relevant E2E
+`origin/main` = `9ea1ea1238ca9294d3bc6119da5ed61844222ee3` = #1334 (Save must not wipe per-role visibility; Roadmap toggle un-crossed). Settings Features-card delete is still on prod via #1332 (`ce5f3bda`).
 
-**Stress Tester agent:** `stress/concurrent-scheduling.ts`, `stress/rate-limit-test.ts`, `stress/*.yml` — thresholds in `stress/README.md`
+#1316 still **OPEN** (visual-language only): https://github.com/EasonJiangOfficial/RippleUGC/pull/1316
 
-**Debug agent:** Fix all failures; root-cause; re-run until green
+### Visual #21–26 — allowlist 0, local only
 
-**Codex agent:** Second-pass review via `codex-rescue` or Codex CLI; **do not merge** until Codex-critical issues resolved
+`design/v2-settings-compact` @ `71b73b6b` in `.claude/worktrees/v2-settings-compact`. **Clean.** Not on main. Do not merge/push unless asked.
 
-**Loop until green:** Implement → test → stress → debug → Codex → fix → re-test → merge.
+### Prod env check — done 2026-08-16 (names + SET/MISSING only; no values)
 
-### 1.3 Planning before large work
+Do not re-run unless vars change. Do not print values. Stripe packs SET on Vercel, missing on Railway (expected). `V2_LIST_PRICING_LIVE_AT` is a **code constant still `null`** (`.claude/worktrees/ripple-v2/lib/pricing-legacy.ts:174`). Cutover SQL is **not** applied.
 
-- Multi-plan skill: `~/.codex/skills/claude-command-multi-plan/SKILL.md`
-- Save plans under `.claude/plan/<feature>.md`
-- Use **code-review-graph MCP** before Grep/Read for exploration
+## 2. Next steps
 
----
+1. **Resume V2 only in** `.claude/worktrees/ripple-v2` @ `60c5c07c`. Leave untracked `tmp/`, `LAUNCH-QA.md`, `scripts/refresh-local-db.sh`. Do **not** resume `.claude/worktrees/v2-primary-blue` (stuck at `d896e341`, dirty, stale).
+2. **Owner call — boosted-campaign freeze.** Not fixed. Reproduced in `.claude/worktrees/ripple-v2/__tests__/api/batch-plan-confirm-door.test.ts:604-622`. Adding rows to a boosted campaign stamps the rail from the campaign; the `now+1h` fallback lands inside the 3h freeze (`lib/scheduling/destination.ts:428`). Ask: may the agent add rows to a boosted campaign at all? Do not invent a fix.
+3. **Owner-only leftovers (do not invent, do not run):**
+   - Cutover / first V2 deploy — only when they say go. Card is `docs/V2-DEPLOY-RUNBOOK.md` §8. First deploy ≠ cutover. Never run `prisma/manual/20260814120000_v2_all_users_to_lite.sql` (downgrades paying PRO/MAX). Real cutover is `scripts/migrate-pre-v2-users-to-trial.ts` (dry-run default) + `scripts/send-v1-migration-emails.ts`. Merge `v2/legacy-cutover` **whole** or not at all. Ship the count-based trial worker to Railway **before** any marker write, or the 09:30 cron false-blasts the cohort.
+   - Safe Browsing review in Search Console.
+   - Ask Post-for-Me about the TikTok audit.
+   - Verify the Stripe billing portal permits tier changes.
+   - Rotate the exposed OpenAI key and Discord bot token.
+4. **Do not merge/push/cutover V2** until the user says go. Do **not** set `V2_LIST_PRICING_LIVE_AT` until launch day.
+5. **Do not move** user checkout `design/v2-visual-language` @ `0fc7dc69`. That tree still has Klein `#002FA7` in dirty `app/globals.css` — that is **not** the V2 primary-blue work. Visual compact stays local @ `71b73b6b`. Merge #1316 only if asked.
+6. Non-V2 green on main → prod. Local gate after forward-merge: `NODE_OPTIONS=--max-old-space-size=5120 npx tsc --noEmit` then `NODE_OPTIONS="--no-experimental-webstorage --max-old-space-size=5120" npx vitest run` (full, foreground, bare). **Never `--auto`.** Canonical Vercel: `ripple-ugc`.
 
-## 2. Project snapshot (where Cursor left off)
+## 3. Open concerns / blockers
 
-### 2.1 Recently merged (on `main`)
+**Waiting on user:** (1) ship V2 — they said no; (2) freeze call; (3) cutover/deploy; (4) Safe Browsing / TikTok audit / Stripe portal / key rotation; (5) rulings #16–20; (6) merge #1316; (7) merge visual compact — they said no.
 
-| PR | What shipped |
-|----|--------------|
-| **#685** | Creator onboarding gating: `focusMode` hub, locked nav hidden, Inspiration above Post Planner, Ultra promos paid-only |
-| **#686** | Community/brand roadmaps during onboarding; manual planner always unlocked; Supabase RLS v4 for 13 tables |
+**Owner rulings still open (do not invent):**
+- #16 ULTRA unmetered — `lib/credits/plans.ts:56-65`
+- #17 Q14 timers — delivery owner-set 24h in `lib/editor/windows.ts:46-55`; claim window still proposed
+- #18 trial edit cap=5 inferred — `lib/editor/trial-subsidy.ts:79-81`
+- #19 legacy cohort landing
+- #20 unlimited free revisions cost
+- Boosted-campaign agent rows / freeze (new this session)
 
-### 2.2 Uncommitted local work
+**Standing rulings (must survive):**
+- Campaign owns Drive. Stamps from fulfilment `BOOSTED`. Folder “post normal on boosted” is dead.
+- Un-boost: no campaign refund; freeze; second request no-ops; cannot strip admin partner handles.
+- Partner-call gate **before** 50-credit debit. Trial = **5 videos**, not a date.
+- View as individual creator → `/dashboard`. Do **not** merge `b719f90f`.
+- Creators never see Team / Editors / VAs. Those are Team members only.
+- Org dashboard widgets default ON. `editorsMayWorkOutside` default TRUE. Gate is claim-only.
+- Canonical Vercel `ripple-ugc`. GitHub Actions test off. Local gate after forward-merge. Never rebase published branches. Never force-push. Never `--auto`.
+- Codex/Sol reviews off until ~2026-08-19. `SHIP_AGENT=0`. `CODEX_STOP_REVIEW=0`.
 
-| Path | Status |
-|------|--------|
-| `scripts/scrape-viral-reel-playbook.ts` | New scraper |
-| `docs/inspo/viral-reel-playbook.md` | 34/34 IG transcripts + structure analysis |
-| `docs/inspo/viral-reel-playbook.json` | Raw data |
-| `.gitignore` | Modified |
+**Hard rules from `HANDOFF-V2.md`:** never push V2; never write prod DB; never `git add -A`; never `pkill -f`; `prisma/schema.prisma` needs explicit auth + three-file migration guard.
 
-### 2.3 Known test debt
+## 4. Key paths
 
-- ~109 pre-existing Vitest failures in pay-cycle roster tests
-- Run targeted tests for touched areas; don't block on unrelated failures if CI passes
+- V2 epic: `.claude/worktrees/ripple-v2` @ `60c5c07c`
+- Primary blue tokens: `.claude/worktrees/ripple-v2/app/globals.css` (:111, :133, :158, :284, :309)
+- Design guard: `.claude/worktrees/ripple-v2/__tests__/design/palette-contrast.test.ts`
+- Freeze repro: `.claude/worktrees/ripple-v2/__tests__/api/batch-plan-confirm-door.test.ts:604`
+- Cutover card: `.claude/worktrees/ripple-v2/docs/V2-DEPLOY-RUNBOOK.md` §8
+- Outside-work gate: `.claude/worktrees/ripple-v2/lib/editor/outside-work.ts`
+- Testing notes: `HANDOFF-V2-TESTING.md` (this date)
+- Older notes: `HANDOFF-V2.md` (2026-08-15; SHAs there are stale)
+- Do not commit: `next-env.d.ts`, `.agents/`, `AGENTS.md`, `AWSCLIV2.pkg`, `scripts/zz-*.ts`, root `zz-*.ts`, `tmp/`, `HANDOFF*.md`, `SESSION-CONTEXT.md`
 
-### 2.4 Production infra
+## 5. Git + gate state
 
-- **Vercel:** Next.js (`ripple-ugc`)
-- **Railway:** BullMQ worker — never import worker into Next.js
-- **DB:** Supabase PostgreSQL + Prisma; RLS on all public tables (`docs/SECURITY.md`)
-- **Migrations:** `prisma migrate deploy` on Vercel prod build + Railway release
-
----
-
-## 3. Ultra managed tier — meeting workflow (July 11 pilot)
-
-### 3.1 Meeting context (2026-07-06)
-
-**Launch:** Saturday **July 11, 2026** — pilot (**Yaz + 2 students**).
-
-| Topic | Decision |
-|-------|----------|
-| Editor dashboard | Live; tracks videos edited + time for bonuses |
-| VA dashboard | Built; notify VAs of approved videos + post times |
-| Scheduling | Auto post-approval; creator out of loop |
-| Warm-up | Human VA ~5 min scroll before each post via VPN |
-| Calendar | **Google Calendar invites** for warmup (meeting expectation) |
-| Efficiency | Separate Chrome profiles per brand (SOP, not code) |
-| VA capacity | 2–3 clients per 8hr shift |
-
-### 3.2 End-to-end workflow
-
-```mermaid
-flowchart TD
-  A[Creator applies] --> B[Admin approves plan=ULTRA]
-  B --> C[Script-drop cron: ultraScriptDroppedAt rows]
-  C --> D[Creator films from script + reference]
-  D --> E[Editor edits → Drive READY folder]
-  E --> F[Drive watch → VA-timezone schedule]
-  F --> G{Brand approval?}
-  G -->|yes| H[handleApprovalDecision → SCHEDULED]
-  G -->|no| I[Direct SCHEDULED]
-  H --> J[BullMQ publish-post]
-  I --> J
-  J --> K[VA pre-warmup reminder]
-  K --> L[VA scrolls ~5min via VPN]
-  L --> M[Post live]
-  M --> N[VA post-warmup reminder]
-```
-
-1. Creator applies → admin approves → `plan=ULTRA`
-2. Daily script-drop cron → planner rows with `ultraScriptDroppedAt`
-3. Creator films → editor edits → drops in Drive **ready** folder
-4. Drive watch → VA-timezone schedule → BullMQ publish
-5. VA gets pre-warmup reminder → scrolls ~5 min → post live → post-warmup reminder
-
-### 3.2b Ultra key file paths
-
-| Area | Paths |
-|------|-------|
-| Apply | `app/api/ultra/apply/route.ts`, `app/dashboard/ultra/page.tsx`, `components/ultra/*` |
-| Admin | `app/api/admin/ultra/applications/*`, `app/api/admin/ultra/va-assignments/route.ts`, `app/admin/components/AdminUltraTab.tsx` |
-| VA workspace | `app/va/layout.tsx`, `app/va/dashboard/page.tsx`, `lib/va/auth.ts`, `lib/va/session.ts` |
-| VA invites | `app/api/va/invites/route.ts`, `app/api/va/invites/[token]/accept/route.ts` |
-| Script drop | `lib/ultra/script-drop.ts`, `worker/ultra-script-drop.ts` |
-| Scheduling | `lib/drive/schedule-time.ts`, `lib/drive/va-working-hours.ts` |
-| Warmup | `lib/va/warmup-reminder.ts`, `lib/va/warmup-queue.ts`, `lib/warmup/entitlement.ts` |
-| Approval | `lib/approval/gate.ts`, `lib/messaging/index.ts`, `app/api/posts/[id]/approve/route.ts` |
-| Editor | `app/editor/*`, `lib/editor/analytics.ts`, `lib/editor/leader-overview.ts` |
-| Workers | `worker/index.ts` (crons: `ultra-script-drop`, `va-warmup-queue`, `drive-watch`) |
-| Schema | `prisma/schema.prisma` — `UltraApplication`, `VaAssignment`, `VaInvite`, `WarmupTask`, `WarmupEntitlement`, `ultraScriptDroppedAt` |
-
-### 3.2c BullMQ queues relevant to Ultra
-
-| Queue | Purpose |
-|-------|---------|
-| `publish-post` | Scheduled publishing |
-| `va-warmup-reminder` | Per-post VA pre/post notifications |
-| `post-reminder` | Creator email ~7min before go-live |
-| `drive-watch` | Google Drive ready-folder polling (2min) |
-| ~~`warmup-session`~~ | REMOVED 2026-07-12 — automated warmup bot deleted (owner decision: VAs do warmups). worker/warmup.ts + Dockerfile.warmup gone. |
-
-### 3.3 Built vs gaps
-
-**Ready:** apply/approve, VA assignment (3-cap), invites, script-drop, Drive raw/ready, VA scheduling (PT default), bot warmup disabled for Ultra, editor/VA dashboards, trend alerts, admin Ultra tab.
-
-**P0 code gaps:**
-
-| # | Gap | Fix |
-|---|-----|-----|
-| 1 | Brand-approve skips VA warmup reminders | Wire `scheduleVaWarmupRemindersForUltraPost` into `handleApprovalDecision()` (`lib/messaging/index.ts`) |
-| 2 | No Google Calendar integration | Build ICS email or Calendar API for VA warmup events |
-| 3 | `WarmupEntitlement` gates daily queue | Admin-grant for pilot or ULTRA bypass in `lib/va/warmup-queue.ts` |
-| 4 | VA timezone not in DB | Add fields to `VaAssignment` + `/api/va/settings` |
-
-**P1 ops (SOP, not code):** Chrome profiles per brand, VPN guidance, editor hiring rubric, pilot runbook.
-
-Full spec: `docs/plans/ultra-managed-tier.md`
-
-### 3.4 Pre-launch checklist (July 11)
-
-1. Admin-approve 3 creators → ULTRA
-2. Assign brands + inspiration sources + `dailyVideos`
-3. Assign Yaz ↔ creators (`VaAssignment`)
-4. Provision VA team seat + `WarmupEntitlement`
-5. Connect socials + Drive (raw + ready)
-6. Disable brand approval OR fix P0 #1
-7. Smoke: script-drop → drive import → schedule → VA notify → publish
-
-### 3.5 Don't conflate Ultra vs org staff
-
-- **Ultra** = managed service for creators
-- **Editor/VA team seats** = org roles via `BrandTeamMember` — never gate `/api/editor/*` or `/api/va/*` by creator plan
-
----
-
-## 4. Viral reel playbook (content inspo)
-
-| File | Contents |
-|------|----------|
-| `docs/inspo/viral-reel-playbook.md` | 34 reels, master format, why-funny |
-| `docs/inspo/viral-reel-playbook.json` | Structured data |
-| `scripts/scrape-viral-reel-playbook.ts` | Scraper (`--regen` rebuilds MD) |
-
-**Formula:** "Would you rather date [ARCHETYPE]…" → secretly freaky academic baddie + product plug + absurd punchline.
-
----
-
-## 5. Architecture quick reference
-
-| Path | Purpose |
-|------|---------|
-| `app/api/` | REST handlers |
-| `app/editor/`, `app/va/` | Staff workspaces |
-| `app/dashboard/ultra/` | Ultra creator hub |
-| `lib/` | Business logic |
-| `worker/` | BullMQ (Railway only) |
-| `prisma/` | Schema + migrations |
-| `__tests__/`, `e2e/`, `stress/` | Tests |
-| `docs/plans/` | Feature plans |
-| `docs/hardening/FIX_TASKS.md` | Known bugs |
-
-**Commands:** `npm run dev|build|lint|test|test:e2e|worker`
-
-**Critical recent files:**
-- `lib/creator/onboarding-roadmap-shared.ts` — `focusMode` gating
-- `components/creator/CreatorWorkspaceHub.tsx`
-- `components/layout/Sidebar.tsx`
-- `lib/ultra/script-drop.ts`, `lib/va/warmup-reminder.ts`
-- `lib/messaging/index.ts` — approval → schedule
-
-### 5.1 Env vars (never commit `.env.local`)
-
-| Var | Used by |
-|-----|---------|
-| `DATABASE_URL` / `DIRECT_URL` | Prisma (use DIRECT for migrations) |
-| `REDIS_URL` | BullMQ |
-| `NEXTAUTH_SECRET` / `NEXTAUTH_URL` | Auth |
-| `STRIPE_*` / `STRIPE_ULTRA_PRICE_ID` / `STRIPE_WARMUP_PRICE_ID` | Billing |
-| `GROQ_API_KEY` | Whisper transcription |
-| `RAPIDAPI_KEY` | Instagram scrape |
-| `REFERRAL_PROGRAM_ENABLED` | Referral (set in Vercel prod) |
-| `WARMUP_FEATURE_ENABLED` | Bot warmup (default off) |
-
-### 5.2 Reference docs
-
-| Doc | When to read |
-|-----|--------------|
-| `docs/plans/ultra-managed-tier.md` | Ultra/VA work |
-| `docs/plans/warmup-va-economics.md` | Warmup pricing/ops |
-| `docs/SECURITY.md` | RLS, new tables |
-| `docs/TESTING.md` | Test tiers |
-| `docs/RUNBOOK.md` | Deploys, migrations |
-| `docs/hardening/FIX_TASKS.md` | Known prod bugs (HIGH: drive-batch, driveFileId dedup) |
-| `docs/maps/plan-gating.md` | Tier gates |
-| `docs/inspo/viral-reel-playbook.md` | UGC scripts |
-
----
-
-## 6. Outstanding backlog
-
-### Already shipped (don't rebuild)
-
-Editor/VA WorkspaceShell (#184), notifications (#178), admin impersonation, staff org parity (#179), refresh Phase 2–3, footage workflow, editor/VA trend alerts (#680), master campaign inspiration sync, join campaign search, partial publish guard, Instagram reconnect banner, onboarding gating (#685–#686).
-
-### Likely still open
-
-| Item | Where |
-|------|-------|
-| Ultra P0 gaps (§3.3) | This file |
-| Google Calendar for VA warmup | New feature |
-| Editor/VA analytics parity + planner rows in app | PlannerViewerBoard unmounted |
-| Hardening fixes | `docs/hardening/FIX_TASKS.md` |
-| Community phases | `docs/plans/community-feature.md` |
-| Referral polish | `docs/plans/referral-system.md` |
-| Stripe Connect | `docs/plans/stripe-connect-payouts.md` |
-
-**Owner-blocked:** Rewardful, some product decisions.
-
----
-
-## 7. Testing standards
-
-See `docs/TESTING.md`. Before merge: new tests with edge cases, `npm run build` green, stress tests if API/scheduling changed.
-
-Always test: auth roles, plan gates, concurrency, timezones, caps, ULTRA-specific paths.
-
-**Edge case checklist (Test Author must cover):**
-- Unauthenticated / wrong role / impersonation
-- FREE / PRO / MAX / ULTRA / ADMIN / in-trial / expired trial
-- Double-submit, parallel PATCH, stale `publishJobId` (see FIX_TASKS.md)
-- VA 3-creator cap, plan post limits, `WarmupEntitlement` inactive
-- Stripe webhook replay, Drive token expiry, cron idempotency
-- ULTRA: bot warmup blocked, script-drop deficit, raw vs ready folder
-- Brand-approve vs direct-schedule VA notify divergence (P0 #1)
-- Timezone/DST in `getNextScheduleTimeForVA`
-
----
-
-## 8. Watch-outs
-
-1. Never import worker into Next.js
-2. Encrypt OAuth via `lib/encrypt.ts`
-3. New tables → RLS migration (v4 pattern)
-4. Editor/VA = MONEY-FREE dashboards
-5. Webhook must preserve `plan=ULTRA`
-6. GateGuard: `ECC_GATEGUARD=off` for repair scripts
-
----
-
-## 9. Next session start
-
-1. `git pull origin main`
-2. Read this file + `CLAUDE.md`
-3. Check uncommitted playbook files
-4. Ask owner priority: Ultra P0 vs commit playbook vs other
-5. Run multi-agent pipeline on every change
-6. Auto-merge when CI green
-
----
-
-*End of handoff.*
+- **User checkout (do not move):** `design/v2-visual-language` @ `0fc7dc696b8b688c3f12963be4dbcc0543b1e0d3`
+- **Dirty (user checkout):** `M` `HANDOFF.md` `app/globals.css` `app/review/harness/design-language/DesignLanguageClient.tsx` `docs/design/ripple-v2-visual-spec.md` `next-env.d.ts` `tailwind.config.ts`; `D` two logo PNGs + `public/og-image.png`; many `??` probes/tmp/docs (leave untracked). Those CSS edits are visual-language Klein, **not** V2 sky blue.
+- **Epic wt dirty:** none tracked; untracked `LAUNCH-QA.md`, `scripts/refresh-local-db.sh`, `tmp/*`
+- **`v2/primary-blue` wt:** stale @ `d896e341`, dirty CSS — do not resume
+- **Compact wt dirty:** none. HEAD `71b73b6b`
+- **`~/.claude/bin/test-gate status`:** `stale` (exit 1). Not proof of green. Epic gate was on `60c5c07c`: Design 744, TSC 0, VITEST 0 (35418)
+- **Prod:** `origin/main` `9ea1ea12` (#1334) on ripple-ugc. V2 is not there. Visual compact is not there

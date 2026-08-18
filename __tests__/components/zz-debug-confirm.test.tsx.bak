@@ -1,0 +1,93 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, within, cleanup, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+vi.mock("framer-motion", () => {
+  const React = require("react");
+  return {
+    AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
+    motion: new Proxy(
+      {},
+      {
+        get:
+          (_t: unknown, tag: string) =>
+          (props: Record<string, unknown>) => {
+            const { initial, animate, exit, transition, ...rest } = props;
+            return React.createElement(tag, rest);
+          },
+      },
+    ),
+  };
+});
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(),
+}));
+vi.mock("@/components/ImpersonationBanner", () => ({
+  useImpersonation: () => ({ readOnly: false }),
+}));
+vi.mock("@/lib/toast-context", () => ({
+  useToast: () => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }),
+}));
+
+const launchCalls: string[] = [];
+vi.mock("@/lib/oauth-popup", () => ({
+  launchOAuthWithPopupFallback: (url: string) => {
+    launchCalls.push(url);
+    return { mode: "popup" as const, window: { closed: false } as Window };
+  },
+  isPopupDefinitelyOpen: () => true,
+}));
+
+import { AccountsContent } from "@/components/accounts/AccountsContent";
+
+function installFetch() {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = typeof input === "string" ? input : input.toString();
+    if (url.startsWith("/api/user/plan")) return { ok: true, json: async () => ({ isPro: false }) } as Response;
+    if (url.startsWith("/api/accounts/sync-from-pfm")) return { ok: true, json: async () => ({}) } as Response;
+    if (url.startsWith("/api/accounts")) return { ok: true, json: async () => [] } as Response;
+    if (url.startsWith("/api/campaigns")) return { ok: true, json: async () => [] } as Response;
+    return { ok: false, json: async () => ({}) } as Response;
+  });
+  vi.stubGlobal("fetch", fetchMock);
+}
+
+const CONFIRM = "I understand, continue";
+
+beforeEach(() => {
+  launchCalls.length = 0;
+  installFetch();
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+async function renderLoaded() {
+  const user = userEvent.setup();
+  render(<AccountsContent hideHeading />);
+  const trigger = await screen.findByTestId("connect-account-trigger");
+  return { user, trigger };
+}
+
+describe("choosing a platform still goes through the warmup-warning gate", () => {
+  it("does NOT open OAuth immediately — the warning modal fires first", async () => {
+    const { user, trigger } = await renderLoaded();
+    await user.click(trigger);
+    await user.click(await screen.findByRole("menuitem", { name: /TikTok/i }));
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(launchCalls).toHaveLength(0);
+  });
+
+  it("confirming runs THAT platform's connect path (TikTok), not another's", async () => {
+    const { user, trigger } = await renderLoaded();
+    await user.click(trigger);
+    await user.click(await screen.findByRole("menuitem", { name: /TikTok/i }));
+    await user.click(screen.getByRole("button", { name: CONFIRM }));
+
+    await waitFor(() => expect(launchCalls).toHaveLength(1));
+    expect(launchCalls[0]).toContain("/api/oauth/tiktok");
+  });
+});

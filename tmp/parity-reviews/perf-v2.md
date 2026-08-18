@@ -1,0 +1,5 @@
+VERDICT: FIX
+
+1. [SHOULD-FIX] `prisma/__tests__/manual-sql-concurrent-index.test.ts:87` — The blanket guard is based on the inaccurate claim at `prisma/manual/README.md:7` that Prisma wraps every migration in a transaction. Prisma submits the script through `simple_query`; PostgreSQL wraps only multi-statement query messages. Thus this runbook’s `DO` + `CREATE INDEX CONCURRENTLY` batch would fail, but a single-statement concurrent-index migration is valid. The guard unnecessarily forbids that safe pattern. Narrow it to unsafe multi-statement batches, or document it explicitly as a conservative repo policy instead of a Prisma limitation. [Prisma engine source](https://prisma.github.io/prisma-engines/doc/src/sql_schema_connector/flavour/postgres/connection.rs.html), [PostgreSQL protocol semantics](https://www.postgresql.org/docs/current/protocol-flow.html#PROTOCOL-FLOW-MULTI-STATEMENT).
+
+TypeScript passed. Focused Vitest execution was blocked by the read-only sandbox denying its temporary-directory creation.

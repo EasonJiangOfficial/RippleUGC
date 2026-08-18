@@ -84,7 +84,10 @@ const config: Config = {
   			},
   			border: 'var(--border)',
   			input: 'var(--input)',
-  			ring: 'var(--ring)'
+  			ring: 'var(--ring)',
+  			link: 'var(--link)',
+  			'loud-link': 'var(--loud-link)',
+  			'accent-fill': 'var(--accent-fill)'
   		},
   		// Tailwind v3 preflight otherwise resolves every BARE `border`/`border-t`/
   		// `border-b`/etc. utility (no explicit color suffix) to its OWN

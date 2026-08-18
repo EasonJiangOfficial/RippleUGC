@@ -11,7 +11,9 @@ concentric rings on a deep indigo field. Owner feedback: too oriental — the di
 radius 0, mono numerals, WCAG-measured pairs) and swaps the metaphor: a **precision
 instrument**, not a craft object.
 
-- Warm paper `#F2F1EE` → cool neutral ground `#F4F5F7`. "Paper" theme renamed **Day**.
+- Warm paper `#F2F1EE` → cool grey `#F4F5F7` (rejected as grayish) → bone
+  `#F8F5F0` / `#FAF9F7` (rejected) → **neutral `#FAFAFA`**. Owner lock: total
+  chroma ≤ 1. "Paper" theme renamed **Day**.
 - Grain (feTurbulence film) → the **graticule**: a 28px hairline grid, on instrument
   panels only. Texture is structure, never noise.
 - Concentric water rings → the **signal**: the ripple cross-sectioned — one impulse, a
@@ -41,30 +43,30 @@ near-black instrument panels — empty states, onboarding moments, marketing, th
 
 Klein is **true International Klein Blue `#002FA7`**, not `#2B2BE8`. The brighter blue is
 a gradient color — adjacent to every 2026 SaaS. IKB is a fixed reference point, a pigment
-with a patent; on a cool neutral ground it reads as a plotted signal, not a wash. It also
-measures better: 10.69:1 under white button labels, 9.80:1 as link text on the Day ground.
+with a patent; on the neutral `#FAFAFA` ground it reads as a plotted signal, not a wash. It also
+measures better: 10.69:1 under white button labels, 10.24:1 as link text on the Day ground.
 In the dark, the pigment does not change — only its *readable* uses lift to `#7C96FF`.
 
 ### Day (light) — `:root` scope
 
 | Token | Value | Use | Measured contrast |
 | --- | --- | --- | --- |
-| `bg` | `#F4F5F7` | ground (cool neutral) | — |
+| `bg` | `#FAFAFA` | ground (neutral, chroma 0) | — |
 | `raised` | `#FFFFFF` | cards, table frames | — |
-| `text` | `#1B2A4A` | body/headings (ink — the secondary voice) | 13.04:1 on bg, 14.22:1 on raised |
-| `muted` | `#4E5A72` | secondary text | 6.35:1 on bg, 6.93:1 on raised |
-| `faint` | `#5E6883` | captions, specs | 5.09:1 on bg |
-| `accent` | `#002FA7` | primary fill, links, focus, active nav, selection | link 9.80:1 on bg; white label on fill 10.69:1 |
+| `text` | `#1B2A4A` | body/headings (ink — the secondary voice) | 13.62:1 on bg, 14.22:1 on raised |
+| `muted` | `#4E5A72` | secondary text | 6.64:1 on bg, 6.93:1 on raised |
+| `faint` | `#5E6883` | captions, specs | 5.32:1 on bg |
+| `accent` | `#002FA7` | primary fill, links, focus, active nav, selection | link 10.24:1 on bg; white label on fill 10.69:1 |
 | `accent-hover` | `#00278C` | primary hover | white label 12.58:1 |
 | `hairline` | `rgba(27,42,74,0.14)` | table rules, card borders (decorative) | intentionally sub-3:1; never load-bearing |
-| `border` | `rgba(27,42,74,0.55)` | input/button borders (load-bearing) | 3.39:1 on bg (≥3:1 non-text) |
-| `sel` | `rgba(0,47,167,0.08)` | selected row tint | ink text on tint 11.27:1 |
+| `border` | `rgba(27,42,74,0.55)` | input/button borders (load-bearing) | 3.42:1 on bg (≥3:1 non-text) |
+| `sel` | `rgba(0,47,167,0.08)` | selected row tint | ink text on tint 11.80:1 |
 | `loud` | `#0C1428` | display surfaces: scope panels, empty states, footer bar | chalk `#E6E8EE` on it 14.95:1; `#A3AABF` 7.90:1; `#7C96FF` 6.69:1 |
 | `elevated` | `#1B2A4A` | ink as a surface (used by Night modals) | chalk 11.59:1 |
 | `gridline` | `rgba(27,42,74,0.10)` | the graticule on light panels | decorative |
-| `ok` | `#077453` | posted / paid | 5.30:1 on bg; white label 5.78:1 |
-| `warn` | `#8A5A00` | review / expiring | 5.43:1 on bg; white label 5.93:1 |
-| `danger` | `#BE123C` | failed / destructive | text 5.76:1 on bg; white label on fill 6.29:1 |
+| `ok` | `#077453` | posted / paid | 5.54:1 on bg; white label 5.78:1 |
+| `warn` | `#8A5A00` | review / expiring | 5.68:1 on bg; white label 5.93:1 |
+| `danger` | `#BE123C` | failed / destructive | text 6.02:1 on bg; white label on fill 6.29:1 |
 | `scrim` | `rgba(16,21,30,0.45)` | modal scrim | — |
 
 ### Night (dark) — `.dark` scope. Its own identity, not a dimmed light theme.

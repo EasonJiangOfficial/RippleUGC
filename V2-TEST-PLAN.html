@@ -1,0 +1,645 @@
+<title>Ripple V2 Test Plan</title>
+<style>
+  :root{
+    --bg:#fbfbfd; --panel:#ffffff; --ink:#15181d; --muted:#5b6472;
+    --rule:#e3e7ee; --rule-2:#cfd5e0;
+    --brand:#3791E3;            /* the owner's blue — fills, bars, accents */
+    --brand-ink:#1c5f9e;        /* darker, for text on light. 4.9:1 on --bg */
+    --brand-soft:#eaf3fc;
+    --ok:#1a7f52; --warn:#8a5a00; --danger:#a8322b;
+    --shadow:0 1px 2px rgba(18,24,33,.05), 0 8px 24px -12px rgba(18,24,33,.18);
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --bg:#0e1116; --panel:#151a21; --ink:#e6eaf0; --muted:#98a3b3;
+      --rule:#232a34; --rule-2:#323b48;
+      --brand:#3791E3; --brand-ink:#8cc2f2; --brand-soft:#16232f;
+      --ok:#4cc38a; --warn:#e0a640; --danger:#ef6f68;
+      --shadow:0 1px 2px rgba(0,0,0,.4), 0 10px 28px -14px rgba(0,0,0,.7);
+    }
+  }
+  :root[data-theme="dark"]{
+    --bg:#0e1116; --panel:#151a21; --ink:#e6eaf0; --muted:#98a3b3;
+    --rule:#232a34; --rule-2:#323b48;
+    --brand:#3791E3; --brand-ink:#8cc2f2; --brand-soft:#16232f;
+    --ok:#4cc38a; --warn:#e0a640; --danger:#ef6f68;
+    --shadow:0 1px 2px rgba(0,0,0,.4), 0 10px 28px -14px rgba(0,0,0,.7);
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font:16px/1.62 ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:820px; margin:0 auto; padding:0 22px 120px}
+
+  /* sticky progress bar */
+  .top{
+    position:sticky; top:0; z-index:20; background:color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter:blur(12px); border-bottom:1px solid var(--rule); margin-bottom:26px;
+  }
+  .topin{max-width:820px; margin:0 auto; padding:11px 22px; display:flex; align-items:center; gap:14px}
+  .count{font-variant-numeric:tabular-nums; font-weight:640; font-size:14px; white-space:nowrap}
+  .count b{color:var(--brand-ink)}
+  .bar{flex:1; height:7px; border-radius:99px; background:var(--rule); overflow:hidden}
+  .bar i{display:block; height:100%; width:0; border-radius:99px; background:var(--brand); transition:width .28s ease}
+  .reset{
+    border:1px solid var(--rule-2); background:var(--panel); color:var(--muted);
+    font:inherit; font-size:13px; padding:5px 11px; border-radius:8px; cursor:pointer; white-space:nowrap;
+  }
+  .reset:hover{color:var(--ink); border-color:var(--muted)}
+  .reset:focus-visible{outline:2px solid var(--brand); outline-offset:2px}
+
+  h1,h2,h3,h4{line-height:1.24; text-wrap:balance; font-weight:680}
+  h1{font-size:1.85rem; margin:2.1rem 0 .5rem; letter-spacing:-.02em}
+  h2{font-size:1.3rem; margin:2.4rem 0 .5rem; padding-top:.4rem}
+  h3{font-size:1.03rem; margin:1.7rem 0 .4rem}
+  h4{font-size:.95rem; margin:1.3rem 0 .3rem; color:var(--muted)}
+  h1.sec,h2.sec{display:flex; align-items:baseline; justify-content:space-between; gap:14px}
+  .secprog{font-size:.72rem; font-weight:620; color:var(--muted); font-variant-numeric:tabular-nums; white-space:nowrap}
+  .secprog.done{color:var(--ok)}
+  p{margin:.65rem 0}
+  hr{border:0; border-top:1px solid var(--rule); margin:2.2rem 0}
+  a{color:var(--brand-ink); text-decoration:none; border-bottom:1px solid color-mix(in srgb, var(--brand-ink) 35%, transparent)}
+  a:hover{border-bottom-color:var(--brand-ink)}
+  code{
+    font:.87em ui-monospace,SFMono-Regular,Menlo,monospace;
+    background:color-mix(in srgb, var(--ink) 7%, transparent); padding:.12em .35em; border-radius:5px;
+  }
+  pre{
+    background:var(--panel); border:1px solid var(--rule); border-radius:10px;
+    padding:13px 15px; overflow-x:auto; box-shadow:var(--shadow);
+  }
+  pre code{background:none; padding:0; font-size:.83rem; line-height:1.55}
+  blockquote{
+    margin:1.1rem 0; padding:.75rem 1rem; border-left:3px solid var(--brand);
+    background:var(--brand-soft); border-radius:0 9px 9px 0; color:var(--ink);
+  }
+  .scroll{overflow-x:auto; margin:1rem 0}
+  table{width:100%; border-collapse:collapse; font-size:.92rem}
+  th,td{text-align:left; padding:8px 11px; border-bottom:1px solid var(--rule); vertical-align:top}
+  th{font-weight:640; font-size:.78rem; text-transform:uppercase; letter-spacing:.045em; color:var(--muted)}
+  ul{margin:.6rem 0; padding-left:1.35rem}
+  li{margin:.3rem 0}
+
+  /* the checklist itself */
+  ul.tasks{list-style:none; padding:0; margin:.7rem 0; display:flex; flex-direction:column; gap:2px}
+  ul.tasks li{margin:0}
+  ul.tasks label{
+    display:grid; grid-template-columns:auto 1fr; gap:11px; align-items:start;
+    padding:8px 11px; border-radius:9px; cursor:pointer; transition:background .12s ease;
+  }
+  ul.tasks label:hover{background:color-mix(in srgb, var(--ink) 4%, transparent)}
+  ul.tasks input{
+    appearance:none; width:19px; height:19px; margin:2px 0 0; flex:none;
+    border:1.5px solid var(--rule-2); border-radius:6px; background:var(--panel);
+    cursor:pointer; position:relative; transition:background .12s, border-color .12s;
+  }
+  ul.tasks input:hover{border-color:var(--brand)}
+  ul.tasks input:focus-visible{outline:2px solid var(--brand); outline-offset:2px}
+  ul.tasks input:checked{background:var(--brand); border-color:var(--brand)}
+  ul.tasks input:checked::after{
+    content:""; position:absolute; left:6px; top:2px; width:5px; height:10px;
+    border:solid #fff; border-width:0 2px 2px 0; transform:rotate(43deg);
+  }
+  ul.tasks input:checked + span{color:var(--muted); text-decoration:line-through; text-decoration-color:var(--rule-2)}
+  ul.tasks span{transition:color .12s}
+
+  @media (max-width:620px){
+    .wrap{padding:0 15px 90px}
+    .topin{padding:9px 15px; gap:10px}
+    .count{font-size:12.5px}
+    h1{font-size:1.5rem}
+    h1.sec,h2.sec{flex-direction:column; gap:2px}
+  }
+  @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+
+<div class="top"><div class="topin">
+  <span class="count"><b id="n">0</b> / 226 checked</span>
+  <span class="bar"><i id="fill"></i></span>
+  <button class="reset" id="reset" type="button">Reset</button>
+</div></div>
+
+<div class="wrap">
+<h1 class="sec" id="s1">Ripple V2 — What To Test<span class="secprog" data-for="s1"></span></h1>
+<p><strong>Branch</strong> <code>feat/ripple-v2-hyper-credits</code> · <strong>commit</strong> <code>d896e341</code> · <strong>890 commits ahead of <code>origin/main</code></strong></p>
+<p><strong>Revised 2026-08-17.</strong> The previous version described commit <code>74ea92b1</code>; <strong>567 commits and 1,692 files have landed since</strong>, so this replaces it rather than updating it.</p>
+<p><strong>Nothing here is in production.</strong> This branch has never been pushed.</p>
+<hr>
+<h2 class="sec" id="s2">Start here<span class="secprog" data-for="s2"></span></h2>
+<p>The dev server is already running:</p>
+<p><strong>http://localhost:3000</strong></p>
+<p>To restart it:</p>
+<pre><code>cd "/Users/easonjiangabc/Documents/Local Dev Projects/RippleUGC/.claude/worktrees/ripple-v2"
+npm run dev</code></pre>
+<blockquote><strong>The port is 3000, not 3200.</strong> The old plan said 3200 and was wrong. This worktree's <code>NEXTAUTH_URL</code> is <code>http://localhost:3000</code>, and sign-in cookies are host-only — on the wrong port, login fails in a way that looks like a code bug. If Next prints <code>Another next dev server is already running</code> it silently falls back to another port and you will test a stale build. Read the banner. Kill a stray by PID (<code>lsof -nP -iTCP:3000 -sTCP:LISTEN -t</code>), never <code>pkill -f</code>.</blockquote>
+<h3>Four accounts — password <code>RippleLocal!2026</code> for all</h3>
+<div class="scroll"><table><thead><tr><th>Account</th><th>Plan</th><th>What it exists to test</th></tr></thead><tbody><tr><td><code>easonjiang.business@gmail.com</code></td><td><strong>MAX</strong></td><td>Full Ripple agent, credits, everything</td></tr><tr><td><code>easonjiangabc@gmail.com</code></td><td><strong>ADMIN</strong></td><td>Admin pages, "Unlimited" credits, Log in as</td></tr><tr><td><code>lite@ripplelocal.test</code></td><td><strong>LITE</strong></td><td>⚠️ That LITE never sees a credit number</td></tr><tr><td><code>trial@ripplelocal.test</code></td><td><strong>TRIAL</strong></td><td>The 5-free-posts gate (0 spent, undecided)</td></tr></tbody></table></div>
+<p>The last two were created for this pass. Both real accounts are ADMIN/MAX with the trial already settled, which left the two riskiest areas untestable.</p>
+<p><strong>Neither real account has Discord linked</strong>, so either exercises the "not linked" state.</p>
+<h3>Which database</h3>
+<p>A <strong>local Postgres clone</strong> (<code>localhost:5434/ripple_dev</code>, 109 migrations, current). Safe to write to. Holds <strong>179 users</strong> and <strong>18,587 creator videos</strong>, so the agent has a real corpus.</p>
+<blockquote>⛔ The <strong>repo root</strong> <code>.env.local</code> points at <strong>production</strong>. Never start the app from the repo root. If you see traffic to <code>rippleugc.com</code> or Supabase, stop — wrong directory.</blockquote>
+<hr>
+<h2 class="sec" id="s3">Do not file these as bugs<span class="secprog" data-for="s3"></span></h2>
+<div class="scroll"><table><thead><tr><th>Thing</th><th>Why</th></tr></thead><tbody><tr><td><strong>Stripe checkout</strong></td><td>No key locally. You can drive the UI to the redirect, no further. <strong>No pack cards will appear at all</strong> — that is the missing key, not a bug.</td></tr><tr><td><strong>Any email</strong></td><td>No Resend key. Mail queues <code>PENDING</code> and never sends.</td></tr><tr><td><strong>Real posting</strong></td><td>Publishing is deliberately blocked. It is the only thing between a stray click and a real post from a real connected account. <strong>Never enable it locally.</strong></td></tr><tr><td><strong>Payouts</strong></td><td>Sandbox mode. Do not flip it.</td></tr><tr><td><strong>2FA</strong></td><td>Off locally — no mail provider, so a code could never arrive.</td></tr><tr><td><strong>Repeated login failures</strong></td><td>The rate limiter returns the same message as a wrong password. Wait it out.</td></tr><tr><td><strong>A research answer taking minutes</strong></td><td>Legitimate, up to ~30 min. Only a wait that ends with no answer <em>and</em> no "still running, check History" notice is a bug.</td></tr><tr><td><strong>Rate limits</strong></td><td>10 research asks/hour, 20 help messages/hour, 20 batches/hour. Real and intended.</td></tr></tbody></table></div>
+<p><strong>The Ripple agent works locally</strong> — both model keys are present, so research, retrieval and the confirm card all run for real.</p>
+<blockquote>⚠️ <strong>Uploads go to the real production S3 bucket.</strong> Nothing is deleted or overwritten, but a test clip is a real object in real storage.</blockquote>
+<hr>
+<h2 class="sec" id="s4">Two failure modes only a human catches<span class="secprog" data-for="s4"></span></h2>
+<p>Both have shipped in this repo before and neither shows up in tests:</p>
+<ul>
+<li><strong>A missing space between words</strong> (<code>20credits</code> instead of <code>20 credits</code>). The production build strips it; the test suite keeps it. Only reading the screen catches it.</li>
+<li><strong>A spinner that never stops.</strong> The old spinner idiom is banned repo-wide, so a circle spinning forever is itself the defect.</li>
+</ul>
+<p>When reporting, note <strong>which account</strong> (tier usually matters), the URL, what you did, what happened, what you expected. A screenshot beats a description.</p>
+<hr>
+<h1 class="sec" id="s5">1 · The Ripple agent<span class="secprog" data-for="s5"></span></h1>
+<p>Newest and least-walked. Start here.</p>
+<h3>Getting in</h3>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="5q3pkf1tmwwt"><span>Floating circle, bottom right, is the <strong>Ripple mark</strong> (not a "?"). Click opens <strong>full screen</strong> directly, no small popover.</span></label></li>
+<li><label><input type="checkbox" data-k="86sh32luv9tw"><span>The mark stays legible in <strong>both</strong> light and dark.</span></label></li>
+<li><label><input type="checkbox" data-k="6laslz1l5slz"><span>Empty state: centred mark, heading <strong>"Ask the Ripple agent"</strong>, chips below. <strong>No subtitle, no bullets, no card grid</strong> — removed on purpose, do not report the absence.</span></label></li>
+</ul>
+<h3>The <code>+</code> command menu</h3>
+<p>Clicking a command <strong>fills the box and focuses it. It never sends.</strong> Footer says so.</p>
+<p><strong>Find</strong> — Top videos · What a creator is doing · Formats that are working · Pull the scripts <em>(Pro/Max)</em></p>
+<p><strong>Make</strong> — Script ideas · Adapt a script <em>(Pro/Max)</em> · Write hooks · Why did this work</p>
+<p><strong>Do</strong> <em>(both Pro/Max)</em> — Fill my week · Plan a campaign week</p>
+<p><strong>Learn</strong> — Connect a TikTok account · Schedule a post · Billing and plans</p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="10dfy6r1eiyi"><span>Every command loads its sentence into the box without sending.</span></label></li>
+<li><label><input type="checkbox" data-k="172l9biyq4kz"><span>On a non-Pro account the 4 gated commands are greyed with a <strong>lock</strong> and the reason "Pro and Max"; clicking does nothing.</span></label></li>
+<li><label><input type="checkbox" data-k="svfxah1k2bmx"><span>Menu opens <strong>upward</strong>, closes on Escape <em>without</em> closing the whole agent, and does not overflow at 390px.</span></label></li>
+<li><label><input type="checkbox" data-k="1goc8ewwg1ns"><span>Typing <code>/</code> does nothing special. There are deliberately <strong>no slash commands</strong>.</span></label></li>
+</ul>
+<h3>Suggestion pills</h3>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="1uskw7x1t5ay"><span>With no campaigns or niches: exactly <strong>2</strong> chips, never zero.</span></label></li>
+<li><label><input type="checkbox" data-k="19sivd115161"><span>With campaigns/niches: up to <strong>5</strong>, the 2 general ones always last.</span></label></li>
+<li><label><input type="checkbox" data-k="lkz17h1pb10p"><span>Clicking a pill <strong>submits immediately</strong> — unlike command-menu items.</span></label></li>
+<li><label><input type="checkbox" data-k="1ynjtjcyerdm"><span>A very long campaign name displays truncated but <strong>submits in full</strong>.</span></label></li>
+</ul>
+<h3>Routing — help vs research</h3>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="1r6qutl1da0s"><span><code>How do I connect a TikTok account?</code> → answers in about a second, no Sources rail.</span></label></li>
+<li><label><input type="checkbox" data-k="1rdl4uu1nb9z"><span><code>Why isn't my post publishing?</code> → must answer <strong>fast (help)</strong>. If this queues a long research job, that is the bug this rule exists to prevent.</span></label></li>
+<li><label><input type="checkbox" data-k="1hykooy2l0ho"><span><code>What's trending in my niche?</code> → research.</span></label></li>
+<li><label><input type="checkbox" data-k="7ejii012tl93"><span>A pasted TikTok/IG/YouTube link → <strong>always</strong> research, even inside a "how do I" sentence.</span></label></li>
+<li><label><input type="checkbox" data-k="1t0es5bnqo76"><span>Something vague (<code>tell me something interesting</code>) → answers fast rather than stalling.</span></label></li>
+</ul>
+<h3>Research, end to end</h3>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="1km2xfrmjhxb"><span>Sources appear <strong>before</strong> the answer text.</span></label></li>
+<li><label><input type="checkbox" data-k="1470jp712y3p"><span><code>[1]</code>-style markers are clickable and scroll to the matching source; a marker with no source renders as plain text, never a broken button.</span></label></li>
+<li><label><input type="checkbox" data-k="fjbs8w1bg1nj"><span>A script block gets a <strong>Copy</strong> pill that flips to <strong>Copied</strong>.</span></label></li>
+<li><label><input type="checkbox" data-k="ewn5dqmht26z"><span>Navigate away mid-ask and come back — it resumes rather than showing an empty bubble forever.</span></label></li>
+<li><label><input type="checkbox" data-k="18y3xmz15692"><span>Double-click submit rapidly — exactly <strong>one</strong> job is created.</span></label></li>
+<li><label><input type="checkbox" data-k="pd8sp315vicq"><span>Ask for scripts: capped at <strong>25</strong>, honoured at the cap rather than refused.</span></label></li>
+</ul>
+<h3>⚠️ Nothing in the window — the bug you already hit</h3>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="1hv2dw31snty"><span>Ask about a niche and week with genuinely nothing in it. It must <strong>say so plainly</strong> and label anything older as outside the window, with real dates. A card reading "2mo ago" while the text claims "this week" is the defect.</span></label></li>
+<li><label><input type="checkbox" data-k="hiqmtf1s8n9r"><span>Ask about a niche you do not hold (try "gardening"). It must say it has nothing, <strong>not</strong> return unrelated videos from your other niches.</span></label></li>
+</ul>
+<h3>The confirm card — six states</h3>
+<p>Reach it with <strong>Fill my week</strong>.</p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="nfvc5n1mzuz0"><span>Before any click the card shows: row count, campaign (or "Not tied to a campaign"), video dates, script tally, timing, and <strong>"0 credits now"</strong>. Nothing hidden behind a toggle.</span></label></li>
+<li><label><input type="checkbox" data-k="10tyu761qaky"><span>Un-tick a row, confirm — only kept rows are added.</span></label></li>
+<li><label><input type="checkbox" data-k="8hg63616jhru"><span>Un-tick every row — button disables with "Pick at least one video to add."</span></label></li>
+<li><label><input type="checkbox" data-k="1ldycew1hzqm"><span>Double-click confirm — exactly one write.</span></label></li>
+<li><label><input type="checkbox" data-k="ms0v0k15rc6l"><span><strong>applied</strong> vs <strong>replay</strong>: reload after confirming. It must read <strong>"Already added"</strong>, never a fresh success, and must not add a second set.</span></label></li>
+<li><label><input type="checkbox" data-k="14z7pfz1nvq1"><span><strong>partial</strong>: some rows fail — each failure named, and <strong>no retry button</strong>.</span></label></li>
+<li><label><input type="checkbox" data-k="fxovgx1p3udn"><span><strong>expired</strong>: wait out the hour. Grey, not red.</span></label></li>
+<li><label><input type="checkbox" data-k="17u74l7m85f3"><span>Ask to plan more than 20 — refused, not silently truncated.</span></label></li>
+</ul>
+<h3>The schedule</h3>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="1yd7f1l1xueu"><span>"Start yesterday" → <strong>refused, not shifted.</strong> Falls back to "about an hour from now".</span></label></li>
+<li><label><input type="checkbox" data-k="1qdsrtf1n1pi"><span>"Start today" → also refused. Earliest valid start is <strong>tomorrow</strong>.</span></label></li>
+<li><label><input type="checkbox" data-k="xjkqkkfeva5"><span>"50 a day" → clamped to <strong>20</strong>. "0 a day" → clamped to <strong>1</strong>. Neither is refused.</span></label></li>
+<li><label><input type="checkbox" data-k="oykv4l1x1gz2"><span>"Next Friday, 3 a day" → timing row reads <code>Starts &lt;date&gt;, 3 a day</code>, and rows land between <strong>09:00 and 21:00 Eastern</strong>, rising across at least two days.</span></label></li>
+</ul>
+<h3>Plan tiers on the agent</h3>
+<div class="scroll"><table><thead><tr><th>Tier</th><th>Gets</th></tr></thead><tbody><tr><td><strong>PRO / MAX / ADMIN</strong></td><td>Everything: full research, scripts, propose and confirm</td></tr><tr><td><strong>LITE</strong></td><td>Research that can <strong>look, not act</strong> — 3 sources max, no scripts, no confirm card</td></tr><tr><td><strong>TRIAL / FREE</strong></td><td>Help agent only</td></tr></tbody></table></div>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="tadcqf1llqsc"><span>LITE tier plate reads exactly <strong>"Ripple agent, limited"</strong>.</span></label></li>
+<li><label><input type="checkbox" data-k="rtigznovsojm"><span>LITE sources stop at <strong>[3]</strong>.</span></label></li>
+<li><label><input type="checkbox" data-k="xgvr3x1qrzve"><span>LITE asking for scripts gets hooks and captions only, zero transcript text.</span></label></li>
+<li><label><input type="checkbox" data-k="n34vgb1xk0bj"><span>LITE pasting a link — the link is dropped silently, the question still answered, never refused.</span></label></li>
+<li><label><input type="checkbox" data-k="1xjcrvg5kv75"><span>LITE asking to add rows — <strong>no confirm card ever appears</strong>.</span></label></li>
+<li><label><input type="checkbox" data-k="if1r7bllcicx"><span><strong>Hunt for the inverse too</strong>: a PRO/MAX account capped at 3 sources, shown an upgrade notice, or missing the confirm card.</span></label></li>
+</ul>
+<hr>
+<h1 class="sec" id="s6">2 · ⚠️ LITE must never see a credit number<span class="secprog" data-for="s6"></span></h1>
+<p><strong>The single most damaging regression on this branch.</strong> LITE is structurally outside the credit system — not "a plan with zero credits". Log in as <code>lite@ripplelocal.test</code> and check each independently.</p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="107fhu01j23o"><span><strong>Sidebar</strong>: the credits block is <strong>entirely absent</strong>. Not a "0", not a greyed meter — nothing.</span></label></li>
+<li><label><input type="checkbox" data-k="qei22c1i31mv"><span><strong><code>/credits</code></strong>: no balance, no meter, no history. Shows the "your plan posts through the API and never touches credits" notice with a <strong>See plans</strong> link.</span></label></li>
+<li><label><input type="checkbox" data-k="hqihrw1medfo"><span><strong>Network tab</strong> on <code>/credits</code>: the balance response contains <strong>no numeric field at all</strong> — no balance, no allotment, no costs. Not even a zero.</span></label></li>
+<li><label><input type="checkbox" data-k="1h8gilbff2cn"><span><strong>Campaign wizard</strong>: choosing boosted shows the ineligible notice and an upgrade link, with <strong>no credit or dollar figures</strong>.</span></label></li>
+<li><label><input type="checkbox" data-k="16zeko1xi6h8"><span><strong>Boost panel</strong> on an existing campaign: same — no numbers, even for a moment while loading.</span></label></li>
+<li><label><input type="checkbox" data-k="1flqxsl1dfkv"><span><strong>Posting as LITE</strong> succeeds with no credit check of any kind.</span></label></li>
+<li><label><input type="checkbox" data-k="thdv7h5a41up"><span><strong>Trying to edit or premium-post as LITE</strong>: if reachable at all, the refusal must be about <strong>plan eligibility</strong> ("upgrade to Pro or Max"), never "insufficient credits".</span></label></li>
+</ul>
+<p><strong>The one deliberate exception:</strong> <code>/billing</code> shows real stranded credits to someone who downgraded from PRO/MAX, so they know the money is not lost. That is intended — but it must appear <strong>only</strong> there. On the sidebar or <code>/credits</code>, it is the regression.</p>
+<hr>
+<h1 class="sec" id="s7">3 · Money<span class="secprog" data-for="s7"></span></h1>
+<p><strong>Live rates</strong> — post <strong>0.5 credits per platform</strong> (so 1 platform = $0.50, 4 = $2.00), edit <strong>4 credits flat</strong> regardless of platforms, boosted campaign <strong>50 credits/month</strong>. API posting is <strong>free on every plan</strong>. 1 credit = $1.</p>
+<p><strong>Allotments</strong> — PRO <strong>90</strong>/month, MAX <strong>190</strong>/month, LITE none. <strong>Credits roll over and never expire.</strong></p>
+<p><strong>List prices</strong> — LITE $49, PRO $149, MAX $349. <strong>Included boosted</strong> — PRO 1, MAX 3, LITE 0.</p>
+<h3>Sidebar readout</h3>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="12fafxu1i196"><span>PRO/MAX expanded: balance, meter, and a costs line reading <strong><code>Post 0.5 · Edit 4</code></strong>. A hardcoded "2" would be the stale old price.</span></label></li>
+<li><label><input type="checkbox" data-k="m587unju2jwq"><span>Collapsed rail: icon and bare number only — <strong>no meter, no button</strong>. Must not clip the 64px rail.</span></label></li>
+<li><label><input type="checkbox" data-k="c1ql2112vx4b"><span>Balance at or under <strong>5</strong> credits: status reads <strong>"Low"</strong> in a warning colour.</span></label></li>
+<li><label><input type="checkbox" data-k="m6dfysdsf7x7"><span>Frozen account: reads <strong>"On hold"</strong>, and the top-up link is <strong>replaced</strong> by a sentence. <strong>Money must not appear to lift a freeze.</strong></span></label></li>
+<li><label><input type="checkbox" data-k="cuh6g31afss4"><span>ADMIN: reads the word <strong>"Unlimited"</strong> — never a number, never "Infinity".</span></label></li>
+</ul>
+<h3><code>/credits</code></h3>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="ofh7cw10aikf"><span>PRO/MAX: balance, and a sentence estimating remaining posts and edits from the real rates.</span></label></li>
+<li><label><input type="checkbox" data-k="atqfr21xw9sg"><span>Two sliders — videos a month, and how many need editing. The second clamps to the first. The page must state it <strong>assumes 3 platforms per post</strong>; without that line it under-quotes by up to 4×.</span></label></li>
+<li><label><input type="checkbox" data-k="1tnmoqpe4anu"><span><strong>No pack cards appear locally</strong> (no Stripe key). Expected.</span></label></li>
+<li><label><input type="checkbox" data-k="vovui53dx4ai"><span>⚠️ <strong>Worth a look</strong>: the ADMIN copy says an admin can still buy a pack, but the API may refuse ADMIN the same as LITE. If the page offers something the server rejects, that is a real inconsistency.</span></label></li>
+</ul>
+<h3>The trial — 5 posts, no clock</h3>
+<p>Use <code>trial@ripplelocal.test</code>.</p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="11rhk374lkux"><span><strong>Nowhere</strong> should say "days", "week", "expires in", or show a countdown. Only "N of your 5 free videos left".</span></label></li>
+<li><label><input type="checkbox" data-k="1kpz7tmzkfx5"><span>Publish 5, then try a 6th — you are walled to the plan-choice page.</span></label></li>
+<li><label><input type="checkbox" data-k="ks0mpt12t5tn"><span>A post that was scheduled but <strong>failed</strong> to publish must <strong>not</strong> count toward the 5.</span></label></li>
+<li><label><input type="checkbox" data-k="9hgkguixg9cw"><span>A trialing account has <strong>no credit account at all</strong> and is treated like LITE everywhere in section 2 — even though its plan reads MAX.</span></label></li>
+</ul>
+<h3>Boosted, and the no-crossover rule</h3>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="cqt099wd8yjh"><span>A <strong>normal</strong> campaign's posts never reach the partner rail, even on MAX.</span></label></li>
+<li><label><input type="checkbox" data-k="1si7qvn17pjw"><span>A <strong>boosted</strong> campaign's posts never silently fall back to free posting without a visible reason.</span></label></li>
+<li><label><input type="checkbox" data-k="1q5vyw68snje"><span>Un-boosting refunds nothing for the current period — the UI must say so <strong>before</strong> you confirm, not after.</span></label></li>
+<li><label><input type="checkbox" data-k="lort7l101l32"><span>On PRO with 2 boosted campaigns, the <strong>oldest</strong> stays free and the newer one is the 50-credit charge.</span></label></li>
+<li><label><input type="checkbox" data-k="au9e821029m1"><span>Every "upgrade" refusal has a real clickable <strong>"Choose a plan"</strong> link to <code>/pricing</code>. Check the wizard, the boost panel, and the boosted-picker page.</span></label></li>
+<li><label><input type="checkbox" data-k="13n80q613cl6"><span>Check spacing in that copy: <strong>"2 of your plan's"</strong> not "2of", <strong>"50 credits a month"</strong> not "50credits".</span></label></li>
+</ul>
+<hr>
+<h1 class="sec" id="s8">4 · Support and Discord<span class="secprog" data-for="s8"></span></h1>
+<h3><code>/support</code></h3>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="z1lczuvo2a2n"><span>FAQs expand and collapse.</span></label></li>
+<li><label><input type="checkbox" data-k="1q16yob1m8yy"><span>The <strong>bug and feedback form</strong> offers four types: <strong>Bug</strong>, <strong>Feature Request</strong>, <strong>Usability</strong>, <strong>Other</strong>. Submit one of each, with and without a screenshot.</span></label></li>
+<li><label><input type="checkbox" data-k="7yzawxjmgg6h"><span>Success screen offers an "ask in Discord" button going to the same place as the card at the top.</span></label></li>
+</ul>
+<h3>Discord — three states, one button each</h3>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="1lhuxky1b2or"><span><strong>Not linked</strong> → one button, <strong>"Connect Discord"</strong>. There must <strong>not</strong> be a second "join server" button.</span></label></li>
+<li><label><input type="checkbox" data-k="1ugpud91ix00"><span><strong>Linked, channel ready</strong> → <strong>"Open your support channel"</strong>, deep-linking into your private channel.</span></label></li>
+<li><label><input type="checkbox" data-k="1hi97n41szv8"><span><strong>Linked, no channel yet</strong> → <strong>"Open Discord"</strong> with the invite. <strong>This state is a legitimate wait of up to 10 minutes</strong> — a background job creates the channel. Do not report it as missing inside that window.</span></label></li>
+<li><label><input type="checkbox" data-k="xfcr3roez5bn"><span>Onboarding has a Discord-join step reflecting real membership.</span></label></li>
+<li><label><input type="checkbox" data-k="1ilgi7x4ptrh"><span><code>/remind</code> and <code>/note</code> in the server: if they do not appear in the picker, that is <strong>probably not a code bug</strong> — the commands must be registered manually per server. Check before filing.</span></label></li>
+</ul>
+<hr>
+<h1 class="sec" id="s9">5 · Org, admin, editor<span class="secprog" data-for="s9"></span></h1>
+<h3>⚠️ Two different impersonations — do not confuse them</h3>
+<ul>
+<li><strong>"View as"</strong> (org leader previewing a member) is <strong>read-only by design</strong>. Every save is blocked. <strong>A bug found this way is inconclusive</strong> and must be retried as the real account.</li>
+<li><strong>"Log in as"</strong> (Admin → Manage) is <strong>full act-as</strong>, and writes go through normally. A bug found this way is real.</li>
+</ul>
+<h3>Admin</h3>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="9l1vtg1ayo29"><span>Admin pages need the ADMIN role; a normal account gets a clear "Admin only" message, not a crash.</span></label></li>
+<li><label><input type="checkbox" data-k="yqgzdc1opb75"><span>"Log in as" a creator, make a real edit — it should actually save.</span></label></li>
+<li><label><input type="checkbox" data-k="1pwpkeq1s8hi"><span>Destructive actions each confirm first: delete user, delete brand, demote yourself.</span></label></li>
+<li><label><input type="checkbox" data-k="1lymhis1y6es"><span>The edit job queue lives inside the <strong>Editors</strong> tab. There is no separate Jobs tab — do not look for one.</span></label></li>
+</ul>
+<h3>Brand and community</h3>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="1071pbdh91lj"><span>Brand dashboard tiles: <strong>Videos, Views, Qualified, Audience, Payouts</strong>. Community swaps in <strong>Members</strong> and has <strong>no</strong> Qualified tile.</span></label></li>
+<li><label><input type="checkbox" data-k="wxtg7qhftewn"><span>Range tabs (All time / Day / Week / Month / Cycle) all load data.</span></label></li>
+<li><label><input type="checkbox" data-k="1sxjyci1xb2x"><span>Set a reminder on a creator due today, then open the dashboard — it should appear. If a creator belongs to two orgs, a reminder from one must <strong>not</strong> show to the other.</span></label></li>
+<li><label><input type="checkbox" data-k="heioqx1wjfeh"><span>Team management lives on the <strong>team</strong> page, not a separate members page.</span></label></li>
+</ul>
+<h3>Editors</h3>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="3ltpz2121ut7"><span><code>/editor/orgs</code> offers both <strong>apply to a team</strong> and <strong>join by code</strong>. Try an invalid code and an expired one.</span></label></li>
+<li><label><input type="checkbox" data-k="pkhh5m32yrfp"><span>Accept one application and decline another from the org side; confirm the editor sees the result.</span></label></li>
+<li><label><input type="checkbox" data-k="1b0gbfy1ygqy"><span><strong>Withdrawals require Discord.</strong> Try with Discord unlinked, then linked but not in the server, then fully joined. Each has its own message, and a withdrawal only ever <strong>requests</strong> — no money moves from that page.</span></label></li>
+</ul>
+<h3>Not there on purpose</h3>
+<p><strong>VA warmup is deleted.</strong> No warmup routes exist. If you know it from production, do not go looking. The <em>word</em> "warmup" still appears elsewhere legitimately.</p>
+<hr>
+<h1 class="sec" id="s10">6 · Creator core<span class="secprog" data-for="s10"></span></h1>
+<p>Everything a creator touches before org/admin/editor work. Use <strong>http://localhost:3000</strong> from the ripple-v2 worktree (see <strong>Start here</strong> for accounts and the wrong-port trap). Log in with the four test accounts there unless a step says to sign up fresh.</p>
+<p><strong>Mark <code>[NEW]</code> / <code>[CHANGED]</code></strong> against commit <code>74ea92b1</code> — the baseline the old plan used. Epic <code>d896e341</code> is current.</p>
+<hr>
+<h3>Sign up and login</h3>
+<p><strong><code>/register</code></strong> — creator-only public sign-up. Brands and communities are provisioned by the team, never self-created here.</p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="15b472gy3i8a"><span>Eyebrow reads <strong>"Creator sign-up"</strong> (or <strong>"Editor sign-up"</strong> when <code>?callbackUrl=/become-editor</code>).</span></label></li>
+<li><label><input type="checkbox" data-k="arq26zbbhr5k"><span>Password under 8 characters is refused <strong>client-side</strong> with <code>Password must be at least 8 characters</code> — no round-trip.</span></label></li>
+<li><label><input type="checkbox" data-k="nyiyx2va45wa"><span>Invalid email format gets a plain-English message, not a server 400.</span></label></li>
+<li><label><input type="checkbox" data-k="wfphdyeqk0z4"><span>Duplicate email → <strong>409</strong> path: the UI offers sign-in, not a silent failure.</span></label></li>
+<li><label><input type="checkbox" data-k="l1ith5bv9un"><span><strong><code>?plan=lite|pro|max</code></strong> on the URL: heading mentions the tier; after verify the server-echoed plan drives routing to <strong><code>/pricing?plan=&lt;tier&gt;</code></strong> when there is no <code>callbackUrl</code>. <code>[CHANGED]</code></span></label></li>
+<li><label><input type="checkbox" data-k="1t6rsz4h5aom"><span><strong><code>?inviteToken=...</code></strong> is stashed and auto-accepted once authenticated — works for email and Google alike.</span></label></li>
+<li><label><input type="checkbox" data-k="oxv82t1emir0"><span>Verify step: 6-digit code input; resend shows a <strong>neutral</strong> notice (anti-enumeration — the API always returns 200). A <strong>429</strong> shows a wait message and cooldown; a <strong>5xx</strong> shows failure <strong>without</strong> arming the cooldown.</span></label></li>
+<li><label><input type="checkbox" data-k="1djsmt21nd2o"><span>After verify, auto sign-in runs. If that fails (wrong password vs an old unverified row), you land on <strong><code>/login?verified=1</code></strong>, not back on register where you'd 409.</span></label></li>
+<li><label><input type="checkbox" data-k="1xq3atn1kv2q"><span>Google sign-up button present; behaves like email path for invite tokens.</span></label></li>
+</ul>
+<p><strong><code>/login</code></strong> — shared <code>LoginForm</code>; this page owns post-auth routing only.</p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="138xahha6g8g"><span>Eyebrow <strong>"Creator access"</strong>, description <strong>"Sign in to your account"</strong>.</span></label></li>
+<li><label><input type="checkbox" data-k="1miue7nilo9n"><span>Default <code>callbackUrl</code> when absent: <strong><code>/posts/create</code></strong> (Auto Poster), not <code>/dashboard</code>. <code>[CHANGED]</code></span></label></li>
+<li><label><input type="checkbox" data-k="r0ps1p1ht0eh"><span>A <strong>BRAND</strong> session is signed out immediately and bounced to <strong><code>/login/brand</code></strong> with the internal callback preserved when present — dual-account bridge must survive.</span></label></li>
+<li><label><input type="checkbox" data-k="ezybmk179hmo"><span>VA/editor/coaching landings use <strong><code>resolveLoginRedirect</code></strong> — same rule as middleware, so login and deep links cannot drift.</span></label></li>
+<li><label><input type="checkbox" data-k="1reh9s71tbxv"><span>Footer link <strong>"Looking for Brand login?"</strong> → <code>/login/brand</code>.</span></label></li>
+<li><label><input type="checkbox" data-k="121jro71x24z"><span>Wrong password and rate-limit share the same message locally — wait it out; not a code bug (see <strong>Do not file these as bugs</strong>).</span></label></li>
+<li><label><input type="checkbox" data-k="1q8w21k1qgjp"><span>2FA is off locally — no code can arrive. Do not enable it here.</span></label></li>
+</ul>
+<hr>
+<h3>Onboarding and first landing</h3>
+<p>New creators are <strong>no longer forced</strong> through <code>/onboarding</code>. <code>AppLayout</code> auto-completes <code>onboardingCompleted</code> and sends them to Auto Poster; the wizard remains for <strong>Settings → Replay Setup Guide</strong>. <code>[CHANGED]</code></p>
+<p><strong>First login (fresh account or <code>trial@ripplelocal.test</code>)</strong></p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="n2p99ibqqwaz"><span>Lands on <strong><code>/posts/create</code></strong> (tab <strong>New video</strong>), not <code>/onboarding</code> and not <code>/dashboard</code>. <code>[CHANGED]</code></span></label></li>
+<li><label><input type="checkbox" data-k="1pvifw10jsqy"><span>The inline <strong>setup roadmap card</strong> appears (dashboard + Auto Poster) until the <strong>plan</strong> step completes — see Roadmap below.</span></label></li>
+<li><label><input type="checkbox" data-k="wp047y1nd06e"><span><strong><code>focusMode</code></strong> greys sidebar items that wait on roadmap steps; it clears when <strong><code>plannedPostCount &gt; 0</code></strong>, not when you publish. <code>[CHANGED]</code></span></label></li>
+</ul>
+<p><strong><code>/onboarding</code></strong> (replay only — Settings re-arms the flag first)</p>
+<p>Six steps when replayed; resumable via localStorage + existing campaign detection.</p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="268hq51xpiml"><span>Step 1 — join an open campaign or create your own.</span></label></li>
+<li><label><input type="checkbox" data-k="1rs0sb7zcry9"><span>Steps 2–4 — default hashtags, daily video limit, pay structure (base + view bonuses). Brand replicas skip to accounts after step 1.</span></label></li>
+<li><label><input type="checkbox" data-k="1oxojk91umy4"><span>Step 5 — connect Instagram/TikTok (<strong>skippable</strong>).</span></label></li>
+<li><label><input type="checkbox" data-k="kz2j8c1e42g8"><span>Step 6 — tour cards mention campaign page, Auto Poster, finances; <strong>Drive is optional</strong> in copy — never required. <code>[CHANGED]</code></span></label></li>
+<li><label><input type="checkbox" data-k="1e0qu16mxeke"><span><strong>Skip</strong> and <strong>Finish</strong> both PATCH <code>/api/user/onboarding-complete</code> and route home (finish → campaign page when one exists).</span></label></li>
+<li><label><input type="checkbox" data-k="1aa3zhy1ts1j"><span>Already-completed visit (without replay) bounces to Auto Poster.</span></label></li>
+</ul>
+<hr>
+<h3><code>/pricing</code></h3>
+<p>Ungated checkout surface — still sells <strong>Lite, Pro, Max</strong> even though the landing page stopped advertising Lite (standing revenue decision). <code>[CHANGED]</code></p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="1d3ieco5ak84"><span>Heading <strong>"Pick your plan"</strong>; trial line uses the shared <strong><code>TRIAL_LIMIT_SENTENCE</code></strong> from <code>app/trial-copy.ts</code> — must match section 3 (5 posts, no clock).</span></label></li>
+<li><label><input type="checkbox" data-k="1dyakn4462ob"><span>Green badge: <strong>"Free trial: full Max access, no card required"</strong>.</span></label></li>
+<li><label><input type="checkbox" data-k="5lrr7m18l2j0"><span><strong><code>PLAN_RAILS_SUMMARY</code></strong> line present — API posting is free on every plan; credit numbers are not your posting budget.</span></label></li>
+<li><label><input type="checkbox" data-k="15l2v76sxwp6"><span>Monthly/yearly toggle; yearly shows <strong>save up to {ANNUAL_DISCOUNT_PERCENT_MAX}%</strong>.</span></label></li>
+<li><label><input type="checkbox" data-k="c439vi1qfm4l"><span>Three cards: <strong>Ripple Lite</strong> (Entry), <strong>Creator Pro</strong> (Most Popular), <strong>Ripple Max</strong> (Power Creator). Prices read <strong><code>$49 / $149 / $349</code></strong> monthly basis with UGC-video framing.</span></label></li>
+<li><label><input type="checkbox" data-k="1bszx6j15yyv"><span><strong><code>?plan=</code></strong> from signup highlights the matching card border (<code>data-testid="pricing-card-chosen"</code>).</span></label></li>
+<li><label><input type="checkbox" data-k="1ay5lzmyz7u6"><span>Logged out: first upgrade click → <strong><code>/login?callbackUrl=/pricing?plan=…&amp;interval=…</code></strong>, not a native alert. <code>[CHANGED]</code></span></label></li>
+<li><label><input type="checkbox" data-k="mer48y1ichxk"><span>Logged in, no Stripe key: checkout error in-page (<code>data-testid="pricing-checkout-error"</code>), <strong>not</strong> an alert. No redirect happens.</span></label></li>
+<li><label><input type="checkbox" data-k="1u000smsip38"><span><strong>Already subscribed</strong> → <code>/dashboard</code>.</span></label></li>
+<li><label><input type="checkbox" data-k="1opdhlojycfi"><span>A refusal with <code>nextHref</code> (e.g. step-down) <strong>navigates</strong> — does not only paint red text.</span></label></li>
+<li><label><input type="checkbox" data-k="omuu9j1f1k0q"><span>Back link top-left → <strong>Settings</strong> (not home).</span></label></li>
+</ul>
+<p><strong><code>/pricing/decide</code></strong> — trial exhausted wall; same tier list, same rails copy. Reach it by spending 5 trial posts on <code>trial@ripplelocal.test</code>.</p>
+<hr>
+<h3>Dashboard (<code>/dashboard</code>)</h3>
+<p>Creator analytics home. <strong>Locked</strong> until roadmap <strong>plan</strong> step completes (<code>focusMode</code>) — sidebar <strong>Analytics</strong> greys with <strong><code>Locked: Open your planner to unlock</code></strong>. <code>[CHANGED]</code></p>
+<p><strong>While gated (<code>easonjiangabc@gmail.com</code> with zero planner rows, or impersonate an incomplete creator read-only)</strong></p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="i6cs359iu88f"><span>Page shows <strong>"Complete your roadmap … to unlock your full dashboard"</strong> — not empty charts pretending to be broken.</span></label></li>
+<li><label><input type="checkbox" data-k="15tqh7fyxwt5"><span>Under <strong>View as</strong>, the leader sees the creator's real dashboard <strong>without</strong> the gate — read-only saves still blocked (section 5).</span></label></li>
+</ul>
+<p><strong>Unlocked (<code>easonjiang.business@gmail.com</code> or after opening planner once)</strong></p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="17gh8snn3r9u"><span>Greeting uses first name; impersonation shows <strong>creator</strong> name, not leader.</span></label></li>
+<li><label><input type="checkbox" data-k="kyw37n42ell5"><span><strong>Page-level range</strong> tabs: All time / Day / Week / Month / Cycle (+ custom picker). Switching range refetches <strong>stats, views-by-campaign, top videos, earnings bands</strong> together. <code>[NEW]</code></span></label></li>
+<li><label><input type="checkbox" data-k="15enzp21uqpr"><span>Stat strip: scheduled, published today/week, failed, views, likes, earnings, etc. — numbers animate; strip shows subtle loading on range change, not infinite spinners.</span></label></li>
+<li><label><input type="checkbox" data-k="1dg5fo71t5ao"><span><strong>Refresh Views</strong> button (post-roadmap only): respects daily cap; toast names count refreshed; does not appear during <code>focusMode</code>.</span></label></li>
+<li><label><input type="checkbox" data-k="97upfr1eiqdc"><span><strong>Views by Campaign</strong> chart follows the page range (its old 7d/30d/90d picker is gone). <code>[CHANGED]</code></span></label></li>
+<li><label><input type="checkbox" data-k="9z0d9p1dwuyj"><span><strong>Consistency heatmap</strong>, <strong>Top videos</strong>, <strong>Latest posts</strong>, <strong>Earnings over time</strong>, platform-mix bands — all load; empty states are explicit, not errors.</span></label></li>
+<li><label><input type="checkbox" data-k="5mznv41bb70h"><span><strong>Instagram (last 30 days)</strong> widget: hidden entirely for PFM-only IG (not a bogus "Connect" prompt). With a Business IG + direct token, shows Reach / Engagement / Profile Taps / Net Followers. <code>[NEW]</code></span></label></li>
+<li><label><input type="checkbox" data-k="yu346c1nu92w"><span><strong><code>?upgraded=true</code></strong> once: confetti + <strong>"Welcome to Pro!"</strong> toast, then URL cleans itself.</span></label></li>
+<li><label><input type="checkbox" data-k="143aku91sc4l"><span>Roadmap card on dashboard (unless hidden in Settings) mirrors <code>/roadmap</code> progress.</span></label></li>
+</ul>
+<hr>
+<h3>Auto Poster (<code>/posts/create</code>)</h3>
+<p>Creator home. Three tabs — <strong><code>?tab=new|planner|campaigns</code></strong>; unknown/absent → <strong>new</strong>. <code>[CHANGED]</code></p>
+<p><strong>Header</strong></p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="68cb5i16lmlk"><span>Title <strong>Auto Poster</strong> (no subtitle — removed on purpose).</span></label></li>
+<li><label><input type="checkbox" data-k="lja55u10p6fd"><span>Tabs: <strong>New video</strong> · <strong>Planner</strong> · <strong>Campaigns</strong>. Calendar is <strong>not</strong> a tab.</span></label></li>
+<li><label><input type="checkbox" data-k="1slk45q3ygng"><span><strong>Your accounts</strong> button opens the accounts modal — the <strong>only</strong> entry to Drive autoposting (no standalone Drive header button). <code>[CHANGED]</code></span></label></li>
+<li><label><input type="checkbox" data-k="19so0dqzg9ma"><span><strong><code>?accounts=1</code></strong> opens that modal (OAuth return target). Success toasts from <code>?success=</code> query params.</span></label></li>
+<li><label><input type="checkbox" data-k="64vh081dop28"><span><strong><code>?post=&lt;id&gt;</code></strong> opens the planner slideout on that row once — closing it must not reopen on re-render.</span></label></li>
+<li><label><input type="checkbox" data-k="2qhr8iiiz3lr"><span>PRO/MAX: credit balance card when metered; ADMIN never shows a number here (sidebar may say Unlimited).</span></label></li>
+</ul>
+<p><strong>New video tab — <code>NewVideoComposer</code></strong></p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="xx6hlaeg6f8c"><span>Inline <strong>Post</strong> vs <strong>Plan</strong> choice — not behind a modal.</span></label></li>
+<li><label><input type="checkbox" data-k="n32wnutsfkqr"><span><strong>Post</strong> path: campaign (when &gt;1) → video upload → platforms/compliance → caption/hashtags → schedule/publish. One screen per decision.</span></label></li>
+<li><label><input type="checkbox" data-k="10n8rztg2yk4"><span><strong>Plan</strong> path: campaign → reference (optional, never blocks) → <strong>auto-edit toggle</strong> then assets (toggle ON <strong>requires</strong> material; OFF hides upload) → caption → platforms → schedule. <code>[CHANGED]</code></span></label></li>
+<li><label><input type="checkbox" data-k="19q107k5do4o"><span>LITE: editing step <strong>greyed/refused</strong> with upgrade copy — not silently skipped after flash. <code>[CHANGED]</code></span></label></li>
+<li><label><input type="checkbox" data-k="1vvtgs97sqxp"><span>No connected account on any campaign: first-run checklist replaces composer <strong>only</strong> when planner is also empty — established creators with posts keep their planner and see a <strong>reconnect banner</strong> instead. <code>[CHANGED]</code></span></label></li>
+<li><label><input type="checkbox" data-k="1cfm6qm1fmc9"><span>Draft rows are <strong>not</strong> pre-created on tab open — no wall of <code>(untitled)</code> placeholders.</span></label></li>
+<li><label><input type="checkbox" data-k="10sw5lt1w23k"><span>Publishing/scheduling blocked locally without <strong>≥1 linked account on a campaign</strong>; server agrees (<code>require-linked-account-campaign</code>).</span></label></li>
+</ul>
+<p><strong>Bulk flows (composer footer — Plan or Post)</strong></p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="tsnljl1dhwvs"><span><strong>Bulk plan</strong> and <strong>bulk post</strong> entry points visible when software features available (PRO/MAX/LITE paying; not trial-only gate wording).</span></label></li>
+<li><label><input type="checkbox" data-k="1inz9blecqzf"><span>Auto-edit <strong>toggle on screen ①</strong> (material upload), not per-row on screen ③. <code>[NEW]</code></span></label></li>
+<li><label><input type="checkbox" data-k="15f14331ykbe"><span>With toggle <strong>ON</strong>: <strong>Organise</strong> screen — drag or <code>&lt;select&gt;</code> assigns each clip to exactly one video; empty video blocks Continue; leftover unassigned material warns but does not block. <code>[NEW]</code></span></label></li>
+<li><label><input type="checkbox" data-k="2rdza4brw6oo"><span>With toggle <strong>OFF</strong>: each file becomes its own planner row — no organiser, no editor charge.</span></label></li>
+<li><label><input type="checkbox" data-k="ec6eqx1feqqz"><span>Schedule screen with auto-edit ON: batch-level <strong>"Reference link for all N"</strong> (required) + optional editor notes; per-row UGC deal override when multiple campaigns. <code>[CHANGED]</code> — composer still sends <strong>one</strong> batch reference; see <strong>Bulk editing reference</strong> below for per-video override surfaces.</span></label></li>
+<li><label><input type="checkbox" data-k="1uaxzzm3eqhv"><span>Results screen: per-row success/failure; retry only failed rows; <strong>no</strong> second credit charge on replay (<code>batchRunId</code>).</span></label></li>
+</ul>
+<p><strong>Planner tab</strong></p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="1107ubz1bcjn"><span>First-run checklist when same gate as composer (no linked accounts + empty planner).</span></label></li>
+<li><label><input type="checkbox" data-k="13b0o6t12e88"><span>Otherwise <strong><code>PostPlannerTable</code></strong>: grouped by creative phase (Not started / Filming / Editing / Posted), status badge secondary, boosted mark on boosted campaigns.</span></label></li>
+<li><label><input type="checkbox" data-k="d9kfxe1spvti"><span><strong>Group &amp; Sort</strong> menu includes <strong>List ↔ Calendar</strong> view — no standalone segmented control. <code>[CHANGED]</code></span></label></li>
+<li><label><input type="checkbox" data-k="ulfu761yidjj"><span>Row click opens <strong><code>PlannerSlideout</code></strong> (editing lives here — not <code>/posts/[id]</code> for creators).</span></label></li>
+<li><label><input type="checkbox" data-k="1b2l27wxuk2s"><span>Drag between phases works; optimistic UI rolls back on failure with toast.</span></label></li>
+<li><label><input type="checkbox" data-k="4gswmg1lfywm"><span>Calendar view: horizontal scroll contained — page body must not scroll sideways at 390px.</span></label></li>
+<li><label><input type="checkbox" data-k="175qklorw64u"><span>Empty planner with accounts linked: <strong>trending inspiration strip</strong>, not the first-run checklist.</span></label></li>
+</ul>
+<p><strong>Campaigns tab</strong></p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="o0o2rj1akfdu"><span>Same body as <strong><code>/campaigns</code></strong> (<code>CampaignsPageContent</code>) without a second <code>&lt;h1&gt;</code>.</span></label></li>
+<li><label><input type="checkbox" data-k="18zoc181x0j4"><span>Join / Create modals, archived section, delete confirm — all reachable here.</span></label></li>
+</ul>
+<hr>
+<h3>Bulk editing — reference video per video</h3>
+<p>Two surfaces share <strong><code>POST /api/posts/batch-plan</code></strong>. Resolution rule everywhere: <strong>this video's link, else the batch default</strong>. <code>[NEW]</code></p>
+<p><strong><code>/auto-edit</code> → bulk send form</strong> (primary per-video UI)</p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="13bvxwq1p586"><span>Optional <strong>batch default</strong> reference at top — one paste can cover every tray.</span></label></li>
+<li><label><input type="checkbox" data-k="hd1qq03n273q"><span>Each <strong>video group</strong> has its own <strong>"Reference video link for this video"</strong> field (<code>data-testid="auto-edit-bulk-group-reference-{n}"</code>).</span></label></li>
+<li><label><input type="checkbox" data-k="1ty026b8j1gd"><span>Placeholder when batch default set: <strong>leave empty to use the batch default</strong>.</span></label></li>
+<li><label><input type="checkbox" data-k="acrw1f13n5r1"><span>Submit disabled until <strong>every group with material</strong> resolves to a valid http(s) URL (own or default).</span></label></li>
+<li><label><input type="checkbox" data-k="e341fik9ya2c"><span>Server refusal <strong><code>NO_REFERENCE_VIDEO</code></strong> marks the specific trays <strong><code>This video needs a reference link.</code></strong> — not a generic batch error.</span></label></li>
+<li><label><input type="checkbox" data-k="ipvs1sjpu2i"><span>Send two groups with <strong>different</strong> links, no batch default — both edit requests persist <strong>different</strong> <code>referenceVideoId</code> values.</span></label></li>
+</ul>
+<p><strong>Composer bulk plan (auto-edit ON)</strong></p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="bn7p3r1bthli"><span>Organiser + schedule path still exposes <strong>one</strong> batch reference field — all videos in the batch share it unless you test via <code>/auto-edit</code>. <code>[CHANGED]</code> — API accepts per-item overrides; composer UI has not caught up. <strong>Do not file "API wrong"</strong> if <code>/auto-edit</code> passes but composer sends one link — file <strong>inconsistency between surfaces</strong> only if product intent is parity.</span></label></li>
+</ul>
+<p><strong>Single Post plan path</strong></p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="1ghq6r2hfn57"><span>One reference per row — unchanged; optional on Post, required when auto-edit assets are sent.</span></label></li>
+</ul>
+<hr>
+<h3><code>/auto-edit</code> (Editing)</h3>
+<p>Nav item <strong>Editing</strong> → <strong><code>/auto-edit</code></strong> — deliveries library for all edit jobs, including standalone ones with no planner row. <code>[NEW]</code></p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="1izzvh31w0o2"><span>LITE sees plan refusal / upgrade — not an empty queue pretending the feature does not exist.</span></label></li>
+<li><label><input type="checkbox" data-k="19od9pv1wm38"><span>Single-send and bulk-send forms; bulk behavior covered above.</span></label></li>
+<li><label><input type="checkbox" data-k="tmh006o8ibro"><span>In-queue rows link back to planner slideout when tied to a post.</span></label></li>
+</ul>
+<hr>
+<h3>Campaigns</h3>
+<p><strong><code>/campaigns</code></strong> and Auto Poster tab share one UI.</p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="1yljzua148yx"><span><strong>New Campaign</strong> modal: tabs <strong>Join a campaign</strong> | <strong>Create your own</strong>; join list searchable; pay summary line on join cards (<code>$/video</code>, CPM, caps).</span></label></li>
+<li><label><input type="checkbox" data-k="5mp5xi7e2mkf"><span><strong>Join with code</strong> modal from index; invalid/expired codes show clear errors.</span></label></li>
+<li><label><input type="checkbox" data-k="1uykguy5q5sx"><span>Active vs <strong>archived</strong> sections; archived read-only with reactivate path on detail page.</span></label></li>
+<li><label><input type="checkbox" data-k="1au5qhkbs3zj"><span>Delete confirms by name; cannot delete with scheduled posts without refusal.</span></label></li>
+</ul>
+<p><strong><code>/campaigns/[id]</code></strong> — campaign home</p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="1du02811iqc0"><span>Stat cards, pay structure, connected accounts grid, scheduled posts (paginated, 5 per page).</span></label></li>
+<li><label><input type="checkbox" data-k="18yf2b61vou3"><span><strong>Boosted</strong> campaigns: boost panel, partner-call copy for handoff plans; <strong>BOOSTED</strong> empty accounts message when partner must connect.</span></label></li>
+<li><label><input type="checkbox" data-k="1jn8y0m17sa2"><span>OAuth connect uses popup fallback; bound-elsewhere card when account lives on another campaign.</span></label></li>
+<li><label><input type="checkbox" data-k="18zue771fk3z"><span><strong>Required platforms</strong> nudge when brand mandates IG/TikTok/etc.</span></label></li>
+<li><label><input type="checkbox" data-k="aj0e6y1enhph"><span>Inspiration section, documents, leaderboard, analytics tabs load without crash.</span></label></li>
+<li><label><input type="checkbox" data-k="16wl5k7l1rhl"><span><strong>Community</strong> org campaigns never appear in Auto Poster pickers — metrics-only. <code>[CHANGED]</code></span></label></li>
+</ul>
+<hr>
+<h3>Videos and the row slideout</h3>
+<p>There is no separate <strong>Videos</strong> nav route for creators — videos live on planner rows, campaign post lists, and dashboard <strong>Top videos</strong>.</p>
+<p><strong><code>PlannerSlideout</code></strong> (click row or <code>?post=</code>)</p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="1e1b5jx1lios"><span>Full post editor: video, caption, hashtags, platforms, schedule, reference/inspiration, edit-request panel, review links.</span></label></li>
+<li><label><input type="checkbox" data-k="1rjqliuvfdtm"><span>YouTube <strong>made for kids</strong> required per post — no silent default.</span></label></li>
+<li><label><input type="checkbox" data-k="cbjy6a1igbzv"><span>Boosted campaign posts show boosted mark; premium rail follows <strong>campaign</strong> fulfilment, not a per-post toggle. <code>[CHANGED]</code></span></label></li>
+<li><label><input type="checkbox" data-k="1q9w5lt1hi2t"><span>Read-only under <strong>View as</strong> — every save blocked with clear message.</span></label></li>
+</ul>
+<p><strong><code>/posts/[id]</code></strong></p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="1kip5szjmje7"><span>Still exists for deep links but creator UX expects slideout; page should redirect or mirror without duplicating broken flows.</span></label></li>
+</ul>
+<hr>
+<h3>Roadmap (<code>/roadmap</code>)</h3>
+<p>Permanent checklist page — stays after 100%. <code>[NEW]</code></p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="1dre161gj6g2"><span>Heading <strong>"Your roadmap"</strong>; subcopy <strong>"Everything to set up on Ripple, in order. This page stays here once you're done."</strong></span></label></li>
+<li><label><input type="checkbox" data-k="fj42crwh3w6j"><span>Progress trail + <strong>Continue:</strong> CTA on <code>nextStep</code> (never points at an <strong>optional</strong> Discord outage row).</span></label></li>
+<li><label><input type="checkbox" data-k="11zr1t7kuyms"><span>Steps (when configured): <strong>Join Discord</strong> → <strong>Set up campaign</strong> → <strong>Partner call</strong> (boosted + booking URL only) → <strong>Connect accounts</strong> → <strong>Open planner</strong> → <strong>Publish first video</strong>. <strong>No Drive step.</strong> <code>[CHANGED]</code></span></label></li>
+<li><label><input type="checkbox" data-k="gj9a0kmhw1x9"><span>Discord step: mandatory when bot configured; <strong>optional</strong> (shown, not enforced) when membership check is indeterminate — must not lock the whole app. <code>[NEW]</code></span></label></li>
+<li><label><input type="checkbox" data-k="1lx6v82a4wtf"><span>Partner-call step skipped unless a live <strong>boosted</strong> campaign + booking URL. <code>[CHANGED]</code></span></label></li>
+<li><label><input type="checkbox" data-k="tr8d2wjp5vda"><span><strong>Connect accounts</strong> CTA → <strong><code>/posts/create?accounts=1</code></strong> (modal), not <code>/accounts</code> (route gone). <code>[CHANGED]</code></span></label></li>
+<li><label><input type="checkbox" data-k="fcf3bxotab2y"><span><strong>Open planner</strong> → <strong><code>/posts/create?tab=planner</code></strong> — bare <code>/posts/create</code> lands on composer, so this query param is load-bearing. <code>[CHANGED]</code></span></label></li>
+<li><label><input type="checkbox" data-k="1nqj0ni5ntob"><span><strong>Publish</strong> → <strong><code>/posts/create?tab=new</code></strong>.</span></label></li>
+</ul>
+<p><strong>Admin-attached step media</strong> — not completion signals. <code>[NEW]</code></p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="1bnturif9d83"><span>When an admin attached a platform-org <strong>Lesson</strong>, step shows <strong><code>CreatorStepMediaBlock</code></strong>: inline <strong>video</strong> player when signed URL exists, <strong>Open the PDF</strong>, written notes, <strong>Links</strong> list, library attachments.</span></label></li>
+<li><label><input type="checkbox" data-k="qfmccz1a3cgo"><span>Legacy <strong><code>mediaUrl</code></strong> only (http(s)): renders <code>&lt;video&gt;</code> for <code>.mp4</code>-like URLs, link for PDF/unknown hosts — never <code>javascript:</code> or <code>/local</code> paths.</span></label></li>
+<li><label><input type="checkbox" data-k="1clmu5e1wbhp"><span>Watching/reading media <strong>does not</strong> tick the step — only live product state does.</span></label></li>
+<li><label><input type="checkbox" data-k="1gtd58apwc18"><span>Untouched deployment: no media block on any step.</span></label></li>
+</ul>
+<p><strong>Nav locks from roadmap</strong></p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="1flotil1r057"><span>Until <strong>plan</strong> done: <strong>Analytics</strong> (<code>/dashboard</code>), <strong>Tools</strong>, <strong>Inspiration</strong>, <strong>Finances</strong>, <strong>Referrals</strong>, portfolio — locked with <strong><code>Locked: &lt;step title&gt; to unlock</code></strong>.</span></label></li>
+<li><label><input type="checkbox" data-k="108ccdl9mjj0"><span><strong><code>/posts/create</code></strong> itself is <strong>never</strong> locked; <strong><code>/roadmap</code></strong>, <strong><code>/pricing</code></strong>, <strong><code>/settings</code></strong> never gated.</span></label></li>
+<li><label><input type="checkbox" data-k="wzok3n1t5n1t"><span>Accounts modal locked on <strong>discord + campaign + partner-call</strong> when those steps apply — modal shows prerequisite copy, not a silent empty state. <code>[NEW]</code></span></label></li>
+</ul>
+<hr>
+<h3>Settings (<code>/settings</code>)</h3>
+<p>One page, facet tabs for dual accounts (Creator / Brand / Community). <code>[CHANGED]</code></p>
+<p><strong>Ungated cards (top of page)</strong></p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="y1xoge139pw"><span><strong>DiscordConnectionCard</strong> — three states (section 4); OAuth callback always returns here with <code>?discord=</code>.</span></label></li>
+<li><label><input type="checkbox" data-k="cjqzmymp3o8l"><span><strong>PartnerCallCard</strong> — self-hides unless plan hands off to human <strong>and</strong> booking URL configured.</span></label></li>
+</ul>
+<p><strong>Creator facet</strong></p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="pijiz8uiiz8g"><span>Profile name, avatar upload, <strong>About you</strong> headline/bio.</span></label></li>
+<li><label><input type="checkbox" data-k="mjl0ao157zcx"><span>Password section; appearance toggle (light/dark).</span></label></li>
+<li><label><input type="checkbox" data-k="9ynctj33hu3p"><span>Email notifications toggles (post success/failure/reminder/performance).</span></label></li>
+<li><label><input type="checkbox" data-k="u917awx5x9ks"><span><strong>Plan &amp; billing</strong> card: effective plan vs raw column; <strong>Manage subscription</strong> when Stripe customer exists; stranded credits on <strong><code>/billing</code></strong> only for downgrades — not on <code>/credits</code> for LITE (section 2).</span></label></li>
+<li><label><input type="checkbox" data-k="e14xl9ssud1v"><span>Connected accounts list with token expiry warnings → <strong><code>/posts/create?accounts=1</code></strong>.</span></label></li>
+<li><label><input type="checkbox" data-k="m8ch9ta4vld3"><span>Editor roster (read-only assignments).</span></label></li>
+<li><label><input type="checkbox" data-k="kfbml51ldpdy"><span>Payouts / Connect Stripe when eligible.</span></label></li>
+<li><label><input type="checkbox" data-k="xrvnyh1bmlgm"><span><strong>Replay Setup Guide</strong> → PATCH onboarding incomplete → <strong><code>/onboarding</code></strong> wizard.</span></label></li>
+<li><label><input type="checkbox" data-k="1piya3ifmf8l"><span>Hide dashboard roadmap / todos toggles.</span></label></li>
+<li><label><input type="checkbox" data-k="16mdp8b10zad"><span>Delete account — type confirm phrase; irreversible.</span></label></li>
+</ul>
+<hr>
+<h3>Google Drive autoposting</h3>
+<p>Feature <strong>unchanged</strong>; entry <strong>moved</strong>. Not required for onboarding. <code>[CHANGED]</code></p>
+<p>Reach only: <strong>Auto Poster → Your accounts → Posting source</strong> (collapsed row in modal).</p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="1auh52s144fg"><span>Campaign picker excludes community orgs.</span></label></li>
+<li><label><input type="checkbox" data-k="10gt07114xbs"><span>Folder link or bare folder id accepted; bad charset → toast, not opaque 400.</span></label></li>
+<li><label><input type="checkbox" data-k="1orutrd1h6sm"><span>TikTok / YouTube / Instagram compliance blocks mirror single-post rules; folder-level defaults apply to auto-scheduled posts.</span></label></li>
+<li><label><input type="checkbox" data-k="nfie1l7wxqye"><span><strong>Caption mode</strong>: filename vs custom; custom max length enforced.</span></label></li>
+<li><label><input type="checkbox" data-k="mgyzmr10gdrr"><span>Watch folder <strong>pause / resume</strong>; legacy timezone auto-heal message when applicable.</span></label></li>
+<li><label><input type="checkbox" data-k="1ui3kebzwegz"><span>Ultra two-folder (<strong>RAW / READY</strong>) when plan requires — watcher imports from READY only.</span></label></li>
+<li><label><input type="checkbox" data-k="w1qwbqnfkoh0"><span>Trial/read-only: controls disabled with plan copy — not a crash.</span></label></li>
+<li><label><input type="checkbox" data-k="ssfbxm10iqbd"><span><strong><code>driveLinked: true</code></strong> on roadmap when a watch exists — informational only; no checklist tick for Drive.</span></label></li>
+</ul>
+<p><strong>Not bugs</strong></p>
+<ul class="tasks">
+<li><label><input type="checkbox" data-k="bts88t9i9y3p"><span>Uploads hit <strong>real S3</strong> — test clips are real objects.</span></label></li>
+<li><label><input type="checkbox" data-k="1vwj7bk1o4lf"><span>Worker cron does not run locally — folder may not ingest until worker is up; UI save still persists config.</span></label></li>
+<li><label><input type="checkbox" data-k="1xzoj4stjqyy"><span>No Stripe ⇒ no pack cards anywhere; Drive itself is not paywalled for LITE on software-feature gate. <code>[CHANGED]</code></span></label></li>
+</ul>
+<hr>
+<h3>Creator core — do not file these as bugs</h3>
+<div class="scroll"><table><thead><tr><th>Thing</th><th>Why</th></tr></thead><tbody><tr><td><strong>Forced <code>/onboarding</code> on signup</strong></td><td>Removed — Auto Poster is the front door. Wizard is replay-only. <code>[CHANGED]</code></td></tr><tr><td><strong>Missing <code>/accounts</code> route</strong></td><td>OAuth returns to <strong><code>?accounts=1</code></strong> on Auto Poster by design. <code>[CHANGED]</code></td></tr><tr><td><strong>Calendar not a top tab</strong></td><td>View inside Planner Group &amp; Sort menu. <code>[CHANGED]</code></td></tr><tr><td><strong>Dashboard locked early</strong></td><td>Until <strong>Open planner</strong> step — sidebar and page agree. <code>[CHANGED]</code></td></tr><tr><td><strong>PFM-only Instagram insights hidden</strong></td><td>Meta cannot authenticate PFM tokens — widget absent, not broken.</td></tr><tr><td><strong>Composer bulk = one reference field</strong></td><td><code>/auto-edit</code> bulk has per-video fields; composer batch still batch-default — know which surface you tested.</td></tr><tr><td><strong>Roadmap media does not complete steps</strong></td><td>Intentional — completion is live state only. <code>[NEW]</code></td></tr><tr><td><strong>Partner-call nav lock with mixed campaigns</strong></td><td>Aggregate lock — normal campaigns still post; boosted connect refused at OAuth either way.</td></tr><tr><td><strong>Discord step optional during outage</strong></td><td>Fail-open on infrastructure — step visible, not enforced. <code>[NEW]</code></td></tr></tbody></table></div>
+</div>
+
+<script>
+(function(){
+  var KEY = "ripple-v2-test-plan";
+  var boxes = Array.prototype.slice.call(document.querySelectorAll("input[type=checkbox]"));
+  var done = {};
+  try { done = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) { done = {}; }
+
+  function save(){
+    try { localStorage.setItem(KEY, JSON.stringify(done)); } catch (e) {}
+  }
+
+  function paintSections(){
+    // A section owns every checkbox between its heading and the next one.
+    var heads = Array.prototype.slice.call(document.querySelectorAll("h1.sec, h2.sec"));
+    heads.forEach(function(h, idx){
+      var stop = heads[idx + 1] || null;
+      var n = 0, c = 0, node = h;
+      while ((node = node.nextElementSibling) && node !== stop) {
+        var found = node.querySelectorAll ? node.querySelectorAll("input[type=checkbox]") : [];
+        for (var j = 0; j < found.length; j++) { n++; if (found[j].checked) c++; }
+      }
+      var tag = h.querySelector(".secprog");
+      if (!tag) return;
+      tag.textContent = n ? (c + "/" + n) : "";
+      tag.className = "secprog" + (n && c === n ? " done" : "");
+    });
+  }
+
+  function paint(){
+    var c = boxes.filter(function(b){ return b.checked; }).length;
+    document.getElementById("n").textContent = c;
+    document.getElementById("fill").style.width = boxes.length ? (c / boxes.length * 100) + "%" : "0%";
+    paintSections();
+  }
+
+  boxes.forEach(function(b){
+    if (done[b.dataset.k]) b.checked = true;
+    b.addEventListener("change", function(){
+      if (b.checked) done[b.dataset.k] = 1; else delete done[b.dataset.k];
+      save(); paint();
+    });
+  });
+
+  document.getElementById("reset").addEventListener("click", function(){
+    if (!confirm("Clear every tick on this page?")) return;
+    done = {}; save();
+    boxes.forEach(function(b){ b.checked = false; });
+    paint();
+  });
+
+  paint();
+})();
+</script>
