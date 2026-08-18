@@ -160,6 +160,12 @@ export default async function CommunityMemberViewPage({
     communityFields ?? {},
     "course",
   );
+  // Recorded calls tab follows the same master-block pattern as Course: a
+  // Course twin (kind=RECORDED_CALLS), fail OPEN on a missing row.
+  const recordedCallsEnabled = !isMemberBlockHidden(
+    communityFields ?? {},
+    "recorded-calls",
+  );
   const dashboardEnabled = !isMemberBlockHidden(
     communityFields ?? {},
     "dashboard",
@@ -186,6 +192,7 @@ export default async function CommunityMemberViewPage({
   if (requestedTab && isStudentNavTab(requestedTab)) {
     const visible = visibleStudentNavTabs({
       courseEnabled,
+      recordedCallsEnabled,
       opportunitiesEnabled,
       roadmapEnabled,
       todosAndWeeklyGoalsEnabled,
@@ -208,6 +215,7 @@ export default async function CommunityMemberViewPage({
           opportunitiesEnabled={opportunitiesEnabled}
           roadmapEnabled={roadmapEnabled}
           courseEnabled={courseEnabled}
+          recordedCallsEnabled={recordedCallsEnabled}
           todosAndWeeklyGoalsEnabled={todosAndWeeklyGoalsEnabled}
           showMemberDashboardRoadmap={showMemberDashboardRoadmap}
           showMemberDashboardTodos={showMemberDashboardTodos}

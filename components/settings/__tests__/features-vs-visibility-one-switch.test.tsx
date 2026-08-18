@@ -205,7 +205,14 @@ describe("creator navbar off still stops Features-gated jobs", () => {
         dashboardEnabled: false,
         resourcesEnabled: false,
       }),
-    ).toEqual(["course", "roadmap", "opportunities", "todos", "weekly-goals"]);
+    ).toEqual([
+      "course",
+      "recorded-calls",
+      "roadmap",
+      "opportunities",
+      "todos",
+      "weekly-goals",
+    ]);
   });
 
   it("todosAndWeeklyGoalsEnabled false hides both tabs even when team visibility is on", () => {

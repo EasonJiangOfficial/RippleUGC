@@ -17,6 +17,7 @@ import {
   ListChecks,
   Map as MapIcon,
   Target,
+  Video,
 } from "lucide-react";
 import { MemberLeaderboardClient } from "@/app/community-view/[communityId]/MemberLeaderboardClient";
 import { MemberCourseView } from "./MemberCourseView";
@@ -34,6 +35,7 @@ type Tab = StudentNavTabId;
 const ALL_TABS: { id: Tab; label: string; Icon: typeof GraduationCap }[] = [
   { id: "dashboard", label: "Dashboard", Icon: LayoutDashboard },
   { id: "course", label: "Course", Icon: GraduationCap },
+  { id: "recorded-calls", label: "Recorded calls", Icon: Video },
   { id: "roadmap", label: "Roadmap", Icon: MapIcon },
   { id: "opportunities", label: "Opportunities", Icon: Handshake },
   { id: "todos", label: "To-Dos", Icon: ListChecks },
@@ -54,6 +56,7 @@ const ALL_TABS: { id: Tab; label: string; Icon: typeof GraduationCap }[] = [
 function visibleTabs(flags: {
   opportunitiesEnabled: boolean;
   courseEnabled: boolean;
+  recordedCallsEnabled: boolean;
   roadmapEnabled: boolean;
   todosAndWeeklyGoalsEnabled: boolean;
   showMemberDashboardRoadmap: boolean;
@@ -89,6 +92,8 @@ interface CommunityMemberTabsProps {
    *  route also 404s, so nothing here is a CSS hide. Defaults true (fail open,
    *  matching roadmapEnabled) so existing callers/tests keep today's behavior. */
   courseEnabled?: boolean;
+  /** Member-view BLOCK for Recorded calls. Same master shape as Course. */
+  recordedCallsEnabled?: boolean;
   /** Org-level To-Dos + Weekly Goals MASTER toggle (Settings → Features,
    *  User.todosAndWeeklyGoalsEnabled). When false BOTH tabs are dropped
    *  entirely and `?tab=todos` / `?tab=weekly-goals` fall back to the first
@@ -111,6 +116,7 @@ export function CommunityMemberTabs({
   opportunitiesEnabled = true,
   roadmapEnabled = true,
   courseEnabled = true,
+  recordedCallsEnabled = true,
   todosAndWeeklyGoalsEnabled = true,
   showMemberDashboardRoadmap = true,
   showMemberDashboardTodos = true,
@@ -120,6 +126,7 @@ export function CommunityMemberTabs({
   const tabFlags = {
     opportunitiesEnabled,
     courseEnabled,
+    recordedCallsEnabled,
     roadmapEnabled,
     todosAndWeeklyGoalsEnabled,
     showMemberDashboardRoadmap,
@@ -150,6 +157,7 @@ export function CommunityMemberTabs({
     requested,
     opportunitiesEnabled,
     courseEnabled,
+    recordedCallsEnabled,
     roadmapEnabled,
     todosAndWeeklyGoalsEnabled,
     showMemberDashboardRoadmap,
@@ -190,6 +198,9 @@ export function CommunityMemberTabs({
       )}
       {tab === "course" && courseEnabled && (
         <MemberCourseView communityId={communityId} />
+      )}
+      {tab === "recorded-calls" && recordedCallsEnabled && (
+        <MemberCourseView communityId={communityId} kind="RECORDED_CALLS" />
       )}
       {tab === "roadmap" && <MemberRoadmapView communityId={communityId} />}
       {tab === "opportunities" && opportunitiesEnabled && (

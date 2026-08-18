@@ -21,6 +21,7 @@
 export const STUDENT_NAV_TAB_IDS = [
   "dashboard",
   "course",
+  "recorded-calls",
   "roadmap",
   "opportunities",
   "todos",
@@ -43,6 +44,7 @@ export function isHiddenStudentNavTab(tabId: string): boolean {
 
 export interface StudentNavFlags {
   courseEnabled?: boolean;
+  recordedCallsEnabled?: boolean;
   opportunitiesEnabled?: boolean;
   roadmapEnabled?: boolean;
   todosAndWeeklyGoalsEnabled?: boolean;
@@ -68,6 +70,7 @@ export function visibleStudentNavTabs(
 ): StudentNavTabId[] {
   const dashboardOn = flags.dashboardEnabled !== false;
   const courseOn = flags.courseEnabled !== false;
+  const recordedCallsOn = flags.recordedCallsEnabled !== false;
   const opportunitiesOn = flags.opportunitiesEnabled !== false;
   const roadmapOn = flags.roadmapEnabled !== false;
   const todosOn = flags.todosAndWeeklyGoalsEnabled !== false;
@@ -76,6 +79,7 @@ export function visibleStudentNavTabs(
   return STUDENT_NAV_TAB_IDS.filter((id) => {
     if (id === "dashboard") return dashboardOn;
     if (id === "course") return courseOn;
+    if (id === "recorded-calls") return recordedCallsOn;
     if (id === "roadmap") return roadmapOn;
     if (id === "opportunities") return opportunitiesOn;
     if (id === "todos" || id === "weekly-goals") return todosOn;

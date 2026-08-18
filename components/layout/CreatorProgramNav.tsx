@@ -74,6 +74,9 @@ interface CreatorProgram {
    *  so an older/cached payload without it reads as enabled — the same
    *  fail-open convention the tab bar itself uses. */
   courseEnabled?: boolean;
+  /** Member-view BLOCK state for the Recorded calls tab. Optional + fail-open
+   *  for the same reason as `courseEnabled`. */
+  recordedCallsEnabled?: boolean;
   /** Org-level To-Dos + Weekly Goals MASTER toggle
    *  (User.todosAndWeeklyGoalsEnabled), served by /api/creator/programs.
    *  Optional + fail-open for the same reason as `courseEnabled`: an
@@ -96,6 +99,7 @@ interface ProgramTab {
 const PROGRAM_TABS: ProgramTab[] = [
   { tab: "dashboard", label: "Dashboard" },
   { tab: "course", label: "Course" },
+  { tab: "recorded-calls", label: "Recorded calls" },
   { tab: "roadmap", label: "Roadmap" },
   { tab: "opportunities", label: "Opportunities" },
   { tab: "todos", label: "To-Dos" },
@@ -107,6 +111,7 @@ function visibleTabsFor(program: CreatorProgram): ProgramTab[] {
   const ids = new Set(
     visibleStudentNavTabs({
       courseEnabled: program.courseEnabled,
+      recordedCallsEnabled: program.recordedCallsEnabled,
       opportunitiesEnabled: program.opportunitiesEnabled,
       roadmapEnabled: program.roadmapEnabled,
       todosAndWeeklyGoalsEnabled: program.todosAndWeeklyGoalsEnabled,
