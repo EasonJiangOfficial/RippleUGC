@@ -137,6 +137,36 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("JoinStepConnect · four platforms (owner, 2026-08)", () => {
+  it("renders Instagram, TikTok, Facebook, and YouTube connect cards", async () => {
+    installFetch();
+    render(<JoinStepConnect {...baseProps()} />);
+
+    expect(
+      await screen.findByRole("button", { name: /Connect Instagram/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Connect TikTok/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Connect Facebook/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Connect YouTube/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("deal copy names all four platforms' destination as a deal, not a campaign", async () => {
+    installFetch();
+    render(<JoinStepConnect {...baseProps()} />);
+
+    expect(
+      await screen.findByText(/Pick which of your accounts this deal posts from/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/this campaign posts from/i)).toBeNull();
+  });
+});
+
 describe("P1-1 — baseline captured pre-launch (id-diff detects an account upserted before polling)", () => {
   it("records the platform when a NEW account appears that predates poll start", async () => {
     installFetch();
@@ -1476,7 +1506,7 @@ describe("step 5 lists the creator's OWN accounts, and never claims they are att
     expect(screen.getByText("On Lifting Run")).toBeInTheDocument();
     expect(screen.getByText("On Writing Run")).toBeInTheDocument();
     // … and a bound row with no campaign name still says it is spoken for.
-    expect(screen.getByText("On another campaign")).toBeInTheDocument();
+    expect(screen.getByText("On another deal")).toBeInTheDocument();
 
     // The commit refuses to steal an in-use account, so it must not be
     // offerable: only the FREE handle is a checkbox.
@@ -1589,7 +1619,7 @@ describe("step 5 lists the creator's OWN accounts, and never claims they are att
     render(<JoinStepConnect {...baseProps()} />);
     expect(
       await screen.findByText(
-        /Every TikTok account you have is already posting for another campaign/i,
+        /Every TikTok account you have is already posting for another deal/i,
       ),
     ).toBeInTheDocument();
   });
