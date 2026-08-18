@@ -24,11 +24,14 @@ import { prisma } from "@/lib/prisma";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { requireTeamInviteManager } from "@/lib/team/invite-link-http";
 import { VA_ROLE, VA_MAX_CREATORS, resolveVaMaxCreators } from "@/lib/va/auth";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 /** GET — the org's VAs, assignable creators, and existing VA↔creator links. */
 export async function GET() {
-  const { brandId, error } = await requireBrandSession();
+  const { userId, brandId, error } = await requireBrandSession();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(brandId!, userId!, "vas");
+  if (disabled) return disabled;
 
   const [vaMembers, creatorMembers] = await Promise.all([
     prisma.brandTeamMember.findMany({
@@ -91,6 +94,8 @@ const assignSchema = z.object({
 export async function POST(req: NextRequest) {
   const { userId, brandId, error } = await requireBrandSession();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(brandId!, userId!, "vas");
+  if (disabled) return disabled;
 
   const denied = await requireTeamInviteManager(brandId!, userId!);
   if (denied) return denied;
@@ -182,6 +187,8 @@ const unassignSchema = z.object({
 export async function DELETE(req: NextRequest) {
   const { userId, brandId, error } = await requireBrandSession();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(brandId!, userId!, "vas");
+  if (disabled) return disabled;
 
   const denied = await requireTeamInviteManager(brandId!, userId!);
   if (denied) return denied;

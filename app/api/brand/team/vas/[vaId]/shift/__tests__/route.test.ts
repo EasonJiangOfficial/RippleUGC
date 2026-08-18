@@ -24,6 +24,7 @@ const userFindUniqueMock = vi.hoisted(() => vi.fn());
 const vaProfileFindUniqueMock = vi.hoisted(() => vi.fn());
 const vaProfileUpsertMock = vi.hoisted(() => vi.fn());
 const transactionMock = vi.hoisted(() => vi.fn());
+const refuseHiddenNavFeatureMock = vi.hoisted(() => vi.fn());
 
 vi.mock("next-auth", () => ({ getServerSession: getServerSessionMock }));
 vi.mock("@/lib/auth", () => ({ authOptions: { providers: [] } }));
@@ -46,6 +47,9 @@ vi.mock("@/lib/prisma", () => ({
     },
     $transaction: (...a: unknown[]) => transactionMock(...a),
   },
+}));
+vi.mock("@/lib/org/nav-feature-guard", () => ({
+  refuseHiddenNavFeature: (...a: unknown[]) => refuseHiddenNavFeatureMock(...a),
 }));
 
 import { GET, PUT } from "../route";
@@ -145,6 +149,7 @@ beforeEach(() => {
   transactionMock.mockImplementation((fn: (tx: unknown) => unknown) =>
     fn({ vaProfile: { upsert: (...a: unknown[]) => vaProfileUpsertMock(...a) } }),
   );
+  refuseHiddenNavFeatureMock.mockResolvedValue(null);
   authBrandOwner();
 });
 

@@ -13,6 +13,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireOrgLeader } from "@/lib/community/auth";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 import {
   confirmUploadSchema,
   createFileResourceFromUpload,
@@ -23,8 +24,11 @@ import {
 } from "@/lib/org/resources";
 
 export async function GET(req: NextRequest) {
-  const { orgId, error } = await requireOrgLeader();
+  const { orgId, userId, error } = await requireOrgLeader();
   if (error) return error;
+
+  const disabled = await refuseHiddenNavFeature(orgId!, userId!, "resources");
+  if (disabled) return disabled;
 
   // Flat catalog for Course/Roadmap attachment pickers.
   if (req.nextUrl.searchParams.get("all") === "1") {
@@ -44,6 +48,9 @@ export async function GET(req: NextRequest) {
 async function postHandler(req: NextRequest) {
   const { orgId, userId, error } = await requireOrgLeader();
   if (error) return error;
+
+  const disabled = await refuseHiddenNavFeature(orgId!, userId!, "resources");
+  if (disabled) return disabled;
 
   // A non-JSON body used to reach `req.formData()` and throw into the error
   // boundary as a 500. A wrong Content-Type is a client mistake -> 400.

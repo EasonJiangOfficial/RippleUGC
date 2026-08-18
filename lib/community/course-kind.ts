@@ -26,3 +26,17 @@ export function skipLessonVideoFinishGate(
 ): boolean {
   return kind === "RECORDED_CALLS";
 }
+
+/**
+ * The org NAV FEATURE key for a course kind.
+ *
+ * Recorded calls is a Course twin with its OWN nav row and its OWN visibility
+ * toggle, so the two gate independently. Reusing "course" for both would make
+ * hiding Course silently hide Recorded calls, which is the class of surprise
+ * the toggles exist to avoid.
+ */
+export function navFeatureKeyForCourseKind(
+  kind: CourseKind,
+): "course" | "recorded-calls" {
+  return kind === "RECORDED_CALLS" ? "recorded-calls" : "course";
+}

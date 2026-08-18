@@ -60,6 +60,7 @@ import {
   lessonUploadLimit,
 } from "@/lib/community/lesson-upload-limits";
 import { SIGN_BATCH_PARTS, choosePartSize, planParts } from "@/lib/upload/part-plan";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 const schema = z.object({
   contentType: z
@@ -86,6 +87,8 @@ async function postHandler(
 ) {
   const { userId, orgId, error } = await requireOrgLeader();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(orgId!, userId!, "course");
+  if (disabled) return disabled;
   const { id } = await params;
 
   if (!(await findOwnedLesson(orgId!, id))) {

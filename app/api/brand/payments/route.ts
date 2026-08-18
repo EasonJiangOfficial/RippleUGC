@@ -9,6 +9,7 @@ import { requireBrandManager } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { toNum } from "@/lib/money";
 import { blockIfCommunityOrg } from "@/lib/community";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 const PAYMENT_METHODS = ["PAYPAL", "WISE", "GUSTO", "WIRE"] as const;
 
@@ -57,6 +58,9 @@ export async function GET(_req: NextRequest) {
   // (a team member's own id would match zero Payment rows).
   const brand = await requireBrandManager();
   if (brand.error) return brand.error;
+
+  const disabled = await refuseHiddenNavFeature(brand.brandId!, brand.userId!, "payments");
+  if (disabled) return disabled;
 
   const payments = await prisma.payment.findMany({
     where: { brandId: brand.brandId },
@@ -119,6 +123,10 @@ export async function POST(req: NextRequest) {
   const brand = await requireBrandManager();
   if (brand.error) return brand.error;
   const brandId = brand.brandId;
+  const userId = brand.userId;
+
+  const disabled = await refuseHiddenNavFeature(brandId!, userId!, "payments");
+  if (disabled) return disabled;
 
   // COMMUNITY orgs are metrics-only — no payment creation. Checked against
   // the resolved brand ORG id (a team member's own user row has no orgType).

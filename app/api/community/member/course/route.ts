@@ -8,6 +8,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireCommunityMember } from "@/lib/community/member-access";
 import { getPublishedCoursesForMember } from "@/lib/community/courses";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 export async function GET(req: NextRequest) {
   const communityId = new URL(req.url).searchParams.get("communityId");
@@ -24,6 +25,10 @@ export async function GET(req: NextRequest) {
     block: "course",
   });
   if (error) return error;
+
+  // Org-wide MASTER gate — outranks the member block above.
+  const disabled = await refuseHiddenNavFeature(communityId, memberId!, "course");
+  if (disabled) return disabled;
 
   const courses = await getPublishedCoursesForMember(communityId, memberId);
   return NextResponse.json({ courses });

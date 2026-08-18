@@ -23,8 +23,10 @@
  * "dashboard"/"creators"/"settings" are deliberately NEVER listed here
  * (load-bearing navigation) — the Creators tab can never remove them. The
  * Team members tab CAN hide them per staff seat, through the separate
- * `staff:<role>:<key>` list in lib/org/staff-role-visibility.ts; Settings
- * joined that set once it became a row on both org navs, and the profile-menu
+ * `staff:<role>:<key>` list in lib/org/staff-role-visibility.ts — EXCEPT
+ * `settings` for the "Owners & Managers" group, which is refused outright
+ * (OWNER_GROUP_UNHIDEABLE_NAV_KEYS) because that group contains the owner and
+ * an owner who hid Settings could never unhide anything. The profile-menu
  * Settings link is unaffected either way, so no seat is ever locked out.
  * Creator program tabs (roadmap / opportunities / to-dos) are toggled on the
  * Creators navbar via their existing kill keys, not this hideable list.
@@ -67,13 +69,14 @@ export const STAFF_NAV_KEYS: ReadonlySet<string> = new Set(
  * role is CREATOR (they created the community from a creator account, so they
  * are neither role BRAND nor auto-provisioned) returned false, and
  * `stripStaffNavForCreators` then removed Team / Editors / VAs from their own
- * nav — while the settings copy promised "Owner always sees every item". The
- * two now agree.
+ * nav. The two now agree.
  *
  * Seeing the chrome is not the same as keeping it: the per-seat Team-members
- * toggles still run afterwards (`staffNavHiddenForRole`), and OWNER stays
- * ungated there. A session with NO seat at all (a plain creator) still returns
- * false, so staff chrome never leaks to a non-staff account.
+ * toggles still run afterwards (`staffNavHiddenForRole`), and the OWNER IS NO
+ * LONGER EXEMPT there — OWNER and MANAGER are one group and its toggles change
+ * the owner's own nav (see lib/org/staff-role-visibility.ts). A session with NO
+ * seat at all (a plain creator) still returns false, so staff chrome never
+ * leaks to a non-staff account.
  *
  * `staffSeat` is the raw `BrandTeamMember.role` string; it is mapped through
  * the SAME {@link staffRoleFromSeat} the visibility toggles use, so an unknown

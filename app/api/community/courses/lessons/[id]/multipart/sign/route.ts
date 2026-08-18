@@ -46,6 +46,7 @@ import {
   lessonSizeExceededMessageForPath,
 } from "@/lib/community/lesson-upload-limits";
 import { SIGN_BATCH_PARTS, choosePartSize, planParts } from "@/lib/upload/part-plan";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 const schema = z.object({
   path: z.string().min(1),
@@ -63,8 +64,10 @@ async function postHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { orgId, error } = await requireOrgLeader();
+  const { orgId, userId, error } = await requireOrgLeader();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(orgId!, userId!, "course");
+  if (disabled) return disabled;
   const { id } = await params;
 
   if (!(await findOwnedLesson(orgId!, id))) {

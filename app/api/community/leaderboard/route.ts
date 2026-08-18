@@ -18,6 +18,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireCommunityLeader } from "@/lib/community/auth";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 import { attachLeaderboardAccounts } from "@/lib/community/dashboard/leaderboard-accounts";
 import {
   getCommunityMemberIds,
@@ -30,6 +31,9 @@ const windowSchema = z.enum(["7d", "30d", "all"]);
 export async function GET(req: NextRequest) {
   const leader = await requireCommunityLeader();
   if (leader.error) return leader.error;
+
+  const disabled = await refuseHiddenNavFeature(leader.communityId, leader.userId, "leaderboard");
+  if (disabled) return disabled;
 
   const parsed = windowSchema.safeParse(
     req.nextUrl.searchParams.get("window") ?? "all",

@@ -26,6 +26,7 @@ import {
 import { CROSS_ORG_STAFF_ERROR } from "@/lib/team/seat-conflict";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { refuseHiddenStaffNav } from "@/lib/org/staff-nav-access";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 /**
  * GET /api/brand/team — list team members for the brand. Any team member
@@ -38,6 +39,8 @@ import { refuseHiddenStaffNav } from "@/lib/org/staff-nav-access";
 export async function GET() {
   const { userId, brandId, teamRole, error } = await requireBrandSession();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(brandId!, userId!, "team");
+  if (disabled) return disabled;
   const hidden = await refuseHiddenStaffNav(brandId!, userId!, "team");
   if (hidden) return hidden;
 
@@ -120,6 +123,8 @@ export async function POST(req: NextRequest) {
   // — never OWNER). Role change + removal stay owner-only (their own routes).
   const { userId, brandId, error } = await requireBrandSession();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(brandId!, userId!, "team");
+  if (disabled) return disabled;
 
   const denied = await requireTeamInviteManager(brandId!, userId!);
   if (denied) return denied;

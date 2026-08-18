@@ -39,14 +39,25 @@ export function AudienceVisibilityCard({
         <h2 className="text-base font-semibold text-themed">What people see</h2>
         {disabled && <OwnerOnlyBadge className="ml-auto" />}
       </div>
-      <p
+      {/* One line per tab, each naming WHO it changes. The old copy said
+          "Owner always sees everything", which is no longer true of the Team
+          members tab and was the reason an owner read the VAs switch as
+          broken. */}
+      <div
         data-testid="audience-visibility-note"
-        className="mb-3 text-xs text-themed-dim"
+        className="mb-3 space-y-1 text-xs text-themed-dim"
       >
-        Creators is the live creator sidebar. Team members lets you pick
-        Managers, Editors, or VAs. Owner always sees everything. There is
-        no separate Features card.
-      </p>
+        <p>
+          <span className="font-medium text-themed">Creators</span>{" "}
+          — the live creator sidebar. Changes what your creators see, not your
+          own nav.
+        </p>
+        <p>
+          <span className="font-medium text-themed">Team members</span>{" "}
+          — pick Owners &amp; Managers, Editors or VAs. Owners and managers are
+          one group, so that one changes your own nav too.
+        </p>
+      </div>
 
       <div
         role="tablist"

@@ -43,6 +43,7 @@ import {
 } from "@/lib/community/courses";
 import { recomputeLessonStepsForMember } from "@/lib/community/roadmap";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 async function postHandler(
   _req: NextRequest,
@@ -64,6 +65,12 @@ async function postHandler(
     { block: memberBlockForCourseKind(lesson.module.course.kind) },
   );
   if (error) return error;
+
+  // Org-wide MASTER gate — outranks the member block above.
+  const disabled = await refuseHiddenNavFeature(lesson.module.course.brandId, memberId!, "course");
+  if (disabled) {
+    return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
+  }
 
   const progress = await getLessonProgressState(id, memberId);
 

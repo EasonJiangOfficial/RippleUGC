@@ -153,10 +153,36 @@ describe("BUG 1 · staff nav follows the SEAT, not the primary role", () => {
     expect(staffLinks()).toEqual({ team: false, editors: false, vas: false });
   });
 
-  it("an OWNER seat is UNGATED by the Team-members toggles (the settings copy's promise)", async () => {
+  // INVERTED (was "an OWNER seat is UNGATED by the Team-members toggles").
+  // That exemption is the reported bug — an owner switched a feature off and
+  // it stayed in their nav. OWNER and MANAGER are ONE group now, so the
+  // group's own key removes the row for an OWNER seat too.
+  it("an OWNER seat IS governed by the Owners & Managers toggles", async () => {
+    stubFetch({ hiddenNavItems: ["staff:manager:team"] });
+    stubSession({ role: "CREATOR", teamMemberships: [COMMUNITY_SEAT("OWNER")] });
+    render(<SidebarContent />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    await waitFor(() => expect(staffLinks().team).toBe(false));
+    expect(staffLinks()).toEqual({ team: false, editors: true, vas: true });
+  });
+
+  it("a MANAGER seat is governed by exactly the same key as the owner", async () => {
+    stubFetch({ hiddenNavItems: ["staff:manager:team"] });
+    stubSession({
+      role: "CREATOR",
+      teamMemberships: [COMMUNITY_SEAT("MANAGER")],
+    });
+    render(<SidebarContent />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    await waitFor(() => expect(staffLinks().team).toBe(false));
+    expect(staffLinks()).toEqual({ team: false, editors: true, vas: true });
+  });
+
+  it("an OWNER seat is untouched by the EDITOR and VA toggles", async () => {
     stubFetch({
       hiddenNavItems: [
-        "staff:manager:team",
         "staff:editor:team",
         "staff:va:team",
         "staff:editor:editors",

@@ -37,6 +37,7 @@ import {
   shouldEnqueueLessonTranscode,
 } from "@/lib/community/lesson-transcode";
 import { enqueueLessonTranscode } from "@/lib/queue";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 const patchSchema = z
   .object({
@@ -60,8 +61,10 @@ async function patchHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { orgId, error } = await requireOrgLeader();
+  const { orgId, userId, error } = await requireOrgLeader();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(orgId!, userId!, "course");
+  if (disabled) return disabled;
   const { id } = await params;
 
   const owned = await findOwnedLesson(orgId!, id);
@@ -338,8 +341,10 @@ async function deleteHandler(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { orgId, error } = await requireOrgLeader();
+  const { orgId, userId, error } = await requireOrgLeader();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(orgId!, userId!, "course");
+  if (disabled) return disabled;
   const { id } = await params;
 
   const owned = await findOwnedLesson(orgId!, id);

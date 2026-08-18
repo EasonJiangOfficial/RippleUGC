@@ -23,6 +23,7 @@ import { getLessonForPlayback } from "@/lib/community/courses";
 import { memberBlockForCourseKind } from "@/lib/community/course-kind";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { resolveLessonVideoPlayback } from "@/lib/community/lesson-transcode";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 export async function GET(
   req: NextRequest,
@@ -46,7 +47,7 @@ export async function GET(
   // one that most needs the gate: a hidden Course must not remain playable by a
   // member who kept a lesson URL. Checked after membership inside the guard, so
   // a non-member never learns the block state. See lib/org/member-blocks.ts.
-  const { error } = await requireCommunityMember(lesson.module.course.brandId, {
+  const { memberId, error } = await requireCommunityMember(lesson.module.course.brandId, {
     block: memberBlockForCourseKind(lesson.module.course.kind),
   });
   if (error) {
@@ -64,6 +65,13 @@ export async function GET(
       return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
     }
     return error;
+  }
+
+  // Org-wide MASTER gate — outranks the member block above. Same 404 shape as
+  // the existence check so this stays indistinguishable to a non-member.
+  const disabled = await refuseHiddenNavFeature(lesson.module.course.brandId, memberId!, "course");
+  if (disabled) {
+    return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
   }
 
   // Only now — for a PROVEN member of this lesson's community — resolve which
