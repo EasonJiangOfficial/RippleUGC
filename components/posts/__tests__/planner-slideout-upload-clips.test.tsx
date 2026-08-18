@@ -28,7 +28,8 @@ import { SendClipsAccessProvider } from "@/components/posts/SendClipsAccess";
 import { FootageWorkflowActions } from "@/components/posts/FootageWorkflowActions";
 import {
   SEND_CLIPS_FALLBACK_LABEL,
-  SEND_CLIPS_UPGRADE_TOOLTIP,
+  SEND_CLIPS_NO_EDITOR_REASON,
+  SEND_CLIPS_NO_VIDEO_REASON,
 } from "@/lib/editor/send-clips-copy";
 
 vi.mock("next/navigation", () => ({
@@ -131,7 +132,12 @@ interface SendClips {
   label: string;
 }
 
-/** Pro / Max with no assignment yet: allowed on plan alone, unnamed copy. */
+/**
+ * Pro / Max with no assignment yet. The SERVER allows them (`canUseEditing`
+ * admits any Pro tier), but since 2026-08-18 the UI does not — the owner
+ * moved the client gate onto the ASSIGNMENT: *"dont gate it to plans gate it
+ * to people with assigned editors"*. Painted, disabled, explained.
+ */
 const PAID_NO_EDITOR: SendClips = {
   allowed: true,
   hasAssignedEditor: false,
@@ -207,13 +213,17 @@ beforeEach(() => {
 });
 
 describe("post planner slide-out — single existing post", () => {
-  it("Pro/Max with no editor yet: the upload-clips control is painted and enabled", async () => {
+  it("Pro/Max with no editor yet: painted, but DISABLED — there is no editor to send to", async () => {
     stubFetch(makePost(), PAID_NO_EDITOR);
     render(<PlannerSlideout {...slideoutProps()} />);
 
     const button = await control();
-    expect(button.disabled).toBe(false);
+    // Painted is the point: blank is the defect (#1337), not the refusal.
     expect(button.textContent).toContain("Upload clips to your editor");
+    expect(button.disabled).toBe(true);
+    expect(
+      (await screen.findByTestId("send-clips-refusal-reason")).textContent,
+    ).toBe(SEND_CLIPS_NO_EDITOR_REASON);
   });
 
   it("names the assigned editor, with the space intact", async () => {
@@ -246,7 +256,23 @@ describe("post planner slide-out — single existing post", () => {
 
     const button = await control();
     expect(button.disabled).toBe(true);
-    expect(button.getAttribute("title")).toBe(SEND_CLIPS_UPGRADE_TOOLTIP);
+    expect(button.getAttribute("title")).toBe(SEND_CLIPS_NO_EDITOR_REASON);
+  });
+
+  it("THE OWNER'S BUG: a planned row with NO video still shows the control", async () => {
+    // A row created by the PLAN path has targets and no video — the Plan flow
+    // has no video step (lib/planner/composer-steps.ts). It renders through
+    // `renderExistingPost`, where the control used to be gated on
+    // `existingPost.video` and therefore vanished for exactly this creator.
+    stubFetch(makePost({ video: null }), WITH_EDITOR);
+    render(<PlannerSlideout {...slideoutProps()} />);
+
+    const button = await control();
+    expect(button.textContent).toContain("Send clips to Priya");
+    expect(button.disabled).toBe(true);
+    expect(
+      (await screen.findByTestId("send-clips-refusal-reason")).textContent,
+    ).toBe(SEND_CLIPS_NO_VIDEO_REASON);
   });
 });
 
@@ -263,13 +289,17 @@ describe("post planner slide-out — blank draft (the plan flow)", () => {
     expect(button.textContent).toContain("Send clips to Priya");
   });
 
-  it("a blank draft with NO video does not offer a hand-off that cannot work", async () => {
+  it("a blank draft with NO video shows the control DISABLED, not absent", async () => {
     stubFetch(makePost({ targets: [], video: null }), WITH_EDITOR);
     render(<PlannerSlideout {...slideoutProps()} />);
 
-    // Wait for the post fetch to land before asserting absence.
     await screen.findByText("Personal Brand");
-    expect(screen.queryByTestId("send-clips-to-editor")).toBeNull();
+    const button = await control();
+    // Still refuses the hand-off — there is nothing to hand off — but says so.
+    expect(button.disabled).toBe(true);
+    expect(
+      (await screen.findByTestId("send-clips-refusal-reason")).textContent,
+    ).toBe(SEND_CLIPS_NO_VIDEO_REASON);
   });
 
   it("a file that is still uploading is not yet something to hand off", async () => {
@@ -296,13 +326,18 @@ describe("post planner slide-out — blank draft (the plan flow)", () => {
     await waitFor(() => {
       expect(screen.getByText(/Uploading|%/)).toBeInTheDocument();
     });
-    expect(screen.queryByTestId("send-clips-to-editor")).toBeNull();
+    // #1340's rule survives: an in-flight file is NOT a hand-off. What changed
+    // is that the refusal is visible instead of the control disappearing.
+    expect((await control()).disabled).toBe(true);
+    expect(
+      (await screen.findByTestId("send-clips-refusal-reason")).textContent,
+    ).toBe(SEND_CLIPS_NO_VIDEO_REASON);
   });
 });
 
 describe("planner table rows — the batch surface", () => {
-  it("a row in FILMING with a video paints the control", async () => {
-    stubFetch(makePost(), PAID_NO_EDITOR);
+  it("a row in FILMING with a video paints the control — enabled once an editor is assigned", async () => {
+    stubFetch(makePost(), WITH_EDITOR);
     render(
       <FootageWorkflowActions
         postId="post-1"
@@ -315,7 +350,24 @@ describe("planner table rows — the batch surface", () => {
 
     const button = await control();
     expect(button.disabled).toBe(false);
-    expect(button.textContent).toContain("Upload clips to your editor");
+    expect(button.textContent).toContain("Send clips to Priya");
+  });
+
+  it("the same row for a Pro creator with NO editor is painted but disabled", async () => {
+    stubFetch(makePost(), PAID_NO_EDITOR);
+    render(
+      <FootageWorkflowActions
+        postId="post-1"
+        creativePhase="FILMING"
+        editorState="NOT_STARTED"
+        hasVideo
+        onUpdated={vi.fn()}
+      />,
+    );
+
+    const button = await control();
+    expect(button.disabled).toBe(true);
+    expect(button.getAttribute("title")).toBe(SEND_CLIPS_NO_EDITOR_REASON);
   });
 
   it("a row with no video does not", async () => {

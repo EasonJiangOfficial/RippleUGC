@@ -95,6 +95,8 @@ import {
 import { useToast } from "@/lib/toast-context";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
+import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
+import { canSeeAutoEditingUi } from "@/lib/editor/send-clips-copy";
 import { safeJson } from "@/lib/safe-json";
 import {
   COMPOSER_STEP_HINTS,
@@ -896,6 +898,13 @@ export function NewVideoComposer({
                 Times are in your timezone. You can move it later by dragging
                 the row in the Planner.
               </p>
+              {/* PLAN path only. The Plan flow has no video step by design
+                  (lib/planner/composer-steps.ts: campaign → reference →
+                  caption → platforms → schedule), so a creator plans a video
+                  and never sees the words "upload clips" anywhere in the flow
+                  — the owner's report, 2026-08-18. This says where the upload
+                  lives instead of leaving the flow silent about it. */}
+              {path === "plan" && <PlanFlowEditorHandoffNote />}
             </div>
           )}
         </div>
@@ -1425,5 +1434,37 @@ function PlatformsStep({
         </div>
       )}
     </div>
+  );
+}
+
+
+/**
+ * The Plan flow's one line about the editor.
+ *
+ * The PLAN path deliberately has no video step, so there is nothing here to
+ * upload and no hand-off to offer yet — a button would be a false affordance.
+ * What was missing was any mention at all: the owner planned a video and
+ * reported *"in the plan flow I didnt see uploading clips nor in the
+ * slideout"*. This closes the flow half of that; the slide-out half is the
+ * now-always-rendered `SendClipsToEditorButton`.
+ *
+ * Gated on `canSeeAutoEditingUi` — the ASSIGNED-EDITOR rule (owner: *"dont
+ * gate it to plans gate it to people with assigned editors"*), NOT
+ * `access.allowed` / `canUseEditing`, which also admits any Pro-tier plan.
+ * A creator with no editor is told nothing here rather than being pointed at
+ * a control that would refuse them; the slide-out is where that refusal is
+ * explained, next to the thing it refuses.
+ */
+function PlanFlowEditorHandoffNote() {
+  const access = useSendClipsAccess();
+  if (access.status !== "ready") return null;
+  if (!canSeeAutoEditingUi(access.hasAssignedEditor)) return null;
+  return (
+    <p
+      data-testid="plan-flow-editor-handoff-note"
+      className="rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-xs text-blue-700 dark:text-blue-300"
+    >
+      {`Filming this one yourself? Once it's shot, open the row in your Planner and use "${access.label}" to hand the footage over.`}
+    </p>
   );
 }
