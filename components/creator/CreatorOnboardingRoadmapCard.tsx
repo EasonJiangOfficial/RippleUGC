@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { Map, ArrowRight, CheckCircle2, Circle } from "lucide-react";
 import { RoadmapJourneyTrack } from "@/components/community/RoadmapJourneyTrack";
 import { DiscordJoinValuePanel } from "@/components/discord/DiscordJoinValuePanel";
+import { gateActionHref } from "@/components/discord/AutoEditGateNotice";
 import { CreatorStepMediaBlock } from "./CreatorStepMediaBlock";
 import { useCreatorOnboardingRoadmap } from "./useCreatorOnboardingRoadmap";
 import { withSpotlight } from "@/lib/spotlight";
@@ -56,6 +58,44 @@ const SPOTLIGHT_TARGETS: Partial<
 function ctaHref(step: CreatorOnboardingStep): string {
   const target = SPOTLIGHT_TARGETS[step.id];
   return target ? withSpotlight(target.href, target.targetId) : step.href;
+}
+
+/** Discord Start must begin the join, not dump the creator on /settings. */
+function discordStepHref(gate: CreatorOnboardingRoadmap["discord"]): string {
+  if (gate && !gate.allowed) return gateActionHref(gate);
+  return "#discord-join-value-panel";
+}
+
+function StepActionLink({
+  step,
+  roadmap,
+  className,
+  children,
+}: {
+  step: CreatorOnboardingStep;
+  roadmap: CreatorOnboardingRoadmap;
+  className: string;
+  children: ReactNode;
+}) {
+  const href = step.id === "discord" ? discordStepHref(roadmap.discord) : ctaHref(step);
+  const offsite = href.startsWith("http");
+  if (step.id === "discord") {
+    return (
+      <a
+        href={href}
+        data-testid="roadmap-discord-start"
+        className={className}
+        {...(offsite ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+      >
+        {children}
+      </a>
+    );
+  }
+  return (
+    <Link href={href} className={className}>
+      {children}
+    </Link>
+  );
 }
 
 export function CreatorOnboardingRoadmapCard({
@@ -195,13 +235,14 @@ export function CreatorOnboardingRoadmapCard({
                   nothing useful to click anyway — the panel below renders the
                   honest state and a "Try again". Back to the original rule:
                   only the next step gets a link. */}
-              {!step.completed && roadmap.nextStep?.id === step.id && (
-                <Link
-                  href={ctaHref(step)}
+              {!step.completed && (
+                <StepActionLink
+                  step={step}
+                  roadmap={roadmap}
                   className="shrink-0 text-xs font-medium text-[var(--color-primary)] hover:opacity-80"
                 >
                   Start
-                </Link>
+                </StepActionLink>
               )}
             </li>
           ))}
@@ -229,12 +270,13 @@ export function CreatorOnboardingRoadmapCard({
       )}
 
       {roadmap.nextStep && !complete && (
-        <Link
-          href={ctaHref(roadmap.nextStep)}
+        <StepActionLink
+          step={roadmap.nextStep}
+          roadmap={roadmap}
           className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-[var(--color-primary)] transition hover:opacity-80"
         >
           Continue: {roadmap.nextStep.title} <ArrowRight className="h-3.5 w-3.5" />
-        </Link>
+        </StepActionLink>
       )}
     </div>
   );

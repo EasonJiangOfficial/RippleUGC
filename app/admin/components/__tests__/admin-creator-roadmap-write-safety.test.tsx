@@ -248,7 +248,7 @@ describe("the Material picker attaches a lesson without taking the editor down",
     });
     render(<AdminCreatorRoadmapTab />);
     await screen.findByTestId("creator-roadmap-row-campaign");
-    fireEvent.click(screen.getByText("Set up your campaign"));
+    fireEvent.click(screen.getByText("Set up your deal"));
     expect(
       await screen.findByText(/library could not be loaded/i),
     ).toBeTruthy();

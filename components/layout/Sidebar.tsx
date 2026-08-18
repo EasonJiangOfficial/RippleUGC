@@ -65,7 +65,6 @@ import {
   navLockReason,
   type CreatorNavRules,
   type CreatorOnboardingStep,
-  CREATOR_ROADMAP_PATH,
 } from "@/lib/creator/onboarding-roadmap-shared";
 import {
   Tooltip,
@@ -75,6 +74,7 @@ import {
 } from "@/components/shadcn/tooltip";
 import { HIDEABLE_NAV_KEYS, STAFF_NAV_KEYS, sessionSeesStaffNav } from "@/lib/org/hideable-nav-items";
 import { PLAN_BILLING_HREF } from "@/lib/plan/refusal-action";
+import { applyLiteEditingLock } from "@/lib/editor/lite-editing-lock";
 import { staffNavHiddenForViewer } from "@/lib/org/staff-nav-access";
 import {
   staffNavHiddenForRole,
@@ -240,20 +240,14 @@ const creatorCoreNavigation: CreatorNavItem[] = [
   // still target; it is load-bearing and stays exactly as it is
   // (app/editing/page.tsx). `/auto-edit` is the real page.
   //
-  // ⚠️ DELIBERATELY NOT `proOnly`, AND THAT IS NOT AN OVERSIGHT. `proOnly` is
-  // filtered by `hasSoftwareFeatureAccess` (`softwareFeaturesAvailable`), which EXCLUDES
-  // a trial-funded account — but auto-editing is one of the trial's three
-  // promised capabilities and a trialing creator gets `TRIAL_FREE_EDITS` real
-  // edits. Gating this item that way would hide the page from precisely the
-  // creators Ripple is subsidising edits for. The page itself resolves the
-  // truth server-side (`resolveCreatorEditRequestGate`) and says so honestly:
-  // LITE is told it is not part of their plan, a plan-ineligible creator gets
-  // the Pro/Max explanation and a link to pricing. One gate, server-side,
-  // rather than a second copy of the plan rules in the nav.
+  // ⚠️ DELIBERATELY NOT `proOnly`, AND THAT IS NOT AN OVERSIGHT. `proOnly`
+  // HIDES the item and is filtered by `hasSoftwareFeatureAccess`, which
+  // EXCLUDES a trial-funded account. Auto-editing is one of the trial's
+  // promised capabilities. LITE still SEES the item (owner 2026-08-17:
+  // grey it, do not hide) via `applyLiteEditingLock` once the plan loads.
   { name: "Editing", href: "/auto-edit", icon: Scissors },
   { name: "Analytics", href: "/dashboard", icon: LayoutDashboard },
   { name: "Finances", href: "/finances", icon: DollarSign },
-  { name: "Roadmap", href: CREATOR_ROADMAP_PATH, icon: Map },
 ];
 
 // Referrals lives in the account dropdown (bottom of the sidebar), not the
@@ -710,7 +704,8 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // items out entirely (unchanged, out of scope for the onboarding-lock work).
   const creatorCoreItems: CreatorNavItem[] = creatorCoreNavigation
     .filter((item) => !item.proOnly || hasSoftwareFeatureAccess)
-    .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps, creatorRoadmap?.navRules));
+    .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps, creatorRoadmap?.navRules))
+    .map((item) => applyLiteEditingLock(item, planData.plan, planLoaded));
 
   // Referrals (account-dropdown item, see referralsNavItem above): same
   // onboarding-roadmap gate ("plan" step, NAV_RULES["/referrals"]) the old nav
@@ -1194,7 +1189,9 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                 return collapsed ? (
                   <Tooltip key={item.href}>
                     <TooltipTrigger asChild>{linkEl}</TooltipTrigger>
-                    <TooltipContent side="right">{item.name}</TooltipContent>
+                    <TooltipContent side="right">
+                      {locked ? lockReason : item.name}
+                    </TooltipContent>
                   </Tooltip>
                 ) : (
                   linkEl

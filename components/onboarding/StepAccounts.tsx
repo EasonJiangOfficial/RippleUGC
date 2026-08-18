@@ -1,13 +1,15 @@
 "use client";
 
 /**
- * Step 5 — Connect your accounts (Instagram + TikTok).
+ * Step 5 — Connect your accounts (Instagram, TikTok, Facebook, YouTube).
  *
  * Reuses the EXISTING connect flow end to end: the warmed-up-account warning
  * modal, startOAuthFlow (popup on desktop / redirect on mobile) against
  * /api/oauth/{platform}?campaignId=… (Post-for-Me OAuth; the webhook binds
- * the new account to this campaign), the oauth_complete popup signals, and
- * the /api/accounts/sync-from-pfm reconciler. Fully skippable.
+ * the new account to this deal), the oauth_complete popup signals, and
+ * the /api/accounts/sync-from-pfm reconciler. Fully skippable. Cards stay
+ * visible even when a platform is env-disabled locally: same as /accounts,
+ * we never omit a platform because its OAuth app is missing.
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -15,7 +17,11 @@ import { motion } from "framer-motion";
 import { Share2, Instagram } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
-import { TikTokIcon } from "@/components/ui/PlatformIcon";
+import {
+  FacebookIcon,
+  TikTokIcon,
+  YouTubeIcon,
+} from "@/components/ui/PlatformIcon";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
 import { BoundElsewhereCard } from "@/components/accounts/BoundElsewhereCard";
 import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
@@ -37,7 +43,18 @@ import {
   missingRequiredPlatforms,
 } from "@/lib/campaign/required-platforms";
 
-type WizardPlatform = "instagram" | "tiktok";
+type WizardPlatform = "instagram" | "tiktok" | "youtube" | "facebook";
+
+/** Same set /accounts offers. Never filter this list by env. */
+const PLATFORMS: readonly {
+  readonly platform: WizardPlatform;
+  readonly title: string;
+}[] = [
+  { platform: "instagram", title: "Instagram" },
+  { platform: "tiktok", title: "TikTok" },
+  { platform: "facebook", title: "Facebook" },
+  { platform: "youtube", title: "YouTube" },
+];
 
 interface ConnectedAccount {
   readonly id: string;
@@ -328,8 +345,7 @@ export function StepAccounts({
   }, []);
 
   const runConnect = useCallback(
-    (platform: "instagram" | "tiktok" | "youtube" | "facebook") => {
-      if (platform !== "instagram" && platform !== "tiktok") return;
+    (platform: WizardPlatform) => {
       // A new attempt supersedes any previous popup watcher.
       closeWatchRef.current?.();
       closeWatchRef.current = null;
@@ -395,18 +411,32 @@ export function StepAccounts({
 
   const hasAny = accounts.length > 0;
 
-  // Required platforms (owner request 2026-07-22) — VISIBILITY ONLY. This step
-  // only offers Instagram/TikTok connect cards (a pre-existing limitation, not
-  // introduced here); a required YouTube/Facebook must be connected later from
-  // the Accounts page, so the missing-platform copy says so explicitly rather
-  // than implying a control exists on this screen that doesn't.
+  // Required platforms (owner request 2026-07-22) — VISIBILITY ONLY.
+  // Connecting stays optional; this banner never blocks Continue/Skip.
   const requiredPlatforms = campaign.requiredPlatforms ?? [];
   const missingRequired = missingRequiredPlatforms(
     requiredPlatforms,
     accounts.map((a) => a.platform),
   );
-  const CONNECTABLE_HERE = new Set(["INSTAGRAM", "TIKTOK"]);
-  const missingElsewhere = missingRequired.filter((p) => !CONNECTABLE_HERE.has(p));
+
+  const platformIcon = (platform: WizardPlatform): React.ReactNode => {
+    switch (platform) {
+      case "instagram":
+        return <Instagram className="h-4 w-4 text-instagram" />;
+      case "tiktok":
+        return <TikTokIcon className="h-4 w-4 text-themed" />;
+      case "facebook":
+        return (
+          <FacebookIcon className="h-4 w-4 text-[var(--chart-facebook)]" />
+        );
+      case "youtube":
+        return <YouTubeIcon className="h-4 w-4" />;
+      default: {
+        const _exhaustive: never = platform;
+        return _exhaustive;
+      }
+    }
+  };
 
   const renderCard = (
     platform: WizardPlatform,
@@ -426,7 +456,7 @@ export function StepAccounts({
     // prevent.
     const boundHere = boundElsewhere[platform];
     return (
-      <motion.div variants={stepItemVariants}>
+      <motion.div key={platform} variants={stepItemVariants}>
         <div className="surface-card p-5 h-full flex flex-col">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-3">
@@ -500,7 +530,7 @@ export function StepAccounts({
         icon={Share2}
         kicker={`Step ${stepNumber}`}
         title="Connect your accounts"
-        sub="Link the Instagram and TikTok accounts this deal posts to. Use warmed-up accounts: you can always add more later from the Accounts page."
+        sub="Link the Instagram, TikTok, Facebook, and YouTube accounts this deal posts to. Use warmed-up accounts: you can always add more later from the Accounts page."
       />
 
       {requiredPlatforms.length > 0 && (
@@ -536,21 +566,6 @@ export function StepAccounts({
                   .join(", ")}
                 . Connecting is optional here: you can also connect later
                 from the Accounts page.
-                {missingElsewhere.length > 0 && (
-                  <>
-                    {" "}
-                    {missingElsewhere
-                      .map(
-                        (p) =>
-                          PLATFORM_LABELS[
-                            p as keyof typeof PLATFORM_LABELS
-                          ] ?? p,
-                      )
-                      .join(" and ")}{" "}
-                    isn&apos;t connectable on this step. Add it from the
-                    Accounts page.
-                  </>
-                )}
               </p>
             </div>
           )}
@@ -558,12 +573,9 @@ export function StepAccounts({
       )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {renderCard(
-          "instagram",
-          "Instagram",
-          <Instagram className="h-4 w-4 text-instagram" />,
+        {PLATFORMS.map(({ platform, title }) =>
+          renderCard(platform, title, platformIcon(platform)),
         )}
-        {renderCard("tiktok", "TikTok", <TikTokIcon className="h-4 w-4 text-themed" />)}
       </div>
 
       <StepActions

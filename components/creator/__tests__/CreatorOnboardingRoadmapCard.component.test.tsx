@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { CreatorOnboardingRoadmapCard } from "../CreatorOnboardingRoadmapCard";
 
 vi.mock("../useCreatorOnboardingRoadmap", () => ({
@@ -29,7 +29,7 @@ const mockHook = useCreatorOnboardingRoadmap as unknown as ReturnType<typeof vi.
  */
 const roadmap = {
   steps: [
-    { id: "campaign", title: "Set up your campaign", description: "d", href: "/campaigns", completed: false, skipped: false },
+    { id: "campaign", title: "Set up your deal", description: "d", href: "/campaigns", completed: false, skipped: false },
     { id: "accounts", title: "Connect your accounts", description: "d", href: ACCOUNTS_SURFACE_PATH, completed: false, skipped: false },
     { id: "publish", title: "Publish your first video", description: "d", href: "/posts/create?tab=new", completed: false, skipped: false },
   ],
@@ -41,7 +41,7 @@ const roadmap = {
   done: 0,
   total: 3,
   pct: 0,
-  nextStep: { id: "campaign", title: "Set up your campaign", description: "d", href: "/campaigns", completed: false, skipped: false },
+  nextStep: { id: "campaign", title: "Set up your deal", description: "d", href: "/campaigns", completed: false, skipped: false },
   focusMode: true,
   requiresDrive: false,
   driveLinked: false,
@@ -59,7 +59,7 @@ describe("CreatorOnboardingRoadmapCard", () => {
     mockHook.mockReturnValue({ roadmap, loading: false, reload: vi.fn() });
     render(<CreatorOnboardingRoadmapCard />);
     expect(screen.getByText("Getting started")).toBeInTheDocument();
-    expect(screen.getByText("Set up your campaign")).toBeInTheDocument();
+    expect(screen.getByText("Set up your deal")).toBeInTheDocument();
   });
 
   /**
@@ -143,7 +143,7 @@ describe("CreatorOnboardingRoadmapCard", () => {
     render(<CreatorOnboardingRoadmapCard alwaysShow />);
 
     expect(screen.getByText("You're all set: full dashboard unlocked.")).toBeInTheDocument();
-    expect(screen.getByText("Set up your campaign")).toBeInTheDocument();
+    expect(screen.getByText("Set up your deal")).toBeInTheDocument();
     expect(screen.getByText("Connect your accounts")).toBeInTheDocument();
     expect(screen.getByText("Publish your first video")).toBeInTheDocument();
   });
@@ -153,7 +153,7 @@ describe("CreatorOnboardingRoadmapCard", () => {
     render(<CreatorOnboardingRoadmapCard compact alwaysShow />);
 
     expect(screen.getByText("You're all set: full dashboard unlocked.")).toBeInTheDocument();
-    expect(screen.queryByText("Set up your campaign")).toBeNull();
+    expect(screen.queryByText("Set up your deal")).toBeNull();
   });
 
   const withMedia = {
@@ -254,7 +254,7 @@ describe("CreatorOnboardingRoadmapCard", () => {
     expect(container.textContent).not.toContain("Google Drive");
   });
 
-  it("'Set up your campaign' (the nextStep) CTAs navigate PLAIN to /campaigns — the Campaigns TAB it used to spotlight is gone", () => {
+  it("'Set up your deal' (the nextStep) CTAs navigate PLAIN to /campaigns — the Campaigns TAB it used to spotlight is gone", () => {
     // The Auto Poster redesign cut the Campaigns tab (§4 — two tabs only) and
     // /campaigns went back to being its own route. There is no control on the
     // destination to flash, so this step joins "accounts" in navigating with
@@ -262,11 +262,11 @@ describe("CreatorOnboardingRoadmapCard", () => {
     // the CTA would look identical to silently losing the spotlight.
     mockHook.mockReturnValue({ roadmap, loading: false, reload: vi.fn() });
     render(<CreatorOnboardingRoadmapCard />);
-    expect(screen.getByRole("link", { name: "Start" })).toHaveAttribute(
+    expect(within(screen.getByTestId("onboarding-step-campaign")).getByRole("link", { name: "Start" })).toHaveAttribute(
       "href",
       "/campaigns",
     );
-    expect(screen.getByRole("link", { name: /Continue: Set up your campaign/ })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: /Continue: Set up your deal/ })).toHaveAttribute(
       "href",
       "/campaigns",
     );
@@ -291,7 +291,7 @@ describe("CreatorOnboardingRoadmapCard", () => {
         reload: vi.fn(),
       });
       const { unmount } = render(<CreatorOnboardingRoadmapCard />);
-      expect(screen.getByRole("link", { name: "Start" })).toHaveAttribute("href", step.href);
+      expect(within(screen.getByTestId(`onboarding-step-${step.id}`)).getByRole("link", { name: "Start" })).toHaveAttribute("href", step.href);
       expect(
         screen.getByRole("link", { name: new RegExp(`Continue: ${step.title}`) }),
       ).toHaveAttribute("href", step.href);
@@ -307,7 +307,7 @@ describe("CreatorOnboardingRoadmapCard", () => {
     };
     mockHook.mockReturnValue({ roadmap: accountsNext, loading: false, reload: vi.fn() });
     render(<CreatorOnboardingRoadmapCard />);
-    expect(screen.getByRole("link", { name: "Start" })).toHaveAttribute("href", ACCOUNTS_SURFACE_PATH);
+    expect(within(screen.getByTestId("onboarding-step-accounts")).getByRole("link", { name: "Start" })).toHaveAttribute("href", ACCOUNTS_SURFACE_PATH);
     expect(screen.getByRole("link", { name: /Continue: Connect your accounts/ })).toHaveAttribute(
       "href",
       ACCOUNTS_SURFACE_PATH,
@@ -332,7 +332,7 @@ describe("CreatorOnboardingRoadmapCard", () => {
     };
     mockHook.mockReturnValue({ roadmap: publishNext, loading: false, reload: vi.fn() });
     render(<CreatorOnboardingRoadmapCard />);
-    expect(screen.getByRole("link", { name: "Start" })).toHaveAttribute(
+    expect(within(screen.getByTestId("onboarding-step-publish")).getByRole("link", { name: "Start" })).toHaveAttribute(
       "href",
       "/posts/create?tab=new",
     );
@@ -340,4 +340,48 @@ describe("CreatorOnboardingRoadmapCard", () => {
       screen.getByRole("link", { name: /Continue: Publish your first video/ }),
     ).toHaveAttribute("href", "/posts/create?tab=new");
   });
+
+  it("Discord Start begins the join, not /settings", () => {
+    mockHook.mockReturnValue({
+      roadmap: {
+        ...roadmap,
+        steps: [
+          {
+            id: "discord",
+            title: "Join the Ripple Discord",
+            description: "d",
+            href: "/settings",
+            completed: false,
+            skipped: false,
+          },
+          ...roadmap.steps,
+        ],
+        nextStep: {
+          id: "discord",
+          title: "Join the Ripple Discord",
+          description: "d",
+          href: "/settings",
+          completed: false,
+          skipped: false,
+        },
+        discord: {
+          allowed: false,
+          reason: "not_linked",
+          actionLabel: "Connect Discord",
+          joinUrl: "https://discord.gg/ripple",
+          userActionable: true,
+        },
+      },
+      loading: false,
+      reload: vi.fn(),
+    });
+    render(<CreatorOnboardingRoadmapCard />);
+    const starts = screen.getAllByTestId("roadmap-discord-start");
+    expect(starts.length).toBeGreaterThan(0);
+    for (const start of starts) {
+      expect(start).toHaveAttribute("href", "/api/oauth/discord/link");
+      expect(start.getAttribute("href")).not.toBe("/settings");
+    }
+  });
+
 });

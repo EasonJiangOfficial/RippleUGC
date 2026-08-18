@@ -70,7 +70,7 @@ describe("buildCreatorOnboardingRoadmap", () => {
     );
     for (const r of [free, pro]) {
       expect(r.steps.map((s) => s.id)).not.toContain("drive");
-      expect(r.total).toBe(4);
+      expect(r.total).toBe(3);
       expect(r.requiresDrive).toBe(false);
     }
     expect(free.steps.map((s) => s.id)).toEqual(pro.steps.map((s) => s.id));
@@ -130,7 +130,7 @@ describe("buildCreatorOnboardingRoadmap", () => {
       requiresDrive: true,
     });
     expect(r.focusMode).toBe(false);
-    expect(r.nextStep?.id).toBe("publish");
+    expect(r.nextStep).toBeNull();
   });
 
   it("focusMode stays false once plan is done regardless of publish state (100% complete case)", () => {
@@ -403,12 +403,12 @@ describe("navLockReason", () => {
   // false negative: this table IS the doc for "what should this say".
   //
   // ACCOUNTS_SURFACE_PATH now carries TWO prerequisites (campaign, then the
-  // partner call — 2026-08-08). It still reads "Set up your campaign" here
+  // partner call — 2026-08-08). It still reads "Set up your deal" here
   // because `early` has no campaign and the FIRST unmet step wins; the
   // second rule has its own coverage in
   // lib/creator/__tests__/onboarding-gates-fail-safe.test.ts.
   it.each([
-    [ACCOUNTS_SURFACE_PATH, "Set up your campaign"],
+    [ACCOUNTS_SURFACE_PATH, "Set up your deal"],
     ["/finances", "Connect your accounts"],
     ["/inspiration", "Open your planner"],
     ["/tools", "Open your planner"],
@@ -466,7 +466,7 @@ describe("navLockReason", () => {
     const steps: CreatorOnboardingStep[] = [
       {
         id: "campaign",
-        title: "Set up your campaign",
+        title: "Set up your deal",
         description: "d",
         href: "/campaigns",
         completed: false,
@@ -707,8 +707,8 @@ describe("the two 2026-08-08 onboarding steps (discord + partner call)", () => {
       { ...configured, requiresDrive: true },
       "PRO",
     );
-    expect(r.total).toBe(6);
-    expect(r.trail).toHaveLength(6);
+    expect(r.total).toBe(5);
+    expect(r.trail).toHaveLength(5);
     expect(r.steps.find((s) => s.id === "discord")?.optional).toBe(false);
   });
 

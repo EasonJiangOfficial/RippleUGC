@@ -137,6 +137,36 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("JoinStepConnect · four platforms (owner, 2026-08)", () => {
+  it("renders Instagram, TikTok, Facebook, and YouTube connect cards", async () => {
+    installFetch();
+    render(<JoinStepConnect {...baseProps()} />);
+
+    expect(
+      await screen.findByRole("button", { name: /Connect Instagram/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Connect TikTok/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Connect Facebook/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Connect YouTube/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("deal copy names all four platforms' destination as a deal, not a campaign", async () => {
+    installFetch();
+    render(<JoinStepConnect {...baseProps()} />);
+
+    expect(
+      await screen.findByText(/Pick which of your accounts this deal posts from/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/this campaign posts from/i)).toBeNull();
+  });
+});
+
 describe("P1-1 — baseline captured pre-launch (id-diff detects an account upserted before polling)", () => {
   it("records the platform when a NEW account appears that predates poll start", async () => {
     installFetch();

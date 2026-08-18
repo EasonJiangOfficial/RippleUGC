@@ -53,6 +53,7 @@ import {
   boostedCampaignChargeKey,
   boostedCampaignEntitlement,
   boostedCampaignUsage,
+  BOOSTED_BENEFIT_POINTS,
   includedBoostedCampaigns,
   quoteCampaignBoost,
   splitBoostedCampaignRoster,
@@ -595,3 +596,9 @@ function boostedSourceFiles(): Array<[string, string]> {
     stripComments(readFileSync(f, "utf8")),
   ]);
 }
+
+describe("Boosted includes editing (owner 2026-08-17)", () => {
+  it("lists editing on the shared benefit points every picker reads", () => {
+    expect([...BOOSTED_BENEFIT_POINTS]).toContain("Editing is included.");
+  });
+});

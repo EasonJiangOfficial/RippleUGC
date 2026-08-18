@@ -130,6 +130,7 @@ export const BOOSTED_BENEFIT_HEADLINE =
 export const BOOSTED_BENEFIT_POINTS = [
   "Posting is handled for you — nothing to schedule or publish yourself.",
   "Your connected accounts are warmed up before they post.",
+  "Editing is included.",
 ] as const;
 
 /**

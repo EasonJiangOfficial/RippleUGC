@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { redirectIfLiteEditingLocked } from "@/lib/editor/require-lite-editing";
 
 /**
  * `/editing` — A REDIRECT, AND DELIBERATELY NOT A DELETION.
@@ -39,6 +40,7 @@ import { redirect } from "next/navigation";
  * (app/posts/create/page.tsx); the requests these links are about are PLANNER
  * ROWS, so the tab that shows rows is the honest destination.
  */
-export default function EditingRedirectPage() {
+export default async function EditingRedirectPage() {
+  await redirectIfLiteEditingLocked();
   redirect("/posts/create?tab=planner");
 }
