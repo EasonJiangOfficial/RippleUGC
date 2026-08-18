@@ -94,6 +94,7 @@ import {
 } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
+import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
 import { safeJson } from "@/lib/safe-json";
 import {
   COMPOSER_STEP_HINTS,
@@ -772,19 +773,29 @@ export function NewVideoComposer({
           )}
 
           {step === "video" && (
-            <VideoStep
-              videoId={videoId}
-              videoName={videoName}
-              uploading={uploading}
-              uploadPct={uploadPct}
-              fileInputRef={fileInputRef}
-              onPick={(f) => void handleFile(f)}
-              onCancel={() => uploadAbortRef.current?.abort()}
-              onClear={() => {
-                setVideoId(null);
-                setVideoName("");
-              }}
-            />
+            <>
+              <VideoStep
+                videoId={videoId}
+                videoName={videoName}
+                uploading={uploading}
+                uploadPct={uploadPct}
+                fileInputRef={fileInputRef}
+                onPick={(f) => void handleFile(f)}
+                onCancel={() => uploadAbortRef.current?.abort()}
+                onClear={() => {
+                  setVideoId(null);
+                  setVideoName("");
+                }}
+              />
+              <SendClipsToEditorButton
+                postId={postId}
+                videoIdToAttach={videoId}
+                ensurePostId={ensureDraft}
+                creativePhase="NOT_STARTED"
+                hasVideo={Boolean(videoId)}
+                size="panel"
+              />
+            </>
           )}
 
           {step === "reference" && (

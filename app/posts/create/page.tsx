@@ -77,6 +77,8 @@ import { PostCalendar } from "@/components/posts/PostCalendar";
 import { PlannerViewMenu } from "@/components/posts/PlannerViewMenu";
 import { AccountsModal } from "@/components/posts/AccountsModal";
 import { NewVideoComposer } from "@/components/posts/composer/NewVideoComposer";
+import { SendClipsAccessProvider } from "@/components/posts/SendClipsAccess";
+import { CreatorEditorRoster } from "@/components/editor/CreatorEditorRoster";
 import {
   FirstRunChecklist,
   TrendingInspirationStrip,
@@ -374,12 +376,14 @@ function AutoPosterPageInner() {
           setSlideoutOpen(true);
         }}
       />
+      <CreatorEditorRoster onStartUpload={() => setActiveTab("new")} />
     </div>
   );
 
   // ─── Render ───────────────────────────────────────────────────────────────
 
   return (
+    <SendClipsAccessProvider>
     <div className="max-w-7xl mx-auto space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
       {/* Header — a title, a quiet counter, one button. No subtitle. */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -693,6 +697,7 @@ function AutoPosterPageInner() {
         onAccountsChanged={refreshSetupState}
       />
     </div>
+    </SendClipsAccessProvider>
   );
 }
 

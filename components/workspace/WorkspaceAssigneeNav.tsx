@@ -18,6 +18,7 @@ export interface WorkspaceAssigneeNavConfig {
   responseKey: string;
   hrefFor: (id: string) => string;
   onNavigate?: () => void;
+  shouldShow?: (json: Record<string, unknown>) => boolean;
 }
 
 function labelFor(row: WorkspaceAssigneeRow): string {
@@ -30,9 +31,11 @@ export function WorkspaceAssigneeNav({
   responseKey,
   hrefFor,
   onNavigate,
+  shouldShow,
 }: WorkspaceAssigneeNavConfig) {
   const pathname = usePathname();
   const [assignees, setAssignees] = useState<WorkspaceAssigneeRow[] | null>(null);
+  const [visible, setVisible] = useState(!shouldShow);
 
   useEffect(() => {
     let active = true;
@@ -43,6 +46,7 @@ export function WorkspaceAssigneeNav({
       })
       .then((json) => {
         if (!active) return;
+        if (shouldShow) setVisible(shouldShow(json));
         const rows = (json[responseKey] ?? []) as WorkspaceAssigneeRow[];
         setAssignees(
           [...rows].sort((a, b) =>
@@ -53,18 +57,22 @@ export function WorkspaceAssigneeNav({
         );
       })
       .catch(() => {
-        if (active) setAssignees([]);
+        if (!active) return;
+        if (shouldShow) setVisible(false);
+        setAssignees([]);
       });
     return () => {
       active = false;
     };
-  }, [listEndpoint, responseKey]);
+  }, [listEndpoint, responseKey, shouldShow]);
 
   const sectionActive =
     assignees?.some((a) => {
       const href = hrefFor(a.id);
       return pathname === href || pathname.startsWith(`${href}/`);
     }) ?? false;
+
+  if (!visible) return null;
 
   return (
     <div className="space-y-1">

@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { isCreatorCapable } from "@/lib/creator/capability";
 import { getCreatorEditorRoster } from "@/lib/editor/creator-roster";
+import { resolveSendClipsAccess } from "@/lib/editor/editing-access";
 import { parseWorkspacePeriod } from "@/lib/workspace/period";
 
 export async function GET(req: Request) {
@@ -32,6 +33,9 @@ export async function GET(req: Request) {
     new URL(req.url).searchParams.get("period"),
   );
 
-  const roster = await getCreatorEditorRoster(userId!, { since });
-  return NextResponse.json(roster);
+  const [roster, sendClips] = await Promise.all([
+    getCreatorEditorRoster(userId!, { since }),
+    resolveSendClipsAccess(userId!),
+  ]);
+  return NextResponse.json({ ...roster, sendClips });
 }
