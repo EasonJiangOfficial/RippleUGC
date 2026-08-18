@@ -62,7 +62,11 @@ function normalizeHiddenNav(raw: unknown): string[] {
 }
 
 const ROLE_TABS: ReadonlyArray<{ id: StaffVisibilityRole; label: string }> = [
-  { id: "manager", label: "Managers" },
+  // OWNERS ARE IN THIS GROUP. `staffRoleFromSeat` maps OWNER / role=BRAND /
+  // MANAGER all to "manager", so these toggles change the owner's own nav. The
+  // label has to say so — "Managers" is what made an owner think the VAs switch
+  // could not possibly be the one affecting them.
+  { id: "manager", label: "Owners & Managers" },
   { id: "editor", label: "Editors" },
   { id: "va", label: "VAs" },
 ];
@@ -258,8 +262,10 @@ export function MemberDashboardVisibilityCard({
           data-testid="staff-owner-ungated-note"
           className="text-xs text-themed-dim"
         >
-          Owner always sees every item. These toggles do not hide the
-          owner&apos;s nav. Pick a role, then set what that role sees.
+          Owners and managers are one group — switching an item off there
+          hides it from your own sidebar too, and its pages stop opening.
+          Editors and VAs are separate. Settings can never be hidden from
+          owners and managers.
         </p>
         {inert && (
           <p
@@ -303,8 +309,8 @@ export function MemberDashboardVisibilityCard({
           <div>
             <h3 className="text-sm font-semibold text-themed">Navbar</h3>
             <p className="mt-0.5 text-xs text-themed-dim">
-              Org sidebar for this role. A VA can have Roadmap off while a
-              manager still has it on. Alerts is leader-only — one switch
+              Org sidebar for this role. A VA can have Roadmap off while an
+              editor still has it on. Alerts is leader-only — one switch
               hides it and stops alert jobs.
             </p>
           </div>
@@ -323,7 +329,7 @@ export function MemberDashboardVisibilityCard({
               label="Alerts"
               description="Off hides Alerts for the org and stops alert emails and jobs."
             />
-            {staffNavbarItemsFor(orgKind).map((item) => (
+            {staffNavbarItemsFor(orgKind, pickedRole).map((item) => (
               <Toggle
                 key={item.key}
                 checked={!roleNav.has(item.key)}

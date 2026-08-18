@@ -37,6 +37,9 @@ const mockPrisma = vi.hoisted(() => ({
   $transaction: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
+vi.mock("@/lib/org/nav-feature-guard", () => ({
+  refuseHiddenNavFeature: vi.fn().mockResolvedValue(null),
+}));
 
 const mockStorage = vi.hoisted(() => ({
   createSignedDownloadUrl: vi.fn(),

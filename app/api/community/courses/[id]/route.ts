@@ -11,6 +11,7 @@ import { prisma } from "@/lib/prisma";
 import { requireOrgLeader } from "@/lib/community/auth";
 import { findOwnedCourse } from "@/lib/community/courses";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 const patchSchema = z
   .object({
@@ -24,8 +25,10 @@ async function patchHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { orgId, error } = await requireOrgLeader();
+  const { orgId, userId, error } = await requireOrgLeader();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(orgId!, userId!, "course");
+  if (disabled) return disabled;
   const { id } = await params;
 
   if (!(await findOwnedCourse(orgId!, id))) {
@@ -48,8 +51,10 @@ async function deleteHandler(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { orgId, error } = await requireOrgLeader();
+  const { orgId, userId, error } = await requireOrgLeader();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(orgId!, userId!, "course");
+  if (disabled) return disabled;
   const { id } = await params;
 
   if (!(await findOwnedCourse(orgId!, id))) {

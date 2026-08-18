@@ -40,6 +40,7 @@ import {
   getLessonProgressState,
 } from "@/lib/community/courses";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 const schema = z.object({
   positionSec: z.number().int().min(0).max(86400),
@@ -63,6 +64,12 @@ async function postHandler(
     { block: "course" },
   );
   if (error) return error;
+
+  // Org-wide MASTER gate — outranks the member block above.
+  const disabled = await refuseHiddenNavFeature(lesson.module.course.brandId, memberId!, "course");
+  if (disabled) {
+    return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
+  }
 
   const parsed = schema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {

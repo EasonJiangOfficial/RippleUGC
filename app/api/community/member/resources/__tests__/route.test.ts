@@ -17,6 +17,9 @@ vi.mock("@/lib/community/member-access", () => ({
 vi.mock("@/lib/org/resources", () => ({
   listFolderContents: mocks.listFolderContents,
 }));
+vi.mock("@/lib/org/nav-feature-guard", () => ({
+  refuseHiddenNavFeature: vi.fn().mockResolvedValue(null),
+}));
 
 import { GET } from "@/app/api/community/member/resources/route";
 

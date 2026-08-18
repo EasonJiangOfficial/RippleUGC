@@ -12,10 +12,13 @@ import { prisma } from "@/lib/prisma";
 import { requireOrgLeader } from "@/lib/community/auth";
 import { getCoursesForLeader } from "@/lib/community/courses";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 export async function GET() {
-  const { orgId, error } = await requireOrgLeader();
+  const { orgId, userId, error } = await requireOrgLeader();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(orgId!, userId!, "course");
+  if (disabled) return disabled;
   const courses = await getCoursesForLeader(orgId!);
   return NextResponse.json({ courses });
 }
@@ -26,8 +29,10 @@ const createSchema = z.object({
 });
 
 async function postHandler(req: NextRequest) {
-  const { orgId, error } = await requireOrgLeader();
+  const { orgId, userId, error } = await requireOrgLeader();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(orgId!, userId!, "course");
+  if (disabled) return disabled;
 
   const body = await req.json().catch(() => null);
   const parsed = createSchema.safeParse(body);

@@ -3,6 +3,7 @@ import { requireCommunityLeader } from "@/lib/community/auth";
 import { canManageTeamInvites } from "@/lib/team/invite-link-http";
 import { getOrgEditorDetail } from "@/lib/editor/leader-overview";
 import { parseWorkspacePeriod } from "@/lib/workspace/period";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 export async function GET(
   req: NextRequest,
@@ -10,6 +11,8 @@ export async function GET(
 ) {
   const { userId, communityId, error } = await requireCommunityLeader();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(communityId!, userId!, "editors");
+  if (disabled) return disabled;
   if (!(await canManageTeamInvites(communityId!, userId!))) {
     return NextResponse.json({ error: "Owner or manager access required" }, { status: 403 });
   }

@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   setTeamMemberAlertEmailPref: vi.fn(),
   resolveViewerMembershipRole: vi.fn(),
   refuseHiddenStaffNav: vi.fn(),
+  refuseHiddenNavFeature: vi.fn(),
 }));
 
 vi.mock("@/lib/community/auth", () => ({
@@ -27,6 +28,9 @@ vi.mock("@/lib/community/auth", () => ({
 }));
 vi.mock("@/lib/org/staff-nav-access", () => ({
   refuseHiddenStaffNav: (...a: unknown[]) => mocks.refuseHiddenStaffNav(...a),
+}));
+vi.mock("@/lib/org/nav-feature-guard", () => ({
+  refuseHiddenNavFeature: (...a: unknown[]) => mocks.refuseHiddenNavFeature(...a),
 }));
 vi.mock("@/lib/team/provision", () => ({
   inviteTeamMember: mocks.inviteTeamMember,
@@ -125,6 +129,7 @@ beforeEach(() => {
   mocks.inviteTeamMember.mockResolvedValue(addedResult());
   mocks.resolveViewerMembershipRole.mockResolvedValue("OWNER");
   mocks.refuseHiddenStaffNav.mockResolvedValue(null);
+  mocks.refuseHiddenNavFeature.mockResolvedValue(null);
 });
 
 describe("POST /api/community/team", () => {

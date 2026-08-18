@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   getOrgEditorData: vi.fn(),
   assignEditorToStudent: vi.fn(),
   unassignEditor: vi.fn(),
+  refuseHiddenNavFeature: vi.fn(),
 }));
 
 const requireTeamInviteManagerMock = vi.hoisted(() => vi.fn());
@@ -27,6 +28,9 @@ vi.mock("@/lib/editor/assignments", () => ({
 vi.mock("@/lib/team/invite-link-http", () => ({
   requireTeamInviteManager: (...a: unknown[]) =>
     requireTeamInviteManagerMock(...a),
+}));
+vi.mock("@/lib/org/nav-feature-guard", () => ({
+  refuseHiddenNavFeature: (...a: unknown[]) => mocks.refuseHiddenNavFeature(...a),
 }));
 
 import { GET, POST, DELETE } from "../route";
@@ -81,6 +85,7 @@ beforeEach(() => {
     assignments: [],
   });
   mocks.assignEditorToStudent.mockResolvedValue({ status: "ok", id: "a-1" });
+  mocks.refuseHiddenNavFeature.mockResolvedValue(null);
 });
 
 describe("GET /api/brand/team/editor-assignments", () => {

@@ -2,8 +2,15 @@
  * Team members tab → per-role staff chrome and staff Roadmap.
  *
  * Settings → What people see → Team members writes prefixed
- * `staff:<role>:<key>` entries on `hiddenNavItems`. OWNER / role=BRAND is
- * ungated. MANAGER / EDITOR|HEAD_EDITOR / VA each have their own set.
+ * `staff:<role>:<key>` entries on `hiddenNavItems`. There are three groups:
+ * "Owners & Managers" (OWNER + role=BRAND + MANAGER, stored under
+ * `staff:manager:*`), Editors (EDITOR + HEAD_EDITOR) and VAs.
+ *
+ * THE ORG ACCOUNT IS NO LONGER EXEMPT. These functions used to short-circuit on
+ * `viewerUserId === orgId`, which is why an owner could switch VAs off and keep
+ * seeing VAs. The owner is now inside the "Owners & Managers" group and is
+ * judged by its toggles, exactly like a manager. `settings` is the one key that
+ * can never be hidden from that group — see OWNER_GROUP_UNHIDEABLE_NAV_KEYS.
  *
  * Callers: Sidebar.tsx filterOrgNavByFeatureFlags, app/{brand,community}/layout.tsx,
  * app/api/{brand,community}/team{,/editors/overview,/vas/overview}/route.ts.
@@ -54,9 +61,10 @@ export type StaffNavViewer = {
 
 function mappedStaffRole(
   viewer: StaffNavViewer | null,
-): StaffVisibilityRole | "owner" | null {
+): StaffVisibilityRole | null {
   if (!viewer) return null;
-  if (isOrgLeaderRole(viewer.role)) return "owner";
+  // The org's own account belongs to the owner-and-manager group.
+  if (isOrgLeaderRole(viewer.role)) return staffRoleFromSeat("OWNER");
   return staffRoleFromSeat(viewer.staffSeat);
 }
 
@@ -72,7 +80,6 @@ export function staffNavHiddenForViewer(
 ): boolean {
   if (!isCoachOnlyStaff(viewer)) return false;
   const role = mappedStaffRole(viewer);
-  if (role === "owner") return false;
   if (role) return staffNavHiddenForRole(key, hiddenNavItems, role);
   if (!STAFF_NAV_KEYS.has(key)) return false;
   return Array.isArray(hiddenNavItems) && hiddenNavItems.includes(key);
@@ -86,8 +93,11 @@ export function staffNavHiddenForViewer(
 async function staffRoleForViewer(
   orgId: string,
   viewerUserId: string,
-): Promise<StaffVisibilityRole | "owner" | null> {
-  if (viewerUserId === orgId) return "owner";
+): Promise<StaffVisibilityRole | null> {
+  // The org account is a MEMBER of the owner-and-manager group, not an
+  // exception to it — this single line is what makes an owner's own toggle
+  // apply to the owner's own routes.
+  if (viewerUserId === orgId) return staffRoleFromSeat("OWNER");
   const seat = await prisma.brandTeamMember.findUnique({
     where: { brandId_userId: { brandId: orgId, userId: viewerUserId } },
     select: { role: true },
@@ -100,7 +110,6 @@ export async function refuseHiddenStaffNav(
   viewerUserId: string,
   key: StaffNavKey,
 ): Promise<NextResponse | null> {
-  if (viewerUserId === orgId) return null;
   const [org, role] = await Promise.all([
     prisma.user.findUnique({
       where: { id: orgId },
@@ -108,7 +117,6 @@ export async function refuseHiddenStaffNav(
     }),
     staffRoleForViewer(orgId, viewerUserId),
   ]);
-  if (role === "owner") return null;
   const hidden = Array.isArray(org?.hiddenNavItems) ? org.hiddenNavItems : [];
   if (staffNavHiddenForRole(key, hidden, role)) {
     return NextResponse.json({ error: `${key}_hidden` }, { status: 404 });
@@ -135,7 +143,6 @@ export async function refuseHiddenStaffRoadmap(
   orgId: string,
   viewerUserId: string,
 ): Promise<NextResponse | null> {
-  if (viewerUserId === orgId) return null;
   const [org, role] = await Promise.all([
     prisma.user.findUnique({
       where: { id: orgId },
@@ -143,7 +150,6 @@ export async function refuseHiddenStaffRoadmap(
     }),
     staffRoleForViewer(orgId, viewerUserId),
   ]);
-  if (role === "owner") return null;
   const hidden = Array.isArray(org?.hiddenNavItems) ? org.hiddenNavItems : [];
   if (staffRoadmapHiddenForRole(hidden, role)) {
     return NextResponse.json({ error: "roadmap_hidden" }, { status: 404 });

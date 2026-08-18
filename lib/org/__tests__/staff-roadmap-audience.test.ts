@@ -86,20 +86,28 @@ describe("an explicit Team-members choice is still honoured", () => {
     expect(await refuseHiddenStaffRoadmap("org-1", "mgr-1")).toBeNull();
   });
 
-  it("HEAD_EDITOR shares the editor set, and the org account is never refused", async () => {
+  it("HEAD_EDITOR shares the editor set; another group's key never refuses the org account", async () => {
     findUnique.mockResolvedValue({ hiddenNavItems: ["staff:editor:roadmap"] });
     teamFindUnique.mockResolvedValue({ role: "HEAD_EDITOR" });
     expect((await refuseHiddenStaffRoadmap("org-1", "he-1"))?.status).toBe(404);
+    // The org account is in the OWNER-AND-MANAGER group, so an EDITOR key
+    // still does not touch it.
     expect(await refuseHiddenStaffRoadmap("org-1", "org-1")).toBeNull();
   });
 
-  it("the predicate never hides the owner's own Roadmap", () => {
+  // INVERTED (was "the predicate never hides the owner's own Roadmap"). The
+  // owner is inside the Owners & Managers group now, and the ROUTE refuses too
+  // — hiding only the nav row is the half-fix that made the toggle look dead.
+  it("the owner group's own key hides Roadmap for the org account, route included", async () => {
     expect(
-      staffRoadmapHiddenForRole(
-        ["staff:manager:roadmap", "staff:editor:roadmap", "staff:va:roadmap"],
-        "owner",
-      ),
-    ).toBe(false);
+      staffRoadmapHiddenForRole(["staff:manager:roadmap"], "manager"),
+    ).toBe(true);
+    findUnique.mockResolvedValue({
+      hiddenNavItems: ["staff:manager:roadmap"],
+    });
+    expect((await refuseHiddenStaffRoadmap("org-1", "org-1"))?.status).toBe(
+      404,
+    );
   });
 });
 

@@ -701,8 +701,12 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   const orgNavViewer = {
     role: userRole,
     isCoachingAccount,
+    // OWNER / role=BRAND / MANAGER all resolve to the "manager" group now
+    // (lib/org/staff-role-visibility.ts staffRoleFromSeat), so the org account
+    // reports an OWNER seat and is judged by that group's toggles rather than
+    // being exempt from them.
     staffSeat:
-      communityStaffRole === "owner" || brandStaffRole === "owner"
+      communityStaffRole === "manager" || brandStaffRole === "manager"
         ? "OWNER"
         : (teamMemberships[0]?.role ?? null),
   };

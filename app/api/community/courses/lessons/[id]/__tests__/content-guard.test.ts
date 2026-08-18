@@ -26,6 +26,14 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("@/lib/org/nav-feature-guard", () => ({
+  // Wiring only: this suite is not about the Team-members visibility toggles,
+  // and the real guard reads prisma. The gate itself is covered by
+  // lib/org/__tests__/nav-feature-guard.test.ts.
+  refuseHiddenNavFeature: vi.fn().mockResolvedValue(null),
+  isNavFeatureVisible: vi.fn().mockResolvedValue(true),
+}));
+
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/community/auth", () => ({ requireOrgLeader: mocks.requireOrgLeader }));
 vi.mock("@/lib/storage", () => ({ deleteStorageObject: mocks.deleteStorageObject }));

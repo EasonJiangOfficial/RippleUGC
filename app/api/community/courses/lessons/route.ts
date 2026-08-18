@@ -11,6 +11,7 @@ import { prisma } from "@/lib/prisma";
 import { requireOrgLeader } from "@/lib/community/auth";
 import { findOwnedModule, nextLessonSortOrder, resourceSchema } from "@/lib/community/courses";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 const schema = z.object({
   moduleId: z.string().min(1),
@@ -20,8 +21,10 @@ const schema = z.object({
 });
 
 async function postHandler(req: NextRequest) {
-  const { orgId, error } = await requireOrgLeader();
+  const { orgId, userId, error } = await requireOrgLeader();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(orgId!, userId!, "course");
+  if (disabled) return disabled;
 
   const parsed = schema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {

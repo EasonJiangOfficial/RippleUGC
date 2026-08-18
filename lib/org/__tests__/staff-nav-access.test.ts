@@ -95,10 +95,36 @@ describe("refuseHiddenStaffNav", () => {
     teamFindUnique.mockResolvedValue(null);
   });
 
-  it("lets the org account through even when the key is hidden", async () => {
-    const denied = await refuseHiddenStaffNav("org-1", "org-1", "team");
-    expect(denied).toBeNull();
-    expect(findUnique).not.toHaveBeenCalled();
+  // INVERTED (was "lets the org account through even when the key is
+  // hidden"). That exemption IS the reported bug — the owner switched VAs off
+  // and kept reaching VAs. The owner is inside the Owners & Managers group now,
+  // so the group's own key refuses them, and the ROUTE refuses, not just the
+  // nav row.
+  it("404s the org account when the owner group's own key is hidden", async () => {
+    findUnique.mockResolvedValue({ hiddenNavItems: ["staff:manager:vas"] });
+    const denied = await refuseHiddenStaffNav("org-1", "org-1", "vas");
+    expect(denied?.status).toBe(404);
+    expect(await denied?.json()).toEqual({ error: "vas_hidden" });
+  });
+
+  it("lets the org account through when only ANOTHER group's key is hidden", async () => {
+    findUnique.mockResolvedValue({
+      hiddenNavItems: ["staff:editor:vas", "staff:va:vas"],
+    });
+    expect(await refuseHiddenStaffNav("org-1", "org-1", "vas")).toBeNull();
+  });
+
+  // DEPLOY SAFETY: bare `team`/`editors`/`vas` keys were written while the
+  // owner was exempt, so they only ever meant "hide from staff". They must not
+  // start hiding rows from owners the moment this ships.
+  it("a LEGACY unprefixed key never reaches the owner group", async () => {
+    findUnique.mockResolvedValue({ hiddenNavItems: ["team"] });
+    expect(await refuseHiddenStaffNav("org-1", "org-1", "team")).toBeNull();
+    // ...but it still applies to a staff seat, exactly as before.
+    teamFindUnique.mockResolvedValue({ role: "VA" });
+    expect(
+      (await refuseHiddenStaffNav("org-1", "va-1", "team"))?.status,
+    ).toBe(404);
   });
 
   it("404s a team member when the key is hidden", async () => {
@@ -121,9 +147,19 @@ describe("refuseHiddenStaffRoadmap", () => {
     teamFindUnique.mockResolvedValue(null);
   });
 
-  it("lets the org account through when the member Roadmap toggle is off", async () => {
+  // INVERTED (was "lets the org account through"). Same reason as above.
+  it("404s the org account when the owner group's Roadmap key is set", async () => {
+    findUnique.mockResolvedValue({
+      hiddenNavItems: ["staff:manager:roadmap"],
+    });
+    expect((await refuseHiddenStaffRoadmap("org-1", "org-1"))?.status).toBe(
+      404,
+    );
+  });
+
+  it("lets the org account through when no owner-group key is set", async () => {
+    findUnique.mockResolvedValue({ hiddenNavItems: ["staff:va:roadmap"] });
     expect(await refuseHiddenStaffRoadmap("org-1", "org-1")).toBeNull();
-    expect(findUnique).not.toHaveBeenCalled();
   });
 
   // INVERTED (was "404s a team member when showMemberDashboardRoadmap is

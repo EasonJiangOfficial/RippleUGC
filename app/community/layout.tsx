@@ -109,10 +109,11 @@ export default function CommunityLayout({
       }
       const staffKey = staffNavKeyFromPath(pathname);
       const staffRoadmap = isStaffRoadmapPath(pathname);
-      // Any NON-owner staff seat is subject to the Team-members toggles —
-      // not just coach-only accounts. `isCoachOnlyStaff` missed a creator who
-      // holds a real seat, which now reaches this route at all (above).
-      if ((staffKey || staffRoadmap) && staffRole && staffRole !== "owner") {
+      // EVERY recognised seat is subject to the Team-members toggles, the org
+      // owner included — they are inside the "Owners & Managers" group now, not
+      // exempt from it. (`isCoachOnlyStaff` also used to miss a creator who
+      // holds a real seat; that seam is unchanged.)
+      if ((staffKey || staffRoadmap) && staffRole) {
         void fetch("/api/community/settings")
           .then((r) => (r.ok ? r.json() : null))
           .then((d) => {
