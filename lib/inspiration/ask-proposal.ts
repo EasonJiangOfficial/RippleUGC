@@ -45,6 +45,7 @@ import { sharedRedis } from "@/lib/rate-limit";
 import type { AskCitationSource } from "@/lib/inspiration/ask";
 import { instantToLocal, addCalendarDays } from "@/lib/va/schedule/tz";
 import type { CalendarDate } from "@/lib/va/schedule/types";
+import { coerceCreativePhase, type CreativePhase } from "@/lib/planner/creative-phase";
 import { randomUUID } from "crypto";
 
 // ─── Tunables ────────────────────────────────────────────────────────────────
@@ -175,6 +176,25 @@ export interface AskProposal {
    * of them tests truthiness for that reason.
    */
   schedule?: AskProposalSchedule | null;
+  /**
+   * The planner phase every row lands in, or absent/null for the column
+   * default (`NOT_STARTED`).
+   *
+   * ⚠️ OPTIONAL, NOT MERELY NULLABLE, for the SAME Redis reason `schedule`
+   * above is: a blob minted before this field existed parses back with the key
+   * ABSENT, so every reader must treat `undefined` and `null` alike.
+   *
+   * ⛳ ONE PHASE PER PROPOSAL, NOT PER ROW. The creator says "add these as
+   * filming"; they do not say it row by row. Per-row would need a per-row
+   * argument on the tool, which is a wider blast radius on untrusted model
+   * JSON for a request nobody has made.
+   *
+   * ⛔ `POSTED` IS NOT JUST A LABEL AT THE CONFIRM DOOR. See
+   * `app/api/posts/batch-plan/route.ts` — a POSTED row is born
+   * `PostStatus.PUBLISHED`, which is terminal for every actor, so it can never
+   * be enqueued or swept into a real publish.
+   */
+  phase?: CreativePhase | null;
   items: AskProposalItem[];
 }
 
@@ -350,6 +370,32 @@ export function normalizeProposalSchedule(
   return { schedule: { startDate, perDay }, refusal: null };
 }
 
+// ─── The phase, normalised out of untrusted model arguments ──────────────────
+
+/**
+ * The agent's `phase` argument → a real {@link CreativePhase}.
+ *
+ * ═══ CLAMPED, NEVER REFUSED — the `perDay` treatment, not the `startDate` one ═
+ * A phase is a LABEL on rows the creator is about to see and can change from
+ * the planner dropdown in one click. Nothing the creator reads becomes false
+ * when an unknown value becomes "Not started", and the card renders the CLAMPED
+ * value, so there is nothing to contradict. Refusing the whole proposal over a
+ * mistyped label would throw away a correct list of videos to fix a one-click
+ * detail — the trade `normalizeProposalSchedule` already makes for a rate.
+ *
+ * ⛳ CASE-INSENSITIVE, because the model writes "posted" and "Filming" as
+ * readily as it writes the enum. Upper-casing first is the whole of it; the
+ * membership test is then {@link coerceCreativePhase}'s, which is the SAME
+ * "unknown falls back to NOT_STARTED, never silently drop a post" rule the
+ * planner already applies to every legacy value in the database. There is no
+ * second list here to drift out of step with the enum.
+ */
+export function normalizeProposalPhase(raw: unknown): CreativePhase {
+  return coerceCreativePhase(
+    typeof raw === "string" ? raw.trim().toUpperCase() : raw,
+  );
+}
+
 // ─── Write ───────────────────────────────────────────────────────────────────
 
 export type AskProposalCreate =
@@ -373,6 +419,12 @@ export async function createAskProposal(input: {
    * function is exactly what the card renders and the confirm door schedules.
    */
   schedule?: AskProposalSchedule | null;
+  /**
+   * ALREADY NORMALISED — the output of {@link normalizeProposalPhase} and never
+   * a raw model argument. Stored verbatim, so what the card renders and what
+   * the confirm door writes are the same value.
+   */
+  phase?: CreativePhase | null;
   items: Omit<AskProposalItem, "ref">[];
 }): Promise<AskProposalCreate> {
   if (input.items.length === 0) return { ok: false, reason: "empty" };
@@ -387,6 +439,7 @@ export async function createAskProposal(input: {
     createdAt: new Date().toISOString(),
     campaignId: input.campaignId ?? null,
     schedule: input.schedule ?? null,
+    phase: input.phase ?? null,
     items: input.items.map((it, i) => ({ ...it, ref: `${proposalId}:${i}` })),
   };
 

@@ -114,6 +114,7 @@ import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { createScheduledPostRow } from "@/lib/scheduling/create";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
+import { CREATIVE_PHASES, type CreativePhase } from "@/lib/planner/creative-phase";
 import { PLANNER_OPTIMISTIC_DRAFTS } from "@/lib/feature-flags";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import {
@@ -326,8 +327,109 @@ const schema = z.object({
    * route uses, so the two cannot drift into a silent 400.
    */
   notes: z.string().max(5000).optional(),
+  /**
+   * ⛳ THE PLANNER STAGE EVERY ROW IN THIS BATCH LANDS IN (owner, on the Ripple
+   * agent: *"allow it to move to posted or any status, maybe the creator posted
+   * it off platform or something"*).
+   *
+   * Batch-level, not per item, for the reason `notes` is: a creator says "add
+   * these as filming", never row by row. Omitted keeps the column default,
+   * which is the payload every existing client already sends.
+   *
+   * ⛔⛔ `POSTED` IS NOT A LABEL HERE. IT IS A STATUS DECISION. READ `phaseRow`
+   * BELOW BEFORE CHANGING THIS FIELD OR ITS TYPE.
+   */
+  creativePhase: z.enum(CREATIVE_PHASES).optional(),
   items: z.array(itemSchema).min(1).max(MAX_BATCH_ITEMS),
 });
+
+/**
+ * The phase this batch asked for → the two columns the row is BORN with.
+ *
+ * ═══ ⛔ WHY `POSTED` MOVES `status`, AND WHY THAT IS THE WHOLE FEATURE ═══════
+ * `creativePhase` is a planner LABEL and nothing in the publishing pipeline
+ * reads it — verified, not assumed: `canEnqueue`
+ * (app/api/posts/[id]/route.ts) and `publishableWhere`
+ * (lib/posts/recover-scheduled.ts) contain no `creativePhase` clause, and the
+ * worker only ever WRITES it, from a real publish outcome
+ * (`creativePhaseForPublishOutcome`, worker/index.ts).
+ *
+ * So a row that merely SAID `POSTED` would still be an ordinary future-dated
+ * `SCHEDULED` row. A creator telling the agent "I already posted these myself"
+ * would get a planner that agrees with them and a pipeline that does not — and
+ * the failure is not theoretical:
+ *
+ *   • the creator attaches a video and accounts from the slideout (the row
+ *     reads POSTED, so they are not warned), and `canEnqueue` publishes it; or
+ *   • `recoverDriveTargetlessShells` (lib/drive/recover-targetless-shells.ts)
+ *     claims `status: { in: ["SCHEDULED", "PENDING_APPROVAL"] }, targets:
+ *     { none: {} }`, MINTS targets from the campaign's Drive watch folder and
+ *     re-enqueues the publish. ⚠️ TARGETLESSNESS IS NOT PROTECTION — that sweep
+ *     exists precisely to give a targetless row targets.
+ *
+ * Either way Ripple posts a second copy of a video that is already live, to a
+ * real audience. That is the hazard this function closes.
+ *
+ * ═══ WHY `PUBLISHED`, AND NOT `CANCELLED` ═══════════════════════════════════
+ * Both are excluded by every pickup path and both are terminal in BOTH
+ * transition maps (`PUBLISHED: []`, `CANCELLED: []` — lib/posts/status-
+ * transitions.ts), so either would stop the publish. `PUBLISHED` is chosen
+ * because it is the pairing the SCHEMA ITSELF documents: *"The worker
+ * auto-syncs `POSTED` when `status` flips to PUBLISHED or PARTIALLY_PUBLISHED"*
+ * (prisma/schema.prisma, `ScheduledPost.creativePhase`). This path states the
+ * same fact the worker would have stated, from the creator instead of from a
+ * publish. `CANCELLED` would render a "Cancelled" row wearing a "Posted" pill —
+ * two contradictory facts on one row, to stop a publish that `PUBLISHED`
+ * already stops.
+ *
+ * Three independent things then hold, and only the first was designed for:
+ *   1. `canEnqueue` requires `status === "SCHEDULED"`; no actor can move
+ *      `PUBLISHED` anywhere (both matrices are empty for it).
+ *   2. `editableStatuses` (app/api/posts/[id]/route.ts) is `["SCHEDULED",
+ *      "FAILED", "PENDING_APPROVAL", "REJECTED"]`, so a later PATCH cannot add
+ *      a video, accounts or a schedule to the row at all — it 409s. Only the
+ *      creativePhase/sortOrder planner bypass gets through.
+ *   3. The worker's own idempotent skip returns early on `PUBLISHED`, so even a
+ *      hand-crafted job publishes nothing.
+ *
+ * ═══ NO PAYOUT IS INVENTED BY THIS ══════════════════════════════════════════
+ * `lib/pay-cycle-service.ts` selects `status: { in: ["PUBLISHED",
+ * "PARTIALLY_PUBLISHED"] }` — but ALSO `targets: { some: { … publishedAt:
+ * { gte, lt } } }`. These rows are targetless, so they match zero targets and
+ * earn zero. Checked because "mark it published" and "money" in one sentence
+ * is worth checking, not because it was in doubt.
+ *
+ * ═══ `ERROR` IS ACCEPTED AS A PURE LABEL, AND THAT IS DELIBERATE ════════════
+ * `ERROR` normally means "a publish was attempted and went wrong" — the worker
+ * writes it from a partial publish. On a brand-new row nothing was ever
+ * attempted, so the label is, strictly, not yet true of anything.
+ *
+ * It is still stored as-is, with `status` untouched, because the honest reading
+ * of the owner's "or any status" is that the planner is the CREATOR'S board:
+ * they may be tracking a failure that happened somewhere Ripple cannot see, the
+ * same off-platform reality `POSTED` exists for. And it costs nothing — no
+ * publish path reads `creativePhase` (see above), so an ERROR row behaves
+ * exactly like a NOT_STARTED one and stays fully editable. Should the row later
+ * publish for real, the worker overwrites the phase from the actual outcome,
+ * which is the correct self-healing.
+ *
+ * ⛔ THE ASYMMETRY IS THE POINT: `POSTED` gets a status because leaving it a
+ * label RISKS A DOUBLE POST; `ERROR` does not, because leaving it a label risks
+ * nothing. Do not "make ERROR consistent" by giving it `FAILED` — that would
+ * put the row in the retry sweep's reach for a publish that never happened.
+ *
+ * ponytail: the POSTED row is unpublishable FOREVER, by design. A creator who
+ * mislabels deletes the row and re-adds it; there is no un-post. Give
+ * `PUBLISHED` a user transition back to `SCHEDULED` only if that turns out to
+ * hurt, and never without re-reading `USER_TRANSITIONS`.
+ */
+function phaseRow(phase: CreativePhase | undefined): {
+  creativePhase: CreativePhase;
+  status: "SCHEDULED" | "PUBLISHED";
+} {
+  const creativePhase = phase ?? "NOT_STARTED";
+  return { creativePhase, status: creativePhase === "POSTED" ? "PUBLISHED" : "SCHEDULED" };
+}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // THE CONFIRM DOOR — an ALTERNATE BODY, not an alternate route
@@ -517,6 +619,10 @@ function expandProposalItems(
     // ⛳ THE PROPOSAL *IS* THE RUN. See `confirmSchema`.
     batchRunId: proposal.id,
     ...(proposal.campaignId ? { campaignId: proposal.campaignId } : {}),
+    // Absent on a blob minted before the field existed, and `undefined` then
+    // means the column default — the same truthiness treatment `schedule`
+    // above gets, and for the same Redis reason. See `AskProposal.phase`.
+    ...(proposal.phase ? { creativePhase: proposal.phase } : {}),
     items: items.map((item, i) => ({
       ref: item.ref,
       description: "",
@@ -837,6 +943,15 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     }
 
     const { campaignId, items, batchRunId } = parsed.data;
+    // ⛔ RESOLVED ONCE, FOR THE WHOLE BATCH, AND SPREAD INTO THE `create` BELOW
+    // AS ONE OBJECT. `creativePhase` and `status` are two halves of ONE
+    // decision (see `phaseRow`), so they are never written from two
+    // expressions: a POSTED row that somehow kept `status: "SCHEDULED"` is
+    // precisely the double-post this exists to prevent, and separating them is
+    // how that would happen. Inside the row's own transaction, so a row that
+    // reads POSTED and a row the pipeline will not pick up commit together or
+    // not at all.
+    const bornAs = phaseRow(parsed.data.creativePhase);
     const referenceVideoId = (parsed.data.referenceVideoId ?? "").trim();
     const batchNotes = (parsed.data.notes ?? "").trim();
 
@@ -1439,8 +1554,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
                 userId: userId!,
                 description: item.description ?? "",
                 scheduledAt: new Date(item.scheduledAt),
-                status: "SCHEDULED",
-                creativePhase: "NOT_STARTED",
+                // ⛔ `status` AND `creativePhase` TOGETHER, FROM ONE SOURCE.
+                // Do NOT re-add a literal `status: "SCHEDULED"` here — read
+                // `phaseRow` first; a POSTED row MUST be born PUBLISHED.
+                ...bornAs,
                 sortOrder: INITIAL_TOP_SORT_ORDER + offsetBase + index,
                 // Approval is opt-out — same default, same reasoning, as
                 // POST /api/posts/draft. A batch-planned row is targetless by

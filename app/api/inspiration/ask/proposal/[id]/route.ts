@@ -68,6 +68,13 @@ export async function GET(_req: Request, { params }: Params): Promise<NextRespon
     // is allowed to print a date next to a confirm button. `?? null` because a
     // blob minted before the field existed parses back without the key.
     schedule: lookup.proposal.schedule ?? null,
+    // The planner stage every row will land in, or null for the column default.
+    // Same `?? null` reason as `schedule` above. ⛔ THE CARD MUST PRINT THIS
+    // BEFORE THE BUTTON: `POSTED` is the one value that also decides the row's
+    // `PostStatus` (see `phaseRow`, app/api/posts/batch-plan/route.ts), and a
+    // row landing as already-published without the creator having read that is
+    // worse than not offering the stage at all.
+    phase: lookup.proposal.phase ?? null,
     // Served verbatim from the store. `userId` is NOT echoed — the caller is
     // the owner by construction (a foreign owner already read as "expired"),
     // so repeating it back would add an identifier and no information.

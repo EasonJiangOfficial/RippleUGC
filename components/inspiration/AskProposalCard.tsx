@@ -79,6 +79,9 @@ import type {
   AskProposalItem,
   AskProposalSchedule,
 } from "@/lib/inspiration/ask-proposal";
+// Type only as well, though for a weaker reason: `creative-phase.ts` is pure
+// data and would be safe to import as a value — nothing here needs one.
+import type { CreativePhase } from "@/lib/planner/creative-phase";
 
 // ─── Wire shapes (read only, never constructed here) ────────────────────────
 
@@ -89,6 +92,8 @@ type ProposalReadWire =
       campaignId: string | null;
       /** Absent on a proposal stored before the field existed — read as null. */
       schedule?: AskProposalSchedule | null;
+      /** Same absence rule as `schedule`. Null means the column default. */
+      phase?: CreativePhase | null;
       items: AskProposalItem[];
     }
   | { status: "applying" }
@@ -125,6 +130,7 @@ type CardState =
       kind: "pending";
       campaignId: string | null;
       schedule: AskProposalSchedule | null;
+      phase: CreativePhase | null;
       items: AskProposalItem[];
     }
   /**
@@ -142,6 +148,12 @@ type CardState =
       campaignId: string | null;
       /** Frozen for the same reason `campaignId` is — see the note above. */
       schedule: AskProposalSchedule | null;
+      /**
+       * Frozen for the same reason again, and here it matters most: dropping it
+       * mid-confirm would flip the Stage row from "Posted" to "Not started" at
+       * the exact moment rows are being written as already-published.
+       */
+      phase: CreativePhase | null;
       items: AskProposalItem[];
       /** How many of `items` this confirm actually sent. */
       kept: number;
@@ -278,6 +290,43 @@ export function campaignLabel(
   return names?.[campaignId] ?? "One of your campaigns";
 }
 
+/**
+ * The Stage row's value — the planner section these rows land in.
+ *
+ * Sentence case, matching the planner's own phase pills, so the creator reads
+ * the same word here that they will see on the row afterwards.
+ */
+const PHASE_LABELS: Readonly<Record<CreativePhase, string>> = {
+  NOT_STARTED: "Not started",
+  FILMING: "Filming",
+  EDITING: "Editing",
+  FEEDBACK: "Feedback",
+  ERROR: "Publish error",
+  POSTED: "Posted",
+};
+
+export function phaseLabel(phase: CreativePhase | null | undefined): string {
+  return PHASE_LABELS[phase ?? "NOT_STARTED"];
+}
+
+/**
+ * ⛔ THE ONE SENTENCE THIS CARD OWES THE CREATOR, and the reason the Stage row
+ * exists at all.
+ *
+ * Every other stage is a label they can change in a click. `POSTED` is not: the
+ * confirm door writes those rows as already published (`phaseRow`,
+ * app/api/posts/batch-plan/route.ts) precisely so Ripple can never post a video
+ * the creator already posted themselves — and that is permanent. A creator who
+ * pressed confirm without reading this would find rows they cannot schedule.
+ *
+ * Returned as a whole string, and rendered only for POSTED: a warning shown
+ * beside every stage is a warning nobody reads by the third time.
+ */
+export function phaseConsequence(phase: CreativePhase | null | undefined): string | null {
+  if (phase !== "POSTED") return null;
+  return "These go in as already posted, so Ripple will not post them for you. That cannot be undone on these rows.";
+}
+
 /** Reads `{ error }` off a refusal without letting a junk body throw. */
 async function errorText(res: Response, fallback: string): Promise<string> {
   try {
@@ -346,6 +395,7 @@ export function AskProposalCard({
             kind: "applying",
             campaignId: null,
             schedule: null,
+            phase: null,
             items: [],
             kept: 0,
             note: "These are being added right now. Reload in a moment to see the result.",
@@ -361,6 +411,7 @@ export function AskProposalCard({
             kind: "pending",
             campaignId: data.campaignId,
             schedule: data.schedule ?? null,
+            phase: data.phase ?? null,
             items: data.items ?? [],
           });
         }
@@ -393,10 +444,12 @@ export function AskProposalCard({
     const frozen = state.items;
     const frozenCampaignId = state.campaignId;
     const frozenSchedule = state.schedule;
+    const frozenPhase = state.phase;
     setState({
       kind: "applying",
       campaignId: frozenCampaignId,
       schedule: frozenSchedule,
+      phase: frozenPhase,
       items: frozen,
       kept: kept.length,
       note: null,
@@ -426,6 +479,7 @@ export function AskProposalCard({
           kind: "applying",
           campaignId: frozenCampaignId,
           schedule: frozenSchedule,
+          phase: frozenPhase,
           items: frozen,
           kept: kept.length,
           note: await errorText(res, "These are still being added."),
@@ -645,6 +699,17 @@ export function AskProposalCard({
               : null,
           )}
         </dd>
+        {/* WHICH PLANNER SECTION THESE LAND IN. Shown for every stage, not just
+            the interesting ones: a row that appears in a section the creator did
+            not expect is a row they go looking for. `POSTED` additionally gets
+            the consequence sentence below, because it is the only stage that
+            also decides whether Ripple may ever publish the row. */}
+        <dt className="text-themed-dim">Stage</dt>
+        <dd className="font-medium text-themed" data-testid="ask-proposal-phase">
+          {phaseLabel(
+            state.kind === "pending" || state.kind === "applying" ? state.phase : null,
+          )}
+        </dd>
         <dt className="text-themed-dim">Cost</dt>
         {/* Stated, never implied. Silence here reads as "unknown", and an
             unknown price is worse than a zero. */}
@@ -655,6 +720,28 @@ export function AskProposalCard({
       <p className="mt-1 text-xs leading-relaxed text-themed-dim">
         Credits are charged later, when you schedule a row.
       </p>
+
+      {/* ⛔ THE POSTED CONSEQUENCE — ABOVE THE BUTTON, NEVER BEHIND A TOGGLE.
+          The only irreversible thing this card can do, so it gets the one piece
+          of colour on the panel and a `role="note"` rather than a quiet grey
+          line under the price.
+
+          ⚠️ `color-mix`, NOT `bg-[var(--color-warning)]/8`. Tailwind 3.4
+          compiles the slash form against a CSS variable to ZERO CSS, silently —
+          the same trap `Shell`'s tone map below documents. */}
+      {phaseConsequence(
+        state.kind === "pending" || state.kind === "applying" ? state.phase : null,
+      ) && (
+        <p
+          role="note"
+          data-testid="ask-proposal-phase-consequence"
+          className="mt-2 rounded-md border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_7%,transparent)] px-2.5 py-1.5 text-xs leading-relaxed text-themed"
+        >
+          {phaseConsequence(
+            state.kind === "pending" || state.kind === "applying" ? state.phase : null,
+          )}
+        </p>
+      )}
 
       {/* THE ROWS. Un-tick to leave one out. There is no way to add one.
           Dimmed while a confirm is in flight, so "frozen" is visible and not

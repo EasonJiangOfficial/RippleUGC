@@ -68,10 +68,13 @@ import type { AskCitation, AskCitationSource } from "@/lib/inspiration/ask";
 import {
   createAskProposal,
   normalizeProposalSchedule,
+  normalizeProposalPhase,
   MAX_ASK_PROPOSAL_ROWS,
   MAX_ASK_PROPOSAL_PER_DAY,
   type AskProposalSchedule,
 } from "@/lib/inspiration/ask-proposal";
+// The enum mirror, so the tool's `enum` list and the coercion cannot drift.
+import { CREATIVE_PHASES, type CreativePhase } from "@/lib/planner/creative-phase";
 import { formatAskProposalMarker } from "@/lib/inspiration/ask-intent";
 import {
   resolveUserVideoLinks,
@@ -676,6 +679,20 @@ const PROPOSE_PLANNER_ROWS_TOOL: Record<string, unknown> = {
           "to 1, and is capped rather than rejected. Sent without a startDate " +
           "it starts the run tomorrow.",
       },
+      phase: {
+        type: "string",
+        enum: [...CREATIVE_PHASES],
+        description:
+          "Optional planner stage for every row, when the creator named one. " +
+          "NOT_STARTED (the default, an idea nobody has begun), FILMING (they " +
+          "are shooting it), EDITING (footage exists and is being cut), " +
+          "FEEDBACK (a cut is waiting on review), ERROR (a publish went wrong), " +
+          "POSTED (THE CREATOR ALREADY PUBLISHED THIS SOMEWHERE ELSE, off " +
+          "Ripple). Use POSTED only when they say the video is already live: " +
+          "those rows are recorded as already published, so Ripple will never " +
+          "post them for them. One stage applies to the whole list. Omit it " +
+          "unless the creator said which stage they are at.",
+      },
     },
     required: ["refs"],
     additionalProperties: false,
@@ -700,6 +717,13 @@ type ProposeToolResult =
       scheduleApplied: boolean;
       /** Exactly what the card shows and the confirm door will write. */
       schedule: AskProposalSchedule | null;
+      /**
+       * The planner stage stored, ALWAYS a real one — the model's `phase` when
+       * it was readable, `NOT_STARTED` when it was not. Echoed back rather than
+       * assumed so a clamped label is visible to the model that sent it, which
+       * is what stops the answer promising "Editing" over a NOT_STARTED card.
+       */
+      phase: CreativePhase;
       note: string;
     }
   | { ok: false; error: string; detail: string };
@@ -869,6 +893,11 @@ async function executeProposeTool(
     perDay: args.perDay,
   });
 
+  // ⛳ CLAMPED, NOT REFUSED, and case-insensitively — see
+  // `normalizeProposalPhase`. An unreadable label costs the creator one click
+  // in the planner dropdown; refusing the proposal would cost them the list.
+  const phase = normalizeProposalPhase(args.phase);
+
   const picked = refs.map((r) => ({ ref: r, ...proposable.get(r)! }));
   const hydrated = await hydrateProposalRows(picked);
 
@@ -876,6 +905,7 @@ async function executeProposeTool(
     userId: ctx.userId,
     campaignId,
     schedule,
+    phase,
     items: picked.map((p) => ({
       source: p.source,
       videoId: p.videoId,
@@ -907,11 +937,23 @@ async function executeProposeTool(
     // promise — the honest reporting this field has always existed to give.
     scheduleApplied: schedule !== null,
     schedule,
+    phase,
     note:
       (requestedCampaign && !campaignId
         ? `No deal of theirs is called "${requestedCampaign}" — the rows were proposed with no deal attached. Say so. `
         : "") +
       (refusal ? `${refusal} ` : "") +
+      // ⛳ REPORTED ONLY WHEN IT DIFFERS FROM THE DEFAULT, so the ordinary
+      // proposal's note is byte-for-byte what it was before this field existed.
+      // A clamped label reads as the stage that was actually stored, which is
+      // what stops the answer promising "Editing" over a Not-started card.
+      (phase !== "NOT_STARTED"
+        ? `The rows will be added at the ${phase} stage. ` +
+          (phase === "POSTED"
+            ? "That records them as already published, so Ripple will never post " +
+              "them. Tell the creator that plainly. "
+            : "")
+        : "") +
       "Nothing has been added yet: the creator now sees a card and must press " +
       "confirm. " +
       (schedule
