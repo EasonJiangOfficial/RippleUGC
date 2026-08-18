@@ -53,7 +53,10 @@ describe("fresh creator planner rows hold approval by default", () => {
 
   it("batch-planned rows set it", () => {
     expect(BATCH_PLAN).toContain("scheduledPost.create");
-    expect(BATCH_PLAN).toContain('creativePhase: "NOT_STARTED"');
+    // Phase and status are one write (`...bornAs`). The default is still
+    // NOT_STARTED; POSTED is the one value that also moves status.
+    expect(BATCH_PLAN).toContain("...bornAs");
+    expect(BATCH_PLAN).toContain('phase ?? "NOT_STARTED"');
 
     expect(BATCH_PLAN).toContain("creatorRequireApproval: true");
   });
