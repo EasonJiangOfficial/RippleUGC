@@ -95,6 +95,8 @@ interface CreatorProgram {
    *  older/cached payload without it must show the tabs, never flash-hide
    *  them. */
   todosAndWeeklyGoalsEnabled?: boolean;
+  /** Master member block for the Recorded calls tab (Course twin). */
+  recordedCallsEnabled?: boolean;
   showMemberDashboardRoadmap?: boolean;
   showMemberDashboardTodos?: boolean;
   dashboardEnabled?: boolean;
@@ -128,6 +130,7 @@ function visibleTabsFor(program: CreatorProgram): ProgramTab[] {
       opportunitiesEnabled: program.opportunitiesEnabled,
       roadmapEnabled: program.roadmapEnabled,
       todosAndWeeklyGoalsEnabled: program.todosAndWeeklyGoalsEnabled,
+      recordedCallsEnabled: program.recordedCallsEnabled,
       showMemberDashboardRoadmap: program.showMemberDashboardRoadmap,
       showMemberDashboardTodos: program.showMemberDashboardTodos,
       dashboardEnabled: program.dashboardEnabled,

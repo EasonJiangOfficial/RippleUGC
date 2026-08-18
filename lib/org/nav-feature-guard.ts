@@ -57,6 +57,9 @@ import {
  */
 export const GATEABLE_NAV_FEATURE_KEYS = [
   "course",
+  // Recorded calls is a Course TWIN with its own nav row and its own toggle,
+  // so it gates independently. Hiding Course must not hide Recorded calls.
+  "recorded-calls",
   "resources",
   "leaderboard",
   "payments",

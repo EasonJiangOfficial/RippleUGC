@@ -63,7 +63,7 @@ describe("CourseBuilderPage", () => {
     render(<CourseBuilderPage />);
 
     expect(
-      await screen.findByText(/No courses yet — create your first one above\./),
+      await screen.findByText(/No courses yet\./),
     ).toBeTruthy();
   });
 });

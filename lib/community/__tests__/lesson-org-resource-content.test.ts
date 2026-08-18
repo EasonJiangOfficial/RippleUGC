@@ -122,7 +122,10 @@ describe("findLinkableLessons — an attachment-only lesson is a legal roadmap-s
     expect(prismaMock.lesson.findMany).toHaveBeenCalledWith({
       where: {
         id: { in: ["l1", "l2"] },
-        module: { course: { brandId: "brand-1", published: true } },
+        // kind: "COURSE" — roadmap steps link COURSE lessons only. Recorded
+        // calls are a Course twin with no sequential progression, so they are
+        // never a roadmap-step requirement.
+        module: { course: { brandId: "brand-1", published: true, kind: "COURSE" } },
       },
       select: {
         id: true,

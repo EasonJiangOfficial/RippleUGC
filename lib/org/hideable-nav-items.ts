@@ -104,6 +104,7 @@ export function withoutStaffNavItems(
  *  `brandNavigation`). Order matches the nav's own top-to-bottom order. */
 export const BRAND_HIDEABLE_NAV_ITEMS: HideableNavItem[] = [
   { key: "course", label: "Course" },
+  { key: "recorded-calls", label: "Recorded calls" },
   { key: "resources", label: "Resources" },
   { key: "payments", label: "Creator Payments" },
   ...STAFF_HIDEABLE_NAV_ITEMS,
@@ -118,6 +119,7 @@ export const BRAND_HIDEABLE_NAV_ITEMS: HideableNavItem[] = [
  */
 export const COMMUNITY_HIDEABLE_NAV_ITEMS: HideableNavItem[] = [
   { key: "course", label: "Course" },
+  { key: "recorded-calls", label: "Recorded calls" },
   { key: "resources", label: "Resources" },
   { key: "leaderboard", label: "Leaderboard" },
   ...STAFF_HIDEABLE_NAV_ITEMS,
