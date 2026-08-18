@@ -59,7 +59,7 @@ function boostedCopy(container: HTMLElement): string {
 }
 
 describe("the boosted choice names what the customer gets, in their words", () => {
-  it("renders the shared benefit headline and both capability points", () => {
+  it("renders the shared benefit headline and the capability points", () => {
     renderAt("PRO");
 
     expect(screen.getByText(BOOSTED_BENEFIT_HEADLINE)).toBeInTheDocument();
