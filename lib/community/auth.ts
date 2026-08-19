@@ -16,11 +16,14 @@
  */
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireOrgSession } from "@/lib/brand-auth";
+import { requireOrgSession, requireOrgStaffSession } from "@/lib/brand-auth";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/gating";
 import { canManageTeamInvites } from "@/lib/team/invite-link-http";
+import { STAFF_TEAM_ROLE } from "@/lib/org/staff-content-access";
 
 type TeamRole = "OWNER" | "MANAGER";
+/** Org-content seat — see lib/org/staff-content-access.ts. */
+type OrgContentRole = TeamRole | typeof STAFF_TEAM_ROLE;
 
 export interface CommunityLeaderSuccess {
   userId: string;
@@ -126,7 +129,11 @@ export interface OrgLeaderSuccess {
   orgName: string | null;
   /** DB-authoritative org sub-type ("BRAND" | "COMMUNITY"). */
   orgType: string;
-  teamRole: TeamRole;
+  /**
+   * "OWNER" | "MANAGER" for org authority, or "STAFF" for a confined seat
+   * (VA / EDITOR / HEAD_EDITOR) admitted to the CONTENT surfaces only.
+   */
+  teamRole: OrgContentRole;
   /**
    * The org's Roadmap MASTER toggle (Settings → Features). Only meaningful
    * to Roadmap routes — Course routes sharing this guard ignore it. Callers
@@ -178,7 +185,19 @@ function orgLeaderError(error: NextResponse): OrgLeaderError {
  * and write to the returned `orgId` keeps each org isolated to its own content.
  */
 export async function requireOrgLeader(): Promise<OrgLeaderResult> {
-  const org = await requireOrgSession();
+  const authority = await requireOrgSession();
+  // Staff fallback (owner directive 2026-08-19). A VA / EDITOR / HEAD_EDITOR
+  // seat is org staff, not a creator: they must be able to read AND add the
+  // org's Resources and Recorded calls. `requireOrgSession` refuses them by
+  // design (it would hand them a MANAGER seat across the money/roster routes),
+  // so the widening lives HERE — on the content guard alone — and only after
+  // that guard has already declined. A 401 (no session at all) is returned
+  // untouched; only a 403 is retried as staff. See
+  // lib/org/staff-content-access.ts.
+  const org =
+    authority.error && authority.error.status === 403
+      ? await requireOrgStaffSession()
+      : authority;
   if (org.error) {
     return orgLeaderError(org.error);
   }
