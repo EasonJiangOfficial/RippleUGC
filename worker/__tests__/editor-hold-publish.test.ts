@@ -89,13 +89,16 @@ describe("worker/index.ts wiring (source pin)", () => {
     expect(workerSource).toContain('from "@/lib/posts/editor-hold"');
   });
 
+  // The worker now gates on `editorHoldReason` (the phase hold PLUS the
+  // delivered-but-unaccepted hold — worker/__tests__/unaccepted-edit-hold.test.ts).
+  // `isOutAtEditor` is still the phase half and is still asserted above.
   it("returns without publishing when the post is out at an editor", () => {
-    const guard = /if \(isOutAtEditor\(post\)\)[\s\S]{0,900}?return;/;
+    const guard = /const editorHold = editorHoldReason\(post\);[\s\S]{0,900}?return;/;
     expect(guard.test(workerSource)).toBe(true);
   });
 
   it("the guard runs BEFORE the atomic publish claim", () => {
-    const guardAt = workerSource.indexOf("isOutAtEditor(post)");
+    const guardAt = workerSource.indexOf("editorHoldReason(post)");
     const claimAt = workerSource.indexOf("publishJobId: post.publishJobId");
     expect(guardAt).toBeGreaterThan(-1);
     expect(claimAt).toBeGreaterThan(-1);

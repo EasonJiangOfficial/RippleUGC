@@ -2613,6 +2613,13 @@ export function PlannerSlideout({
               prev ? { ...prev, videoId } : prev,
             )
           }
+          onDismissed={() =>
+            setExistingPost((prev) =>
+              prev
+                ? { ...prev, editedVideo: null, editedVideoUrl: null }
+                : prev,
+            )
+          }
         />
         <RawClipsArea>
         <SendClipsToEditorButton
