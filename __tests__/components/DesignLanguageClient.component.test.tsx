@@ -414,3 +414,91 @@ describe("DesignLanguageClient — status and selection actually paint", () => {
     expect(rows.filter((r) => r.className.includes("dl-row-sel"))).toHaveLength(1);
   });
 });
+
+/**
+ * The page paints two kinds of colour. Tokens (`var(--dl-*)`) are floored by
+ * __tests__/design/design-language-tokens.test.ts. The rest are LITERAL hexes
+ * written straight into inline styles, and those are floored by nothing:
+ *
+ *  - every palette swatch chip prints its own hex string in `s.fg` on `s.hex`,
+ *    and the four ground/surface swatches carry no printed `ratio` at all, so
+ *    the ratio-derivation test skips them entirely (`if (!s.ratio) continue`);
+ *  - section 01 shows BOTH palettes at once, so each `.dl-theme-panel` and its
+ *    caption hard-code the opposite theme's colours rather than reading tokens;
+ *  - the masthead IKB block prints #FFFFFF on a literal #002FA7.
+ *
+ * A nudged hex in any of those is invisible to the token floor and invisible
+ * to type-checking, on a page whose own copy claims "every colour pairing
+ * below is WCAG-measured". This walks the REAL rendered markup and re-derives
+ * the ratio for every element that sets both colours itself.
+ */
+describe("DesignLanguageClient — hard-coded colour pairs clear AA", () => {
+  const lum = (hex: string) => {
+    const c = [1, 3, 5]
+      .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map((v) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)));
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  };
+  const contrast = (a: string, b: string) => {
+    const [x, y] = [lum(a), lum(b)];
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+  };
+
+  /** jsdom serialises an inline `background: #002FA7` back as `rgb(0, 47, 167)`. */
+  const hex = (v: string): string | null => {
+    const m = /^#[0-9a-f]{6}$/i.test(v.trim())
+      ? v.trim()
+      : /^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/.exec(v.trim());
+    if (typeof m === "string") return m.toUpperCase();
+    if (!m) return null;
+    return (
+      "#" +
+      [m[1], m[2], m[3]].map((n) => Number(n).toString(16).padStart(2, "0")).join("")
+    ).toUpperCase();
+  };
+
+  /** Every element that sets BOTH its own ink and its own ground literally. */
+  const pairs = () => {
+    const { container } = render(<DesignLanguageClient initialTheme="light" />);
+    const out: Array<{ where: string; fg: string; bg: string }> = [];
+    for (const el of Array.from(container.querySelectorAll<HTMLElement>("[style]"))) {
+      const fg = hex(el.style.color);
+      const bg = hex(el.style.background || el.style.backgroundColor);
+      if (!fg || !bg) continue;
+      out.push({
+        where: `${el.tagName.toLowerCase()}.${el.className || "-"}:${(el.textContent ?? "").trim().slice(0, 28)}`,
+        fg,
+        bg,
+      });
+    }
+    return out;
+  };
+
+  it("finds the literal pairs at all — an empty sweep would pass vacuously", () => {
+    // 19 swatch chips + the two theme panels + the IKB block.
+    expect(pairs().length).toBeGreaterThanOrEqual(20);
+  });
+
+  it("every literally-painted element clears AA (4.5:1)", () => {
+    const failures = pairs()
+      .map((p) => ({ ...p, ratio: contrast(p.fg, p.bg) }))
+      .filter((p) => p.ratio < 4.5)
+      .map((p) => `${p.where} — ${p.fg} on ${p.bg} = ${p.ratio.toFixed(2)}:1`);
+    expect(failures).toEqual([]);
+  });
+
+  it("covers the four swatch chips that print no ratio, which nothing else checks", () => {
+    // ground / surface / night / night-raised carry no `ratio` string, so the
+    // derivation test skips them. Their chips still print a hex label.
+    const seen = new Set(pairs().map((p) => `${p.fg}|${p.bg}`));
+    for (const [fg, bg] of [
+      ["#1B2A4A", "#F4F5F7"], // ground
+      ["#1B2A4A", "#FFFFFF"], // surface
+      ["#E6E8EC", "#07090F"], // night
+      ["#E6E8EC", "#0D1220"], // night-raised
+    ]) {
+      expect(seen).toContain(`${fg}|${bg}`);
+      expect(contrast(fg, bg)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+});
