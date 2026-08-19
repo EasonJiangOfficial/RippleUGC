@@ -51,7 +51,10 @@ const ctx = () => ({ params: Promise.resolve({ id: LESSON_ID }) });
 beforeEach(() => {
   vi.clearAllMocks();
   requireOrgLeaderMock.mockResolvedValue({ orgId: "org-1", error: null });
-  findOwnedLessonMock.mockResolvedValue({ id: LESSON_ID });
+  findOwnedLessonMock.mockResolvedValue({
+    id: LESSON_ID,
+    module: { course: { kind: "COURSE" } },
+  });
   createSignedUploadUrlMock.mockResolvedValue("https://s3.example/signed-put");
 });
 

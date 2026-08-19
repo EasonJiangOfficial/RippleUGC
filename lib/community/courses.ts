@@ -526,16 +526,27 @@ export async function getPublishedCoursesForMember(
   );
 }
 
-/** Course owned by this community, or null. */
+/**
+ * Course owned by this community, or null.
+ *
+ * `kind` IS PART OF THE OWNERSHIP ANSWER, not an extra. Course and Recorded
+ * calls share these rows but gate on DIFFERENT nav keys, so every route that
+ * resolves a row by id has to know which twin it just resolved before it can
+ * pick the right key. Selecting it here is what stops each route guessing
+ * "course" — see navFeatureKeyForCourseKind.
+ */
 export function findOwnedCourse(brandId: string, courseId: string) {
-  return prisma.course.findFirst({ where: { id: courseId, brandId }, select: { id: true } });
+  return prisma.course.findFirst({
+    where: { id: courseId, brandId },
+    select: { id: true, kind: true },
+  });
 }
 
-/** Module whose course belongs to this community, or null. */
+/** Module whose course belongs to this community, or null. Carries the course `kind` (see findOwnedCourse). */
 export function findOwnedModule(brandId: string, moduleId: string) {
   return prisma.courseModule.findFirst({
     where: { id: moduleId, course: { brandId } },
-    select: { id: true, courseId: true },
+    select: { id: true, courseId: true, course: { select: { kind: true } } },
   });
 }
 
@@ -556,6 +567,9 @@ export function findOwnedLesson(brandId: string, lessonId: string) {
       pdfPath: true,
       textContent: true,
       _count: { select: { orgResources: true } },
+      // The course `kind` rides along for the same reason findOwnedCourse
+      // selects it: the caller cannot pick its nav-feature key without it.
+      module: { select: { course: { select: { kind: true } } } },
     },
   });
 }

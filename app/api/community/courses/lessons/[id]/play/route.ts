@@ -20,7 +20,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireCommunityMember } from "@/lib/community/member-access";
 import { getLessonForPlayback } from "@/lib/community/courses";
-import { memberBlockForCourseKind } from "@/lib/community/course-kind";
+import { memberBlockForCourseKind, navFeatureKeyForCourseKind } from "@/lib/community/course-kind";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { resolveLessonVideoPlayback } from "@/lib/community/lesson-transcode";
 import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
@@ -69,7 +69,11 @@ export async function GET(
 
   // Org-wide MASTER gate — outranks the member block above. Same 404 shape as
   // the existence check so this stays indistinguishable to a non-member.
-  const disabled = await refuseHiddenNavFeature(lesson.module.course.brandId, memberId!, "course");
+  const disabled = await refuseHiddenNavFeature(
+    lesson.module.course.brandId,
+    memberId!,
+    navFeatureKeyForCourseKind(lesson.module.course.kind),
+  );
   if (disabled) {
     return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
   }
