@@ -100,17 +100,44 @@ function makePayCycle(
 }
 
 let _postIdSeq = 0;
+/**
+ * ONE video for `userId`, present on `viewCounts.length` platforms.
+ *
+ * POST-SEAM SHAPE (PR #879): the compute core reads PlatformPost rows via the
+ * shared `selectPayCycleVideoGroupRows`, not `ScheduledPost.targets`. A
+ * multi-platform video is N PlatformPost rows sharing ONE parent ScheduledPost
+ * id — the `s:` canonical identity that collapses them into a single paid
+ * video. Only the fixture SHAPE moved; every dollar assertion is unchanged.
+ */
 function makePost(userId: string, viewCounts: (number | null)[]) {
   _postIdSeq += 1;
-  return {
-    id: `sp-${_postIdSeq}`,
-    userId,
-    targets: viewCounts.map((v) => ({
-      viewCount: v,
-      platformPostId: null,
-      connectedAccountId: "acct-1",
-    })),
-  };
+  const scheduledPostId = `sp-${_postIdSeq}`;
+  return viewCounts.map((v, i) => ({
+    id: `pp-${_postIdSeq}-${i}`,
+    platform: "instagram",
+    viewCount: v ?? 0,
+    mediaUrl: null,
+    // Inside the cycle window [2026-01-01, 2026-01-07).
+    postedAt: new Date("2026-01-03"),
+    excludeFromEarnings: false,
+    markedIrrelevantAt: null,
+    paymentPerVideoSnapshot: null,
+    basePayMinViewsSnapshot: null,
+    viewBonusesSnapshot: null,
+    viewBonusModeSnapshot: null,
+    cpmRateSnapshot: null,
+    cpmViewUnitSnapshot: null,
+    cpmCapViewsSnapshot: null,
+    cpmTiersSnapshot: null,
+    cpmModeSnapshot: null,
+    cpmMinViewsSnapshot: null,
+    tierEvaluationModeSnapshot: null,
+    manualEarningsOverride: null,
+    overrideSource: null,
+    unifiedVideoLink: null,
+    scheduledPostTarget: { scheduledPostId },
+    connectedAccount: { userId, campaign: null },
+  }));
 }
 
 function upsertedEntries(): Map<string, Record<string, unknown>> {
@@ -175,7 +202,7 @@ describe("one-time flat rate at pay-cycle aggregation", () => {
   it("pays a ZERO-post roster member the full flat rate, and adds it on top of a posting member's video pay", async () => {
     const campaign = makeCampaign({ flatRateEnabled: true, flatRateAmount: 200 });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([makePost("c1", [500])]);
+    mockPrisma.platformPost.findMany.mockResolvedValue(makePost("c1", [500]));
     mockPrisma.brandMembership.findMany.mockResolvedValue([
       { creatorId: "c1" },
       { creatorId: "c2" },
@@ -209,7 +236,7 @@ describe("one-time flat rate at pay-cycle aggregation", () => {
         }),
       ),
     );
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([makePost("c1", [500])]);
+    mockPrisma.platformPost.findMany.mockResolvedValue(makePost("c1", [500]));
     mockPrisma.brandMembership.findMany.mockResolvedValue([{ creatorId: "c1" }]);
 
     await calculatePayCycleEntries("pc-1");
@@ -225,7 +252,7 @@ describe("one-time flat rate at pay-cycle aggregation", () => {
     mockPrisma.payCycle.findUnique.mockResolvedValue(
       makePayCycle(makeCampaign()),
     );
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([makePost("c1", [500])]);
+    mockPrisma.platformPost.findMany.mockResolvedValue(makePost("c1", [500]));
 
     await calculatePayCycleEntries("pc-1");
 
@@ -242,7 +269,7 @@ describe("one-time flat rate at pay-cycle aggregation", () => {
         makeCampaign({ flatRateEnabled: true, flatRateAmount: null }),
       ),
     );
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([makePost("c1", [500])]);
+    mockPrisma.platformPost.findMany.mockResolvedValue(makePost("c1", [500]));
     mockPrisma.brandMembership.findMany.mockResolvedValue([
       { creatorId: "c1" },
       { creatorId: "c2" },
@@ -261,7 +288,7 @@ describe("one-time flat rate at pay-cycle aggregation", () => {
         makeCampaign({ flatRateEnabled: true, flatRateAmount: 50 }),
       ),
     );
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
     mockPrisma.brandMembership.findMany.mockResolvedValue([
       { creatorId: "brand-1" },
       { creatorId: "c1" },
@@ -306,7 +333,7 @@ describe("flat rate pays EXACTLY ONCE across multiple cycles", () => {
 
   it("pays on the first cycle and $0 on every later cycle, for three cycles running", async () => {
     mockPrisma.brandMembership.findMany.mockResolvedValue([{ creatorId: "c1" }]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
 
     const first = await closeCycle("pc-1");
     expect(money(first.get("c1")!.flatRatePay)).toBe(200);
@@ -316,7 +343,7 @@ describe("flat rate pays EXACTLY ONCE across multiple cycles", () => {
     vi.clearAllMocks();
     reinstallMocks();
     mockPrisma.brandMembership.findMany.mockResolvedValue([{ creatorId: "c1" }]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([makePost("c1", [500])]);
+    mockPrisma.platformPost.findMany.mockResolvedValue(makePost("c1", [500]));
 
     const second = await closeCycle("pc-2");
     // Video pay still flows; the flat rate does NOT.
@@ -327,7 +354,7 @@ describe("flat rate pays EXACTLY ONCE across multiple cycles", () => {
     vi.clearAllMocks();
     reinstallMocks();
     mockPrisma.brandMembership.findMany.mockResolvedValue([{ creatorId: "c1" }]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
 
     const third = await closeCycle("pc-3");
     expect(money(third.get("c1")?.flatRatePay ?? 0)).toBe(0);
@@ -340,7 +367,7 @@ describe("flat rate pays EXACTLY ONCE across multiple cycles", () => {
 
   it("a creator who joins AFTER the first cycle still gets their own one-time payment", async () => {
     mockPrisma.brandMembership.findMany.mockResolvedValue([{ creatorId: "c1" }]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
     await closeCycle("pc-1");
 
     vi.clearAllMocks();
@@ -350,7 +377,7 @@ describe("flat rate pays EXACTLY ONCE across multiple cycles", () => {
       { creatorId: "c1" },
       { creatorId: "c2" },
     ]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
 
     const second = await closeCycle("pc-2");
     expect(money(second.get("c1")?.flatRatePay ?? 0)).toBe(0);
@@ -364,7 +391,7 @@ describe("flat rate pays EXACTLY ONCE across multiple cycles", () => {
     // second pass, the maturity delta would sit one flat rate BELOW the
     // persisted total and silently swallow a real bonus/CPM top-up.
     mockPrisma.brandMembership.findMany.mockResolvedValue([{ creatorId: "c1" }]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
 
     await closeCycle("pc-1");
     expect(claimStore.rows).toHaveLength(1);
@@ -372,7 +399,7 @@ describe("flat rate pays EXACTLY ONCE across multiple cycles", () => {
     vi.clearAllMocks();
     reinstallMocks();
     mockPrisma.brandMembership.findMany.mockResolvedValue([{ creatorId: "c1" }]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
 
     const again = await closeCycle("pc-1");
     expect(money(again.get("c1")!.flatRatePay)).toBe(200);
@@ -383,13 +410,13 @@ describe("flat rate pays EXACTLY ONCE across multiple cycles", () => {
 
   it("turning the lane OFF and back ON does not re-arm an already-paid creator", async () => {
     mockPrisma.brandMembership.findMany.mockResolvedValue([{ creatorId: "c1" }]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
     await closeCycle("pc-1");
 
     vi.clearAllMocks();
     reinstallMocks();
     mockPrisma.brandMembership.findMany.mockResolvedValue([{ creatorId: "c1" }]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
     // Brand re-armed the lane at a HIGHER amount between cycles.
     mockPrisma.payCycle.findUnique.mockResolvedValue(
       makePayCycle(

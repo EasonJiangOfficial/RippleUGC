@@ -141,17 +141,73 @@ function makePayCycle(campaign: Record<string, unknown>, overrides: Record<strin
   };
 }
 
-let _seq = 0;
-function makePost(userId: string, viewCounts: (number | null)[]) {
-  _seq += 1;
+// The close now reads `prisma.platformPost.findMany` ONLY (the shared eligible-
+// posts selector), never `scheduledPost`. Seeds are PlatformPost rows exactly
+// as `selectEligiblePayCyclePosts` selects them (modeled on the canonical
+// `ppRow` in pay-cycle-native-close-parity.test.ts). A null snapshot falls the
+// row back to the cycle campaign's current rate.
+const IN_WINDOW = new Date("2026-01-03T00:00:00.000Z");
+
+let _ppSeq = 0;
+function nextPpId(): string {
+  _ppSeq += 1;
+  return `pp-${_ppSeq}`;
+}
+
+function makePlatformPost(
+  userId: string,
+  viewCount: number,
+  opts: {
+    id?: string;
+    platform?: string;
+    postedAt?: Date;
+    excludeFromEarnings?: boolean;
+    markedIrrelevantAt?: Date | null;
+    manualEarningsOverride?: number | string | Prisma.Decimal | null;
+    overrideSource?: string | null;
+    unifiedVideoId?: string | null;
+    paymentPerVideoSnapshot?: number | Prisma.Decimal | null;
+    basePayMinViewsSnapshot?: number;
+    viewBonusesSnapshot?: unknown;
+    viewBonusModeSnapshot?: string;
+    cpmRateSnapshot?: number | Prisma.Decimal | null;
+    cpmViewUnitSnapshot?: number;
+    cpmCapViewsSnapshot?: number | null;
+    cpmTiersSnapshot?: unknown;
+    cpmModeSnapshot?: string;
+    cpmMinViewsSnapshot?: number | null;
+    tierEvaluationModeSnapshot?: string;
+    campaign?: Record<string, unknown> | null;
+  } = {},
+) {
   return {
-    id: `sp-${_seq}`,
-    userId,
-    targets: viewCounts.map((v) => ({
-      viewCount: v,
-      platformPostId: null,
-      connectedAccountId: "acct-1",
-    })),
+    id: opts.id ?? nextPpId(),
+    platform: opts.platform ?? "instagram",
+    viewCount,
+    mediaUrl: null,
+    postedAt: opts.postedAt ?? IN_WINDOW,
+    excludeFromEarnings: opts.excludeFromEarnings ?? false,
+    markedIrrelevantAt: opts.markedIrrelevantAt ?? null,
+    paymentPerVideoSnapshot: opts.paymentPerVideoSnapshot ?? null,
+    basePayMinViewsSnapshot: opts.basePayMinViewsSnapshot ?? 0,
+    viewBonusesSnapshot: opts.viewBonusesSnapshot ?? null,
+    viewBonusModeSnapshot: opts.viewBonusModeSnapshot ?? "REPLACE",
+    cpmRateSnapshot: opts.cpmRateSnapshot ?? null,
+    cpmViewUnitSnapshot: opts.cpmViewUnitSnapshot ?? 1000,
+    cpmCapViewsSnapshot: opts.cpmCapViewsSnapshot ?? null,
+    cpmTiersSnapshot: opts.cpmTiersSnapshot ?? null,
+    cpmModeSnapshot: opts.cpmModeSnapshot ?? "ADD",
+    cpmMinViewsSnapshot: opts.cpmMinViewsSnapshot ?? null,
+    tierEvaluationModeSnapshot: opts.tierEvaluationModeSnapshot ?? "PER_VIDEO",
+    manualEarningsOverride:
+      opts.manualEarningsOverride != null
+        ? new Prisma.Decimal(opts.manualEarningsOverride)
+        : null,
+    overrideSource: opts.overrideSource ?? null,
+    unifiedVideoLink: opts.unifiedVideoId
+      ? { unifiedVideoId: opts.unifiedVideoId }
+      : null,
+    connectedAccount: { userId, campaign: opts.campaign ?? null },
   };
 }
 
@@ -184,10 +240,10 @@ describe("calculatePayCycleEntries — Decimal precision & accumulation", () => 
     // 33.33 * 3 = 99.99 — plain-float `0.3333*3` style math drifts; Decimal is exact.
     const campaign = makeCampaign({ paymentPerVideo: dec("33.33") });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePost("creator-1", [10]),
-      makePost("creator-1", [10]),
-      makePost("creator-1", [10]),
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost("creator-1", 10),
+      makePlatformPost("creator-1", 10),
+      makePlatformPost("creator-1", 10),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -201,10 +257,10 @@ describe("calculatePayCycleEntries — Decimal precision & accumulation", () => 
   it("0.1 + 0.2 style rate sums to clean cents (Decimal, not 0.30000000000000004)", async () => {
     const campaign = makeCampaign({ paymentPerVideo: dec("0.1") });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePost("creator-1", [1]),
-      makePost("creator-1", [1]),
-      makePost("creator-1", [1]),
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost("creator-1", 1),
+      makePlatformPost("creator-1", 1),
+      makePlatformPost("creator-1", 1),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -222,30 +278,14 @@ describe("calculatePayCycleEntries — Decimal precision & accumulation", () => 
   function wireSubCentOverride() {
     const campaign = makeCampaign({ paymentPerVideo: 25 });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      {
-        id: "sp-subcent",
-        userId: "creator-1",
-        targets: [
-          { viewCount: 100, platformPostId: "sc-0", connectedAccountId: "acct-1" },
-        ],
-      },
-    ]);
     mockPrisma.platformPost.findMany.mockResolvedValue([
-      {
-        connectedAccountId: "acct-1",
-        platformPostId: "sc-0",
-        viewCount: 100,
+      makePlatformPost("creator-1", 100, {
         postedAt: new Date("2026-01-02"),
-        excludeFromEarnings: false,
         paymentPerVideoSnapshot: 25,
-        basePayMinViewsSnapshot: 0,
-        viewBonusesSnapshot: null,
-        viewBonusModeSnapshot: "REPLACE",
         // 12.345 — an override with a sub-cent third digit; the override IS the pay,
         // so the raw aggregate totalPay is exactly 12.345 (un-rounded upstream).
         manualEarningsOverride: dec("12.345"),
-      },
+      }),
     ]);
   }
 
@@ -289,12 +329,11 @@ describe("calculatePayCycleEntries — Decimal precision & accumulation", () => 
   it("L-5: an all-2dp cycle is IDENTITY — the rounding never changes a currently-correct amount", async () => {
     const campaign = makeCampaign({ paymentPerVideo: dec("33.33") });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePost("creator-1", [10]),
-      makePost("creator-1", [10]),
-      makePost("creator-1", [10]),
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost("creator-1", 10),
+      makePlatformPost("creator-1", 10),
+      makePlatformPost("creator-1", 10),
     ]);
-    mockPrisma.platformPost.findMany.mockResolvedValue([]);
 
     const previewEntries = await computePreviewPayCycleEntries("pc-1");
     // 33.33 × 3 = 99.99 exactly — a 2dp value passes through unchanged.
@@ -305,43 +344,17 @@ describe("calculatePayCycleEntries — Decimal precision & accumulation", () => 
     // One override video ($12.34) + one base-pay video ($25) → 37.34, exact.
     const campaign = makeCampaign({ paymentPerVideo: 25 });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      {
-        id: "sp-ovr",
-        userId: "creator-1",
-        targets: [{ viewCount: 100, platformPostId: "ovr-0", connectedAccountId: "acct-1" }],
-      },
-      {
-        id: "sp-base",
-        userId: "creator-1",
-        targets: [{ viewCount: 100, platformPostId: "base-0", connectedAccountId: "acct-1" }],
-      },
-    ]);
     mockPrisma.platformPost.findMany.mockResolvedValue([
-      {
-        connectedAccountId: "acct-1",
-        platformPostId: "ovr-0",
-        viewCount: 100,
+      makePlatformPost("creator-1", 100, {
         postedAt: new Date("2026-01-02"),
-        excludeFromEarnings: false,
         paymentPerVideoSnapshot: 25,
-        basePayMinViewsSnapshot: 0,
-        viewBonusesSnapshot: null,
-        viewBonusModeSnapshot: "REPLACE",
         manualEarningsOverride: dec("12.34"),
-      },
-      {
-        connectedAccountId: "acct-1",
-        platformPostId: "base-0",
-        viewCount: 100,
+      }),
+      makePlatformPost("creator-1", 100, {
         postedAt: new Date("2026-01-03"),
-        excludeFromEarnings: false,
         paymentPerVideoSnapshot: 25,
-        basePayMinViewsSnapshot: 0,
-        viewBonusesSnapshot: null,
-        viewBonusModeSnapshot: "REPLACE",
         manualEarningsOverride: null,
-      },
+      }),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -356,26 +369,12 @@ describe("calculatePayCycleEntries — Decimal precision & accumulation", () => 
     // override of exactly 0 is distinct from null: the video earns $0, NOT base pay.
     const campaign = makeCampaign({ paymentPerVideo: 50 });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      {
-        id: "sp-zero",
-        userId: "creator-1",
-        targets: [{ viewCount: 999, platformPostId: "z-0", connectedAccountId: "acct-1" }],
-      },
-    ]);
     mockPrisma.platformPost.findMany.mockResolvedValue([
-      {
-        connectedAccountId: "acct-1",
-        platformPostId: "z-0",
-        viewCount: 999,
+      makePlatformPost("creator-1", 999, {
         postedAt: new Date("2026-01-02"),
-        excludeFromEarnings: false,
         paymentPerVideoSnapshot: 50,
-        basePayMinViewsSnapshot: 0,
-        viewBonusesSnapshot: null,
-        viewBonusModeSnapshot: "REPLACE",
         manualEarningsOverride: dec("0"),
-      },
+      }),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -390,9 +389,9 @@ describe("calculatePayCycleEntries — Decimal precision & accumulation", () => 
   it("deleteMany targets stale creators via notIn(activeCreatorIds); active set passed through", async () => {
     const campaign = makeCampaign({ paymentPerVideo: 10 });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePost("creator-A", [5]),
-      makePost("creator-B", [5]),
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost("creator-A", 5),
+      makePlatformPost("creator-B", 5),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -410,7 +409,7 @@ describe("calculatePayCycleEntries — Decimal precision & accumulation", () => 
     // sentinel so `notIn: []` doesn't become a no-op that leaves orphan rows.
     const campaign = makeCampaign();
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
 
     await calculatePayCycleEntries("pc-1");
 
@@ -421,7 +420,7 @@ describe("calculatePayCycleEntries — Decimal precision & accumulation", () => 
   it("null aggregate _sum.totalPay collapses to 0 on the brand-facing payCycle.totalAmount", async () => {
     const campaign = makeCampaign();
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
     // Simulate Postgres SUM over an empty set returning NULL.
     mockPrisma.payCycleEntry.aggregate.mockResolvedValue({ _sum: { totalPay: null } });
 
@@ -434,7 +433,7 @@ describe("calculatePayCycleEntries — Decimal precision & accumulation", () => 
   it("totalAmount is recomputed from the PERSISTED aggregate, not the in-memory loop", async () => {
     const campaign = makeCampaign({ paymentPerVideo: 10 });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([makePost("creator-1", [5])]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([makePlatformPost("creator-1", 5)]);
     // Force the aggregate to a sentinel value the in-memory loop could never
     // produce, proving totalAmount sources the persisted aggregate.
     mockPrisma.payCycleEntry.aggregate.mockResolvedValue({

@@ -504,8 +504,35 @@ describe("closePayCycle — escrow ON, insufficient/absent/frozen: HELD, zero mo
   it("PayCycleEntry rows still persist (estimates keep accruing) even though the cycle is HELD", async () => {
     // calculatePayCycleEntries runs BEFORE the escrow gate unconditionally —
     // assert its write path (upsert) still ran despite the HELD outcome.
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      { id: "sp-1", userId: "creator-1", targets: [{ viewCount: 10, platformPostId: null, connectedAccountId: "a1" }] },
+    // POST-SEAM SHAPE (PR #879): the compute core reads PlatformPost rows via
+    // the shared selector, not ScheduledPost.targets. One native row inside the
+    // cycle window [2026-01-01, 2026-01-08) is enough to make the upsert run.
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      {
+        id: "pp-1",
+        platform: "instagram",
+        viewCount: 10,
+        mediaUrl: null,
+        postedAt: new Date("2026-01-03T00:00:00Z"),
+        excludeFromEarnings: false,
+        markedIrrelevantAt: null,
+        paymentPerVideoSnapshot: null,
+        basePayMinViewsSnapshot: null,
+        viewBonusesSnapshot: null,
+        viewBonusModeSnapshot: null,
+        cpmRateSnapshot: null,
+        cpmViewUnitSnapshot: null,
+        cpmCapViewsSnapshot: null,
+        cpmTiersSnapshot: null,
+        cpmModeSnapshot: null,
+        cpmMinViewsSnapshot: null,
+        tierEvaluationModeSnapshot: null,
+        manualEarningsOverride: null,
+        overrideSource: null,
+        unifiedVideoLink: null,
+        scheduledPostTarget: null,
+        connectedAccount: { userId: "creator-1", campaign: null },
+      },
     ]);
     seedAccount({ availableCents: 0 });
     setupClose([{ creatorId: "creator-1", totalPay: dec("25.00") }]);

@@ -428,15 +428,46 @@ function seedAccount(overrides: Record<string, unknown> = {}) {
   return account;
 }
 
+/**
+ * ONE video for `creatorId`.
+ *
+ * POST-SEAM SHAPE (PR #879): the maturity recompute calls
+ * `computePayCycleEntryValues`, which now reads PlatformPost rows through the
+ * shared `selectPayCycleVideoGroupRows` instead of `ScheduledPost.targets`.
+ * These are standalone NATIVE rows (no unified link, no scheduled parent), so
+ * each keeps its own `p:` canonical identity and the selector issues exactly
+ * one query. Only the fixture SHAPE moved; every cents assertion is unchanged.
+ */
 function scheduledPostFixture(
   creatorId: string,
   viewCount: number,
-  connectedAccountId = `ca-${creatorId}`,
+  _connectedAccountId = `ca-${creatorId}`,
 ) {
   return {
-    id: `sp-${creatorId}`,
-    userId: creatorId,
-    targets: [{ viewCount, platformPostId: null, connectedAccountId }],
+    id: `pp-${creatorId}`,
+    platform: "instagram",
+    viewCount,
+    mediaUrl: null,
+    // Inside the cycle window [2026-01-01, 2026-01-08).
+    postedAt: new Date("2026-01-03T00:00:00Z"),
+    excludeFromEarnings: false,
+    markedIrrelevantAt: null,
+    paymentPerVideoSnapshot: null,
+    basePayMinViewsSnapshot: null,
+    viewBonusesSnapshot: null,
+    viewBonusModeSnapshot: null,
+    cpmRateSnapshot: null,
+    cpmViewUnitSnapshot: null,
+    cpmCapViewsSnapshot: null,
+    cpmTiersSnapshot: null,
+    cpmModeSnapshot: null,
+    cpmMinViewsSnapshot: null,
+    tierEvaluationModeSnapshot: null,
+    manualEarningsOverride: null,
+    overrideSource: null,
+    unifiedVideoLink: null,
+    scheduledPostTarget: null,
+    connectedAccount: { userId: creatorId, campaign: null },
   };
 }
 
@@ -451,7 +482,7 @@ beforeEach(() => {
   mockPrisma.creatorPayoutInfo.findMany.mockResolvedValue([]);
   mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(null);
   mockPrisma.connectedPayoutAccount.findMany.mockResolvedValue([]);
-  mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
+  mockPrisma.platformPost.findMany.mockResolvedValue([]);
   mockPrisma.campaign.findUnique.mockResolvedValue({
     cyclePayoutMode: null,
     maturityWindowDays: null,
@@ -467,7 +498,7 @@ describe("computeMaturitySettlementDelta", () => {
       { creatorId: "creator-1", totalPay: dec("25.00") },
     ]);
     // paymentPerVideo=25, one video, views below any bonus threshold (none set).
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       scheduledPostFixture("creator-1", 500),
     ]);
 
@@ -491,7 +522,7 @@ describe("computeMaturitySettlementDelta", () => {
       { creatorId: "creator-1", totalPay: dec("25.00") },
     ]);
     // Current: the SAME video, but its viewCount has since crossed 10k.
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       scheduledPostFixture("creator-1", 15_000),
     ]);
 
@@ -509,7 +540,7 @@ describe("computeMaturitySettlementDelta", () => {
     ]);
     // No posts at all now (e.g. a downward override, or the creator
     // disconnected) — current total for this creator is 0.
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
 
     const delta = await computeMaturitySettlementDelta("pc-mat-1");
 
@@ -525,7 +556,7 @@ describe("computeMaturitySettlementDelta", () => {
     ]);
     // creator-1 disappears from the current roster entirely; creator-2
     // (persisted at $0) now has real views for the first time.
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       scheduledPostFixture("creator-2", 500),
     ]);
 
@@ -551,7 +582,7 @@ describe("computeMaturitySettlementDelta", () => {
       { creatorId: "creator-1", totalPay: dec("25.00") },
     ]);
     // Frozen: still 500 views, same as at close — never reached the 10k tier.
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       scheduledPostFixture("creator-1", 500),
     ]);
 
@@ -633,7 +664,7 @@ describe("settleCycleMaturity", () => {
     mockPrisma.payCycleEntry.findMany.mockResolvedValue([
       { creatorId: "creator-1", totalPay: dec("25.00") },
     ]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       scheduledPostFixture("creator-1", 500),
     ]);
 
@@ -654,7 +685,7 @@ describe("settleCycleMaturity", () => {
     mockPrisma.payCycleEntry.findMany.mockResolvedValue([
       { creatorId: "creator-1", totalPay: dec("25.00") },
     ]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       scheduledPostFixture("creator-1", 15_000),
     ]);
     mockPrisma.payCycle.findUnique.mockResolvedValue(
@@ -684,7 +715,7 @@ describe("settleCycleMaturity", () => {
     mockPrisma.payCycleEntry.findMany.mockResolvedValue([
       { creatorId: "creator-1", totalPay: dec("25.00") },
     ]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       scheduledPostFixture("creator-1", 15_000),
     ]);
     mockPrisma.payCycle.findUnique.mockResolvedValue(
@@ -755,7 +786,7 @@ describe("settleCycleMaturity", () => {
       { creatorId: "creator-1", totalPay: dec("25.00") },
     ]);
     // Views grew further and crossed a $30 tier — current total 55.00.
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       scheduledPostFixture("creator-1", 15_000),
     ]);
     mockPrisma.payCycle.findUnique.mockResolvedValue(
@@ -846,7 +877,7 @@ describe("settleCycleMaturity", () => {
     mockPrisma.payCycleEntry.findMany.mockResolvedValue([
       { creatorId: "creator-1", totalPay: dec("25.00") },
     ]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       scheduledPostFixture("creator-1", 15_000),
     ]);
     mockPrisma.payCycle.findUnique.mockResolvedValue(
@@ -928,7 +959,7 @@ describe("settleCycleMaturity", () => {
     mockPrisma.payCycleEntry.findMany.mockResolvedValue([
       { creatorId: "creator-1", totalPay: dec("25.00") },
     ]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       scheduledPostFixture("creator-1", 15_000),
     ]);
     mockPrisma.payCycle.findUnique.mockResolvedValue(
@@ -1011,7 +1042,7 @@ describe("settleCycleMaturity", () => {
     mockPrisma.payCycleEntry.findMany.mockResolvedValue([
       { creatorId: "creator-1", totalPay: dec("25.00") },
     ]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       scheduledPostFixture("creator-1", 15_000),
     ]);
     mockPrisma.payCycle.findUnique.mockResolvedValue(
@@ -1071,7 +1102,7 @@ describe("settleCycleMaturity", () => {
     mockPrisma.payCycleEntry.findMany.mockResolvedValue([
       { creatorId: "creator-1", totalPay: dec("25.00") },
     ]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       scheduledPostFixture("creator-1", 15_000),
     ]);
     mockPrisma.payCycle.findUnique.mockResolvedValue(
@@ -1138,7 +1169,7 @@ describe("settleCycleMaturity", () => {
     mockPrisma.payCycleEntry.findMany.mockResolvedValue([
       { creatorId: "creator-1", totalPay: dec("25.00") },
     ]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       scheduledPostFixture("creator-1", 15_000),
     ]);
     mockPrisma.payCycle.findUnique.mockResolvedValue(
@@ -1196,7 +1227,7 @@ describe("settleCycleMaturity", () => {
     mockPrisma.payCycleEntry.findMany.mockResolvedValue([
       { creatorId: "creator-1", totalPay: dec("25.00") },
     ]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       scheduledPostFixture("creator-1", 15_000),
     ]);
     mockPrisma.payCycle.findUnique.mockResolvedValue(
@@ -1224,7 +1255,7 @@ describe("settleCycleMaturity", () => {
       { creatorId: "creator-1", totalPay: dec("25.00") },
     ]);
     // Nothing crossed a bonus/CPM tier since the last wave — current == persisted.
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       scheduledPostFixture("creator-1", 500),
     ]);
 
@@ -1280,7 +1311,7 @@ describe("settleCycleMaturity", () => {
       mockPrisma.payCycleEntry.findMany.mockResolvedValue([
         { creatorId: "creator-1", totalPay: dec("25.00") },
       ]);
-      mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      mockPrisma.platformPost.findMany.mockResolvedValue([
         scheduledPostFixture("creator-1", 15_000),
       ]);
       mockPrisma.payCycle.findUnique.mockResolvedValue(
@@ -1329,7 +1360,7 @@ describe("settleCycleMaturity", () => {
     mockPrisma.payCycleEntry.findMany.mockResolvedValue([
       { creatorId: "creator-1", totalPay: dec("25.00") },
     ]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       scheduledPostFixture("creator-1", 15_000),
     ]);
     mockPrisma.payCycle.findUnique.mockResolvedValue(
@@ -1398,7 +1429,7 @@ describe("sweepMaturitySettlements", () => {
     mockPrisma.payCycleEntry.findMany.mockResolvedValue([
       { creatorId: "creator-1", totalPay: dec("25.00") },
     ]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       scheduledPostFixture("creator-1", 15_000),
     ]);
 
@@ -1428,7 +1459,7 @@ describe("sweepMaturitySettlements", () => {
     mockPrisma.payCycleEntry.findMany.mockResolvedValue([
       { creatorId: "creator-1", totalPay: dec("25.00") },
     ]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       scheduledPostFixture("creator-1", 500),
     ]);
 
@@ -1474,7 +1505,7 @@ describe("sweepMaturitySettlements", () => {
     mockPrisma.payCycleEntry.findMany.mockResolvedValue([
       { creatorId: "creator-1", totalPay: dec("25.00") },
     ]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       scheduledPostFixture("creator-1", 15_000),
     ]);
 
@@ -1511,7 +1542,7 @@ describe("sweepMaturitySettlements", () => {
     mockPrisma.payCycleEntry.findMany.mockResolvedValue([
       { creatorId: "creator-1", totalPay: dec("25.00") },
     ]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       scheduledPostFixture("creator-1", 15_000),
     ]);
 
@@ -1555,7 +1586,7 @@ describe("sweepMaturitySettlements", () => {
       makePayCycle({ id: where.id }),
     );
     mockPrisma.payCycleEntry.findMany.mockResolvedValue([]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
 
     const result = await sweepMaturitySettlements();
 
@@ -1580,7 +1611,7 @@ describe("sweepMaturitySettlements", () => {
     mockPrisma.payCycleEntry.findMany.mockResolvedValue([
       { creatorId: "creator-1", totalPay: dec("0") },
     ]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       scheduledPostFixture("creator-1", 15_000),
     ]);
 
@@ -1620,7 +1651,7 @@ describe("computeMaturitySettlementDelta — rolling baseline (already-paid wave
     mockPrisma.payCycleEntry.findMany.mockResolvedValue([
       { creatorId: "creator-1", totalPay: dec("25.00") },
     ]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       scheduledPostFixture("creator-1", 15_000), // current 55.00
     ]);
     const s = seedSettlementRow();
@@ -1646,7 +1677,7 @@ describe("computeMaturitySettlementDelta — rolling baseline (already-paid wave
     mockPrisma.payCycleEntry.findMany.mockResolvedValue([
       { creatorId: "creator-1", totalPay: dec("25.00") },
     ]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       scheduledPostFixture("creator-1", 15_000), // current 40.00
     ]);
     const s = seedSettlementRow();
@@ -1673,7 +1704,7 @@ describe("computeMaturitySettlementDelta — rolling baseline (already-paid wave
     mockPrisma.payCycleEntry.findMany.mockResolvedValue([
       { creatorId: "creator-1", totalPay: dec("25.00") },
     ]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       scheduledPostFixture("creator-1", 15_000), // current 35.00
     ]);
     const s = seedSettlementRow();
@@ -1697,7 +1728,7 @@ describe("computeMaturitySettlementDelta — rolling baseline (already-paid wave
     mockPrisma.payCycleEntry.findMany.mockResolvedValue([
       { creatorId: "creator-1", totalPay: dec("25.00") },
     ]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       scheduledPostFixture("creator-1", 500), // current 25.00 (base only)
     ]);
     const s = seedSettlementRow();
@@ -1734,7 +1765,7 @@ describe("settleMaturityOnClose", () => {
     mockPrisma.payCycleEntry.findMany.mockResolvedValue([
       { creatorId: "creator-1", totalPay: dec("25.00") },
     ]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       scheduledPostFixture("creator-1", 15_000),
     ]);
   });
@@ -2110,7 +2141,7 @@ describe("sumMaturityPaidCentsBySettlement (round 5, FIX 2)", () => {
     mockPrisma.payCycleEntry.findMany.mockResolvedValue([
       { creatorId: "creator-1", totalPay: dec("25.00") },
     ]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       scheduledPostFixture("creator-1", 15_000),
     ]);
     mockPrisma.payCycle.findUnique.mockResolvedValue(

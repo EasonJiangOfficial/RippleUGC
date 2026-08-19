@@ -233,13 +233,16 @@ describe("GET /api/brand/pay-cycles/[id]/roster — scoping", () => {
     ]);
   });
 
-  it("live mode scopes the post scan to members + campaign + the cycle window", async () => {
+  it("live mode scans the WHOLE brand program by campaign + window (roster filters the result)", async () => {
+    // Fix round 2 (MED-3): the money computation is ALWAYS the full brand-scoped
+    // map — it no longer scopes the scan by member `userId` (that is now a
+    // result-only display filter in the roster mapping), so the preview's inputs
+    // are identical to the (unscoped) close. The WHERE carries NO userId.
     await GET(req(), params());
     expect(mocks.prisma.platformPost.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
           connectedAccount: {
-            userId: { in: ["creator-a", "creator-b", "creator-c"] },
             campaign: { brandId: BRAND_ID },
             disconnectedAt: null,
           },
@@ -278,8 +281,8 @@ describe("GET /api/brand/pay-cycles/[id]/roster — scoping", () => {
     expect(alice.videoCount).toBe(1);
     expect(alice.totalViews).toBe(5000);
     expect(alice.totalPay).toBe(25);
+    // Fix round 2 (MED-3): the scan is brand-scoped, NOT member-scoped (no userId).
     expect(mocks.prisma.platformPost.findMany.mock.calls[0][0].where.connectedAccount).toEqual({
-      userId: { in: ["creator-a", "creator-b", "creator-c"] },
       campaign: { brandId: BRAND_ID },
       disconnectedAt: null,
     });

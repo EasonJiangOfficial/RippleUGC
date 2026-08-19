@@ -294,8 +294,8 @@ function seedWorld() {
   mockPrisma.payCycleEntry.findMany.mockResolvedValue([
     { creatorId: "creator-1", totalPay: dec("25.00") },
   ]);
-  mockPrisma.scheduledPost.findMany.mockResolvedValue([
-    { id: "sp-creator-1", userId: "creator-1", targets: [{ viewCount: 15_000, platformPostId: null, connectedAccountId: "ca-creator-1" }] },
+  mockPrisma.platformPost.findMany.mockResolvedValue([
+    ppRow("pp-creator-1", "creator-1", 15_000),
   ]);
   // Window still OPEN → waves stay PARTIAL (non-terminal), so a second wave can run.
   mockPrisma.__settlements.push({
@@ -484,9 +484,9 @@ function seedTwoCreatorWorld() {
 /** Move the LIVE metrics — this is what makes a later wave owe something new
  *  (or, for a regressing creator, nothing at all). */
 function setLiveViews(aViews: number, bViews: number) {
-  mockPrisma.scheduledPost.findMany.mockResolvedValue([
-    { id: "sp-a", userId: CREATOR_A, targets: [{ viewCount: aViews, platformPostId: null, connectedAccountId: "ca-a" }] },
-    { id: "sp-b", userId: CREATOR_B, targets: [{ viewCount: bViews, platformPostId: null, connectedAccountId: "ca-b" }] },
+  mockPrisma.platformPost.findMany.mockResolvedValue([
+    ppRow("pp-a", CREATOR_A, aViews),
+    ppRow("pp-b", CREATOR_B, bViews),
   ]);
 }
 
@@ -657,13 +657,49 @@ function seedTerminalityWorld(windowEndsAt: Date, status = "PARTIAL") {
 }
 
 function setCreator1Views(views: number) {
-  mockPrisma.scheduledPost.findMany.mockResolvedValue([
-    {
-      id: "sp-1",
-      userId: CREATOR_1,
-      targets: [{ viewCount: views, platformPostId: null, connectedAccountId: "ca-1" }],
-    },
+  mockPrisma.platformPost.findMany.mockResolvedValue([
+    ppRow("pp-1", CREATOR_1, views),
   ]);
+}
+
+/**
+ * A standalone NATIVE PlatformPost row, shaped exactly as the shared pay-cycle
+ * selector projects it.
+ *
+ * POST-SEAM SHAPE (PR #879): the maturity engine's recompute
+ * (`computePayCycleEntryValues`) reads PlatformPost rows via
+ * `selectPayCycleVideoGroupRows`, not `ScheduledPost.targets`. No unified link
+ * and no scheduled parent ⇒ each row keeps its own `p:` identity and the
+ * selector issues exactly one query. Only the fixture SHAPE moved; every
+ * dollars/cents assertion in this file is unchanged.
+ */
+function ppRow(id: string, userId: string, viewCount: number) {
+  return {
+    id,
+    platform: "instagram",
+    viewCount,
+    mediaUrl: null,
+    // Inside the cycle window [2026-01-01, 2026-01-08).
+    postedAt: new Date("2026-01-03T00:00:00Z"),
+    excludeFromEarnings: false,
+    markedIrrelevantAt: null,
+    paymentPerVideoSnapshot: null,
+    basePayMinViewsSnapshot: null,
+    viewBonusesSnapshot: null,
+    viewBonusModeSnapshot: null,
+    cpmRateSnapshot: null,
+    cpmViewUnitSnapshot: null,
+    cpmCapViewsSnapshot: null,
+    cpmTiersSnapshot: null,
+    cpmModeSnapshot: null,
+    cpmMinViewsSnapshot: null,
+    tierEvaluationModeSnapshot: null,
+    manualEarningsOverride: null,
+    overrideSource: null,
+    unifiedVideoLink: null,
+    scheduledPostTarget: null,
+    connectedAccount: { userId, campaign: null },
+  };
 }
 
 const FUTURE = () => new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
@@ -868,7 +904,7 @@ describe("PATCH re-arm ↔ settlement TERMINALITY (real engine, round 3 / B1)", 
     // disconnected, or every matching video is excludeFromEarnings /
     // markedIrrelevantAt (all filtered inside computePayCycleEntryValues).
     seedTerminalityWorld(FUTURE());
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([]); // nothing survives the filters
+    mockPrisma.platformPost.findMany.mockResolvedValue([]); // nothing survives the filters
 
     mockPrisma.__payments.push({
       id: "mp-vanished",

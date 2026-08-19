@@ -216,9 +216,55 @@ vi.mock("@/lib/prisma", () => {
       }),
     },
     platformPost: {
-      // Empty findMany → every post falls back to campaign rate (legacy path),
-      // preserving these tests' pre-snapshot expectations.
-      findMany: vi.fn(async () => []),
+      // The close now reads platformPost ONLY (the shared eligible-posts
+      // selector). Derive one PlatformPost row per seeded ScheduledPost target,
+      // scoped to the brand's campaigns and the cycle's exclusive postedAt
+      // window [gte, lt). Snapshot columns are null so every row falls back to
+      // the campaign's current rate (the legacy pre-snapshot expectations).
+      findMany: vi.fn(async ({ where }: any) => {
+        const gte = where?.postedAt?.gte;
+        const lt = where?.postedAt?.lt;
+        const brandId = where?.connectedAccount?.campaign?.brandId;
+        const rows: any[] = [];
+        for (const p of store.posts.values()) {
+          if (p.status !== "PUBLISHED") continue;
+          if (brandId) {
+            const camp = store.campaigns.get(p.campaignId);
+            if (!camp || camp.brandId !== brandId) continue;
+          }
+          for (const t of p.targets) {
+            const postedAt = t.publishedAt;
+            if (!postedAt) continue;
+            if (gte && postedAt < gte) continue;
+            if (lt && postedAt >= lt) continue;
+            rows.push({
+              id: `${p.id}:pp`,
+              platform: "instagram",
+              viewCount: t.viewCount ?? 0,
+              mediaUrl: null,
+              postedAt,
+              excludeFromEarnings: false,
+              markedIrrelevantAt: null,
+              paymentPerVideoSnapshot: null,
+              basePayMinViewsSnapshot: 0,
+              viewBonusesSnapshot: null,
+              viewBonusModeSnapshot: "REPLACE",
+              cpmRateSnapshot: null,
+              cpmViewUnitSnapshot: 1000,
+              cpmCapViewsSnapshot: null,
+              cpmTiersSnapshot: null,
+              cpmModeSnapshot: "ADD",
+              cpmMinViewsSnapshot: null,
+              tierEvaluationModeSnapshot: "PER_VIDEO",
+              manualEarningsOverride: null,
+              overrideSource: null,
+              unifiedVideoLink: null,
+              connectedAccount: { userId: p.userId, campaign: null },
+            });
+          }
+        }
+        return rows;
+      }),
     },
     payCycleEntry: {
       upsert: vi.fn(async ({ where, create, update }: any) => {

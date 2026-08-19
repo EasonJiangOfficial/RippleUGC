@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import {
   closePayCycle,
   PayCycleCloseError,
+  PayCycleCutoverError,
   type CloseExpectation,
   type PayoutRoute,
 } from "@/lib/pay-cycle-service";
@@ -156,6 +157,19 @@ export async function POST(
           error: err.message,
           currentRoute: err.currentRoute,
           currentTotalDebitCents: err.currentTotalDebitCents,
+        },
+        { status: 409 },
+      );
+    }
+    // Fix round 2 (MED-6): the cutover guard fails a close CLOSED when a video it
+    // would pay may already have been paid in a prior closed cycle. Surface the
+    // structured collision list so the owner can reconcile before re-closing.
+    if (err instanceof PayCycleCutoverError) {
+      return NextResponse.json(
+        {
+          code: err.code,
+          error: err.message,
+          collisions: err.collisions,
         },
         { status: 409 },
       );

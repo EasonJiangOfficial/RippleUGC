@@ -78,17 +78,49 @@ function makePayCycle(
 }
 
 let _postIdSeq = 0;
+/**
+ * ONE video for `userId`, present on `viewCounts.length` platforms.
+ *
+ * POST-SEAM SHAPE (PR #879): the pay-cycle compute core no longer reads
+ * `ScheduledPost.targets` — it reads `PlatformPost` rows through the shared
+ * `selectPayCycleVideoGroupRows`. A multi-platform video is therefore N
+ * PlatformPost rows that share ONE parent ScheduledPost id, which is the `s:`
+ * canonical pay identity that collapses them back into a SINGLE paid video.
+ * Only the fixture SHAPE moved; every dollar assertion below is unchanged.
+ *
+ * All rate-snapshot columns are null so `resolveRowRate` reports "no snapshot"
+ * and falls back to the cycle campaign — which is what these tests configure
+ * (paymentPerVideo / basePayMinViews / viewAggregationMode live on the campaign).
+ */
 function makePost(userId: string, viewCounts: (number | null)[]) {
   _postIdSeq += 1;
-  return {
-    id: `sp-${_postIdSeq}`,
-    userId,
-    targets: viewCounts.map((v) => ({
-      viewCount: v,
-      platformPostId: null,
-      connectedAccountId: "acct-1",
-    })),
-  };
+  const scheduledPostId = `sp-${_postIdSeq}`;
+  return viewCounts.map((v, i) => ({
+    id: `pp-${_postIdSeq}-${i}`,
+    platform: "instagram",
+    viewCount: v ?? 0,
+    mediaUrl: null,
+    // Inside the cycle window [2026-01-01, 2026-01-07).
+    postedAt: new Date("2026-01-03"),
+    excludeFromEarnings: false,
+    markedIrrelevantAt: null,
+    paymentPerVideoSnapshot: null,
+    basePayMinViewsSnapshot: null,
+    viewBonusesSnapshot: null,
+    viewBonusModeSnapshot: null,
+    cpmRateSnapshot: null,
+    cpmViewUnitSnapshot: null,
+    cpmCapViewsSnapshot: null,
+    cpmTiersSnapshot: null,
+    cpmModeSnapshot: null,
+    cpmMinViewsSnapshot: null,
+    tierEvaluationModeSnapshot: null,
+    manualEarningsOverride: null,
+    overrideSource: null,
+    unifiedVideoLink: null,
+    scheduledPostTarget: { scheduledPostId },
+    connectedAccount: { userId, campaign: null },
+  }));
 }
 
 /** Collect the per-creator upserted entry values keyed by creatorId. */
@@ -121,9 +153,7 @@ describe("retainer at pay-cycle aggregation", () => {
     });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
     // c1 posted one video ($25 base); c2 posted NOTHING but is a member.
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePost("c1", [500]),
-    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue(makePost("c1", [500]));
     mockPrisma.brandMembership.findMany.mockResolvedValue([
       { creatorId: "c1" },
       { creatorId: "c2" },
@@ -151,9 +181,7 @@ describe("retainer at pay-cycle aggregation", () => {
     mockPrisma.payCycle.findUnique.mockResolvedValue(
       makePayCycle(makeCampaign()),
     );
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePost("c1", [500]),
-    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue(makePost("c1", [500]));
 
     await calculatePayCycleEntries("pc-1");
 
@@ -168,9 +196,7 @@ describe("retainer at pay-cycle aggregation", () => {
     mockPrisma.payCycle.findUnique.mockResolvedValue(
       makePayCycle(makeCampaign({ retainerEnabled: true, retainerAmount: null })),
     );
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePost("c1", [500]),
-    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue(makePost("c1", [500]));
     mockPrisma.brandMembership.findMany.mockResolvedValue([
       { creatorId: "c1" },
       { creatorId: "c2" },
@@ -189,7 +215,7 @@ describe("retainer at pay-cycle aggregation", () => {
         makeCampaign({ retainerEnabled: true, retainerAmount: 50 }),
       ),
     );
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
     mockPrisma.brandMembership.findMany.mockResolvedValue([
       { creatorId: "brand-1" },
       { creatorId: "c1" },
@@ -238,9 +264,7 @@ describe("pay-cycle COMBINED view aggregation", () => {
     mockPrisma.payCycle.findUnique.mockResolvedValue(
       makePayCycle(gatedCampaign("HIGHEST")),
     );
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePost("c1", [600, 600]),
-    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue(makePost("c1", [600, 600]));
     await calculatePayCycleEntries("pc-1");
     expect(money(upsertedEntries().get("c1")!.totalPay)).toBe(0);
 
@@ -257,9 +281,7 @@ describe("pay-cycle COMBINED view aggregation", () => {
     mockPrisma.payCycle.findUnique.mockResolvedValue(
       makePayCycle(gatedCampaign("COMBINED")),
     );
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePost("c1", [600, 600]),
-    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue(makePost("c1", [600, 600]));
     await calculatePayCycleEntries("pc-1");
     const entry = upsertedEntries().get("c1")!;
     expect(money(entry.totalPay)).toBe(10);
@@ -286,9 +308,7 @@ describe("pay-cycle COMBINED view aggregation", () => {
           }),
         ),
       );
-      mockPrisma.scheduledPost.findMany.mockResolvedValue([
-        makePost("c1", [1500]),
-      ]);
+      mockPrisma.platformPost.findMany.mockResolvedValue(makePost("c1", [1500]));
       await calculatePayCycleEntries("pc-1");
       expect(money(upsertedEntries().get("c1")!.totalPay)).toBe(10);
     }
