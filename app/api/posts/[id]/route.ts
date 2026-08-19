@@ -1663,8 +1663,22 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     );
   }
 
-  // Validate video ownership if replacing
-  if (videoId) {
+  // Validate video ownership if replacing.
+  //
+  // ONE exception: this post's own delivered cut. The editor's Video row is
+  // owned by the EDITOR (app/api/editor/videos/[id]/route.ts 403s unless
+  // `delivered.userId === editorUserId`), so "Use this video" — an ordinary
+  // PATCH { videoId: editedVideoId } from EditorDeliveryCard — could never
+  // satisfy `userId: creator` and always 404'd. Combined with the publish
+  // hold (#1352, which holds a post until `videoId === editedVideoId`), that
+  // left every post with a delivered cut unpublishable.
+  //
+  // The exception cannot widen: `post` was loaded above with
+  // `where: { id, userId: userId! }`, so `post.editedVideoId` is the cut
+  // recorded on THIS post, owned by THIS creator. Another post's cut, another
+  // creator's footage, and any stranger's video all still fall through to the
+  // ownership query and 404.
+  if (videoId && videoId !== post.editedVideoId) {
     const video = await prisma.video.findFirst({
       where: { id: videoId, userId: userId! },
     });
