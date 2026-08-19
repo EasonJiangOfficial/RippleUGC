@@ -331,7 +331,7 @@ export function pfmAccountChoiceInterstitial(
         <p>Meta's login only proceeds for Instagram accounts that meet all of these — if yours doesn't, it will fail with no explanation:</p>
         <ul>
           <li>Instagram <strong>Business</strong> or <strong>Creator</strong> account</li>
-          <li>Log in with your Instagram <strong>username and password</strong> — no Facebook account needed</li>
+          <li>You sign in on <strong>Instagram's own site</strong> with your Instagram account, not through Facebook. RippleUGC never sees or stores your password.</li>
           <li>Approve <strong>every</strong> permission on Meta's login screens</li>
         </ul>
         ${instagramPersonalSwitchNote}
