@@ -257,7 +257,9 @@ function QueueBlock({ row, onOpen }: { row: EditingQueueRow; onOpen: () => void 
         data-attention={row.attention}
         data-on-planner={onPlanner ? "true" : "false"}
         className={[
-          "w-full rounded-xl border border-themed bg-[var(--surface-secondary)] p-4 text-left",
+          // h-full: the grid stretches the <li>, and without it a block with
+          // fewer lines leaves a ragged gap beside a taller neighbour.
+          "h-full w-full rounded-xl border border-themed bg-[var(--surface-secondary)] p-4 text-left",
           "transition-colors duration-150 hover:bg-[var(--surface-hover)]",
           "focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-primary)]",
           // The attention edge is redundant with the "NEEDS YOU" label beside
