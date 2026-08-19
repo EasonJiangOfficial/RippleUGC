@@ -221,9 +221,14 @@ describe("GET /api/oauth/instagram/callback (IG Login flow)", () => {
   it("redirects with session_expired when no session (popup-friendly)", async () => {
     mockRequireSession.mockResolvedValueOnce(sessionUnauthorized());
     const res = await GET(makeReq({ code: "c", state: "n" }));
-    // Returns popup-close HTML (200) instead of raw 401 JSON, so the popup
-    // closes and the parent shows a useful toast.
-    expect(res.status).toBe(200);
+    // Returns popup-close HTML instead of raw 401 JSON, so the popup closes
+    // and the parent shows a useful toast. The status is 4xx, not 200: an
+    // anonymous crawler always lands on this branch, and a 200 made every
+    // /api/oauth/*/callback a permanently crawlable HTML page whose whole body
+    // was an inline script — the redirect-kit shape Google Safe Browsing
+    // scores as deceptive. Browsers still render and execute a 4xx body, so
+    // the popup behaves exactly as before.
+    expect(res.status).toBe(400);
     const body = await res.text();
     expect(body).toContain("session_expired");
   });
