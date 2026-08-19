@@ -19,7 +19,11 @@
  *   GET /posts?limit=5                        → 200 {success,posts:[],data:[],pagination:{limit,offset,total,count}}
  *   GET /posts?limit=101                      → 400 zod too_big  (limit is 1..100)
  *   GET /posts?limit=0                        → 400 zod too_small
- *   GET /posts/{unknown-id}                   → 500 {success:false,error:"Internal server error"}   ← NOT a 404
+ *   GET /posts/{unknown-id}                   → 500 OR 404, BY ID SHAPE (see
+ *                                                getOutstandPostAnalytics for the
+ *                                                measured table). `fake123` → 500
+ *                                                {success:false,error:"Internal server error"};
+ *                                                `aaaaa` → 404 {success:false,error:"Post not found"}.
  *   DELETE /posts/{unknown-id}                → 500 {success:false,error:"Internal server error"}   ← NOT a 404
  *   GET /social-accounts/{bad}/health         → 400 {success:false,error:"Invalid social account ID"}
  *   GET /social-accounts/{bad}/metrics        → 400 {success:false,error:"Invalid social account ID"}
@@ -66,6 +70,19 @@ import type {
 // instead of failing it. Reusing them means the worker's publish-failure
 // classification works for OUTSTAND with no change at all.
 import { pfmRequest } from "./pfm-request";
+// The no-overwrite WRITE GUARD, reused rather than re-implemented. It already
+// encodes the rule this integration lives or dies by: a metric column is
+// written ONLY when we hold a usable POSITIVE number, so absent / null / NaN /
+// negative / non-numeric / zero all mean "unknown" and leave the stored value
+// alone. A second, subtly different guard here is exactly how a fabricated 0
+// reaches viewCount and prices a creator's video at $0.
+import {
+  buildMetricsUpdate,
+  hasWritableMetrics,
+  toCount,
+  type MappedPostMetrics,
+} from "@/lib/apify/metrics-update";
+import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
 import { isPfm429 } from "./pfm-backoff";
 import { PfmPublishPendingError } from "./pfm-errors";
 
@@ -449,6 +466,153 @@ export async function listOutstandPostsForAccount(
   return out;
 }
 
+// ─── Per-post analytics ──────────────────────────────────────────────────────
+
+/**
+ * Maximum `GET /posts/{id}/analytics` calls one `syncPosts` run may make.
+ *
+ * Analytics is PER POST — there is no batch form (verified live: `include=`,
+ * `expand=`, `with_analytics=` on `GET /posts` are ignored, `/posts/bulk/
+ * analytics` and `/analytics/posts` do not exist). `syncPosts` walks up to 10
+ * pages of 100, so an unbounded 1:1 fan-out is up to 1000 extra requests per
+ * account per cron tick. Published rows are read NEWEST FIRST and the tail is
+ * SKIPPED AND LOGGED rather than silently truncated: a post's counts move most
+ * in its first days, and an older row keeps its last real value untouched
+ * (never zeroed) because the write guard below only ever writes positives.
+ *
+ * ponytail: a flat per-run cap, not a per-post staleness scheduler. Raise it,
+ * or select by oldest `viewsSyncedAt`, if accounts routinely exceed it.
+ */
+export const MAX_ANALYTICS_CALLS_PER_SYNC = 200;
+
+/**
+ * `GET /v1/posts/{id}/analytics` — Outstand's per-post metrics read.
+ *
+ * ── Observed against the LIVE API on 2026-08-19 ──
+ *   GET /posts/aaaaa/analytics       → 404 {"success":false,"error":"Post not found"}
+ *   GET /posts/i5zVA/analytics       → 404 {"success":false,"error":"Post not found"}
+ *   GET /posts/12345/analytics       → 404 {"success":false,"error":"Post not found"}
+ *   GET /posts/abcdefghij/analytics  → 404 {"success":false,"error":"Post not found"}
+ *   GET /posts/fake123/analytics     → 500 {"success":false,"error":"Internal server error"}
+ *   GET /posts/fake123/nonsenseroute → 404 text/plain "404 Not Found"  ← route absent
+ *
+ * THE ROUTE IS REAL. A route that does not exist answers with a PLAIN-TEXT
+ * `404 Not Found`; this one answers with the API's JSON envelope, so an earlier
+ * conclusion that "Outstand has no per-post metrics" was wrong.
+ *
+ * ⚠ REFINEMENT to the module header's "unknown id returns 500, NOT a 404":
+ * that generalised from the single probe id `fake123`. An unknown id actually
+ * returns **either** a clean JSON 404 "Post not found" **or** a 500, and which
+ * one depends on the id's shape, not on whether the post exists. Measured the
+ * same day, on the two routes, with the same ids:
+ *
+ *   id            GET /posts/{id}   GET /posts/{id}/analytics
+ *   aaaaa         404               404
+ *   12345         404               404
+ *   abcdefghij    500               404      ← the two routes DISAGREE
+ *   fake123       500               500
+ *
+ * So a 500 is genuinely ambiguous ("unknown id" vs "server unwell") and a 404
+ * is NOT a reliable "this post is gone" signal either. Both are handled here
+ * and NEITHER writes a metric, which is what makes the ambiguity harmless on
+ * this path. It also means lib/providers/outstand-reconcile.ts is right to keep
+ * its {@link OUTSTAND_ABANDON_MS} 24h ceiling rather than treating any single
+ * status as terminal — that policy is unchanged by this work.
+ *
+ * ⚠ THE 200 BODY IS UNOBSERVED. `GET /posts` returns zero rows for this org
+ * (we have never published through Outstand), and `/posts` only ever lists
+ * posts CREATED THROUGH Outstand, so no real published post exists to read. The
+ * parsing in {@link mapOutstandAnalytics} is therefore deliberately
+ * shape-tolerant and, critically, FAIL-CLOSED: a field it does not recognise
+ * is "unknown" and is never written, so a wrong guess costs a missed refresh,
+ * never a fabricated number.
+ *
+ * Returns the raw payload, or `null` when Outstand answered that the post is
+ * unknown (404). Any other failure throws.
+ */
+export async function getOutstandPostAnalytics(
+  postId: string,
+): Promise<unknown | null> {
+  try {
+    const res = await pfmRequest(() =>
+      axios.get<unknown>(
+        `${getApiBase()}/posts/${encodeURIComponent(postId)}/analytics`,
+        { headers: outstandHeaders(), timeout: REQUEST_TIMEOUT_MS },
+      ),
+    );
+    return res.data ?? null;
+  } catch (err) {
+    if (isAxiosError(err) && err.response?.status === 404) return null;
+    throwOutstandError("get post analytics", err);
+  }
+}
+
+/**
+ * Map an analytics payload onto our PlatformPost metric columns.
+ *
+ * FIELD VOCABULARY — taken from the one Outstand metrics endpoint that DOES
+ * return live data for this org, `GET /social-accounts/{id}/metrics`, observed
+ * 2026-08-19:
+ *   data.engagement = { views, likes, comments, shares, saves, reach,
+ *                       accounts_engaged, total_interactions, replies,
+ *                       profile_links_taps }
+ *   data.platform_specific = { ...network-unique fields }
+ * so `views`/`likes`/`comments`/`shares` are Outstand's names, and `engagement`
+ * is a real nesting level this API uses. Both the nested and flat shapes are
+ * accepted rather than guessing which one the per-post route picks.
+ *
+ * `viewCount` ← `views`, NOT `impressions` and NOT `reach`.
+ * On that live account `views` (331,965) and `reach` (206,148) are DISTINCT
+ * fields, so they are not aliases and the choice is load-bearing. Ripple's
+ * existing writers store PLAYS semantics — `lib/sync/instagram-sync.ts` stores
+ * what the IG Graph API calls `views` (plays of the reel) and TikTok stores
+ * `playCount` — and `views` is the only Outstand field with those semantics.
+ * `reach`/`impressions` count PEOPLE and DELIVERIES respectively; either one
+ * would silently redefine what 263 view-priced campaigns pay per view. They are
+ * therefore NOT accepted as fallbacks: a missing `views` stays unknown.
+ *
+ * Every value goes through `toCount`, so null / NaN / negative / non-numeric /
+ * absent all become `undefined` = "unknown", and `buildMetricsUpdate` then
+ * writes only positives. A partial payload writes exactly the fields that
+ * really arrived.
+ */
+export function mapOutstandAnalytics(body: unknown): MappedPostMetrics {
+  const none: MappedPostMetrics = { candidateIds: [] };
+  if (!body || typeof body !== "object") return none;
+  const b = body as Record<string, unknown>;
+
+  // `success:false` is an error envelope, never metrics.
+  if (b.success === false) return none;
+
+  const outer =
+    b.data && typeof b.data === "object"
+      ? (b.data as Record<string, unknown>)
+      : b;
+  // Outstand's account-level route nests the counters under `engagement`.
+  // Accept that level and the flat one; prefer whichever actually has them.
+  const nested =
+    outer.engagement && typeof outer.engagement === "object"
+      ? (outer.engagement as Record<string, unknown>)
+      : null;
+
+  // A payload-level `metrics_error` means the numbers beside it are not real
+  // readings. Refuse the WHOLE payload rather than half-trusting it.
+  if (outer.metrics_error != null || (nested && nested.metrics_error != null)) {
+    return none;
+  }
+
+  const pick = (key: string): unknown =>
+    nested && nested[key] !== undefined ? nested[key] : outer[key];
+
+  return {
+    candidateIds: [],
+    viewCount: toCount(pick("views")),
+    likeCount: toCount(pick("likes")),
+    commentCount: toCount(pick("comments")),
+    shareCount: toCount(pick("shares")),
+  };
+}
+
 // ─── Publish ─────────────────────────────────────────────────────────────────
 
 export type OutstandPublishStatus =
@@ -604,14 +768,23 @@ export const outstandProvider: PostingProvider = {
    * Read back the posts Outstand holds for this account and upsert the
    * PUBLISHED ones as PlatformPost rows.
    *
-   * ⚠ SCOPE, and it is smaller than POST_FOR_ME's sync on purpose: Outstand's
-   * `GET /posts` returns only posts CREATED THROUGH OUTSTAND. There is no
-   * native-feed permission equivalent to PFM's `permissions:["feeds"]`, and no
-   * per-post metrics anywhere on the API (`/social-accounts/{id}/metrics` is
-   * per ACCOUNT). So this sync settles platformPostId / postedAt / caption and
-   * CANNOT supply view, like, comment, share or save counts. Existing metric
-   * columns are never written here, so a value another ingest path wrote is
-   * never clobbered with a zero.
+   * ⚠ SCOPE: Outstand's `GET /posts` returns only posts CREATED THROUGH
+   * OUTSTAND. There is no native-feed permission equivalent to PFM's
+   * `permissions:["feeds"]`, so this sync sees Ripple-published posts only.
+   *
+   * METRICS — corrected 2026-08-19. An earlier revision of this comment claimed
+   * there were "no per-post metrics anywhere on the API". That was WRONG:
+   * `GET /posts/{id}/analytics` exists (see {@link getOutstandPostAnalytics}
+   * for the live probes that prove the route is real). This sync now reads it
+   * per published post and writes view / like / comment / share counts.
+   *
+   * It writes them through {@link buildMetricsUpdate}, the SAME guard the Apify
+   * jobs use, so the property that made the metric-less version safe still
+   * holds exactly: a field is written ONLY when a usable POSITIVE number came
+   * back. An absent, null, `metrics_error`, NaN, negative or zero reading is
+   * "unknown" and the stored value is left untouched. A failed analytics read
+   * never fails the row and never mass-fails the run — identity fields still
+   * settle and the metric columns simply keep their last real values.
    */
   async syncPosts(
     account: ConnectedAccount,
@@ -643,32 +816,103 @@ export const outstandProvider: PostingProvider = {
         ? "REEL"
         : "VIDEO";
 
+    // Published rows only, NEWEST FIRST — the analytics fan-out is capped, so
+    // the calls we do spend go to the posts whose counts are still moving.
+    const publishable = posts
+      .map((post) => {
+        const row = selectAccountResult(post, account);
+        if (!row || row.status !== "published" || !row.platformPostId) return null;
+        return {
+          post,
+          platformPostId: row.platformPostId,
+          postedAt: row.publishedAt ? new Date(row.publishedAt) : new Date(),
+        };
+      })
+      .filter((r): r is NonNullable<typeof r> => r !== null)
+      .sort((a, b) => b.postedAt.getTime() - a.postedAt.getTime());
+
+    const analyticsBudget = Math.min(
+      publishable.length,
+      MAX_ANALYTICS_CALLS_PER_SYNC,
+    );
+    if (publishable.length > analyticsBudget) {
+      console.log(
+        `[OUTSTAND sync] account=${account.id} analytics capped at ` +
+          `${analyticsBudget}/${publishable.length} posts — the ` +
+          `${publishable.length - analyticsBudget} oldest keep their stored ` +
+          `metrics this tick (no write, never zeroed)`,
+      );
+    }
+
     let synced = 0;
     let errors = 0;
-    for (const post of posts) {
-      const row = selectAccountResult(post, account);
-      if (!row) continue;
-      if (row.status !== "published" || !row.platformPostId) continue;
+    let metricsWritten = 0;
+    let analyticsFailures = 0;
+    // Outage breaker. A 404 is swallowed as `null` rather than thrown, so a run
+    // of THROWN reads is Outstand answering 500 over and over — either it is
+    // unwell or these ids are ones it chokes on. Both cases mean the remaining
+    // budget would be spent on doomed calls, so stop asking. Nothing is lost
+    // either way: a skipped read writes no metric, and identity fields still
+    // settle below for every post.
+    let consecutiveAnalyticsFailures = 0;
+    const ANALYTICS_OUTAGE_STREAK = 5;
+    let analyticsDisabled = false;
+
+    for (let i = 0; i < publishable.length; i++) {
+      const { post, platformPostId, postedAt } = publishable[i];
       try {
-        const postedAt = row.publishedAt ? new Date(row.publishedAt) : new Date();
-        await prisma.platformPost.upsert({
+        // ── Metrics read ──────────────────────────────────────────────────
+        // Isolated from the row write on purpose: an analytics failure must
+        // degrade to "no metrics this tick", never to a failed row. That is
+        // what stops a provider-wide 500 from mass-failing the account.
+        let metrics: MappedPostMetrics = { candidateIds: [] };
+        if (i < analyticsBudget && !analyticsDisabled) {
+          try {
+            metrics = mapOutstandAnalytics(
+              await getOutstandPostAnalytics(post.id),
+            );
+            consecutiveAnalyticsFailures = 0;
+          } catch (err) {
+            analyticsFailures++;
+            consecutiveAnalyticsFailures++;
+            console.warn(
+              `[OUTSTAND sync] analytics read failed for post ${post.id}:`,
+              err instanceof Error ? err.message : err,
+            );
+            if (consecutiveAnalyticsFailures >= ANALYTICS_OUTAGE_STREAK) {
+              analyticsDisabled = true;
+              console.warn(
+                `[OUTSTAND sync] account=${account.id} ${ANALYTICS_OUTAGE_STREAK} ` +
+                  `consecutive analytics failures — treating as an Outstand ` +
+                  `outage and skipping analytics for the rest of this run. No ` +
+                  `metric column is written or cleared.`,
+              );
+            }
+          }
+        }
+        // THE GUARD. Only positives survive; `{}` means nothing usable came
+        // back and no metric write happens at all.
+        const metricsUpdate = buildMetricsUpdate(metrics);
+
+        const saved = await prisma.platformPost.upsert({
           where: {
             connectedAccountId_platformPostId: {
               connectedAccountId: account.id,
-              platformPostId: row.platformPostId,
+              platformPostId,
             },
           },
           create: {
             connectedAccountId: account.id,
-            platformPostId: row.platformPostId,
+            platformPostId,
             platform: account.platform,
             caption: post.content ?? null,
             mediaType,
             postedAt,
-            // Outstand exposes no per-post view data, so viewsSyncedAt stays
-            // NULL (never "freshly synced") and the milestone marker seeds at
-            // 0 views — a later real metrics pass then emails genuine growth.
-            milestoneEmailedViews: highestTierReached(0),
+            // Seed the milestone marker at the tier this post is ALREADY at, so
+            // the congrats cron emails future growth rather than re-announcing
+            // history. Falls back to 0 when no view count arrived — identical
+            // to the previous behaviour.
+            milestoneEmailedViews: highestTierReached(metricsUpdate.viewCount ?? 0),
             ...paySnapshot,
           },
           update: {
@@ -678,6 +922,35 @@ export const outstandProvider: PostingProvider = {
           },
         });
         synced++;
+
+        // Metric columns are written SEPARATELY from the upsert, through a
+        // guarded updateMany, matching worker/social-metrics-refresh.ts: the
+        // pay-relevant flags are re-asserted AT WRITE time so a concurrent
+        // freeze / earnings-exclude / mark-irrelevant wins the race. Skipped
+        // entirely when there is nothing usable to write, so an empty payload
+        // costs no DB round trip and can never touch a column.
+        if (hasWritableMetrics(metricsUpdate)) {
+          const written = await prisma.platformPost.updateMany({
+            where: {
+              id: saved.id,
+              viewsFrozen: false,
+              excludeFromEarnings: false,
+              markedIrrelevantAt: null,
+            },
+            data: metricsUpdate,
+          });
+          if (written.count === 1) {
+            metricsWritten++;
+            // View-history heartbeat, only when a REAL view count landed.
+            if (metricsUpdate.viewCount !== undefined) {
+              await appendViewSnapshot(saved.id, {
+                views: metricsUpdate.viewCount,
+                likes: metricsUpdate.likeCount,
+                comments: metricsUpdate.commentCount,
+              });
+            }
+          }
+        }
       } catch (err) {
         console.error(
           `[OUTSTAND sync] error on post ${post.id}:`,
@@ -687,7 +960,9 @@ export const outstandProvider: PostingProvider = {
       }
     }
     console.log(
-      `[OUTSTAND sync] account=${account.id} synced=${synced} errors=${errors}`,
+      `[OUTSTAND sync] account=${account.id} synced=${synced} ` +
+        `metricsWritten=${metricsWritten} analyticsFailures=${analyticsFailures} ` +
+        `errors=${errors}`,
     );
     return { synced, errors };
   },
