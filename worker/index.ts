@@ -172,6 +172,7 @@ import {
   EARLY_REENQUEUE_BUFFER_MS,
 } from "@/lib/posts/recover-scheduled";
 import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
+import { editorHoldReason } from "@/lib/posts/editor-hold";
 import {
   isTransientPublishError,
   scheduleTransientRetryIfEligible,
@@ -202,6 +203,7 @@ import { publishPostEvent } from "@/lib/redis-pubsub";
 import { canUploadVideo } from "@/lib/plan";
 import { precondition } from "@/lib/guards";
 import { verifyTargetCampaignIntact } from "@/lib/publish-guard";
+import { isPostingPaused } from "@/lib/posting/maintenance";
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { generateHashes } from "@/lib/matching/hash";
 import { matchByHash } from "@/lib/matching/match";
@@ -505,6 +507,28 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
     async (job: Job<PublishJobData>) => {
     const { scheduledPostId } = job.data;
 
+    // ── POSTING MAINTENANCE MODE (lib/posting/maintenance.ts) ──────────────
+    // FIRST statement in the processor, deliberately. Every publish this
+    // system performs — scheduled posts, Drive auto-import, batch planning,
+    // VA/agent flows, single-target retries — is delivered here as a
+    // `publish-post` job, so this one guard is the complete hard stop. The
+    // banner would be a lie without it: the worker runs on Railway on its own
+    // cron and does not consult the web process.
+    //
+    // We RETURN (job completes) rather than throw: a throw burns the 3
+    // BullMQ attempts and then trips withWorkerAlerts, and neither helps.
+    // Returning here happens BEFORE the atomic SCHEDULED → PUBLISHING claim
+    // further down, so the row is NOT touched: it stays SCHEDULED, never
+    // PUBLISHING, never FAILED, never CANCELLED. `recoverOverdueScheduledPosts`
+    // re-enqueues every overdue SCHEDULED row with a fresh job id once the
+    // switch is off, so nothing needs manual rescheduling.
+    if (isPostingPaused()) {
+      console.warn(
+        `[worker] POSTING_PAUSED — skipping publish for post ${scheduledPostId}. Row left SCHEDULED and re-enqueueable; nothing marked FAILED.`,
+      );
+      return;
+    }
+
     // SINGLE-TARGET RETRY job ("Post again" / email retry link). Runs the exact
     // same guarded engine as before, but here in the worker (no Vercel 300s cap)
     // instead of inline in the HTTP request — which was timing out and stranding
@@ -670,6 +694,31 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
     }
     if (post.status === "REJECTED") {
       console.log(`[worker] Post ${scheduledPostId} was rejected — skipping`);
+      return;
+    }
+
+    // EDITOR HOLD (regressions from #1349 and #1351 — see lib/posts/editor-hold.ts).
+    // TWO reasons, one predicate: the row is still out at the editor, OR the
+    // editor delivered a cut the creator has not chosen yet. In both cases
+    // `videoId` is the creator's RAW clips, so publishing here posts unedited
+    // footage to real accounts while the finished cut sits in `editedVideoId`.
+    // Hold instead: the row stays SCHEDULED, and the overdue-SCHEDULED
+    // recovery cron re-enqueues it, so it publishes on its own once the hold
+    // clears. This is the chokepoint EVERY enqueue path (compose, reschedule,
+    // approve, ultra dispatch, recovery cron) funnels through — the route-level
+    // check is defence in depth, not the fix.
+    const editorHold = editorHoldReason(post);
+    if (editorHold) {
+      await prisma.postLog.create({
+        data: {
+          scheduledPostId,
+          level: "WARN",
+          message: editorHold,
+        },
+      });
+      console.log(
+        `[worker] Post ${scheduledPostId} is held by the editor round trip (creativePhase=${post.creativePhase}, editedVideoId=${post.editedVideoId ?? "null"}) — not publishing`,
+      );
       return;
     }
 

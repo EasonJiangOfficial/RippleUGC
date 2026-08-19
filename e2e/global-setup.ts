@@ -17,6 +17,13 @@ dotenv.config({ path: envLocalPath() });
 import { assertLocalDatabase } from "./assert-local-database";
 assertLocalDatabase();
 
+// Refuse a non-local database BEFORE any client exists. This file WRITES
+// (user.upsert, campaign.create), and the repo-root .env.local points at
+// PRODUCTION, so a Playwright run started from the main checkout would seed
+// rows into the live customer database.
+import { assertLocalDatabase } from "./assert-local-database";
+assertLocalDatabase();
+
 import { PrismaClient } from "@prisma/client";
 import { boundedDatasourcesFromEnv } from "@/lib/prisma-pool-bound";
 import bcrypt from "bcryptjs";

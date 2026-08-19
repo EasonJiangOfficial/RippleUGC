@@ -135,13 +135,15 @@ export function MemberDashboardVisibilityCard({
       // audience choice to managers, editors and VAs — and the next Save then
       // froze that wrong audience into real staff keys.
       nextNav[role] = hiddenNavForRole(hidden, role);
+      // Per-role CARDS come ONLY from the staff keys this tab writes, for the
+      // same cross-audience reason the ROADMAP seed above was removed. Seeding
+      // `analytics` from `showMemberCommunityAnalytics` (a MEMBER-facing
+      // column, per resolveHiddenDashboardCards) meant an owner who pressed
+      // Save on this tab without touching the Analytics toggle persisted
+      // `staff:manager:card:analytics` — and since owners and managers are now
+      // one group, applyStaffDashboardCardHides then stripped the OWNER's own
+      // totals, trends, own-stats and leaderboard off their leader dashboard.
       nextCards[role] = hiddenCardsForRole(hidden, role);
-      if (
-        raw.showMemberCommunityAnalytics === false &&
-        nextCards[role].size === 0
-      ) {
-        nextCards[role].add("analytics");
-      }
     }
     setNavByRole(nextNav);
     setCardsByRole(nextCards);

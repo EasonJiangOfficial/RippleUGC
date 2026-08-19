@@ -64,8 +64,14 @@ import {
   rescheduleManagedUltraPost,
 } from "@/lib/ultra/snap-schedule";
 import { postNeedsApproval } from "@/lib/approval/gate";
+import {
+  isPostingPaused,
+  POSTING_PAUSED_STATUS,
+  postingPausedResponseBody,
+} from "@/lib/posting/maintenance";
 import { resubmitGateFor } from "@/lib/review-link/resubmit-gate";
 import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
+import { editorHoldReason } from "@/lib/posts/editor-hold";
 import { notifyApprovalRequest } from "@/lib/messaging";
 import {
   notifyEditorsRevisionRequested,
@@ -99,6 +105,14 @@ const patchSchema = z.object({
   // setState no longer clears the server-side attachment or the live public
   // review URL). Mirrors the campaignId "pass null to detach" convention.
   videoId: z.string().nullable().optional(),
+  /**
+   * "Keep my original" — the ONLY accepted value is `null`, which dismisses the
+   * editor's delivered cut (`ScheduledPost.editedVideoId`). This is the exit
+   * from the delivered-but-not-accepted publish hold for a creator who wants to
+   * publish the clips they filmed (lib/posts/editor-hold.ts). A creator can
+   * never POINT this at a video — only the editor's FINISH writes it.
+   */
+  editedVideoId: z.null().optional(),
   postToAccountIds: z.array(z.string()).min(1).optional(),
   // Opt into the 10-second minimum schedule buffer for "post now"
   // saves coming through the slideout. Mirrors POST /api/posts so the
@@ -1376,7 +1390,27 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     );
   }
 
-  const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow, tiktokSettings, youtubeSettings, instagramSettings, campaignId: nextCampaignId, footageAction, creatorRequireApproval: nextCreatorRequireApproval, resubmitForReview } = parsed.data;
+  const { description, hashtags, script, scheduledAt, videoId, editedVideoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow, tiktokSettings, youtubeSettings, instagramSettings, campaignId: nextCampaignId, footageAction, creatorRequireApproval: nextCreatorRequireApproval, resubmitForReview } = parsed.data;
+
+  // ── POSTING MAINTENANCE MODE (lib/posting/maintenance.ts) ────────────────
+  // Refuse only the fields that COMMIT A POST TO PUBLICATION, never the
+  // planning fields. `postToAccountIds` (choose destinations) and `postNow`
+  // are sent only by the composer / planner-slideout "Schedule" and "Post now"
+  // submits; a FAILED → SCHEDULED resubmission arrives as `status`.
+  // Everything else a planner does — caption, hashtags, script, video attach,
+  // creative phase, sort order, dragging a row to another day (`scheduledAt`
+  // alone) — is untouched, so planning keeps working exactly as before.
+  // Nothing is written before this point, so the row is unchanged.
+  if (
+    isPostingPaused() &&
+    (postNow === true ||
+      postToAccountIds !== undefined ||
+      nextStatus === "SCHEDULED")
+  ) {
+    return NextResponse.json(postingPausedResponseBody(), {
+      status: POSTING_PAUSED_STATUS,
+    });
+  }
 
   let footageWorkflowPatch: Record<string, unknown> | null = null;
   if (footageAction) {
@@ -1470,6 +1504,10 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     // post publishes at all, so it must not slip past the editable-statuses
     // guard on a PUBLISHED / CANCELLED row.
     nextCreatorRequireApproval !== undefined ||
+    // Same reasoning: clearing the editor's delivered cut RELEASES the publish
+    // hold (lib/posts/editor-hold.ts), so it decides whether the post
+    // publishes and must not slip past the editable-statuses guard.
+    editedVideoId !== undefined ||
     // Same reasoning again: this one moves the post's STATUS (→
     // PENDING_APPROVAL), so it must not slip past the editable-statuses guard
     // onto a PUBLISHED / PUBLISHING / CANCELLED row.
@@ -1650,8 +1688,22 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     );
   }
 
-  // Validate video ownership if replacing
-  if (videoId) {
+  // Validate video ownership if replacing.
+  //
+  // ONE exception: this post's own delivered cut. The editor's Video row is
+  // owned by the EDITOR (app/api/editor/videos/[id]/route.ts 403s unless
+  // `delivered.userId === editorUserId`), so "Use this video" — an ordinary
+  // PATCH { videoId: editedVideoId } from EditorDeliveryCard — could never
+  // satisfy `userId: creator` and always 404'd. Combined with the publish
+  // hold (#1352, which holds a post until `videoId === editedVideoId`), that
+  // left every post with a delivered cut unpublishable.
+  //
+  // The exception cannot widen: `post` was loaded above with
+  // `where: { id, userId: userId! }`, so `post.editedVideoId` is the cut
+  // recorded on THIS post, owned by THIS creator. Another post's cut, another
+  // creator's footage, and any stranger's video all still fall through to the
+  // ownership query and 404.
+  if (videoId && videoId !== post.editedVideoId) {
     const video = await prisma.video.findFirst({
       where: { id: videoId, userId: userId! },
     });
@@ -2123,6 +2175,10 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     // prior videoId (and its live review link) attached. Matches the
     // description/hashtags/script/nextCampaignId pattern above.
     ...(videoId !== undefined ? { videoId } : {}),
+    // "Keep my original": clear the editor's delivered cut so the row leaves
+    // the delivered-but-not-accepted hold and publishes the creator's own
+    // footage. The Video row itself is untouched; only the link is dropped.
+    ...(editedVideoId !== undefined ? { editedVideoId: null } : {}),
     // Campaign reassignment — typically used by the blank-draft save
     // when the user picks a campaign in the slideout. Validate
     // ownership before writing (a crafted request must not bind one
@@ -3072,7 +3128,13 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   // PENDING_APPROVAL so nothing is left SCHEDULED with a phantom publishJobId.
   // Tutorial posts (never enqueued) and drafts (no video) just drop the hold: they
   // still flip to SCHEDULED under the lock but mint NO job.
+  // POSTING MAINTENANCE MODE: a release-from-hold is a side effect of a
+  // campaign/hold setting change, not a "schedule" click, so the row still
+  // flips to SCHEDULED (a plan state) — we only decline to MINT the publish
+  // job. `publishJobId` is left null by the branch below, which is exactly the
+  // shape the overdue-recovery sweep re-enqueues once posting is back on.
   const releaseEligible =
+    !isPostingPaused() &&
     releaseFromHold &&
     !isTutorialPost &&
     Boolean(updated.videoId) &&
@@ -3391,6 +3453,14 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     Boolean(effectiveScheduledAt) &&
     (updated.status === "SCHEDULED" || isReschedule) &&
     Boolean(updated.videoId) &&
+    // #1349 / #1351 regressions: while the row is out at an editor, OR the
+    // editor's delivered cut has not been chosen, `videoId` is the creator's
+    // RAW clips, so never queue a publish for it. The worker holds the same
+    // rows too (worker/index.ts) — that is the real chokepoint; this keeps a
+    // raw-clips job from ever reaching the queue in the first place. Nothing is
+    // lost: the overdue-SCHEDULED recovery cron enqueues the row once the hold
+    // clears, and accepting the cut is itself a PATCH that lands right here.
+    !editorHoldReason(updated) &&
     (await prisma.postTarget.count({ where: { scheduledPostId: id } })) > 0;
   if (canEnqueue && effectiveScheduledAt) {
     // Use a versioned jobId so stale active jobs detect the mismatch and abort.

@@ -51,6 +51,7 @@ import { recordAlert, resolveAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { shouldSuppressUnchangedSetAlert } from "@/lib/alerts/unchanged-set-suppression";
 import { hasActiveProductionMarker } from "@/lib/posts/active-production-marker";
+import { isPostingPaused } from "@/lib/posting/maintenance";
 
 // Re-exported for existing importers (lib/drive/recover-targetless-shells.ts,
 // scripts/cleanup-abandoned-shells.ts) — the implementation itself now lives
@@ -235,6 +236,15 @@ export async function reEnqueueScheduledPublish(opts: {
   reason: string;
 }): Promise<boolean> {
   const { postId, expectedPublishJobId, scheduledAt, now, reason } = opts;
+
+  // POSTING MAINTENANCE MODE: while publishing is paused the worker skips
+  // every job anyway, so re-enqueuing would only churn `publishJobId` and
+  // write a WARN PostLog per row per tick (hundreds of rows x a tick every
+  // few minutes). Returning false leaves the row exactly as it is — still
+  // SCHEDULED, still overdue — so the very next sweep after the switch flips
+  // off recovers it normally. Nothing is lost; recovery is deferred.
+  if (isPostingPaused()) return false;
+
   const newJobId = `post-${postId}-recover-${now}`;
 
   // CAS: only claim a row still SCHEDULED with the publishJobId we saw. This is
