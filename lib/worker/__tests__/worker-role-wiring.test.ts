@@ -190,7 +190,9 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // wrappers) with TWO independent lane crons — one for the stray
     // inspiration rotation, one for the all-user view sync. Net -1. See
     // worker/refresh-orchestrator-tick.ts.
-    expect(cronLineIdxs.length).toBe(46);
+    // +1 for the Outstand reconciliation cron (the safety net for a dropped
+    // post.published webhook), registered with the other publish crons.
+    expect(cronLineIdxs.length).toBe(47);
   });
 
   it("every cron.schedule( site is role-gated — either inline on the same line (`if (roles.has(\"role\")) cron.schedule(`) or wrapped by an `if (publishActive) {` / `if (roles.has(\"role\")) {` block opener within the preceding 15 lines", () => {

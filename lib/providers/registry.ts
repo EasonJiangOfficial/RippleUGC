@@ -7,14 +7,16 @@
  *   - Everyone else (USER and ADMIN) → POST_FOR_ME.
  *
  * Override the active third-party provider with the env var
- * `NON_ADMIN_PROVIDER` — useful if Post for Me ever goes down and we need
- * to fall back to Post Bridge or another provider without code changes.
+ * `NON_ADMIN_PROVIDER` — set it to "OUTSTAND" to route every NEW non-reviewer
+ * connection through Outstand instead of Post for Me. Existing accounts keep
+ * the provider stored on their row, so this is a forward-looking switch, not a
+ * migration of live connections.
  */
 import type { Platform } from "@prisma/client";
 import { isReviewer } from "@/lib/feature-flags";
 import type { PostingProvider, ProviderName } from "./types";
 
-const VALID_NON_ADMIN_PROVIDERS: ProviderName[] = ["POST_FOR_ME"];
+const VALID_NON_ADMIN_PROVIDERS: ProviderName[] = ["POST_FOR_ME", "OUTSTAND"];
 
 export function resolveNonAdminProvider(): ProviderName {
   const env = process.env.NON_ADMIN_PROVIDER as ProviderName | undefined;
@@ -66,6 +68,10 @@ export async function getProvider(name: ProviderName): Promise<PostingProvider> 
     case "POST_FOR_ME": {
       const m = await import("./post-for-me");
       return m.postForMeProvider;
+    }
+    case "OUTSTAND": {
+      const m = await import("./outstand");
+      return m.outstandProvider;
     }
     default: {
       const exhaustive: never = name;
