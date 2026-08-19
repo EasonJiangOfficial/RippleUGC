@@ -12,6 +12,14 @@ import {
   type ApifyFacebookInput,
   type ApifyFacebookPost,
 } from "./facebook-posts";
+import {
+  APIFY_INSTAGRAM_ACTOR_ID,
+  APIFY_TIKTOK_ACTOR_ID,
+  type ApifyInstagramInput,
+  type ApifyInstagramPost,
+  type ApifyTikTokInput,
+  type ApifyTikTokPost,
+} from "./social-posts";
 
 const APIFY_BASE = "https://api.apify.com/v2";
 
@@ -24,9 +32,9 @@ export interface RunActorOptions {
   onlyPostsNewerThan?: string;
 }
 
-export interface ApifyRunResult {
+export interface ApifyRunResult<TItem = ApifyFacebookPost> {
   ok: boolean;
-  items: ApifyFacebookPost[];
+  items: TItem[];
   /** HTTP status when the call failed (429 rate-limit, 408 timeout, 402 credit). */
   status?: number;
   error?: string;
@@ -83,4 +91,106 @@ export async function runFacebookPostsScraper(
       error: err instanceof Error ? err.message : String(err),
     };
   }
+}
+
+/**
+ * Generic `run-sync-get-dataset-items` call — the exact transport the Facebook
+ * runner above uses, parameterised by actor id + input so Instagram and TikTok
+ * do not each re-implement axios/auth/timeout/never-throw handling.
+ *
+ * NEVER throws: see runFacebookPostsScraper's contract. `{ ok: false }` means
+ * the caller MUST NOT write anything — existing stored metrics are preserved.
+ */
+async function runActorSync<TItem>(
+  actorId: string,
+  token: string,
+  input: unknown,
+  timeoutSecs: number,
+): Promise<ApifyRunResult<TItem>> {
+  try {
+    const res = await axios.post<TItem[]>(
+      `${APIFY_BASE}/acts/${actorId}/run-sync-get-dataset-items`,
+      input,
+      {
+        headers: { Authorization: `Bearer ${token}` },
+        params: { timeout: timeoutSecs },
+        timeout: (timeoutSecs + 20) * 1000,
+      },
+    );
+    return { ok: true, items: Array.isArray(res.data) ? res.data : [] };
+  } catch (err) {
+    const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+    return {
+      ok: false,
+      items: [],
+      status,
+      // err.message may include the url but NEVER the token (header-only auth).
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+/**
+ * Run apify/instagram-scraper against ONE Instagram PROFILE url and return its
+ * most-recent posts. `resultsLimit` is a per-URL budget, but we still submit one
+ * profile per run so a failure is attributable to a single account.
+ */
+export async function runInstagramScraper(
+  token: string,
+  profileUrls: string[],
+  options: RunActorOptions = {},
+): Promise<ApifyRunResult<ApifyInstagramPost>> {
+  if (profileUrls.length === 0) return { ok: true, items: [] };
+  const input: ApifyInstagramInput = {
+    directUrls: profileUrls,
+    resultsType: "posts",
+    resultsLimit: options.resultsLimit ?? 50,
+    ...(options.onlyPostsNewerThan
+      ? { onlyPostsNewerThan: options.onlyPostsNewerThan }
+      : {}),
+    // Metadata we never read; off keeps the run cheap.
+    addParentData: false,
+  };
+  return runActorSync<ApifyInstagramPost>(
+    APIFY_INSTAGRAM_ACTOR_ID,
+    token,
+    input,
+    options.timeoutSecs ?? 280,
+  );
+}
+
+/**
+ * Run clockworks/tiktok-scraper against ONE TikTok profile handle (no leading
+ * `@`) and return its most-recent videos.
+ */
+export async function runTikTokScraper(
+  token: string,
+  profiles: string[],
+  options: RunActorOptions = {},
+): Promise<ApifyRunResult<ApifyTikTokPost>> {
+  if (profiles.length === 0) return { ok: true, items: [] };
+  const input: ApifyTikTokInput = {
+    profiles,
+    resultsPerPage: options.resultsLimit ?? 50,
+    profileScrapeSections: ["videos"],
+    profileSorting: "latest",
+    // Pinned posts are old videos that would crowd out the recent cohort.
+    excludePinnedPosts: true,
+    ...(options.onlyPostsNewerThan
+      ? { oldestPostDateUnified: options.onlyPostsNewerThan }
+      : {}),
+    // Every add-on below is billed extra and none of it is metrics.
+    shouldDownloadVideos: false,
+    shouldDownloadCovers: false,
+    shouldDownloadAvatars: false,
+    shouldDownloadSlideshowImages: false,
+    shouldDownloadMusicCovers: false,
+    scrapeRelatedVideos: false,
+  };
+  return runActorSync<ApifyTikTokPost>(
+    APIFY_TIKTOK_ACTOR_ID,
+    token,
+    input,
+    options.timeoutSecs ?? 280,
+  );
 }
