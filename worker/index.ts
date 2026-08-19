@@ -172,6 +172,7 @@ import {
   EARLY_REENQUEUE_BUFFER_MS,
 } from "@/lib/posts/recover-scheduled";
 import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
+import { editorHoldReason } from "@/lib/posts/editor-hold";
 import {
   isTransientPublishError,
   scheduleTransientRetryIfEligible,
@@ -670,6 +671,31 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
     }
     if (post.status === "REJECTED") {
       console.log(`[worker] Post ${scheduledPostId} was rejected — skipping`);
+      return;
+    }
+
+    // EDITOR HOLD (regressions from #1349 and #1351 — see lib/posts/editor-hold.ts).
+    // TWO reasons, one predicate: the row is still out at the editor, OR the
+    // editor delivered a cut the creator has not chosen yet. In both cases
+    // `videoId` is the creator's RAW clips, so publishing here posts unedited
+    // footage to real accounts while the finished cut sits in `editedVideoId`.
+    // Hold instead: the row stays SCHEDULED, and the overdue-SCHEDULED
+    // recovery cron re-enqueues it, so it publishes on its own once the hold
+    // clears. This is the chokepoint EVERY enqueue path (compose, reschedule,
+    // approve, ultra dispatch, recovery cron) funnels through — the route-level
+    // check is defence in depth, not the fix.
+    const editorHold = editorHoldReason(post);
+    if (editorHold) {
+      await prisma.postLog.create({
+        data: {
+          scheduledPostId,
+          level: "WARN",
+          message: editorHold,
+        },
+      });
+      console.log(
+        `[worker] Post ${scheduledPostId} is held by the editor round trip (creativePhase=${post.creativePhase}, editedVideoId=${post.editedVideoId ?? "null"}) — not publishing`,
+      );
       return;
     }
 
