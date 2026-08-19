@@ -24,7 +24,7 @@ import {
 } from "@/lib/org/resources";
 
 export async function GET(req: NextRequest) {
-  const { orgId, userId, error } = await requireOrgLeader();
+  const { orgId, userId, error } = await requireOrgLeader({ allowStaff: true });
   if (error) return error;
 
   const disabled = await refuseHiddenNavFeature(orgId!, userId!, "resources");
@@ -46,7 +46,7 @@ export async function GET(req: NextRequest) {
 }
 
 async function postHandler(req: NextRequest) {
-  const { orgId, userId, error } = await requireOrgLeader();
+  const { orgId, userId, error } = await requireOrgLeader({ allowStaff: true });
   if (error) return error;
 
   const disabled = await refuseHiddenNavFeature(orgId!, userId!, "resources");

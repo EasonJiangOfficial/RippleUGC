@@ -38,9 +38,12 @@ export const STAFF_TEAM_ROLE = "STAFF" as const;
  *                               API, discriminated by `kind`)
  *
  * Prefix-matched, so the nested upload/multipart/reorder children are covered.
- * Every one of these routes is guarded by `requireOrgLeader()`, which is what
- * actually scopes the request to the staffer's own org — this list only decides
- * what the edge lets through.
+ * Every one of these routes is guarded by `requireOrgLeader({ allowStaff: true })`,
+ * which is what actually scopes the request to the staffer's own org. The edge
+ * gate (middleware.ts) and that server opt-in read the SAME list: routes here
+ * pass `allowStaff: true`, routes outside it must not, and
+ * `lib/org/__tests__/staff-content-guard-parity.test.ts` fails the build if the
+ * two ever drift.
  */
 export const STAFF_ORG_CONTENT_API_PREFIXES = [
   "/api/org/resources",
