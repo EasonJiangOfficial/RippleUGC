@@ -73,6 +73,28 @@ const TINY_WEBM = Buffer.from(
 );
 
 const SURFACES: Surface[] = [
+  // ═══ Settings → "What people see" (fix/settings-visibility-data-loss) ═══
+  // The REAL AudienceVisibilityCard, loaded vs load-FAILED side by side. The
+  // failed-load column is the state the data-loss bug lived in: Save must be
+  // locked there, because saving the empty pre-load defaults is what wiped
+  // every staff:<role>:* key. Both inner tabs are captured — the Creators tab
+  // is the default, and `action` drives the REAL tab button for the other.
+  {
+    slug: "settings-visibility-creators",
+    path: "/review/harness/settings-visibility-cards",
+    settleMs: 300,
+  },
+  {
+    slug: "settings-visibility-team-members",
+    path: "/review/harness/settings-visibility-cards",
+    settleMs: 300,
+    action: async (page) => {
+      for (const tab of await page.getByTestId("audience-tab-members").all()) {
+        await tab.click();
+      }
+      await page.waitForTimeout(250);
+    },
+  },
   // ═══ Auto Poster redesign (docs/plans/auto-poster-redesign-prd.md §4) ═══
   // The REAL page (app/posts/create/page.tsx) behind stubbed transport. Every
   // state §4's Delivery section requires, driven through the real controls
@@ -411,6 +433,38 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(700);
     },
   },
+  {
+    // Placement fix regression evidence (owner report, 2026-08-13): the
+    // calendar used to open ON TOP of the date/time text instead of below
+    // it. This is the LAST row (`.last()`), scrolled near the bottom of the
+    // 900px viewport — the case where flipping ABOVE the trigger is correct
+    // behaviour. Proves the fix didn't just force "always below" and push
+    // the panel off-screen; `computePopoverPlacement` (lib/popover-placement.ts)
+    // must still land it above without covering the trigger.
+    slug: "auto-poster-date-hover-calendar-bottom",
+    path: "/review/harness/auto-poster?tab=planner",
+    settleMs: 900,
+    viewports: ["desktop"],
+    action: async (page) => {
+      // Published rows render the date as plain text (not reschedulable), so
+      // `.last()` on the cell wrapper can land on a cell with no button at
+      // all. Query the actual triggers directly — the last one is the last
+      // SCHEDULED row's date/time control.
+      //
+      // Locator.hover() does its own "scroll into view" first, which brings
+      // the element fully into view rather than flush against the bottom
+      // edge — the opposite of what this surface needs to prove. Scroll it
+      // to the viewport's bottom edge explicitly, then move the mouse to its
+      // resulting on-screen position directly, so the trigger really does
+      // sit where `window.innerHeight` has almost no room below it.
+      const trigger = page.locator('[data-testid="planner-date-cell"] button').last();
+      await trigger.evaluate((el) => el.scrollIntoView({ block: "end" }));
+      const box = await trigger.boundingBox();
+      if (!box) throw new Error("date trigger not found for bottom-of-viewport capture");
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.waitForTimeout(700);
+    },
+  },
 
   {
     slug: "creator-identity-cards",
@@ -653,6 +707,67 @@ const SURFACES: Surface[] = [
     slug: "planner-review-link",
     path: "/review/harness/planner-review-link",
     settleMs: 700,
+  },
+  // Campaign-name tag on planner rows (owner ruling 2026-08-12). Real
+  // PostPlannerTable, default flat view — three campaigns + one campaign-less
+  // row, one with a long name to check truncation at 390px.
+  {
+    slug: "planner-campaign-tag",
+    path: "/review/harness/planner-campaign-tag",
+    settleMs: 700,
+  },
+  // Campaign picker dropdown (owner: "what happened to this being a
+  // dropdown"), backported from V2's shadcn Select. Real PlannerSlideout,
+  // `needsCampaignPicker` path (no campaign pre-assigned), four campaigns
+  // incl. one long name for truncation. CLOSED proves it reads as a single
+  // trigger, not a stacked button list; OPEN (driven by a real click) proves
+  // the menu sits below the trigger without covering it.
+  {
+    slug: "planner-campaign-dropdown-closed",
+    path: "/review/harness/planner-campaign-dropdown",
+    settleMs: 700,
+  },
+  {
+    slug: "planner-campaign-dropdown-open",
+    path: "/review/harness/planner-campaign-dropdown",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("combobox").click();
+      await page.waitForTimeout(300);
+    },
+  },
+  // An ALREADY-ASSIGNED campaign is now the SAME live dropdown, not a dead
+  // static tag (owner: "if it's set to a campaign I should be able to click
+  // on it to change it"). CLOSED proves it's pre-selected to the current
+  // campaign; OPEN (driven by a real click) proves the menu opens populated
+  // with the other postable campaigns over it, not blank (the #1297 bug).
+  {
+    slug: "planner-campaign-reassign-closed",
+    path: "/review/harness/planner-campaign-reassign",
+    settleMs: 700,
+  },
+  {
+    slug: "planner-campaign-reassign-open",
+    path: "/review/harness/planner-campaign-reassign",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("combobox").click();
+      await page.waitForTimeout(300);
+    },
+  },
+  // Deliberately non-interactive case: only one postable campaign exists, so
+  // there is nothing to switch to. Falls back to the static tag — but with a
+  // visible reason, not a silently-dead chip.
+  {
+    slug: "planner-campaign-reassign-locked",
+    path: "/review/harness/planner-campaign-reassign?case=locked",
+    settleMs: 700,
+  },
+  // Planner phase pills — the six-state style map, on both bases, both themes.
+  // Real import of PHASE_PILL_STYLES, so it cannot drift from what ships.
+  {
+    slug: "phase-pills",
+    path: "/review/harness/phase-pills",
   },
   // Task #129 — targetless-row planner display (real PostPlannerTable).
   {
@@ -1415,6 +1530,54 @@ const SURFACES: Surface[] = [
     path: "/review/harness/planner-targetless-status",
     settleMs: 400,
   },
+  // ═══ Row-delete undo popup (owner, 2026-08-13) ══════════════════════════
+  // Click the real row-level X (delete) icon, then wait 2s of the 5s undo
+  // window — leaves the countdown ring visibly PARTIAL (not full, not
+  // empty), which is the only frame that proves it reads as a countdown at
+  // all. The harness's stubbed fetch resolves any /api/posts/* call
+  // instantly, so nothing here is a real DELETE.
+  {
+    slug: "planner-delete-undo-popup",
+    path: "/review/harness/planner-targetless-status",
+    settleMs: 400,
+    action: async (page) => {
+      await page.getByLabel("Delete this post").first().click();
+      await page.waitForTimeout(2000);
+    },
+  },
+  // Same interaction under `prefers-reduced-motion: reduce` — the ring must
+  // still show a genuine (stepped) countdown, never a spinning animation.
+  // Desktop only: the reduced-motion branch is about the ring's own motion,
+  // not layout, so one viewport is enough to prove the swap happened.
+  {
+    slug: "planner-delete-undo-popup-reduced-motion",
+    path: "/review/harness/planner-targetless-status",
+    settleMs: 400,
+    viewports: ["desktop"],
+    reducedMotion: true,
+    action: async (page) => {
+      await page.getByLabel("Delete this post").first().click();
+      await page.waitForTimeout(2000);
+    },
+  },
+  // Owner, 2026-08-13: reposition to bottom-CENTER with an eased slide-in /
+  // slide-out. Three rapid deletes stack — proves centered stacking survives
+  // multiple cards, most recent still on top, and that none of them overflow
+  // a 390px viewport.
+  {
+    slug: "planner-delete-undo-stack",
+    path: "/review/harness/planner-targetless-status",
+    settleMs: 400,
+    action: async (page) => {
+      const deleteButton = page.getByLabel("Delete this post");
+      await deleteButton.first().click();
+      await page.waitForTimeout(200);
+      await deleteButton.first().click();
+      await page.waitForTimeout(200);
+      await deleteButton.first().click();
+      await page.waitForTimeout(400);
+    },
+  },
   {
     // The combined menu OPEN — the only frame that proves both axes are still
     // reachable, and the only one that shows the checked radio state.
@@ -1427,11 +1590,16 @@ const SURFACES: Surface[] = [
     },
   },
   {
-    // HOVER on the phase pill. Driven through the real pointer rather than a
-    // forced class, because the whole point is that `:hover` produces a
-    // visible change — a fixture with the styles baked in would prove nothing.
-    // Desktop only: there is no hover on a touch viewport, which is precisely
-    // why the same affordance is also captured on FOCUS below.
+    // HOVER on the phase pill — the ring/chevron reveal fires almost
+    // instantly. Driven through the real pointer rather than a forced class,
+    // because the whole point is that `:hover` produces a visible change — a
+    // fixture with the styles baked in would prove nothing. Desktop only:
+    // there is no hover on a touch viewport, which is precisely why the same
+    // affordance is also captured on FOCUS below. NOTE: 300ms of hover
+    // exceeds `HOVER_OPEN_DELAY_MS` (140ms), so this frame also shows the
+    // menu open by the time of capture — the dedicated
+    // `planner-phase-picker-hover-open` surface below is what actually
+    // proves and checks that open; this one is just the ring/chevron reveal.
     slug: "planner-phase-pill-hover",
     path: "/review/harness/planner-targetless-status",
     settleMs: 400,
@@ -1461,6 +1629,105 @@ const SURFACES: Surface[] = [
     },
   },
   {
+    // Owner report (2026-08-13): "the hover on the status row isn't
+    // displaying a thing for the other options" — hovering the phase pill
+    // only ever revealed the ring/chevron affordance (see
+    // `planner-phase-pill-hover` above); the menu itself required a click.
+    // Driving the real pointer is the point — a fixture cannot prove that
+    // hovering opens anything, only that click does (which is what
+    // `planner-phase-picker-open` below already proved). Desktop only:
+    // there is no hover on a touch viewport.
+    slug: "planner-phase-picker-hover-open",
+    path: "/review/harness/auto-poster?tab=planner",
+    settleMs: 900,
+    viewports: ["desktop"],
+    action: async (page) => {
+      const pill = page.getByTestId("phase-pill").first();
+      await pill.hover();
+      // HOVER_OPEN_DELAY_MS (140ms) plus settle for the framer-motion
+      // entrance and the position-measurement layout effect.
+      await page.waitForTimeout(700);
+      const menu = page.getByRole("menu");
+      await menu.waitFor({ state: "visible", timeout: 2000 });
+
+      // Checkable, not eyeballed: the menu must open BELOW the chip, never
+      // over it — the #1297/#1298/#1299 invisible/overlapping-popover class
+      // of bug returning here would be exactly this silently passing.
+      const pillBox = await pill.boundingBox();
+      const menuBox = await menu.boundingBox();
+      if (!pillBox || !menuBox) {
+        throw new Error(
+          "planner-phase-picker-hover-open: pill or menu bounding box missing",
+        );
+      }
+      if (menuBox.y < pillBox.y + pillBox.height) {
+        throw new Error(
+          `planner-phase-picker-hover-open: menu top (${menuBox.y}) is above the chip's bottom edge (${pillBox.y + pillBox.height}) — it is covering the chip, not opening below it.`,
+        );
+      }
+
+      // The first option must be a real, hit-testable element inside the
+      // menu — proof the menu rendered POPULATED rather than empty or
+      // behind the row.
+      const firstOption = menu.getByRole("menuitem").first();
+      const optBox = await firstOption.boundingBox();
+      if (!optBox) {
+        throw new Error(
+          "planner-phase-picker-hover-open: first menu option has no bounding box",
+        );
+      }
+      const cx = optBox.x + optBox.width / 2;
+      const cy = optBox.y + optBox.height / 2;
+      const hitsMenu = await page.evaluate(
+        ({ cx, cy }) => {
+          const el = document.elementFromPoint(cx, cy);
+          return el ? el.closest('[role="menu"]') !== null : false;
+        },
+        { cx, cy },
+      );
+      if (!hitsMenu) {
+        throw new Error(
+          "planner-phase-picker-hover-open: first option's centre does not hit-test inside the menu",
+        );
+      }
+    },
+  },
+  {
+    // Placement fix regression evidence (owner report, 2026-08-13): the
+    // phase menu (StatusPicker) used to open ON TOP of the pill instead of
+    // below it. Driven through a real click, which is the OTHER way in
+    // (hover-open is proven by `planner-phase-picker-hover-open` above).
+    // First row: plenty of room below, so this is the normal case.
+    slug: "planner-phase-picker-open",
+    path: "/review/harness/auto-poster?tab=planner",
+    settleMs: 900,
+    action: async (page) => {
+      await page.getByTestId("phase-pill").first().click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // Same menu, but the LAST row — scrolled near the bottom of the 900px
+    // viewport, where flipping ABOVE the trigger is the correct behaviour.
+    // Proves the fix didn't just force "always below" and push the menu
+    // off-screen.
+    slug: "planner-phase-picker-open-bottom",
+    path: "/review/harness/auto-poster?tab=planner",
+    settleMs: 900,
+    viewports: ["desktop"],
+    action: async (page) => {
+      // Same "flush against the bottom edge" scroll as the date-picker's
+      // bottom capture above — Locator.click() would otherwise scroll the
+      // pill fully into view instead of leaving it hard against the edge.
+      const pill = page.getByTestId("phase-pill").last();
+      await pill.evaluate((el) => el.scrollIntoView({ block: "end" }));
+      const box = await pill.boundingBox();
+      if (!box) throw new Error("phase pill not found for bottom-of-viewport capture");
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      await page.waitForTimeout(300);
+    },
+  },
+  {
     // The slide-out state the row link used to be the ONLY way into: a
     // SCHEDULED post with targets and no video. Without the card added in this
     // change this frame has no attach control at all.
@@ -1480,6 +1747,91 @@ const SURFACES: Surface[] = [
         .getByRole("button", { name: /Attach video/i })
         .click();
       await page.waitForTimeout(400);
+    },
+  },
+
+  // ═══ Admin per-user costs — sort + community/brand filters ═══
+  // The REAL AdminCostsPerUserSection behind a stubbed transport that applies
+  // the REAL comparator/filter, so each ordering below is the shipped logic.
+  // The states are reached through the URL (which is also how they survive a
+  // refresh) except the last two, which drive the real controls.
+  {
+    slug: "admin-costs-default",
+    path: "/review/harness/admin-costs-sorting",
+    // A wide admin table must scroll INSIDE its own container — never drag the
+    // document sideways. Asserted rather than eyeballed, because at 390px the
+    // difference is invisible in a screenshot until you try to scroll.
+    action: async (page) => {
+      const m = await page.evaluate(() => {
+        const wrapper = document.querySelector("table")?.parentElement as HTMLElement | null;
+        return {
+          docScroll: document.documentElement.scrollWidth,
+          docClient: document.documentElement.clientWidth,
+          bodyScroll: document.body.scrollWidth,
+          bodyClient: document.body.clientWidth,
+          wrapperScrolls: wrapper ? wrapper.scrollWidth > wrapper.clientWidth : false,
+        };
+      });
+      if (m.docScroll > m.docClient || m.bodyScroll > m.bodyClient) {
+        throw new Error(
+          `costs table makes the PAGE scroll sideways: doc ${m.docScroll}/${m.docClient}, ` +
+            `body ${m.bodyScroll}/${m.bodyClient}`,
+        );
+      }
+      console.log(
+        `    [assert] page does not scroll sideways (doc ${m.docScroll}/${m.docClient}); ` +
+          `table container scrolls: ${m.wrapperScrolls}`,
+      );
+    },
+  },
+  {
+    slug: "admin-costs-highest-cost",
+    path: "/review/harness/admin-costs-sorting?costSort=cost&costDir=desc",
+  },
+  {
+    slug: "admin-costs-lowest-cost",
+    path: "/review/harness/admin-costs-sorting?costSort=cost&costDir=asc",
+  },
+  {
+    slug: "admin-costs-by-community",
+    path: "/review/harness/admin-costs-sorting?costSort=community&costDir=asc",
+  },
+  {
+    slug: "admin-costs-by-brand",
+    path: "/review/harness/admin-costs-sorting?costSort=brand&costDir=asc",
+  },
+  {
+    slug: "admin-costs-highest-usage",
+    path: "/review/harness/admin-costs-sorting?costSort=usageCost&costDir=desc",
+  },
+  {
+    // Filtered to ONE community — the subtotal line is the answer to "what is
+    // this community costing me".
+    slug: "admin-costs-filter-community",
+    path: "/review/harness/admin-costs-sorting?costCommunity=Apex%20Creators",
+  },
+  {
+    slug: "admin-costs-filter-brand",
+    path: "/review/harness/admin-costs-sorting?costBrand=Northside%20Studio",
+  },
+  {
+    // Driven through the REAL <select>, not the URL — proves the control is
+    // wired, not just that the query param is honoured.
+    slug: "admin-costs-filter-brand-via-control",
+    path: "/review/harness/admin-costs-sorting",
+    action: async (page) => {
+      await page.getByLabel("Brand").selectOption("Lumen Skincare");
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // Driven through the REAL header button, and left focused so the
+    // focus-visible ring on the full-cell target is in the shot.
+    slug: "admin-costs-sort-via-header-click",
+    path: "/review/harness/admin-costs-sorting",
+    action: async (page) => {
+      await page.getByRole("button", { name: /^Posts$/ }).click();
+      await page.waitForTimeout(300);
     },
   },
 ];

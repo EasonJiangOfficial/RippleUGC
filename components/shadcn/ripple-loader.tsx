@@ -65,7 +65,7 @@ import {
 // Effect-based detection (starts false, resolves after mount) so SSR and the
 // hydrated client agree — no hydration mismatch — while RTL still flushes the
 // swap inside act(). Tests drive this by overriding window.matchMedia.
-function usePrefersReducedMotion(): boolean {
+export function usePrefersReducedMotion(): boolean {
   const [reduced, setReduced] = React.useState(false)
 
   React.useEffect(() => {

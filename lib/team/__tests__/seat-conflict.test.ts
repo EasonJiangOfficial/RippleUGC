@@ -87,7 +87,7 @@ describe("CROSS_ORG_STAFF_ERROR", () => {
 describe("findCrossOrgConfinedSeat", () => {
   it("returns the role when a confined seat exists in ANOTHER org", async () => {
     state.rows = [{ userId: USER, brandId: "org-A", role: "VA" }];
-    expect(await findCrossOrgConfinedSeat("org-B", USER)).toBe("VA");
+    expect(await findCrossOrgConfinedSeat("org-B", USER, "VA")).toBe("VA");
   });
 
   it("SCOPED, not a blanket ban: a confined seat in THE SAME org is NOT a conflict", async () => {
@@ -95,58 +95,104 @@ describe("findCrossOrgConfinedSeat", () => {
     // null (the idempotent same-org case). If the guard dropped its
     // `brandId: { not }` scope this would wrongly report a conflict.
     state.rows = [{ userId: USER, brandId: "org-A", role: "VA" }];
-    expect(await findCrossOrgConfinedSeat("org-A", USER)).toBeNull();
+    expect(await findCrossOrgConfinedSeat("org-A", USER, "VA")).toBeNull();
   });
 
+  // ⚠️ BEHAVIOUR CHANGED 2026-08-18, DELIBERATELY. This block used to assert
+  // that a cross-org EDITOR/HEAD_EDITOR seat WAS a conflict, on the stated
+  // grounds that "editors resolve oldest-seat identically to VAs". That premise
+  // is gone: requireEditor is multi-seat now (lib/editor/auth.ts) and returns
+  // every seat, so a second editor seat no longer buries the first. Owner:
+  // "Editors should be able to have a platform pool seat and a brand seat and
+  // Community seat. It's not that any seat loses. They can co-exist."
   it.each(["EDITOR", "HEAD_EDITOR"] as const)(
-    "detects a cross-org %s seat (editors resolve oldest-seat identically to VAs)",
+    "ALLOWS a second %s seat in another org (seats co-exist)",
     async (role) => {
       state.rows = [{ userId: USER, brandId: "org-A", role }];
-      expect(await findCrossOrgConfinedSeat("org-B", USER)).toBe(role);
+      expect(await findCrossOrgConfinedSeat("org-B", USER, role)).toBeNull();
+    },
+  );
+
+  it.each(["EDITOR", "HEAD_EDITOR"] as const)(
+    "still refuses a %s seat when the account already holds a cross-org VA seat",
+    async (role) => {
+      // resolveVaCreatorIds (lib/va/auth.ts) is STILL single-seat, and the /va
+      // and /editor workspace confinements collide in middleware, so this pair
+      // remains the silent trap the guard exists to prevent.
+      state.rows = [{ userId: USER, brandId: "org-A", role: "VA" }];
+      expect(await findCrossOrgConfinedSeat("org-B", USER, role)).toBe("VA");
+    },
+  );
+
+  it.each(["EDITOR", "HEAD_EDITOR"] as const)(
+    "still refuses a VA seat when the account already holds a cross-org %s seat",
+    async (role) => {
+      // Symmetric: granting VA conflicts with ANY confined seat elsewhere.
+      state.rows = [{ userId: USER, brandId: "org-A", role }];
+      expect(await findCrossOrgConfinedSeat("org-B", USER, "VA")).toBe(role);
     },
   );
 
   it("IGNORES a MANAGER seat in another org (managers are not confined)", async () => {
     state.rows = [{ userId: USER, brandId: "org-A", role: "MANAGER" }];
-    expect(await findCrossOrgConfinedSeat("org-B", USER)).toBeNull();
+    expect(await findCrossOrgConfinedSeat("org-B", USER, "VA")).toBeNull();
   });
 
   it("ignores another USER's cross-org confined seat", async () => {
     state.rows = [{ userId: "someone-else", brandId: "org-A", role: "VA" }];
-    expect(await findCrossOrgConfinedSeat("org-B", USER)).toBeNull();
+    expect(await findCrossOrgConfinedSeat("org-B", USER, "VA")).toBeNull();
   });
 
   it("returns null when the account holds no seats at all", async () => {
     state.rows = [];
-    expect(await findCrossOrgConfinedSeat("org-B", USER)).toBeNull();
+    expect(await findCrossOrgConfinedSeat("org-B", USER, "VA")).toBeNull();
   });
 });
 
 describe("findCrossOrgConfinedSeatTx (in-transaction variant)", () => {
   it("applies the IDENTICAL predicate on the passed client — cross-org confined seat detected", async () => {
     state.rows = [{ userId: USER, brandId: "org-A", role: "HEAD_EDITOR" }];
-    expect(await findCrossOrgConfinedSeatTx(prisma, "org-B", USER)).toBe(
+    // Target role VA (the only caller of the tx variant is the VA-invite accept
+    // route), so every confined seat elsewhere still conflicts.
+    expect(await findCrossOrgConfinedSeatTx(prisma, "org-B", USER, "VA")).toBe(
       "HEAD_EDITOR",
     );
   });
 
   it("keeps the `brandId: { not }` scope: a SAME-org seat is not a conflict", async () => {
     state.rows = [{ userId: USER, brandId: "org-A", role: "VA" }];
-    expect(await findCrossOrgConfinedSeatTx(prisma, "org-A", USER)).toBeNull();
+    expect(
+      await findCrossOrgConfinedSeatTx(prisma, "org-A", USER, "VA"),
+    ).toBeNull();
   });
 
-  it("keeps the role `in` filter: a cross-org MANAGER seat is ignored", async () => {
+  it("keeps the role filter: a cross-org MANAGER seat is ignored", async () => {
     state.rows = [{ userId: USER, brandId: "org-A", role: "MANAGER" }];
-    expect(await findCrossOrgConfinedSeatTx(prisma, "org-B", USER)).toBeNull();
+    expect(
+      await findCrossOrgConfinedSeatTx(prisma, "org-B", USER, "VA"),
+    ).toBeNull();
   });
 
-  it("builds the exact where/select the base variant does", async () => {
+  it("granting VA looks for ALL confined roles", async () => {
     state.rows = [];
-    await findCrossOrgConfinedSeatTx(prisma, "org-B", USER);
+    await findCrossOrgConfinedSeatTx(prisma, "org-B", USER, "VA");
     expect(findFirst).toHaveBeenCalledWith({
       where: {
         userId: USER,
         role: { in: ["VA", "EDITOR", "HEAD_EDITOR"] },
+        brandId: { not: "org-B" },
+      },
+      select: { role: true },
+    });
+  });
+
+  it("granting an EDITOR seat looks for a VA seat ONLY (editor seats co-exist)", async () => {
+    state.rows = [];
+    await findCrossOrgConfinedSeatTx(prisma, "org-B", USER, "EDITOR");
+    expect(findFirst).toHaveBeenCalledWith({
+      where: {
+        userId: USER,
+        role: { in: ["VA"] },
         brandId: { not: "org-B" },
       },
       select: { role: true },

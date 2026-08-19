@@ -23,10 +23,13 @@ import {
   requireTeamInviteManager,
 } from "@/lib/team/invite-link-http";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 export async function GET() {
   const { userId, brandId, error } = await requireBrandSession();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(brandId!, userId!, "team");
+  if (disabled) return disabled;
   const denied = await requireTeamInviteManager(brandId!, userId!);
   if (denied) return denied;
   return handleListInviteLinks(brandId!);
@@ -35,6 +38,8 @@ export async function GET() {
 async function postHandler(req: NextRequest) {
   const { userId, brandId, error } = await requireBrandSession();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(brandId!, userId!, "team");
+  if (disabled) return disabled;
   const denied = await requireTeamInviteManager(brandId!, userId!);
   if (denied) return denied;
   return handleCreateInviteLink(req, brandId!, userId!);
@@ -43,6 +48,8 @@ async function postHandler(req: NextRequest) {
 async function deleteHandler(req: NextRequest) {
   const { userId, brandId, error } = await requireBrandSession();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(brandId!, userId!, "team");
+  if (disabled) return disabled;
   const denied = await requireTeamInviteManager(brandId!, userId!);
   if (denied) return denied;
   return handleRevokeInviteLink(req, brandId!);

@@ -12,6 +12,7 @@
  * hatch so a webview that DOES permit the flow is never hard-blocked.
  */
 import { NextRequest, NextResponse } from "next/server";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 /** Query flag the interstitial's "Continue anyway" link sets to bypass the
  * guard on the next hit — so detection can never become a hard wall. */
@@ -104,8 +105,15 @@ export function webviewOpenInBrowserInterstitial(
   continueUrl.searchParams.set(WEBVIEW_ACK_PARAM, "1");
   const continueHref = `${continueUrl.pathname}${continueUrl.search}`;
 
-  // The full absolute URL the user should paste into a real browser.
-  const pasteUrl = req.url;
+  // THE COPYABLE URL IS THE IN-APP SURFACE, NOT THE OAUTH-START URL. A real
+  // browser paste of req.url (this start route) with no session hits
+  // requireSession() and returns a bare `{"error":"Unauthorized"}` 401.
+  // `/posts/create?accounts=1` is a logged-in page: middleware sends an
+  // unauthenticated paste to /login with callbackUrl back here, then the
+  // accounts modal is waiting with a working Connect button.
+  const origin =
+    process.env.NEXTAUTH_URL?.replace(/\/+$/, "") || continueUrl.origin;
+  const pasteUrl = `${origin}${ACCOUNTS_SURFACE_PATH}`;
 
   return new NextResponse(
     `<!doctype html>

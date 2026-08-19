@@ -39,6 +39,7 @@ import {
   Shield,
   Gift,
   Lock,
+  Video,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { fullLogout } from "@/lib/auth/logout";
@@ -67,7 +68,13 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/shadcn/tooltip";
-import { HIDEABLE_NAV_KEYS } from "@/lib/org/hideable-nav-items";
+import { HIDEABLE_NAV_KEYS, STAFF_NAV_KEYS, sessionSeesStaffNav } from "@/lib/org/hideable-nav-items";
+import { staffNavHiddenForViewer } from "@/lib/org/staff-nav-access";
+import {
+  staffNavHiddenForRole,
+  staffRoadmapHiddenForRole,
+  viewerStaffRoleFromMemberships,
+} from "@/lib/org/staff-role-visibility";
 import { CreatorProgramNav } from "@/components/layout/CreatorProgramNav";
 
 type CreatorNavItem = {
@@ -128,11 +135,19 @@ const creatorNavigation: CreatorNavItem[] = creatorCoreNavigation;
 // Every item carries a stable `key` (see lib/org/hideable-nav-items.ts) —
 // the identity `filterOrgNavByFeatureFlags` below consults for the org's
 // hiddenNavItems visibility preference. dashboard/creators/settings keys are
-// intentionally absent from HIDEABLE_NAV_KEYS so they can NEVER be hidden.
-const brandNavigation = [
+// intentionally absent from HIDEABLE_NAV_KEYS, so the Creators tab can never
+// hide them; the Team members tab can, per staff seat, via the separate
+// `staff:<role>:<key>` list (lib/org/staff-role-visibility.ts).
+//
+// These two arrays are EXPORTED for lib/org/__tests__/
+// staff-navbar-covers-owner-nav.test.ts, which asserts that every row the
+// owner sees here has a Team-members toggle behind it — a new nav row with no
+// toggle is a row a leader can neither grant nor deny.
+export const brandNavigation = [
   { name: "Dashboard", href: "/brand/dashboard", icon: LayoutDashboard, key: "dashboard" },
   { name: "Creators", href: "/brand/creators", icon: Users, key: "creators" },
   { name: "Course", href: "/brand/course", icon: GraduationCap, key: "course" },
+  { name: "Recorded calls", href: "/brand/recorded-calls", icon: Video, key: "recorded-calls" },
   { name: "Resources", href: "/brand/resources", icon: FolderOpen, key: "resources" },
   { name: "Roadmap", href: "/brand/roadmap", icon: Map, key: "roadmap" },
   { name: "Alerts", href: "/brand/alerts", icon: AlertCircle, key: "alerts" },
@@ -147,7 +162,7 @@ const brandNavigation = [
 
 // COMMUNITY orgs are metrics-only: drops "Creator Payments" (no payouts /
 // pay-cycles) and surfaces the community dashboard + leaderboard instead.
-const communityNavigation = [
+export const communityNavigation = [
   { name: "Dashboard", href: "/community/dashboard", icon: LayoutDashboard, key: "dashboard" },
   { name: "Creators", href: "/community/creators", icon: Users, key: "creators" },
   // Opportunities board (leader). Gated by the community's opportunitiesEnabled
@@ -155,6 +170,7 @@ const communityNavigation = [
   // The Creators entry above is ALWAYS shown (Creator List is not flag-gated).
   { name: "Opportunities", href: "/community/opportunities", icon: Handshake, key: "opportunities" },
   { name: "Course", href: "/community/course", icon: GraduationCap, key: "course" },
+  { name: "Recorded calls", href: "/community/recorded-calls", icon: Video, key: "recorded-calls" },
   { name: "Resources", href: "/community/resources", icon: FolderOpen, key: "resources" },
   { name: "Roadmap", href: "/community/roadmap", icon: Map, key: "roadmap" },
   { name: "Alerts", href: "/community/alerts", icon: AlertCircle, key: "alerts" },
@@ -162,8 +178,11 @@ const communityNavigation = [
   { name: "Team", href: "/community/team", icon: UserCog, key: "team" },
   { name: "Editors", href: "/community/team/editors", icon: Film, key: "editors" },
   { name: "VAs", href: "/community/team/va", icon: Flame, key: "vas" },
-  // Unified settings (feature #71): the ONE canonical /settings page composes the
-  // community facet group for a leader. The legacy /community/settings redirects here.
+  // Settings USED to be profile-menu-only here while brandNavigation carried a
+  // row — so a community owner had no Settings entry in their nav at all and
+  // had to know the avatar menu ("if im both sutdent and owner, I should see
+  // settings for both"). The two org navs now agree, and /settings itself is
+  // already faceted, so one row reaches BOTH identities' settings.
   { name: "Settings", href: "/settings", icon: Settings, key: "settings" },
 ];
 
@@ -184,6 +203,10 @@ interface OrgFeatureFlags {
   // lib/org/hideable-nav-items.ts. Distinct from the three booleans above
   // (MASTER feature switches that also take the feature out of effect
   // server-side): this never gates the underlying page, only the nav entry.
+  // Team members tab — hide org Roadmap for coach-only staff, never the
+  // leader. Carried as `staff:<role>:roadmap` entries on this same list; the
+  // legacy `showMemberDashboardRoadmap` column is NOT read here any more (it
+  // is creator-facing, see staffRoadmapHiddenForRole).
   hiddenNavItems: string[];
 }
 const DEFAULT_ORG_FEATURE_FLAGS: OrgFeatureFlags = {
@@ -199,30 +222,69 @@ const DEFAULT_ORG_FEATURE_FLAGS: OrgFeatureFlags = {
  *  (incl. Creators) is unaffected — Creator List is never flag-gated.
  *
  *  The hiddenNavItems check is an ALLOWLIST keyed on HIDEABLE_NAV_KEYS, not a
- *  blocklist on dashboard/creators/settings — so a key outside that set (a
+ *  blocklist on dashboard/creators — so a key outside that set (a
  *  never-hideable key, OR a stale/unknown key left over from a retired item)
  *  can NEVER remove anything, regardless of what hiddenNavItems contains.
- *  This is the hard guard: dashboard/creators/settings are structurally
- *  unhideable, not just absent from the settings UI. */
+ *  This is the hard guard: dashboard/creators are structurally
+ *  unhideable, not just absent from the settings UI.
+ *
+ *  Features masters (roadmap/alerts/opportunities) still drop the row when
+ *  the feature is off. Those keys are NOT in HIDEABLE_NAV_KEYS, so a stale
+ *  hiddenNavItems entry for them is a no-op — one switch per product. */
 function filterOrgNavByFeatureFlags(
   items: typeof brandNavigation,
   flags: OrgFeatureFlags,
+  viewer: {
+    role: string;
+    isCoachingAccount: boolean;
+    staffSeat?: string | null;
+    staffRole?: ReturnType<typeof viewerStaffRoleFromMemberships>;
+  },
 ): typeof brandNavigation {
+  const staffRole =
+    viewer.staffRole ??
+    viewerStaffRoleFromMemberships(viewer.role, [], "community");
   return items.filter((item) => {
-    if (item.href === "/brand/roadmap" || item.href === "/community/roadmap") {
-      return flags.roadmapEnabled;
+    const isRoadmap =
+      item.href === "/brand/roadmap" || item.href === "/community/roadmap";
+    if (isRoadmap && !flags.roadmapEnabled) {
+      return false;
     }
-    if (item.href === "/brand/alerts" || item.href === "/community/alerts") {
-      return flags.alertsEnabled;
+    if (isRoadmap && staffRoadmapHiddenForRole(flags.hiddenNavItems, staffRole)) {
+      return false;
     }
-    if (item.href === "/community/opportunities") {
-      return flags.opportunitiesEnabled;
+    if (
+      (item.href === "/brand/alerts" || item.href === "/community/alerts") &&
+      !flags.alertsEnabled
+    ) {
+      return false;
     }
-    if (HIDEABLE_NAV_KEYS.has(item.key) && flags.hiddenNavItems.includes(item.key)) {
+    if (item.href === "/community/opportunities" && !flags.opportunitiesEnabled) {
+      return false;
+    }
+    if (staffNavHiddenForViewer(item.key, flags.hiddenNavItems, viewer)) {
+      return false;
+    }
+    if (staffNavHiddenForRole(item.key, flags.hiddenNavItems, staffRole)) {
+      return false;
+    }
+    if (
+      HIDEABLE_NAV_KEYS.has(item.key) &&
+      !STAFF_NAV_KEYS.has(item.key) &&
+      flags.hiddenNavItems.includes(item.key)
+    ) {
       return false;
     }
     return true;
   });
+}
+
+function stripStaffNavForCreators(
+  items: typeof brandNavigation,
+  seesStaff: boolean,
+): typeof brandNavigation {
+  if (seesStaff) return items;
+  return items.filter((item) => !STAFF_NAV_KEYS.has(item.key));
 }
 
 interface PlanData {
@@ -534,9 +596,11 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // This gate decides ONLY whether <CreatorProgramNav> mounts (its single use,
   // below) — no other nav section depends on it. WHAT appears is decided by the
   // server (GET /api/creator/programs returns joined + owned + staffed rows,
-  // each tagged with a `relation`) and by CreatorProgramNav (which renders
-  // MEMBER and OWNER rows and drops STAFF ones). The component self-hides when
-  // the resulting list is empty, so mounting it is never a visual commitment.
+  // each tagged with EVERY `relation` the viewer holds to it) and by
+  // CreatorProgramNav, which gives each relation its own collapsible group —
+  // owner AND student of one org is two groups, not one. The component
+  // self-hides when nothing is left, so mounting it is never a visual
+  // commitment.
   //
   // It excludes exactly two session shapes:
   //  - `impersonating` — the View-as branch below renders the plain
@@ -629,13 +693,42 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // `coachOnlyNav === brandNavigation` identity check above (which decides
   // showsBrandNav/showsCommunityNav) keeps working; filtering only happens
   // at the point of use in navSections below.
-  const filteredBrandNavigation = filterOrgNavByFeatureFlags(
-    brandNavigation,
-    brandOrgFlags,
+  const brandStaffRole = viewerStaffRoleFromMemberships(
+    userRole,
+    teamMemberships,
+    "brand",
   );
-  const filteredCommunityNavigation = filterOrgNavByFeatureFlags(
-    communityNavigation,
-    communityOrgFlags,
+  const communityStaffRole = viewerStaffRoleFromMemberships(
+    userRole,
+    teamMemberships,
+    "community",
+  );
+  const orgNavViewer = {
+    role: userRole,
+    isCoachingAccount,
+    // OWNER / role=BRAND / MANAGER all resolve to the "manager" group now
+    // (lib/org/staff-role-visibility.ts staffRoleFromSeat), so the org account
+    // reports an OWNER seat and is judged by that group's toggles rather than
+    // being exempt from them.
+    staffSeat:
+      communityStaffRole === "manager" || brandStaffRole === "manager"
+        ? "OWNER"
+        : (teamMemberships[0]?.role ?? null),
+  };
+  const filteredBrandNavigation = stripStaffNavForCreators(
+    filterOrgNavByFeatureFlags(brandNavigation, brandOrgFlags, {
+      ...orgNavViewer,
+      staffRole: brandStaffRole,
+    }),
+    sessionSeesStaffNav(orgNavViewer),
+  );
+  const filteredCommunityNavigation = stripStaffNavForCreators(
+    filterOrgNavByFeatureFlags(
+      communityNavigation,
+      communityOrgFlags,
+      { ...orgNavViewer, staffRole: communityStaffRole },
+    ),
+    sessionSeesStaffNav(orgNavViewer),
   );
   // Non-null by construction: coachOnlyNav is only ever communityNavigation,
   // brandNavigation, or null (see its definition above) — the empty-array
@@ -962,18 +1055,25 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
               })}
             </div>
           ))}
-        </LayoutGroup>
 
-        {/* Community program group (leader-UX item 5): a labeled collapsible
-            group per community the user has JOINED (deep-linking into that
-            community's member-view tabs) or OWNS (leader dashboard + student
-            view). Hidden in the icon rail (no room for per-program text labels,
-            mirrors the plan CTAs/Join Discord card below). See
-            showsCommunityProgramNav above + CreatorProgramNav's own docstring
-            for why brand-org rows and staff-only rows aren't rendered here. */}
-        {!collapsed && showsCommunityProgramNav && (
-          <CreatorProgramNav onNavigate={onNavigate} />
-        )}
+          {/* Program (community) sections — the member/owner hat, rendered as
+              more labelled sections of THIS list rather than a second nav
+              underneath it (owner: "combine it into the collapsable one").
+              Inside the LayoutGroup and inside the same section flow, so a
+              reader scrolls one nav top to bottom; it follows the rail into
+              icon-only mode with the rest. `hasLeaderNav` drops an owned
+              program's "Leader dashboard" link when the leader nav above
+              already carries it. See showsCommunityProgramNav above +
+              CreatorProgramNav's docstring for why brand-org rows and
+              staff-only rows aren't rendered here. */}
+          {showsCommunityProgramNav && (
+            <CreatorProgramNav
+              onNavigate={onNavigate}
+              collapsed={collapsed}
+              hasLeaderNav={showsCommunityNav}
+            />
+          )}
+        </LayoutGroup>
 
         {/* Dual-account opt-in (round-3): an org owner / community leader who
             has NOT yet added a creator account gets this button. Clicking it

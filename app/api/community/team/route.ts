@@ -23,6 +23,8 @@ import {
   type InviteTeamMemberResult,
 } from "@/lib/team/provision";
 import { CROSS_ORG_STAFF_ERROR } from "@/lib/team/seat-conflict";
+import { refuseHiddenStaffNav } from "@/lib/org/staff-nav-access";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 /**
  * GET /api/community/team — list the leadership team. Any leader (owner or
@@ -31,6 +33,10 @@ import { CROSS_ORG_STAFF_ERROR } from "@/lib/team/seat-conflict";
 export async function GET() {
   const { userId, communityId, teamRole, error } = await requireCommunityLeader();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(communityId!, userId!, "team");
+  if (disabled) return disabled;
+  const hidden = await refuseHiddenStaffNav(communityId!, userId!, "team");
+  if (hidden) return hidden;
 
   const [team, viewerMembershipRole] = await Promise.all([
     listTeam(communityId!),
@@ -104,6 +110,8 @@ export async function POST(req: NextRequest) {
   const { userId, communityId, communityName, error } =
     await requireCommunityLeader();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(communityId!, userId!, "team");
+  if (disabled) return disabled;
 
   const denied = await requireTeamInviteManager(communityId!, userId!);
   if (denied) return denied;

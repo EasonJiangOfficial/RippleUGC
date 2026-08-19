@@ -25,11 +25,14 @@ import {
   assignEditorToStudent,
   unassignEditor,
 } from "@/lib/editor/assignments";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 /** GET — the org's editors, assignable students, and existing links. */
 export async function GET() {
-  const { brandId, error } = await requireBrandSession();
+  const { userId, brandId, error } = await requireBrandSession();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(brandId!, userId!, "editors");
+  if (disabled) return disabled;
 
   const data = await getOrgEditorData(brandId!);
   return NextResponse.json(data);
@@ -44,6 +47,8 @@ const assignSchema = z.object({
 export async function POST(req: NextRequest) {
   const { userId, brandId, error } = await requireBrandSession();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(brandId!, userId!, "editors");
+  if (disabled) return disabled;
 
   const denied = await requireTeamInviteManager(brandId!, userId!);
   if (denied) return denied;
@@ -65,6 +70,9 @@ export async function POST(req: NextRequest) {
     parsed.data.creatorUserId,
   );
 
+  if (result.status === "exclusive-elsewhere") {
+    return NextResponse.json({ error: result.message }, { status: 403 });
+  }
   if (result.status === "invalid-editor") {
     return NextResponse.json(
       { error: "Editor not found in this org" },
@@ -90,6 +98,8 @@ const unassignSchema = z.object({
 export async function DELETE(req: NextRequest) {
   const { userId, brandId, error } = await requireBrandSession();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(brandId!, userId!, "editors");
+  if (disabled) return disabled;
 
   const denied = await requireTeamInviteManager(brandId!, userId!);
   if (denied) return denied;

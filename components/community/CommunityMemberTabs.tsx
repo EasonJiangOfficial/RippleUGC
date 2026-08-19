@@ -1,41 +1,79 @@
 "use client";
 
 /**
- * Tabs for the member-facing community view: Members (the existing leaderboard),
- * Course (video lessons), and Roadmap (the checklist). Course/Roadmap render
- * their own empty states when the community hasn't published them.
+ * Tabs for the member-facing community view. Students follow
+ * lib/community/student-nav.ts. Dashboard is always present — Member
+ * blocks hide widgets on that page, not the page itself. Roadmap / To-Dos
+ * / Weekly Goals follow the Member dashboard card. Sidebar Items never
+ * apply here.
  */
 import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Users, GraduationCap, Map as MapIcon, ListChecks, Target, Handshake } from "lucide-react";
+import {
+  FolderOpen,
+  GraduationCap,
+  Handshake,
+  LayoutDashboard,
+  ListChecks,
+  Map as MapIcon,
+  Target,
+  Video,
+} from "lucide-react";
 import { MemberLeaderboardClient } from "@/app/community-view/[communityId]/MemberLeaderboardClient";
 import { MemberCourseView } from "./MemberCourseView";
 import { MemberRoadmapView } from "./MemberRoadmapView";
 import { MemberOpportunitiesView } from "./MemberOpportunitiesView";
 import { MemberTodoView } from "./MemberTodoView";
 import { MemberWeeklyGoalsView } from "./MemberWeeklyGoalsView";
+import { MemberResourcesView } from "./MemberResourcesView";
+import {
+  visibleStudentNavTabs,
+  type StudentNavTabId,
+} from "@/lib/community/student-nav";
 
-// The Opportunities tab is only present when the community's opportunitiesEnabled
-// flag is on (SSR-validated in the parent page). It is inserted between Roadmap
-// and To-Dos when enabled. The Roadmap tab is only present when the org-level
-// Roadmap MASTER toggle (User.roadmapEnabled) is on. Every other tab is always
-// present.
-type Tab = "members" | "course" | "roadmap" | "opportunities" | "todos" | "weekly-goals";
-const ALL_TABS: { id: Tab; label: string; Icon: typeof Users }[] = [
-  { id: "members", label: "Members", Icon: Users },
+type Tab = StudentNavTabId;
+const ALL_TABS: { id: Tab; label: string; Icon: typeof GraduationCap }[] = [
+  { id: "dashboard", label: "Dashboard", Icon: LayoutDashboard },
   { id: "course", label: "Course", Icon: GraduationCap },
+  { id: "recorded-calls", label: "Recorded calls", Icon: Video },
   { id: "roadmap", label: "Roadmap", Icon: MapIcon },
   { id: "opportunities", label: "Opportunities", Icon: Handshake },
   { id: "todos", label: "To-Dos", Icon: ListChecks },
   { id: "weekly-goals", label: "Weekly Goals", Icon: Target },
+  { id: "resources", label: "Resources", Icon: FolderOpen },
 ];
+
+/**
+ * The tabs actually rendered, in ONE place — the tab bar and the deep-link
+ * fallback below both read it, so an invisible tab can never be reachable by
+ * one path and not the other.
+ *
+ * The student allowlist (lib/community/student-nav.ts) is the first gate.
+ * Opportunities and Course still honour their org flags. Resources is always
+ * on. The todos/weekly-goals predicate stays so a future id re-added to
+ * ALL_TABS cannot skip the org master toggle.
+ */
+function visibleTabs(flags: {
+  opportunitiesEnabled: boolean;
+  courseEnabled: boolean;
+  recordedCallsEnabled: boolean;
+  roadmapEnabled: boolean;
+  todosAndWeeklyGoalsEnabled: boolean;
+  showMemberDashboardRoadmap: boolean;
+  showMemberDashboardTodos: boolean;
+  dashboardEnabled: boolean;
+  resourcesEnabled: boolean;
+}) {
+  const ids = new Set(visibleStudentNavTabs(flags));
+  return ALL_TABS.filter((t) => ids.has(t.id));
+}
 
 interface CommunityMemberTabsProps {
   communityId: string;
   /** Org-level Opportunities flag (SSR-validated by the parent page). When
    *  false, the Opportunities tab is dropped entirely, and a disabled
-   *  `?tab=opportunities` deep-link is treated as unrecognized (resets to
-   *  Members). Defaults false (fail closed). */
+   *  `?tab=opportunities` deep-link is treated as unrecognized (resets to the
+   *  first visible tab). Defaults true (fail open): missing/undefined = shown. */
   opportunitiesEnabled?: boolean;
   /** Org-level Roadmap MASTER toggle (Settings → Features,
    *  User.roadmapEnabled). When false, the Roadmap tab is dropped entirely —
@@ -44,52 +82,87 @@ interface CommunityMemberTabsProps {
    *  matching the Sidebar's nav-flag convention) so existing callers/tests
    *  that don't pass it keep the current behavior. */
   roadmapEnabled?: boolean;
+  /** Member-view BLOCK toggle for the Course tab (owner, 2026-08-08 — "allow
+   *  managers to turn off or on what blocks students see"; resolved SSR by the
+   *  parent page from `User.hiddenMemberBlocks`, see lib/org/member-blocks.ts).
+   *  When false the Course tab is dropped entirely and `?tab=course` falls back
+   *  to the first visible tab, the same path a disabled Opportunities deep-link
+   *  takes.
+   *  This is the visible half of a MASTER-kind block: every member-facing course
+   *  route also 404s, so nothing here is a CSS hide. Defaults true (fail open,
+   *  matching roadmapEnabled) so existing callers/tests keep today's behavior. */
+  courseEnabled?: boolean;
+  /** Member-view BLOCK for Recorded calls. Same master shape as Course. */
+  recordedCallsEnabled?: boolean;
+  /** Org-level To-Dos + Weekly Goals MASTER toggle (Settings → Features,
+   *  User.todosAndWeeklyGoalsEnabled). When false BOTH tabs are dropped
+   *  entirely and `?tab=todos` / `?tab=weekly-goals` fall back to the first
+   *  visible tab, the same path a disabled Opportunities deep-link takes. ONE flag
+   *  for both features on purpose — see lib/org/todos-weekly-goals.ts. Defaults
+   *  true (fail open, matching roadmapEnabled): never flash-hide, and existing
+   *  callers/tests that don't pass it keep the enabled behaviour the owner
+   *  asked to be the default. */
+  todosAndWeeklyGoalsEnabled?: boolean;
+  /** Member dashboard card — User.showMemberDashboardRoadmap. Fail open. */
+  showMemberDashboardRoadmap?: boolean;
+  /** Member dashboard card — User.showMemberDashboardTodos. Fail open. */
+  showMemberDashboardTodos?: boolean;
+  dashboardEnabled?: boolean;
+  resourcesEnabled?: boolean;
 }
 
 export function CommunityMemberTabs({
   communityId,
-  opportunitiesEnabled = false,
+  opportunitiesEnabled = true,
   roadmapEnabled = true,
+  courseEnabled = true,
+  recordedCallsEnabled = true,
+  todosAndWeeklyGoalsEnabled = true,
+  showMemberDashboardRoadmap = true,
+  showMemberDashboardTodos = true,
+  dashboardEnabled = true,
+  resourcesEnabled = true,
 }: CommunityMemberTabsProps) {
-  // The Opportunities tab exists ONLY when the SSR-validated flag is on, and
-  // the Roadmap tab is dropped entirely (not just disabled) when the org's
-  // Roadmap MASTER toggle is off. Filtering `tabs` here also makes the
-  // deep-link fallback below "just work": an unavailable tab id no longer
-  // matches any entry in `tabs`, so it falls back to Members like any other
-  // unrecognized tab id — no separate disabled-tab special case needed.
-  const tabs = ALL_TABS.filter((t) => {
-    if (t.id === "opportunities") return opportunitiesEnabled;
-    if (t.id === "roadmap") return roadmapEnabled;
-    return true;
-  });
+  const tabFlags = {
+    opportunitiesEnabled,
+    courseEnabled,
+    recordedCallsEnabled,
+    roadmapEnabled,
+    todosAndWeeklyGoalsEnabled,
+    showMemberDashboardRoadmap,
+    showMemberDashboardTodos,
+    dashboardEnabled,
+    resourcesEnabled,
+  };
+  const tabs = visibleTabs(tabFlags);
 
-  // Deep-linkable: `?tab=roadmap` opens that tab (e.g. the dashboard "View full
-  // roadmap" link). Falls back to Members for anything unrecognized — including
-  // `?tab=opportunities` when the feature is OFF, or `?tab=roadmap` when the
-  // org's Roadmap MASTER toggle is off (neither is in `tabs`).
+  // Deep-linkable. Falls back to the FIRST VISIBLE tab for anything
+  // unrecognized — including `?tab=members`, `?tab=roadmap`, `?tab=todos`.
   const requested = useSearchParams().get("tab");
   const isVisibleTab = (id: string | null): id is Tab =>
     tabs.some((t) => t.id === id);
-  const initialTab: Tab = isVisibleTab(requested) ? requested : "members";
-  const [tab, setTab] = useState<Tab>(initialTab);
-  // Stay in sync when the query param changes after mount (e.g. a roadmap
-  // LESSON row deep-links to `?tab=course&lesson=<id>` via router.push). A
-  // disabled `?tab=opportunities` or `?tab=roadmap` is never honored (not a
-  // visible tab).
+  const initialTab: Tab | null = isVisibleTab(requested)
+    ? requested
+    : (tabs[0]?.id ?? null);
+  const [tab, setTab] = useState<Tab | null>(initialTab);
   useEffect(() => {
     const visible =
       !!requested &&
-      ALL_TABS.some(
-        (t) =>
-          t.id === requested &&
-          (t.id !== "opportunities" || opportunitiesEnabled) &&
-          (t.id !== "roadmap" || roadmapEnabled),
-      );
+      visibleTabs(tabFlags).some((t) => t.id === requested);
     if (visible) {
       setTab(requested as Tab);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [requested, opportunitiesEnabled, roadmapEnabled]);
+  }, [
+    requested,
+    opportunitiesEnabled,
+    courseEnabled,
+    recordedCallsEnabled,
+    roadmapEnabled,
+    todosAndWeeklyGoalsEnabled,
+    showMemberDashboardRoadmap,
+    showMemberDashboardTodos,
+  ]);
 
   return (
     <div>
@@ -110,14 +183,36 @@ export function CommunityMemberTabs({
         ))}
       </nav>
 
-      {tab === "members" && <MemberLeaderboardClient communityId={communityId} />}
-      {tab === "course" && <MemberCourseView communityId={communityId} />}
+      {/* Every tab can be switched off, so an org with all of them disabled
+          would otherwise render a bare tab bar over nothing. */}
+      {tabs.length === 0 && (
+        <p className="text-sm text-themed-muted">
+          Nothing has been shared with members yet.
+        </p>
+      )}
+      {/* `tab` can never BE "course" while the block is off (it is not in
+          `tabs`, and a deep-link to it resets to the first visible tab) — the `courseEnabled`
+          conjunct is defense in depth, matching the Opportunities pane. */}
+      {tab === "dashboard" && (
+        <MemberLeaderboardClient communityId={communityId} />
+      )}
+      {tab === "course" && courseEnabled && (
+        <MemberCourseView communityId={communityId} />
+      )}
+      {tab === "recorded-calls" && recordedCallsEnabled && (
+        <MemberCourseView communityId={communityId} kind="RECORDED_CALLS" />
+      )}
       {tab === "roadmap" && <MemberRoadmapView communityId={communityId} />}
       {tab === "opportunities" && opportunitiesEnabled && (
         <MemberOpportunitiesView communityId={communityId} />
       )}
       {tab === "todos" && <MemberTodoView communityId={communityId} />}
-      {tab === "weekly-goals" && <MemberWeeklyGoalsView communityId={communityId} />}
+      {tab === "weekly-goals" && (
+        <MemberWeeklyGoalsView communityId={communityId} />
+      )}
+      {tab === "resources" && (
+        <MemberResourcesView communityId={communityId} />
+      )}
     </div>
   );
 }

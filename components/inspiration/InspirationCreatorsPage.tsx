@@ -4,7 +4,7 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { Compass, Lock } from "lucide-react";
+import { Lock } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { CampaignInspirationPanel } from "./CampaignInspirationPanel";
 import { PopularCreatorsSection } from "./PopularCreatorsSection";
@@ -125,12 +125,11 @@ export function InspirationCreatorsPage() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-10 px-4 py-8 sm:px-6">
-      {/* Page header */}
-      <header className="space-y-2">
-        <p className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-themed-dim">
-          <Compass className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-          Research desk
-        </p>
+      {/* Page header — owner, 2026-08: "make the inspiration section more
+          simple, remove the subtext and mini text above the title". Both the
+          "Research desk" eyebrow (with its compass) and the paragraph under
+          the title are gone; the title alone carries the page. */}
+      <header>
         <h1 className="text-2xl font-bold text-themed sm:text-3xl">
           Find your next{" "}
           <span className="font-display text-[1.1em] font-normal italic text-blue-600 dark:text-blue-400">
@@ -138,10 +137,6 @@ export function InspirationCreatorsPage() {
           </span>{" "}
           idea
         </h1>
-        <p className="max-w-2xl text-sm leading-relaxed text-themed-muted">
-          Ask the research agent, watch what is trending right now, track
-          competitors, and study the creators and formats winning in your niche.
-        </p>
       </header>
 
       {plan.isPro ? (
@@ -186,7 +181,14 @@ function ProContent({
       {/* Discovery zone — one shared niche bar scopes every section below. */}
       <div className="space-y-10">
         {nicheChips.length > 0 && (
-          <div className="sticky top-2 z-20 -mx-1 rounded-2xl border border-themed bg-[var(--surface)]/80 px-3 py-2.5 backdrop-blur-xl">
+          // V2.1: an OPAQUE surface + a hairline, never a blurred plate. This
+          // bar is sticky OVER the video-thumbnail feed, so an 80%-alpha fill
+          // let the imagery through and dropped the chip labels/counts to
+          // 2.7-4.3:1 (measured) against a bright frame. `backdrop-blur-xl`
+          // only smeared the thumbnails, it did not restore contrast. An
+          // opaque --surface fixes the backdrop, so every chip's contrast is
+          // now a constant of the theme instead of a function of the video.
+          <div className="sticky top-2 z-20 -mx-1 rounded-2xl border border-themed bg-[var(--surface)] px-3 py-2.5">
             <NicheFilterChips
               label="Niche"
               niches={nicheChips}
@@ -224,12 +226,6 @@ function ResearchAgentMaxGate() {
   return (
     <section aria-labelledby="ask-heading-locked">
       <div className="relative overflow-hidden rounded-2xl border border-themed surface-card">
-        {/* Same soft accent wash as the live AskPanel */}
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-blue-500/[0.07] to-transparent"
-        />
-
         <div className="relative p-6 sm:p-7">
           <div className="flex items-start gap-3.5">
             <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-500/10">

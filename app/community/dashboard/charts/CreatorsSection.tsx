@@ -32,6 +32,8 @@ import type { RankedBarItem } from "./chart-kit";
 
 interface CreatorsSectionProps {
   creators: CreatorsHealthData;
+  /** Org-hidden roster cards. Off omits that card; siblings reflow. */
+  hiddenCards?: ReadonlySet<string> | readonly string[];
 }
 
 function memberLabel(name: string | null, image: string | null) {
@@ -63,8 +65,18 @@ function avgViewsItems(rows: AvgViewsRow[]): RankedBarItem[] {
   }));
 }
 
-export function CreatorsSection({ creators }: CreatorsSectionProps) {
+export function CreatorsSection({ creators, hiddenCards }: CreatorsSectionProps) {
+  const hidden = hiddenCards instanceof Set
+    ? hiddenCards
+    : new Set(hiddenCards ?? []);
+  const showActivity = !hidden.has("rosterActivity");
+  const showAvgViews = !hidden.has("rosterAvgViews");
+  const showEngagement = !hidden.has("rosterEngagement");
+  const showMomentum = !hidden.has("rosterMomentum");
   const { activity, engagement, momentum, avgViews } = creators;
+  if (!showActivity && !showAvgViews && !showEngagement && !showMomentum) {
+    return null;
+  }
 
   const activitySlices = [
     {
@@ -88,6 +100,7 @@ export function CreatorsSection({ creators }: CreatorsSectionProps) {
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* (5) Active vs dormant donut. */}
+        {showActivity && (
         <ChartCard
           title="Active vs. dormant"
           subtitle={`Posted within ${activity.activeWindowDays} days`}
@@ -95,6 +108,7 @@ export function CreatorsSection({ creators }: CreatorsSectionProps) {
           accent="var(--chart-earnings)"
           height={240}
           delay={0.05}
+          cardKey="rosterActivity"
         >
           {activityEmpty ? (
             <ChartEmpty icon={Users} message="No members to classify yet" />
@@ -107,8 +121,10 @@ export function CreatorsSection({ creators }: CreatorsSectionProps) {
             />
           )}
         </ChartCard>
+        )}
 
         {/* (8) Avg views per video. */}
+        {showAvgViews && (
         <ChartCard
           title="Avg. views per video"
           subtitle="Total views ÷ video count, per member"
@@ -116,6 +132,7 @@ export function CreatorsSection({ creators }: CreatorsSectionProps) {
           accent="var(--chart-views)"
           height={240}
           delay={0.1}
+          cardKey="rosterAvgViews"
         >
           {avgViews.length === 0 ? (
             <ChartEmpty icon={Gauge} message="No videos yet" />
@@ -123,8 +140,10 @@ export function CreatorsSection({ creators }: CreatorsSectionProps) {
             <RankedBarList items={avgViewsItems(avgViews)} limit={6} />
           )}
         </ChartCard>
+        )}
 
         {/* (6) Engagement rate. */}
+        {showEngagement && (
         <ChartCard
           title="Engagement rate"
           subtitle="(Likes + comments) ÷ views, per member"
@@ -132,6 +151,7 @@ export function CreatorsSection({ creators }: CreatorsSectionProps) {
           accent="var(--chart-6)"
           height={260}
           delay={0.15}
+          cardKey="rosterEngagement"
         >
           {engagement.length === 0 ? (
             <ChartEmpty icon={Heart} message="No engagement data yet" />
@@ -139,8 +159,10 @@ export function CreatorsSection({ creators }: CreatorsSectionProps) {
             <RankedBarList items={engagementItems(engagement)} limit={6} />
           )}
         </ChartCard>
+        )}
 
         {/* (7) Momentum / most-improved. */}
+        {showMomentum && (
         <ChartCard
           title="Momentum"
           subtitle="Last 7 days vs. the 7 before, by views"
@@ -148,6 +170,7 @@ export function CreatorsSection({ creators }: CreatorsSectionProps) {
           accent="var(--chart-videos)"
           height={260}
           delay={0.2}
+          cardKey="rosterMomentum"
         >
           {momentum.length === 0 ? (
             <ChartEmpty icon={TrendingUp} message="No recent movement" />
@@ -155,6 +178,7 @@ export function CreatorsSection({ creators }: CreatorsSectionProps) {
             <MomentumList rows={momentum.slice(0, 6)} />
           )}
         </ChartCard>
+        )}
       </div>
     </section>
   );

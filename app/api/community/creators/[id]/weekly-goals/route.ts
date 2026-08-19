@@ -10,6 +10,7 @@ import {
   createAssignedWeeklyGoal,
 } from "@/lib/community/weekly-goals";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { requireTodosAndWeeklyGoalsEnabled } from "@/lib/org/todos-weekly-goals-guard";
 
 async function isMember(brandId: string, creatorId: string): Promise<boolean> {
   const m = await prisma.brandMembership.findUnique({
@@ -35,6 +36,8 @@ export async function GET(
   if (!(await isMember(communityId!, id))) {
     return NextResponse.json({ error: "Not a member of this community" }, { status: 404 });
   }
+  const disabled = await requireTodosAndWeeklyGoalsEnabled(communityId!);
+  if (disabled) return disabled;
   const goals = await getAssignedWeeklyGoalsForLeader(communityId!, id);
   return NextResponse.json({ goals });
 }
@@ -49,6 +52,8 @@ async function postHandler(
   if (!(await isMember(communityId!, id))) {
     return NextResponse.json({ error: "Not a member of this community" }, { status: 404 });
   }
+  const disabled = await requireTodosAndWeeklyGoalsEnabled(communityId!);
+  if (disabled) return disabled;
 
   const parsed = createSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {

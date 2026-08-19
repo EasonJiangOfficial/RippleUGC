@@ -16,7 +16,7 @@
  * gate decisions, never the section internals.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, cleanup } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 
 // --- Controllable session mock ---------------------------------------------
 let sessionState: { status: string; data: { user: unknown } | null };
@@ -60,6 +60,14 @@ const groups = () => ({
   community: !!screen.queryByTestId("group-community"),
 });
 
+function clickTab(label: string) {
+  fireEvent.click(screen.getByRole("tab", { name: label }));
+}
+
+function tabLabels() {
+  return screen.queryAllByRole("tab").map((el) => el.textContent);
+}
+
 // Membership claim shapes exactly as lib/auth.ts writes them.
 const ownsCommunity = { brandId: "org-c", role: "OWNER", orgType: "COMMUNITY" };
 const ownsBrand = { brandId: "org-b", role: "OWNER", orgType: "BRAND" };
@@ -75,6 +83,8 @@ const managesCommunity = {
   orgType: "COMMUNITY",
 };
 const card = () => !!screen.queryByTestId("creator-account-card");
+const isOwnerFlag = (testId: string): string | undefined =>
+  (screen.getByTestId(testId) as HTMLElement).dataset.isOwner;
 
 describe("/settings facet groups — visibility keys on ownership", () => {
   beforeEach(() => {
@@ -90,10 +100,13 @@ describe("/settings facet groups — visibility keys on ownership", () => {
       teamMemberships: [ownsCommunity],
     });
     render(<SettingsPage />);
-    const g = groups();
-    expect(g.community).toBe(true);
-    expect(g.creator).toBe(true);
-    expect(g.brand).toBe(false);
+    expect(tabLabels()).toEqual(["Creator", "Community"]);
+    expect(groups().creator).toBe(true);
+    expect(groups().community).toBe(false);
+    clickTab("Community");
+    expect(groups().community).toBe(true);
+    expect(groups().creator).toBe(false);
+    expect(groups().brand).toBe(false);
   });
 
   it("2. brand-owner dual (role BRAND, creator-enabled) → creator + brand groups both render", () => {
@@ -104,10 +117,11 @@ describe("/settings facet groups — visibility keys on ownership", () => {
       teamMemberships: [ownsBrand],
     });
     render(<SettingsPage />);
-    const g = groups();
-    expect(g.brand).toBe(true);
-    expect(g.creator).toBe(true);
-    expect(g.community).toBe(false);
+    expect(tabLabels()).toEqual(["Creator", "Brand"]);
+    expect(groups().creator).toBe(true);
+    clickTab("Brand");
+    expect(groups().brand).toBe(true);
+    expect(groups().community).toBe(false);
   });
 
   it("3. brand + community owner (creator-primary, owns both) → both org groups render", () => {
@@ -117,10 +131,12 @@ describe("/settings facet groups — visibility keys on ownership", () => {
       teamMemberships: [ownsBrand, ownsCommunity],
     });
     render(<SettingsPage />);
-    const g = groups();
-    expect(g.brand).toBe(true);
-    expect(g.community).toBe(true);
-    expect(g.creator).toBe(true);
+    expect(tabLabels()).toEqual(["Creator", "Community", "Brand"]);
+    expect(groups().creator).toBe(true);
+    clickTab("Community");
+    expect(groups().community).toBe(true);
+    clickTab("Brand");
+    expect(groups().brand).toBe(true);
   });
 
   it("4. pure creator (no org) → creator only; brand/community absent", () => {
@@ -151,9 +167,10 @@ describe("/settings facet groups — visibility keys on ownership", () => {
       teamMemberships: [editorOfBrand, ownsCommunity],
     });
     render(<SettingsPage />);
-    const g = groups();
-    expect(g.community).toBe(true);
-    expect(g.brand).toBe(false);
+    expect(tabLabels()).toEqual(["Creator", "Community"]);
+    clickTab("Community");
+    expect(groups().community).toBe(true);
+    expect(groups().brand).toBe(false);
   });
 
   it("7. role BRAND community owner (single account) → community group renders, brand hidden", () => {
@@ -194,10 +211,11 @@ describe("/settings facet groups — visibility keys on ownership", () => {
       teamMemberships: [managesBrand],
     });
     render(<SettingsPage />);
-    const g = groups();
-    expect(g.creator).toBe(true);
-    expect(g.brand).toBe(true);
-    expect(g.community).toBe(false);
+    expect(tabLabels()).toEqual(["Creator", "Brand"]);
+    expect(groups().creator).toBe(true);
+    clickTab("Brand");
+    expect(groups().brand).toBe(true);
+    expect(groups().community).toBe(false);
   });
 
   it("10. creator assigned to a community as MANAGER (case (a)) → creator + community groups render", () => {
@@ -206,10 +224,11 @@ describe("/settings facet groups — visibility keys on ownership", () => {
       teamMemberships: [managesCommunity],
     });
     render(<SettingsPage />);
-    const g = groups();
-    expect(g.creator).toBe(true);
-    expect(g.community).toBe(true);
-    expect(g.brand).toBe(false);
+    expect(tabLabels()).toEqual(["Creator", "Community"]);
+    expect(groups().creator).toBe(true);
+    clickTab("Community");
+    expect(groups().community).toBe(true);
+    expect(groups().brand).toBe(false);
   });
 
   it("11. creator-enabled BRAND owner (case (b)) → creator group + CreatorAccountCard + brand group", () => {
@@ -220,11 +239,12 @@ describe("/settings facet groups — visibility keys on ownership", () => {
       teamMemberships: [],
     });
     render(<SettingsPage />);
-    const g = groups();
-    expect(g.creator).toBe(true);
-    expect(g.brand).toBe(true);
-    expect(g.community).toBe(false);
+    expect(tabLabels()).toEqual(["Creator", "Brand"]);
+    expect(groups().creator).toBe(true);
     expect(card()).toBe(true);
+    clickTab("Brand");
+    expect(groups().brand).toBe(true);
+    expect(groups().community).toBe(false);
   });
 
   it("12. BRAND owner WITHOUT creator-enabled → org group ONLY (no creator group, no card)", () => {
@@ -242,16 +262,38 @@ describe("/settings facet groups — visibility keys on ownership", () => {
     expect(card()).toBe(false);
   });
 
+  it("13b. OWNER + STUDENT of the SAME community (2026-08-18 report) → BOTH settings groups render", () => {
+    // "if im both sutdent and owner, I should see settings for both".
+    // The student half is a BrandMembership, which carries no session claim —
+    // it is the plain non-BRAND session that yields the account/creator group.
+    // The owner half is the OWNER seat. Both groups must be reachable at once,
+    // which is what this pins; the sidebar half of the same report (a Settings
+    // row on the community nav) is pinned in
+    // components/layout/__tests__/sidebar-owner-nav.test.tsx.
+    sessionState = authed({
+      role: "CREATOR",
+      teamMemberships: [ownsCommunity],
+    });
+    render(<SettingsPage />);
+    expect(tabLabels()).toEqual(["Creator", "Community"]);
+    expect(groups().creator).toBe(true);
+    clickTab("Community");
+    expect(groups().community).toBe(true);
+    expect(isOwnerFlag("group-community")).toBe("true");
+  });
+
   it("13. MANAGER of a community who is ALSO assigned to a brand → BOTH org groups render", () => {
     sessionState = authed({
       role: "CREATOR",
       teamMemberships: [managesBrand, managesCommunity],
     });
     render(<SettingsPage />);
-    const g = groups();
-    expect(g.creator).toBe(true);
-    expect(g.brand).toBe(true);
-    expect(g.community).toBe(true);
+    expect(tabLabels()).toEqual(["Creator", "Community", "Brand"]);
+    expect(groups().creator).toBe(true);
+    clickTab("Community");
+    expect(groups().community).toBe(true);
+    clickTab("Brand");
+    expect(groups().brand).toBe(true);
   });
 });
 
@@ -283,6 +325,7 @@ describe("/settings facet groups — isOwner prop (authorization-UX fix, 2026-07
       teamMemberships: [ownsBrand],
     });
     render(<SettingsPage />);
+    clickTab("Brand");
     expect(isOwnerOf("group-brand")).toBe("true");
   });
 
@@ -292,6 +335,7 @@ describe("/settings facet groups — isOwner prop (authorization-UX fix, 2026-07
       teamMemberships: [managesBrand],
     });
     render(<SettingsPage />);
+    clickTab("Brand");
     expect(isOwnerOf("group-brand")).toBe("false");
   });
 
@@ -311,6 +355,7 @@ describe("/settings facet groups — isOwner prop (authorization-UX fix, 2026-07
       teamMemberships: [managesCommunity],
     });
     render(<SettingsPage />);
+    clickTab("Community");
     expect(isOwnerOf("group-community")).toBe("false");
   });
 
@@ -320,7 +365,19 @@ describe("/settings facet groups — isOwner prop (authorization-UX fix, 2026-07
       teamMemberships: [ownsBrand, managesCommunity],
     });
     render(<SettingsPage />);
+    clickTab("Brand");
     expect(isOwnerOf("group-brand")).toBe("true");
+    clickTab("Community");
     expect(isOwnerOf("group-community")).toBe("false");
+  });
+
+  it("uses a wide centered page shell", () => {
+    sessionState = authed({
+      role: "CREATOR",
+      isCreatorEnabled: true,
+      teamMemberships: [ownsCommunity],
+    });
+    render(<SettingsPage />);
+    expect(screen.getByTestId("settings-page").className).toContain("max-w-6xl");
   });
 });

@@ -3,7 +3,7 @@
 /**
  * Member-dashboard visibility card (2026-07-17 owner directive).
  *
- * TWO independent org toggles controlling what shows on a MEMBER's own
+ * TWO independent org toggles controlling what shows on a team member's own
  * /dashboard: the Roadmap tab (community/brand next-up card) and the
  * combined To-dos + Weekly-goals tabs. Deliberately kept separate from
  * FeaturesSettingsCard: those toggles (roadmapEnabled/alertsEnabled/
@@ -28,13 +28,51 @@ import { Button } from "@/components/ui/Button";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
-import { OwnerOnlyBadge, OWNER_ONLY_TITLE } from "@/components/settings/OwnerOnlyBadge";
+import {
+  OwnerOnlyBadge,
+  OWNER_ONLY_TITLE,
+  SAVE_BLOCKED_UNTIL_LOADED_TITLE,
+} from "@/components/settings/OwnerOnlyBadge";
 import { LayoutDashboard, Save } from "lucide-react";
+import { cn } from "@/lib/utils";
+import {
+  TOP_LEVEL_MEMBER_BLOCKS,
+  TREND_CARD_BLOCKS,
+} from "@/lib/org/member-blocks";
+import {
+  STAFF_VISIBILITY_ROLES,
+  encodeStaffVisibility,
+  hiddenCardsForRole,
+  hiddenNavForRole,
+  staffNavbarItemsFor,
+  type StaffVisibilityRole,
+} from "@/lib/org/staff-role-visibility";
 
 interface MemberDashboardVisibilityShape {
   showMemberDashboardRoadmap?: boolean;
   showMemberDashboardTodos?: boolean;
   showMemberCommunityAnalytics?: boolean;
+  hiddenNavItems?: unknown;
+  alertsEnabled?: boolean;
+}
+
+function normalizeHiddenNav(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((v): v is string => typeof v === "string");
+}
+
+const ROLE_TABS: ReadonlyArray<{ id: StaffVisibilityRole; label: string }> = [
+  // OWNERS ARE IN THIS GROUP. `staffRoleFromSeat` maps OWNER / role=BRAND /
+  // MANAGER all to "manager", so these toggles change the owner's own nav. The
+  // label has to say so — "Managers" is what made an owner think the VAs switch
+  // could not possibly be the one affecting them.
+  { id: "manager", label: "Owners & Managers" },
+  { id: "editor", label: "Editors" },
+  { id: "va", label: "VAs" },
+];
+
+function emptyRoleSets(): Record<StaffVisibilityRole, Set<string>> {
+  return { manager: new Set(), editor: new Set(), va: new Set() };
 }
 
 /**
@@ -51,28 +89,85 @@ interface MemberDashboardVisibilityShape {
 export function MemberDashboardVisibilityCard({
   endpoint,
   disabled = false,
+  embedded = false,
+  inert = false,
 }: {
   endpoint: string;
   disabled?: boolean;
+  embedded?: boolean;
+  /** Brand has no member-facing view yet — note only, toggles still save. */
+  inert?: boolean;
 }) {
   const toast = useToast();
+  const orgKind = endpoint.includes("/brand/") ? "brand" : "community";
   const [showRoadmap, setShowRoadmap] = useState(true);
   const [showTodos, setShowTodos] = useState(true);
   const [showAnalytics, setShowAnalytics] = useState(true);
+  const [alertsEnabled, setAlertsEnabled] = useState(true);
+  const [pickedRole, setPickedRole] = useState<StaffVisibilityRole>("manager");
+  const [otherHidden, setOtherHidden] = useState<string[]>([]);
+  const [navByRole, setNavByRole] =
+    useState<Record<StaffVisibilityRole, Set<string>>>(emptyRoleSets);
+  const [cardsByRole, setCardsByRole] =
+    useState<Record<StaffVisibilityRole, Set<string>>>(emptyRoleSets);
   const [isSaving, setIsSaving] = useState(false);
+  /**
+   * The state defaults above are EMPTY/ON — placeholders, not data. This card
+   * OWNS every `staff:<role>:*` key on `hiddenNavItems`, so a Save before (or
+   * after a failed) load would PATCH an empty array and destroy the whole
+   * per-role visibility set. Save stays locked until the GET resolves
+   * SUCCESSFULLY; a failed load is surfaced and stays locked.
+   */
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">(
+    "loading",
+  );
+
+  const hydrateStaff = (raw: MemberDashboardVisibilityShape) => {
+    const hidden = normalizeHiddenNav(raw.hiddenNavItems);
+    setOtherHidden(hidden.filter((value) => !value.startsWith("staff:")));
+    const nextNav = emptyRoleSets();
+    const nextCards = emptyRoleSets();
+    for (const role of STAFF_VISIBILITY_ROLES) {
+      // Per-role nav comes ONLY from the staff-prefixed keys this tab writes.
+      // It deliberately does NOT seed from `showMemberDashboardRoadmap`: that
+      // column was written by the CREATORS tab before #1331 re-pointed the
+      // toggle to `roadmapEnabled`, so seeding from it applied a creator-
+      // audience choice to managers, editors and VAs — and the next Save then
+      // froze that wrong audience into real staff keys.
+      nextNav[role] = hiddenNavForRole(hidden, role);
+      nextCards[role] = hiddenCardsForRole(hidden, role);
+      if (
+        raw.showMemberCommunityAnalytics === false &&
+        nextCards[role].size === 0
+      ) {
+        nextCards[role].add("analytics");
+      }
+    }
+    setNavByRole(nextNav);
+    setCardsByRole(nextCards);
+  };
 
   useEffect(() => {
     let cancelled = false;
+    setLoadState("loading");
     fetch(endpoint)
       .then((r) => (r.ok ? safeJson<MemberDashboardVisibilityShape>(r) : null))
       .then((raw) => {
-        if (cancelled || !raw) return;
+        if (cancelled) return;
+        // A non-ok response and an unparseable body are both FAILURES here.
+        if (!raw) {
+          setLoadState("error");
+          return;
+        }
         setShowRoadmap(raw.showMemberDashboardRoadmap ?? true);
         setShowTodos(raw.showMemberDashboardTodos ?? true);
         setShowAnalytics(raw.showMemberCommunityAnalytics ?? true);
+        setAlertsEnabled(raw.alertsEnabled ?? true);
+        hydrateStaff(raw);
+        setLoadState("ready");
       })
       .catch(() => {
-        /* leave defaults; the parent surfaces load errors for its own fields */
+        if (!cancelled) setLoadState("error");
       });
     return () => {
       cancelled = true;
@@ -80,17 +175,29 @@ export function MemberDashboardVisibilityCard({
   }, [endpoint]);
 
   const handleSave = async () => {
-    if (disabled) return; // defense in depth — the Save button is also disabled below.
+    // defense in depth — the Save button is also disabled below.
+    if (disabled || loadState !== "ready") return;
     setIsSaving(true);
     try {
       const res = await fetch(endpoint, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          showMemberDashboardRoadmap: showRoadmap,
-          showMemberDashboardTodos: showTodos,
-          showMemberCommunityAnalytics: showAnalytics,
-        }),
+        body: JSON.stringify(
+          embedded
+            ? {
+                hiddenNavItems: encodeStaffVisibility(
+                  otherHidden,
+                  navByRole,
+                  cardsByRole,
+                ),
+                alertsEnabled,
+              }
+            : {
+                showMemberDashboardRoadmap: showRoadmap,
+                showMemberDashboardTodos: showTodos,
+                showMemberCommunityAnalytics: showAnalytics,
+              },
+        ),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({ error: "Request failed" }));
@@ -102,6 +209,8 @@ export function MemberDashboardVisibilityCard({
       setShowRoadmap(raw.showMemberDashboardRoadmap ?? showRoadmap);
       setShowTodos(raw.showMemberDashboardTodos ?? showTodos);
       setShowAnalytics(raw.showMemberCommunityAnalytics ?? showAnalytics);
+      setAlertsEnabled(raw.alertsEnabled ?? alertsEnabled);
+      if (embedded) hydrateStaff(raw);
       toast.success("Member dashboard settings saved");
     } catch (err: unknown) {
       const message =
@@ -112,51 +221,270 @@ export function MemberDashboardVisibilityCard({
     }
   };
 
-  return (
-    <Card className="p-5">
-      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-        <LayoutDashboard className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-        <h2 className="text-base font-semibold text-themed">Member dashboard</h2>
-        {disabled && <OwnerOnlyBadge className="ml-auto" />}
-      </div>
+  const setRoleNavVisible = (key: string, visible: boolean) => {
+    setNavByRole((prev) => {
+      const next = new Set(prev[pickedRole]);
+      if (visible) next.delete(key);
+      else next.add(key);
+      return { ...prev, [pickedRole]: next };
+    });
+  };
 
-      <div className="space-y-5">
-        <Toggle
-          checked={showRoadmap}
-          onChange={setShowRoadmap}
-          disabled={disabled}
-          tone="blue"
-          testId="show-member-dashboard-roadmap-toggle"
-          label="Show onboarding roadmap"
-          description="The Roadmap tab on each member's dashboard, showing their next-up steps in your community/brand roadmap. Turning this off only hides it from the dashboard — the roadmap itself, notifications, and progress tracking are unaffected."
-        />
-        <Toggle
-          checked={showTodos}
-          onChange={setShowTodos}
-          disabled={disabled}
-          tone="blue"
-          testId="show-member-dashboard-todos-toggle"
-          label="Show to-dos & weekly goals on member dashboards"
-          description="The To-dos and Weekly goals tabs on each member's dashboard (both what you assign and what they set for themselves). Turning this off only hides the tabs — nothing is deleted and members can still manage them from the community page."
-        />
-        <Toggle
-          checked={showAnalytics}
-          onChange={setShowAnalytics}
-          disabled={disabled}
-          tone="blue"
-          testId="show-member-community-analytics-toggle"
-          label="Show community analytics to members"
-          description="Members see community-wide totals, trend charts, and the ranked peer leaderboard on the community page. Turning this off hides all of that — a member's OWN rank ('You're #N of M') always still shows. Enforced server-side, not just hidden."
-        />
+  const setRoleCardVisible = (key: string, visible: boolean) => {
+    setCardsByRole((prev) => {
+      const next = new Set(prev[pickedRole]);
+      if (visible) next.delete(key);
+      else next.add(key);
+      return { ...prev, [pickedRole]: next };
+    });
+  };
 
-        <div className="pt-1">
+  const toggleCell =
+    "min-h-11 min-w-0 rounded-lg border border-themed px-2.5 py-1.5 !mx-0";
+  const roleNav = navByRole[pickedRole];
+  const roleCards = cardsByRole[pickedRole];
+
+  const loadErrorNote = loadState === "error" && (
+    <p
+      data-testid="settings-load-error"
+      role="alert"
+      className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-400"
+    >
+      We could not load these settings, so saving is off — a save now would
+      overwrite what is stored. Reload the page to try again.
+    </p>
+  );
+
+  const body = (
+      <div className="space-y-4">
+        {loadErrorNote}
+        <p
+          data-testid="staff-owner-ungated-note"
+          className="text-xs text-themed-dim"
+        >
+          Owners and managers are one group — switching an item off there
+          hides it from your own sidebar too, and its pages stop opening.
+          Editors and VAs are separate. Settings can never be hidden from
+          owners and managers.
+        </p>
+        {inert && (
+          <p
+            data-testid="member-blocks-inert-note"
+            className="rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-xs text-themed-muted"
+          >
+            Your creators reach you through a campaign, which has its own
+            leaderboard — there is no member view into a brand yet. These
+            settings save, but they take effect only on a community.
+          </p>
+        )}
+        <div
+          role="tablist"
+          aria-label="Staff role visibility"
+          className="flex flex-wrap gap-1 border-b border-themed"
+        >
+          {ROLE_TABS.map((item) => {
+            const selected = pickedRole === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                data-testid={`staff-role-tab-${item.id}`}
+                onClick={() => setPickedRole(item.id)}
+                className={cn(
+                  "min-h-11 cursor-pointer px-4 py-2.5 text-sm font-medium transition-colors",
+                  selected
+                    ? "border-b-2 border-[var(--color-primary)] text-themed"
+                    : "border-b-2 border-transparent text-themed-muted hover:text-themed",
+                )}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <section data-testid="team-navbar-items" className="space-y-2">
+          <div>
+            <h3 className="text-sm font-semibold text-themed">Navbar</h3>
+            <p className="mt-0.5 text-xs text-themed-dim">
+              Org sidebar for this role. A VA can have Roadmap off while an
+              editor still has it on. Alerts is leader-only — one switch
+              hides it and stops alert jobs.
+            </p>
+          </div>
+          <div
+            data-testid="settings-toggle-grid"
+            className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+          >
+            <Toggle
+              checked={alertsEnabled}
+              onChange={setAlertsEnabled}
+              disabled={disabled}
+              tone="blue"
+              size="sm"
+              className={toggleCell}
+              testId="team-alerts-enabled-toggle"
+              label="Alerts"
+              description="Off hides Alerts for the org and stops alert emails and jobs."
+            />
+            {staffNavbarItemsFor(orgKind, pickedRole).map((item) => (
+              <Toggle
+                key={item.key}
+                checked={!roleNav.has(item.key)}
+                onChange={(next) => setRoleNavVisible(item.key, next)}
+                disabled={disabled}
+                tone="blue"
+                size="sm"
+                className={toggleCell}
+                testId={`staff-${pickedRole}-nav-${item.key}-toggle`}
+                label={item.label}
+              />
+            ))}
+          </div>
+        </section>
+
+        <section data-testid="team-dashboard-cards" className="space-y-2">
+          <div>
+            <h3 className="text-sm font-semibold text-themed">Dashboard</h3>
+            <p className="mt-0.5 text-xs text-themed-dim">
+              Org dashboard cards for this role. Separate from creator cards.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 gap-2">
+            <Toggle
+              checked={!roleCards.has("analytics")}
+              onChange={(next) => setRoleCardVisible("analytics", next)}
+              disabled={disabled}
+              tone="blue"
+              size="sm"
+              className={toggleCell}
+              testId={`staff-${pickedRole}-card-analytics-toggle`}
+              label="Community analytics"
+              description="Totals, trend charts, and the peer leaderboard on the org dashboard."
+            />
+            {!roleCards.has("analytics") &&
+              TOP_LEVEL_MEMBER_BLOCKS.map((block) => (
+                <div key={block.key} className="space-y-2">
+                  <Toggle
+                    checked={!roleCards.has(block.key)}
+                    onChange={(next) => setRoleCardVisible(block.key, next)}
+                    disabled={disabled}
+                    tone="blue"
+                    size="sm"
+                    className={toggleCell}
+                    testId={`staff-${pickedRole}-card-${block.key}-toggle`}
+                    label={block.label}
+                    description={block.description}
+                  />
+                  {block.key === "trends" && !roleCards.has("trends") && (
+                    <div className="ml-3 space-y-2 border-l border-themed pl-3">
+                      {TREND_CARD_BLOCKS.map((child) => (
+                        <Toggle
+                          key={child.key}
+                          checked={!roleCards.has(child.key)}
+                          onChange={(next) =>
+                            setRoleCardVisible(child.key, next)
+                          }
+                          disabled={disabled}
+                          tone="blue"
+                          size="sm"
+                          className={toggleCell}
+                          testId={`staff-${pickedRole}-card-${child.key}-toggle`}
+                          label={child.label}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+          </div>
+        </section>
+
+        <div className="flex justify-end border-t border-themed pt-3">
           <Button
             variant="primary"
             size="sm"
             onClick={handleSave}
             isLoading={isSaving}
+            disabled={disabled || loadState !== "ready"}
+            title={
+              disabled
+                ? OWNER_ONLY_TITLE
+                : loadState !== "ready"
+                  ? SAVE_BLOCKED_UNTIL_LOADED_TITLE
+                  : undefined
+            }
+            data-testid="audience-members-save"
+          >
+            <Save className="h-4 w-4 mr-1.5" />
+            Save
+          </Button>
+        </div>
+      </div>
+  );
+
+  if (embedded) return body;
+
+  return (
+    <Card className="p-4">
+      <div className="mb-3 flex items-center gap-2.5 border-b border-themed pb-3">
+        <LayoutDashboard className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+        <h2 className="text-base font-semibold text-themed">Member dashboard</h2>
+        {disabled && <OwnerOnlyBadge className="ml-auto" />}
+      </div>
+      <div className="space-y-3">
+        {loadErrorNote}
+        <div
+          data-testid="settings-toggle-grid"
+          className="grid grid-cols-1 gap-2"
+        >
+          <Toggle
+            checked={showRoadmap}
+            onChange={setShowRoadmap}
             disabled={disabled}
-            title={disabled ? OWNER_ONLY_TITLE : undefined}
+            tone="blue"
+            size="sm"
+            className={toggleCell}
+            testId="show-member-dashboard-roadmap-toggle"
+            label="Show onboarding roadmap"
+          />
+          <Toggle
+            checked={showTodos}
+            onChange={setShowTodos}
+            disabled={disabled}
+            tone="blue"
+            size="sm"
+            className={toggleCell}
+            testId="show-member-dashboard-todos-toggle"
+            label="Show to-dos & weekly goals on team member dashboards"
+          />
+          <Toggle
+            checked={showAnalytics}
+            onChange={setShowAnalytics}
+            disabled={disabled}
+            tone="blue"
+            size="sm"
+            className={toggleCell}
+            testId="show-member-community-analytics-toggle"
+            label="Show community analytics to team members"
+          />
+        </div>
+        <div className="flex justify-end border-t border-themed pt-3">
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={handleSave}
+            isLoading={isSaving}
+            disabled={disabled || loadState !== "ready"}
+            title={
+              disabled
+                ? OWNER_ONLY_TITLE
+                : loadState !== "ready"
+                  ? SAVE_BLOCKED_UNTIL_LOADED_TITLE
+                  : undefined
+            }
           >
             <Save className="h-4 w-4 mr-1.5" />
             Save

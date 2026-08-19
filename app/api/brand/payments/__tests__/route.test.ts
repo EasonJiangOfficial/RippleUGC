@@ -27,6 +27,9 @@ vi.mock("@/lib/brand-auth", () => ({
   requireBrandManager: () => mocks.requireBrandManager(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
+vi.mock("@/lib/org/nav-feature-guard", () => ({
+  refuseHiddenNavFeature: vi.fn().mockResolvedValue(null),
+}));
 vi.mock("@/lib/community", () => ({
   blockIfCommunityOrg: (id: string) => mocks.blockIfCommunityOrg(id),
 }));

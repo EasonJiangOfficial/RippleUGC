@@ -14,7 +14,10 @@
 import { NextResponse } from "next/server";
 
 import { resolveActingUserId } from "@/lib/community";
-import { scopeControlledCampaignIds } from "@/lib/community/session-scope";
+import {
+  scopeControlledCampaignIds,
+  scopeAdmitsPersonalCampaigns,
+} from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
 import {
@@ -89,15 +92,20 @@ export async function GET(): Promise<NextResponse<DashboardInstagramResponse>> {
         campaignId: true,
       },
     });
-    const scoped = await scopeControlledCampaignIds(
-      scopeOrgId!,
-      candidates
-        .map((c) => c.campaignId)
-        .filter((c): c is string => c !== null),
-    );
+    const [scoped, admitPersonal] = await Promise.all([
+      scopeControlledCampaignIds(
+        scopeOrgId!,
+        candidates
+          .map((c) => c.campaignId)
+          .filter((c): c is string => c !== null),
+      ),
+      scopeAdmitsPersonalCampaigns(scopeOrgId!),
+    ]);
     const picked =
-      candidates.find(
-        (c) => c.campaignId !== null && scoped.has(c.campaignId),
+      candidates.find((c) =>
+        c.campaignId === null
+          ? admitPersonal
+          : scoped.has(c.campaignId),
       ) ?? null;
     account = picked
       ? {
@@ -142,8 +150,11 @@ export async function GET(): Promise<NextResponse<DashboardInstagramResponse>> {
           .map((c) => c.campaignId)
           .filter((c): c is string => c !== null),
       );
-      pfmCount = pfmCandidates.filter(
-        (c) => c.campaignId !== null && scopedPfm.has(c.campaignId),
+      const admitPersonalPfm = await scopeAdmitsPersonalCampaigns(scopeOrgId!);
+      pfmCount = pfmCandidates.filter((c) =>
+        c.campaignId === null
+          ? admitPersonalPfm
+          : scopedPfm.has(c.campaignId),
       ).length;
     } else {
       pfmCount = await prisma.connectedAccount.count({

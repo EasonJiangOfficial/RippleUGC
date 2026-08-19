@@ -74,6 +74,23 @@ vi.mock("@/lib/prisma", () => {
         if (orderBy?.createdAt === "asc") list.sort((a, b) => +a.createdAt - +b.createdAt);
         return list[0] ?? null;
       }),
+      // The roster's DEAL chips: this brand's own non-archived campaigns,
+      // keyed by the owning creator's `userId`.
+      findMany: vi.fn(async ({ where, select }: any) => {
+        let list = [...store.campaigns.values()];
+        if (where?.userId?.in) list = list.filter((c) => where.userId.in.includes(c.userId));
+        if (where?.brandId) list = list.filter((c) => c.brandId === where.brandId);
+        if (where?.archivedAt === null) list = list.filter((c) => !c.archivedAt);
+        if (!select) return list;
+        return list.map((c) => {
+          const out: any = {};
+          for (const k of Object.keys(select)) {
+            if (!select[k]) continue;
+            out[k] = k === "brand" ? null : ((c as any)[k] ?? null);
+          }
+          return out;
+        });
+      }),
     },
     brandMembership: {
       findMany: vi.fn(async ({ where, include, orderBy }: any) => {

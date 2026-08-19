@@ -22,6 +22,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireCommunityLeader } from "@/lib/community/auth";
+import { prisma } from "@/lib/prisma";
+import { resolveHiddenDashboardCards } from "@/lib/org/member-blocks";
+import { applyStaffDashboardCardHides } from "@/lib/org/staff-role-visibility";
 import type { DashboardWindow } from "@/lib/community/dashboard-types";
 import {
   buildOrgDashboard,
@@ -56,5 +59,28 @@ export async function GET(req: NextRequest) {
     window,
   );
 
-  return NextResponse.json(response);
+  const [org, seat] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: leader.communityId },
+      select: { hiddenMemberBlocks: true, hiddenNavItems: true },
+    }),
+    prisma.brandTeamMember.findUnique({
+      where: {
+        brandId_userId: {
+          brandId: leader.communityId,
+          userId: leader.userId,
+        },
+      },
+      select: { role: true },
+    }),
+  ]);
+  const hidden = applyStaffDashboardCardHides(
+    resolveHiddenDashboardCards(org ?? {}),
+    org?.hiddenNavItems,
+    leader.userId === leader.communityId ? "OWNER" : seat?.role,
+  );
+  return NextResponse.json({
+    ...response,
+    hiddenBlocks: [...hidden].sort(),
+  });
 }

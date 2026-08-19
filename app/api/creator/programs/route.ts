@@ -19,11 +19,19 @@
  * community they created — the reported bug ("I don't see my own community that
  * I've created as a creator. I only see the one I'm joined to").
  *
- * The `relation` tag is REPORTED, not acted on, here: the client decides what to
- * render (owner's rule: an owned community belongs in the list, one where they
- * are merely staff should not clutter it — see CreatorProgramNav). Keeping the
- * decision on the client and the FACT on the server means neither side has to
- * re-derive the other's rule.
+ * A person can hold MORE THAN ONE of these at once — ownership lives in
+ * `BrandTeamMember`, membership in `BrandMembership`, so "I own this community
+ * AND I am a student in it" is two rows in two tables, both true. This route
+ * used to collapse them to the single highest-ranked one, which silently threw
+ * the other away: an owner who was also a student saw only the student view
+ * (owner, 2026-08-18: *"for orgs though if im an owner and student I should be
+ * able to see both views ... or team member or student"*). It now reports ALL of
+ * them in `relations`, rank-ordered. `relation` stays as the highest-ranked one
+ * so an older client keeps working unchanged.
+ *
+ * The tags are REPORTED, not acted on, here: the client decides what to render
+ * (see CreatorProgramNav). Keeping the decision on the client and the FACT on
+ * the server means neither side has to re-derive the other's rule.
  *
  * This route grants NO access. It reports orgs the caller is already provably
  * attached to; every member/leader surface re-authorizes independently.
@@ -42,6 +50,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { resolveActingUserId } from "@/lib/community/acting-user";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { isMemberBlockHidden } from "@/lib/org/member-blocks";
 
 /** How the caller is attached to a program org. */
 export type CreatorProgramRelation = "MEMBER" | "OWNER" | "STAFF";
@@ -52,7 +61,37 @@ export interface CreatorProgramRow {
   orgType: string | null;
   roadmapEnabled: boolean;
   opportunitiesEnabled: boolean;
+  /**
+   * Member-view BLOCK state for the Course tab (owner, 2026-08-08 — "allow
+   * managers to turn off or on what blocks students see"). RESOLVED server-side
+   * through the shared reconciler (lib/org/member-blocks.ts) so the sidebar
+   * never re-derives the precedence rule, and so the raw hidden-key array is
+   * not shipped. False → CreatorProgramNav drops the "Course" deep link, exactly
+   * as it already drops Roadmap/Opportunities for their master toggles.
+   */
+  courseEnabled: boolean;
+  /** Member-view BLOCK state for the Recorded calls tab. Same master shape and
+   *  same reconciler as `courseEnabled` — Recorded calls is a Course twin. */
+  recordedCallsEnabled: boolean;
+  /**
+   * Org-level To-Dos + Weekly Goals MASTER toggle
+   * (`User.todosAndWeeklyGoalsEnabled`, owner 2026-08-09). False →
+   * CreatorProgramNav drops BOTH deep links, exactly as it already drops
+   * Roadmap/Opportunities/Course for their own gates — otherwise the sidebar
+   * would keep pointing `?tab=todos` at a tab bar that no longer has the tab.
+   */
+  todosAndWeeklyGoalsEnabled: boolean;
+  showMemberDashboardRoadmap: boolean;
+  showMemberDashboardTodos: boolean;
+  dashboardEnabled: boolean;
+  resourcesEnabled: boolean;
+  /**
+   * The highest-ranked relation. Kept so a client that has not been updated for
+   * `relations` behaves exactly as it did before.
+   */
   relation: CreatorProgramRelation;
+  /** EVERY relation the caller holds to this org, rank-ordered. Never empty. */
+  relations: CreatorProgramRelation[];
 }
 
 /** The org columns every branch of the union selects. */
@@ -63,6 +102,15 @@ const ORG_SELECT = {
   orgType: true,
   roadmapEnabled: true,
   opportunitiesEnabled: true,
+  // Per-block member visibility (owner, 2026-08-08). Both columns the shared
+  // reconciler needs; neither is serialized — only the resolved `courseEnabled`
+  // boolean is.
+  hiddenMemberBlocks: true,
+  showMemberCommunityAnalytics: true,
+  showMemberDashboardRoadmap: true,
+  showMemberDashboardTodos: true,
+  // To-Dos + Weekly Goals MASTER toggle (owner, 2026-08-09).
+  todosAndWeeklyGoalsEnabled: true,
 } as const;
 
 type OrgRow = {
@@ -72,16 +120,21 @@ type OrgRow = {
   orgType: string | null;
   roadmapEnabled: boolean;
   opportunitiesEnabled: boolean;
+  hiddenMemberBlocks?: string[] | null;
+  showMemberCommunityAnalytics?: boolean | null;
+  showMemberDashboardRoadmap?: boolean | null;
+  showMemberDashboardTodos?: boolean | null;
+  todosAndWeeklyGoalsEnabled?: boolean | null;
 };
 
 /**
- * Dedup precedence when a user is attached BOTH ways (production has zero such
- * users today, but the union makes it representable). LOWER wins.
+ * ORDER only — no longer a dedup precedence. It used to decide which single
+ * relation survived; it now decides which group the sidebar lists first, and
+ * which one `relation` reports for an older client.
  *
- * MEMBER outranks OWNER deliberately: `relation` describes how the row is
- * REACHABLE, and a live membership is the most direct route — real data, no
- * preview needed. Ranking MEMBER first is also the behavior-preserving choice:
- * a row that renders as MEMBER today keeps behaving exactly as it does today.
+ * MEMBER leads deliberately: it is the most direct route into the org — real
+ * data, no preview needed — and leading with it keeps a row that renders as
+ * MEMBER today behaving exactly as it does today.
  */
 const RELATION_RANK: Record<CreatorProgramRelation, number> = {
   MEMBER: 0,
@@ -89,14 +142,25 @@ const RELATION_RANK: Record<CreatorProgramRelation, number> = {
   STAFF: 2,
 };
 
-function toRow(org: OrgRow, relation: CreatorProgramRelation): CreatorProgramRow {
+function toRow(org: OrgRow, relations: CreatorProgramRelation[]): CreatorProgramRow {
+  const ranked = [...relations].sort((a, b) => RELATION_RANK[a] - RELATION_RANK[b]);
   return {
     id: org.id,
     name: org.brandName ?? org.name ?? "Untitled program",
     orgType: org.orgType,
-    roadmapEnabled: org.roadmapEnabled,
-    opportunitiesEnabled: org.opportunitiesEnabled,
-    relation,
+    roadmapEnabled: org.roadmapEnabled !== false,
+    opportunitiesEnabled: org.opportunitiesEnabled !== false,
+    courseEnabled: !isMemberBlockHidden(org, "course"),
+    recordedCallsEnabled: !isMemberBlockHidden(org, "recorded-calls"),
+    // Fail OPEN on a null/absent column (a pre-migration or cached row): the
+    // owner's directive is that these tabs default ON.
+    todosAndWeeklyGoalsEnabled: org.todosAndWeeklyGoalsEnabled !== false,
+    showMemberDashboardRoadmap: org.showMemberDashboardRoadmap !== false,
+    showMemberDashboardTodos: org.showMemberDashboardTodos !== false,
+    dashboardEnabled: !isMemberBlockHidden(org, "dashboard"),
+    resourcesEnabled: !isMemberBlockHidden(org, "resources"),
+    relation: ranked[0],
+    relations: ranked,
   };
 }
 
@@ -133,25 +197,27 @@ export async function GET() {
     }),
   ]);
 
-  // Merge with precedence, keyed by org id.
-  const byId = new Map<string, CreatorProgramRow>();
-  const add = (row: CreatorProgramRow) => {
-    const existing = byId.get(row.id);
-    if (
-      !existing ||
-      RELATION_RANK[row.relation] < RELATION_RANK[existing.relation]
-    ) {
-      byId.set(row.id, row);
-    }
+  // Merge by org id, ACCUMULATING every relation rather than picking one.
+  const byId = new Map<
+    string,
+    { org: OrgRow; relations: Set<CreatorProgramRelation> }
+  >();
+  const add = (org: OrgRow, relation: CreatorProgramRelation) => {
+    const existing = byId.get(org.id);
+    if (existing) existing.relations.add(relation);
+    else byId.set(org.id, { org, relations: new Set([relation]) });
   };
 
-  for (const m of memberships) add(toRow(m.brand, "MEMBER"));
+  for (const m of memberships) add(m.brand, "MEMBER");
   for (const seat of teamSeats) {
-    add(toRow(seat.brand, seat.role === "OWNER" ? "OWNER" : "STAFF"));
+    add(seat.brand, seat.role === "OWNER" ? "OWNER" : "STAFF");
   }
   if (self && self.role === "BRAND" && self.orgType === COMMUNITY_ORG_TYPE) {
-    add(toRow(self, "OWNER"));
+    add(self, "OWNER");
   }
 
-  return NextResponse.json({ programs: [...byId.values()] });
+  const programs = [...byId.values()].map(({ org, relations }) =>
+    toRow(org, [...relations]),
+  );
+  return NextResponse.json({ programs });
 }

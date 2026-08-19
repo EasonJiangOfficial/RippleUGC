@@ -44,6 +44,10 @@ const updateSchema = z
     // creator's own /dashboard. See lib/creator/dashboard-block-visibility.ts.
     hideDashboardRoadmap: z.boolean().optional(),
     hideDashboardTodos: z.boolean().optional(),
+    // The creator's own auto-editing switch (2026-08-18). Default TRUE in the
+    // column; turning it off removes the clips hand-off from every composer
+    // and planner surface. Visibility only — never a permission.
+    autoEditingEnabled: z.boolean().optional(),
     // Permanent cross-device dismissal of the sidebar Join Discord promo
     // card (components/layout/JoinDiscordCard.tsx) — write-once true, never
     // sent back to false by any client surface today.
@@ -62,6 +66,7 @@ const updateSchema = z
       v.autoLoadTrendingFormats !== undefined ||
       v.hideDashboardRoadmap !== undefined ||
       v.hideDashboardTodos !== undefined ||
+      v.autoEditingEnabled !== undefined ||
       v.joinDiscordDismissed !== undefined,
     { message: "No fields to update" },
   );
@@ -100,6 +105,7 @@ export async function PATCH(req: NextRequest) {
     autoLoadTrendingFormats?: boolean;
     hideDashboardRoadmap?: boolean;
     hideDashboardTodos?: boolean;
+    autoEditingEnabled?: boolean;
     joinDiscordDismissed?: boolean;
   } = {};
   if (parsed.data.name !== undefined) data.name = parsed.data.name;
@@ -124,6 +130,8 @@ export async function PATCH(req: NextRequest) {
     data.hideDashboardRoadmap = parsed.data.hideDashboardRoadmap;
   if (parsed.data.hideDashboardTodos !== undefined)
     data.hideDashboardTodos = parsed.data.hideDashboardTodos;
+  if (parsed.data.autoEditingEnabled !== undefined)
+    data.autoEditingEnabled = parsed.data.autoEditingEnabled;
   if (parsed.data.joinDiscordDismissed !== undefined)
     data.joinDiscordDismissed = parsed.data.joinDiscordDismissed;
 
@@ -145,6 +153,7 @@ export async function PATCH(req: NextRequest) {
       autoLoadTrendingFormats: true,
       hideDashboardRoadmap: true,
       hideDashboardTodos: true,
+      autoEditingEnabled: true,
       joinDiscordDismissed: true,
     },
   });
@@ -188,6 +197,7 @@ export async function GET() {
       autoLoadTrendingFormats: true,
       hideDashboardRoadmap: true,
       hideDashboardTodos: true,
+      autoEditingEnabled: true,
       joinDiscordDismissed: true,
       _count: {
         select: {

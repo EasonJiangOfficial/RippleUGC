@@ -30,16 +30,34 @@ const DISCORD_API = "https://discord.com/api/v10";
 
 /** Discord interaction type: PING (endpoint verification). */
 export const DISCORD_INTERACTION_PING = 1;
+/** Discord interaction type: APPLICATION_COMMAND (a slash command was run). */
+export const DISCORD_INTERACTION_APPLICATION_COMMAND = 2;
 /** Discord interaction type: MESSAGE_COMPONENT (button / select click). */
 export const DISCORD_INTERACTION_MESSAGE_COMPONENT = 3;
+/**
+ * Discord interaction type: APPLICATION_COMMAND_AUTOCOMPLETE — fired on EVERY
+ * keystroke in an option declared `autocomplete: true`, and answered with
+ * {@link DISCORD_RESPONSE_AUTOCOMPLETE_RESULT}. It CANNOT be deferred (there is
+ * no deferred autocomplete response type), so the handler must stay cheap.
+ */
+export const DISCORD_INTERACTION_AUTOCOMPLETE = 4;
 /** Discord interaction type: MODAL_SUBMIT (a modal's Submit was clicked). */
 export const DISCORD_INTERACTION_MODAL_SUBMIT = 5;
 /** Discord interaction response type: PONG (answer a PING). */
 export const DISCORD_RESPONSE_PONG = 1;
+/**
+ * Discord interaction response type: CHANNEL_MESSAGE_WITH_SOURCE — reply with a
+ * new message. Paired with {@link DISCORD_FLAG_EPHEMERAL} for a private reply.
+ */
+export const DISCORD_RESPONSE_MESSAGE = 4;
 /** Discord interaction response type: UPDATE_MESSAGE (edit the source message). */
 export const DISCORD_RESPONSE_UPDATE_MESSAGE = 7;
+/** Discord interaction response type: APPLICATION_COMMAND_AUTOCOMPLETE_RESULT. */
+export const DISCORD_RESPONSE_AUTOCOMPLETE_RESULT = 8;
 /** Discord interaction response type: MODAL (open a modal dialog). */
 export const DISCORD_RESPONSE_MODAL = 9;
+/** Discord message flag: EPHEMERAL — only the invoking user sees the reply. */
+export const DISCORD_FLAG_EPHEMERAL = 64;
 /** Discord message component type: ACTION_ROW. */
 const COMPONENT_ACTION_ROW = 1;
 /** Discord message component type: BUTTON. */

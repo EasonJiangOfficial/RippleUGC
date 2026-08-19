@@ -3,18 +3,32 @@
  * for the predicate both staff doors share (invite in lib/team/provision.ts,
  * role change in lib/team/manage.ts).
  *
- * VA, EDITOR and HEAD_EDITOR are all "confined workspace" staff roles: each
- * confines the account to ONE workspace (/va or /editor) via middleware, AND
- * resolves the acting org from that account's OLDEST such BrandTeamMember seat.
- * `resolveVaCreatorIds` (lib/va/auth.ts) and `requireEditor` (lib/editor/auth.ts)
- * BOTH `findFirst({ orderBy: { invitedAt: "asc" } })` — the oldest seat wins and
- * every other seat of that kind is silently unreachable. So a SECOND confined
- * seat in a DIFFERENT org is an operational trap: the org that granted it
- * believes the account is managing its creators, but the account can never see
- * that org's work (its workspace resolves to the oldest org) and the second slot
- * is burned. This is NOT a tenancy breach — the workspace resolvers still
- * intersect against a single org's membership, so no cross-org read/write leaks;
- * it is a silent product failure that this guard refuses to create.
+ * VA, EDITOR and HEAD_EDITOR all confine the account to ONE workspace (/va or
+ * /editor) via middleware. The guard exists because a resolver that picks a
+ * SINGLE acting org out of many seats silently buries every other seat: the org
+ * that granted it believes the account is managing its creators, but the
+ * account can never see that org's work. That was never a tenancy breach — the
+ * resolvers still intersect against one org's membership — but it is a silent
+ * product failure, so the guard refused to create it.
+ *
+ * ⚠️ EDITOR SEATS NO LONGER TRAP (2026-08-18). Owner: "Editors should be able
+ * to have a platform pool seat and a brand seat and Community seat. It's not
+ * that any seat loses. They can co-exist." `requireEditor` (lib/editor/auth.ts)
+ * is now MULTI-SEAT — it returns `brandIds` (every seat) and the union of
+ * assigned students across them, and the pool queue / claim / submit doors are
+ * scoped to that set. So the premise behind blocking a second EDITOR seat is
+ * gone, and this guard no longer blocks one.
+ *
+ * `resolveVaCreatorIds` (lib/va/auth.ts) is STILL single-seat
+ * (`findFirst({ orderBy: { invitedAt: "asc" } })`), so a VA seat still traps.
+ * The predicate is therefore ROLE-AWARE: a second seat is refused if EITHER
+ * side of the pair is VA, and allowed for editor+editor. Widening it to editors
+ * before `resolveVaCreatorIds` is multi-seat too would re-create exactly the
+ * silent burial this guard was written to prevent.
+ *
+ * Note this is a SEAT guard, not a work guard: which orgs' work a multi-seat
+ * editor may take on is a separate, org-configurable question — see
+ * `User.editorsExclusive` and lib/editor/exclusivity.ts.
  *
  * MANAGER is deliberately EXCLUDED: a manager is not workspace-confined and is
  * resolved per-request from the acting org, so a user may manage many orgs with
@@ -55,21 +69,37 @@ export const CROSS_ORG_STAFF_ERROR =
 type PrismaLike = PrismaClient | Prisma.TransactionClient;
 
 /**
+ * Roles whose EXISTING seat in another org conflicts with granting `targetRole`.
+ *
+ * - Granting VA → any confined seat elsewhere conflicts (VA/editor confinement
+ *   collide in middleware, and `resolveVaCreatorIds` buries the second VA org).
+ * - Granting EDITOR/HEAD_EDITOR → only an existing VA seat conflicts. A second
+ *   EDITOR/HEAD_EDITOR seat is now fully supported (multi-seat requireEditor).
+ */
+function conflictingRolesFor(
+  targetRole: ConfinedStaffRole,
+): ConfinedStaffRole[] {
+  return targetRole === "VA" ? [...CONFINED_STAFF_ROLES] : ["VA"];
+}
+
+/**
  * Single source of the cross-org confined-seat predicate. `brandId: { not:
  * orgId }` is load-bearing: a seat in THIS org is never a conflict, so an
  * idempotent same-org re-invite / same-org role swap is allowed — the guard
- * blocks only a SECOND org's confined seat. The role `in` filter excludes
- * MANAGER (not workspace-confined). Runs on whichever client the caller passes.
+ * blocks only a SECOND org's confined seat. The role filter comes from
+ * `conflictingRolesFor` and always excludes MANAGER (not workspace-confined).
+ * Runs on whichever client the caller passes.
  */
 async function queryCrossOrgConfinedSeat(
   client: PrismaLike,
   orgId: string,
   userId: string,
+  targetRole: ConfinedStaffRole,
 ): Promise<ConfinedStaffRole | null> {
   const seat = await client.brandTeamMember.findFirst({
     where: {
       userId,
-      role: { in: [...CONFINED_STAFF_ROLES] },
+      role: { in: conflictingRolesFor(targetRole) },
       brandId: { not: orgId },
     },
     select: { role: true },
@@ -79,17 +109,19 @@ async function queryCrossOrgConfinedSeat(
 }
 
 /**
- * Does `userId` already hold a confined-workspace staff seat (VA/EDITOR/
- * HEAD_EDITOR) in an org OTHER than `orgId`? Returns the conflicting seat's
- * role when so (informative for callers/logging), else null. Reads on the base
+ * Does `userId` already hold a seat in an org OTHER than `orgId` that conflicts
+ * with granting them `targetRole` here? Returns the conflicting seat's role when
+ * so (informative for callers/logging), else null. See `conflictingRolesFor`:
+ * editor+editor is allowed, anything paired with VA is not. Reads on the base
  * Prisma singleton — use {@link findCrossOrgConfinedSeatTx} inside a
  * transaction.
  */
 export async function findCrossOrgConfinedSeat(
   orgId: string,
   userId: string,
+  targetRole: ConfinedStaffRole,
 ): Promise<ConfinedStaffRole | null> {
-  return queryCrossOrgConfinedSeat(prisma, orgId, userId);
+  return queryCrossOrgConfinedSeat(prisma, orgId, userId, targetRole);
 }
 
 /**
@@ -103,6 +135,7 @@ export async function findCrossOrgConfinedSeatTx(
   tx: Prisma.TransactionClient,
   orgId: string,
   userId: string,
+  targetRole: ConfinedStaffRole,
 ): Promise<ConfinedStaffRole | null> {
-  return queryCrossOrgConfinedSeat(tx, orgId, userId);
+  return queryCrossOrgConfinedSeat(tx, orgId, userId, targetRole);
 }

@@ -19,6 +19,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
 import { createFakeXHR } from "./helpers/fake-xhr";
+import { FINAL_VIDEO_AREA_TITLE } from "@/lib/editor/send-clips-copy";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({
@@ -170,8 +171,14 @@ describe("PlannerSlideout — blank-draft review link under upload", () => {
     expect(underUpload.querySelector('[data-testid="review-link-share"]')).toBeTruthy();
     expect(screen.getByTestId("review-link-url")).toHaveAttribute("href", REVIEW_URL);
 
-    // Review link sits inside the Video block, before Schedule.
-    const videoLabel = screen.getByText("Video", { selector: "label" });
+    // Review link sits inside the video block, before Schedule.
+    // The label reads "Final video" since 2026-08-18 — the upload box and the
+    // raw-clips hand-off below it are two different things now, so the box
+    // says which one it is. Ordering is what this asserts, not the copy, so
+    // it is anchored on the shared constant rather than a literal.
+    const videoLabel = screen.getByText(FINAL_VIDEO_AREA_TITLE, {
+      selector: "label",
+    });
     // By testid, not text: the schedule field's LABEL now reads "Publish no
     // earlier than" while the creator approval hold is on (it defaults on).
     // This assertion is about ordering, not copy.

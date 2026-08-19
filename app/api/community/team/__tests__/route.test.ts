@@ -19,10 +19,18 @@ const mocks = vi.hoisted(() => ({
   removeTeamMember: vi.fn(),
   setTeamMemberAlertEmailPref: vi.fn(),
   resolveViewerMembershipRole: vi.fn(),
+  refuseHiddenStaffNav: vi.fn(),
+  refuseHiddenNavFeature: vi.fn(),
 }));
 
 vi.mock("@/lib/community/auth", () => ({
   requireCommunityLeader: mocks.requireCommunityLeader,
+}));
+vi.mock("@/lib/org/staff-nav-access", () => ({
+  refuseHiddenStaffNav: (...a: unknown[]) => mocks.refuseHiddenStaffNav(...a),
+}));
+vi.mock("@/lib/org/nav-feature-guard", () => ({
+  refuseHiddenNavFeature: (...a: unknown[]) => mocks.refuseHiddenNavFeature(...a),
 }));
 vi.mock("@/lib/team/provision", () => ({
   inviteTeamMember: mocks.inviteTeamMember,
@@ -120,6 +128,8 @@ beforeEach(() => {
   leader();
   mocks.inviteTeamMember.mockResolvedValue(addedResult());
   mocks.resolveViewerMembershipRole.mockResolvedValue("OWNER");
+  mocks.refuseHiddenStaffNav.mockResolvedValue(null);
+  mocks.refuseHiddenNavFeature.mockResolvedValue(null);
 });
 
 describe("POST /api/community/team", () => {
@@ -386,6 +396,28 @@ describe("DELETE /api/community/team/[id]", () => {
       COMMUNITY_ID,
       "m-2",
       "leader-1",
+    );
+  });
+});
+
+describe("GET /api/community/team — Team members toggle", () => {
+  it("404s when the Team nav item is hidden for this staff viewer", async () => {
+    mocks.refuseHiddenStaffNav.mockResolvedValue(
+      NextResponse.json({ error: "team_hidden" }, { status: 404 }),
+    );
+    const res = await GET();
+    expect(res.status).toBe(404);
+    expect(mocks.listTeam).not.toHaveBeenCalled();
+  });
+
+  it("lists the team when the toggle is on", async () => {
+    mocks.listTeam.mockResolvedValue([]);
+    const res = await GET();
+    expect(res.status).toBe(200);
+    expect(mocks.refuseHiddenStaffNav).toHaveBeenCalledWith(
+      COMMUNITY_ID,
+      "leader-1",
+      "team",
     );
   });
 });

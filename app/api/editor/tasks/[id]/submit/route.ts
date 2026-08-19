@@ -21,11 +21,11 @@ import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 type Params = { params: Promise<{ id: string }> };
 
 async function postHandler(_req: Request, { params }: Params) {
-  const { userId, brandId, error } = await requireEditor();
+  const { userId, brandIds, error } = await requireEditor();
   if (error) return error;
 
   const { id } = await params;
-  const result = await submitEditTask(id, userId, brandId);
+  const result = await submitEditTask(id, userId, brandIds);
   if (!result.ok) {
     return NextResponse.json({ error: result.message }, { status: result.status });
   }

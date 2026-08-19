@@ -11,6 +11,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireOrgLeader } from "@/lib/community/auth";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 import {
   deleteResource,
   updateResource,
@@ -20,8 +21,10 @@ import {
 type Params = { params: Promise<{ id: string }> };
 
 async function patchHandler(req: NextRequest, { params }: Params) {
-  const { orgId, error } = await requireOrgLeader();
+  const { orgId, userId, error } = await requireOrgLeader();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(orgId!, userId!, "resources");
+  if (disabled) return disabled;
   const { id } = await params;
   const body = await req.json().catch(() => null);
   const parsed = updateResourceSchema.safeParse(body);
@@ -41,8 +44,10 @@ async function patchHandler(req: NextRequest, { params }: Params) {
 }
 
 async function deleteHandler(req: NextRequest, { params }: Params) {
-  const { orgId, error } = await requireOrgLeader();
+  const { orgId, userId, error } = await requireOrgLeader();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(orgId!, userId!, "resources");
+  if (disabled) return disabled;
   const { id } = await params;
   const confirmDetach = req.nextUrl.searchParams.get("confirm") === "1";
 

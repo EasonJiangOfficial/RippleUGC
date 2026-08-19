@@ -42,6 +42,17 @@ type Params = { params: Promise<{ id: string }> };
 
 const bodySchema = z.object({
   action: z.enum(["START", "FINISH", "PAUSE", "RESUME"]),
+  /**
+   * FINISH only — the cut the editor is delivering, as a `Video` id they
+   * uploaded through the normal video uploader.
+   *
+   * Optional, because "Finish" without a file is still the transition it
+   * always was (the file may be going over by Drive, as it does today). When
+   * it IS present the delivery lands on `editedVideoId`, NEVER on `videoId`:
+   * `videoId` is what the publish path posts and it holds the creator's own
+   * footage. See the column comment in prisma/schema.prisma.
+   */
+  deliveredVideoId: z.string().min(1).optional(),
 });
 
 /** Authoritative row shape returned to the caller after any transition. */
@@ -53,6 +64,8 @@ const CURRENT_SELECT = {
   editDoneAt: true,
   editNetMs: true,
   editBreakCount: true,
+  editedVideoId: true,
+  editorDeliveredAt: true,
 } as const;
 
 export async function PATCH(req: NextRequest, { params }: Params) {
@@ -68,7 +81,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       { status: 400 },
     );
   }
-  const { action } = parsed.data;
+  const { action, deliveredVideoId } = parsed.data;
 
   const post = await prisma.scheduledPost.findUnique({
     where: { id },
@@ -220,6 +233,29 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   }
   if (guard.idempotent) return respondReload(id);
 
+  // ── The delivered cut, validated BEFORE the transaction ───────────────────
+  //
+  // Ownership, not just existence: the Video must be one THIS editor uploaded.
+  // Without that check an editor could point a creator's post at any video id
+  // they could guess, and the creator would be shown someone else's file as
+  // "your editor's delivery". Cheap read, and a bad id fails with no write at
+  // all rather than aborting a transaction that has already closed breaks.
+  if (deliveredVideoId !== undefined) {
+    const delivered = await prisma.video.findUnique({
+      where: { id: deliveredVideoId },
+      select: { userId: true },
+    });
+    if (!delivered) {
+      return NextResponse.json(
+        { error: "That video no longer exists." },
+        { status: 404 },
+      );
+    }
+    if (delivered.userId !== userId) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+  }
+
   const finishOutcome = await prisma.$transaction(async (tx) => {
     // F1: LOCK FIRST — take the post's write lock and re-read under it BEFORE
     // touching any break row. This closes the residual window where the old code
@@ -271,7 +307,16 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     // transition was planned from — a second concurrent FINISH writes nothing.
     await tx.scheduledPost.updateMany({
       where: { id, editorState: row.editorState, creativePhase: row.creativePhase },
-      data: plan.patch,
+      // The delivery rides the SAME compare-and-set as the state flip, so a
+      // losing concurrent FINISH cannot attach a second cut over the winner's.
+      data:
+        deliveredVideoId === undefined
+          ? plan.patch
+          : {
+              ...plan.patch,
+              editedVideoId: deliveredVideoId,
+              editorDeliveredAt: now,
+            },
     });
     return { status: 200 as const };
   });

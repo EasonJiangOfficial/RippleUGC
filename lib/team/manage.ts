@@ -216,15 +216,17 @@ export async function changeTeamRole(
   }
 
   // Cross-org confined-workspace guard (mirrors the invite door): promoting a
-  // member INTO a VA/EDITOR/HEAD_EDITOR seat must refuse when they already hold
-  // such a seat in another org — else the invite guard is bypassed by inviting
-  // as MANAGER then promoting here. Scoped `brandId != orgId`, so re-asserting
+  // member INTO a VA seat must refuse when they already hold a confined seat in
+  // another org — else the invite guard is bypassed by inviting as MANAGER then
+  // promoting here. Promoting into EDITOR/HEAD_EDITOR is NOT blocked by another
+  // org's editor seat any more (multi-seat), only by a VA seat. Scoped `brandId != orgId`, so re-asserting
   // the member's EXISTING same-org confined role is unaffected; MANAGER/OWNER
   // targets are not confined and never blocked.
   if (isConfinedStaffRole(role)) {
     const conflictingRole = await findCrossOrgConfinedSeat(
       orgId,
       member.userId,
+      role,
     );
     if (conflictingRole) {
       return { status: "cross-org-staff" };
@@ -232,7 +234,21 @@ export async function changeTeamRole(
   }
 
   const detaching = isEditorRole(member.role) && !isEditorRole(role);
-
+  // NO REMINDER CLEANUP ON DEMOTION — REMOVED 2026-08-09, DELIBERATELY.
+  //
+  // Demoting OWNER/MANAGER → a staff role used to delete every CreatorReminder
+  // that user had written for this org, mirroring `detaching` above. The
+  // justification was that reminders were PRIVATE TO THEIR AUTHOR, so after the
+  // demotion the rows were unreachable by them and had never been reachable by
+  // anyone else — invisible, undeletable notes about named students.
+  //
+  // That justification is GONE. Reminders are org-visible now (owner,
+  // 2026-08-09: "it should just show the reminder to whoever is logged in"), so
+  // a demoted manager's reminders stay on every remaining manager's dashboard,
+  // still attributed to them, and the work still gets done. Deleting them would
+  // now be silent loss of the ORG's data because one person's role changed.
+  // detachEditorFromOrg is NOT the same case: an unclaimed task must return to
+  // the pool or nobody can pick it up.
   const updated = detaching
     ? await prisma.$transaction(async (tx) => {
         const u = await applyRoleUpdate(tx, orgId, memberId, role);
@@ -351,6 +367,11 @@ export async function removeTeamMember(
     if (isEditorSeat) {
       await detachEditorFromOrg(tx, member.userId, orgId);
     }
+    // NO REMINDER CLEANUP — see the matching note in changeTeamRole. A
+    // per-creator reminder is the ORG's since 2026-08-09, not its author's, so a
+    // departing team member leaves it behind exactly as they leave behind a
+    // progress-log entry they wrote. Nothing here is invisible any more, so
+    // there is nothing to garbage-collect.
   });
   return { status: "removed" };
 }

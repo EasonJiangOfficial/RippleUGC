@@ -49,6 +49,7 @@
  * wall this redesign exists to remove.
  */
 
+import { resolveYouTubeTitle } from "@/lib/planner/youtube-title";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -77,6 +78,7 @@ import {
 import {
   YouTubePostSettings,
   DEFAULT_YOUTUBE_SETTINGS,
+  isYouTubeSettingsValid,
   type YouTubeSettings,
 } from "@/components/posts/YouTubePostSettings";
 import {
@@ -92,6 +94,15 @@ import {
 } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
+import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
+import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
+import {
+  canSeeAutoEditingUi,
+  FINAL_VIDEO_AREA_TITLE,
+  FINAL_VIDEO_AREA_HINT,
+  RAW_CLIPS_AREA_TITLE,
+  rawClipsAreaHint,
+} from "@/lib/editor/send-clips-copy";
 import { safeJson } from "@/lib/safe-json";
 import {
   COMPOSER_STEP_HINTS,
@@ -99,11 +110,13 @@ import {
   blockedReason,
   canAdvance,
   nextStep,
+  platformGapMessage,
   previousStep,
   stepIndex,
   stepsForPath,
   type ComposerPath,
   type ComposerStepId,
+  type PlatformSettingsGap,
 } from "@/lib/planner/composer-steps";
 import type { ReferenceVideoSnapshot } from "@/lib/planner/reference-video";
 
@@ -166,6 +179,11 @@ export function NewVideoComposer({
   onConnectAccounts,
 }: NewVideoComposerProps) {
   const toast = useToast();
+
+  /** Shared by the clips step, the clips area on the video step, and the
+   *  Plan-path fallback note. One fetch (a provider is mounted above on
+   *  /posts/create; the hook fetches for itself anywhere else). */
+  const clipsAccess = useSendClipsAccess();
 
   const [path, setPath] = useState<ComposerPath | null>(null);
   const [step, setStep] = useState<ComposerStepId>("campaign");
@@ -239,19 +257,114 @@ export function NewVideoComposer({
   );
 
   /**
+   * The YouTube settings that WILL be sent for an account the user never
+   * opened Advanced settings for. One helper, used by the gate, by the render
+   * and by the submit body — a gate that validates a different object from
+   * the one it sends is not a gate.
+   */
+  const resolveYouTube = useCallback(
+    (accountId: string): YouTubeSettings =>
+      youtubeByAccount[accountId] ?? {
+        ...DEFAULT_YOUTUBE_SETTINGS,
+        // A YouTube title is SINGLE-LINE. `caption.slice(0, 95)` seeded it from
+        // the raw caption, so a two-paragraph caption pushed its second
+        // paragraph — newline and all — into the title field. resolveYouTubeTitle
+        // takes the caption's FIRST LINE, which is what YouTubePostSettings'
+        // docblock always claimed this did, and falls back to the filename.
+        title: resolveYouTubeTitle({ caption }),
+      },
+    [youtubeByAccount, caption],
+  );
+
+  /**
+   * Selected accounts whose per-platform settings are not submittable yet.
+   *
+   * This is what turns the late, unfollowable "…under Advanced settings"
+   * toast into a block on the step that HAS Advanced settings — see the
+   * `canAdvance` docblock in lib/planner/composer-steps.ts.
+   *
+   * The TikTok split matters. `isTikTokSettingsValid` is one boolean over two
+   * different situations, and they need different sentences:
+   *   - privacy cleared     → the user must choose (the owner's bug). TikTok
+   *                           forbids a default here, so there is nothing to
+   *                           fall back to — the CSG reviewer checks it.
+   *   - options unknown     → creator_info is in flight or failed. Asking
+   *                           someone to "pick" from a list that has not
+   *                           arrived is the same unfollowable instruction in
+   *                           a new costume.
+   * Instagram is absent on purpose: its settings are ALWAYS valid (a missing
+   * entry just publishes a normal reel), so it has no late-failure shape.
+   */
+  const settingsGaps = useMemo<ReadonlyArray<PlatformSettingsGap>>(() => {
+    const gaps: PlatformSettingsGap[] = [];
+    for (const a of tiktokSelected) {
+      const s = tiktokByAccount[a.id];
+      if (s && isTikTokSettingsValid(s)) continue;
+      gaps.push({
+        reason:
+          s && !s.privacyLevel ? "tiktok-privacy" : "tiktok-capabilities",
+        username: a.username,
+      });
+    }
+    for (const a of youtubeSelected) {
+      const s = resolveYouTube(a.id);
+      if (isYouTubeSettingsValid(s)) continue;
+      gaps.push({
+        reason: s.madeForKids === null ? "youtube-kids" : "youtube-title",
+        username: a.username,
+      });
+    }
+    return gaps;
+    // `tiktokSelected` / `youtubeSelected` are re-filtered every render, so
+    // this memo re-runs every render. That is cheap and correct; what must
+    // NOT churn is the effect below, which keys off the string instead.
+  }, [tiktokSelected, tiktokByAccount, youtubeSelected, resolveYouTube]);
+
+  /** Stable identity for the gap SET — the effect's real dependency. */
+  const settingsGapKey = settingsGaps
+    .map((g) => `${g.reason}:${g.username}`)
+    .join("|");
+
+  /**
    * The flow's SHAPE is data-dependent: the campaign step exists only when
    * choosing one is a real decision. Memoised so the "current step fell out of
    * the flow" guard below has stable deps.
    */
   const flowOptions = useMemo(
-    () => ({ campaignCount: campaigns.length }),
-    [campaigns.length],
+    () => ({
+      campaignCount: campaigns.length,
+      // The Plan path's clips step exists only for a creator who can actually
+      // hand off — an assigned editor AND their own auto-editing switch on.
+      // While the access fetch is in flight this is false, so the flow starts
+      // as today's and GAINS a step rather than showing one that leads
+      // nowhere. The "current step fell out of the flow" guard below already
+      // handles a step list that changes under it.
+      autoEditingAvailable:
+        clipsAccess.status === "ready" &&
+        canSeeAutoEditingUi(
+          clipsAccess.hasAssignedEditor,
+          clipsAccess.autoEditingEnabled,
+        ),
+    }),
+    [
+      campaigns.length,
+      clipsAccess.status,
+      clipsAccess.hasAssignedEditor,
+      clipsAccess.autoEditingEnabled,
+    ],
   );
   const steps = useMemo(
     () => (path ? stepsForPath(path, flowOptions) : []),
     [path, flowOptions],
   );
-  const state = { campaignId, videoId, caption, accountIds, scheduledAt };
+  const state = {
+    campaignId,
+    videoId,
+    caption,
+    accountIds,
+    scheduledAt,
+    settingsGaps,
+  };
   const isLastStep = path !== null && nextStep(path, step, flowOptions) === null;
 
   // Auto-pick the only campaign there is — a picker with one option is not a
@@ -285,6 +398,20 @@ export function NewVideoComposer({
     setHashtags(campaign?.defaultHashtags?.trim() ?? "");
   }, [campaign]);
 
+  // Reveal Advanced settings whenever the SET of incomplete platform settings
+  // changes. The disclosure is what the block on this step points at, and a
+  // pointer at something collapsed is half an instruction — worse, TikTok's
+  // privacy list is only fetched by `TikTokPostSettings`, which does not
+  // mount while the disclosure is shut, so leaving it closed would block the
+  // step on data that can never arrive.
+  //
+  // Keyed on the STRING, not the array: `settingsGaps` is rebuilt every
+  // render, so an array dep would re-open the panel on every render and the
+  // user could never collapse it again.
+  useEffect(() => {
+    if (settingsGapKey) setAdvancedOpen(true);
+  }, [settingsGapKey]);
+
   // TikTok settings must EXIST for every selected TikTok account — the server
   // 400s a target without them (it has no safe default; TikTok's content
   // sharing guidelines forbid one).
@@ -301,6 +428,37 @@ export function NewVideoComposer({
       return changed ? next : prev;
     });
   }, [tiktokSelected]);
+
+  // ─── Pre-flight errors ────────────────────────────────────────────────────
+
+  /**
+   * Toast a PRE-FLIGHT verdict at most once per state.
+   *
+   * The owner's screenshot is two identical error toasts stacked. The toast
+   * layer appends unconditionally (lib/toast-context.tsx `addToast`), so
+   * pressing a button that fails the same check twice queues the same
+   * sentence twice. A pre-flight verdict is a pure function of state the user
+   * has not changed, so the repeat carries no new information.
+   *
+   * Deliberately NOT applied to server or network errors below: those are a
+   * fresh event every time, and swallowing the second one would make a retry
+   * look like it did nothing.
+   */
+  const lastPreflightErrorRef = useRef<string | null>(null);
+  const preflightError = useCallback(
+    (message: string) => {
+      if (lastPreflightErrorRef.current === message) return;
+      lastPreflightErrorRef.current = message;
+      toast.error(message);
+    },
+    [toast],
+  );
+  // Anything a pre-flight check reads changing makes the old verdict stale —
+  // so the next failure is allowed to speak, even if it says the same words.
+  // This is what keeps the guard above from being a permanent mute.
+  useEffect(() => {
+    lastPreflightErrorRef.current = null;
+  }, [step, accountIds, scheduledAt, tiktokByAccount, youtubeByAccount]);
 
   // ─── Draft lifecycle ──────────────────────────────────────────────────────
 
@@ -418,26 +576,31 @@ export function NewVideoComposer({
   const handleFinish = useCallback(async () => {
     if (submittingRef.current) return;
 
+    // BELT AND BRACES. `canAdvance("platforms", …)` should make both of these
+    // unreachable — they are re-checked because a client-side gate is not a
+    // proof, and because the server 400s either way. What changed is the
+    // RECOVERY: the controls they name live on the platforms step, so this
+    // sends the user back to that step instead of opening a disclosure on a
+    // screen they left three clicks ago. A late failure that strands someone
+    // is the bug being fixed here; leaving a second copy of it would be
+    // pointless.
     if (accountIds.length === 0) {
-      toast.error("Pick at least one account.");
+      setStep("platforms");
+      preflightError("Pick at least one account.");
       return;
     }
+    const gap = settingsGaps[0];
+    if (gap) {
+      setStep("platforms");
+      setAdvancedOpen(true);
+      preflightError(platformGapMessage(gap));
+      return;
+    }
+    // The date control IS on this step, so this one stays put.
     const when = new Date(scheduledAt);
     if (Number.isNaN(when.getTime()) || when <= new Date()) {
-      toast.error("Pick a schedule time in the future.");
+      preflightError("Pick a schedule time in the future.");
       return;
-    }
-    // Mirror the server's TikTok gate client-side so the user sees WHICH
-    // account is incomplete instead of a generic 400 after a round-trip.
-    for (const a of tiktokSelected) {
-      const s = tiktokByAccount[a.id];
-      if (!s || !isTikTokSettingsValid(s)) {
-        setAdvancedOpen(true);
-        toast.error(
-          `TikTok @${a.username}: pick who can view this post under Advanced settings.`,
-        );
-        return;
-      }
     }
 
     submittingRef.current = true;
@@ -461,13 +624,7 @@ export function NewVideoComposer({
       }
       if (youtubeSelected.length > 0) {
         body.youtubeSettings = Object.fromEntries(
-          youtubeSelected.map((a) => [
-            a.id,
-            youtubeByAccount[a.id] ?? {
-              ...DEFAULT_YOUTUBE_SETTINGS,
-              title: caption.slice(0, 95),
-            },
-          ]),
+          youtubeSelected.map((a) => [a.id, resolveYouTube(a.id)]),
         );
       }
       if (instagramSelected.length > 0) {
@@ -511,13 +668,15 @@ export function NewVideoComposer({
     instagramByAccount,
     instagramSelected,
     onCreated,
+    preflightError,
     resetAll,
+    resolveYouTube,
     scheduledAt,
+    settingsGaps,
     tiktokByAccount,
     tiktokSelected,
     toast,
     videoId,
-    youtubeByAccount,
     youtubeSelected,
   ]);
 
@@ -645,20 +804,97 @@ export function NewVideoComposer({
             />
           )}
 
+          {/* ── TWO AREAS, NOT ONE CONTROL ────────────────────────────────
+              Owner 2026-08-18: *"there should be an area for clips uplaod vs
+              final video upload it should be differentiated"*. The upload box
+              and the hand-off button used to sit in one unlabelled stack, so
+              a finished cut and raw footage looked like the same thing. Each
+              now sits in its own headed area that says what happens to the
+              file. The clips area is absent entirely when this creator cannot
+              hand off (no assigned editor, or auto editing switched off) —
+              there is nothing to differentiate FROM in that case. */}
           {step === "video" && (
-            <VideoStep
-              videoId={videoId}
-              videoName={videoName}
-              uploading={uploading}
-              uploadPct={uploadPct}
-              fileInputRef={fileInputRef}
-              onPick={(f) => void handleFile(f)}
-              onCancel={() => uploadAbortRef.current?.abort()}
-              onClear={() => {
-                setVideoId(null);
-                setVideoName("");
-              }}
-            />
+            <div className="space-y-4">
+              <UploadArea
+                testId="composer-final-video-area"
+                title={FINAL_VIDEO_AREA_TITLE}
+                hint={FINAL_VIDEO_AREA_HINT}
+              >
+                <VideoStep
+                  videoId={videoId}
+                  videoName={videoName}
+                  uploading={uploading}
+                  uploadPct={uploadPct}
+                  fileInputRef={fileInputRef}
+                  onPick={(f) => void handleFile(f)}
+                  onCancel={() => uploadAbortRef.current?.abort()}
+                  onClear={() => {
+                    setVideoId(null);
+                    setVideoName("");
+                  }}
+                />
+              </UploadArea>
+
+              {/* Gated on the creator's OWN switch only, NOT on
+                  `autoEditingAvailable`. A creator with no assigned editor
+                  must still see this area: the control inside renders
+                  disabled with SEND_CLIPS_NO_EDITOR_REASON beside it, and
+                  hiding the heading would hide the explanation with it.
+                  Only the toggle takes the whole thing away. */}
+              {clipsAccess.autoEditingEnabled && (
+                <UploadArea
+                  testId="composer-raw-clips-area"
+                  title={RAW_CLIPS_AREA_TITLE}
+                  hint={rawClipsAreaHint(clipsAccess.editorName)}
+                >
+                  <SendClipsToEditorButton
+                    postId={postId}
+                    videoIdToAttach={videoId}
+                    ensurePostId={ensureDraft}
+                    creativePhase="NOT_STARTED"
+                    hasVideo={Boolean(videoId)}
+                    size="panel"
+                  />
+                </UploadArea>
+              )}
+            </div>
+          )}
+
+          {/* PLAN path only, and only for a creator who can hand off — see
+              the `clips` step in lib/planner/composer-steps.ts. This is the
+              step the Plan flow never had (owner 2026-08-18: *"for the plan
+              flow I still dont see the page for uploading clips for auto
+              editing"*). Same two pieces as the clips AREA above, given a
+              screen of their own because on this path there is no finished
+              video to sit beside. */}
+          {step === "clips" && (
+            <UploadArea
+              testId="composer-clips-step-area"
+              title={RAW_CLIPS_AREA_TITLE}
+              hint={rawClipsAreaHint(clipsAccess.editorName)}
+            >
+              <VideoStep
+                videoId={videoId}
+                videoName={videoName}
+                uploading={uploading}
+                uploadPct={uploadPct}
+                fileInputRef={fileInputRef}
+                onPick={(f) => void handleFile(f)}
+                onCancel={() => uploadAbortRef.current?.abort()}
+                onClear={() => {
+                  setVideoId(null);
+                  setVideoName("");
+                }}
+              />
+              <SendClipsToEditorButton
+                postId={postId}
+                videoIdToAttach={videoId}
+                ensurePostId={ensureDraft}
+                creativePhase="NOT_STARTED"
+                hasVideo={Boolean(videoId)}
+                size="panel"
+              />
+            </UploadArea>
           )}
 
           {step === "reference" && (
@@ -740,9 +976,8 @@ export function NewVideoComposer({
               youtubeSelected={youtubeSelected}
               instagramSelected={instagramSelected}
               tiktokByAccount={tiktokByAccount}
-              youtubeByAccount={youtubeByAccount}
+              resolveYouTube={resolveYouTube}
               instagramByAccount={instagramByAccount}
-              caption={caption}
               setTiktokByAccount={setTiktokByAccount}
               setYoutubeByAccount={setYoutubeByAccount}
               setInstagramByAccount={setInstagramByAccount}
@@ -760,6 +995,15 @@ export function NewVideoComposer({
                 Times are in your timezone. You can move it later by dragging
                 the row in the Planner.
               </p>
+              {/* PLAN path only. The Plan flow has no video step by design
+                  (lib/planner/composer-steps.ts: campaign → reference →
+                  caption → platforms → schedule), so a creator plans a video
+                  and never sees the words "upload clips" anywhere in the flow
+                  — the owner's report, 2026-08-18. This says where the upload
+                  lives instead of leaving the flow silent about it. */}
+              {path === "plan" && !flowOptions.autoEditingAvailable && (
+                <PlanFlowEditorHandoffNote />
+              )}
             </div>
           )}
         </div>
@@ -875,6 +1119,33 @@ function PathCard({
       <span className="text-base font-semibold text-themed">{title}</span>
       <span className="text-sm text-themed-muted">{subtitle}</span>
     </button>
+  );
+}
+
+/**
+ * A headed upload area. The heading is the whole point: it is what makes
+ * "final video" and "raw clips" two different things instead of one box.
+ */
+function UploadArea({
+  testId,
+  title,
+  hint,
+  children,
+}: {
+  readonly testId: string;
+  readonly title: string;
+  readonly hint: string;
+  readonly children: React.ReactNode;
+}) {
+  return (
+    <section
+      data-testid={testId}
+      className="rounded-2xl border border-themed p-4"
+    >
+      <h3 className="text-sm font-semibold text-themed">{title}</h3>
+      <p className="mt-0.5 mb-3 text-xs text-themed-dim">{hint}</p>
+      {children}
+    </section>
   );
 }
 
@@ -1109,9 +1380,8 @@ function PlatformsStep({
   youtubeSelected,
   instagramSelected,
   tiktokByAccount,
-  youtubeByAccount,
+  resolveYouTube,
   instagramByAccount,
-  caption,
   setTiktokByAccount,
   setYoutubeByAccount,
   setInstagramByAccount,
@@ -1127,9 +1397,9 @@ function PlatformsStep({
   readonly youtubeSelected: ReadonlyArray<ComposerAccount>;
   readonly instagramSelected: ReadonlyArray<ComposerAccount>;
   readonly tiktokByAccount: Record<string, TikTokSettings>;
-  readonly youtubeByAccount: Record<string, YouTubeSettings>;
+  /** The SAME resolver the gate and the submit body use — see its definition. */
+  readonly resolveYouTube: (accountId: string) => YouTubeSettings;
   readonly instagramByAccount: Record<string, InstagramSettings>;
-  readonly caption: string;
   readonly setTiktokByAccount: React.Dispatch<
     React.SetStateAction<Record<string, TikTokSettings>>
   >;
@@ -1207,8 +1477,11 @@ function PlatformsStep({
       {/* ── Advanced settings (§9 Q32) ──────────────────────────────────
           Per-platform controls are moved BEHIND the fold, not cut. TikTok's
           are load-bearing (the server refuses a TikTok target without them),
-          so the expander opens itself when a TikTok account is selected and
-          its settings are still incomplete — see `handleFinish`. */}
+          so the expander opens itself whenever a selected account's settings
+          are incomplete — the `settingsGapKey` effect in the parent. That
+          effect, not `handleFinish`, is what makes this comment true: the
+          finish handler runs on the SCHEDULE step, where opening a disclosure
+          that lives here reveals nothing. */}
       {hasAdvanced && (
         <div className="rounded-xl border border-themed">
           <button
@@ -1225,8 +1498,28 @@ function PlatformsStep({
               aria-hidden
             />
           </button>
-          {advancedOpen && (
-            <div className="space-y-5 border-t border-themed px-4 py-4">
+          {/* ⚠️ MOUNTED ALWAYS, HIDDEN WHEN COLLAPSED — not `{advancedOpen && …}`.
+              This panel is collapsed by default, and TikTokPostSettings owns
+              the effect that mirrors the account's creator_info
+              privacyLevelOptions onto `settings`. The submit gate
+              (isTikTokSettingsValid) requires that mirror. While the panel was
+              conditionally rendered, collapsed meant UNMOUNTED, the effect
+              never ran, the mirror stayed [] — and Schedule was refused with
+              "pick who can view this post" for a post whose privacy was
+              already Public. Opening the panel then showed Public, because the
+              <select> reads the live creator_info, so the message pointed at a
+              control that was visibly already set. Verified against the live
+              endpoint: it answers privacyLevelOptions
+              ["PUBLIC_TO_EVERYONE","SELF_ONLY"] for a Post-for-Me account, so
+              the data was never the problem — the mount was.
+              `hidden` keeps the children mounted (unlike a conditional), so
+              every per-platform effect runs from first render. */}
+          {(tiktokSelected.length > 0 ||
+            youtubeSelected.length > 0 ||
+            instagramSelected.length > 0) && (
+            <div
+              hidden={!advancedOpen}
+              className="space-y-5 border-t border-themed px-4 py-4">
               {tiktokSelected.map((a) => (
                 <TikTokPostSettings
                   key={a.id}
@@ -1243,12 +1536,7 @@ function PlatformsStep({
                   key={a.id}
                   accountId={a.id}
                   username={a.username}
-                  settings={
-                    youtubeByAccount[a.id] ?? {
-                      ...DEFAULT_YOUTUBE_SETTINGS,
-                      title: caption.slice(0, 95),
-                    }
-                  }
+                  settings={resolveYouTube(a.id)}
                   onChange={(next) =>
                     setYoutubeByAccount((prev) => ({ ...prev, [a.id]: next }))
                   }
@@ -1272,5 +1560,38 @@ function PlatformsStep({
         </div>
       )}
     </div>
+  );
+}
+
+
+/**
+ * The Plan flow's one line about the editor.
+ *
+ * The PLAN path deliberately has no video step, so there is nothing here to
+ * upload and no hand-off to offer yet — a button would be a false affordance.
+ * What was missing was any mention at all: the owner planned a video and
+ * reported *"in the plan flow I didnt see uploading clips nor in the
+ * slideout"*. This closes the flow half of that; the slide-out half is the
+ * now-always-rendered `SendClipsToEditorButton`.
+ *
+ * Gated on `canSeeAutoEditingUi` — the ASSIGNED-EDITOR rule (owner: *"dont
+ * gate it to plans gate it to people with assigned editors"*), NOT
+ * `access.allowed` / `canUseEditing`, which also admits any Pro-tier plan.
+ * A creator with no editor is told nothing here rather than being pointed at
+ * a control that would refuse them; the slide-out is where that refusal is
+ * explained, next to the thing it refuses.
+ */
+function PlanFlowEditorHandoffNote() {
+  const access = useSendClipsAccess();
+  if (access.status !== "ready") return null;
+  if (!canSeeAutoEditingUi(access.hasAssignedEditor, access.autoEditingEnabled))
+    return null;
+  return (
+    <p
+      data-testid="plan-flow-editor-handoff-note"
+      className="rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-xs text-blue-700 dark:text-blue-300"
+    >
+      {`Filming this one yourself? Once it's shot, open the row in your Planner and use "${access.label}" to hand the footage over.`}
+    </p>
   );
 }

@@ -37,6 +37,8 @@ import {
   shouldEnqueueLessonTranscode,
 } from "@/lib/community/lesson-transcode";
 import { enqueueLessonTranscode } from "@/lib/queue";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
+import { navFeatureKeyForCourseKind } from "@/lib/community/course-kind";
 
 const patchSchema = z
   .object({
@@ -60,7 +62,7 @@ async function patchHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { orgId, error } = await requireOrgLeader();
+  const { orgId, userId, error } = await requireOrgLeader();
   if (error) return error;
   const { id } = await params;
 
@@ -68,6 +70,14 @@ async function patchHandler(
   if (!owned) {
     return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
   }
+
+  // The nav key FOLLOWS THE ROW'S KIND, and so this guard has to run AFTER
+  // the ownership lookup that tells us the kind. Recorded calls is a Course
+  // twin with its own nav row and its own toggle: hard-coding "course" here
+  // both left Recorded calls open when it was switched off, and locked
+  // Recorded calls out when Course was switched off.
+  const disabled = await refuseHiddenNavFeature(orgId!, userId!, navFeatureKeyForCourseKind(owned.module.course.kind));
+  if (disabled) return disabled;
 
   const parsed = patchSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
@@ -291,11 +301,23 @@ async function patchHandler(
   // leader's lesson save. The cost of a dropped enqueue is that the row sits at
   // PENDING and the lesson serves its original — i.e. exactly today's
   // behaviour — and scripts/enqueue-lesson-transcodes.ts re-enqueues it.
+  //
+  // The boolean is NOT discarded. `false` means Redis never confirmed the job,
+  // and the DB cannot tell you that: a dropped enqueue and a queued-but-not-yet
+  // -picked-up job leave the row at exactly the same `PENDING`. Without this
+  // line the only symptom is a lesson that stays PENDING forever with nothing
+  // to correlate it to. Logged, never thrown — the PATCH already committed and
+  // the save is what the leader asked for.
   if (attachesNewVideo && parsed.data.videoPath) {
-    await enqueueLessonTranscode({
+    const queued = await enqueueLessonTranscode({
       lessonId: id,
       videoPath: parsed.data.videoPath,
     });
+    if (!queued) {
+      console.warn(
+        `[lesson-transcode] enqueue UNCONFIRMED for lesson ${id} (${parsed.data.videoPath}) — the lesson saved and plays from its original, but no worker may ever transcode it; scripts/enqueue-lesson-transcodes.ts is the recovery path`,
+      );
+    }
   }
 
   // Fresh read, post-commit (reads don't need to be inside the write
@@ -326,7 +348,7 @@ async function deleteHandler(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { orgId, error } = await requireOrgLeader();
+  const { orgId, userId, error } = await requireOrgLeader();
   if (error) return error;
   const { id } = await params;
 
@@ -334,6 +356,14 @@ async function deleteHandler(
   if (!owned) {
     return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
   }
+
+  // The nav key FOLLOWS THE ROW'S KIND, and so this guard has to run AFTER
+  // the ownership lookup that tells us the kind. Recorded calls is a Course
+  // twin with its own nav row and its own toggle: hard-coding "course" here
+  // both left Recorded calls open when it was switched off, and locked
+  // Recorded calls out when Course was switched off.
+  const disabled = await refuseHiddenNavFeature(orgId!, userId!, navFeatureKeyForCourseKind(owned.module.course.kind));
+  if (disabled) return disabled;
 
   // Capture the roadmap steps that REQUIRE this lesson BEFORE deleting it — the
   // join rows cascade away with the lesson, so afterwards there is no way to

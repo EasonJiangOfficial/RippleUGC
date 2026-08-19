@@ -1,0 +1,932 @@
+// @vitest-environment jsdom
+/**
+ * Component tests for OrgCreatorsRoster — the ONE creator roster BOTH
+ * /brand/creators and /community/creators render.
+ *
+ * REPLACES components/brand/__tests__/BrandCreatorsLeaderboard.test.tsx. That
+ * suite pinned the retired brand <table>; every behaviour it guarded is
+ * re-pinned here on the shared card grid (metric columns, the canonical
+ * ranking and its tie-breaks, sorting including the money dimensions, the
+ * status column, the collapsed accounts summary, the whole-row click with its
+ * modifier/drag exclusions, the real name link, the Remove action and its
+ * disabled states, the freshness chip, and the emerald-is-money palette rule),
+ * PLUS the affordances that used to exist only on the community card (About,
+ * per-account @handle chips, the portfolio link, deal chips, the Analytics
+ * action). Losing either side's affordance in the merge would be a regression,
+ * so both sides' guards live here together.
+ *
+ * MONEY is the one lens difference (CR-8): every money assertion below is
+ * paired with a `showEarnings={false}` counterpart proving the community lens
+ * shows no money value, and no money SORT OPTION either.
+ *
+ * framer-motion is mocked to plain elements so the real component logic runs.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import {
+  render,
+  screen,
+  fireEvent,
+  within,
+  cleanup,
+} from "@testing-library/react";
+import {
+  OrgCreatorsRoster,
+  type OrgCreatorsRosterProps,
+} from "@/components/org/OrgCreatorsRoster";
+import type { OrgRosterCreator } from "@/lib/org/roster-row";
+import {
+  BRAND_ONLY_MONEY_SORT_KEYS,
+  CREATOR_MONEY_SORT_COLUMN_LABEL,
+  CREATOR_MONEY_SORT_OPTION_LABEL,
+  CREATOR_SORT_OPTION_LABEL,
+  CREATOR_SORT_PRIMARY_DIR,
+  BRAND_ONLY_MONEY_COLUMNS,
+  SHARED_CREATOR_SORT_KEYS,
+} from "@/lib/org/creator-sort";
+
+// next/navigation router stub — the roster calls useRouter() for the
+// whole-card click navigation. `routerPush` is hoisted so tests can assert
+// which path a card click navigated to.
+const { routerPush } = vi.hoisted(() => ({ routerPush: vi.fn() }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: routerPush, prefetch: vi.fn(), replace: vi.fn() }),
+}));
+
+// framer-motion → plain elements (motion.* are passthrough tags).
+vi.mock("framer-motion", () => {
+  const React = require("react");
+  const cache = new Map<string, unknown>();
+  const passthrough = (tag: string) => {
+    if (!cache.has(tag)) {
+      cache.set(
+        tag,
+        React.forwardRef((props: Record<string, unknown>, ref: unknown) => {
+          const { initial, animate, exit, transition, whileTap, ...rest } =
+            props;
+          return React.createElement(tag, { ...rest, ref });
+        }),
+      );
+    }
+    return cache.get(tag);
+  };
+  return {
+    AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
+    motion: new Proxy({}, { get: (_t, tag: string) => passthrough(tag) }),
+  };
+});
+
+/* -------------------------------------------------------------------------- */
+/* Fixtures + DOM helpers                                                      */
+/* -------------------------------------------------------------------------- */
+
+function creator(
+  over: Partial<OrgRosterCreator> & { id: string },
+): OrgRosterCreator {
+  return {
+    creatorId: over.id,
+    name: over.id,
+    email: `${over.id}@ex.com`,
+    image: null,
+    username: null,
+    totalViews: 0,
+    videoCount: 0,
+    connectedAccountCount: 0,
+    platforms: [],
+    accounts: [],
+    about: { headline: null, bio: null },
+    portfolioUrl: null,
+    publicProfileUrl: null,
+    deals: [],
+    joinedAt: "2024-01-01T00:00:00.000Z",
+    status: null,
+    tracker: {
+      light: null,
+      startDate: null,
+      milestone: null,
+      notes: null,
+      phase: null,
+    },
+    latestEntry: null,
+    totalPaid: 0,
+    ...over,
+  };
+}
+
+/**
+ * Alice: most views (10k). Bob: 5k. Carol: 1k but the most $ paid ($900).
+ * Canonical rank = views desc → Alice #1, Bob #2, Carol #3.
+ */
+function sample(): OrgRosterCreator[] {
+  return [
+    creator({
+      id: "alice",
+      name: "Alice",
+      totalViews: 10000,
+      videoCount: 2,
+      connectedAccountCount: 3,
+      totalPaid: 100,
+      username: "alice_ig",
+    }),
+    creator({
+      id: "bob",
+      name: "Bob",
+      totalViews: 5000,
+      videoCount: 1,
+      connectedAccountCount: 1,
+      totalPaid: 50,
+    }),
+    creator({
+      id: "carol",
+      name: "Carol",
+      totalViews: 1000,
+      videoCount: 4,
+      connectedAccountCount: 2,
+      totalPaid: 900,
+    }),
+  ];
+}
+
+function renderRoster(props: Partial<OrgCreatorsRosterProps> = {}) {
+  return render(
+    <OrgCreatorsRoster
+      orgKind="brand"
+      creators={sample()}
+      showEarnings
+      viewingAs={null}
+      onViewAs={vi.fn()}
+      {...props}
+    />,
+  );
+}
+
+/** The roster's creator CARDS, in DOM order. */
+function cards(): HTMLElement[] {
+  return Array.from(
+    document.querySelectorAll<HTMLElement>(
+      "[role='link'][aria-label$='analytics']",
+    ),
+  );
+}
+
+/** Ordered creator names as rendered (the name link leads each card). */
+function renderedOrder(): string[] {
+  return cards().map(
+    (c) => within(c).getAllByRole("link")[0].textContent ?? "",
+  );
+}
+
+function cardFor(name: string): HTMLElement {
+  const card = cards().find((c) => within(c).queryByText(name));
+  if (!card) throw new Error(`no card for ${name}`);
+  return card;
+}
+
+/** A safe, non-interactive click target inside a card (the metrics line). */
+function metricsLine(card: HTMLElement): HTMLElement {
+  return within(card).getByText(/videos/).closest("p")!;
+}
+
+function sortSelect(): HTMLSelectElement {
+  return screen.getByLabelText("Sort by") as HTMLSelectElement;
+}
+
+beforeEach(() => vi.clearAllMocks());
+
+/* -------------------------------------------------------------------------- */
+/* Rows, metrics, ranking                                                      */
+/* -------------------------------------------------------------------------- */
+
+describe("OrgCreatorsRoster · rows, metrics and the canonical ranking", () => {
+  it("renders one card per creator with every metric the brand table's columns carried", () => {
+    renderRoster();
+
+    expect(cards()).toHaveLength(3);
+    expect(screen.getByText("Alice")).toBeTruthy();
+    expect(screen.getByText("Bob")).toBeTruthy();
+    expect(screen.getByText("Carol")).toBeTruthy();
+
+    const alice = cardFor("Alice");
+    // Videos / views / avg-per-video + accounts + money, all on the card.
+    expect(within(alice).getByText(/2 videos/)).toBeTruthy();
+    expect(within(alice).getByText(/10,000 views/)).toBeTruthy();
+    expect(within(alice).getByText(/5\.0K avg \/ video/)).toBeTruthy();
+    expect(within(alice).getByText(/\$100 paid/)).toBeTruthy();
+    expect(within(alice).getByText(/\$10\.00 CPM/)).toBeTruthy();
+  });
+
+  it("shows the identity subline: the @handle, else the email the brand lens carries", () => {
+    renderRoster();
+    // Alice has a connected handle…
+    expect(within(cardFor("Alice")).getByText("@alice_ig")).toBeTruthy();
+    // …Bob does not, so the brand lens's email stands in.
+    expect(within(cardFor("Bob")).getByText("bob@ex.com")).toBeTruthy();
+  });
+
+  it("ranks creators by total views (desc) — Alice #1, Bob #2, Carol #3", () => {
+    renderRoster();
+
+    expect(renderedOrder()).toEqual(["Alice", "Bob", "Carol"]);
+    const rows = cards();
+    expect(within(rows[0]).getByLabelText("rank 1")).toBeTruthy();
+    expect(within(rows[1]).getByLabelText("rank 2")).toBeTruthy();
+    expect(within(rows[2]).getByLabelText("rank 3")).toBeTruthy();
+  });
+
+  it("breaks view ties by videoCount then earlier join-date", () => {
+    renderRoster({
+      creators: [
+        creator({
+          id: "older",
+          name: "Older",
+          totalViews: 500,
+          videoCount: 2,
+          joinedAt: "2024-01-01T00:00:00.000Z",
+        }),
+        creator({
+          id: "newer",
+          name: "Newer",
+          totalViews: 500,
+          videoCount: 2,
+          joinedAt: "2024-06-01T00:00:00.000Z",
+        }),
+        creator({
+          id: "morevids",
+          name: "MoreVids",
+          totalViews: 500,
+          videoCount: 5,
+          joinedAt: "2024-09-01T00:00:00.000Z",
+        }),
+      ],
+    });
+    expect(renderedOrder()).toEqual(["MoreVids", "Older", "Newer"]);
+  });
+
+  it("breaks a FULL tie (views, videos AND join date) by member id, not input order", () => {
+    // The rank fixture the retired table's suite never had: with everything
+    // equal it fell back to the caller's order, which differs between the two
+    // rosters' reads. Identity decides last, so both surfaces agree.
+    renderRoster({
+      creators: [
+        creator({ id: "cy", name: "Cy", totalViews: 500, videoCount: 2 }),
+        creator({ id: "ada", name: "Ada", totalViews: 500, videoCount: 2 }),
+        creator({ id: "bo", name: "Bo", totalViews: 500, videoCount: 2 }),
+      ],
+    });
+    expect(renderedOrder()).toEqual(["Ada", "Bo", "Cy"]);
+  });
+
+  it("shows avg views per video (views / videoCount)", () => {
+    renderRoster({
+      creators: [
+        creator({ id: "a", name: "Solo", totalViews: 9000, videoCount: 3 }),
+      ],
+    });
+    expect(screen.getByText(/3\.0K avg \/ video/)).toBeTruthy();
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Sorting — the shared contract, plus money only behind showEarnings          */
+/* -------------------------------------------------------------------------- */
+
+describe("OrgCreatorsRoster · sorting", () => {
+  it("offers exactly the SHARED dimensions (both directions, primary first) for a money-free lens", () => {
+    renderRoster({ showEarnings: false });
+
+    const expected = SHARED_CREATOR_SORT_KEYS.flatMap((key) =>
+      CREATOR_SORT_PRIMARY_DIR[key] === "asc"
+        ? [`${key}:asc`, `${key}:desc`]
+        : [`${key}:desc`, `${key}:asc`],
+    );
+    expect(Array.from(sortSelect().options).map((o) => o.value)).toEqual(
+      expected,
+    );
+    expect(Array.from(sortSelect().options).map((o) => o.textContent)).toEqual(
+      expected.map((v) => {
+        const [k, d] = v.split(":") as [
+          (typeof SHARED_CREATOR_SORT_KEYS)[number],
+          "asc" | "desc",
+        ];
+        return CREATOR_SORT_OPTION_LABEL[k][d];
+      }),
+    );
+  });
+
+  it("appends the MONEY dimensions — and only those — when showEarnings is on", () => {
+    renderRoster({ showEarnings: true });
+
+    const values = Array.from(sortSelect().options).map((o) => o.value);
+    const shared = SHARED_CREATOR_SORT_KEYS.flatMap((key) =>
+      CREATOR_SORT_PRIMARY_DIR[key] === "asc"
+        ? [`${key}:asc`, `${key}:desc`]
+        : [`${key}:desc`, `${key}:asc`],
+    );
+    const money = BRAND_ONLY_MONEY_SORT_KEYS.flatMap((k) => [
+      `${k}:desc`,
+      `${k}:asc`,
+    ]);
+    expect(values).toEqual([...shared, ...money]);
+    // The extra dimensions really are only money, named once in the contract.
+    expect(
+      BRAND_ONLY_MONEY_SORT_KEYS.map((k) => CREATOR_MONEY_SORT_COLUMN_LABEL[k])
+        .slice()
+        .sort(),
+    ).toEqual([...BRAND_ONLY_MONEY_COLUMNS].sort());
+  });
+
+  it("re-sorts by Total Paid while the rank badge stays on the canonical ranking", () => {
+    renderRoster();
+
+    fireEvent.change(sortSelect(), { target: { value: "paid:desc" } });
+    expect(renderedOrder()).toEqual(["Carol", "Alice", "Bob"]);
+
+    // Carol leads the grid but is still canonically rank #3.
+    const first = cards()[0];
+    expect(within(first).getByText("Carol")).toBeTruthy();
+    expect(within(first).getByLabelText("rank 3")).toBeTruthy();
+  });
+
+  it("reverses when the opposite direction of the same dimension is picked", () => {
+    renderRoster();
+    fireEvent.change(sortSelect(), { target: { value: "paid:desc" } });
+    expect(renderedOrder()).toEqual(["Carol", "Alice", "Bob"]);
+    fireEvent.change(sortSelect(), { target: { value: "paid:asc" } });
+    expect(renderedOrder()).toEqual(["Bob", "Alice", "Carol"]);
+  });
+
+  it("defaults to the canonical ordering (most views), matching the rank badges", () => {
+    renderRoster();
+    expect(sortSelect().value).toBe("views:desc");
+    expect(renderedOrder()).toEqual(["Alice", "Bob", "Carol"]);
+  });
+
+  it("sorts by name, by videos and by accounts", () => {
+    renderRoster();
+    fireEvent.change(sortSelect(), { target: { value: "name:asc" } });
+    expect(renderedOrder()).toEqual(["Alice", "Bob", "Carol"]);
+    fireEvent.change(sortSelect(), { target: { value: "name:desc" } });
+    expect(renderedOrder()).toEqual(["Carol", "Bob", "Alice"]);
+    fireEvent.change(sortSelect(), { target: { value: "videos:desc" } });
+    expect(renderedOrder()).toEqual(["Carol", "Alice", "Bob"]);
+    fireEvent.change(sortSelect(), { target: { value: "accounts:desc" } });
+    expect(renderedOrder()).toEqual(["Alice", "Carol", "Bob"]);
+  });
+
+  it("sorts by CPM with no-views rows sinking to the bottom (both directions)", () => {
+    renderRoster({
+      creators: [
+        creator({
+          id: "cheap",
+          name: "Cheap",
+          totalViews: 100000,
+          totalPaid: 100,
+        }), // $1.00
+        creator({
+          id: "pricey",
+          name: "Pricey",
+          totalViews: 1000,
+          totalPaid: 100,
+        }), // $100.00
+        creator({ id: "nov", name: "Nov", totalViews: 0, totalPaid: 50 }), // null
+      ],
+    });
+
+    fireEvent.change(sortSelect(), { target: { value: "cpm:desc" } });
+    expect(renderedOrder()).toEqual(["Pricey", "Cheap", "Nov"]);
+    fireEvent.change(sortSelect(), { target: { value: "cpm:asc" } });
+    // Nulls ALWAYS sink, both directions.
+    expect(renderedOrder()).toEqual(["Cheap", "Pricey", "Nov"]);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* MONEY is the only lens difference (CR-8)                                    */
+/* -------------------------------------------------------------------------- */
+
+describe("OrgCreatorsRoster · money renders ONLY behind showEarnings (CR-8)", () => {
+  it("renders Total Paid and CPM on the brand lens", () => {
+    renderRoster({ showEarnings: true });
+    expect(screen.getByText(/\$100 paid/)).toBeTruthy();
+    expect(screen.getAllByText(/CPM/).length).toBeGreaterThan(0);
+  });
+
+  it("renders NO money value at all on the money-free lens", () => {
+    renderRoster({ showEarnings: false });
+    expect(screen.queryByText(/paid/i)).toBeNull();
+    expect(screen.queryByText(/CPM/)).toBeNull();
+    expect(screen.queryByText(/\$/)).toBeNull();
+    // …while the money-free metrics all still render.
+    expect(screen.getByText(/10,000 views/)).toBeTruthy();
+  });
+
+  it("offers no money SORT option on the money-free lens either", () => {
+    renderRoster({ showEarnings: false });
+    const values = Array.from(sortSelect().options).map((o) => o.value);
+    for (const key of BRAND_ONLY_MONEY_SORT_KEYS) {
+      expect(values.some((v) => v.startsWith(`${key}:`))).toBe(false);
+    }
+    const labels = Array.from(sortSelect().options).map((o) => o.textContent);
+    for (const key of BRAND_ONLY_MONEY_SORT_KEYS) {
+      expect(labels).not.toContain(CREATOR_MONEY_SORT_OPTION_LABEL[key].desc);
+    }
+  });
+
+  it("defaults to money-free — a page must opt IN to earnings", () => {
+    render(
+      <OrgCreatorsRoster
+        orgKind="community"
+        creators={sample()}
+        viewingAs={null}
+        onViewAs={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText(/paid/i)).toBeNull();
+    expect(screen.queryByText(/CPM/)).toBeNull();
+  });
+
+  it("renders CPM per creator and '-' for a creator with no views", () => {
+    renderRoster();
+    expect(within(cardFor("Alice")).getByText(/\$10\.00 CPM/)).toBeTruthy();
+    expect(within(cardFor("Carol")).getByText(/\$900\.00 CPM/)).toBeTruthy();
+
+    cleanup();
+    renderRoster({
+      creators: [
+        creator({ id: "n", name: "NoViews", totalViews: 0, totalPaid: 40 }),
+      ],
+    });
+    expect(screen.getByText(/- CPM/)).toBeTruthy();
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Actions                                                                     */
+/* -------------------------------------------------------------------------- */
+
+describe("OrgCreatorsRoster · per-card actions", () => {
+  it("fires onViewAs with the creatorId when 'View as' is clicked", () => {
+    const onViewAs = vi.fn();
+    renderRoster({ onViewAs });
+
+    fireEvent.click(
+      within(cardFor("Bob")).getByRole("button", { name: /view as/i }),
+    );
+    expect(onViewAs).toHaveBeenCalledTimes(1);
+    expect(onViewAs).toHaveBeenCalledWith("bob");
+  });
+
+  it("disables every View-as button during impersonation", () => {
+    renderRoster({ viewingAs: "alice" });
+    const buttons = screen.getAllByRole("button", { name: /view as/i });
+    expect(buttons).toHaveLength(3);
+    for (const b of buttons) expect(b).toBeDisabled();
+  });
+
+  it("does NOT render any Remove button by default (canRemove defaults false)", () => {
+    renderRoster();
+    expect(screen.queryAllByRole("button", { name: /^remove/i })).toHaveLength(
+      0,
+    );
+  });
+
+  it("renders a Remove per card and fires onRemove with the creatorId", () => {
+    const onRemove = vi.fn();
+    const onViewAs = vi.fn();
+    renderRoster({ canRemove: true, onRemove, removingId: null, onViewAs });
+
+    expect(screen.getAllByRole("button", { name: /^remove/i })).toHaveLength(3);
+    fireEvent.click(
+      within(cardFor("Bob")).getByRole("button", { name: /^remove/i }),
+    );
+    expect(onRemove).toHaveBeenCalledWith("bob");
+    // Remove opens a dialog — it never starts a view-as session.
+    expect(onViewAs).not.toHaveBeenCalled();
+  });
+
+  it("disables both actions on every card while a removal is in flight", () => {
+    renderRoster({ canRemove: true, onRemove: vi.fn(), removingId: "alice" });
+    for (const b of screen.getAllByRole("button", { name: /view as/i })) {
+      expect(b).toBeDisabled();
+    }
+    for (const b of screen.getAllByRole("button", { name: /^remove/i })) {
+      expect(b).toBeDisabled();
+    }
+  });
+
+  it("renders an Analytics action that opens the member's detail page", () => {
+    renderRoster();
+    fireEvent.click(
+      within(cardFor("Bob")).getByRole("button", { name: /analytics/i }),
+    );
+    expect(routerPush).toHaveBeenCalledWith("/brand/creators/bob");
+  });
+
+  it("keeps the footer action row wrapping so it cannot overflow a narrow card", () => {
+    renderRoster({ canRemove: true, onRemove: vi.fn() });
+    const analytics = within(cardFor("Alice")).getByRole("button", {
+      name: /analytics/i,
+    });
+    const footer = analytics.closest("div")!;
+    expect(footer.className).toMatch(/flex-wrap/);
+    expect(
+      footer.contains(
+        within(cardFor("Alice")).getByRole("button", { name: /view as/i }),
+      ),
+    ).toBe(true);
+    expect(
+      footer.contains(
+        within(cardFor("Alice")).getByRole("button", { name: /^remove/i }),
+      ),
+    ).toBe(true);
+  });
+
+  it("renders the marketplace 'View profile' action only for a listed creator", () => {
+    renderRoster({
+      creators: [
+        creator({ id: "listed", name: "Listed", publicProfileUrl: "/creators/listed" }),
+        creator({ id: "unlisted", name: "Unlisted" }),
+      ],
+    });
+    const link = within(cardFor("Listed")).getByRole("link", {
+      name: /view profile/i,
+    });
+    expect(link.getAttribute("href")).toBe("/creators/listed");
+    expect(
+      within(cardFor("Unlisted")).queryByRole("link", { name: /view profile/i }),
+    ).toBeNull();
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Whole-card navigation                                                       */
+/* -------------------------------------------------------------------------- */
+
+describe("OrgCreatorsRoster · whole-card click → creator detail", () => {
+  it("navigates to the org's own detail route when the card is clicked", () => {
+    renderRoster();
+    fireEvent.click(metricsLine(cardFor("Bob")));
+    expect(routerPush).toHaveBeenCalledTimes(1);
+    expect(routerPush).toHaveBeenCalledWith("/brand/creators/bob");
+  });
+
+  it("uses the COMMUNITY detail route on the community lens (the only orgKind branch)", () => {
+    render(
+      <OrgCreatorsRoster
+        orgKind="community"
+        creators={sample()}
+        viewingAs={null}
+        onViewAs={vi.fn()}
+      />,
+    );
+    fireEvent.click(metricsLine(cardFor("Bob")));
+    expect(routerPush).toHaveBeenCalledWith("/community/creators/bob");
+  });
+
+  it("navigates on Enter and Space (the card is keyboard reachable)", () => {
+    renderRoster();
+    fireEvent.keyDown(cardFor("Bob"), { key: "Enter" });
+    expect(routerPush).toHaveBeenCalledWith("/brand/creators/bob");
+    fireEvent.keyDown(cardFor("Carol"), { key: " " });
+    expect(routerPush).toHaveBeenCalledWith("/brand/creators/carol");
+  });
+
+  it("ignores modifier clicks (cmd/ctrl/shift/alt = new-tab intent)", () => {
+    renderRoster();
+    const target = metricsLine(cardFor("Bob"));
+    fireEvent.click(target, { metaKey: true });
+    fireEvent.click(target, { ctrlKey: true });
+    fireEvent.click(target, { shiftKey: true });
+    fireEvent.click(target, { altKey: true });
+    expect(routerPush).not.toHaveBeenCalled();
+  });
+
+  it("ignores a press-drag-release (text selection, not navigation)", () => {
+    renderRoster();
+    const target = metricsLine(cardFor("Bob"));
+    // Press at x=10, release/click at x=60 — a 50px drag.
+    fireEvent.mouseDown(target, { clientX: 10, clientY: 10 });
+    fireEvent.click(target, { clientX: 60, clientY: 10 });
+    expect(routerPush).not.toHaveBeenCalled();
+    // A stationary press-release still navigates.
+    fireEvent.mouseDown(target, { clientX: 10, clientY: 10 });
+    fireEvent.click(target, { clientX: 12, clientY: 11 });
+    expect(routerPush).toHaveBeenCalledTimes(1);
+    expect(routerPush).toHaveBeenCalledWith("/brand/creators/bob");
+  });
+
+  it("keeps the name as a REAL link to the same detail page (no double-nav)", () => {
+    renderRoster();
+    const aliceLink = screen.getByRole("link", { name: "Alice" });
+    expect(aliceLink.getAttribute("href")).toBe("/brand/creators/alice");
+    // jsdom does not implement navigation; preventDefault only cancels the
+    // browser default, so the app's propagation-stop is still exercised.
+    aliceLink.addEventListener("click", (e) => e.preventDefault());
+    fireEvent.click(aliceLink);
+    expect(routerPush).not.toHaveBeenCalled();
+  });
+
+  it("does NOT navigate when 'View as' or 'Remove' is clicked (actions win)", () => {
+    const onRemove = vi.fn();
+    const onViewAs = vi.fn();
+    renderRoster({ canRemove: true, onRemove, onViewAs });
+
+    fireEvent.click(
+      within(cardFor("Bob")).getByRole("button", { name: /view as/i }),
+    );
+    expect(onViewAs).toHaveBeenCalledWith("bob");
+    fireEvent.click(
+      within(cardFor("Carol")).getByRole("button", { name: /^remove/i }),
+    );
+    expect(onRemove).toHaveBeenCalledWith("carol");
+    expect(routerPush).not.toHaveBeenCalled();
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Connected accounts — collapsed summary + handle chips                       */
+/* -------------------------------------------------------------------------- */
+
+describe("OrgCreatorsRoster · connected-account chips collapse", () => {
+  function manyAccounts() {
+    return [
+      ...Array.from({ length: 5 }, (_, i) => ({
+        platform: "INSTAGRAM",
+        username: `ig${i + 1}`,
+        profileUrl: null,
+      })),
+      ...Array.from({ length: 6 }, (_, i) => ({
+        platform: "TIKTOK",
+        username: `tt${i + 1}`,
+        profileUrl: null,
+      })),
+      ...Array.from({ length: 3 }, (_, i) => ({
+        platform: "YOUTUBE",
+        username: `yt${i + 1}`,
+        profileUrl: null,
+      })),
+    ];
+  }
+
+  function withAccounts() {
+    return renderRoster({
+      creators: [
+        creator({ id: "alice", name: "Alice", accounts: manyAccounts() }),
+        creator({
+          id: "bob",
+          name: "Bob",
+          accounts: [
+            { platform: "TIKTOK", username: "bob_tt", profileUrl: null },
+          ],
+        }),
+      ],
+    });
+  }
+
+  it("collapses to a platform-icon + count summary and hides individual handles", () => {
+    withAccounts();
+    const toggle = screen.getByRole("button", {
+      name: /show connected accounts for alice/i,
+    });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByText(/IG ×5/)).toBeTruthy();
+    expect(screen.getByText(/TT ×6/)).toBeTruthy();
+    expect(screen.getByText(/YT ×3/)).toBeTruthy();
+    expect(screen.getByText(/14 accounts/)).toBeTruthy();
+    expect(screen.queryByText("@ig1")).toBeNull();
+  });
+
+  it("reveals every handle chip on click, and the toggle label flips to Hide", () => {
+    withAccounts();
+    const toggle = screen.getByRole("button", {
+      name: /show connected accounts for alice/i,
+    });
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    for (const handle of ["@ig1", "@ig5", "@tt1", "@tt6", "@yt1", "@yt3"]) {
+      expect(screen.getByText(handle)).toBeTruthy();
+    }
+    fireEvent.click(toggle);
+    expect(screen.queryByText("@ig1")).toBeNull();
+  });
+
+  it("links a handle chip to its resolved profile URL when there is one", () => {
+    renderRoster({
+      creators: [
+        creator({
+          id: "alice",
+          name: "Alice",
+          accounts: [
+            {
+              platform: "INSTAGRAM",
+              username: "alice_ig",
+              profileUrl: "https://instagram.com/alice_ig",
+            },
+            { platform: "TIKTOK", username: "alice_tt", profileUrl: null },
+          ],
+        }),
+      ],
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: /show connected accounts for alice/i }),
+    );
+    const link = screen.getByRole("link", {
+      name: /open @alice_ig on INSTAGRAM/i,
+    });
+    expect(link.getAttribute("href")).toBe("https://instagram.com/alice_ig");
+    expect(link.getAttribute("target")).toBe("_blank");
+    // The handle with no resolvable URL renders as plain text, not a dead link.
+    expect(
+      screen.queryByRole("link", { name: /open @alice_tt/i }),
+    ).toBeNull();
+  });
+
+  it("does not navigate the card when the accounts toggle is clicked", () => {
+    withAccounts();
+    fireEvent.click(
+      screen.getByRole("button", { name: /show connected accounts for alice/i }),
+    );
+    expect(routerPush).not.toHaveBeenCalled();
+  });
+
+  it("expands cards independently — Alice open does not open Bob", () => {
+    withAccounts();
+    fireEvent.click(
+      screen.getByRole("button", { name: /show connected accounts for alice/i }),
+    );
+    expect(
+      screen
+        .getByRole("button", { name: /hide connected accounts for alice/i })
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(
+      screen
+        .getByRole("button", { name: /show connected accounts for bob/i })
+        .getAttribute("aria-expanded"),
+    ).toBe("false");
+  });
+
+  it("renders no toggle at all for a creator with zero connected accounts", () => {
+    renderRoster({
+      creators: [creator({ id: "alice", name: "Alice", accounts: [] })],
+    });
+    expect(
+      screen.queryByRole("button", { name: /connected accounts for alice/i }),
+    ).toBeNull();
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* About / portfolio / deals — the community card's content, kept              */
+/* -------------------------------------------------------------------------- */
+
+describe("OrgCreatorsRoster · About, portfolio and deals", () => {
+  it("renders the creator-written About, headline and bio", () => {
+    renderRoster({
+      creators: [
+        creator({
+          id: "alice",
+          name: "Alice",
+          about: { headline: "UGC for beauty", bio: "I make skincare demos." },
+        }),
+      ],
+    });
+    expect(screen.getByText("UGC for beauty")).toBeTruthy();
+    expect(screen.getByText("I make skincare demos.")).toBeTruthy();
+  });
+
+  it("renders nothing when a creator has written no About", () => {
+    renderRoster({
+      creators: [creator({ id: "alice", name: "Alice" })],
+    });
+    expect(screen.queryByText(/no about yet/i)).toBeNull();
+  });
+
+  it("renders the portfolio link only when one resolved", () => {
+    renderRoster({
+      creators: [
+        creator({ id: "with", name: "With", portfolioUrl: "/creators/with" }),
+        creator({ id: "without", name: "Without" }),
+      ],
+    });
+    const link = within(cardFor("With")).getByRole("link", {
+      name: /portfolio/i,
+    });
+    expect(link.getAttribute("href")).toBe("/creators/with");
+    expect(
+      within(cardFor("Without")).queryByRole("link", { name: /portfolio/i }),
+    ).toBeNull();
+  });
+
+  it("renders active deal chips, collapsing beyond three to '+N more'", () => {
+    renderRoster({
+      creators: [
+        creator({
+          id: "alice",
+          name: "Alice",
+          deals: [
+            { campaignName: "C1", brandName: "B1" },
+            { campaignName: "C2", brandName: "B2" },
+            { campaignName: "C3", brandName: "B3" },
+            { campaignName: "C4", brandName: "B4" },
+          ],
+        }),
+      ],
+    });
+    expect(screen.getByText("C1 — B1")).toBeTruthy();
+    expect(screen.getByText("C3 — B3")).toBeTruthy();
+    expect(screen.queryByText("C4 — B4")).toBeNull();
+    expect(screen.getByText("+1 more")).toBeTruthy();
+  });
+
+  it("renders nothing when a creator is on no active campaigns", () => {
+    renderRoster({ creators: [creator({ id: "alice", name: "Alice" })] });
+    expect(screen.queryByText(/no active campaigns/i)).toBeNull();
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Progress-log freshness                                                      */
+/* -------------------------------------------------------------------------- */
+
+describe("OrgCreatorsRoster · progress-log freshness", () => {
+  it("shows 'Logged today' when the latest entry is today's UTC day", () => {
+    const today = new Date().toISOString().slice(0, 10);
+    renderRoster({
+      creators: [
+        creator({
+          id: "alice",
+          name: "Alice",
+          latestEntry: {
+            authorRole: "MEMBER",
+            entryDate: `${today}T00:00:00.000Z`,
+            bodyPreview: "Posted a reel",
+          },
+        }),
+      ],
+    });
+    expect(screen.getByText("Logged today")).toBeInTheDocument();
+  });
+
+  it("shows an amber 'Last update Nd ago' once stale (≥3 days)", () => {
+    const stale = new Date(Date.now() - 4 * 86_400_000).toISOString();
+    renderRoster({
+      creators: [
+        creator({
+          id: "alice",
+          name: "Alice",
+          latestEntry: {
+            authorRole: "LEADER",
+            entryDate: stale,
+            bodyPreview: "Checked in",
+          },
+        }),
+      ],
+    });
+    const chip = screen.getByText(/Last update 4d ago/i);
+    expect(chip.className).toMatch(/amber/);
+  });
+
+  it("renders nothing when the creator has never posted", () => {
+    renderRoster();
+    expect(screen.queryByText(/no updates yet/i)).toBeNull();
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Palette discipline                                                          */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Emerald is this roster's MONEY accent (the Total Paid DollarSign, the
+ * earnings KPI). The retired brand table once gave the creator-name link an
+ * emerald hover, so hovering a name read as a money affordance. Derived from
+ * the RENDERED tree rather than the source string, so a comment mentioning
+ * emerald can never satisfy (or trip) it.
+ */
+describe("OrgCreatorsRoster · emerald is the money accent, not a link accent", () => {
+  it("the creator-name link uses the shared blue link hover, never emerald", () => {
+    renderRoster();
+    const nameLink = screen.getByRole("link", { name: "Alice" });
+    expect(nameLink.getAttribute("href")).toBe("/brand/creators/alice");
+    expect(nameLink.className).toMatch(/hover:text-blue-600/);
+    expect(nameLink.className).not.toMatch(/emerald/);
+  });
+
+  it("NO anchor anywhere in the roster carries an emerald class", () => {
+    renderRoster({
+      creators: sample().map((c) => ({
+        ...c,
+        portfolioUrl: "/creators/x",
+        publicProfileUrl: "/creators/y",
+      })),
+    });
+    const anchors = Array.from(document.querySelectorAll("a"));
+    expect(
+      anchors
+        .filter((a) => /emerald/.test(a.className))
+        .map((a) => a.getAttribute("href") ?? a.textContent ?? "?"),
+    ).toEqual([]);
+    // The walker itself must not be vacuous — there ARE anchors to check.
+    expect(anchors.length).toBeGreaterThan(0);
+  });
+});

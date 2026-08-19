@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * MemberStatusSettings — "Member statuses" card, mounted in BOTH the brand and
+ * MemberStatusSettings — "Creator status" card, mounted in BOTH the brand and
  * community settings facet groups (feature: custom card statuses).
  *
  * Manages the org's MemberStatusDefinition rows via /api/org/member-statuses:
@@ -97,7 +97,7 @@ function ColorHexField({
           // cascade layer, declared later) silently outweighs — force it
           // inline so the field itself visibly reads as invalid, not just
           // the helper text below it.
-          style={valid ? undefined : { borderColor: "#ef4444" }}
+          style={valid ? undefined : { borderColor: "var(--color-danger)" }}
           className="w-full"
         />
       </div>
@@ -285,7 +285,7 @@ export function MemberStatusSettings({
         <Tags className="h-5 w-5 text-blue-500 dark:text-blue-400" />
         <div>
           <h2 className="text-base font-semibold text-themed">
-            Member statuses
+            Creator status
           </h2>
           <p className="text-xs text-themed-muted">
             Custom statuses your team can set on each creator&apos;s card

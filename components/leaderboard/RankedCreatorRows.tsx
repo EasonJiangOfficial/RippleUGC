@@ -5,12 +5,19 @@
  * unified leaderboard's "All creators" view (brand + community dashboards) and
  * the windowed full list on /community/leaderboard.
  *
- * Each row: rank chip · avatar · name · per-platform @handles · right-aligned
- * primary metric (per the active Most Views / Most Videos sort) with the other
- * metric quiet beneath. Rank #1 carries the gold "top" chip; #2/#3 (and the
- * rest) are neutral numbered chips. Long lists collapse to `pageSize` rows
- * (~15) with a "Show more" expander — purely client-side, the caller already
- * holds the full roster.
+ * Each row: rank chip · avatar · name · right-aligned primary metric (per the
+ * active Most Views / Most Videos sort) with the other metric quiet beneath.
+ * Rank #1 carries the gold "top" chip; #2/#3 (and the rest) are neutral
+ * numbered chips. Long lists collapse to `pageSize` rows (~15) with a "Show
+ * more" expander — purely client-side, the caller already holds the full
+ * roster.
+ *
+ * Identity is AVATAR + NAME and nothing else. The per-platform @handle list
+ * that used to sit under the name is deliberately GONE (owner: "on leaderboard
+ * can you remove the visuals for the user names… I only wanted the usernames
+ * removed") — a creator with seven connected accounts stacked seven @handle
+ * lines in one row. `entry.accounts` is still carried by the payload and
+ * rendered by nobody here.
  *
  * The ENTRIES PROP IS ALREADY SORTED — rank is positional (index + 1). The
  * unified leaderboard sorts by the active metric before passing entries; the
@@ -18,13 +25,17 @@
  * never re-sorts (and never mutates its inputs).
  *
  * Clickable rows are real <button>s (keyboard + AT for free) and delegate to
- * `onSelect(creatorId)` — the caller owns the per-surface behavior (brand →
- * creator detail page; community → "View as" session). Money- and email-free
- * by type.
+ * `onSelect(creatorId)` — the PRIMARY, non-destructive action, which on every
+ * surface opens the creator/member DETAIL page. `onViewAs` adds the SECONDARY
+ * explicit "View as" control as a SIBLING button (never nested inside the row
+ * button — that would be invalid HTML), so brand and community leaders get the
+ * SAME two affordances instead of one side getting navigation and the other
+ * getting impersonation. Money- and email-free by type.
  */
 import { useState } from "react";
 import {
-  AccountHandle,
+  RankBadge,
+  ViewAsButton,
   fmtCompact,
   fmtMoney,
   type CreatorLeaderboardEntry,
@@ -39,13 +50,29 @@ interface RankedCreatorRowsProps {
   entries: ReadonlyArray<CreatorLeaderboardEntry>;
   /** Which metric leads the right-hand column. Defaults to views. */
   metric?: LeaderboardMetric;
-  /** Optional click handler per row (e.g. "View as" / detail page). */
+  /** PRIMARY row click — the creator/member detail page on every surface. */
   onSelect?: (creatorId: string) => void;
+  /**
+   * SECONDARY per-row "View as" action (read-only impersonation). Optional and
+   * backwards-compatible: surfaces that don't pass it render exactly the rows
+   * they always did. Both leader dashboards DO pass it — the affordance is not
+   * side-specific.
+   */
+  onViewAs?: (creatorId: string) => void;
   /** Collapse depth for long lists. Defaults to {@link RANKED_ROWS_PAGE_SIZE}. */
   pageSize?: number;
+  /**
+   * The VIEWER's own creatorId, when the viewer is themselves on this board.
+   * Their row gets the selection tint plus a "You" tag — the same affordance
+   * the brand-campaign creator board gives ("the viewer's own row highlighted").
+   *
+   * Optional and additive: the LEADER dashboards never pass it (a brand or
+   * community leader is not a creator on their own leaderboard), so they render
+   * exactly the rows they always did. It exists because the creator-facing
+   * community leaderboard IS a board the viewer appears on.
+   */
+  viewerCreatorId?: string;
 }
-
-const MEDALS = ["gold", "silver", "bronze"] as const;
 
 /** NUL is not a legal character in a creatorId, so it's a safe join separator
  *  for deriving a stable roster identity from the ordered id sequence. */
@@ -59,39 +86,26 @@ function rosterKeyOf(entries: ReadonlyArray<CreatorLeaderboardEntry>): string {
   return entries.map((entry) => entry.creatorId).join(ROSTER_KEY_SEPARATOR);
 }
 
-/** Rank chips — gold #1 keeps the deliberate "top" accent; #2/#3 (and the rest)
- *  are neutralized to the themed surface chip (off-palette silver/bronze tints
- *  dropped per the single blue + semantic identity). */
-function rankBadgeClass(rank: number): string {
-  if (rank === 1) return "border-amber-400 bg-amber-400 text-white";
-  return "border-themed bg-[var(--surface)] text-themed-muted";
-}
-
 /** One ranked row's body (chip · avatar · identity · metrics). */
 function RowBody({
   entry,
   rank,
   metric,
+  isViewer = false,
 }: {
   entry: CreatorLeaderboardEntry;
   rank: number;
   metric: LeaderboardMetric;
+  /** Renders the "You" tag beside the name. Only ever true on a board the
+   *  viewer is themselves a competitor on (the creator-facing ones). */
+  isViewer?: boolean;
 }) {
-  const accounts = entry.accounts ?? [];
-  const medal = rank <= 3 ? MEDALS[rank - 1] : undefined;
   return (
     <>
-      {/* Rank chip — medal-colored for the podium, plain number beyond. */}
-      <span
-        data-testid="lb-rank-badge"
-        data-medal={medal}
-        aria-label={medal ? `Rank ${rank}, ${medal} medal` : `Rank ${rank}`}
-        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs font-bold shadow-sm ${rankBadgeClass(
-          rank,
-        )}`}
-      >
-        {rank}
-      </span>
+      {/* Rank chip — the SHARED marker (components/leaderboard/shared.tsx), the
+          very same component the creator-facing member view renders, so the
+          two sides cannot drift apart again. */}
+      <RankBadge rank={rank} />
 
       {/* Avatar — image, or an initial fallback. */}
       {entry.image ? (
@@ -107,16 +121,19 @@ function RowBody({
         </span>
       )}
 
-      {/* Identity: name + per-platform @handles. */}
-      <span className="min-w-0 flex-1 text-left">
+      {/* Identity: the NAME, and — when the viewer is on this board — the "You"
+          tag. No @handle list — the owner asked for the username lines to go;
+          `entry.accounts` stays on the payload here, unrendered. */}
+      <span className="flex min-w-0 flex-1 items-center gap-2 text-left">
         <span className="block truncate text-sm font-semibold text-themed">
           {entry.name ?? "Unknown Creator"}
         </span>
-        {accounts.length > 0 && (
-          <span className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
-            {accounts.map((a) => (
-              <AccountHandle key={`${a.platform}:${a.username}`} account={a} />
-            ))}
+        {isViewer && (
+          <span
+            data-testid="lb-you-tag"
+            className="shrink-0 rounded-full bg-[var(--primary)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white"
+          >
+            You
           </span>
         )}
       </span>
@@ -160,7 +177,9 @@ export function RankedCreatorRows({
   entries,
   metric = "views",
   onSelect,
+  onViewAs,
   pageSize = RANKED_ROWS_PAGE_SIZE,
+  viewerCreatorId,
 }: RankedCreatorRowsProps) {
   const rosterKey = rosterKeyOf(entries);
   const [visibleCount, setVisibleCount] = useState(pageSize);
@@ -194,31 +213,64 @@ export function RankedCreatorRows({
   const visible = entries.slice(0, boundedVisibleCount);
   const remaining = entries.length - visible.length;
 
+  // `min-w-0` lets the row shrink beside the optional View-as sibling (a flex
+  // item's default min-width:auto would otherwise refuse to give up space and
+  // push the control off the card).
   const rowClass =
-    "flex w-full items-center gap-3 rounded-xl px-2 py-2 transition-colors";
+    "flex w-full min-w-0 items-center gap-3 rounded-xl px-2 py-2 transition-colors";
 
   return (
     <>
       <ol className="space-y-1.5">
-        {visible.map((entry, i) => (
-          <li key={entry.creatorId}>
-            {onSelect ? (
-              <button
-                type="button"
-                data-testid="lb-row"
-                data-rank={i + 1}
-                onClick={() => onSelect(entry.creatorId)}
-                className={`${rowClass} cursor-pointer hover:bg-[var(--surface-hover)]`}
-              >
-                <RowBody entry={entry} rank={i + 1} metric={metric} />
-              </button>
-            ) : (
-              <div data-testid="lb-row" data-rank={i + 1} className={rowClass}>
-                <RowBody entry={entry} rank={i + 1} metric={metric} />
-              </div>
-            )}
-          </li>
-        ))}
+        {visible.map((entry, i) => {
+          const isViewer =
+            viewerCreatorId != null && entry.creatorId === viewerCreatorId;
+          // The viewer's own row is TINTED, not outlined — the same
+          // `bg-[var(--primary)]/5` wash the creator-facing member list already
+          // used for "this row is you", kept so the affordance reads the same
+          // after the two surfaces merged onto this component.
+          const selClass = isViewer ? " bg-[var(--primary)]/5" : "";
+          return (
+            // The row button and the "View as" button are SIBLINGS (a button
+            // inside a button is invalid HTML and swallows the inner click).
+            <li key={entry.creatorId} className="flex items-center gap-1">
+              {onSelect ? (
+                <button
+                  type="button"
+                  data-testid="lb-row"
+                  data-rank={i + 1}
+                  data-viewer={isViewer ? "true" : undefined}
+                  onClick={() => onSelect(entry.creatorId)}
+                  className={`${rowClass}${selClass} cursor-pointer hover:bg-[var(--surface-hover)]`}
+                >
+                  <RowBody
+                    entry={entry}
+                    rank={i + 1}
+                    metric={metric}
+                    isViewer={isViewer}
+                  />
+                </button>
+              ) : (
+                <div
+                  data-testid="lb-row"
+                  data-rank={i + 1}
+                  data-viewer={isViewer ? "true" : undefined}
+                  className={`${rowClass}${selClass}`}
+                >
+                  <RowBody
+                    entry={entry}
+                    rank={i + 1}
+                    metric={metric}
+                    isViewer={isViewer}
+                  />
+                </div>
+              )}
+              {onViewAs && (
+                <ViewAsButton entry={entry} onViewAs={onViewAs} withLabel />
+              )}
+            </li>
+          );
+        })}
       </ol>
 
       {remaining > 0 && (

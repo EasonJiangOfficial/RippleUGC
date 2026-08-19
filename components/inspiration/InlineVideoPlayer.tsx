@@ -117,6 +117,31 @@ function pollDelayMs(n: number): number {
 const MAX_POLLS = 23;
 
 /**
+ * How many `preparing` responses to absorb before the "Open on <platform>"
+ * escape hatch appears ALONGSIDE the spinner, rather than only after the poll
+ * ceiling above is reached.
+ *
+ * The ceiling is correct and stays where it is — production mirror jobs finish
+ * at a p50 of ~6 s, so shortening the wait would abandon the majority of plays
+ * that were about to succeed. The defect was never the ceiling's length, it was
+ * that the whole 57.9 s was a DEAD END with no way out: the user's only options
+ * were to keep staring at "Preparing this video…" or to close the panel, even
+ * though `postUrl` — a working link to the very video they clicked — was known
+ * the entire time and was rendered only in the terminal shell.
+ *
+ * 8 polls is 12.9 s of wall clock on the ramp in POLL_SCHEDULE_MS: past twice
+ * the p50, so a healthy mirror is already playing and the link never flashes up
+ * during a normal cold play, but roughly a fifth of the way into the ceiling,
+ * so a mirror that is never coming (no worker draining the queue — see the
+ * `preparing-timeout` copy) stops holding the reader hostage for a full minute.
+ *
+ * The link is ADDITIVE: the poll continues on its normal schedule behind it and
+ * still promotes to `playing` the moment the mirror lands. Offering the escape
+ * hatch never cancels the wait.
+ */
+const PREPARING_ESCAPE_HATCH_POLLS = 8;
+
+/**
  * Hard ceiling on ONE probe request.
  *
  * Without it the `probing` state is unbounded: `fetch` has no default timeout,
@@ -199,7 +224,20 @@ function unavailableMessage(platform: string, reason: string | undefined): strin
     return "This TikTok couldn't be downloaded right now. It may be temporary — try again in a bit.";
   }
   if (reason === "preparing-timeout") {
-    return "Still preparing this video. Check back in a minute.";
+    // NEVER "check back in a minute" again. That copy PROMISED the mirror was
+    // still coming, and the promise only holds when a worker is actually
+    // draining `inspiration-video-mirror`. Measured in production 2026-08:
+    // 4,603 TrendVideo rows, 1,453 with a mirror key, and NO row whose
+    // `videoMirrorAttemptedAt` moved in the preceding 7 days. Note what that
+    // column means (see prisma/schema.prisma): it is stamped ONLY when a live
+    // mirror attempt FAILS, so "zero" there means no job reached a worker and
+    // failed — i.e. the queue was very likely not being consumed at all. For
+    // every row the poll gave up on, "check back" was therefore advice that
+    // could not come true, and it steered the reader AWAY from the "Open on
+    // <platform>" link sitting directly underneath it. This states only what
+    // is known (we ran out of time) and lets the Retry button and the fallback
+    // link below be the actions.
+    return "We couldn't finish preparing this video in time.";
   }
   if (reason === "probe-timeout") {
     return "This is taking longer than expected. Try again.";
@@ -294,6 +332,10 @@ export function InlineVideoPlayer({ id, source, posterUrl, platform, postUrl }: 
   const [probeState, setProbeState] = useState<ProbeState | null>(null);
   const [reason, setReason] = useState<string | undefined>(undefined);
   const [attempt, setAttempt] = useState(0);
+  /** How many `preparing` answers this attempt has seen. Drives ONLY the
+   *  escape-hatch reveal below — the poll ceiling itself is enforced by the
+   *  effect's own local counter, which must not depend on a re-render. */
+  const [polls, setPolls] = useState(0);
   /** The URL the probe already resolved, when it supplied one. Null means
    *  "fall back to the redirecting route URL". */
   const [resolvedUrl, setResolvedUrl] = useState<string | null>(null);
@@ -313,6 +355,7 @@ export function InlineVideoPlayer({ id, source, posterUrl, platform, postUrl }: 
     setProbeState(null);
     setReason(undefined);
     setAttempt(0);
+    setPolls(0);
     setResolvedUrl(null);
   }
 
@@ -382,6 +425,7 @@ export function InlineVideoPlayer({ id, source, posterUrl, platform, postUrl }: 
         setProbeState(result.state);
         setReason(result.reason);
         pollsSoFar += 1;
+        setPolls(pollsSoFar);
         if (pollsSoFar >= MAX_POLLS) {
           setPlayerState("unavailable");
           setProbeState(null);
@@ -417,6 +461,10 @@ export function InlineVideoPlayer({ id, source, posterUrl, platform, postUrl }: 
     setProbeState(null);
     setReason(undefined);
     setResolvedUrl(null);
+    // A fresh attempt gets a fresh escape-hatch clock, exactly like a fresh
+    // poll ceiling — otherwise Retry would re-show the fallback link instantly
+    // and imply the new attempt had already been waiting.
+    setPolls(0);
     setAttempt((n) => n + 1);
   }
 
@@ -427,7 +475,16 @@ export function InlineVideoPlayer({ id, source, posterUrl, platform, postUrl }: 
   // did not supply one.
   const playUrl = resolvedUrl ?? routePlayUrl;
   const permanentlyUnsupported = isPermanentlyUnsupported(probeState, reason);
-  const showFallbackLink = playerState === "unavailable" && !!postUrl;
+  /**
+   * The "Open on <platform>" fallback. Shown in the terminal shell as it always
+   * was, AND — this is the new part — mid-`preparing`, once the wait has run
+   * past PREPARING_ESCAPE_HATCH_POLLS. See that constant for why the reveal is
+   * additive rather than a shortened ceiling.
+   */
+  const stuckPreparing =
+    playerState === "preparing" && polls >= PREPARING_ESCAPE_HATCH_POLLS;
+  const showFallbackLink =
+    (playerState === "unavailable" || stuckPreparing) && !!postUrl;
 
   if (playerState === "playing") {
     return (
@@ -471,19 +528,44 @@ export function InlineVideoPlayer({ id, source, posterUrl, platform, postUrl }: 
             nothing about what is happening or whether it will ever end, and
             reads as nothing at all to a screen reader — so `probing` carries
             its own copy rather than borrowing `preparing`'s or showing none. */}
+        {/* Scrim depth is a LEGIBILITY constant, not a taste call. This copy is
+            white-on-scrim over a poster whose brightness we do not control, so
+            the worst case is a near-white frame. Measured (WCAG 2.x) against a
+            pure-white poster: the old `bg-black/40` gave 2.73:1 for the primary
+            line and 2.16:1 for the secondary — both far below AA, which is why
+            a status message over a bright thumbnail was unreadable exactly when
+            the user most needed to read it. `bg-black/60` with un-dimmed white
+            gives 5.74:1 / 5.04:1 in that same worst case, and is the value the
+            terminal shell below already uses — so the two states now match
+            instead of the loading one being the weaker of the pair. */}
         <div
           role="status"
-          className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/40 px-4 text-center"
+          className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/60 px-4 text-center"
         >
           <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-white" />
-          <span className="text-xs font-medium text-white/95">
+          <span className="text-xs font-medium text-white">
             {isPreparing ? "Preparing this video…" : "Loading video…"}
           </span>
-          <span className="text-[11px] text-white/70">
+          <span className="text-[11px] text-white/90">
             {isPreparing
               ? preparingSecondaryMessage(reason)
               : "Checking whether this video is ready to play."}
           </span>
+          {/* The escape hatch. The spinner above keeps spinning and the poll
+              keeps running — this only stops the wait from being a dead end
+              once it has clearly outlasted a healthy mirror. */}
+          {showFallbackLink && (
+            <a
+              href={postUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-xs font-medium text-white underline underline-offset-2 hover:text-white"
+              data-testid="inline-video-player-preparing-fallback"
+            >
+              Watch it on {platformLabel(platform)} instead
+              <ArrowUpRight className="h-3 w-3" />
+            </a>
+          )}
         </div>
       </div>
     );

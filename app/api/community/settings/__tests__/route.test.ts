@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 
 import { GET, PATCH } from "@/app/api/community/settings/route";
+import { MEMBER_BLOCKS } from "@/lib/org/member-blocks";
 
 const COMMUNITY_PROFILE = {
   id: "community-1",
@@ -556,5 +557,90 @@ describe("community settings — hiddenNavItems (Settings → Sidebar Items, lea
     const res = await PATCH(patchReq({ hiddenNavItems: [true] }));
     expect(res.status).toBe(400);
     expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+});
+
+// ─────────────── PER-BLOCK MEMBER VISIBILITY (hiddenMemberBlocks) ──────────
+// Owner, 2026-08-08: "allow managers to turn off or on what blocks students
+// see". The column is a privacy setting, so it is OWNER-only and every written
+// value is normalized through the shared allowlist (lib/org/member-blocks.ts).
+describe("PATCH /api/community/settings — hiddenMemberBlocks", () => {
+  it("the OWNER can hide a block — normalized, sorted, and persisted", async () => {
+    seedLeader();
+    mocks.prisma.user.update.mockResolvedValue({
+      ...COMMUNITY_PROFILE,
+      hiddenMemberBlocks: ["leaderboard"],
+    });
+    const res = await PATCH(patchReq({ hiddenMemberBlocks: ["leaderboard"] }));
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ hiddenMemberBlocks: ["leaderboard"] }),
+      }),
+    );
+  });
+
+  it("UNKNOWN keys are stripped before they are ever written", async () => {
+    seedLeader();
+    mocks.prisma.user.update.mockResolvedValue(COMMUNITY_PROFILE);
+    await PATCH(
+      patchReq({ hiddenMemberBlocks: ["leaderboard", "nope", "retiredDashboard"] }),
+    );
+    expect(mocks.prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ hiddenMemberBlocks: ["leaderboard"] }),
+      }),
+    );
+  });
+
+  it("EVERY key the shared list offers is accepted (settings UI and column agree)", async () => {
+    seedLeader();
+    mocks.prisma.user.update.mockResolvedValue(COMMUNITY_PROFILE);
+    const all = MEMBER_BLOCKS.map((b) => b.key);
+    await PATCH(patchReq({ hiddenMemberBlocks: all }));
+    const written = mocks.prisma.user.update.mock.calls[0][0].data
+      .hiddenMemberBlocks as string[];
+    expect([...written].sort()).toEqual([...all].sort());
+  });
+
+  it("an empty array clears every hide (show everything again)", async () => {
+    seedLeader();
+    mocks.prisma.user.update.mockResolvedValue(COMMUNITY_PROFILE);
+    await PATCH(patchReq({ hiddenMemberBlocks: [] }));
+    expect(mocks.prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ hiddenMemberBlocks: [] }),
+      }),
+    );
+  });
+
+  it("a MANAGER (leader, non-owner) is BLOCKED — 403, row untouched", async () => {
+    seedLeader("MANAGER");
+    const res = await PATCH(patchReq({ hiddenMemberBlocks: ["leaderboard"] }));
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toBe("Owner access required");
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects a non-array hiddenMemberBlocks (400, nothing written)", async () => {
+    seedLeader();
+    const res = await PATCH(patchReq({ hiddenMemberBlocks: "leaderboard" }));
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("GET selects the hiddenMemberBlocks field", async () => {
+    seedLeader();
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      ...COMMUNITY_PROFILE,
+      hiddenMemberBlocks: ["course"],
+    });
+    const res = await GET();
+    expect(mocks.prisma.user.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({ hiddenMemberBlocks: true }),
+      }),
+    );
+    expect((await res.json()).hiddenMemberBlocks).toEqual(["course"]);
   });
 });

@@ -192,6 +192,107 @@ export function leaderSlotsLabel(slots: number | null, applicationCount: number)
   return `${slots} ${slots === 1 ? "slot" : "slots"}`;
 }
 
+/** Member-side slots label: the server already derived `full` for the viewer. */
+export function memberSlotsLabel(slots: number | null, full: boolean): string | null {
+  if (slots == null) return null;
+  if (full) return "Full";
+  return `${slots} ${slots === 1 ? "slot" : "slots"}`;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Compensation                                                                */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * What a member sees when an opportunity carries no compensation at all.
+ * `payRange` is nullable AND free text, so "unspecified" is a real, common
+ * state — the card says so rather than rendering an empty gap.
+ */
+export const COMPENSATION_UNSPECIFIED = "Compensation not specified";
+
+/**
+ * COMPENSATION on a CommunityOpportunity is the free-text `payRange` column
+ * (`VarChar(120)`, e.g. "$50–$150 / video" — see prisma/schema.prisma and the
+ * "Pay range" input in OpportunityFormModal). There is NO numeric/cents money
+ * column on this model, so this cannot be a `formatCents`-style formatter;
+ * `bonuses` is a SEPARATE free-text perks field (rev share, free product), not
+ * the headline rate.
+ *
+ * Formatting rules (deliberately conservative — never rewrite a poster's copy):
+ *   • trim + collapse internal whitespace runs (a pasted "$50   –   $150"
+ *     stops rendering as ragged text on a tight card);
+ *   • a value that is JUST a number or a number range ("500", "50-150",
+ *     "1,000 to 2,500") gets money formatting: `$500`, `$50–$150`,
+ *     `$1,000–$2,500` (an en dash, matching the form placeholder);
+ *   • anything else (already has a currency symbol, a unit, a "per video", a
+ *     non-USD currency, "TBD"…) is passed through verbatim after the trim.
+ * Null / undefined / blank → `null` (the caller renders
+ * {@link COMPENSATION_UNSPECIFIED}).
+ */
+export function fmtCompensation(payRange: string | null | undefined): string | null {
+  if (!payRange) return null;
+  const compact = payRange.trim().replace(/\s+/g, " ");
+  if (compact === "") return null;
+  const match = /^(\d[\d,]*(?:\.\d+)?)(?:\s*(?:-|–|—|to)\s*(\d[\d,]*(?:\.\d+)?))?$/i.exec(
+    compact,
+  );
+  if (!match) return compact;
+  const low = usd(match[1]);
+  const high = match[2] === undefined ? null : usd(match[2]);
+  return high === null ? low : `${low}–${high}`;
+}
+
+function usd(raw: string): string {
+  const n = Number(raw.replace(/,/g, ""));
+  if (!Number.isFinite(n)) return `$${raw}`;
+  return `$${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Member action state (the ONE place the apply/blocked decision is made)      */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * What the member-facing action row shows for one opportunity. Derived in ONE
+ * pure place so the collapsed browse card and the detail modal can NEVER
+ * disagree about whether a member may apply.
+ *
+ *  • `apply`   — the Apply button (opens the application form).
+ *  • `applied` — the member already applied; show their application status.
+ *  • `blocked` — no apply path; `label` says why.
+ */
+export type MemberOppAction =
+  | { kind: "apply" }
+  | { kind: "applied"; status: ApplicationStatus }
+  | { kind: "blocked"; label: string };
+
+/**
+ * The apply gate. `kind === "apply"` is returned IFF the member is not the
+ * poster, has no existing application, the row has room, and its EFFECTIVE
+ * status is OPEN — exactly the old inline `applyable` predicate, so a member
+ * still cannot reach the application form for something they cannot apply to
+ * (the server re-checks all of it under the row lock anyway; this is the UI
+ * half). Only the blocked LABELS changed: an expired row now says "Expired"
+ * instead of "Closed", and an own post reads as a submission state.
+ *
+ * Order matters and mirrors the pre-collapse card exactly:
+ * existing application → full → own post → expired → non-OPEN → apply.
+ */
+export function memberOppAction(opp: MemberOpp): MemberOppAction {
+  if (opp.myApplication) return { kind: "applied", status: opp.myApplication.status };
+  if (opp.full) return { kind: "blocked", label: "Full" };
+  if (opp.isMine) {
+    // Members can only ever author REFERRALs, so this is the referral
+    // moderation lane: PENDING waits on a leader, REJECTED was turned down.
+    if (opp.status === "PENDING") return { kind: "blocked", label: "Pending approval" };
+    if (opp.status === "REJECTED") return { kind: "blocked", label: "Not approved" };
+    return { kind: "blocked", label: "Your post" };
+  }
+  if (opp.effectiveStatus === "EXPIRED") return { kind: "blocked", label: "Expired" };
+  if (opp.effectiveStatus !== "OPEN") return { kind: "blocked", label: "Closed" };
+  return { kind: "apply" };
+}
+
 /**
  * Build the create/PATCH request body from form values. Empty strings are
  * omitted so the server doesn't 400 on an empty value that fails a URL/length

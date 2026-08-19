@@ -54,7 +54,7 @@ describe("getEditorPoolQueue — footage-first AVAILABLE ordering", () => {
       task("D", null, new Date("2026-07-09T00:00:00Z")),
     );
 
-    const queue = await getEditorPoolQueue("editor-1", "brand-1");
+    const queue = await getEditorPoolQueue("editor-1", ["brand-1"]);
 
     expect(queue.available.map((r) => r.id)).toEqual(["C", "A", "B", "D"]);
     // footageReadyAt is serialized (ISO) for the ready rows, null for the rest.
@@ -63,7 +63,7 @@ describe("getEditorPoolQueue — footage-first AVAILABLE ordering", () => {
   });
 
   it("empty brandId short-circuits to empty buckets (never queries)", async () => {
-    const queue = await getEditorPoolQueue("editor-1", "");
+    const queue = await getEditorPoolQueue("editor-1", []);
     expect(queue).toEqual({ available: [], claimed: [] });
     expect(prismaMock.editTask.findMany).not.toHaveBeenCalled();
   });

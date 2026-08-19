@@ -46,6 +46,7 @@ interface CreatorShareCardProps {
   valueFormatter?: (n: number) => string;
   /** Mount-animation stagger, forwarded to ChartCard. */
   delay?: number;
+  cardKey?: string;
 }
 
 export function CreatorShareCard({
@@ -58,6 +59,7 @@ export function CreatorShareCard({
   emptyMessage,
   valueFormatter = fmtCompact,
   delay = 0,
+  cardKey,
 }: CreatorShareCardProps) {
   const { slices, total } = bucketTopCreators(entries);
 
@@ -76,6 +78,7 @@ export function CreatorShareCard({
       accent={accent}
       height="auto"
       delay={delay}
+      cardKey={cardKey}
       // Fill the grid cell so every card in the band shares the row's
       // height (the section grid stretches rows to the tallest card).
       className="h-full"

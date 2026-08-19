@@ -14,6 +14,13 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import {
+  Select,
+  SelectValue,
+  SelectTrigger,
+  SelectContent,
+  SelectItem,
+} from "@/components/shadcn/select";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
@@ -49,6 +56,13 @@ import {
   CAPTION_DRIVE_MATCH_HINT,
   MANUAL_FILL_HINT,
 } from "@/lib/planner/drive-fill";
+import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
+import { RawClipsArea } from "@/components/posts/RawClipsArea";
+import { EditorDeliveryCard } from "@/components/posts/EditorDeliveryCard";
+import {
+  FINAL_VIDEO_AREA_TITLE,
+  FINAL_VIDEO_AREA_HINT,
+} from "@/lib/editor/send-clips-copy";
 import { formatContextFor } from "@/lib/planner/format-context";
 import { normalizeScriptSentences } from "@/lib/planner/script-sentences";
 import { useRouter } from "next/navigation";
@@ -236,8 +250,14 @@ interface ExistingPost {
   createdAt: string;
   /** True only when warmup jobs were actually enqueued for this post. */
   warmupScheduled: boolean;
+  creativePhase?: string;
+  editorState?: string;
+  footageApprovedAt?: string | null;
   video: { id: string; filename: string; sizeBytes: string; mimeType: string } | null;
   videoUrl: string | null;
+  /** The editor's delivered cut (ScheduledPost.editedVideoId) — never `video`. */
+  editedVideo?: { id: string; filename: string } | null;
+  editedVideoUrl?: string | null;
   /**
    * `brandId` decides whether a BRAND owns approval on this post's campaign —
    * the same rule the compose form applies via the `campaigns` prop. Taken from
@@ -693,22 +713,18 @@ export function PlannerSlideout({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [existingRefType, existingRefId, existingRefSnapshotRaw]);
 
-  // Show the campaign picker when no campaign is bound to the draft. Blank
-  // drafts opened from "+ Add to status" come in with `existingPostId` set
-  // (so the slideout would normally skip the picker) but no campaign in
-  // the underlying ScheduledPost row — fall back to checking the loaded
-  // existingPost.campaign too, and let the user pick from the dropdown.
+  // Blank drafts opened from "+ Add to status" come in with `existingPostId`
+  // set but no campaign in the underlying ScheduledPost row yet — fall back
+  // to the loaded existingPost.campaign once the fetch lands.
   const draftCampaignId = existingPost?.campaign?.id ?? null;
   useEffect(() => {
     // Mirror the loaded draft's campaign into local state so the picker
-    // doesn't briefly render after the fetch lands.
+    // doesn't briefly show "no campaign selected" after the fetch lands.
     if (draftCampaignId && !selectedCampaignId) {
       setSelectedCampaignId(draftCampaignId);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftCampaignId]);
-  const needsCampaignPicker =
-    !initialCampaignId && !draftCampaignId && !selectedCampaignId;
 
   // Per-post warmup toggle. (hidden: auto-warmup feature disabled in UI — the
   // "Run warmup before posting" toggle is commented out below.) Pinned to a
@@ -2575,6 +2591,50 @@ export function PlannerSlideout({
             </div>
           </div>
         )}
+        {/* NOT gated on `existingPost.video` any more — that gate IS the
+            owner's bug (2026-08-18: *"in the plan flow I didnt see uploading
+            clips nor in the slideout"*). A row created by the PLAN path has
+            targets and NO video (the Plan flow has no video step by design —
+            lib/planner/composer-steps.ts), so it renders through THIS branch
+            with `video === null`, and the control disappeared for exactly the
+            creator who most needed it. It now renders disabled with a reason
+            ("Attach your clips to this post first…") directly above the
+            attach-video card that is the fix. */}
+        {/* The other end of the hand-off: what the editor sent back. Above the
+            clips area on purpose — a delivered cut is news; sending more clips
+            is not. */}
+        <EditorDeliveryCard
+          postId={existingPost.id}
+          editedVideo={existingPost.editedVideo}
+          editedVideoUrl={existingPost.editedVideoUrl}
+          currentVideoId={existingPost.video?.id ?? existingPost.videoId ?? null}
+          onUsed={(videoId) =>
+            setExistingPost((prev) =>
+              prev ? { ...prev, videoId } : prev,
+            )
+          }
+        />
+        <RawClipsArea>
+        <SendClipsToEditorButton
+            postId={existingPost.id}
+            creativePhase={existingPost.creativePhase}
+            hasVideo={Boolean(existingPost.video)}
+            size="panel"
+            onUpdated={(patch) => {
+              setExistingPost((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      creativePhase: patch.creativePhase,
+                      editorState: patch.editorState ?? prev.editorState,
+                      footageApprovedAt:
+                        patch.footageApprovedAt ?? prev.footageApprovedAt,
+                    }
+                  : prev,
+              );
+            }}
+          />
+        </RawClipsArea>
 
         {/* ── No video yet: the ATTACH affordance ─────────────────────────
             A SCHEDULED post that HAS targets but NO video renders through
@@ -3634,61 +3694,86 @@ export function PlannerSlideout({
           </div>
         )}
 
-        {/* Campaign selector or tag */}
+        {/* Campaign selector or tag. Same <Select> whether a campaign is
+            already assigned or not — pre-submission (this form only ever
+            renders for a brand-new post or a blank draft with zero targets,
+            see isBlankDraftMode below), so re-assigning here never touches a
+            live/published target. Once a campaign IS assigned, a second
+            postable campaign has to actually exist to switch to — one
+            postable campaign total means it's already the one selected, so
+            it falls back to static text with a reason instead of a dropdown
+            offering no real alternative. */}
         <div>
-          {needsCampaignPicker && postableCampaigns && postableCampaigns.length > 0 ? (
+          {postableCampaigns &&
+          postableCampaigns.length > 0 &&
+          (!campaignId || postableCampaigns.length > 1) ? (
             <div>
               <label className="block text-sm font-medium text-themed-muted mb-2">
                 Campaign
               </label>
-              <div className="grid gap-2">
-                {postableCampaigns.map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedCampaignId(c.id);
-                      setHashtags(c.defaultHashtags ?? "");
-                      setSelectedAccounts(
-                        new Set(
-                          c.connectedAccounts
-                            .filter((a) => !a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date())
-                            .map((a) => a.id)
-                        )
-                      );
-                    }}
-                    className={`flex items-center gap-3 p-3 rounded-xl border transition-all text-left ${
-                      selectedCampaignId === c.id
-                        ? "bg-blue-600/20 border-blue-600/40"
-                        : "surface-secondary border-themed hover:bg-black/10 dark:hover:bg-white/10"
-                    }`}
-                  >
-                    <span
-                      className="w-3 h-3 rounded-full shrink-0"
-                      style={{ backgroundColor: c.color ?? "#3b82f6" }}
-                    />
-                    <span className="text-sm font-medium text-themed">{c.name}</span>
-                    {selectedCampaignId === c.id && (
-                      <CheckCircle2 className="w-4 h-4 text-blue-500 ml-auto" />
+              <Select
+                value={selectedCampaignId || undefined}
+                onValueChange={(id) => {
+                  const c = postableCampaigns.find((option) => option.id === id);
+                  if (!c) return;
+                  setSelectedCampaignId(c.id);
+                  setHashtags(c.defaultHashtags ?? "");
+                  setSelectedAccounts(
+                    new Set(
+                      c.connectedAccounts
+                        .filter((a) => !a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date())
+                        .map((a) => a.id)
+                    )
+                  );
+                }}
+              >
+                <SelectTrigger className="w-full max-w-full">
+                  <SelectValue placeholder="Select a campaign">
+                    {selectedCampaignId && (
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-3 h-3 rounded-full shrink-0"
+                          style={{ backgroundColor: campaignColor ?? "#3b82f6" }}
+                        />
+                        <span className="truncate">{campaignName}</span>
+                      </span>
                     )}
-                  </button>
-                ))}
-              </div>
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {postableCampaigns.map((c) => (
+                    <SelectItem key={c.id} value={c.id}>
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-3 h-3 rounded-full shrink-0"
+                          style={{ backgroundColor: c.color ?? "#3b82f6" }}
+                        />
+                        <span className="truncate">{c.name}</span>
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               {!selectedCampaignId && (
                 <p className="text-xs text-amber-600 dark:text-amber-400 mt-2">Select a campaign to continue</p>
               )}
             </div>
           ) : campaignId ? (
-            <Badge
-              className="text-xs"
-              style={{
-                backgroundColor: `${campaignColor}20`,
-                borderColor: `${campaignColor}40`,
-                color: campaignColor,
-              }}
-            >
-              {campaignName}
-            </Badge>
+            <div>
+              <Badge
+                className="text-xs"
+                style={{
+                  backgroundColor: `${campaignColor}20`,
+                  borderColor: `${campaignColor}40`,
+                  color: campaignColor,
+                }}
+              >
+                {campaignName}
+              </Badge>
+              <p className="text-xs text-themed-dim mt-2">
+                No other campaigns available to switch to
+              </p>
+            </div>
           ) : null}
         </div>
 
@@ -3983,10 +4068,15 @@ export function PlannerSlideout({
 
         {/* Video upload */}
         <div>
-          <label className="block text-sm font-medium text-themed-muted mb-2 flex items-center gap-2">
+          {/* Named, not just "Video" — this box and the Raw clips area below
+              it are two different things (owner 2026-08-18). */}
+          <label className="block text-sm font-medium text-themed-muted flex items-center gap-2">
             <VideoIcon className="w-4 h-4" />
-            Video
+            {FINAL_VIDEO_AREA_TITLE}
           </label>
+          <p className="mb-2 mt-0.5 text-xs text-themed-dim">
+            {FINAL_VIDEO_AREA_HINT}
+          </p>
 
           {/* Upload mode toggle */}
           <div className="flex gap-2 mb-3">
@@ -4208,6 +4298,33 @@ export function PlannerSlideout({
               />
             </div>
           )}
+          {/* `persistedVideoId` ONLY — not `|| file`. A picked-but-not-yet
+              uploaded file is not something the editor can be handed:
+              `handleBlankDraftFileUpload` sets `file` and CLEARS
+              `persistedVideoId` before the PUT, so `|| file` painted an
+              enabled control for the whole upload, and pressing it PATCHed
+              HAND_OFF against a draft with no video — a guaranteed server
+              rejection shown as an inline error. The video id is the only
+              state that means "there is footage to send". */}
+          {/* Renders ALWAYS; `hasVideo` decides enabled-vs-explained.
+              #1340 narrowed this from `persistedVideoId || file` to
+              `persistedVideoId` — that reasoning still holds and is preserved
+              in `hasVideo` below: a picked-but-not-yet-uploaded `file` is not
+              something the editor can be handed, because
+              `handleBlankDraftFileUpload` CLEARS `persistedVideoId` before the
+              PUT, so `|| file` painted an ENABLED control for the whole upload
+              and pressing it PATCHed HAND_OFF against a draft with no video.
+              What changed is only that the refusal is now VISIBLE instead of
+              blank — the control no longer vanishes while there is no video. */}
+          <RawClipsArea>
+            <SendClipsToEditorButton
+              postId={existingPost?.id ?? existingPostId ?? null}
+              videoIdToAttach={persistedVideoId}
+              creativePhase={existingPost?.creativePhase ?? "NOT_STARTED"}
+              hasVideo={Boolean(persistedVideoId)}
+              size="panel"
+            />
+          </RawClipsArea>
         </div>
 
         {/* Schedule date/time */}

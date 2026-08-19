@@ -58,14 +58,21 @@ class SubmitAbort extends Error {
  *   - a linked post that `planEditorTransition(FINISH)` rejects → 409, and the
  *     SUBMITTED flip is rolled back so the task stays CLAIMED.
  *
- * `brandId` is threaded from `requireEditor()` (the acting org) so a multi-org
- * editor can never submit a task that lives in a DIFFERENT org, even if their
- * own id happens to hold the claim.
+ * `brandIds` is threaded from `requireEditor()` — EVERY seat the editor holds,
+ * so a multi-seat editor can never submit a task that lives in an org they hold
+ * NO seat in, even if their own id happens to hold the claim. It is a list and
+ * not the single acting org on purpose: an editor who claimed in their platform
+ * seat and later gained a brand seat must still be able to deliver the claim
+ * they already hold.
+ *
+ * ⛔ THIS IS A DELIVERY DOOR. It deliberately does NOT read `editorsExclusive`
+ * (lib/editor/exclusivity.ts). Work already in flight finishes and is paid —
+ * an org switching exclusivity on must never strand a CLAIMED task.
  */
 export async function submitEditTask(
   editTaskId: string,
   editorUserId: string,
-  brandId: string,
+  brandIds: readonly string[],
 ): Promise<PoolResult> {
   try {
     await prisma.$transaction(async (tx) => {
@@ -76,12 +83,12 @@ export async function submitEditTask(
           id: editTaskId,
           status: EDIT_TASK_STATUS.CLAIMED,
           editorUserId,
-          brandId,
+          brandId: { in: [...brandIds] },
         },
         data: { status: EDIT_TASK_STATUS.SUBMITTED, submittedAt: now },
       });
       if (claim.count === 0) {
-        throw await classifyClaimMiss(tx, editTaskId, editorUserId, brandId);
+        throw await classifyClaimMiss(tx, editTaskId, editorUserId, brandIds);
       }
 
       // (b) Drive the linked post to FEEDBACK/DONE in the SAME transaction. A
@@ -112,10 +119,10 @@ async function classifyClaimMiss(
   tx: Tx,
   editTaskId: string,
   editorUserId: string,
-  brandId: string,
+  brandIds: readonly string[],
 ): Promise<SubmitAbort> {
   const task = await tx.editTask.findFirst({
-    where: { id: editTaskId, brandId },
+    where: { id: editTaskId, brandId: { in: [...brandIds] } },
     select: { editorUserId: true },
   });
   if (!task) return new SubmitAbort(404, "Task not found.");

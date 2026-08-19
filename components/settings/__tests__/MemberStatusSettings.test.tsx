@@ -139,7 +139,7 @@ describe("MemberStatusSettings", () => {
     render(<MemberStatusSettings orgKind="brand" />);
 
     expect(await screen.findByDisplayValue("Onboarding")).toBeTruthy();
-    expect(screen.getByText("Member statuses")).toBeTruthy();
+    expect(screen.getByText("Creator status")).toBeTruthy();
     expect(
       screen.getByText(/custom statuses your team can set/i),
     ).toBeTruthy();

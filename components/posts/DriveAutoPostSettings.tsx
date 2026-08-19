@@ -46,9 +46,23 @@ import {
   Pause,
   Play,
   Save,
+  Type,
   Unlink,
 } from "lucide-react";
 import { DriveUploaderInstructions } from "@/components/posts/DriveUploaderInstructions";
+import {
+  DRIVE_CAPTION_CUSTOM_HELP,
+  DRIVE_CAPTION_CUSTOM_LABEL,
+  DRIVE_CAPTION_FILENAME_EXAMPLE,
+  DRIVE_CAPTION_FILENAME_HELP,
+  DRIVE_CAPTION_FILENAME_LABEL,
+  DRIVE_CAPTION_MAX_LENGTH,
+  DRIVE_CAPTION_MODE_CUSTOM,
+  DRIVE_CAPTION_MODE_FILENAME,
+  driveCustomCaptionSaveError,
+  normalizeDriveCaptionMode,
+  type DriveCaptionMode,
+} from "@/lib/drive/auto-caption";
 import { DriveReadyFolderField } from "@/components/posts/DriveReadyFolderField";
 import {
   TikTokPostSettings,
@@ -72,6 +86,13 @@ import {
 import { launchOAuthWithPopupFallback } from "@/lib/oauth-popup";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
+import {
+  readApiFailure,
+  networkApiFailure,
+  apiFailureToast,
+  describeApiFailure,
+  type ApiFailure,
+} from "@/lib/api/failure-reason";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -141,6 +162,8 @@ interface DriveWatchConfig {
   // target this folder auto-schedules. null = normal reels (never blocks
   // publishing, unlike the TikTok/YouTube required fields above).
   igTrialReelType: IgTrialReelType | null;
+  captionMode?: string | null;
+  customCaption?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -219,7 +242,60 @@ function instagramSettingsFromWatch(data: DriveWatchConfig): InstagramSettings {
 }
 
 
-// ─── Searchable folder picker ────────────────────────────────────────────────
+// ─── Failure reporting ───────────────────────────────────────────────────────
+
+/**
+ * The ONE way this component reports a failed Drive request.
+ *
+ * PRODUCTION BUG (2026-08): the pause/resume toggle did
+ * `catch { toast.error("Failed to update status."); }`. That single line threw
+ * away the HTTP status, the response body and the error object, so a plan-gate
+ * 403, a 400 refusing to activate a folder-less row, a 404 on a campaign that
+ * is no longer yours and a dropped connection were the SAME six words — to the
+ * user, to the owner, and to us. There was nothing to diagnose from.
+ *
+ * Every failure now produces BOTH:
+ *   - a toast carrying the server's own reason plus the HTTP status, so a
+ *     support screenshot is self-diagnosing, and
+ *   - a structured `console.error` carrying the raw body, so the browser
+ *     console names the refusal path even when the message is generic.
+ */
+function reportDriveFailure(
+  notifyError: (message: string) => void,
+  scope: string,
+  action: string,
+  failure: ApiFailure,
+): void {
+  console.error(describeApiFailure(scope, failure));
+  notifyError(apiFailureToast(action, failure));
+}
+
+/**
+ * Mirror of the PATCH handler's BOUNDARY guard
+ * (app/api/campaigns/[id]/drive-watch/route.ts): activation is rejected 400
+ * when the SAVED row has no usable import target at all — no RAW, no READY,
+ * and a blank/whitespace-only legacy `folderId`.
+ *
+ * This reads the SAVED config, never the local picker state, because that is
+ * what the server merges against. Picking a folder in the dropdown and NOT
+ * pressing "Save Settings" leaves the row folder-less while the panel happily
+ * shows the folder's name — which is exactly how a user ends up pressing a
+ * Resume button that cannot succeed.
+ */
+export function driveWatchHasNoUsableFolder(
+  watch: {
+    folderId: string;
+    rawFolderId: string | null;
+    readyFolderId: string | null;
+  } | null,
+): boolean {
+  if (!watch) return false;
+  return (
+    watch.rawFolderId === null &&
+    watch.readyFolderId === null &&
+    watch.folderId.trim().length === 0
+  );
+}
 
 // ─── Searchable folder picker ────────────────────────────────────────────────
 
@@ -381,7 +457,16 @@ export function DriveAutoPostSettings({
   const [driveInstagram, setDriveInstagram] = useState<InstagramSettings>(
     DEFAULT_INSTAGRAM_SETTINGS,
   );
+  const [captionMode, setCaptionMode] = useState<DriveCaptionMode>(
+    DRIVE_CAPTION_MODE_FILENAME,
+  );
+  const [customCaption, setCustomCaption] = useState("");
   const [driveSaving, setDriveSaving] = useState(false);
+  // In-flight guard for the pause/resume toggle. Without one, a double-click
+  // fires two PATCHes that flip isActive in opposite directions and the row
+  // lands wherever the race does — and the loser's failure toast then blames
+  // the user's own second click.
+  const [driveToggling, setDriveToggling] = useState(false);
   // In-flight guard for the non-Ultra "Clear READY subfolder" escape hatch.
   const [clearingReady, setClearingReady] = useState(false);
   const [showInstructions, setShowInstructions] = useState(false);
@@ -428,11 +513,26 @@ export function DriveAutoPostSettings({
   // unloaded/absent campaign displays the real default rather than a stale 3.
   const dailyTarget = driveCampaign?.dailyVideos ?? 1;
 
+  // ── Resume is only offered when it can succeed (2026-08 production bug) ────
+  // The server 400s any activation of a watch row with no usable folder. The
+  // panel renders off `driveWatch.driveConnected`, which is true the moment
+  // Google Drive OAuth completes — BEFORE a folder is picked — so the OAuth
+  // stub row (folderId "") rendered the full schedule UI and a Resume button
+  // whose only possible outcome was that 400. PAUSE is never blocked:
+  // deactivating a broken row is always allowed and is the one thing that
+  // fixes the corrupt `folderId:"" / isActive:true` shape.
+  const resumeBlocked =
+    !!driveWatch &&
+    !driveWatch.isActive &&
+    driveWatchHasNoUsableFolder(driveWatch);
+
 
   // ─── Fetch drive watch config when campaign changes ────────────────────────
   useEffect(() => {
     if (!driveCampaignId) {
       setDriveWatch(null);
+      setCaptionMode(DRIVE_CAPTION_MODE_FILENAME);
+      setCustomCaption("");
       return;
     }
     setDriveWatchLoading(true);
@@ -450,6 +550,8 @@ export function DriveAutoPostSettings({
           setDriveTiktok(tiktokSettingsFromWatch(data));
           setDriveYoutube(youtubeSettingsFromWatch(data));
           setDriveInstagram(instagramSettingsFromWatch(data));
+          setCaptionMode(normalizeDriveCaptionMode(data.captionMode));
+          setCustomCaption(data.customCaption ?? "");
           if (data.customTimes) {
             try {
               const parsed = JSON.parse(data.customTimes) as string[];
@@ -673,15 +775,32 @@ export function DriveAutoPostSettings({
       const res = await fetch(`/api/campaigns/${driveCampaignId}/drive-watch`, {
         method: "DELETE",
       });
-      if (!res.ok) throw new Error("Failed to disconnect");
+      if (!res.ok) {
+        // Same swallow as the pause/resume toggle had, on the button sitting
+        // right next to it — DELETE is session-only (not Pro-gated) but it can
+        // still 401/404/500, and "Failed to disconnect Google Drive." said
+        // which of those exactly as often as never.
+        reportDriveFailure(
+          toast.error,
+          "DriveAutoPost disconnect",
+          "Couldn't disconnect Google Drive",
+          await readApiFailure(res),
+        );
+        return;
+      }
       setDriveWatch(null);
       setSelectedFolderId("");
       setSelectedFolderName("");
       setReadyFolderInput("");
       setDriveFolders([]);
       toast.success("Google Drive disconnected.");
-    } catch {
-      toast.error("Failed to disconnect Google Drive.");
+    } catch (err) {
+      reportDriveFailure(
+        toast.error,
+        "DriveAutoPost disconnect",
+        "Couldn't disconnect Google Drive",
+        networkApiFailure(err),
+      );
     }
   };
 
@@ -745,6 +864,12 @@ export function DriveAutoPostSettings({
       toast.error(
         "Finish the YouTube settings below: choose whether the videos are made for kids (required by COPPA).",
       );
+      return;
+    }
+
+    const captionError = driveCustomCaptionSaveError(captionMode, customCaption);
+    if (captionError) {
+      toast.error(captionError);
       return;
     }
 
@@ -818,6 +943,12 @@ export function DriveAutoPostSettings({
           : null;
       }
 
+      body.captionMode = captionMode;
+      body.customCaption =
+        captionMode === DRIVE_CAPTION_MODE_CUSTOM
+          ? customCaption.trim()
+          : customCaption.trim() || null;
+
       const res = await fetch(`/api/campaigns/${driveCampaignId}/drive-watch`, {
         method,
         headers: { "Content-Type": "application/json" },
@@ -825,34 +956,82 @@ export function DriveAutoPostSettings({
       });
 
       if (!res.ok) {
-        const d = await res.json();
-        throw new Error(d.error || "Failed to save settings");
+        // Was a bare `await res.json()`, which itself THROWS on a bodyless or
+        // HTML error response (Next returns one for an uncaught route throw) —
+        // turning a 500 into an unrelated SyntaxError in the catch below.
+        reportDriveFailure(
+          toast.error,
+          "DriveAutoPost save",
+          "Couldn't save Drive auto-post settings",
+          await readApiFailure(res),
+        );
+        return;
       }
 
       const updated = (await res.json()) as DriveWatchConfig;
       setDriveWatch(updated);
       toast.success("Drive auto-post settings saved!");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to save settings");
+      reportDriveFailure(
+        toast.error,
+        "DriveAutoPost save",
+        "Couldn't save Drive auto-post settings",
+        networkApiFailure(err),
+      );
     } finally {
       setDriveSaving(false);
     }
   };
 
   const handleTogglePause = async () => {
-    if (!driveCampaignId || !driveWatch) return;
+    if (!driveCampaignId || !driveWatch || driveToggling) return;
+    const resuming = !driveWatch.isActive;
+    // Say what the user was trying to do, in the toast, always. "Failed to
+    // update status." never even said which direction it was going.
+    const action = resuming ? "Couldn't resume auto-post" : "Couldn't pause auto-post";
+
+    // The one refusal we can answer BEFORE spending a request: the server will
+    // 400 any activation of a row with no usable folder. The Resume button is
+    // disabled in this state, so reaching here means the config changed under
+    // us (another tab cleared the folder) — tell the user what to do instead of
+    // round-tripping to a message about `folderId`.
+    if (resuming && driveWatchHasNoUsableFolder(driveWatch)) {
+      toast.error(
+        `${action}: no Drive folder is saved for this campaign yet. Pick a folder, then press Save Settings.`,
+      );
+      return;
+    }
+
+    setDriveToggling(true);
     try {
       const res = await fetch(`/api/campaigns/${driveCampaignId}/drive-watch`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ isActive: !driveWatch.isActive }),
+        body: JSON.stringify({ isActive: resuming }),
       });
-      if (!res.ok) throw new Error("Failed to update");
+      if (!res.ok) {
+        reportDriveFailure(
+          toast.error,
+          "DriveAutoPost toggle",
+          action,
+          await readApiFailure(res),
+        );
+        return;
+      }
       const updated = (await res.json()) as DriveWatchConfig;
       setDriveWatch(updated);
       toast.success(updated.isActive ? "Auto-post resumed." : "Auto-post paused.");
-    } catch {
-      toast.error("Failed to update status.");
+    } catch (err) {
+      // Only a transport-level failure (or an unreadable 200 body) lands here
+      // now — every HTTP refusal returned above with the server's own reason.
+      reportDriveFailure(
+        toast.error,
+        "DriveAutoPost toggle",
+        action,
+        networkApiFailure(err),
+      );
+    } finally {
+      setDriveToggling(false);
     }
   };
 
@@ -871,13 +1050,27 @@ export function DriveAutoPostSettings({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ readyFolderId: null }),
       });
-      if (!res.ok) throw new Error("Failed to clear");
+      if (!res.ok) {
+        reportDriveFailure(
+          toast.error,
+          "DriveAutoPost clear-READY",
+          "Couldn't clear the READY subfolder",
+          await readApiFailure(res),
+        );
+        return;
+      }
       const updated = (await res.json()) as DriveWatchConfig;
       setDriveWatch(updated);
       setReadyFolderInput("");
       toast.success("READY subfolder cleared. Importing from the linked folder.");
-    } catch {
-      toast.error("Failed to clear the READY subfolder.");
+    } catch (err) {
+      // Same swallow as the pause/resume toggle had — same fix.
+      reportDriveFailure(
+        toast.error,
+        "DriveAutoPost clear-READY",
+        "Couldn't clear the READY subfolder",
+        networkApiFailure(err),
+      );
     } finally {
       setClearingReady(false);
     }
@@ -1105,9 +1298,71 @@ export function DriveAutoPostSettings({
                   </div>
                 </div>
 
-                {/* Schedule Settings */}
+                {/* Caption + schedule */}
                 {driveWatch?.driveConnected && (
                   <>
+                    <div
+                      className="rounded-xl border border-themed bg-black/5 dark:bg-white/5 p-4"
+                      data-testid="drive-caption-settings"
+                    >
+                      <h3 className="text-sm font-medium text-themed-muted mb-3 flex items-center gap-2">
+                        <Type className="w-4 h-4" />
+                        Caption
+                      </h3>
+                      <div className="space-y-3">
+                        <label className="flex items-start gap-3 cursor-pointer">
+                          <input
+                            type="radio"
+                            name="driveCaptionMode"
+                            checked={captionMode === DRIVE_CAPTION_MODE_FILENAME}
+                            onChange={() => setCaptionMode(DRIVE_CAPTION_MODE_FILENAME)}
+                            className="accent-[var(--color-primary)] mt-1"
+                            data-testid="drive-caption-mode-filename"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-sm text-themed">
+                              {DRIVE_CAPTION_FILENAME_LABEL}
+                            </p>
+                            <p className="text-xs text-themed-dim leading-relaxed mt-1">
+                              {DRIVE_CAPTION_FILENAME_HELP}
+                            </p>
+                            <p className="text-xs text-themed-muted leading-relaxed mt-1">
+                              {DRIVE_CAPTION_FILENAME_EXAMPLE}
+                            </p>
+                          </div>
+                        </label>
+                        <label className="flex items-start gap-3 cursor-pointer">
+                          <input
+                            type="radio"
+                            name="driveCaptionMode"
+                            checked={captionMode === DRIVE_CAPTION_MODE_CUSTOM}
+                            onChange={() => setCaptionMode(DRIVE_CAPTION_MODE_CUSTOM)}
+                            className="accent-[var(--color-primary)] mt-1"
+                            data-testid="drive-caption-mode-custom"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm text-themed">
+                              {DRIVE_CAPTION_CUSTOM_LABEL}
+                            </p>
+                            <p className="text-xs text-themed-dim leading-relaxed mt-1">
+                              {DRIVE_CAPTION_CUSTOM_HELP}
+                            </p>
+                            {captionMode === DRIVE_CAPTION_MODE_CUSTOM && (
+                              <textarea
+                                value={customCaption}
+                                onChange={(e) => setCustomCaption(e.target.value)}
+                                maxLength={DRIVE_CAPTION_MAX_LENGTH}
+                                rows={3}
+                                placeholder="Caption for every video in this folder"
+                                className="mt-2 w-full bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-3 py-2 text-sm text-themed focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
+                                data-testid="drive-custom-caption"
+                              />
+                            )}
+                          </div>
+                        </label>
+                      </div>
+                    </div>
+
                     <div className="rounded-xl border border-themed bg-black/5 dark:bg-white/5 p-4">
                       <h3 className="text-sm font-medium text-themed-muted mb-3 flex items-center gap-2">
                         <Clock className="w-4 h-4" />
@@ -1391,6 +1646,13 @@ export function DriveAutoPostSettings({
                           variant="secondary"
                           size="sm"
                           onClick={handleTogglePause}
+                          isLoading={driveToggling}
+                          disabled={resumeBlocked}
+                          title={
+                            resumeBlocked
+                              ? "Save a Drive folder before resuming auto-post."
+                              : undefined
+                          }
                         >
                           {driveWatch.isActive ? (
                             <>
@@ -1406,6 +1668,18 @@ export function DriveAutoPostSettings({
                         </Button>
                       )}
                     </div>
+
+                    {/* An always-failing button is worse than an absent one, but
+                        a disabled button with no explanation is worse still —
+                        the whole reason this bug was unreportable is that
+                        nothing on screen said why. */}
+                    {resumeBlocked && (
+                      <p className="text-xs text-amber-500 dark:text-amber-400">
+                        Auto-post can&apos;t resume yet: no Drive folder is saved
+                        for this campaign. Pick a folder above, then press Save
+                        Settings.
+                      </p>
+                    )}
                   </>
                 )}
               </div>
@@ -1494,7 +1768,7 @@ export function DriveAutoPostSettings({
                   <span className="flex-shrink-0 w-6 h-6 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center justify-center">6</span>
                   <div>
                     <span className="font-medium text-themed">Drop videos in the folder</span>
-                    {" -- whenever you add a new video, RippleUGC automatically detects it and downloads it. If the file name matches the caption of a planned post in the Auto Poster, the video fills that post. Otherwise it is scheduled as a new post at the next available time slot, with the file name as the caption"}
+                    {" -- whenever you add a new video, RippleUGC automatically detects it and downloads it. If the file name matches the caption of a planned post in the Auto Poster, the video fills that post. Otherwise it is scheduled as a new post at the next available time slot, using the caption setting you picked"}
                   </div>
                 </li>
                 <li className="flex gap-3">
@@ -1511,7 +1785,7 @@ export function DriveAutoPostSettings({
               </div>
 
               <div className="mt-2 p-3 rounded-xl bg-blue-600/5 border border-blue-600/10 text-xs text-themed-dim">
-                New posts get the file&apos;s name as the caption along with your campaign&apos;s default hashtags.
+                New posts use the caption setting you pick above, plus your campaign&apos;s default hashtags.
                 You can edit any scheduled post before it publishes.
               </div>
 

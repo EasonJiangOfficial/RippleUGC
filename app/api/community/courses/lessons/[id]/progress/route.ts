@@ -33,13 +33,16 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireCommunityMember } from "@/lib/community/member-access";
+import { memberBlockForCourseKind, skipLessonVideoFinishGate, navFeatureKeyForCourseKind } from "@/lib/community/course-kind";
 import {
   allowedMaxPosition,
   canFinishLesson,
   getLessonForPlayback,
   getLessonProgressState,
+  lessonHasContent,
 } from "@/lib/community/courses";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 const schema = z.object({
   positionSec: z.number().int().min(0).max(86400),
@@ -56,8 +59,23 @@ async function postHandler(
     return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
   }
 
-  const { memberId, error } = await requireCommunityMember(lesson.module.course.brandId);
+  // Course block off for this org's members → 404, same as a missing lesson
+  // (owner, 2026-08-08; see lib/org/member-blocks.ts).
+  const { memberId, error } = await requireCommunityMember(
+    lesson.module.course.brandId,
+    { block: memberBlockForCourseKind(lesson.module.course.kind) },
+  );
   if (error) return error;
+
+  // Org-wide MASTER gate — outranks the member block above.
+  const disabled = await refuseHiddenNavFeature(
+    lesson.module.course.brandId,
+    memberId!,
+    navFeatureKeyForCourseKind(lesson.module.course.kind),
+  );
+  if (disabled) {
+    return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
+  }
 
   const parsed = schema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
@@ -118,12 +136,14 @@ async function postHandler(
     // would accept it, instead of guessing client-side. Computed from the
     // CLAMPED mark, so a client that over-reports its position is told the truth
     // about how much it has actually banked.
-    canFinish: canFinishLesson(lesson, {
-      finished: existing.finished,
-      lastPositionSec: positionSec,
-      maxPositionSec: nextMax,
-      updatedAt: now,
-    }),
+    canFinish: skipLessonVideoFinishGate(lesson.module.course.kind)
+      ? lessonHasContent(lesson)
+      : canFinishLesson(lesson, {
+          finished: existing.finished,
+          lastPositionSec: positionSec,
+          maxPositionSec: nextMax,
+          updatedAt: now,
+        }),
   });
 }
 

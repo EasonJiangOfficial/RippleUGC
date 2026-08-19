@@ -33,12 +33,10 @@ import { RequiredPlatformsCard } from "@/components/brand/RequiredPlatformsCard"
 import { CreatorAlertEmailCard } from "@/components/settings/CreatorAlertEmailCard";
 import { PayoutCycleCard } from "@/components/settings/PayoutCycleCard";
 import { VisibilitySettingsCard } from "@/components/settings/VisibilitySettingsCard";
-import { FeaturesSettingsCard } from "@/components/settings/FeaturesSettingsCard";
-import { MemberDashboardVisibilityCard } from "@/components/settings/MemberDashboardVisibilityCard";
+import { AudienceVisibilityCard } from "@/components/settings/AudienceVisibilityCard";
 import { MemberStatusSettings } from "@/components/settings/MemberStatusSettings";
 import { TrackerPhaseSettings } from "@/components/settings/TrackerPhaseSettings";
-import { SidebarItemsSettingsCard } from "@/components/settings/SidebarItemsSettingsCard";
-import { BRAND_HIDEABLE_NAV_ITEMS } from "@/lib/org/hideable-nav-items";
+import { BRAND_CREATOR_HIDEABLE_NAV_ITEMS } from "@/lib/org/hideable-nav-items";
 import { OwnerOnlyBadge, OWNER_ONLY_TITLE } from "@/components/settings/OwnerOnlyBadge";
 import { cn } from "@/lib/utils";
 import {
@@ -415,9 +413,10 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
   // ── Render ────────────────────────────────────────────────────────────
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       {/* ── Program Details ────────────────────────────────────────── */}
-      <Card className="p-5">
+      <Card className="p-4">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
           <Building2 className="h-5 w-5 text-blue-500 dark:text-blue-400" />
           <h2 className="text-base font-semibold text-themed">Program Details</h2>
@@ -616,7 +615,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
       </Card>
 
       {/* ── Brand Colors ───────────────────────────────────────────── */}
-      <Card className="p-5">
+      <Card className="p-4">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
           <Palette className="h-5 w-5 text-blue-500 dark:text-blue-400" />
           <h2 className="text-base font-semibold text-themed">Brand Colors</h2>
@@ -792,7 +791,9 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
           </div>
         </div>
       </Card>
+      </div>
 
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
       {/* ── Payout Cycle ───────────────────────────────────────────── */}
       {/* Manager-OK: PATCH /api/brand/campaign uses requireBrandSession (owner
           OR manager) — no owner-only field gate. */}
@@ -804,7 +805,12 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
 
       {/* ── Required platforms ────────────────────────────────────── */}
       <RequiredPlatformsCard />
+      </div>
 
+      <div
+        data-testid="settings-copy-card-stack"
+        className="grid grid-cols-1 gap-4"
+      >
       {/* Messaging Integrations (Discord / Slack) moved to the Alerts page,
           where alert routing now lives. */}
 
@@ -819,30 +825,29 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
       {/* Owner-only on the BRAND surface: the whole PATCH /api/brand/settings
           route is requireBrandOwner. */}
       <VisibilitySettingsCard endpoint="/api/brand/settings" disabled={disabled} />
+      </div>
 
-      {/* ── Features ───────────────────────────────────────────────── */}
-      <FeaturesSettingsCard endpoint="/api/brand/settings" disabled={disabled} />
-
-      {/* ── Sidebar Items (visibility only) ──────────────────────────── */}
-      <SidebarItemsSettingsCard
+      {/* ── What people see (Creators | Members) ─────────────────────── */}
+      {/* Member blocks stay `inert` on brand: no /brand-view member surface. */}
+      <AudienceVisibilityCard
         endpoint="/api/brand/settings"
-        items={BRAND_HIDEABLE_NAV_ITEMS}
+        items={BRAND_CREATOR_HIDEABLE_NAV_ITEMS}
         disabled={disabled}
+        memberBlocksInert
       />
 
-      {/* ── Member dashboard (Roadmap / To-dos + Weekly goals visibility) ── */}
-      <MemberDashboardVisibilityCard endpoint="/api/brand/settings" disabled={disabled} />
-
-      {/* ── Member statuses (custom card statuses) ─────────────────── */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      {/* ── Creator status (custom card statuses) ─────────────────── */}
       {/* Manager-OK: /api/org/member-statuses uses requireOrgSession (owner OR
           manager) with no owner-only field gate. */}
       <MemberStatusSettings orgKind="brand" />
 
       {/* ── Tracker phases (creator progress-tracker phases) ───────── */}
       <TrackerPhaseSettings orgKind="brand" />
+      </div>
 
       {/* ── Danger Zone ────────────────────────────────────────────── */}
-      <Card className="p-5 border-red-500/20">
+      <Card className="p-4 border-red-500/20">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
           <Shield className="h-5 w-5 text-red-500 dark:text-red-400" />
           <h2 className="text-base font-semibold text-red-500 dark:text-red-300/90">

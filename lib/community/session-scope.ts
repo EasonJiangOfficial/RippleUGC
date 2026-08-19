@@ -35,6 +35,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 /** The minimal campaign shape the guard reconciles (owner + tenant columns). */
 export interface SessionScopeCampaign {
@@ -79,21 +80,39 @@ async function resolveMasterOwningOrgIds(
 }
 
 /**
- * Whether a single campaign's OWNING ORG is `scopeOrgId`, using a pre-resolved
- * master-owner map for the brandId-null replica case (no per-campaign query).
+ * Community View-as must show the creator's personal Analytics (the same
+ * posts/accounts the community roster cards already roll up). Brand View-as
+ * stays fail-closed on personal rows so other-org pay/names cannot leak.
+ * Missing `prisma.user` (incomplete test mocks) is fail-closed → brand rules.
  */
+export async function scopeAdmitsPersonalCampaigns(
+  scopeOrgId: string,
+): Promise<boolean> {
+  const userDelegate = (
+    prisma as { user?: { findUnique?: typeof prisma.user.findUnique } }
+  ).user;
+  if (typeof userDelegate?.findUnique !== "function") return false;
+  const org = await userDelegate.findUnique({
+    where: { id: scopeOrgId },
+    select: { orgType: true },
+  });
+  return org?.orgType === COMMUNITY_ORG_TYPE;
+}
+
 function campaignOwnedByScopeOrg(
   scopeOrgId: string,
   campaign: SessionScopeCampaign,
   masterOwners: Map<string, string>,
+  admitPersonal: boolean,
 ): boolean {
   if (campaign.brandId !== null) return campaign.brandId === scopeOrgId;
   if (campaign.masterCampaignId !== null) {
     const owner = masterOwners.get(campaign.masterCampaignId);
     return owner !== undefined && owner === scopeOrgId;
   }
-  // Plain personal campaign — no org controls it.
-  return false;
+  // Plain personal campaign — no org controls it. Community View-as admits
+  // these so Analytics is not all zeros; Brand View-as still denies.
+  return admitPersonal;
 }
 
 /**
@@ -106,13 +125,16 @@ function campaignOwnedByScopeOrg(
 export async function filterSessionControlledCampaigns<
   T extends SessionScopeCampaign,
 >(scopeOrgId: string, campaigns: readonly T[]): Promise<T[]> {
-  const masterOwners = await resolveMasterOwningOrgIds(
-    campaigns
-      .filter((c) => c.brandId === null && c.masterCampaignId !== null)
-      .map((c) => c.masterCampaignId as string),
-  );
+  const [masterOwners, admitPersonal] = await Promise.all([
+    resolveMasterOwningOrgIds(
+      campaigns
+        .filter((c) => c.brandId === null && c.masterCampaignId !== null)
+        .map((c) => c.masterCampaignId as string),
+    ),
+    scopeAdmitsPersonalCampaigns(scopeOrgId),
+  ]);
   return campaigns.filter((c) =>
-    campaignOwnedByScopeOrg(scopeOrgId, c, masterOwners),
+    campaignOwnedByScopeOrg(scopeOrgId, c, masterOwners, admitPersonal),
   );
 }
 
@@ -126,7 +148,9 @@ export async function sessionControlsCampaign(
   campaign: SessionScopeCampaign,
 ): Promise<boolean> {
   if (campaign.brandId !== null) return campaign.brandId === scopeOrgId;
-  if (campaign.masterCampaignId === null) return false;
+  if (campaign.masterCampaignId === null) {
+    return scopeAdmitsPersonalCampaigns(scopeOrgId);
+  }
   const master = await prisma.campaign.findUnique({
     where: { id: campaign.masterCampaignId },
     select: { brandId: true, userId: true },
@@ -189,13 +213,16 @@ export async function scopeControlledCampaignIds(
 export function campaignOwnedByScopeOrgWhere(
   scopeOrgId: string,
   ownedMasterIds: readonly string[],
+  options?: { admitPersonal?: boolean },
 ): Prisma.CampaignWhereInput {
-  return {
-    OR: [
-      { brandId: scopeOrgId },
-      { brandId: null, masterCampaignId: { in: [...ownedMasterIds] } },
-    ],
-  };
+  const or: Prisma.CampaignWhereInput[] = [
+    { brandId: scopeOrgId },
+    { brandId: null, masterCampaignId: { in: [...ownedMasterIds] } },
+  ];
+  if (options?.admitPersonal) {
+    or.push({ brandId: null, masterCampaignId: null });
+  }
+  return { OR: or };
 }
 
 /**
@@ -247,9 +274,23 @@ export async function connectedAccountScopeWhere(
   scopeOrgId: string,
   actingUserId: string,
 ): Promise<Prisma.ConnectedAccountWhereInput> {
-  const ownedMasterIds = await resolveScopeOwnedMasterIds(scopeOrgId, actingUserId);
+  const [ownedMasterIds, admitPersonal] = await Promise.all([
+    resolveScopeOwnedMasterIds(scopeOrgId, actingUserId),
+    scopeAdmitsPersonalCampaigns(scopeOrgId),
+  ]);
+  const campaignWhere = campaignOwnedByScopeOrgWhere(scopeOrgId, ownedMasterIds, {
+    admitPersonal,
+  });
+  if (!admitPersonal) {
+    return {
+      userId: actingUserId,
+      campaign: campaignWhere,
+    };
+  }
+  // Community View-as: personal-campaign accounts AND campaignless accounts
+  // (Prisma cannot traverse a null campaign relation — #1155).
   return {
     userId: actingUserId,
-    campaign: campaignOwnedByScopeOrgWhere(scopeOrgId, ownedMasterIds),
+    OR: [{ campaign: campaignWhere }, { campaignId: null }],
   };
 }

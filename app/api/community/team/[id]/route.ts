@@ -19,6 +19,7 @@ import {
   setTeamMemberAlertEmailPref,
 } from "@/lib/team/manage";
 import { CROSS_ORG_STAFF_ERROR } from "@/lib/team/seat-conflict";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 interface OwnerCheck {
   userId: string | null;
@@ -72,6 +73,8 @@ export async function PATCH(
   // Any leader may reach this far; the per-field rules above decide.
   const leader = await requireCommunityLeader();
   if (leader.error) return leader.error;
+  const disabled = await refuseHiddenNavFeature(leader.communityId!, leader.userId!, "team");
+  if (disabled) return disabled;
 
   const { id: memberId } = await params;
 
@@ -156,6 +159,8 @@ export async function DELETE(
 ) {
   const { userId, communityId, error } = await requireCommunityOwner();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(communityId!, userId!, "team");
+  if (disabled) return disabled;
 
   const { id: memberId } = await params;
 

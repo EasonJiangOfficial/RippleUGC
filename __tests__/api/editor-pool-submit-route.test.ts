@@ -2,10 +2,14 @@
  * Inc 6b — Ultra editor POOL, SUBMIT route auth + org-scope pass-through.
  *
  * FIX 1 (cross-org submit IDOR): the route MUST thread the acting editor's
- * session `brandId` (from requireEditor) into `submitEditTask` so a multi-org
+ * session `brandIds` (from requireEditor) into `submitEditTask` so a multi-seat
  * editor can never submit a task that lives in a DIFFERENT org. This suite
  * mocks the auth chokepoint + the submit lib and asserts the exact 3-arg call
- * (id, userId, brandId) — a caller can never widen the org scope.
+ * (id, userId, brandIds) — a caller can never widen the org scope. `brandIds`
+ * is EVERY seat the editor holds, not one: an editor who claimed under their
+ * platform seat and later gained a brand seat must still be able to DELIVER
+ * that claim. Widening delivery is safe; the exclusivity restriction lives at
+ * the CLAIM door only (lib/editor/exclusivity.ts).
  *
  * A should-pass test that fails on the real route is a REAL bug (reported).
  */
@@ -41,6 +45,8 @@ describe("POST /api/editor/tasks/[id]/submit — auth gate + brand pass-through"
     requireEditorMock.mockResolvedValue({
       userId: null,
       brandId: null,
+      brandIds: null,
+      headEditorBrandIds: null,
       error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
     });
 
@@ -53,6 +59,8 @@ describe("POST /api/editor/tasks/[id]/submit — auth gate + brand pass-through"
     requireEditorMock.mockResolvedValue({
       userId: null,
       brandId: null,
+      brandIds: null,
+      headEditorBrandIds: null,
       error: NextResponse.json({ error: "Editor access required" }, { status: 403 }),
     });
 
@@ -65,6 +73,8 @@ describe("POST /api/editor/tasks/[id]/submit — auth gate + brand pass-through"
     requireEditorMock.mockResolvedValue({
       userId: "editor-1",
       brandId: "brand-A",
+      brandIds: ["brand-A", "brand-platform"],
+      headEditorBrandIds: [],
       creatorUserIds: [],
       isHeadEditor: false,
       error: null,
@@ -74,15 +84,21 @@ describe("POST /api/editor/tasks/[id]/submit — auth gate + brand pass-through"
     const res = await callRoute("task-77");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true });
-    // The brandId MUST be passed — without it a multi-org editor could submit
-    // a task claimed by their id in ANOTHER org.
-    expect(submitEditTaskMock).toHaveBeenCalledWith("task-77", "editor-1", "brand-A");
+    // The SEAT SET must be passed — without it an editor could submit a task
+    // claimed by their id in an org they hold NO seat in. It is the session's
+    // seats, never anything from the request body.
+    expect(submitEditTaskMock).toHaveBeenCalledWith("task-77", "editor-1", [
+      "brand-A",
+      "brand-platform",
+    ]);
   });
 
   it("surfaces submitEditTask's status + message on a cross-org 404 (no existence leak)", async () => {
     requireEditorMock.mockResolvedValue({
       userId: "editor-1",
       brandId: "brand-A",
+      brandIds: ["brand-A", "brand-platform"],
+      headEditorBrandIds: [],
       creatorUserIds: [],
       isHeadEditor: false,
       error: null,
@@ -96,10 +112,12 @@ describe("POST /api/editor/tasks/[id]/submit — auth gate + brand pass-through"
     const res = await callRoute("task-in-brand-B");
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({ error: "Task not found." });
+    // brand-B is in NEITHER seat, so the org fence still refuses it — the seat
+    // set widened from one org to this editor's orgs, not to every org.
     expect(submitEditTaskMock).toHaveBeenCalledWith(
       "task-in-brand-B",
       "editor-1",
-      "brand-A",
+      ["brand-A", "brand-platform"],
     );
   });
 });

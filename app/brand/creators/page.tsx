@@ -1,13 +1,23 @@
 "use client";
 
+/**
+ * Brand creator ROSTER page. Deliberately convergent with
+ * app/community/creators/page.tsx — same page chrome, same hero KPI row, same
+ * section headings, same Roster|Tracker toggle, the SAME invite surface
+ * (components/org/OrgInviteCreatorsCard), the same silent post-removal
+ * reconcile, the same Retry card and the same empty-state CTA, and the SAME
+ * roster (components/org/OrgCreatorsRoster). The genuinely brand-only parts are
+ * money: the "Total Paid" KPI and the roster's Total Paid / CPM, which ride the
+ * roster's `showEarnings` flag that the community page simply does not pass.
+ */
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Users, Eye, Video, DollarSign, RefreshCw } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
-import { InviteCreatorsCard } from "@/components/brand/InviteCreatorsCard";
-import { BrandCreatorsLeaderboard } from "@/components/brand/BrandCreatorsLeaderboard";
+import { OrgInviteCreatorsCard } from "@/components/org/OrgInviteCreatorsCard";
+import { OrgCreatorsRoster } from "@/components/org/OrgCreatorsRoster";
 import { RemoveCreatorDialog } from "@/components/brand/RemoveCreatorDialog";
 import { useImpersonation } from "@/components/ImpersonationBanner";
 import {
@@ -22,29 +32,17 @@ import {
 } from "@/app/community/dashboard/charts/chart-kit";
 import type { MemberStatusOption } from "@/components/org/MemberStatusPicker";
 import { CreatorTracker } from "@/components/org/CreatorTracker";
-import type {
-  TrackerFieldsPayload,
-  TrackerPhasePayload,
-} from "@/lib/org/tracker";
-import type { LatestProgressLogEntryPayload } from "@/lib/org/progress-log";
+import { CreatorsViewToggle } from "@/components/org/CreatorsViewToggle";
+import type { TrackerPhasePayload } from "@/lib/org/tracker";
+import type { OrgRosterCreator } from "@/lib/org/roster-row";
 
-interface CreatorSummary {
-  id: string;
-  name: string | null;
-  email: string;
-  image: string | null;
-  username: string | null;
-  totalViews: number;
-  videoCount: number;
-  connectedAccountCount: number;
-  platforms: string[];
-  totalPaid: number;
-  joinedAt: string;
-  publicProfileUrl: string | null;
-  status: MemberStatusOption | null;
-  tracker: TrackerFieldsPayload;
-  latestEntry: LatestProgressLogEntryPayload | null;
-}
+/**
+ * The roster row is the SHARED contract now (lib/org/roster-row.ts) — the SAME
+ * shape GET /api/community/creators returns, plus MONEY (`totalPaid`, CR-8).
+ * This page used to declare its own private mirror of the brand payload, which
+ * is how the two rosters drifted into shapes neither container could render.
+ */
+type CreatorSummary = OrgRosterCreator;
 
 export default function BrandCreatorsPage() {
   const router = useRouter();
@@ -53,6 +51,7 @@ export default function BrandCreatorsPage() {
   const [creators, setCreators] = useState<CreatorSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+  // Reported up by the invite card so the empty-roster CTA can copy the code.
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [viewingAs, setViewingAs] = useState<string | null>(null);
   // Remove-creator flow: the creator pending confirmation (or null), and the
@@ -96,16 +95,6 @@ export default function BrandCreatorsPage() {
     return () => {
       active = false;
     };
-  }, []);
-
-  // Fetch the brand's campaign (holds the invite code for the invite card)
-  useEffect(() => {
-    fetch("/api/brand/campaign")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (data?.inviteCode) setInviteCode(data.inviteCode);
-      })
-      .catch(() => {});
   }, []);
 
   // The toast CONTEXT object changes identity every time a toast is added or
@@ -281,7 +270,7 @@ export default function BrandCreatorsPage() {
     },
     {
       label: "Total Paid",
-      value: fmtCurrency(creators.reduce((sum, c) => sum + c.totalPaid, 0)),
+      value: fmtCurrency(creators.reduce((sum, c) => sum + (c.totalPaid ?? 0), 0)),
       icon: DollarSign,
       accent: ACCENT.earnings,
     },
@@ -308,14 +297,29 @@ export default function BrandCreatorsPage() {
       {/* Hero KPI row — overall program health is the first thing a brand sees. */}
       <BrandKpiRow kpis={kpis} />
 
-      {/* Creator leaderboard — ONE combined table that merges the old
-          "Program performance" leaderboard and the separate "View as a creator"
-          card. Each row is a creator ranked by total views, with the full
-          per-creator metric columns AND a per-row read-only "View as" action
-          (brand owners and team managers can open a member's dashboard
-          read-only to help them). Rendered whenever creators exist (NOT gated on
-          !loading) so a refetch — e.g. after an invite — keeps the prior roster
-          visible instead of flashing the table away (Bugbot). */}
+      {/* Invite creators — ABOVE the roster on both sides, always open, and
+          hidden while "viewing as" a member: the acting session is the
+          member's, so the owner-guarded invites API isn't theirs to call. */}
+      {!readOnly && (
+        <section className="space-y-5">
+          <BrandSectionHeading eyebrow="Grow" title="Invite creators" />
+          <OrgInviteCreatorsCard
+            orgKind="brand"
+            onCodeChange={setInviteCode}
+            onInvited={() => loadCreators()}
+          />
+        </section>
+      )}
+
+      {/* Creator roster — the SHARED components/org/OrgCreatorsRoster, the
+          exact component /community/creators renders. Each card is a creator
+          ranked by total views, with the per-creator metrics, the money
+          columns (behind showEarnings — the community lens omits them), and a
+          per-row read-only "View as" (owners and team managers can open a
+          member's dashboard read-only to help them). Rendered whenever
+          creators exist (NOT gated on !loading) so a refetch — e.g. after an
+          invite — keeps the prior roster visible instead of flashing it away
+          (Bugbot). */}
       {creators.length > 0 && (
         <section className="space-y-5">
           <div className="flex flex-wrap items-end justify-between gap-3">
@@ -325,40 +329,21 @@ export default function BrandCreatorsPage() {
                 view === "roster" ? "Creator performance" : "Progress tracker"
               }
             />
-            {/* Roster | Tracker segmented toggle — swaps the view in place; the
-                roster leaderboard behavior is untouched. */}
-            <div
-              role="tablist"
-              aria-label="Creators view"
-              className="inline-flex shrink-0 rounded-lg surface-secondary p-0.5 text-xs font-medium"
-            >
-              {(["roster", "tracker"] as const).map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  role="tab"
-                  aria-selected={view === v}
-                  onClick={() => setView(v)}
-                  className={`rounded-md px-3 py-1.5 capitalize transition-colors ${
-                    view === v
-                      ? "bg-[var(--surface-card)] text-themed shadow-sm"
-                      : "text-themed-muted hover:text-themed"
-                  }`}
-                >
-                  {v}
-                </button>
-              ))}
-            </div>
+            <CreatorsViewToggle view={view} onChange={setView} />
           </div>
           {view === "roster" ? (
-            <BrandCreatorsLeaderboard
+            <OrgCreatorsRoster
+              orgKind="brand"
               creators={creators}
+              // MONEY (CR-8) — the ONE thing this roster shows that the
+              // community roster does not. The community page renders the
+              // SAME component and simply omits this prop.
+              showEarnings
               viewingAs={viewingAs}
               onViewAs={viewAs}
-              statusOptions={statusOptions}
-              // Status is a mutation — read-only (view-as) sessions get the
-              // static pill only, mirroring canRemove below.
-              onStatusChange={readOnly ? undefined : setCreatorStatus}
+              // Status moved to the TRACKER (owner, 2026-08-14: "remove status,
+              // thats the light system in the tracker") — the card duplicated
+              // a signal the tracker already owns.
               // Hide the destructive Remove action entirely while impersonating
               // (read-only) — not just disabled.
               canRemove={!readOnly}
@@ -372,6 +357,10 @@ export default function BrandCreatorsPage() {
               orgKind="brand"
               creators={creators}
               phaseOptions={phaseOptions}
+              statusOptions={statusOptions}
+              // Status is a mutation — read-only (view-as) sessions get the
+              // static pill only.
+              onStatusChange={readOnly ? undefined : setCreatorStatus}
               readOnly={readOnly}
             />
           )}
@@ -387,16 +376,6 @@ export default function BrandCreatorsPage() {
         onConfirm={confirmRemove}
         onClose={() => setPendingRemove(null)}
       />
-
-      {/* Invite Creators */}
-      <section className="space-y-5">
-        <BrandSectionHeading eyebrow="Grow" title="Invite creators" />
-        <InviteCreatorsCard
-          inviteCode={inviteCode}
-          onCodeRegenerated={setInviteCode}
-          onInvited={() => loadCreators()}
-        />
-      </section>
 
       {/* Load failure — one toast already fired; offer a manual Retry instead
           of auto-refetching (mirrors PaymentsCreatorRoster). Only shown when

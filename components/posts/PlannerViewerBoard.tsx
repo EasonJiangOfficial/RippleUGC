@@ -26,7 +26,7 @@
  * assignment-scoped + status-filtered + money-stripped; this component adds no
  * write path except the editor Start/Finish PATCH to /api/editor/videos/[id].
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   CalendarDays,
@@ -37,9 +37,11 @@ import {
   Inbox,
   Pause,
   Play,
+  UploadCloud,
   Video as VideoIcon,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
+import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { VideoThumbnail } from "@/components/posts/VideoThumbnail";
@@ -47,12 +49,12 @@ import { ReadOnlyPostDetail } from "@/components/posts/ReadOnlyPostDetail";
 import { formatEditTimeLabel, readTiming } from "@/components/posts/viewerPostTiming";
 import {
   groupPosts,
-  PHASE_PILL_STYLES,
   type CreativePhase,
   type PhaseGroup,
   type PlannerCampaign,
   type PlannerPost,
 } from "@/lib/planner/grouping";
+import { PHASE_PILL_STYLES } from "@/components/posts/phase-pill-styles";
 import {
   decodeSnapshot,
   safeExternalHref,
@@ -188,6 +190,7 @@ interface ViewerRowProps {
   readonly pending: boolean;
   readonly onStart: (postId: string) => void;
   readonly onFinish: (postId: string) => void;
+  readonly onDeliver: (postId: string, file: File) => void;
   readonly onPause: (postId: string) => void;
   readonly onResume: (postId: string) => void;
   readonly onOpen: (post: ViewerPlannerPost) => void;
@@ -205,10 +208,12 @@ function ViewerRow({
   pending,
   onStart,
   onFinish,
+  onDeliver,
   onPause,
   onResume,
   onOpen,
 }: ViewerRowProps) {
+  const deliverInputRef = useRef<HTMLInputElement | null>(null);
   const videoUrl = safeExternalHref(post.video?.url ?? null);
   const editorState = post.editorState;
   const badge = EDITOR_STATE_BADGE[editorState] ?? EDITOR_STATE_BADGE.NOT_STARTED;
@@ -349,6 +354,35 @@ function ViewerRow({
                     {pending ? "Pausing…" : "Pause editing"}
                   </button>
                 )}
+                {/* The delivery. One press: pick the cut, it uploads, and
+                    the SAME request that finishes the row carries its id to
+                    the creator's post. "Move to Feedback" stays for the case
+                    where the file goes over some other way (Drive), which is
+                    how every delivery worked before this. */}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    stop(e);
+                    deliverInputRef.current?.click();
+                  }}
+                  disabled={pending}
+                  data-testid="viewer-deliver-edit"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-medium text-white transition hover:opacity-90 disabled:opacity-60"
+                >
+                  <UploadCloud className="h-3.5 w-3.5" />
+                  {pending ? "Sending…" : "Send finished video"}
+                </button>
+                <input
+                  ref={deliverInputRef}
+                  type="file"
+                  accept="video/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = "";
+                    if (f) onDeliver(post.id, f);
+                  }}
+                />
                 <button
                   type="button"
                   onClick={(e) => {
@@ -395,6 +429,7 @@ interface PhaseSectionProps {
   readonly pendingId: string | null;
   readonly onStart: (postId: string) => void;
   readonly onFinish: (postId: string) => void;
+  readonly onDeliver: (postId: string, file: File) => void;
   readonly onPause: (postId: string) => void;
   readonly onResume: (postId: string) => void;
   readonly onOpen: (post: ViewerPlannerPost) => void;
@@ -407,6 +442,7 @@ function PhaseSection({
   pendingId,
   onStart,
   onFinish,
+  onDeliver,
   onPause,
   onResume,
   onOpen,
@@ -469,6 +505,7 @@ function PhaseSection({
                       pending={pendingId === p.id}
                       onStart={onStart}
                       onFinish={onFinish}
+                      onDeliver={onDeliver}
                       onPause={onPause}
                       onResume={onResume}
                       onOpen={onOpen}
@@ -627,13 +664,29 @@ export function PlannerViewerBoard({
     }
   }, []);
 
-  const finishEditing = useCallback(async (postId: string) => {
+  /**
+   * FINISH, optionally CARRYING the cut the editor just uploaded.
+   *
+   * Owner, 2026-08-18: *"when the editor gets done and attaches it on their
+   * end it should show up on the creator's end"*. The file rides the same
+   * request as the state flip so a delivered cut and a finished row can never
+   * disagree — there is no window where one landed and the other did not.
+   *
+   * It is written to `ScheduledPost.editedVideoId`, never `videoId`: see the
+   * route and the schema comment. The creator presses "Use this video" to make
+   * it the one that publishes.
+   */
+  const finishEditing = useCallback(async (postId: string, deliveredVideoId?: string) => {
     setPendingId(postId);
     try {
       const res = await fetch(`/api/editor/videos/${postId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "FINISH" }),
+        body: JSON.stringify(
+          deliveredVideoId
+            ? { action: "FINISH", deliveredVideoId }
+            : { action: "FINISH" },
+        ),
       });
       if (!res.ok) return;
       // FINISH flips the creator's phase EDITING → FEEDBACK. The board now shows
@@ -659,6 +712,25 @@ export function PlannerViewerBoard({
       setPendingId(null);
     }
   }, []);
+
+  /** Upload the finished cut, then FINISH the row carrying its id. */
+  const deliverEdit = useCallback(
+    async (postId: string, file: File) => {
+      setPendingId(postId);
+      try {
+        const { videoId } = await uploadVideoFile(file);
+        await finishEditing(postId, videoId);
+      } catch (err) {
+        if (!isUploadCancelled(err)) {
+          setError(
+            err instanceof Error ? err.message : "Couldn't upload that video.",
+          );
+        }
+        setPendingId(null);
+      }
+    },
+    [finishEditing],
+  );
 
   if (error) {
     return (
@@ -709,6 +781,7 @@ export function PlannerViewerBoard({
           pendingId={pendingId}
           onStart={startEditing}
           onFinish={finishEditing}
+          onDeliver={deliverEdit}
           onPause={pauseEditing}
           onResume={resumeEditing}
           onOpen={setSelected}

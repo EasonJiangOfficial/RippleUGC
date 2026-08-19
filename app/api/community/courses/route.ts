@@ -11,24 +11,32 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireOrgLeader } from "@/lib/community/auth";
 import { getCoursesForLeader } from "@/lib/community/courses";
+import { parseCourseKind, navFeatureKeyForCourseKind } from "@/lib/community/course-kind";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
-export async function GET() {
-  const { orgId, error } = await requireOrgLeader();
+export async function GET(req: NextRequest) {
+  const { orgId, userId, error } = await requireOrgLeader();
   if (error) return error;
-  const courses = await getCoursesForLeader(orgId!);
+  const kind = parseCourseKind(new URL(req.url).searchParams.get("kind"));
+  // The nav key FOLLOWS THE KIND. Recorded calls is a Course twin with its own
+  // nav row and its own toggle, so gating both on "course" would make hiding
+  // Course silently hide Recorded calls too.
+  const disabled = await refuseHiddenNavFeature(orgId!, userId!, navFeatureKeyForCourseKind(kind));
+  if (disabled) return disabled;
+  const courses = await getCoursesForLeader(orgId!, kind);
   return NextResponse.json({ courses });
 }
 
 const createSchema = z.object({
   title: z.string().min(1).max(200),
   summary: z.string().max(2000).optional(),
+  kind: z.enum(["COURSE", "RECORDED_CALLS"]).optional(),
 });
 
 async function postHandler(req: NextRequest) {
-  const { orgId, error } = await requireOrgLeader();
+  const { orgId, userId, error } = await requireOrgLeader();
   if (error) return error;
-
   const body = await req.json().catch(() => null);
   const parsed = createSchema.safeParse(body);
   if (!parsed.success) {
@@ -38,11 +46,21 @@ async function postHandler(req: NextRequest) {
     );
   }
 
+  // Same rule as GET: the nav key follows the kind being created, so a hidden
+  // Course cannot block creating a recorded call, and vice versa.
+  const disabled = await refuseHiddenNavFeature(
+    orgId!,
+    userId!,
+    navFeatureKeyForCourseKind(parseCourseKind(parsed.data.kind)),
+  );
+  if (disabled) return disabled;
+
   const course = await prisma.course.create({
     data: {
       brandId: orgId!,
       title: parsed.data.title,
       summary: parsed.data.summary ?? null,
+      kind: parseCourseKind(parsed.data.kind),
     },
   });
   return NextResponse.json({ course }, { status: 201 });

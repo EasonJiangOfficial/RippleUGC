@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireBrandSession, requireBrandOwner } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
+import { normalizeHiddenMemberBlocks } from "@/lib/org/member-blocks";
 
 const brandFields = {
   id: true,
@@ -16,6 +17,13 @@ const brandFields = {
   showNotificationBell: true,
   roadmapEnabled: true,
   alertsEnabled: true,
+  // To-Dos + Weekly Goals MASTER toggle (Settings → Features, owner
+  // 2026-08-09: "you can remove it from community and brand side too"). Unlike
+  // opportunitiesEnabled — which is deliberately COMMUNITY-only — this one is
+  // mirrored here on purpose: the brand leader's creator-detail page mounts the
+  // SAME member-ops card, so the toggle has to exist on both sides. See
+  // prisma/schema.prisma User.todosAndWeeklyGoalsEnabled.
+  todosAndWeeklyGoalsEnabled: true,
   // Member-dashboard visibility toggles (Settings → Features) — see
   // prisma/schema.prisma User.showMemberDashboardRoadmap/showMemberDashboardTodos.
   showMemberDashboardRoadmap: true,
@@ -27,6 +35,16 @@ const brandFields = {
   // no member-analytics surface today, so it is inert here — mirrored for parity
   // with the sibling toggles. See prisma/schema.prisma User.showMemberCommunityAnalytics.
   showMemberCommunityAnalytics: true,
+  // Org-level editor exclusivity (Settings → Team). When on, this org's editors
+  // may not take on NEW work outside it; work already in flight still finishes
+  // and is paid. See prisma/schema.prisma User.editorsExclusive and
+  // lib/editor/exclusivity.ts (the claim/assign doors are the only readers).
+  editorsExclusive: true,
+  // Per-block member visibility (Settings → Member blocks, owner 2026-08-08).
+  // Mirrored on the brand route so the ONE settings card works on both sides;
+  // see the card's docblock for what a BRAND manager is actually controlling.
+  // prisma/schema.prisma User.hiddenMemberBlocks, lib/org/member-blocks.ts.
+  hiddenMemberBlocks: true,
 } as const;
 
 const patchSchema = z.object({
@@ -43,6 +61,10 @@ const patchSchema = z.object({
   // See prisma/schema.prisma User.roadmapEnabled/alertsEnabled.
   roadmapEnabled: z.boolean().optional(),
   alertsEnabled: z.boolean().optional(),
+  // To-Dos + Weekly Goals MASTER toggle — puts the combined feature out of
+  // effect (both leader tabs, both member tabs, every org-scoped route 404s).
+  // The whole route is already OWNER-only (requireBrandOwner below).
+  todosAndWeeklyGoalsEnabled: z.boolean().optional(),
   // Member-dashboard visibility toggles (Settings → Features) — see
   // prisma/schema.prisma User.showMemberDashboardRoadmap/showMemberDashboardTodos.
   // The whole route is already OWNER-only (requireBrandOwner below), so no
@@ -57,10 +79,18 @@ const patchSchema = z.object({
   // filterOrgNavByFeatureFlags's HIDEABLE_NAV_KEYS allowlist), not here —
   // this route is already owner-only for the whole PATCH (requireBrandOwner
   // below), same as roadmapEnabled/alertsEnabled.
-  hiddenNavItems: z.array(z.string().max(50)).max(50).optional(),
+  hiddenNavItems: z.array(z.string().max(80)).max(200).optional(),
   // Community-wide analytics visibility for members (owner-only via the route's
   // requireBrandOwner gate). See prisma/schema.prisma User.showMemberCommunityAnalytics.
   showMemberCommunityAnalytics: z.boolean().optional(),
+  // Org-level editor exclusivity — owner/manager settable, read only at the
+  // editor CLAIM/ASSIGN doors. See prisma/schema.prisma User.editorsExclusive.
+  editorsExclusive: z.boolean().optional(),
+  // Per-block member visibility (Settings → Member blocks). The whole route is
+  // already OWNER-only (requireBrandOwner below). Normalized through the shared
+  // allowlist before persisting — this is a privacy setting, so only known keys
+  // are ever written. See lib/org/member-blocks.ts.
+  hiddenMemberBlocks: z.array(z.string().max(50)).max(50).optional(),
   brandColors: z
     .object({
       primary: z
@@ -152,11 +182,14 @@ export async function PATCH(req: NextRequest) {
     );
   }
 
-  const { brandColors, brandSlug, ...rest } = parsed.data;
+  const { brandColors, brandSlug, hiddenMemberBlocks, ...rest } = parsed.data;
 
   const data: Record<string, unknown> = { ...rest };
   if (brandColors !== undefined) {
     data.brandColors = brandColors;
+  }
+  if (hiddenMemberBlocks !== undefined) {
+    data.hiddenMemberBlocks = normalizeHiddenMemberBlocks(hiddenMemberBlocks);
   }
 
   if (brandSlug !== undefined) {

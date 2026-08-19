@@ -247,9 +247,15 @@ describe("GET /api/campaigns/[id]/refresh-views — impersonation tenant scope (
 
     const res = await invokeGet();
     expect(res.status).toBe(404);
-    // No org owns a personal campaign → no master resolution attempted.
+    // Brand View-as still denies personal campaigns. orgType is read so a
+    // COMMUNITY bound org can admit them; no master resolution either way.
     expect(mocks.prisma.campaign.findUnique).not.toHaveBeenCalled();
-    expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
+    expect(mocks.prisma.user.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: ORG_A },
+        select: { orgType: true },
+      }),
+    );
   });
 
   it("404s a standalone-master replica whose master belongs to a FOREIGN org", async () => {

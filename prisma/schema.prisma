@@ -45,24 +45,24 @@ enum OrgType {
 }
 
 model User {
-  id                   String    @id @default(cuid())
-  email                String    @unique
-  name                 String?
-  image                String? // Supabase Storage path for profile picture
-  passwordHash         String?
-  plan                 Plan      @default(FREE)
-  stripeCustomerId     String?   @unique
-  stripeSubscriptionId String?
-  stripePriceId        String?
-  planExpiresAt        DateTime?
-  trialEndsAt          DateTime? // 7-day free trial end date, set on registration
-  trialPostsUsed       Int       @default(0)
-  trialCampaignsUsed   Int       @default(0)
+  id                       String    @id @default(cuid())
+  email                    String    @unique
+  name                     String?
+  image                    String? // Supabase Storage path for profile picture
+  passwordHash             String?
+  plan                     Plan      @default(FREE)
+  stripeCustomerId         String?   @unique
+  stripeSubscriptionId     String?
+  stripePriceId            String?
+  planExpiresAt            DateTime?
+  trialEndsAt              DateTime? // 7-day free trial end date, set on registration
+  trialPostsUsed           Int       @default(0)
+  trialCampaignsUsed       Int       @default(0)
   // Set true once the user resolves an expired trial via the pricing
   // decision page (chose Free, or subscribed to Pro). Until then, an
   // expired-trial user is force-redirected to /pricing/decide and cannot
   // use the rest of the app. The trial never auto-downgrades a plan.
-  trialDecisionMade    Boolean   @default(false)
+  trialDecisionMade        Boolean   @default(false)
   // Set ONCE, the first time this row enables the creator facet
   // (POST /api/user/enable-creator) and we grant a fresh 7-day MAX trial so a
   // brand-first / lapsed-trial user starts their creator account on MAX (not
@@ -72,16 +72,16 @@ model User {
   // never been granted a creator trial stays null. Distinct from
   // `trialDecisionMade`/`trialEndsAt` on purpose: overloading those would
   // corrupt the registration-trial and pricing-decision semantics.
-  creatorTrialGrantedAt DateTime?
-  emailVerified        Boolean   @default(false)
-  onboardingCompleted  Boolean   @default(false)
+  creatorTrialGrantedAt    DateTime?
+  emailVerified            Boolean   @default(false)
+  onboardingCompleted      Boolean   @default(false)
   // Email-verification ONLY. Password reset uses the dedicated
   // passwordResetCode/passwordResetExpiry pair below so the two flows can
   // never silently invalidate or cross-accept each other's codes (#15).
-  verificationCode     String?
-  verificationExpiry   DateTime?
-  passwordResetCode    String?
-  passwordResetExpiry  DateTime?
+  verificationCode         String?
+  verificationExpiry       DateTime?
+  passwordResetCode        String?
+  passwordResetExpiry      DateTime?
   /// FAILED reset-code submissions, counted server-side (#121). The code is
   /// 6 numeric digits (randomInt(100000, 1000000) — 900,000 values, ~19.8
   /// bits), which is trivially brute-forced without a cap. Deliberately NOT
@@ -89,7 +89,7 @@ model User {
   /// request codes at will would otherwise reset their own guess budget on
   /// demand, so this is a per-ACCOUNT budget that spans codes. Cleared only by
   /// a SUCCESSFUL reset, or when a lockout expires.
-  passwordResetAttempts Int      @default(0)
+  passwordResetAttempts    Int       @default(0)
   /// Set when `passwordResetAttempts` crosses MAX_RESET_CODE_ATTEMPTS. While
   /// in the future, the pending code is already destroyed and no new code is
   /// issued. Nullable ⇒ never locked.
@@ -103,7 +103,7 @@ model User {
   /// is it: stamped when a password reset completes, compared in the `jwt`
   /// callback against the token's `authAt` claim. Nullable, no backfill — a
   /// user who has never reset has no stamp, so deploying this logs nobody out.
-  sessionsValidFrom    DateTime?
+  sessionsValidFrom        DateTime?
 
   /// Coaching-account provenance. True ONLY when this User row was
   /// auto-provisioned by a brand/community TEAM invite (no account existed for
@@ -175,37 +175,37 @@ model User {
   // these after a ScheduledPost finalises). Defaults ON so existing users
   // keep getting the failure email they had before, and so newly added
   // success emails reach everyone unless they explicitly disable them.
-  emailOnPostSuccess   Boolean @default(true)
-  emailOnPostFailure   Boolean @default(true)
+  emailOnPostSuccess     Boolean @default(true)
+  emailOnPostFailure     Boolean @default(true)
   /// Account-health alerts (a connected social account was disconnected and
   /// posting to it will fail). Default ON.
-  emailOnAccountAlerts Boolean @default(true)
+  emailOnAccountAlerts   Boolean @default(true)
   /// Earnings + payout alerts (a pay cycle closed with your pay ready, payout
   /// sent/failed). Scoped to YOUR earnings only. Default ON.
-  emailOnEarnings      Boolean @default(true)
+  emailOnEarnings        Boolean @default(true)
   /// Campaign/brand change alerts (added to or removed from a campaign, pay
   /// terms changed). Default ON.
   emailOnCampaignUpdates Boolean @default(true)
   /// Warm-up reminder email, sent ~5 min before a scheduled post goes live,
   /// telling the user to warm up the accounts the post will publish to.
   /// Defaults ON; users can disable it in Settings.
-  emailOnPostReminder  Boolean @default(true)
+  emailOnPostReminder    Boolean @default(true)
   /// Nightly creator-trend digest opt-out for the ORG ACCOUNT email itself
   /// (role BRAND — brands AND communities). Team members opt out per org via
   /// BrandTeamMember.emailOnCreatorAlerts instead; this flag is only honored
   /// for the org account's own email in the digest fan-out
   /// (worker/creator-trend-alerts.ts). Defaults ON.
-  emailOnCreatorAlerts Boolean @default(true)
+  emailOnCreatorAlerts   Boolean @default(true)
   /// Ops/system alert emails (system-health digest, capacity early-warning,
   /// anomaly alerts). Honored when adminRecipients() falls back to
   /// adminRole=ADMIN users (DB setting + ADMIN_ALERT_EMAILS remain
   /// authoritative when set). Defaults ON.
-  emailOnOpsAlerts Boolean @default(true)
+  emailOnOpsAlerts       Boolean @default(true)
   /// Creator performance emails: the weekly performance check-in (sent when
   /// the decline trend rules fire) AND the per-post view-milestone congrats.
   /// Defaults ON, same convention as the emailOnPost* prefs above; toggled in
   /// Settings and honored by both worker senders.
-  emailOnPerformance   Boolean @default(true)
+  emailOnPerformance     Boolean @default(true)
 
   /// ULTRA auto-load trending formats: consumed by the ULTRA daily
   /// script-drop / auto-load-formats worker, which drops trending formats
@@ -237,7 +237,7 @@ model User {
   /// the per-creator Connect fees; WISE runs an automatic batch payout at close
   /// from the brand's OWN Wise balance. Read FRESH from DB at close-time by the
   /// routing resolver (lib/pay-cycle-service.ts). Meaningless for non-brand rows.
-  brandPayoutMethod BrandPayoutMethod @default(STRIPE_CONNECT)
+  brandPayoutMethod      BrandPayoutMethod @default(STRIPE_CONNECT)
   /// Brand-level "Auto payout" DEFAULT for cycle close (owner addition 2026-07-22:
   /// e.g. Axle uses the tool to CALCULATE payouts but pays by hand). When false,
   /// every creator without their own BrandMembership.autoPayoutOverride lands in
@@ -246,13 +246,13 @@ model User {
   /// per creator = autoPayoutOverride ?? this. Default TRUE (back-compat: every
   /// existing brand keeps auto-paying exactly as before). Resolved BEFORE any
   /// rail prerequisite gating. Meaningless for non-brand rows.
-  brandAutoPayoutEnabled Boolean @default(true)
+  brandAutoPayoutEnabled Boolean           @default(true)
   /// Escrow epic (U1, additive/inert): per-brand master switch for the fund-first
   /// escrow payout path (spec §2.5/§6). Defaults false — every existing brand is
   /// byte-identical to today until BOTH this flag AND the escrow allowlist admit
   /// it (U3's closePayCycle branch reads this; U1 wires no behavior). Meaningless
   /// for non-brand rows. NOT wired to any code path in this unit.
-  escrowEnabled Boolean @default(false)
+  escrowEnabled          Boolean           @default(false)
   /// Org-level (role=BRAND, orgType BRAND|COMMUNITY) MASTER feature toggle:
   /// when false, Roadmap is gone from the org's nav AND not in effect —
   /// leader roadmap routes/pages 403/404, creators lose access to the
@@ -262,7 +262,7 @@ model User {
   /// notification/email side effects are gated) so re-enabling instantly
   /// restores everything with no data loss. Defaults ON. NOT the same field
   /// as BrandTeamMember.roadmapAlertsEnabled (a per-member notify opt-in).
-  roadmapEnabled Boolean @default(true)
+  roadmapEnabled         Boolean           @default(true)
   /// Org-level (role=BRAND, orgType BRAND|COMMUNITY) MASTER feature toggle:
   /// when false, Alerts is gone from the org's nav AND not in effect — the
   /// display APIs (/api/{brand,community}/alerts) return a disabled marker,
@@ -274,7 +274,7 @@ model User {
   /// evaluateAllCreatorTrends). Existing alert rows are never deleted/mutated
   /// — re-enabling restores the feed; rows age out naturally (R10, 14 days).
   /// Defaults ON.
-  alertsEnabled Boolean @default(true)
+  alertsEnabled          Boolean           @default(true)
 
   /// Org-level (role=BRAND, orgType=COMMUNITY) MASTER feature toggle for the
   /// Opportunities board (Feature 2). When false the leader nav item is gone and
@@ -284,6 +284,51 @@ model User {
   /// a settings-disable `User.update` takes is the serialization counterpart to
   /// lock-order step 1 (FOR SHARE) in lib/community/opportunities/lock-order.ts.
   opportunitiesEnabled Boolean @default(true)
+
+  /// Org-level (role=BRAND, orgType BRAND|COMMUNITY) MASTER feature toggle for
+  /// the combined To-Dos + Weekly Goals system (owner, 2026-08-09: *"it should
+  /// be an option in settings to hide it for students on their auto poster not
+  /// get rid of it from coaching side ... or brand side ... you can remove it
+  /// from community and brand side too but by default it should be on, you
+  /// should be able to disable it for everyone in settings"*).
+  ///
+  /// ONE flag for BOTH features, deliberately — the owner named them together
+  /// every time, the temporary 2026-08-08 hide this REPLACES covered both with
+  /// a single constant, and `showMemberDashboardTodos` above is already the
+  /// same combined pair per the 2026-07-17 directive ("To-dos and Weekly goals
+  /// are never split from each other").
+  ///
+  /// UNLIKE `showMemberDashboardTodos` (a MEMBER-DASHBOARD visibility
+  /// preference that takes nothing out of effect) and unlike
+  /// `hiddenMemberBlocks` (MEMBER-facing only), this is the MASTER shape of
+  /// roadmapEnabled/alertsEnabled/opportunitiesEnabled and it covers BOTH
+  /// lenses, because the owner asked for it off "for everyone":
+  ///   LEADER  the To-dos + Weekly goals tabs leave the creator-detail
+  ///           member-ops card on the community AND brand sides, and every
+  ///           leader `/api/{brand,community}/creators/[id]/{todos,weekly-goals}`
+  ///           route 404s `todos_and_weekly_goals_disabled`.
+  ///   MEMBER  the To-Dos + Weekly Goals tabs leave /community-view and the
+  ///           sidebar's per-program deep links, and the org's assigned rows
+  ///           are dropped from the member summary payloads entirely (the
+  ///           bytes are gone, not CSS-hidden) — so a `?tab=todos` deep link
+  ///           resets to Members and a direct API call returns nothing.
+  ///   SENDING the daily to-do + weekly-goal reminder sweeps skip the org, and
+  ///           the manager Discord digest omits its to-dos/goals.
+  ///
+  /// A creator's OWN personal to-dos/goals (`SelfTodo`, `WeeklyGoal` with
+  /// `brandId = null`) are NEVER gated by this: they are cross-org, they belong
+  /// to the creator and not to any org, and one org must not be able to delete
+  /// another org's members' private lists. Only ORG-ASSIGNED rows are affected.
+  ///
+  /// Nothing is ever deleted — CreatorTodo/WeeklyGoal rows are untouched, so
+  /// re-enabling instantly restores everything. Defaults ON: on deploy every
+  /// existing org gets these tabs BACK, which is exactly what the owner asked
+  /// for after the temporary 2026-08-08 hide.
+  ///
+  /// MIGRATION prisma/migrations/20260810120000_user_todos_weekly_goals_enabled
+  /// IS WRITTEN BUT NOT APPLIED — additive (ADD COLUMN ... DEFAULT true), but
+  /// still a schema change on a LIVE database, to be run deliberately.
+  todosAndWeeklyGoalsEnabled Boolean @default(true)
 
   /// Org-level (role=BRAND, orgType BRAND|COMMUNITY) VISIBILITY-ONLY preference
   /// (leader-UX item 3): stable nav-item keys (see
@@ -313,7 +358,7 @@ model User {
   /// onboarding checklist card is a Ripple-wide flow, not an org feature, and
   /// must never be hideable by an org setting. Defaults ON (current behavior
   /// preserved). See docs/maps/onboarding-gating.md.
-  showMemberDashboardRoadmap Boolean @default(true)
+  showMemberDashboardRoadmap   Boolean  @default(true)
   /// Org-level (role=BRAND, orgType BRAND|COMMUNITY) DASHBOARD VISIBILITY
   /// toggle for the combined "To-dos" + "Weekly goals" tabs on a MEMBER's own
   /// /dashboard (components/community/CreatorTodoCard.tsx +
@@ -328,7 +373,7 @@ model User {
   /// rows are untouched and still reachable from the community-view member
   /// tabs. Defaults ON (current behavior preserved). See
   /// lib/creator/dashboard-block-visibility.ts, docs/maps/onboarding-gating.md.
-  showMemberDashboardTodos Boolean @default(true)
+  showMemberDashboardTodos     Boolean  @default(true)
   /// Org-level (role=BRAND, orgType BRAND|COMMUNITY) toggle controlling whether
   /// MEMBERS may see the community-WIDE analytics on the creator-facing
   /// /community-view/[communityId] Members tab: the hero KPI totals
@@ -341,7 +386,40 @@ model User {
   /// hidden CSS. The flag lives on the org User so it covers both COMMUNITY and
   /// BRAND orgs, though only /community-view consumes it today (brand has no
   /// member-analytics surface). Defaults ON (current behavior preserved).
-  showMemberCommunityAnalytics Boolean @default(true)
+  showMemberCommunityAnalytics Boolean  @default(true)
+  /// Org-level (role=BRAND, orgType BRAND|COMMUNITY) PER-BLOCK member-visibility
+  /// list (owner, 2026-08-08: "allow managers to turn off or on what blocks
+  /// students see"). Stores the stable block KEYS a manager has switched OFF for
+  /// members of this org — the inverse of the settings toggles, exactly like
+  /// `hiddenNavItems` above stores hidden nav keys. The key list, the labels,
+  /// and the reconciliation with `showMemberCommunityAnalytics` all live in ONE
+  /// shared module, lib/org/member-blocks.ts, imported by both the settings card
+  /// and every server-side filter, so a key can never exist in one place but not
+  /// the other.
+  ///
+  /// UNLIKE `hiddenNavItems` (visibility-only — the URL still works), every key
+  /// here is enforced at the SERVER: a hidden "payload" block's data is never
+  /// computed and never serialized into the member payload
+  /// (app/api/community/[communityId]/members-view), and the one "master" key
+  /// ("course") also 404s every member-facing course route
+  /// (lib/community/member-access.ts `requireCommunityMember(id, { block })`).
+  /// A display:none block would be a privacy setting that leaks to anyone who
+  /// opens devtools — this surface already withholds peer metrics at the server
+  /// for exactly that reason.
+  ///
+  /// PRECEDENCE with `showMemberCommunityAnalytics`: that coarse flag is the
+  /// MASTER for the five analytics blocks and, when false, hides all of them
+  /// regardless of this array; this array is the per-block REFINEMENT and can
+  /// only ever ADD to the hidden set. See resolveHiddenMemberBlocks().
+  ///
+  /// MIGRATION prisma/migrations/20260808160000_user_hidden_member_blocks IS
+  /// WRITTEN BUT NOT APPLIED — it is additive (ADD COLUMN ... DEFAULT '{}') and
+  /// low-risk, but it is still a schema change on a LIVE database and must be
+  /// run deliberately, not as a side effect of a deploy.
+  ///
+  /// Unknown/stale keys are ignored by the shared allowlist. Defaults to []
+  /// (nothing hidden — current behavior preserved for every existing org).
+  hiddenMemberBlocks           String[] @default([])
 
   /// CREATOR-level (any role) self-hide preference — mirrors
   /// `showMemberDashboardRoadmap` but scoped to just this user's own
@@ -357,7 +435,24 @@ model User {
   /// CREATOR-level self-hide preference mirroring `showMemberDashboardTodos`
   /// — hides the combined To-dos + Weekly-goals tabs (both assigned and
   /// personal cards) on just this creator's own /dashboard. Defaults OFF.
-  hideDashboardTodos Boolean @default(false)
+  hideDashboardTodos   Boolean @default(false)
+
+  /// CREATOR-level auto-editing switch — "have my editor cut this for me".
+  /// Owner, 2026-08-18: *"have auto editing as a toggle thats on by defualt,
+  /// if they turn it off uploading clips disapears"*.
+  ///
+  /// DEFAULT TRUE, and that is the product decision: the clips hand-off is the
+  /// point of having an assigned editor, so an account that has never touched
+  /// this setting behaves exactly as it does today. Additive + defaulted, so
+  /// every live row reads `true` with no backfill.
+  ///
+  /// ⚠️ It COMPOSES with the assigned-editor gate, it does not replace it.
+  /// `canSeeAutoEditingUi(hasAssignedEditor, autoEditingEnabled)` is an AND:
+  /// no assigned editor means no clips affordance however this is set, and
+  /// this set to false means no clips affordance however the assignment
+  /// stands. Server authorization (`canUseEditing`) is UNCHANGED — this is a
+  /// creator's own visibility preference, not a permission.
+  autoEditingEnabled Boolean @default(true)
 
   /// Permanent, cross-device dismissal of the sidebar "Join Discord" promo
   /// card (components/layout/JoinDiscordCard.tsx) — set the first time the
@@ -370,6 +465,40 @@ model User {
   /// device/browser. Defaults OFF (current behavior preserved — every user
   /// sees the card until they act on it once).
   joinDiscordDismissed Boolean @default(false)
+
+  /// The Discord SNOWFLAKE of the Discord account this user has linked, or null
+  /// when they have never linked one (the default for every existing row — the
+  /// column is nullable and UNIQUE, so "not linked" needs no backfill and the
+  /// unique index tolerates unlimited nulls).
+  ///
+  /// WHY IT EXISTS: a Discord slash-command interaction arrives carrying a
+  /// snowflake and NOTHING else — no session, no cookie, no email. Without this
+  /// column app/api/webhooks/discord cannot answer "which Ripple user is this?",
+  /// so a command that writes org-scoped private data about a named creator has
+  /// no safe way to proceed. Nothing else in an interaction may stand in for it:
+  /// a username is renameable and non-unique, a nickname is per-guild and
+  /// self-chosen, and a channel says where the message was typed, not who typed
+  /// it. See lib/discord/commands/roster.ts.
+  ///
+  /// IT IS AN IDENTITY, NOT A PERMISSION. Knowing the Ripple user says nothing
+  /// about which orgs they may write to; every command re-derives that from
+  /// BrandTeamMember/role server-side on every call, exactly as the web routes
+  /// do. Set ONLY by the `scope=identify` OAuth callback
+  /// (/api/oauth/discord/link/callback), which requires a live Ripple session,
+  /// so the two accounts are proven to be the same human in the same request.
+  ///
+  /// UNIQUE so one Discord account cannot act as two Ripple users: a second
+  /// Ripple account attempting to claim an already-linked snowflake is refused
+  /// (`discord=already_linked`) rather than silently stealing it.
+  ///
+  /// NO Discord TOKEN IS STORED anywhere. The OAuth access token is used once,
+  /// inside the callback, to read GET /users/@me, and thrown away — so there is
+  /// nothing here to encrypt, rotate, or leak.
+  discordUserId   String?   @unique
+  /// When the link above was established/refreshed. Null iff discordUserId is
+  /// null. Kept separate from createdAt so "linked, unlinked, relinked" is
+  /// legible in support.
+  discordLinkedAt DateTime?
 
   /// Delivery status from Resend / SES bounce + complaint webhooks.
   /// "ok"         — no delivery problems recorded
@@ -399,6 +528,27 @@ model User {
   // most ONE org can be the platform org. See lib/platform-org.ts.
   isPlatformOrg    Boolean     @default(false)
 
+  /// ORG-LEVEL editor exclusivity (owner, 2026-08-18: "The organization sets it
+  /// so that editors cannot edit for other people outside of the organization.
+  /// It should be like an organization-level setting and the editor should know
+  /// that when joining the organization").
+  ///
+  /// Editors hold MANY seats at once (platform pool + brand + community) — see
+  /// lib/editor/auth.ts requireEditor, which returns every seat. By DEFAULT an
+  /// editor may edit for anyone on Ripple, so this defaults to FALSE and no
+  /// existing org changes behaviour on deploy.
+  ///
+  /// When TRUE, an editor holding a seat in this org may not take on NEW work
+  /// outside it. Enforced in exactly ONE place — lib/editor/exclusivity.ts
+  /// `assertEditorMayTakeOn` — called from the CLAIM/ASSIGN doors only.
+  ///
+  /// NEVER read on a delivery path (submit / deliver / release / escalate /
+  /// payout / detach). Work already in flight when the flag is switched on runs
+  /// to completion and is paid — flipping the setting must never strand an
+  /// in-flight job or an editor's earnings. Pinned by
+  /// lib/editor/__tests__/exclusivity.test.ts.
+  editorsExclusive Boolean     @default(false)
+
   // ─── Creator Marketplace (auto-listing) ─────────────────────────────────────
   // Every CREATOR-role user appears in the public marketplace by default; their
   // public URL is /creators/<marketplaceSlug>. Generated from name/username,
@@ -417,8 +567,8 @@ model User {
   // fallback. Nullable/additive (zero-downtime). NEVER selected by a PUBLIC
   // marketplace endpoint — the public directory reads the portfolio's own
   // headline/tagline, not these fields. Lengths mirror the API zod caps (CR-7).
-  creatorHeadline   String? @db.VarChar(160)
-  creatorBio        String? @db.VarChar(1000)
+  creatorHeadline String? @db.VarChar(160)
+  creatorBio      String? @db.VarChar(1000)
 
   // ─── Dual-account: brand-side humans who ALSO want a creator account ─────────
   // A first-class opt-in so a role=BRAND owner OR a brand TEAM MEMBER (editor /
@@ -436,74 +586,75 @@ model User {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  sessions          Session[]
-  accounts          Account[]
-  connectedAccounts ConnectedAccount[]
-  videos            Video[]
-  scheduledPosts    ScheduledPost[]
-  campaigns         Campaign[]
+  sessions                Session[]
+  accounts                Account[]
+  connectedAccounts       ConnectedAccount[]
+  videos                  Video[]
+  scheduledPosts          ScheduledPost[]
+  campaigns               Campaign[]
   sponsoredCampaignClicks SponsoredCampaignClick[]
-  brandPayments     Payment[]          @relation("BrandPayments")
-  creatorPayments   Payment[]          @relation("CreatorPayments")
-  brandCampaigns    Campaign[]         @relation("BrandCampaigns")
-  unifiedVideos     UnifiedVideo[]
-  matchExclusions   MatchExclusion[]
-  debugRequests     DebugRequest[]
-  driveWatchFolders DriveWatchFolder[]
-  refreshTags       RefreshTag[]
-  feedbacks         Feedback[]
-  trendAskQueries   TrendAskQuery[]
+  brandPayments           Payment[]                @relation("BrandPayments")
+  creatorPayments         Payment[]                @relation("CreatorPayments")
+  brandCampaigns          Campaign[]               @relation("BrandCampaigns")
+  unifiedVideos           UnifiedVideo[]
+  matchExclusions         MatchExclusion[]
+  debugRequests           DebugRequest[]
+  driveWatchFolders       DriveWatchFolder[]
+  refreshTags             RefreshTag[]
+  feedbacks               Feedback[]
+  trendAskQueries         TrendAskQuery[]
 
   // Brand platform relations
-  brandMembers           BrandMembership[]        @relation("BrandMembers")
-  creatorMemberships     BrandMembership[]        @relation("CreatorMemberships")
-  communityOpportunities  CommunityOpportunity[]            @relation("CommunityOpportunities")
-  postedOpportunities     CommunityOpportunity[]            @relation("OpportunityPoster")
-  opportunityApplications CommunityOpportunityApplication[] @relation("ApplicationApplicant")
-  creatorViewSnapshots   CreatorViewSnapshot[]    @relation("CreatorViewSnapshots")
-  communityCreatorTodos  CreatorTodo[]            @relation("CommunityCreatorTodos")
-  assignedCreatorTodos   CreatorTodo[]            @relation("CreatorAssignedTodos")
-  selfTodos              SelfTodo[]               @relation("CreatorSelfTodos")
-  weeklyGoals            WeeklyGoal[]             @relation("CreatorWeeklyGoals")
-  orgWeeklyGoals         WeeklyGoal[]             @relation("OrgWeeklyGoals")
-  brandMonthlyDownloads  BrandMonthlyDownloads[]  @relation("BrandMonthlyDownloads")
-  memberStatusDefinitions MemberStatusDefinition[] @relation("OrgMemberStatusDefinitions")
-  trackerPhases          TrackerPhase[]           @relation("OrgTrackerPhases")
-  orgProgressLogEntries      ProgressLogEntry[] @relation("OrgProgressLogEntries")
-  creatorProgressLogEntries  ProgressLogEntry[] @relation("CreatorProgressLogEntries")
-  authoredProgressLogEntries ProgressLogEntry[] @relation("AuthoredProgressLogEntries")
-  brandInvites           BrandInvite[]            @relation("BrandInvitesCreated")
-  teamInvitesCreated     TeamInvite[]             @relation("TeamInvitesCreated")
-  brandPayCycles         PayCycle[]               @relation("BrandPayCycles")
-  creatorPayCycleEntries PayCycleEntry[]          @relation("CreatorPayCycleEntries")
-  creatorFlatRateClaims  CampaignFlatRateClaim[]  @relation("CreatorFlatRateClaims")
-  paymentOverrides       CreatorPaymentOverride[] @relation("CreatorPaymentOverrides")
-  brandMaturityPayments   PayCycleMaturityPayment[] @relation("BrandMaturityPayments")
-  creatorMaturityPayments PayCycleMaturityPayment[] @relation("CreatorMaturityPayments")
-  postComments           PostComment[]            @relation("PostComments")
-  notifications          Notification[]           @relation("UserNotifications")
-  brandTeam              BrandTeamMember[]        @relation("BrandTeam")
-  teamMemberships        BrandTeamMember[]        @relation("TeamMemberships")
-  paymentIntegrations    PaymentIntegration[]     @relation("BrandIntegrations")
-  creatorPayoutInfos     CreatorPayoutInfo[]      @relation("CreatorPayoutInfos")
-  brandPayoutInfos       CreatorPayoutInfo[]      @relation("BrandPayoutInfos")
-  connectedPayoutAccount ConnectedPayoutAccount?  @relation("ConnectedPayoutAccount")
+  brandMembers               BrandMembership[]                 @relation("BrandMembers")
+  creatorMemberships         BrandMembership[]                 @relation("CreatorMemberships")
+  communityOpportunities     CommunityOpportunity[]            @relation("CommunityOpportunities")
+  postedOpportunities        CommunityOpportunity[]            @relation("OpportunityPoster")
+  opportunityApplications    CommunityOpportunityApplication[] @relation("ApplicationApplicant")
+  creatorViewSnapshots       CreatorViewSnapshot[]             @relation("CreatorViewSnapshots")
+  communityCreatorTodos      CreatorTodo[]                     @relation("CommunityCreatorTodos")
+  assignedCreatorTodos       CreatorTodo[]                     @relation("CreatorAssignedTodos")
+  selfTodos                  SelfTodo[]                        @relation("CreatorSelfTodos")
+  weeklyGoals                WeeklyGoal[]                      @relation("CreatorWeeklyGoals")
+  orgWeeklyGoals             WeeklyGoal[]                      @relation("OrgWeeklyGoals")
+  brandMonthlyDownloads      BrandMonthlyDownloads[]           @relation("BrandMonthlyDownloads")
+  memberStatusDefinitions    MemberStatusDefinition[]          @relation("OrgMemberStatusDefinitions")
+  trackerPhases              TrackerPhase[]                    @relation("OrgTrackerPhases")
+  orgProgressLogEntries      ProgressLogEntry[]                @relation("OrgProgressLogEntries")
+  creatorProgressLogEntries  ProgressLogEntry[]                @relation("CreatorProgressLogEntries")
+  authoredProgressLogEntries ProgressLogEntry[]                @relation("AuthoredProgressLogEntries")
+  createdCreatorReminders    CreatorReminder[]                 @relation("CreatedCreatorReminders")
+  brandInvites               BrandInvite[]                     @relation("BrandInvitesCreated")
+  teamInvitesCreated         TeamInvite[]                      @relation("TeamInvitesCreated")
+  brandPayCycles             PayCycle[]                        @relation("BrandPayCycles")
+  creatorPayCycleEntries     PayCycleEntry[]                   @relation("CreatorPayCycleEntries")
+  creatorFlatRateClaims      CampaignFlatRateClaim[]           @relation("CreatorFlatRateClaims")
+  paymentOverrides           CreatorPaymentOverride[]          @relation("CreatorPaymentOverrides")
+  brandMaturityPayments      PayCycleMaturityPayment[]         @relation("BrandMaturityPayments")
+  creatorMaturityPayments    PayCycleMaturityPayment[]         @relation("CreatorMaturityPayments")
+  postComments               PostComment[]                     @relation("PostComments")
+  notifications              Notification[]                    @relation("UserNotifications")
+  brandTeam                  BrandTeamMember[]                 @relation("BrandTeam")
+  teamMemberships            BrandTeamMember[]                 @relation("TeamMemberships")
+  paymentIntegrations        PaymentIntegration[]              @relation("BrandIntegrations")
+  creatorPayoutInfos         CreatorPayoutInfo[]               @relation("CreatorPayoutInfos")
+  brandPayoutInfos           CreatorPayoutInfo[]               @relation("BrandPayoutInfos")
+  connectedPayoutAccount     ConnectedPayoutAccount?           @relation("ConnectedPayoutAccount")
   // Cross-border payouts creation-intent: the payout country chosen BEFORE the
   // Stripe Express account is created, persisted so a DB-write failure after a
   // successful Stripe create can't be silently retried under a DIFFERENT country
   // (the immutability guard reads this even when no ConnectedPayoutAccount row
   // exists yet). Cleared/superseded once the account row carries the country.
   payoutAccountCountryIntent String?
-  brandFundingSource     BrandFundingSource?      @relation("BrandFundingSource")
-  payCycleFundings       PayCycleFunding[]        @relation("BrandPayCycleFundings")
-  payoutTransfers        PayoutTransfer[]         @relation("CreatorPayoutTransfers")
-  escrowAccount          EscrowAccount?
+  brandFundingSource         BrandFundingSource?               @relation("BrandFundingSource")
+  payCycleFundings           PayCycleFunding[]                 @relation("BrandPayCycleFundings")
+  payoutTransfers            PayoutTransfer[]                  @relation("CreatorPayoutTransfers")
+  escrowAccount              EscrowAccount?
 
-  creatorReferralCode    CreatorReferralCode?
-  referralsGiven         ReferralAttribution[]    @relation("ReferralsGiven")
-  referralReceived       ReferralAttribution?     @relation("ReferralReceived")
-  referralCommissions    ReferralCommission[]     @relation("ReferralCommissions")
-  referralWithdrawals    ReferralWithdrawal[]     @relation("ReferralWithdrawals")
+  creatorReferralCode CreatorReferralCode?
+  referralsGiven      ReferralAttribution[] @relation("ReferralsGiven")
+  referralReceived    ReferralAttribution?  @relation("ReferralReceived")
+  referralCommissions ReferralCommission[]  @relation("ReferralCommissions")
+  referralWithdrawals ReferralWithdrawal[]  @relation("ReferralWithdrawals")
 
   // Impersonation ("View as") audit — community leaders only.
   impersonationsAsLeader  ImpersonationSession[] @relation("ImpersonationLeader")
@@ -545,12 +696,12 @@ model User {
 
   // Creator trend alerts — rows this user OWNS as the org (brand/community)
   // and rows ABOUT this user as the creator. See lib/alerts/creator-trends.
-  brandTrendAlerts   CreatorTrendAlert[] @relation("BrandTrendAlerts")
-  creatorTrendAlerts CreatorTrendAlert[] @relation("CreatorTrendAlerts")
-  brandEditorTrendAlerts EditorTrendAlert[] @relation("BrandEditorTrendAlerts")
-  editorTrendAlerts      EditorTrendAlert[] @relation("EditorTrendAlerts")
-  brandVaTrendAlerts     VaTrendAlert[]     @relation("BrandVaTrendAlerts")
-  vaTrendAlerts          VaTrendAlert[]     @relation("VaTrendAlerts")
+  brandTrendAlerts         CreatorTrendAlert[]  @relation("BrandTrendAlerts")
+  creatorTrendAlerts       CreatorTrendAlert[]  @relation("CreatorTrendAlerts")
+  brandEditorTrendAlerts   EditorTrendAlert[]   @relation("BrandEditorTrendAlerts")
+  editorTrendAlerts        EditorTrendAlert[]   @relation("EditorTrendAlerts")
+  brandVaTrendAlerts       VaTrendAlert[]       @relation("BrandVaTrendAlerts")
+  vaTrendAlerts            VaTrendAlert[]       @relation("VaTrendAlerts")
   brandCampaignTrendAlerts CampaignTrendAlert[] @relation("BrandCampaignTrendAlerts")
 
   // Creator Marketplace — inquiries received through this creator's listed
@@ -573,16 +724,16 @@ model User {
   assignedBrand User?   @relation("UltraCreatorBrand", fields: [brandId], references: [id], onDelete: SetNull)
   ultraCreators User[]  @relation("UltraCreatorBrand")
 
-  ultraApplication UltraApplication?
-  vaAssignments    VaAssignment[] @relation("VaAssignments")
-  managedByVa      VaAssignment?  @relation("ManagedByVa")
-  vaInvites        VaInvite[]     @relation("VaInvites")
+  ultraApplication      UltraApplication?
+  vaAssignments         VaAssignment[]    @relation("VaAssignments")
+  managedByVa           VaAssignment?     @relation("ManagedByVa")
+  vaInvites             VaInvite[]        @relation("VaInvites")
   // VA shift/timezone profile (one per VA human — see model VaProfile). The
   // grid scheduler anchors every warmup slot to this profile's shift.
-  vaProfile        VaProfile?
+  vaProfile             VaProfile?
   // As a VA, the per-post warmup tasks assigned to me (see model VaWarmupTask).
   // Named distinctly from the older daily WarmupTask relations below.
-  assignedVaWarmupTasks VaWarmupTask[] @relation("VaWarmupTaskVa")
+  assignedVaWarmupTasks VaWarmupTask[]    @relation("VaWarmupTaskVa")
 
   // HUMAN-in-the-loop daily warmup queue (VA product, #172). As a VA, the
   // warmup tasks assigned to me; as a creator, the tasks a VA works on my
@@ -602,7 +753,7 @@ model User {
   editTasksAsEditor   EditTask[]         @relation("EditTaskEditor")
   // ULTRA Inc 8: editing breaks this user took as the acting editor. Additive.
   editBreaks          EditBreak[]        @relation("EditBreakEditor")
-  preferredEditorFor  BrandMembership[] @relation("PreferredEditorMembership")
+  preferredEditorFor  BrandMembership[]  @relation("PreferredEditorMembership")
 
   // Paid VA-warmup add-on entitlement for this org (VA product, #172). One row
   // per org (this brand/community User), created/toggled ACTIVE only by the
@@ -786,25 +937,25 @@ model Campaign {
   // cpmRate is $ per cpmViewUnit views. Decimal(12,4) — a RATE may need
   // sub-cent precision (e.g. $0.0150 per 10 views); PAYABLE amounts are
   // still rounded to whole cents (12,2) when computed. null = no CPM.
-  cpmRate     Decimal? @db.Decimal(12, 4)
+  cpmRate            Decimal? @db.Decimal(12, 4)
   // "per whatever views" — the view block one cpmRate buys (default mille).
-  cpmViewUnit Int      @default(1000)
+  cpmViewUnit        Int      @default(1000)
   // Views beyond the cap stop paying the flat cpmRate. With cpmTiers present
   // the cap only bounds the BASE-rate segment (tiers pay above it); 0/null =
   // uncapped. See lib/pay-cpm.ts.
-  cpmCapViews Int?
+  cpmCapViews        Int?
   // [{views: number, ratePerUnit: number}] asc — marginal rate ABOVE each
   // threshold ("$2 CPM up to 500k, then tiers"). null/[] = flat rate only.
-  cpmTiers    Json?
+  cpmTiers           Json?
   // How the CPM lane composes with base pay + bonuses (lib/pay-aggregate.ts):
   // ADD (default, today's behavior) = CPM rides on top; REPLACE = the creator
   // earns the BETTER of the base+bonus lane or the CPM lane (max(), mirroring
   // viewBonusMode REPLACE's convention — a mode can never pay LESS).
-  cpmMode     String   @default("ADD")
+  cpmMode            String   @default("ADD")
   // The floor where CPM STARTS counting: views below it pay nothing in the
   // CPM lane and the base segment becomes [floor, B); cap/tier thresholds
   // keep their ABSOLUTE meaning. null/0 = counts from the first view.
-  cpmMinViews Int?
+  cpmMinViews        Int?
   // How the CPM rate TIERS are evaluated across the creator's period videos
   // (lib/pay-cpm.ts + lib/pay-aggregate.ts). ONLY the CPM tier lane changes —
   // base pay stays per-video and view bonuses stay cumulative.
@@ -818,7 +969,7 @@ model Campaign {
   //     of the creator's period views pay that tier's rate (retroactive).
   // Brand-settable only; snapshotted per-post so a mid-cycle change never
   // reprices history. Legacy null snapshots resolve to PER_VIDEO.
-  tierEvaluationMode String @default("PER_VIDEO")
+  tierEvaluationMode String   @default("PER_VIDEO")
 
   // ─── View aggregation across platforms (stack 2) ──────────────────────────
   // How a cross-platform video group's views feed pay math at EVERY consumer
@@ -888,7 +1039,7 @@ model Campaign {
   // campaigns). NEW brand campaigns are stamped with MATURITY_WINDOW/14 at
   // CREATE time in lib/brand-campaign.ts (app-level default, never a schema
   // default that would rewrite existing rows).
-  cyclePayoutMode String?
+  cyclePayoutMode    String?
   // Days after cycle close the maturity window stays open. null = inherit
   // SiteSettings.maturityWindowDays. Bounds 1-365, matching viewFreezeDays.
   // Retroactive changes only affect FUTURE cycles — windowEndsAt is frozen
@@ -1047,21 +1198,21 @@ model ConnectedAccount {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  user               User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user                  User                @relation(fields: [userId], references: [id], onDelete: Cascade)
   // onDelete: SetNull — deleting a campaign DETACHES its accounts, never
   // deletes them; they survive and stay reattachable (audit cross P1-6).
   // lib/campaign-delete.ts also detaches them explicitly inside the
   // dissolution transaction so the whole operation is observable in one place.
-  campaign           Campaign?           @relation(fields: [campaignId], references: [id], onDelete: SetNull)
-  scheduledPosts     PostTarget[]
-  platformPosts      PlatformPost[]
-  engagementSessions EngagementSession[]
-  warmupTasks        WarmupTask[]
-  refreshTargets     RefreshTarget[]
+  campaign              Campaign?           @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  scheduledPosts        PostTarget[]
+  platformPosts         PlatformPost[]
+  engagementSessions    EngagementSession[]
+  warmupTasks           WarmupTask[]
+  refreshTargets        RefreshTarget[]
   // Reverse of PublicCreator.sourcedFromConnectedAccount — the popular-creator
   // corpus row(s) this account currently backs (usually 0 or 1; see
   // lib/inspiration/connected-account-popular-sync.ts).
-  sourcedPublicCreators PublicCreator[] @relation("PublicCreatorSourceAccount")
+  sourcedPublicCreators PublicCreator[]     @relation("PublicCreatorSourceAccount")
 
   @@unique([userId, platform, platformUserId])
   @@index([userId, disconnectedAt])
@@ -1102,9 +1253,11 @@ model Video {
   driveFileId   String? // Google Drive file ID — prevents duplicate imports
   createdAt     DateTime @default(now())
 
-  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
-  scheduledPosts ScheduledPost[]
-  unifiedVideos  UnifiedVideo[]
+  user              User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  scheduledPosts    ScheduledPost[] @relation("ScheduledPostVideo")
+  /// Rows where THIS video is the editor's delivered cut (ScheduledPost.editedVideoId).
+  deliveredForPosts ScheduledPost[] @relation("ScheduledPostEditedVideo")
+  unifiedVideos     UnifiedVideo[]
 
   // Per-user Drive import dedupe (Inc 8): two overlapping poll ticks that both
   // import the same Drive file race safely — the loser's create hits P2002 =
@@ -1229,7 +1382,7 @@ model ScheduledPost {
   // never eagerly: a token that exists is a token that can leak, so a post
   // nobody ever shared has no token to steal. Nullable + @unique; the unique
   // index is also the lookup index for the public GET.
-  reviewPublicId String? @unique
+  reviewPublicId      String?   @unique
   // When the link was first minted (display only — "shared 3 days ago").
   reviewLinkCreatedAt DateTime?
   // WHICH video the live token was minted for — the identity that makes
@@ -1243,7 +1396,7 @@ model ScheduledPost {
   // from a genuine replacement. Keeping the token when they match honours "a
   // link the brand already pasted into an email must not break"; rotating when
   // they differ honours the owner's "a new link for that generated".
-  reviewLinkVideoId String?
+  reviewLinkVideoId   String?
   // Hard expiry, 7 days from mint/rotate (REVIEW_LINK_TTL_MS). A forwarded
   // link stops working on its own; the brand can regenerate to extend.
   reviewLinkExpiresAt DateTime?
@@ -1399,12 +1552,12 @@ model ScheduledPost {
   // (editDoneAt − editStartedAt). MONEY-FREE: never touches pay. Additive; all
   // pre-existing rows read editorState = "NOT_STARTED". See migration
   // 20260703170000_editor_workflow.
-  editorState    String    @default("NOT_STARTED") // NOT_STARTED | IN_PROGRESS | DONE
-  editStartedAt  DateTime?
-  editDoneAt     DateTime?
-  editedByUserId String?
+  editorState       String    @default("NOT_STARTED") // NOT_STARTED | IN_PROGRESS | DONE
+  editStartedAt     DateTime?
+  editDoneAt        DateTime?
+  editedByUserId    String?
   /// Times the creator sent this post back for revision after feedback.
-  editRevisionCount  Int       @default(0)
+  editRevisionCount Int       @default(0)
   /// Set when the creator approves the edit while still in FEEDBACK.
   /// POSTED is reserved for when the worker confirms a live publish.
   footageApprovedAt DateTime?
@@ -1413,22 +1566,39 @@ model ScheduledPost {
   /// Stored (not derived) because a revision cycle NULLS editStartedAt/editDoneAt,
   /// so a cross-round total cannot be recomputed from the volatile stamps alone.
   /// Additive, defaulted 0 — pre-existing rows backfill safely. MONEY-FREE.
-  editNetMs      Int       @default(0)
+  editNetMs         Int       @default(0)
   /// ACCUMULATED count of CLOSED breaks across all rounds (for "N breaks" copy).
-  editBreakCount Int       @default(0)
+  editBreakCount    Int       @default(0)
+  /// ── The editor's DELIVERED cut ────────────────────────────────────────
+  /// Owner, 2026-08-18: *"when the editor gets done and attaches it on their
+  /// end it should show up on the creator's end"*. Before this, an editor's
+  /// FINISH moved the row to FEEDBACK and attached NOTHING — the finished file
+  /// only ever arrived out of band (a Drive import), so the round trip did not
+  /// close inside the product at all.
+  ///
+  /// ⚠️ DELIBERATELY NOT `videoId`. `videoId` is what the publish path posts,
+  /// and it currently holds the creator's RAW clips. Overwriting it on delivery
+  /// would change what publishes with no human in the loop, and would drop the
+  /// creator's own footage link. So the delivery lands HERE, the creator sees
+  /// it on their post, and one explicit "Use this video" press moves it into
+  /// `videoId` through the PATCH that already exists. Nothing about the
+  /// publish path changes silently.
+  editedVideoId     String?
+  /// When the editor attached that cut. Null = nothing delivered in-product.
+  editorDeliveredAt DateTime?
 
   // ─── ULTRA VA brand-approval workflow ─────────────────────────────────────
   // VA accountability timestamps for the async brand-approval loop (§3): when
   // the VA batch-sent this cut to the brand, and when the brand's decision was
   // recorded on-site. Both nullable — only ULTRA brand-approval rows use them.
-  vaSentToBrandAt DateTime?
-  vaDecidedAt     DateTime?
+  vaSentToBrandAt   DateTime?
+  vaDecidedAt       DateTime?
   // ULTRA script-drop rollover flag: an unfilmed script row (videoId still
   // null) that missed its film day persists flagged LATE instead of expiring —
   // excluded from the next day's deficit count, fills a grid slot once its
   // video finally arrives. Default false; only ULTRA script rows set it. See
   // .claude/plan/ultra-workflow-v2.md §2.2.
-  isLate          Boolean   @default(false)
+  isLate            Boolean   @default(false)
   // Ultra viral-script P1 (3.1/3.3 provenance): when the script-drop engine
   // picked this row's reference video FROM the niche-matched viral pool AND
   // that video's enriched `format` label matched a currently-published
@@ -1437,7 +1607,7 @@ model ScheduledPost {
   // every tier-1/tier-2 pick and on all pre-existing rows. Loose by design,
   // same as `referenceVideoId` above (no FK): TrendingFormat rows can be
   // unpublished/deleted by an admin without cascading into a creator's post.
-  trendingFormatId String?
+  trendingFormatId  String?
   // Ultra viral-script P2 (LLM script adaptation, §3.3 provenance): stamped
   // ONLY when the drop's LLM personalization succeeded for this row — the
   // model that generated the shooting script/caption + when. Both null on
@@ -1458,7 +1628,7 @@ model ScheduledPost {
   // create paths + dispatch's atomic PENDING_APPROVAL→SCHEDULED claim). Script
   // rows are created UNFLAGGED and acquire the flag later at dispatch. See
   // migration 20260708180000_scope_va_grid_slot_unique.
-  vaGridManaged   Boolean   @default(false)
+  vaGridManaged     Boolean   @default(false)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1468,7 +1638,11 @@ model ScheduledPost {
   // `video` mirrors the new nullable `videoId` — draft posts created via
   // POST /api/posts/draft start with no linked video. Cascade still wins
   // when a video IS attached and that video is later deleted.
-  video              Video?              @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  video              Video?              @relation("ScheduledPostVideo", fields: [videoId], references: [id], onDelete: Cascade)
+  /// The cut the editor delivered. SEPARATE from `video` on purpose — see
+  /// `editedVideoId`. Named relations only because two FKs now point at Video;
+  /// relation names are a Prisma-level concept and change no SQL.
+  editedVideo        Video?              @relation("ScheduledPostEditedVideo", fields: [editedVideoId], references: [id], onDelete: SetNull)
   targets            PostTarget[]
   logs               PostLog[]
   engagementSessions EngagementSession[]
@@ -1499,6 +1673,7 @@ model ScheduledPost {
   @@index([userId])
   @@index([campaignId])
   @@index([videoId])
+  @@index([editedVideoId])
   @@index([scheduledAt])
   @@index([status])
   @@index([status, scheduledAt])
@@ -1770,11 +1945,11 @@ model SiteSettings {
 // ─── Platform Posts (synced from IG/TikTok) ─────────────────────────────────
 
 model PlatformPost {
-  id                  String   @id @default(cuid())
+  id                  String    @id @default(cuid())
   connectedAccountId  String
   platformPostId      String // IG media ID, TikTok video ID, YouTube video ID, or FB video/Reel ID
   platform            Platform // INSTAGRAM | TIKTOK | YOUTUBE | FACEBOOK
-  caption             String?  @db.Text
+  caption             String?   @db.Text
   mediaUrl            String? // thumbnail or video URL
   /// When `mediaUrl` was last confirmed to live on OUR durable storage
   /// (media.rippleugc.com / S3), stamped by lib/inspiration/thumbnail-mirror.ts
@@ -1794,20 +1969,20 @@ model PlatformPost {
   // legacy rows and the direct TikTok/YouTube syncs (their URLs construct
   // correctly from id + username). Refreshed on sync UPDATE branches too —
   // it is not pay-relevant, so updating is safe (unlike the pay snapshots).
-  permalinkUrl        String?  @db.Text
+  permalinkUrl        String?   @db.Text
   mediaType           String? // IMAGE | VIDEO | REEL | CAROUSEL
-  viewCount           Int      @default(0)
-  likeCount           Int      @default(0)
-  commentCount        Int      @default(0)
+  viewCount           Int       @default(0)
+  likeCount           Int       @default(0)
+  commentCount        Int       @default(0)
   // Shares + saves come from the platforms' insights APIs:
   //   IG  → fetchMediaInsights returns `shares` and `saved` per media
   //   TikTok → /v2/research returns share_count; saved isn't exposed,
   //            so TikTok PlatformPosts will always have savedCount=0
-  shareCount          Int      @default(0)
-  savedCount          Int      @default(0)
+  shareCount          Int       @default(0)
+  savedCount          Int       @default(0)
   postedAt            DateTime // when it was posted on the platform
-  viewsFrozen         Boolean  @default(false)
-  excludeFromEarnings Boolean  @default(false) // true = not counted in earnings
+  viewsFrozen         Boolean   @default(false)
+  excludeFromEarnings Boolean   @default(false) // true = not counted in earnings
 
   // "Mark Irrelevant" — the lens that disowns a post entirely: excluded from
   // payouts AND every brand statistic (top videos, top creators, views/videos
@@ -1828,26 +2003,26 @@ model PlatformPost {
   // Locks each video to the rate active when it was first synced;
   // later edits to Campaign.paymentPerVideo only affect newly-synced posts.
   // Money column — Decimal(12,2) (audit P1-8).
-  paymentPerVideoSnapshot Decimal? @db.Decimal(12, 2)
-  basePayMinViewsSnapshot Int      @default(0)
-  viewBonusesSnapshot     Json? // [{views: number, bonus: number}] — inner bonus numbers stay JSON
-  viewBonusModeSnapshot   String   @default("REPLACE")
+  paymentPerVideoSnapshot    Decimal? @db.Decimal(12, 2)
+  basePayMinViewsSnapshot    Int      @default(0)
+  viewBonusesSnapshot        Json? // [{views: number, bonus: number}] — inner bonus numbers stay JSON
+  viewBonusModeSnapshot      String   @default("REPLACE")
   // CPM component snapshot — mirrors the Campaign cpm* fields, resolved
   // through any CreatorPaymentOverride at sync time (lib/sync/
   // campaign-pay-snapshot.ts). CREATE-only like the fields above, so a later
   // rate/override edit never reprices an already-synced post.
-  cpmRateSnapshot         Decimal? @db.Decimal(12, 4)
-  cpmViewUnitSnapshot     Int      @default(1000)
-  cpmCapViewsSnapshot     Int?
-  cpmTiersSnapshot        Json? // [{views: number, ratePerUnit: number}] asc
+  cpmRateSnapshot            Decimal? @db.Decimal(12, 4)
+  cpmViewUnitSnapshot        Int      @default(1000)
+  cpmCapViewsSnapshot        Int?
+  cpmTiersSnapshot           Json? // [{views: number, ratePerUnit: number}] asc
   // ADD | REPLACE — how the CPM lane composes (Campaign.cpmMode semantics).
-  cpmModeSnapshot         String   @default("ADD")
+  cpmModeSnapshot            String   @default("ADD")
   // CPM starting floor at sync time. null/0 = counts from the first view.
-  cpmMinViewsSnapshot     Int?
+  cpmMinViewsSnapshot        Int?
   // Tier-evaluation mode at sync time (Campaign.tierEvaluationMode semantics:
   // PER_VIDEO | COMBINED_BRACKETED | COMBINED_FLAT). PER_VIDEO = today's
   // behavior; a legacy row shape reads null → PER_VIDEO in resolveRowRate.
-  tierEvaluationModeSnapshot String @default("PER_VIDEO")
+  tierEvaluationModeSnapshot String   @default("PER_VIDEO")
 
   // Manual creator override — when non-null, this is the truth for finances.
   // Bypasses all base pay / bonus calc. Money column — Decimal(12,2) (audit P1-8).
@@ -1863,7 +2038,7 @@ model PlatformPost {
   //             actor). Only "BRAND" surfaces the creator-facing
   //             "Adjusted by your brand" message; everything else falls back to
   //             the bare "Custom" badge (money-safe default).
-  overrideSource String?
+  overrideSource        String?
   // The STANDARD computed own-pay (gated base pay + CPM, NO bonus, NO override)
   // for this video at BRAND-override time, in WHOLE CENTS — so the creator sees
   // "$orig → $new". Captured via the SAME canonical rate helpers the earnings
@@ -1872,7 +2047,7 @@ model PlatformPost {
   overrideOriginalCents Int?
   // Optional brand-supplied note explaining the adjustment. null when absent or
   // for self / legacy / cleared overrides.
-  overrideReason String? @db.Text
+  overrideReason        String? @db.Text
 
   // Highest view-milestone tier (5k/10k/50k/100k/500k/1M) already emailed to
   // the creator by the post-milestone congrats cron. null = never emailed.
@@ -1901,8 +2076,8 @@ model PlatformPost {
   // updatedAt) and heal to a real timestamp on their next provider sync.
   viewsSyncedAt DateTime?
 
-  connectedAccount    ConnectedAccount  @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
-  scheduledPostTarget PostTarget?       @relation(fields: [scheduledPostTargetId], references: [id], onDelete: SetNull)
+  connectedAccount    ConnectedAccount   @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
+  scheduledPostTarget PostTarget?        @relation(fields: [scheduledPostTargetId], references: [id], onDelete: SetNull)
   hash                PlatformPostHash?
   unifiedVideoLink    UnifiedVideoLink?
   viewSnapshots       PostViewSnapshot[]
@@ -1951,8 +2126,8 @@ enum PublicCreatorSource {
 }
 
 model PublicCreator {
-  id                  String    @id @default(cuid())
-  platform            Platform // INSTAGRAM | TIKTOK | YOUTUBE
+  id                       String    @id @default(cuid())
+  platform                 Platform // INSTAGRAM | TIKTOK | YOUTUBE
   // The creator's public account HANDLE, stored in CANONICAL form:
   // `lower(btrim(strip-leading-@(raw)))`. Every producer must write it
   // through lib/inspiration/creator-identity.ts::canonicalCreatorUsername —
@@ -1961,7 +2136,7 @@ model PublicCreator {
   //
   // NOT a display name. See displayName below; storing display strings here
   // is the 2026-07-26 bug this contract exists to prevent.
-  username            String
+  username                 String
   // The creator's human-readable name — a YouTube channel title, a TikTok
   // nickname, an Instagram full_name. Written by
   // lib/scrape/public-creator-profile-sync.ts (IG + TikTok, from the same
@@ -1973,9 +2148,9 @@ model PublicCreator {
   // since the column was added, which is why creator cards fell back to
   // rendering raw usernames (and, for the `ref:instagram:<id>` synthetic
   // stubs, rendered the placeholder twice).
-  displayName         String?
-  profilePicUrl       String?   @db.Text
-  followerCount       Int?
+  displayName              String?
+  profilePicUrl            String?   @db.Text
+  followerCount            Int?
   // When followerCount/profilePicUrl were last (successfully) fetched from
   // the provider's PROFILE endpoint (Looter2 /profile, tiktok-api23
   // /user/info) — a SEPARATE billed call from the feed/post scrape this
@@ -1985,9 +2160,9 @@ model PublicCreator {
   // rotation / interactive click) does not silently double this creator's
   // RapidAPI spend on every call. Mirrors ConnectedAccount.profileSyncedAt's
   // naming (same cadence-marker role, different provider surface).
-  profileSyncedAt     DateTime?
-  lastScrapedAt       DateTime?
-  scrapeError         String?   @db.Text // last scrape error message, null if OK
+  profileSyncedAt          DateTime?
+  lastScrapedAt            DateTime?
+  scrapeError              String?   @db.Text // last scrape error message, null if OK
   // ─── Dead-handle terminal state (RapidAPI cost control) ───────────────────
   // Soft-failures like Looter2 `status=false … This account does not exist`
   // used to stay scrape candidates forever and re-bill on every rotation /
@@ -1999,27 +2174,27 @@ model PublicCreator {
   // never deletes content; reversible the moment a later attempt proves
   // the handle alive. EVERY scrape-selection query filters
   // `handleDeadAt: null` — a flag nothing reads saves no money.
-  handleDeadAt               DateTime?
+  handleDeadAt             DateTime?
   /// Why the handle was marked dead (latest confirmed-gone reason) —
   /// admin-audit only. NULL until handleDeadAt is first set.
-  handleDeadReason           String?
+  handleDeadReason         String?
   /// Consecutive independent confirmed-gone scrape signals since the last
   /// non-confirming signal. Only once this reaches
   /// HANDLE_DEAD_CONFIRMATIONS_REQUIRED does handleDeadAt get stamped.
-  handleDeadConfirmedCount   Int       @default(0)
+  handleDeadConfirmedCount Int       @default(0)
   /// Timestamp of the last COUNTED confirmed-gone signal in the current
   /// streak. Enforces HANDLE_DEAD_MIN_ATTEMPT_SPACING_MS separation in
   /// real time (not mere separate invocations).
-  handleDeadLastAttemptAt    DateTime?
+  handleDeadLastAttemptAt  DateTime?
   // Set to true after a Graph API business_discovery call fails with the
   // "nonexisting field" error — meaning the IG account is Personal, not
   // Business/Creator. Skipping Graph API on these saves a request per refresh.
-  graphApiUnavailable Boolean   @default(false)
+  graphApiUnavailable      Boolean   @default(false)
   // ─── Popular Creators (admin-curated, surfaced on the Inspiration page) ────
   // Additive fields — do not affect InspirationSource usage.
-  isPopular           Boolean   @default(false)
-  popularNicheId      String?
-  popularRank         Int       @default(0)
+  isPopular                Boolean   @default(false)
+  popularNicheId           String?
+  popularRank              Int       @default(0)
   // The campaign this creator was assigned to via the admin "Assign to
   // campaign…" shortcut (lib/inspiration/popular-creators.ts:setCreatorPopular).
   // Provenance only — popularNicheId (derived from this campaign at assign
@@ -2028,7 +2203,7 @@ model PublicCreator {
   // instead (a manual niche pick has no campaign backing it). onDelete SetNull
   // so a retired campaign doesn't drag the creator's popular-flag state down
   // with it.
-  popularCampaignId   String?
+  popularCampaignId        String?
   // ─── Instagram Looter2 user-id cache ────────────────────────────────────────
   // Looter2's /user-feeds endpoint requires the numeric IG user_id, NOT the
   // username. Resolving handle→id is a separate `/id?username=` call that
@@ -2036,8 +2211,8 @@ model PublicCreator {
   // refresh consumes 1 RapidAPI call (feed) instead of 2 (id + feed). Set
   // by lib/scrape/looter2.ts:resolveInstagramUserId on first resolution.
   // INSTAGRAM-only — unused for TIKTOK / YOUTUBE.
-  igUserId            String?
-  igUserIdResolvedAt  DateTime?
+  igUserId                 String?
+  igUserIdResolvedAt       DateTime?
 
   // ─── Connected-account auto-sourcing (owner ruling 2026-07-23) ────────────
   // Every social account a platform creator connects joins this corpus
@@ -2046,7 +2221,7 @@ model PublicCreator {
   // reconciler NEVER touches a row whose source is ADMIN (admin curation
   // always wins outright on a (platform, username) collision — see
   // `skippedAdminOwned` in ReconcileConnectedAccountsResult).
-  source PublicCreatorSource @default(ADMIN)
+  source                        PublicCreatorSource @default(ADMIN)
   // The ConnectedAccount currently backing a PLATFORM-sourced row (kept up to
   // date by the reconciler; unused for ADMIN rows). onDelete: SetNull — a
   // hard-deleted account (e.g. cascaded by user deletion) must not drag the
@@ -2061,7 +2236,7 @@ model PublicCreator {
   // ConnectedAccount rows cascade-delete). Forces isPopular back to false
   // when cleared — see recomputeAutoPopularity in lib/popular-creator-sync.ts.
   // Always true (unused) for ADMIN rows.
-  autoActive Boolean @default(true)
+  autoActive                    Boolean             @default(true)
   // Admin override (NEGATIVE arm): true once an admin explicitly removes this
   // row from the popular list (removeCreatorFromInspiration, or
   // setCreatorPopular with isPopular:false). The reconciler and the
@@ -2074,7 +2249,7 @@ model PublicCreator {
   // this migration (see deriveAutoIsPopular), so without a durable exclusion
   // stamp an admin's removal of a >=10k external creator would be silently
   // undone by the very next popularity reconcile.
-  excludedByAdmin Boolean @default(false)
+  excludedByAdmin               Boolean             @default(false)
   // Admin override (POSITIVE arm) — the twin of excludedByAdmin, added
   // 2026-07-26 for the owner's "just allow me to promote them manually"
   // control. True once an admin explicitly promotes this row to Popular,
@@ -2092,7 +2267,7 @@ model PublicCreator {
   // setCreatorPopular, removeCreatorFromInspiration). The three admin-visible
   // states are therefore: manual-promote / admin-excluded / auto (both false,
   // the view threshold decides).
-  promotedByAdmin Boolean @default(false)
+  promotedByAdmin               Boolean             @default(false)
   // Denormalized MAX(PublicCreatorVideo.viewCount) for this creator,
   // maintained by lib/popular-creator-sync.ts::syncCreator after every video
   // upsert batch. Drives two things: (1) the auto isPopular derivation (see
@@ -2114,15 +2289,15 @@ model PublicCreator {
   // which runs on the daily-sync tick, now re-derives this from a live
   // groupBy for every creator, so metric-refresh drift self-heals daily at
   // zero external-API cost.
-  maxVideoViews Int @default(0)
+  maxVideoViews                 Int                 @default(0)
 
-  createdAt           DateTime  @default(now())
-  updatedAt           DateTime  @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   videos                      PublicCreatorVideo[]
-  refreshTargets               RefreshTarget[]
-  popularNiche                 Niche?               @relation("PopularCreatorNiche", fields: [popularNicheId], references: [id], onDelete: SetNull)
-  popularCampaign               Campaign?            @relation("PopularCreatorCampaign", fields: [popularCampaignId], references: [id], onDelete: SetNull)
+  refreshTargets              RefreshTarget[]
+  popularNiche                Niche?               @relation("PopularCreatorNiche", fields: [popularNicheId], references: [id], onDelete: SetNull)
+  popularCampaign             Campaign?            @relation("PopularCreatorCampaign", fields: [popularCampaignId], references: [id], onDelete: SetNull)
   sourcedFromConnectedAccount ConnectedAccount?    @relation("PublicCreatorSourceAccount", fields: [sourcedFromConnectedAccountId], references: [id], onDelete: SetNull)
 
   // NOTE — this is NOT the only uniqueness guarantee on (platform, username).
@@ -2152,24 +2327,24 @@ model PublicCreator {
 }
 
 model PublicCreatorVideo {
-  id                    String                       @id @default(cuid())
-  creatorId             String
-  platformVideoId       String // IG media ID or TikTok video ID
-  caption               String?                      @db.Text
-  thumbnailUrl          String?                      @db.Text
+  id                          String                       @id @default(cuid())
+  creatorId                   String
+  platformVideoId             String // IG media ID or TikTok video ID
+  caption                     String?                      @db.Text
+  thumbnailUrl                String?                      @db.Text
   /// When `thumbnailUrl` was last confirmed to live on OUR durable storage —
   /// see PlatformPost.thumbnailMirroredAt for the full rationale. NULL means
   /// the durable mirror never landed for the URL currently stored.
-  thumbnailMirroredAt   DateTime?
+  thumbnailMirroredAt         DateTime?
   /// When this row's thumbnail was confirmed PERMANENTLY unrecoverable — see
   /// TrendVideo.thumbnailDeadAt for the full rationale (identical contract
   /// across all three thumbnail-bearing inspiration models). NULL means
   /// "alive" (default/unknown); public-facing queries filter this out.
-  thumbnailDeadAt            DateTime?
+  thumbnailDeadAt             DateTime?
   /// Why the row was marked dead (e.g. "instagram-status-false",
   /// "tiktok-oembed-http-400") — the LATEST confirmed-gone reason, for admin
   /// audit. NULL until thumbnailDeadAt is first set.
-  thumbnailDeadReason        String?
+  thumbnailDeadReason         String?
   /// Consecutive independent recovery-attempt confirmations that the
   /// provider has explicitly declared the post gone, since the last attempt
   /// that wasn't a confirmed-gone signal (a successful heal or an ambiguous/
@@ -2177,12 +2352,12 @@ model PublicCreatorVideo {
   /// THUMBNAIL_DEAD_CONFIRMATIONS_REQUIRED (lib/inspiration/thumbnail-dead-state.ts)
   /// does thumbnailDeadAt actually get stamped — see that module's docstring
   /// for why a single failure must never be enough.
-  thumbnailDeadConfirmedCount Int                     @default(0)
+  thumbnailDeadConfirmedCount Int                          @default(0)
   /// Time-separation guard for thumbnailDeadConfirmedCount — see
   /// TrendVideo.thumbnailDeadLastAttemptAt for the full rationale.
-  thumbnailDeadLastAttemptAt DateTime?
-  mediaUrl              String?                      @db.Text // direct video CDN URL (for transcription)
-  postUrl               String                       @db.Text // direct link to the post
+  thumbnailDeadLastAttemptAt  DateTime?
+  mediaUrl                    String?                      @db.Text // direct video CDN URL (for transcription)
+  postUrl                     String                       @db.Text // direct link to the post
   /// ─── Lazy playback mirror (see lib/inspiration/video-mirror.ts) ──────────
   /// S3 object KEY of our own durable copy of the video bytes, or NULL when
   /// this row has never been mirrored. Written ONLY by worker/video-mirror.ts
@@ -2202,10 +2377,10 @@ model PublicCreatorVideo {
   /// than handing out a permanently-public URL to re-hosted third-party video.
   /// Storing the key keeps the bucket free to stay non-public and keeps the
   /// auth gate meaningful. See lib/inspiration/video-mirror.ts's module doc.
-  mirroredVideoKey      String?                      @db.Text
+  mirroredVideoKey            String?                      @db.Text
   /// When the mirror landed in S3. Set together with `mirroredVideoKey`;
   /// provenance/ops only — nothing reads it to make a decision.
-  mirroredVideoAt       DateTime?
+  mirroredVideoAt             DateTime?
   /// Last time a mirror attempt FAILED (worker-written). Gates a cooldown so a
   /// permanently-unmirrorable row (deleted post, geo-blocked media) is not
   /// re-enqueued on every single play forever. NULL means "never failed".
@@ -2214,7 +2389,7 @@ model PublicCreatorVideo {
   /// route's live enqueue). A speculative WARM attempt must never write it —
   /// see `videoMirrorWarmAttemptedAt` below for why that distinction is
   /// load-bearing rather than tidy.
-  videoMirrorAttemptedAt DateTime?
+  videoMirrorAttemptedAt      DateTime?
   /// Last time a speculative WARM (pre-play) mirror attempt failed — see
   /// lib/inspiration/warm-mirror.ts.
   ///
@@ -2242,20 +2417,20 @@ model PublicCreatorVideo {
   /// Also what makes the backfill genuinely resumable: a re-run skips rows it
   /// already tried and failed, instead of re-burning ~3.2 metered calls each on
   /// the same doomed posts.
-  videoMirrorWarmAttemptedAt DateTime?
-  viewCount             Int                          @default(0)
-  likeCount             Int                          @default(0)
-  commentCount          Int                          @default(0)
-  postedAt              DateTime
-  transcript            String?                      @db.Text
+  videoMirrorWarmAttemptedAt  DateTime?
+  viewCount                   Int                          @default(0)
+  likeCount                   Int                          @default(0)
+  commentCount                Int                          @default(0)
+  postedAt                    DateTime
+  transcript                  String?                      @db.Text
   // ─── Enrichment columns (populated by worker/popular-creator-enrich.ts) ──
   // Mirrors TrendVideo's enrichment schema so lib/inspiration/enrich.ts can
   // serve both tables through the same pipeline.
-  hook                  String?                      @db.Text // opening line — first sentence of transcript/caption
-  format                String? // LLM-classified short format label
+  hook                        String?                      @db.Text // opening line — first sentence of transcript/caption
+  format                      String? // LLM-classified short format label
   /// pgvector(1536) — text-embedding-3-small. Untyped: access via raw SQL only.
-  embedding             Unsupported("vector(1536)")?
-  enrichedAt            DateTime?
+  embedding                   Unsupported("vector(1536)")?
+  enrichedAt                  DateTime?
   /// ASR-budget deferral marker (F4). Set to the next UTC budget reset when a
   /// row is skipped SOLELY because the daily ASR budget is exhausted (usable
   /// media, no transcript yet, and NOT over the 180s duration cap). The enrich
@@ -2264,24 +2439,24 @@ model PublicCreatorVideo {
   /// spin, no repeated embedding spend) until the budget resets, then it
   /// enriches once — transcript included. Left null for every other skip reason
   /// (over-duration / no media / cached), which finalize as before.
-  asrDeferredUntil      DateTime?
+  asrDeferredUntil            DateTime?
   /// True when the row cannot be enriched (no mediaUrl, post deleted, etc.).
   /// Set by scripts/backfill-missing-mediaurls.ts after a re-scrape attempt
   /// fails. Enrichment queues MUST filter this out alongside enrichedAt = null
   /// — a row marked unEnrichable still has null enrichedAt by definition, so
   /// filtering on enrichedAt alone would re-scan dead rows forever.
-  unEnrichable          Boolean                      @default(false)
+  unEnrichable                Boolean                      @default(false)
   /// Why the row was marked unEnrichable — surfaced in admin UI for
   /// auditability and to decide whether a future re-scrape is worth retrying.
-  unEnrichableReason    String?
+  unEnrichableReason          String?
   /// When the last enrichability check ran. Lets the admin tell apart "we
   /// haven't looked yet" from "we looked recently and still can't enrich".
-  unEnrichableCheckedAt DateTime?
+  unEnrichableCheckedAt       DateTime?
   /// Last time per-video metrics (view/like/comment counts) were refreshed
   /// separately from the full scrape. Drives the tiered refresh worker
   /// (worker/popular-creator-metric-refresh.ts) which keeps recent-video
   /// metrics fresh without burning the full creator scrape budget.
-  lastMetricSyncAt      DateTime?
+  lastMetricSyncAt            DateTime?
   /// Soft-retire marker set by the popular-creator daily-sync age-out
   /// (lib/popular-creator-sync.ts). After a creator's INITIAL full backfill,
   /// subsequent syncs retain only the last 7 days of videos: rows posted
@@ -2291,9 +2466,9 @@ model PublicCreatorVideo {
   /// a ScheduledPost.referenceVideoId (PUBLIC_CREATOR_VIDEO) the user is
   /// recreating — is never destroyed; its display data stays intact and the
   /// planner card keeps rendering. Null = active (in the refresh set).
-  retiredAt             DateTime?
-  createdAt             DateTime                     @default(now())
-  updatedAt             DateTime                     @updatedAt
+  retiredAt                   DateTime?
+  createdAt                   DateTime                     @default(now())
+  updatedAt                   DateTime                     @updatedAt
 
   creator PublicCreator @relation(fields: [creatorId], references: [id], onDelete: Cascade)
 
@@ -2369,8 +2544,8 @@ model RefreshTarget {
   createdAt          DateTime          @default(now())
   updatedAt          DateTime          @updatedAt
 
-  publicCreator    PublicCreator?    @relation(fields: [publicCreatorId], references: [id], onDelete: Cascade)
-  connectedAccount ConnectedAccount? @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
+  publicCreator    PublicCreator?        @relation(fields: [publicCreatorId], references: [id], onDelete: Cascade)
+  connectedAccount ConnectedAccount?     @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
   tags             RefreshTagOnTarget[]
   campaignLinks    CampaignRefreshLink[]
 
@@ -2423,7 +2598,6 @@ model CampaignRefreshLink {
   @@unique([campaignId, targetId])
   @@index([targetId])
 }
-
 
 // ─── Inspiration Creators page (Niches, Popular Creators, Trending Formats) ──
 
@@ -2534,32 +2708,32 @@ model TrendingFormatNiche {
 /// Example video for a trending format. Metadata is fetched async via the
 /// exampleVideoQueue worker from a pasted TikTok/IG post URL.
 model TrendingFormatExampleVideo {
-  id              String    @id @default(cuid())
-  formatId        String
-  platform        Platform
-  postUrl         String    @db.Text
-  platformVideoId String?
-  caption         String?   @db.Text
-  thumbnailUrl    String?   @db.Text
+  id                          String    @id @default(cuid())
+  formatId                    String
+  platform                    Platform
+  postUrl                     String    @db.Text
+  platformVideoId             String?
+  caption                     String?   @db.Text
+  thumbnailUrl                String?   @db.Text
   /// When `thumbnailUrl` was last confirmed to live on OUR durable storage —
   /// see PlatformPost.thumbnailMirroredAt for the full rationale. NULL means
   /// the durable mirror never landed for the URL currently stored.
-  thumbnailMirroredAt DateTime?
+  thumbnailMirroredAt         DateTime?
   /// When this row's thumbnail was confirmed PERMANENTLY unrecoverable — see
   /// TrendVideo.thumbnailDeadAt for the full rationale (identical contract
   /// across all three thumbnail-bearing inspiration models). NULL means
   /// "alive" (default/unknown); listPublishedTrendingFormats filters this
   /// out (a row that ingested fine can still die later — fetchStatus alone
   /// only reflects the ORIGINAL ingestion outcome, not a later death).
-  thumbnailDeadAt            DateTime?
+  thumbnailDeadAt             DateTime?
   /// Why the row was marked dead — see TrendVideo.thumbnailDeadReason.
-  thumbnailDeadReason        String?
+  thumbnailDeadReason         String?
   /// Consecutive confirmed-gone recovery attempts — see
   /// TrendVideo.thumbnailDeadConfirmedCount for the full rationale.
-  thumbnailDeadConfirmedCount Int                    @default(0)
+  thumbnailDeadConfirmedCount Int       @default(0)
   /// Time-separation guard for thumbnailDeadConfirmedCount — see
   /// TrendVideo.thumbnailDeadLastAttemptAt for the full rationale.
-  thumbnailDeadLastAttemptAt DateTime?
+  thumbnailDeadLastAttemptAt  DateTime?
   /// Cached playable video CDN URL, mirroring TrendVideo.mediaUrl /
   /// PublicCreatorVideo.mediaUrl. Written by the inline-playback resolve
   /// route (app/api/inspiration/video/[id]/play/route.ts) after a re-scrape
@@ -2567,25 +2741,25 @@ model TrendingFormatExampleVideo {
   /// stored-URL path instead of re-triggering a paid RapidAPI single-post
   /// scrape every time. NULL for every pre-existing row (fail-open — first
   /// open re-scrapes and backfills it, same as any other cache miss).
-  mediaUrl        String?   @db.Text
+  mediaUrl                    String?   @db.Text
   /// Lazy playback mirror — see PublicCreatorVideo.mirroredVideoKey for the
   /// full rationale (S3 object key, worker-written, presigned on read).
-  mirroredVideoKey       String?   @db.Text
-  mirroredVideoAt        DateTime?
-  videoMirrorAttemptedAt DateTime?
+  mirroredVideoKey            String?   @db.Text
+  mirroredVideoAt             DateTime?
+  videoMirrorAttemptedAt      DateTime?
   /// Speculative WARM (pre-play) mirror failure stamp — see
   /// PublicCreatorVideo.videoMirrorWarmAttemptedAt for the full rationale.
   /// Read by the warm selector, IGNORED by the live play path on purpose.
-  videoMirrorWarmAttemptedAt DateTime?
-  viewCount       Int       @default(0)
-  likeCount       Int       @default(0)
-  commentCount    Int       @default(0)
-  postedAt        DateTime?
-  fetchStatus     String    @default("PENDING") // PENDING | OK | FAILED
-  fetchError      String?   @db.Text
-  sortOrder       Int       @default(0)
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  videoMirrorWarmAttemptedAt  DateTime?
+  viewCount                   Int       @default(0)
+  likeCount                   Int       @default(0)
+  commentCount                Int       @default(0)
+  postedAt                    DateTime?
+  fetchStatus                 String    @default("PENDING") // PENDING | OK | FAILED
+  fetchError                  String?   @db.Text
+  sortOrder                   Int       @default(0)
+  createdAt                   DateTime  @default(now())
+  updatedAt                   DateTime  @updatedAt
 
   format TrendingFormat @relation(fields: [formatId], references: [id], onDelete: Cascade)
 
@@ -2602,17 +2776,17 @@ model TrendingFormatExampleVideo {
 /// can store/select the row but cannot generate typed access; all vector reads
 /// and writes go through raw SQL in lib/inspiration/*.
 model TrendVideo {
-  id              String   @id @default(cuid())
-  nicheId         String
-  platform        Platform // INSTAGRAM | TIKTOK | YOUTUBE
-  platformVideoId String // IG media ID / TikTok video ID
-  creatorHandle   String // public account username (without @)
-  caption         String?  @db.Text
-  thumbnailUrl    String?  @db.Text
+  id                          String    @id @default(cuid())
+  nicheId                     String
+  platform                    Platform // INSTAGRAM | TIKTOK | YOUTUBE
+  platformVideoId             String // IG media ID / TikTok video ID
+  creatorHandle               String // public account username (without @)
+  caption                     String?   @db.Text
+  thumbnailUrl                String?   @db.Text
   /// When `thumbnailUrl` was last confirmed to live on OUR durable storage —
   /// see PlatformPost.thumbnailMirroredAt for the full rationale. NULL means
   /// the durable mirror never landed for the URL currently stored.
-  thumbnailMirroredAt DateTime?
+  thumbnailMirroredAt         DateTime?
   /// When this row's thumbnail was confirmed PERMANENTLY unrecoverable.
   /// NULL means "alive" (default, and true for every pre-existing row — we
   /// do not know a row is dead until an independent recovery pipeline says
@@ -2632,18 +2806,18 @@ model TrendVideo {
   /// read by any public-facing query — see this migration's docstring.
   /// Public-facing queries (lib/inspiration/{search,videos-list,
   /// popular-creators,trending-formats}.ts) filter `thumbnailDeadAt: null`.
-  thumbnailDeadAt            DateTime?
+  thumbnailDeadAt             DateTime?
   /// Why the row was marked dead (the LATEST confirmed-gone reason, e.g.
   /// "instagram-status-false" / "tiktok-oembed-http-400") — admin-audit only,
   /// NULL until thumbnailDeadAt is first set.
-  thumbnailDeadReason        String?
+  thumbnailDeadReason         String?
   /// Consecutive independent confirmed-gone recovery-attempt signals since
   /// the last attempt that WASN'T confirmed-gone (a successful heal or any
   /// ambiguous/indeterminate result both reset this to 0 — see
   /// lib/inspiration/thumbnail-dead-state.ts's decideDeadStateUpdate). Only
   /// once this reaches THUMBNAIL_DEAD_CONFIRMATIONS_REQUIRED does
   /// thumbnailDeadAt actually get stamped.
-  thumbnailDeadConfirmedCount Int                    @default(0)
+  thumbnailDeadConfirmedCount Int       @default(0)
   /// Timestamp of the last COUNTED confirmed-gone recovery attempt within the
   /// CURRENT confirmation streak (i.e. since thumbnailDeadConfirmedCount last
   /// reset to 0 via a healed/indeterminate signal). NULL at the start of a
@@ -2660,23 +2834,23 @@ model TrendVideo {
   /// outage as PERMANENT death — defeating the entire point of requiring
   /// multiple SEPARATE recovery attempts (see
   /// THUMBNAIL_DEAD_CONFIRMATIONS_REQUIRED's own doc comment).
-  thumbnailDeadLastAttemptAt DateTime?
-  mediaUrl        String?  @db.Text // direct video CDN URL (for transcription)
-  postUrl         String   @db.Text
+  thumbnailDeadLastAttemptAt  DateTime?
+  mediaUrl                    String?   @db.Text // direct video CDN URL (for transcription)
+  postUrl                     String    @db.Text
   /// Lazy playback mirror — see PublicCreatorVideo.mirroredVideoKey for the
   /// full rationale (S3 object key, worker-written, presigned on read).
-  mirroredVideoKey       String?   @db.Text
-  mirroredVideoAt        DateTime?
-  videoMirrorAttemptedAt DateTime?
+  mirroredVideoKey            String?   @db.Text
+  mirroredVideoAt             DateTime?
+  videoMirrorAttemptedAt      DateTime?
   /// Speculative WARM (pre-play) mirror failure stamp — see
   /// PublicCreatorVideo.videoMirrorWarmAttemptedAt for the full rationale.
   /// Read by the warm selector, IGNORED by the live play path on purpose.
-  videoMirrorWarmAttemptedAt DateTime?
-  viewCount       Int      @default(0)
-  likeCount       Int      @default(0)
-  commentCount    Int      @default(0)
-  postedAt        DateTime
-  discoveredAt    DateTime @default(now())
+  videoMirrorWarmAttemptedAt  DateTime?
+  viewCount                   Int       @default(0)
+  likeCount                   Int       @default(0)
+  commentCount                Int       @default(0)
+  postedAt                    DateTime
+  discoveredAt                DateTime  @default(now())
 
   // ─── Enrichment columns (populated by worker/trend-enrich.ts) ─────────────
   transcript            String?                      @db.Text
@@ -2780,27 +2954,27 @@ enum PaymentStatus {
 }
 
 model Payment {
-  id               String        @id @default(cuid())
+  id                   String               @id @default(cuid())
   // Nullable + ON DELETE SET NULL (fix/delete-preserves-payments): a Payment is
   // an accounting/audit record and must SURVIVE deletion of the brand or creator
   // it references. Deleting a financially-active user/brand used to 500 on this
   // RESTRICT FK (Prisma P2003). On user delete the FK now detaches (→ null) and
   // the deleted party's identity is preserved in the deleted*Email/Name snapshots
   // below. Always set at creation time — only nulled when that user is deleted.
-  brandId          String?
-  creatorId        String?
+  brandId              String?
+  creatorId            String?
   // Nullable so deleting a campaign preserves payout history (audit codex
   // review): a Payment is a financial record and must outlive its campaign.
   // Always set at creation time — only nulled when the campaign is deleted.
-  campaignId       String?
-  payCycleId       String? // FK to PayCycle when this payment was created by closePayCycle. Null for ad-hoc / legacy payments.
-  amount           Decimal       @db.Decimal(12, 2) // money column — Decimal, never Float (audit P1-8)
-  currency         String        @default("USD")
-  method           String // PAYPAL | WISE | GUSTO | WIRE
-  provider         String? // PAYPAL | WISE | MANUAL — chosen at payout-trigger time
-  providerPayoutId String? // PayPal sender_batch_id or Wise transferId
-  status           PaymentStatus @default(PENDING)
-  referenceId      String? // external payment ID from PayPal/Wise/etc.
+  campaignId           String?
+  payCycleId           String? // FK to PayCycle when this payment was created by closePayCycle. Null for ad-hoc / legacy payments.
+  amount               Decimal              @db.Decimal(12, 2) // money column — Decimal, never Float (audit P1-8)
+  currency             String               @default("USD")
+  method               String // PAYPAL | WISE | GUSTO | WIRE
+  provider             String? // PAYPAL | WISE | MANUAL — chosen at payout-trigger time
+  providerPayoutId     String? // PayPal sender_batch_id or Wise transferId
+  status               PaymentStatus        @default(PENDING)
+  referenceId          String? // external payment ID from PayPal/Wise/etc.
   // Fix-round P (F-P5): IMMUTABLE close-time Wise eligibility. `provider = WISE`
   // is MUTABLE lane state (a post-close manual Wise attempt stamps it; a
   // FAILED→PENDING recovery PATCH keeps it), so gating the automatic Wise batch
@@ -2808,7 +2982,7 @@ model Payment {
   // flag is stamped ONCE inside the close tx on exactly the creators Wise-eligible
   // at close and is NEVER mutated by any lane change — the batch + retry filter on
   // IT. Defaults false: every existing/legacy row is close-ineligible (fail-closed).
-  wiseEligibleAtClose Boolean     @default(false)
+  wiseEligibleAtClose  Boolean              @default(false)
   // ─── Wise launch: environment isolation + recipient binding (spec 3.5, S4/S5) ──
   // providerEnvironment: SANDBOX|LIVE the send executed against, stamped ONCE and
   // never mutated; a sandbox result must never flip a live obligation. NULL for
@@ -2827,24 +3001,24 @@ model Payment {
   // scopes its funding plan to railAtClose=CONNECT rows on a MIXED cycle, so a
   // post-close override flip can never re-partition an already-closed cycle.
   // NULL for legacy rows closed before this field existed and for ad-hoc payments.
-  railAtClose PayCyclePayoutRoute?
-  failureReason    String?       @db.Text
-  approvedAt       DateTime?
-  sentAt           DateTime?
-  confirmedAt      DateTime?
+  railAtClose          PayCyclePayoutRoute?
+  failureReason        String?              @db.Text
+  approvedAt           DateTime?
+  sentAt               DateTime?
+  confirmedAt          DateTime?
   // Free-form brand note for manually recorded (out-of-band) payments, e.g.
   // "Paid via Venmo for the June bonus". Display-only — never used in pay math.
-  note             String?       @db.Text
+  note                 String?              @db.Text
   // Denormalized identity snapshots of the brand / creator, captured at the
   // moment that party is deleted (lib/user-delete.ts) right before its FK is
   // SET NULL. They keep a detached Payment meaningful for accounting/audit:
   // once brandId/creatorId is null, these preserve WHO the deleted party was.
   // Null while the corresponding FK is still attached (identity is live there).
-  deletedBrandEmail   String?
-  deletedBrandName    String?
-  deletedCreatorEmail String?
-  deletedCreatorName  String?
-  createdAt        DateTime      @default(now())
+  deletedBrandEmail    String?
+  deletedBrandName     String?
+  deletedCreatorEmail  String?
+  deletedCreatorName   String?
+  createdAt            DateTime             @default(now())
 
   brand       User?               @relation("BrandPayments", fields: [brandId], references: [id], onDelete: SetNull)
   creator     User?               @relation("CreatorPayments", fields: [creatorId], references: [id], onDelete: SetNull)
@@ -3028,6 +3202,18 @@ model CampaignMessaging {
   creatorChannels CreatorApprovalChannel[]
 
   @@unique([campaignId, platform])
+  // REVERSE lookup: guildId -> org. The Discord slash commands read this
+  // backwards — "this command came from guild X, whose roster am I writing
+  // to?" (lib/discord/commands/guild-org.ts) — which the (campaignId,
+  // platform) unique key above cannot serve. Without it, every /remind and
+  // /note is a sequential scan of every messaging connection in the system,
+  // inside Discord's 3-second interaction budget.
+  //
+  // NOT unique, deliberately: nothing in the schema stops two campaigns naming
+  // the same guild, and the resolver treats a multi-ORG answer as ambiguous and
+  // refuses rather than picking a row. Adding a unique constraint here would
+  // instead turn that into a failed WRITE on an unrelated settings save.
+  @@index([guildId])
 }
 
 // NEW (R1) — per-creator channel mapping. The brand maps each creator (by
@@ -3048,6 +3234,19 @@ model CreatorApprovalChannel {
 
   @@unique([campaignMessagingId, creatorUserId])
   @@index([creatorUserId])
+  // REVERSE lookup: channelId -> creator. The Discord slash commands
+  // (lib/discord/commands/channel-map.ts) read this mapping BACKWARDS — "I'm
+  // typing in this channel, so who is this note about?" — which the forward
+  // unique key above cannot serve. Without this index that read is a sequential
+  // scan on every /note and /remind sent from a mapped channel.
+  //
+  // NOT unique, and that is a real property of the data rather than an
+  // oversight: the unique key is (messaging, creator), so nothing prevents two
+  // creators inside ONE connection from sharing a channel, nor two different
+  // brands from mapping the same channel id. The reverse resolver therefore
+  // MUST handle a multi-row answer as genuinely ambiguous instead of taking the
+  // first row.
+  @@index([channelId])
 }
 
 model ApprovalRecord {
@@ -3090,7 +3289,7 @@ model DriveWatchFolder {
   // "new" → it triggers the creator's footage-ready mint/stamp/notify, then the
   // cursor advances. Null = never polled → the FIRST poll treats every RAW file
   // as new. RAW is metadata-only — this cursor never causes a download/import.
-  rawCursorAt     DateTime?
+  rawCursorAt DateTime?
 
   lastCheckedAt DateTime?
   isActive      Boolean   @default(true)
@@ -3127,6 +3326,12 @@ model DriveWatchFolder {
   // Unlike TikTok/YouTube, null never blocks publishing — IG needs no
   // required per-post settings.
   igTrialReelType        String?
+
+  // Caption for new auto-imported posts. "filename" (default) uses the file
+  // name without the extension. "custom" uses customCaption for every video
+  // from this folder. Existing rows without these columns read as filename.
+  captionMode   String  @default("filename")
+  customCaption String? @db.Text
 
   // Google Drive OAuth
   driveAccessToken  String?   @db.Text // encrypted
@@ -3182,10 +3387,10 @@ model Feedback {
 // ─── Brand Membership (creator-to-brand explicit link) ──────────────────────
 
 model BrandMembership {
-  id        String   @id @default(cuid())
-  brandId   String
-  creatorId String
-  joinedAt  DateTime @default(now())
+  id                       String    @id @default(cuid())
+  brandId                  String
+  creatorId                String
+  joinedAt                 DateTime  @default(now())
   // Gates the daily manager "inactive member" alert (no roadmap progress ≥3d
   // with pending steps). Set after the manager fan-out for an inactive episode;
   // CLEARED to null on ANY roadmap progress (recordRoadmapCompletion), so the
@@ -3197,11 +3402,15 @@ model BrandMembership {
   // wall-clock "HH:MM" STRING (NOT a DateTime) so it never day-shifts across
   // timezones (the UTC bug we hit on dated to-dos); meetingDayOfWeek is 0=Sun..
   // 6=Sat. portfolioUrl is typed manually or auto-filled from the member's live
-  // Ripple portfolio.
+  // Ripple portfolio. personalBrand is free text (the creator's brand/handle as
+  // the leader knows it) — length-bounded and stripped of control/bidi
+  // characters at the ONE write path (lib/org/member-ops-http.ts), never
+  // truncated silently.
   phone            String?
   meetingDayOfWeek Int?
   meetingTime      String?
   portfolioUrl     String?
+  personalBrand    String?
 
   // ─── Daily Discord digest (per-creator, leader-configured) ───────────────────
   // When enabled, the daily-discord-digest worker DMs this creator's private
@@ -3259,6 +3468,11 @@ model BrandMembership {
 
   brand   User @relation("BrandMembers", fields: [brandId], references: [id], onDelete: Cascade)
   creator User @relation("CreatorMemberships", fields: [creatorId], references: [id], onDelete: Cascade)
+
+  // Manager-private per-creator reminders. Cascades with this row: removing the
+  // creator from the roster (lib/remove-creator.ts deletes the membership) takes
+  // their reminders with it instead of leaving them dangling. See CreatorReminder.
+  reminders CreatorReminder[] @relation("MembershipCreatorReminders")
 
   @@unique([brandId, creatorId])
   @@index([brandId])
@@ -3337,12 +3551,36 @@ model ProgressLogEntry {
   authorUserId String // who actually wrote it: creatorId for MEMBER entries;
   // the signed-in leader/manager's own id for LEADER entries (NOT brandId — a
   // MANAGER seat's userId differs from the org's owner id)
-  entryDate DateTime // the calendar day this entry is FOR, UTC midnight
+  entryDate    DateTime // the calendar day this entry is FOR, UTC midnight
   // (mirrors CreatorTodo.dueDate convention) — server-defaulted to "today" at
   // write time for MEMBER entries; leader entries may backdate
-  body      String   @db.Text
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  body         String                @db.Text
+  /// WHO MAY READ THIS ENTRY (owner, 2026-08-09: "it should be private, it only
+  /// pushes to the website, students shouldnt be able to see").
+  ///
+  /// SHARED  — the historical behaviour and the DEFAULT: the entry rides the
+  ///           member's own progress view alongside their self-reports. Every
+  ///           row that existed before this column, and every entry either web
+  ///           composer writes, is SHARED — so nothing a student can see today
+  ///           becomes hidden, and no existing writer changes meaning.
+  /// PRIVATE — org staff only. Written by the Discord `/note` slash command
+  ///           (lib/discord/commands/handle.ts). It appears on the leader
+  ///           timeline, badged, and is EXCLUDED from every creator-facing read
+  ///           (lib/org/progress-log.ts's CREATOR_VISIBLE_ENTRY_SCOPE, applied
+  ///           in lib/community/member-progress-log.ts).
+  ///
+  /// PRIVATE is legal ONLY on a LEADER entry. A MEMBER's own self-report marked
+  /// private would be hidden from the very person who wrote it, so
+  /// assertVisibilityForAuthorRole refuses the combination and a structure test
+  /// pins it.
+  ///
+  /// This is a DISCRIMINATOR on an append-only table, deliberately NOT a second
+  /// column on BrandMembership: `trackerNotes` is private but is ONE
+  /// overwritable text field, so appending to it from a chat command is a
+  /// read-modify-write and two managers typing at once lose one note for good.
+  visibility   ProgressLogVisibility @default(SHARED)
+  createdAt    DateTime              @default(now())
+  updatedAt    DateTime              @updatedAt
 
   brand   User @relation("OrgProgressLogEntries", fields: [brandId], references: [id], onDelete: Cascade)
   creator User @relation("CreatorProgressLogEntries", fields: [creatorId], references: [id], onDelete: Cascade)
@@ -3358,6 +3596,109 @@ model ProgressLogEntry {
 enum ProgressLogAuthorRole {
   MEMBER
   LEADER
+}
+
+/// Who may READ one ProgressLogEntry. SHARED is the default and the historical
+/// behaviour (the member sees it on their own progress view); PRIVATE is org
+/// staff only and never leaves a leader surface. See ProgressLogEntry.visibility.
+enum ProgressLogVisibility {
+  SHARED
+  PRIVATE
+}
+
+// ─── Per-creator manager reminders (manager-private org to-dos) ──────────────
+
+/// A manager's PRIVATE reminder to check in on one roster creator on a given day
+/// (owner, 2026-08-09: "allow me to set reminders that will notify me on my
+/// dashboard to do a certain thing with a student on a specific date", refined
+/// the same day to "remind whoever set the reminder to check in on them").
+///
+/// NOT a creator-facing notification. Nothing here is ever shown to the creator
+/// it is about. The TEAM (org account + OWNER/MANAGER seats) is emailed on
+/// `dueOn` by worker/creator-reminder-emails.ts; the creator never is.
+/// In-app it surfaces on every org-authority dashboard, not only the author.
+/// See lib/org/creator-reminders.ts.
+///
+/// TWO KEYS, TWO DIFFERENT JOBS — both are load-bearing:
+///   · createdByUserId is WHO the reminder fires at, and the ONLY person who can
+///     see it. The owner asked to remind "whoever set the reminder", and an org
+///     can hold many BrandTeamMember manager seats; scoping by org alone would
+///     put one manager's private note about a named student on every colleague's
+///     dashboard. Private-by-default is the deliberate choice (see
+///     lib/org/creator-reminders.ts for the full argument).
+///   · membershipId is WHAT the reminder is about, and supplies the org scope +
+///     the cascade.
+/// Both predicates are applied on every read: a manager holding seats in two
+/// orgs sees only the reminders they wrote FOR THE ORG whose dashboard they are
+/// looking at.
+///
+/// KEYED ON BrandMembership, NOT on (brandId, creatorId) like ProgressLogEntry.
+/// The membership row IS the (org, creator) relationship and is already
+/// `@@unique([brandId, creatorId])`, so it is the same grain — but making it a
+/// real FK buys the CASCADE the feature needs: `removeCreatorFromOrg`
+/// (lib/remove-creator.ts) DELETEs the BrandMembership row when a creator leaves
+/// the roster, and reminders about a creator who is no longer a member must go
+/// with it rather than dangle. A denormalised orgId column would be faster to
+/// filter but could drift from `membership.brandId`; there is exactly one source
+/// of truth here and org-scoping is expressed as a relation filter
+/// (`membership: { brandId }`) that Prisma type-checks.
+///
+/// TIMEZONE: `dueOn` is a WALL-CLOCK CALENDAR DATE stored as a "YYYY-MM-DD"
+/// String, deliberately NOT a DateTime. It follows BrandMembership.meetingTime's
+/// precedent above ("a wall-clock STRING (NOT a DateTime) so it never day-shifts
+/// across timezones (the UTC bug we hit on dated to-dos)"). A reminder for the
+/// 14th is due at 00:00 on the 14th in whatever timezone the manager reading the
+/// dashboard is in, because "due" is the pure string comparison
+/// `dueOn <= <the viewer's own local YYYY-MM-DD>` — ISO-8601 dates sort
+/// lexicographically exactly as they sort chronologically. There is no stored
+/// instant, therefore no offset arithmetic that can fire it 8 hours early, and
+/// no stored tz offset to go stale across DST.
+model CreatorReminder {
+  id              String    @id @default(cuid())
+  membershipId    String
+  /// The calendar day this reminder becomes due, "YYYY-MM-DD" wall clock.
+  /// Snoozing rewrites THIS field (no separate snooze state) — see
+  /// lib/org/creator-reminders.ts's lifecycle note.
+  dueOn           String
+  /// The manager's free text ("whatever thing I need to remind them about").
+  /// Untrusted input: length-capped at write (CREATOR_REMINDER_BODY_MAX),
+  /// stored as plain text, rendered by React's default escaping.
+  body            String    @db.Text
+  /// Acknowledgement. NULL = still live (shows on the dashboard once due, every
+  /// load, indefinitely — it never expires unacknowledged). Non-null = done;
+  /// the row is kept for audit and stays visible on the creator's own card, but
+  /// leaves the dashboard permanently, so a fired reminder cannot re-fire.
+  doneAt          DateTime?
+  /// WHO SET IT — ATTRIBUTION ONLY, since 2026-08-09. It used to be the AUDIENCE
+  /// (a reminder was shown to its author and nobody else); the owner reversed
+  /// that — "whoever set it doesnt matter … it should just show the reminder to
+  /// whoever is logged in" — so the reminder is now visible to every team member
+  /// on the org and NOTHING FILTERS ON THIS COLUMN. It is kept because the
+  /// dashboard says "set by Sam", which is unreadable to drop.
+  ///
+  /// Usually the real signed-in manager; it is the ORG ACCOUNT's own id when an
+  /// unlinked Discord staff member ran /remind in the org's guild (see
+  /// lib/discord/commands/guild-org.ts) — both are real User rows, which is all
+  /// the FK requires.
+  ///
+  /// STILL REQUIRED + Cascade rather than optional + SetNull. Under org
+  /// visibility a null author would be survivable (the row stays visible, it just
+  /// loses its "set by"), so the cascade now means a deleted account takes
+  /// reminders the org still wanted. That is a known wart, NOT a design: fixing
+  /// it is a nullable-column migration on a live table and is left as an explicit
+  /// decision rather than smuggled in. Losing the SEAT (not the account) deletes
+  /// nothing at all any more — see lib/team/manage.ts.
+  createdByUserId String
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  membership BrandMembership @relation("MembershipCreatorReminders", fields: [membershipId], references: [id], onDelete: Cascade)
+  createdBy  User            @relation("CreatedCreatorReminders", fields: [createdByUserId], references: [id], onDelete: Cascade)
+
+  // The dashboard read (mine + due) leads on createdByUserId; the per-creator
+  // card leads on membershipId. One index each.
+  @@index([createdByUserId, doneAt, dueOn])
+  @@index([membershipId, createdByUserId])
 }
 
 // ─── Creator daily view snapshot (day-over-day delta for the Discord digest) ──
@@ -3672,20 +4013,20 @@ enum PayoutDispatchState {
 }
 
 model PayCycle {
-  id          String         @id @default(cuid())
-  campaignId  String
-  brandId     String
-  frequency   String // WEEKLY | BIWEEKLY | MONTHLY | CUSTOM (custom = one-off brand-picked window, no auto-rollover)
-  periodStart DateTime
-  periodEnd   DateTime
-  status      PayCycleStatus @default(OPEN)
-  totalAmount Decimal        @default(0) @db.Decimal(12, 2) // money column (audit P1-8)
-  closedAt    DateTime?
-  paidAt      DateTime?
-  createdAt   DateTime       @default(now())
+  id                      String               @id @default(cuid())
+  campaignId              String
+  brandId                 String
+  frequency               String // WEEKLY | BIWEEKLY | MONTHLY | CUSTOM (custom = one-off brand-picked window, no auto-rollover)
+  periodStart             DateTime
+  periodEnd               DateTime
+  status                  PayCycleStatus       @default(OPEN)
+  totalAmount             Decimal              @default(0) @db.Decimal(12, 2) // money column (audit P1-8)
+  closedAt                DateTime?
+  paidAt                  DateTime?
+  createdAt               DateTime             @default(now())
   // Fix-round I (I-3): the DURABLE route this cycle was closed as (set at close from the
   // resolved route). NULL for pre-I cycles → fail-closed for the Wise retry gate.
-  payoutRoute PayCyclePayoutRoute?
+  payoutRoute             PayCyclePayoutRoute?
   // ─── CONNECT immutable-plan binding (spec 3.2/G11) ───────────────────────────
   // The Stripe Connect close confirmation binds the TOTAL only today; an equal-total
   // creator swap pays a different plan than confirmed. These persist the IMMUTABLE
@@ -3693,8 +4034,8 @@ model PayCycle {
   // breakdown, connectPlanDigest its digest echoed from preview. Post-commit prep
   // consumes the frozen plan verbatim (no recompute from current READY accounts).
   // NULL for non-CONNECT cycles and any cycle closed before this field existed.
-  connectPlanDigest String?
-  connectPlanJson   Json?
+  connectPlanDigest       String?
+  connectPlanJson         Json?
   // Escrow epic (U3 round 2, H13): a single digest over EVERY payable
   // creator's payout DESTINATION (paypalEmail/wise recipient/Connect stripe
   // account id), frozen at close time for escrow-reserved cycles only (NULL
@@ -3704,17 +4045,17 @@ model PayCycle {
   // payout. See lib/escrow/cycle-close.ts `computePayoutDestinationDigest`.
   escrowDestinationDigest String?
 
-  campaign        Campaign         @relation(fields: [campaignId], references: [id], onDelete: Cascade)
-  brand           User             @relation("BrandPayCycles", fields: [brandId], references: [id])
-  entries         PayCycleEntry[]
-  payments        Payment[]
-  funding         PayCycleFunding?
-  payoutTransfers PayoutTransfer[]
-  viewSnapshots   PayCycleViewSnapshot[]
+  campaign           Campaign                    @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  brand              User                        @relation("BrandPayCycles", fields: [brandId], references: [id])
+  entries            PayCycleEntry[]
+  payments           Payment[]
+  funding            PayCycleFunding?
+  payoutTransfers    PayoutTransfer[]
+  viewSnapshots      PayCycleViewSnapshot[]
   // Escrow epic (U1, additive/inert): at most one reservation per cycle (U3
   // creates it at close for escrow-enabled brands only; NULL for every
   // legacy-path cycle). Not read/written by any code in this unit.
-  escrowReservation EscrowReservation?
+  escrowReservation  EscrowReservation?
   // Pay stack 3: at most one maturity settlement per cycle, created inside
   // closePayCycle's own transaction ONLY when the resolved cyclePayoutMode
   // is MATURITY_WINDOW (NULL for CYCLE_ONLY cycles and every legacy cycle).
@@ -3732,9 +4073,8 @@ model PayCycle {
  * a pay cycle at the moment the brand pressed "Snapshot views now". Brands
  * count views on pay day; creators often gain more views afterward and dispute
  * the amount — this row is the proof of what was true when they were paid.
- *
  * `entries` is the frozen per-creator breakdown (JSON):
- *   [{ creatorId, name, videoCount, totalViews, totalPay }]
+ * [{ creatorId, name, videoCount, totalViews, totalPay }]
  * stored as a blob (not child rows) because it is a point-in-time RECORD, never
  * re-queried relationally — only read back verbatim for the dispute audit.
  */
@@ -3753,8 +4093,8 @@ model PayCycleViewSnapshot {
 }
 
 model PayCycleEntry {
-  id         String   @id @default(cuid())
-  payCycleId String
+  id          String   @id @default(cuid())
+  payCycleId  String
   // Nullable + ON DELETE SET NULL (fix/delete-preserves-payments): deleting a
   // creator must not 500 on this RESTRICT FK, and must NOT delete the entry —
   // that would corrupt the BRAND's pay-cycle accounting (the row's money
@@ -3771,26 +4111,26 @@ model PayCycleEntry {
   //     so the entry (and any snapshot) is gone entirely, not detached.
   // The Payment row (with its deleted*Email/Name snapshots) is the durable audit
   // record; PayCycleEntry identity is best-effort only.
-  creatorId  String?
-  videoCount Int      @default(0)
-  totalViews Int      @default(0)
+  creatorId   String?
+  videoCount  Int      @default(0)
+  totalViews  Int      @default(0)
   // Money columns — Decimal(12,2), never Float (audit P1-8).
-  basePay    Decimal  @default(0) @db.Decimal(12, 2)
-  bonusPay   Decimal  @default(0) @db.Decimal(12, 2)
+  basePay     Decimal  @default(0) @db.Decimal(12, 2)
+  bonusPay    Decimal  @default(0) @db.Decimal(12, 2)
   // Sum of per-video CPM earnings for the period (own line, never folded
   // into basePay/bonusPay). totalPay = base/bonus combination + cpmPay.
-  cpmPay     Decimal  @default(0) @db.Decimal(12, 2)
+  cpmPay      Decimal  @default(0) @db.Decimal(12, 2)
   // Per-cycle retainer (stack 2): the campaign's fixed per-creator amount,
   // own line (never folded into the video lanes) so the audit trail shows
   // WHY a zero-video entry pays. totalPay = video lanes + retainerPay.
-  retainerPay Decimal @default(0) @db.Decimal(12, 2)
+  retainerPay Decimal  @default(0) @db.Decimal(12, 2)
   // One-time flat rate: the campaign's flatRateAmount, paid on the FIRST cycle
   // that closes for this creator and never again (CampaignFlatRateClaim is the
   // durable once-only record). Own line for the same audit reason as
   // retainerPay — it explains a zero-video entry that pays. Included in totalPay.
-  flatRatePay Decimal @default(0) @db.Decimal(12, 2)
-  totalPay   Decimal  @default(0) @db.Decimal(12, 2)
-  createdAt  DateTime @default(now())
+  flatRatePay Decimal  @default(0) @db.Decimal(12, 2)
+  totalPay    Decimal  @default(0) @db.Decimal(12, 2)
+  createdAt   DateTime @default(now())
 
   payCycle PayCycle @relation(fields: [payCycleId], references: [id], onDelete: Cascade)
   creator  User?    @relation("CreatorPayCycleEntries", fields: [creatorId], references: [id], onDelete: SetNull)
@@ -3802,7 +4142,6 @@ model PayCycleEntry {
 /**
  * ONE-TIME FLAT RATE — the durable "this creator has been paid the campaign's
  * one-off flat rate" record. THIS TABLE IS THE ONCE-ONLY GUARANTEE.
- *
  * `@@unique([campaignId, creatorId])` is the authoritative constraint: at most
  * one claim can ever exist per creator per campaign, enforced by Postgres, not
  * by application logic. Written inside `closePayCycle`'s transaction while it
@@ -3811,7 +4150,6 @@ model PayCycleEntry {
  * insert cannot interleave with a concurrent close. If the check is ever raced
  * anyway, the unique index aborts the transaction and the whole close rolls
  * back (fail-closed: no entries, no Payment rows, no double pay).
- *
  * `payCycleId` records WHICH cycle spent the flat rate. The compute core
  * (lib/pay-cycle-service.ts computePayCycleEntryValues) re-includes the lane
  * when the claim belongs to the cycle being computed, and omits it otherwise.
@@ -3819,22 +4157,21 @@ model PayCycleEntry {
  * and the maturity-window delta recompute all IDEMPOTENT: recomputing the
  * SAME cycle reproduces the same total, while every LATER cycle sees the lane
  * as spent.
- *
  * `payCycleId` is deliberately a PLAIN column with NO foreign key — the same
  * choice `PayCycleMaturityPayment.originPayCycleId` makes. A cascading FK would
  * mean deleting a pay cycle silently RESURRECTS an already-paid flat rate, so
  * the claim must outlive the cycle that spent it.
  */
 model CampaignFlatRateClaim {
-  id         String @id @default(cuid())
+  id         String   @id @default(cuid())
   campaignId String
   creatorId  String
   // Which pay cycle spent it. Plain column, never an FK — see the model doc.
   payCycleId String
   // What was actually paid, snapshotted at claim time. The campaign's
   // flatRateAmount is mutable; this records the amount THIS creator received.
-  amount    Decimal  @db.Decimal(12, 2)
-  createdAt DateTime @default(now())
+  amount     Decimal  @db.Decimal(12, 2)
+  createdAt  DateTime @default(now())
 
   campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
   creator  User     @relation("CreatorFlatRateClaims", fields: [creatorId], references: [id], onDelete: Cascade)
@@ -3856,32 +4193,30 @@ model CampaignFlatRateClaim {
  * MATURITY_WINDOW. `windowEndsAt` (= closedAt + resolved maturityWindowDays)
  * is FROZEN at creation — a retroactive brand setting change only affects
  * FUTURE cycles, never this one.
- *
  * Status machine:
- *   PENDING  — window still open; nightly cron (worker) only WATCHES the
- *              clock, never moves money.
- *   READY    — windowEndsAt has passed and the cron computed+persisted the
- *              delta snapshot below; waiting on the brand's confirm action.
- *   SETTLED  — settleCycleMaturity ran: escrow gate passed (or the delta was
- *              zero), PayCycleMaturityPayment rows exist, settledAt is set.
- *   HELD     — settleCycleMaturity ran but the escrow gate found insufficient
- *              availableCents: no reservation, no payment rows, retryable.
- *   SKIPPED  — reserved for a future manual/administrative short-circuit;
- *              not produced by any code path in this unit.
- *
+ * PENDING  — window still open; nightly cron (worker) only WATCHES the
+ * clock, never moves money.
+ * READY    — windowEndsAt has passed and the cron computed+persisted the
+ * delta snapshot below; waiting on the brand's confirm action.
+ * SETTLED  — settleCycleMaturity ran: escrow gate passed (or the delta was
+ * zero), PayCycleMaturityPayment rows exist, settledAt is set.
+ * HELD     — settleCycleMaturity ran but the escrow gate found insufficient
+ * availableCents: no reservation, no payment rows, retryable.
+ * SKIPPED  — reserved for a future manual/administrative short-circuit;
+ * not produced by any code path in this unit.
  * `entriesJson`/`totalDeltaCents` are an IMMUTABLE audit snapshot the moment
  * the delta was computed (mirrors PayCycleViewSnapshot.entries/totalOwed) —
  * per-creator deltas are FLOORED at 0 (never negative; no clawback of
  * close-time pay).
  */
 model PayCycleMaturitySettlement {
-  id              String    @id @default(cuid())
-  payCycleId      String    @unique
-  windowEndsAt    DateTime
-  status          String    @default("PENDING")
-  settledAt       DateTime?
-  entriesJson     Json?
-  totalDeltaCents Int?
+  id                       String    @id @default(cuid())
+  payCycleId               String    @unique
+  windowEndsAt             DateTime
+  status                   String    @default("PENDING")
+  settledAt                DateTime?
+  entriesJson              Json?
+  totalDeltaCents          Int?
   /// Round 3 (B1) — the per-creator owed ceiling FROZEN at terminality, as
   /// `{ [creatorId]: owedCents }` (whole cents, creators owed 0 omitted).
   ///
@@ -3927,15 +4262,15 @@ model PayCycleMaturitySettlement {
   /// actually needs unfreezing. Consumers must render unknown as unknown (see
   /// `describeMaturityHeldReason`). CLEARED back to NULL whenever the
   /// settlement leaves HELD, so a stale reason can never outlive its hold.
-  heldReason      String?
+  heldReason               String?
   /// When the settlement most recently entered HELD. Cleared alongside
   /// `heldReason` on exit, so `heldAt != null` iff the row is currently held
   /// with recorded provenance. Lets a triage queue age its holds.
-  heldAt          DateTime?
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  heldAt                   DateTime?
+  createdAt                DateTime  @default(now())
+  updatedAt                DateTime  @updatedAt
 
-  payCycle          PayCycle                 @relation(fields: [payCycleId], references: [id], onDelete: Cascade)
+  payCycle          PayCycle                   @relation(fields: [payCycleId], references: [id], onDelete: Cascade)
   payments          PayCycleMaturityPayment[]
   escrowReservation EscrowMaturityReservation?
 
@@ -3952,21 +4287,21 @@ model PayCycleMaturitySettlement {
  * the same creator.
  */
 model PayCycleMaturityPayment {
-  id            String @id @default(cuid())
-  settlementId  String
+  id                   String        @id @default(cuid())
+  settlementId         String
   // Plain FK, never unique — see the model doc comment.
-  originPayCycleId String
+  originPayCycleId     String
   // Nullable + ON DELETE SET NULL, mirroring Payment's delete-preserves-payments
   // convention: this is a financial record and must survive brand/creator delete.
-  brandId   String?
-  creatorId String?
-  amount    Decimal       @db.Decimal(12, 2) // money column — Decimal, never Float (audit P1-8)
-  currency  String        @default("USD")
-  method    String? // PAYPAL | WISE | GUSTO | WIRE
-  provider  String? // PAYPAL | WISE | MANUAL
-  providerPayoutId String?
-  status    PaymentStatus @default(PENDING)
-  referenceId String?
+  brandId              String?
+  creatorId            String?
+  amount               Decimal       @db.Decimal(12, 2) // money column — Decimal, never Float (audit P1-8)
+  currency             String        @default("USD")
+  method               String? // PAYPAL | WISE | GUSTO | WIRE
+  provider             String? // PAYPAL | WISE | MANUAL
+  providerPayoutId     String?
+  status               PaymentStatus @default(PENDING)
+  referenceId          String?
   // HMAC of the payout destination, bound at the FIRST dispatch attempt and
   // VERIFIED on every retry (lib/escrow/maturity-dispatch.ts) — mirrors
   // Payment.recipientFingerprint so a mutated CreatorPayoutInfo cannot silently
@@ -3979,17 +4314,17 @@ model PayCycleMaturityPayment {
   // reservation on the settlement. Set explicitly on every new row so escrow
   // provenance no longer has to be inferred from the shared reservation, which
   // now spans multiple settlement waves.
-  escrowBacked Boolean?
-  failureReason String? @db.Text
-  approvedAt  DateTime?
-  sentAt      DateTime?
-  confirmedAt DateTime?
-  note        String? @db.Text
-  deletedBrandEmail   String?
-  deletedBrandName    String?
-  deletedCreatorEmail String?
-  deletedCreatorName  String?
-  createdAt DateTime @default(now())
+  escrowBacked         Boolean?
+  failureReason        String?       @db.Text
+  approvedAt           DateTime?
+  sentAt               DateTime?
+  confirmedAt          DateTime?
+  note                 String?       @db.Text
+  deletedBrandEmail    String?
+  deletedBrandName     String?
+  deletedCreatorEmail  String?
+  deletedCreatorName   String?
+  createdAt            DateTime      @default(now())
 
   settlement  PayCycleMaturitySettlement          @relation(fields: [settlementId], references: [id], onDelete: Cascade)
   brand       User?                               @relation("BrandMaturityPayments", fields: [brandId], references: [id], onDelete: SetNull)
@@ -4139,15 +4474,15 @@ model PayCycleFunding {
 }
 
 model PayoutTransfer {
-  id                String               @id @default(cuid())
-  payCycleFundingId String
-  payCycleId        String
-  userId            String
-  amountCents       Int
-  idempotencyKey    String               @unique
-  stripeTransferId  String?              @unique
-  transferStatus    PayoutTransferStatus @default(PENDING)
-  payoutStatus      PayoutBankStatus     @default(UNKNOWN)
+  id                    String               @id @default(cuid())
+  payCycleFundingId     String
+  payCycleId            String
+  userId                String
+  amountCents           Int
+  idempotencyKey        String               @unique
+  stripeTransferId      String?              @unique
+  transferStatus        PayoutTransferStatus @default(PENDING)
+  payoutStatus          PayoutBankStatus     @default(UNKNOWN)
   // Fix-round P (F-P1): per-payout settlement provenance for a MONOTONIC,
   // direction-aware settlement. A connected-account payout can go paid→failed
   // (bank bounce) with events arriving in either order / redelivered; the
@@ -4162,9 +4497,9 @@ model PayoutTransfer {
   stripePayoutId        String?
   eventCreated          Int?
   payoutStatusUpdatedAt DateTime?
-  failureReason     String?              @db.Text
-  createdAt         DateTime             @default(now())
-  updatedAt         DateTime             @updatedAt
+  failureReason         String?              @db.Text
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
 
   funding  PayCycleFunding @relation(fields: [payCycleFundingId], references: [id], onDelete: Cascade)
   payCycle PayCycle        @relation(fields: [payCycleId], references: [id], onDelete: Cascade)
@@ -4201,20 +4536,20 @@ model CreatorPaymentOverride {
   creatorId  String
 
   // Base-pay component — Decimal(12,2) money column (audit P1-8).
-  paymentPerVideo Decimal? @db.Decimal(12, 2)
-  basePayMinViews Int?
+  paymentPerVideo    Decimal? @db.Decimal(12, 2)
+  basePayMinViews    Int?
   // View-bonus component — same JSON shape as Campaign.viewBonuses.
-  viewBonuses     Json?
-  viewBonusMode   String? // REPLACE | ADD | null = inherit
+  viewBonuses        Json?
+  viewBonusMode      String? // REPLACE | ADD | null = inherit
   // CPM component — same semantics as the Campaign cpm* fields. As with every
   // override column, NULL = inherit; note cpmCapViews = 0 means explicitly
   // UNCAPPED and cpmMinViews = 0 means explicitly "counts from the first view".
-  cpmRate         Decimal? @db.Decimal(12, 4)
-  cpmViewUnit     Int?
-  cpmCapViews     Int?
-  cpmTiers        Json?
-  cpmMode         String? // ADD | REPLACE | null = inherit
-  cpmMinViews     Int?
+  cpmRate            Decimal? @db.Decimal(12, 4)
+  cpmViewUnit        Int?
+  cpmCapViews        Int?
+  cpmTiers           Json?
+  cpmMode            String? // ADD | REPLACE | null = inherit
+  cpmMinViews        Int?
   // PER_VIDEO | COMBINED_BRACKETED | COMBINED_FLAT | null = inherit the campaign.
   tierEvaluationMode String?
 
@@ -4229,7 +4564,6 @@ model CreatorPaymentOverride {
 }
 
 // ─── Campaign Documents (content briefs, onboarding files) ──────────────────
-
 
 model SponsoredCampaignClick {
   id         String   @id @default(cuid())
@@ -4309,12 +4643,10 @@ model OrgResource {
   createdAt   DateTime        @default(now())
   updatedAt   DateTime        @updatedAt
 
-  folder OrgResourceFolder? @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  folder      OrgResourceFolder?       @relation(fields: [folderId], references: [id], onDelete: Cascade)
   lessonLinks LessonOrgResource[]
   stepLinks   RoadmapStepOrgResource[]
 
-  @@index([brandId])
-  @@index([brandId, folderId])
   /// ONE row per S3 object. Upload confirmation is a plain POST that consumes no
   /// server-side claim, so a retried confirm (lost response, double-click,
   /// offline client) re-sends the same storagePath — and without this index it
@@ -4323,6 +4655,8 @@ model OrgResource {
   /// every download from it. Postgres treats NULLs as distinct, so the LINK
   /// resources (storagePath IS NULL) are unaffected.
   @@unique([storagePath])
+  @@index([brandId])
+  @@index([brandId, folderId])
 }
 
 // ─── Post Comments (brand pre-publish review feedback) ──────────────────────
@@ -4512,21 +4846,21 @@ model PaymentIntegration {
   // so the deferred fix has durable state to bind against. oauthNonce: single-use
   // nonce minted at OAuth start; referralId: the partner-referral id bound to it;
   // consumedAt: stamped when the callback consumes the nonce (replay → reject).
-  paypalOauthNonce  String?
-  paypalReferralId  String?
+  paypalOauthNonce      String?
+  paypalReferralId      String?
   paypalOauthConsumedAt DateTime?
 
   // Wise — API token (encrypted)
   // Retained in DISCONNECTED state (see note above).
-  wiseApiToken  String? @db.Text
-  wiseProfileId Int?
+  wiseApiToken    String? @db.Text
+  wiseProfileId   Int?
   // Explicit Wise PROFILE selection (spec 3.5/G13). A multi-business token can debit
   // the wrong balance if the profile is silently the "first" one; these persist the
   // chosen profile's display name + type (BUSINESS|PERSONAL) so it is shown and
   // reconciled deterministically. NULL until a profile is explicitly selected.
   wiseProfileName String?
   wiseProfileType String?
-  wiseLive      Boolean @default(false)
+  wiseLive        Boolean @default(false)
 
   connectedAt  DateTime?
   lastTestedAt DateTime?
@@ -4567,14 +4901,14 @@ model CreatorPayoutInfo {
 // ─── Payment Transactions (audit log of provider API calls + webhooks) ───────
 
 model PaymentTransaction {
-  id               String   @id @default(cuid())
-  paymentId        String   @unique
-  provider         String // PAYPAL | WISE
-  providerPayoutId String?
-  providerStatus   String?
-  requestPayload   Json?
-  responsePayload  Json?
-  webhookEvents    Json     @default("[]")
+  id                   String               @id @default(cuid())
+  paymentId            String               @unique
+  provider             String // PAYPAL | WISE
+  providerPayoutId     String?
+  providerStatus       String?
+  requestPayload       Json?
+  responsePayload      Json?
+  webhookEvents        Json                 @default("[]")
   // ─── Wise launch: per-transaction binding (spec 3.5, invariant 5) ────────────
   // providerEnvironment: SANDBOX|LIVE the transaction executed against, IMMUTABLE;
   // reconciliation polls BY this environment so a live reconnect never re-polls a
@@ -4586,8 +4920,8 @@ model PaymentTransaction {
   recipientFingerprint String?
   payoutInfoVersion    Int?
   currency             String?
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
 
   payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
 
@@ -4602,20 +4936,20 @@ model PaymentTransaction {
 // binding here, kept SEPARATE from PaymentTransaction so the hardened Payment
 // audit table is never widened to a second parent.
 model PayCycleMaturityPaymentTransaction {
-  id                String   @id @default(cuid())
-  maturityPaymentId String   @unique
-  provider          String // PAYPAL | WISE
-  providerPayoutId  String?
-  providerStatus    String?
-  requestPayload    Json?
-  responsePayload   Json?
-  webhookEvents     Json     @default("[]")
+  id                   String               @id @default(cuid())
+  maturityPaymentId    String               @unique
+  provider             String // PAYPAL | WISE
+  providerPayoutId     String?
+  providerStatus       String?
+  requestPayload       Json?
+  responsePayload      Json?
+  webhookEvents        Json                 @default("[]")
   providerEnvironment  ProviderEnvironment?
   recipientFingerprint String?
   payoutInfoVersion    Int?
   currency             String?
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
 
   maturityPayment PayCycleMaturityPayment @relation(fields: [maturityPaymentId], references: [id], onDelete: Cascade)
 
@@ -5202,22 +5536,31 @@ model SystemAlert {
  * bucket; `runAnomalyCheck` (every ~10 min) reads these buckets to compute
  * per-source baselines (same-hour median over the prior 7 days, fallback
  * trailing-24h mean) and fires INFLUX / SPIKE / OUTAGE anomalies.
- *
  * Money-safety: carries only source/code/counts — NO PII, earnings, or
  * user-identifying context.
  */
 model AlertRollup {
   id            String   @id @default(cuid())
-  /** UTC hour bucket "YYYY-MM-DD-HH" (lexicographically sortable). */
+  /**
+   * UTC hour bucket "YYYY-MM-DD-HH" (lexicographically sortable).
+   */
   hourBucket    String
-  /** Registry source label (denormalised from the underlying SystemAlert). */
+  /**
+   * Registry source label (denormalised from the underlying SystemAlert).
+   */
   source        String
-  /** Registry code (nullable for source-only aggregates). */
+  /**
+   * Registry code (nullable for source-only aggregates).
+   */
   code          String?
-  /** sha256 fingerprint of the underlying SystemAlert (nullable). */
+  /**
+   * sha256 fingerprint of the underlying SystemAlert (nullable).
+   */
   fingerprint   String?
   count         Int      @default(0)
-  /** Reserved for distinct-user HLL cardinality (Phase D); 0 for now. */
+  /**
+   * Reserved for distinct-user HLL cardinality (Phase D); 0 for now.
+   */
   distinctUsers Int      @default(0)
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
@@ -5397,13 +5740,12 @@ model CreatorTrendAlert {
   @@index([creatorId])
 }
 
-
 /// Editor throughput / queue alert — one row per (org, editor, alertType, period).
 /// Money-free: counts + edit durations only (see lib/alerts/editor-trends).
 model EditorTrendAlert {
-  id        String @id @default(cuid())
-  brandId   String
-  editorId  String
+  id       String @id @default(cuid())
+  brandId  String
+  editorId String
 
   alertType String // see lib/alerts/editor-trends/catalog.ts
   severity  String @default("WARN") // "WIN" | "INFO" | "WARN"
@@ -5427,12 +5769,13 @@ model EditorTrendAlert {
   @@index([brandId, lastTriggeredAt(sort: Desc)])
   @@index([editorId])
 }
+
 /// VA warmup / queue alert — one row per (org, va, alertType, period).
 /// Money-free: warmup counts only (see lib/alerts/va-trends).
 model VaTrendAlert {
-  id       String @id @default(cuid())
-  brandId  String
-  vaId     String
+  id      String @id @default(cuid())
+  brandId String
+  vaId    String
 
   alertType String // see lib/alerts/va-trends/catalog.ts
   severity  String @default("WARN") // "WIN" | "INFO" | "WARN"
@@ -5489,7 +5832,6 @@ model CampaignTrendAlert {
   @@index([campaignId])
 }
 
-
 // ─── Community Courses + Roadmap ───────────────────────────────────────────────
 // Course/LMS + guided client roadmap on the Community side. Scoped to a COMMUNITY
 // org (User.id, role=BRAND orgType=COMMUNITY) via `brandId`, and to a member
@@ -5498,27 +5840,37 @@ model CampaignTrendAlert {
 // code. Relations BETWEEN these models cascade.
 // See docs/plans/community-courses-roadmap.md.
 
+// Same Course/Module/Lesson tables serve the Course tab and Recorded calls.
+// Recorded calls skip sequential finish-to-unlock; kind splits the collections
+// without forking the upload/player stack.
+enum CourseKind {
+  COURSE
+  RECORDED_CALLS
+}
+
 model Course {
   id        String         @id @default(cuid())
   brandId   String // the COMMUNITY org (User.id)
   title     String
   summary   String?
   published Boolean        @default(false)
+  kind      CourseKind     @default(COURSE)
   modules   CourseModule[]
   createdAt DateTime       @default(now())
   updatedAt DateTime       @updatedAt
 
   @@index([brandId])
+  @@index([brandId, kind])
 }
 
 model CourseModule {
-  id        String   @id @default(cuid())
-  courseId  String
-  title     String
-  summary   String?
-  sortOrder Int      @default(0)
-  lessons   Lesson[]
-  course    Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  id           String        @id @default(cuid())
+  courseId     String
+  title        String
+  summary      String?
+  sortOrder    Int           @default(0)
+  lessons      Lesson[]
+  course       Course        @relation(fields: [courseId], references: [id], onDelete: Cascade)
   // Roadmap steps that attach this WHOLE module ("complete this module"). Unlinked
   // (SetNull), not cascaded — deleting a module never deletes a roadmap step.
   roadmapSteps RoadmapStep[]
@@ -5539,14 +5891,14 @@ enum LessonTranscodeStatus {
 }
 
 model Lesson {
-  id          String  @id @default(cuid())
-  moduleId    String
-  title       String
-  description String?
+  id                   String                 @id @default(cuid())
+  moduleId             String
+  title                String
+  description          String?
   // Supabase Storage object paths (private); served via short-lived signed URL.
   // Any combination may be populated — they are NOT mutually exclusive.
-  videoPath   String?
-  pdfPath     String?
+  videoPath            String?
+  pdfPath              String?
   // Web-sane rendition of `videoPath` (1080p / 30fps / H.264 / AAC / faststart),
   // produced by the lesson-transcode worker. NEVER replaces `videoPath` — the
   // original is kept so the rendition can always be rebuilt, and so playback has
@@ -5556,17 +5908,17 @@ model Lesson {
   videoRenditionPath   String?
   videoTranscodeStatus LessonTranscodeStatus?
   // Written-lesson body (markdown/plain). May coexist with a video and/or PDF.
-  textContent String?  @db.Text
-  durationSec Int?
-  resources   Json? // [{label, url}]
-  sortOrder   Int      @default(0)
-  createdAt   DateTime @default(now())
-  module      CourseModule @relation(fields: [moduleId], references: [id], onDelete: Cascade)
-  progress    LessonProgress[]
+  textContent          String?                @db.Text
+  durationSec          Int?
+  resources            Json? // [{label, url}]
+  sortOrder            Int                    @default(0)
+  createdAt            DateTime               @default(now())
+  module               CourseModule           @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  progress             LessonProgress[]
   // Roadmap steps that require this lesson, through the join table. Deleting a
   // lesson cascades the JOIN ROW away and leaves the step itself intact.
-  roadmapStepLinks RoadmapStepLesson[]
-  orgResources     LessonOrgResource[]
+  roadmapStepLinks     RoadmapStepLesson[]
+  orgResources         LessonOrgResource[]
 
   @@index([moduleId])
 }
@@ -5598,19 +5950,19 @@ model LessonProgress {
 
 // ONE roadmap per community (v1). Kept as a model for future multi-roadmap.
 model Roadmap {
-  id        String        @id @default(cuid())
-  brandId   String        @unique // one per community in v1
-  title     String        @default("Getting started")
-  published Boolean       @default(false)
+  id          String        @id @default(cuid())
+  brandId     String        @unique // one per community in v1
+  title       String        @default("Getting started")
+  published   Boolean       @default(false)
   // Set when `published` flips false→true (latest publish). The daily manager
   // sweep suppresses retro overdue/inactive spam by only alerting on states that
   // arose AFTER this — publishing a roadmap over already-late members must not
   // blast a historical backlog. See worker/roadmap-reminder-emails.ts.
   publishedAt DateTime?
-  steps     RoadmapStep[]
-  weeks     RoadmapWeek[]
-  createdAt DateTime      @default(now())
-  updatedAt DateTime      @updatedAt
+  steps       RoadmapStep[]
+  weeks       RoadmapWeek[]
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
 }
 
 // Optional title for a week number ("Week 2 · First posts"). Weeks are the
@@ -5637,29 +5989,29 @@ enum RoadmapStepKind {
 }
 
 model RoadmapStep {
-  id           String                @id @default(cuid())
-  roadmapId    String
-  kind         RoadmapStepKind
-  title        String
-  description  String?
+  id                   String                   @id @default(cuid())
+  roadmapId            String
+  kind                 RoadmapStepKind
+  title                String
+  description          String?
   // Weeks are the PRIMARY organizer (1-indexed). Day offsets below are WITHIN the
   // week (reset each week), so "Week 2 day 1–3" differs from "Week 1 day 1–3".
-  week         Int                   @default(1)
+  week                 Int                      @default(1)
   // END day WITHIN the week, 0-indexed (0 = day 1 … 6 = day 7) = the deadline.
   // The ABSOLUTE offset from the member's join date is DERIVED, never stored:
   //   absOffset = (week - 1) * 7 + dueDayOffset   (see lib/community/roadmap-dates).
-  dueDayOffset Int                   @default(0)
+  dueDayOffset         Int                      @default(0)
   // Optional START day within the week, 0-indexed. null ⇒ a single-day step.
   // A DB CHECK (RoadmapStep_day_window_valid, see migration) enforces
   // week >= 1, dueDayOffset BETWEEN 0 AND 6, and
   // startDayOffset IS NULL OR (startDayOffset >= 0 AND startDayOffset < dueDayOffset).
-  startDayOffset Int?
-  sortOrder    Int                   @default(0)
+  startDayOffset       Int?
+  sortOrder            Int                      @default(0)
   // When TRUE, completing this step notifies the WHOLE community team (owner +
   // ALL team members), not just those who opted into global roadmap alerts —
   // a per-step "tell the team when this milestone is done". Default off, so the
   // existing instant-completion behaviour is unchanged for unflagged steps.
-  notifyTeamOnComplete Boolean        @default(false)
+  notifyTeamOnComplete Boolean                  @default(false)
   // set when kind = MODULE — attaches a WHOLE course module (a group of lessons).
   //
   // RELAXED 2026-07-25 (owner, #79): it USED to be "a step links lessons OR a
@@ -5672,10 +6024,10 @@ model RoadmapStep {
   // through) and its `lessons` join rows (the gate) serve different jobs and
   // no longer need to be exclusive. onDelete SetNull mirrors the lesson link:
   // deleting the module just unlinks the step, never deletes it.
-  moduleId     String?
-  module       CourseModule?         @relation(fields: [moduleId], references: [id], onDelete: SetNull)
-  roadmap      Roadmap               @relation(fields: [roadmapId], references: [id], onDelete: Cascade)
-  progress     RoadmapStepProgress[]
+  moduleId             String?
+  module               CourseModule?            @relation(fields: [moduleId], references: [id], onDelete: SetNull)
+  roadmap              Roadmap                  @relation(fields: [roadmapId], references: [id], onDelete: Cascade)
+  progress             RoadmapStepProgress[]
   // The lessons this step links (ONE row per linked lesson). Meaning depends on
   // `kind` — this is the asymmetry the whole #79 feature rests on:
   //   - LESSON: the DERIVED completion source. ALL of them must be finished for
@@ -5687,10 +6039,10 @@ model RoadmapStep {
   //     finished. Finishing the last one does NOT auto-complete the step —
   //     recomputeStepsForAllMembers / recomputeLessonStepsForMember stay
   //     scoped to kind=LESSON on purpose (see their own comments).
-  lessons      RoadmapStepLesson[]
+  lessons              RoadmapStepLesson[]
   // Org Resources library items attached to this step (informational — not a
   // completion gate). Full-replace via orgResourceIds on create/PATCH.
-  orgResources RoadmapStepOrgResource[]
+  orgResources         RoadmapStepOrgResource[]
   // Typed input fields the leader attaches to a TODO/MODULE step (e.g. "enter
   // your portfolio URL"). FORBIDDEN on LESSON steps.
   //
@@ -5712,7 +6064,7 @@ model RoadmapStep {
   //   3. completion choke pt — lib/community/roadmap-completion.ts's required-
   //                            field gate, plus the check route's explicit 400
   //                            on fieldResponses for a LESSON step.
-  fields       RoadmapStepField[]
+  fields               RoadmapStepField[]
 
   @@index([roadmapId])
   @@index([moduleId])
@@ -5799,16 +6151,16 @@ enum RoadmapStepFieldMapping {
 // submission. Cascade from the step: deleting a step deletes its fields (and,
 // via RoadmapStepFieldResponse's own cascade, every response to them).
 model RoadmapStepField {
-  id        String                    @id @default(cuid())
+  id        String                     @id @default(cuid())
   stepId    String
-  step      RoadmapStep               @relation(fields: [stepId], references: [id], onDelete: Cascade)
+  step      RoadmapStep                @relation(fields: [stepId], references: [id], onDelete: Cascade)
   label     String
   type      RoadmapStepFieldType
-  required  Boolean                   @default(false)
-  mapping   RoadmapStepFieldMapping   @default(NONE)
-  sortOrder Int                       @default(0)
-  createdAt DateTime                  @default(now())
-  updatedAt DateTime                  @updatedAt
+  required  Boolean                    @default(false)
+  mapping   RoadmapStepFieldMapping    @default(NONE)
+  sortOrder Int                        @default(0)
+  createdAt DateTime                   @default(now())
+  updatedAt DateTime                   @updatedAt
   responses RoadmapStepFieldResponse[]
 
   @@index([stepId])
@@ -5854,22 +6206,22 @@ model RoadmapStepProgress {
 // off themselves. Client due/overdue reminders + manager overdue alerts reuse the
 // roadmap notification stamps + the daily sweep (worker/creator-todo-reminders.ts).
 model CreatorTodo {
-  id          String    @id @default(cuid())
-  brandId     String // the community
-  creatorId   String // the assigned member
-  title       String
-  description String?
+  id                String    @id @default(cuid())
+  brandId           String // the community
+  creatorId         String // the assigned member
+  title             String
+  description       String?
   // Absolute window. startDate null ⇒ single-day (start = due). startDate <= dueDate.
-  startDate   DateTime?
-  dueDate     DateTime
-  completedAt DateTime?
-  sortOrder   Int       @default(0)
+  startDate         DateTime?
+  dueDate           DateTime
+  completedAt       DateTime?
+  sortOrder         Int       @default(0)
   // Client-side nudge bookkeeping (mirrors RoadmapStepProgress; manager overdue is
   // gated separately by a deterministic recipient-suffixed outbox messageKey).
   dueReminderSentAt DateTime?
   overdueSentAt     DateTime?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
   brand   User @relation("CommunityCreatorTodos", fields: [brandId], references: [id], onDelete: Cascade)
   creator User @relation("CreatorAssignedTodos", fields: [creatorId], references: [id], onDelete: Cascade)
@@ -5885,20 +6237,20 @@ model CreatorTodo {
 // leader, and never emails anyone but its own creator. Keeping it a distinct
 // table leaves the leader-todo schema/queries/RLS/reminder fan-out untouched.
 model SelfTodo {
-  id          String    @id @default(cuid())
-  creatorId   String // the owner — always the signed-in creator
-  title       String
-  description String?
+  id                String    @id @default(cuid())
+  creatorId         String // the owner — always the signed-in creator
+  title             String
+  description       String?
   // Absolute window. startDate null ⇒ single-day (start = due). startDate <= dueDate.
-  startDate   DateTime?
-  dueDate     DateTime
-  completedAt DateTime?
-  sortOrder   Int       @default(0)
+  startDate         DateTime?
+  dueDate           DateTime
+  completedAt       DateTime?
+  sortOrder         Int       @default(0)
   // Reserved for a future creator-only reminder sweep (v1 has no self-todo email).
   dueReminderSentAt DateTime?
   overdueSentAt     DateTime?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
   creator User @relation("CreatorSelfTodos", fields: [creatorId], references: [id], onDelete: Cascade)
 
@@ -5909,19 +6261,25 @@ model SelfTodo {
 // A creator's OWN weekly goal — they set targets for the current week and
 // check them off themselves. Scoped to a Monday→Sunday UTC week.
 model WeeklyGoal {
-  id            String    @id @default(cuid())
-  brandId       String? // org that assigned (null = self-managed personal)
-  creatorId     String
-  title         String
-  description   String?
-  weekStartDate DateTime
-  dueDate       DateTime
-  completedAt   DateTime?
-  sortOrder     Int       @default(0)
+  id                String    @id @default(cuid())
+  brandId           String? // org that assigned (null = self-managed personal)
+  creatorId         String
+  title             String
+  description       String?
+  weekStartDate     DateTime
+  dueDate           DateTime
+  completedAt       DateTime?
+  /// Attribution, same convention as RoadmapStepProgress.completedByUserId
+  /// (feat/leader-roadmap-checkoff): null = the creator completed it
+  /// themselves; non-null names the LEADER who did it on their behalf. No FK
+  /// — this model's own creatorId/brandId are already non-relational-style
+  /// String columns without a `references:` here, so this follows suit.
+  completedByUserId String?
+  sortOrder         Int       @default(0)
   dueReminderSentAt DateTime?
   overdueSentAt     DateTime?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
   brand   User? @relation("OrgWeeklyGoals", fields: [brandId], references: [id], onDelete: Cascade)
   creator User  @relation("CreatorWeeklyGoals", fields: [creatorId], references: [id], onDelete: Cascade)
@@ -5932,7 +6290,6 @@ model WeeklyGoal {
   @@index([brandId, creatorId, weekStartDate])
   @@index([dueDate])
 }
-
 
 // ─── ULTRA managed tier ───────────────────────────────────────────────────────
 
@@ -6099,30 +6456,30 @@ enum WarmupTaskStatus {
 ///
 /// Keyed unique on `brandId` (the org User id): one entitlement per org.
 model WarmupEntitlement {
-  id                   String    @id @default(cuid())
+  id                    String    @id @default(cuid())
   /// The org (brand/community User) that purchased the add-on. UNIQUE.
-  brandId              String    @unique
+  brandId               String    @unique
   /// TRUE only while the Stripe warmup subscription is active/trialing.
   /// Webhook-written ONLY — never set by a user-facing route.
-  active               Boolean   @default(false)
+  active                Boolean   @default(false)
   /// Leader opt-IN for the automated warmup bot assist. Inert unless `active`
   /// AND the global WARMUP_FEATURE_ENABLED kill-switch is on. Defaults OFF.
-  botRunEnabled        Boolean   @default(false)
+  botRunEnabled         Boolean   @default(false)
   /// The Stripe warmup subscription id backing this entitlement (webhook-set).
-  stripeSubscriptionId String?
+  stripeSubscriptionId  String?
   /// The Stripe warmup price id (webhook-set) — the add-on's own price.
-  stripePriceId        String?
+  stripePriceId         String?
   /// Current billing-period end from Stripe (webhook-set), for display/audit.
   /// NOT the out-of-order freshness key (an older annual sub can outlast a newer
   /// monthly one) — see subscriptionCreatedAt.
-  currentPeriodEnd     DateTime?
+  currentPeriodEnd      DateTime?
   /// The Stripe subscription's `created` timestamp (webhook-set). FRESHNESS KEY
   /// for the out-of-order activate guard: a genuinely newer subscription always
   /// has a later `created`, regardless of billing interval. Nullable (older rows
   /// / a null incoming created can't be proven newer → never displaces a live sub).
   subscriptionCreatedAt DateTime?
-  createdAt            DateTime  @default(now())
-  updatedAt            DateTime  @updatedAt
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
 
   brand User @relation("WarmupEntitlementOrg", fields: [brandId], references: [id], onDelete: Cascade)
 
@@ -6252,19 +6609,19 @@ model EditTask {
 /// A partial unique index (endedAt IS NULL) — added in the migration, not
 /// expressible in Prisma schema — guarantees at most ONE open break per post.
 model EditBreak {
-  id              String    @id @default(cuid())
+  id                String    @id @default(cuid())
   /// Which post's editing session this break belongs to.
-  scheduledPostId String
+  scheduledPostId   String
   /// Which editor took the break (the acting editor at pause time).
-  editorUserId    String
+  editorUserId      String
   /// Snapshot of ScheduledPost.editRevisionCount at break start — pins the break
   /// to its editing ROUND, which survives the timestamp reset a revision cycle
   /// (footage REQUEST_REVISION) performs on editStartedAt/editDoneAt.
-  editRevisionCount Int     @default(0)
-  startedAt       DateTime  @default(now())
+  editRevisionCount Int       @default(0)
+  startedAt         DateTime  @default(now())
   /// Null = OPEN break (post is currently paused). Set = the break is closed.
-  endedAt         DateTime?
-  createdAt       DateTime  @default(now())
+  endedAt           DateTime?
+  createdAt         DateTime  @default(now())
 
   post   ScheduledPost @relation(fields: [scheduledPostId], references: [id], onDelete: Cascade)
   editor User          @relation("EditBreakEditor", fields: [editorUserId], references: [id], onDelete: Cascade)
@@ -6287,8 +6644,8 @@ model EditBreak {
 ///
 /// MONEY-FREE: no pay/earnings field, ever.
 model PostRevisionEvent {
-  id              String   @id @default(cuid())
-  scheduledPostId String
+  id                String   @id @default(cuid())
+  scheduledPostId   String
   /// "VA_BRAND" (a VA recorded the brand's NEEDS_CHANGES decision via
   /// POST /api/va/posts/[id]/brand-decision) | "BRAND_DIRECT" (reserved for the
   /// brand's own on-site decision surface — as of this migration that surface
@@ -6352,27 +6709,28 @@ model UltraWaitlist {
   @@index([userId])
   @@index([createdAt])
 }
+
 // ─── Creator referral program (native — no Rewardful) ───────────────────────
 
 /// Single-row admin config for the creator→creator referral program.
 model ReferralProgramSettings {
-  id                    String   @id @default("default")
-  enabled               Boolean  @default(false)
+  id                     String   @id @default("default")
+  enabled                Boolean  @default(false)
   /// Legacy fallback reward when plan tier cannot be resolved, in cents.
-  referrerRewardCents   Int      @default(2500)
+  referrerRewardCents    Int      @default(2500)
   /// Referrer reward when referred creator subscribes to Pro, in cents.
-  referrerRewardProCents Int   @default(2000)
+  referrerRewardProCents Int      @default(2000)
   /// Referrer reward when referred creator subscribes to Max, in cents.
-  referrerRewardMaxCents Int   @default(3000)
+  referrerRewardMaxCents Int      @default(3000)
   /// Attribution cookie window in days.
-  attributionWindowDays Int      @default(30)
+  attributionWindowDays  Int      @default(30)
   /// Minimum approved balance before a creator can withdraw, in cents.
-  minWithdrawalCents    Int      @default(2000)
+  minWithdrawalCents     Int      @default(2000)
   /// Stripe Coupon id (e.g. `coupon_xxx`) — admin creates in Stripe Dashboard.
-  stripeCouponId        String?
+  stripeCouponId         String?
   /// Optional Promotion Code id for auto-apply at checkout.
-  stripePromotionCodeId String?
-  updatedAt             DateTime @updatedAt
+  stripePromotionCodeId  String?
+  updatedAt              DateTime @updatedAt
 }
 
 enum ReferralAttributionStatus {
@@ -6400,29 +6758,29 @@ model CreatorReferralCode {
 
 /// Tracks the referral funnel for one referred creator (or anonymous click).
 model ReferralAttribution {
-  id                   String                    @id @default(cuid())
-  referrerId           String
-  referredUserId       String?                   @unique
-  referralCodeId       String
-  status               ReferralAttributionStatus @default(CLICKED)
-  clickedAt            DateTime                  @default(now())
-  signedUpAt           DateTime?
-  convertedAt          DateTime?
-  invalidReason        String?
-  stripeSubscriptionId String?
-  stripeCustomerId     String?
-  ipHash               String?
-  clickIpHash          String?
-  signupIpHash         String?
+  id                               String                    @id @default(cuid())
+  referrerId                       String
+  referredUserId                   String?                   @unique
+  referralCodeId                   String
+  status                           ReferralAttributionStatus @default(CLICKED)
+  clickedAt                        DateTime                  @default(now())
+  signedUpAt                       DateTime?
+  convertedAt                      DateTime?
+  invalidReason                    String?
+  stripeSubscriptionId             String?
+  stripeCustomerId                 String?
+  ipHash                           String?
+  clickIpHash                      String?
+  signupIpHash                     String?
   referredPaymentMethodFingerprint String?
-  fraudFlags           String[]                  @default([])
-  isSelfReferral       Boolean                   @default(false)
-  createdAt            DateTime                  @default(now())
-  updatedAt            DateTime                  @updatedAt
+  fraudFlags                       String[]                  @default([])
+  isSelfReferral                   Boolean                   @default(false)
+  createdAt                        DateTime                  @default(now())
+  updatedAt                        DateTime                  @updatedAt
 
-  referrer    User                @relation("ReferralsGiven", fields: [referrerId], references: [id], onDelete: Cascade)
-  referred    User?               @relation("ReferralReceived", fields: [referredUserId], references: [id], onDelete: SetNull)
-  code        CreatorReferralCode @relation(fields: [referralCodeId], references: [id], onDelete: Cascade)
+  referrer    User                 @relation("ReferralsGiven", fields: [referrerId], references: [id], onDelete: Cascade)
+  referred    User?                @relation("ReferralReceived", fields: [referredUserId], references: [id], onDelete: SetNull)
+  code        CreatorReferralCode  @relation(fields: [referralCodeId], references: [id], onDelete: Cascade)
   commissions ReferralCommission[]
 
   @@index([referrerId, status])
@@ -6559,8 +6917,8 @@ model Invoice {
   issuanceAttemptId String?
 
   createdBy String
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
   issuedAt  DateTime?
   paidAt    DateTime?
 
@@ -6631,27 +6989,27 @@ enum CommunityOpportunityCloseReason {
 /// application). `slots` is a TARGET, not a decrement counter — the accepted
 /// count is derived under the row lock at decision time (plan §8).
 model CommunityOpportunity {
-  id                String                          @id @default(cuid())
+  id                String                           @id @default(cuid())
   communityId       String
   postedByUserId    String?
-  title             String                          @db.VarChar(200)
-  description       String?                         @db.VarChar(2000)
-  niches            String[]                        @default([])
-  videoType         String?                         @db.VarChar(100)
-  bonuses           String?                         @db.VarChar(500)
-  payRange          String?                         @db.VarChar(120)
+  title             String                           @db.VarChar(200)
+  description       String?                          @db.VarChar(2000)
+  niches            String[]                         @default([])
+  videoType         String?                          @db.VarChar(100)
+  bonuses           String?                          @db.VarChar(500)
+  payRange          String?                          @db.VarChar(120)
   deadline          DateTime?
   slots             Int?
-  externalLink      String?                         @db.VarChar(2048)
+  externalLink      String?                          @db.VarChar(2048)
   kind              CommunityOpportunityKind
-  status            CommunityOpportunityStatus      @default(PENDING)
+  status            CommunityOpportunityStatus       @default(PENDING)
   closeReason       CommunityOpportunityCloseReason?
   openedAt          DateTime?
   moderatedAt       DateTime?
   moderatedByUserId String?
   closedAt          DateTime?
-  createdAt         DateTime                        @default(now())
-  updatedAt         DateTime                        @updatedAt
+  createdAt         DateTime                         @default(now())
+  updatedAt         DateTime                         @updatedAt
 
   community    User                              @relation("CommunityOpportunities", fields: [communityId], references: [id], onDelete: Cascade)
   postedBy     User?                             @relation("OpportunityPoster", fields: [postedByUserId], references: [id], onDelete: SetNull)
@@ -6841,10 +7199,10 @@ model EscrowAccount {
   availableCents Int @default(0)
   // Credited-but-not-settled ACH deposits (spec §3.1/D7). NEVER reservable.
   // No code in this unit writes this field (U2 owns the deposit lifecycle).
-  pendingCents Int @default(0)
+  pendingCents   Int @default(0)
   // Sum of OPEN reservations' outstanding (unconsumed, unreleased) holds.
   // Never negative.
-  reservedCents Int @default(0)
+  reservedCents  Int @default(0)
 
   // Lifetime rollups (cache; derivable) for the balance page + reconciliation.
   // BigInt (not Int): unbounded accumulators over the account's whole
@@ -6886,15 +7244,15 @@ model EscrowAccount {
   // delete that would orphan an EscrowAccount is blocked at the DB until the
   // account is explicitly handled (out of this unit's scope — no delete path
   // exists yet; escrowEnabled defaults false so no brand has one today).
-  brand        User                     @relation(fields: [brandId], references: [id], onDelete: Restrict)
-  entries      EscrowLedgerEntry[]
-  reservations EscrowReservation[]
+  brand                User                        @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  entries              EscrowLedgerEntry[]
+  reservations         EscrowReservation[]
   // U2 addition (see EscrowDeposit below): back-relation required by Prisma's
   // relation validator. Purely a schema-graph field — no DB column, no
   // migration impact on THIS table.
-  deposits     EscrowDeposit[]
-  debts        EscrowBrandDebt[]
-  proposals    EscrowAdjustmentProposal[]
+  deposits             EscrowDeposit[]
+  debts                EscrowBrandDebt[]
+  proposals            EscrowAdjustmentProposal[]
   // Pay stack 3: back-relation required by Prisma's relation validator —
   // see EscrowMaturityReservation below.
   maturityReservations EscrowMaturityReservation[]
@@ -6909,14 +7267,14 @@ model EscrowAccount {
 /// duplicate insert is a no-op ack (lib/escrow/ledger.ts `postLedgerEntry`
 /// returns the pre-existing row, never double-applies the bucket delta).
 model EscrowLedgerEntry {
-  id              String @id @default(cuid())
+  id              String          @id @default(cuid())
   escrowAccountId String
   // Denormalized for fast per-brand queries + audit survival independent of
   // the account row (mirrors PayCycleFunding.brandId). Round-2 hardening
   // (M4): ALWAYS server-derived from account.brandId at write time —
   // lib/escrow/ledger.ts never trusts a caller-supplied brandId.
-  brandId String
-  type    EscrowEntryType
+  brandId         String
+  type            EscrowEntryType
 
   // SIGNED cents: credits > 0 (DEPOSIT, positive PAYOUT_REVERSAL, positive
   // ADJUSTMENT), debits < 0 (DEPOSIT_FEE, PAYOUT, PAYOUT_FEE, REFUND_TO_BRAND,
@@ -6926,7 +7284,7 @@ model EscrowLedgerEntry {
   // (lib/escrow/ledger.ts validates this) — USD-only v1, but the check makes
   // deriveEscrowBalances's per-account SUM safe by construction rather than
   // by convention, the moment a second currency ever exists.
-  currency String @default("USD")
+  currency    String @default("USD")
 
   // Round-2 hardening (H11): copied from EscrowAccount.providerEnvironment at
   // write time (denormalized, never caller-supplied) — lets a reconciliation
@@ -6985,12 +7343,12 @@ model EscrowReservation {
   escrowAccountId String
   // Round-2 hardening (M4): ALWAYS server-derived from account.brandId —
   // lib/escrow/reservation.ts never trusts a caller-supplied brandId.
-  brandId    String
-  payCycleId String @unique // one reservation per cycle
+  brandId         String
+  payCycleId      String @unique // one reservation per cycle
 
   // Reserved out of availableCents at creation time; immutable once set — the
   // historical "what did this cycle need at close" record.
-  amountCents Int
+  amountCents   Int
   // Deviation from spec §2.3's literal field list (documented in the PR):
   // ONE reservation covers a WHOLE cycle, but the disbursement router (U4)
   // resolves it leg-by-leg (per creator) — some legs consume, others release
@@ -7029,9 +7387,9 @@ model EscrowReservation {
 /// `availableCents` for the same intent. See lib/escrow/reservation.ts
 /// `releaseEscrowReservationInTx`.
 model EscrowReservationReleaseEvent {
-  id             String  @id @default(cuid())
+  id             String   @id @default(cuid())
   reservationId  String
-  idempotencyKey String  @unique
+  idempotencyKey String   @unique
   amountCents    Int
   // Per-leg provenance (M2) — e.g. the creator/leg this release resolved,
   // mirroring EscrowLedgerEntry.refType/refId.
@@ -7051,28 +7409,25 @@ model EscrowReservationReleaseEvent {
  * computed top-up delta. Keyed by `settlementId` (NOT `payCycleId` — a cycle
  * can have both a close-time EscrowReservation and, independently, a later
  * EscrowMaturityReservation once its maturity window resolves).
- *
  * ── WHY THIS ROW CAN OUTLIVE ITS SETTLEMENT (and why it now HAS a release
  * path). This comment used to read: "Reserve-then-settle is a SINGLE
  * synchronous action here (the brand's maturity-settle confirm POST), unlike
  * the multi-day/multi-tick main disbursement router — so this does not need
  * EscrowReservation's own release-event idempotency table; a settlement only
  * ever transitions PENDING/READY -> SETTLED once."
- *
  * BOTH halves of that stopped being true, and the row was left holding money
  * with no way to give it back:
- *   - ROLLING SETTLEMENT made a settlement settle in successive WAVES against
- *     this one (settlementId-unique) row — `growEscrowMaturityReservationInTx`
- *     reserves more onto it and reopens it OPEN — so it is no longer a single
- *     synchronous reserve-then-consume.
- *   - The MATURITY DISPATCH path added `reopenMaturityEscrowOnFailure`, which
- *     posts a MATURITY_PAYOUT_REVERSAL when a payout fails definitively. That
- *     CREDITS the payment's cents back into this reservation and flips it back
- *     to OPEN. If that payment is then never retried and the settlement has
- *     already gone terminal (SETTLED/SKIPPED — no future wave will ever mint
- *     or consume again), those cents sit in `reservedCents` permanently:
- *     nothing consumes them and, until now, nothing could release them.
- *
+ * - ROLLING SETTLEMENT made a settlement settle in successive WAVES against
+ * this one (settlementId-unique) row — `growEscrowMaturityReservationInTx`
+ * reserves more onto it and reopens it OPEN — so it is no longer a single
+ * synchronous reserve-then-consume.
+ * - The MATURITY DISPATCH path added `reopenMaturityEscrowOnFailure`, which
+ * posts a MATURITY_PAYOUT_REVERSAL when a payout fails definitively. That
+ * CREDITS the payment's cents back into this reservation and flips it back
+ * to OPEN. If that payment is then never retried and the settlement has
+ * already gone terminal (SETTLED/SKIPPED — no future wave will ever mint
+ * or consume again), those cents sit in `reservedCents` permanently:
+ * nothing consumes them and, until now, nothing could release them.
  * `releasedCents` was always replayed by `computeDerivedBalances`
  * (lib/escrow/ledger.ts) into the SAME available/reserved accumulators as the
  * close-time table — the reconciler was ready for a release the whole time;
@@ -7096,8 +7451,8 @@ model EscrowMaturityReservation {
   createdAt  DateTime  @default(now())
   resolvedAt DateTime?
 
-  account    EscrowAccount              @relation(fields: [escrowAccountId], references: [id], onDelete: Restrict)
-  settlement PayCycleMaturitySettlement @relation(fields: [settlementId], references: [id], onDelete: Restrict)
+  account       EscrowAccount                           @relation(fields: [escrowAccountId], references: [id], onDelete: Restrict)
+  settlement    PayCycleMaturitySettlement              @relation(fields: [settlementId], references: [id], onDelete: Restrict)
   releaseEvents EscrowMaturityReservationReleaseEvent[]
 
   @@index([escrowAccountId, status])
@@ -7144,7 +7499,7 @@ model EscrowBrandDebt {
   id              String @id @default(cuid())
   escrowAccountId String
   // Round-2 hardening (M4): server-derived from account.brandId.
-  brandId String
+  brandId         String
 
   // Round-3 hardening (B2): the SAME idempotencyKey the caller passed to
   // `recordBrandDebt` for this clawback event. Required + unique so a
@@ -7156,8 +7511,8 @@ model EscrowBrandDebt {
   // doubled the shortfall. See lib/escrow/debt.ts.
   sourceIdempotencyKey String @unique
 
-  amountCents Int      @default(0) // outstanding
-  repaidCents Int      @default(0) // lifetime repaid against this debt
+  amountCents Int                   @default(0) // outstanding
+  repaidCents Int                   @default(0) // lifetime repaid against this debt
   status      EscrowBrandDebtStatus @default(OPEN)
 
   reason  String? @db.Text
@@ -7227,12 +7582,12 @@ model EscrowDeposit {
 
   // What the brand is charged (card) / debited (ACH). MANUAL_BANK (phase-2,
   // not built by U2) would carry the amount the owner marks received.
-  grossCents Int
+  grossCents       Int
   // Provider fee, pass-through per spec D1 (ACH: 0.8% capped $5, reused
   // verbatim from lib/stripe/connect-payouts-worker.ts's stripeAchFeeCents;
   // CARD: no verbatim spec number — lib/escrow/deposits.ts documents the
   // assumed rate as a flagged deviation).
-  feeCents Int @default(0)
+  feeCents         Int @default(0)
   // What lands in EscrowAccount.availableCents once SUCCEEDED — grossCents −
   // feeCents. Posted as TWO ledger lines (DEPOSIT +grossCents, DEPOSIT_FEE
   // −feeCents) so the audit trail shows the fee separately; they net to this.
@@ -7244,27 +7599,27 @@ model EscrowDeposit {
   stripePaymentIntentId String? @unique
   // Caller-supplied (route-level) idempotency key — a retried create request
   // returns the SAME row instead of a duplicate PaymentIntent/deposit.
-  idempotencyKey         String  @unique
+  idempotencyKey        String  @unique
 
   // ACH settles days after CREATED and can fail AFTER appearing to succeed
   // (R01 / late return). This is when pendingCents -> availableCents (spec D7),
   // GATED by the hold window below (coordinator blocker C1) — availableAt is
   // set only once `releaseDueEscrowDeposits` actually performs that move, NOT
   // at the moment Stripe reports `succeeded`.
-  availableAt    DateTime?
-  failureReason  String?   @db.Text
+  availableAt   DateTime?
+  failureReason String?   @db.Text
   // Coordinator blocker C1: set (ACH only) when this deposit enters
   // SETTLED_HELD — `now() + ESCROW_ACH_HOLD_DAYS` business days. NULL for
   // CARD (no hold) and for every ACH row that hasn't reached SETTLED_HELD yet.
   // `releaseDueEscrowDeposits` sweeps SETTLED_HELD rows with holdUntil <= now.
-  holdUntil      DateTime?
+  holdUntil     DateTime?
   // Coordinator blocker H11: Stripe test-mode vs live-mode, stamped at create
   // time from the same key-prefix check the webhook route's livemode guard
   // uses (`sk_live_` vs test). Record-keeping only — the webhook's existing
   // top-level livemode mismatch check (before dispatch) already prevents a
   // wrong-mode EVENT from ever reaching this deposit's handlers; this column
   // is what lets a balance/reconciliation view exclude test-mode rows.
-  livemode       Boolean   @default(true)
+  livemode      Boolean   @default(true)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -7312,15 +7667,15 @@ model EscrowAdjustmentProposal {
   escrowAccountId String
   // Server-derived from account.brandId (mirrors every other escrow row's
   // brandId — never caller-supplied).
-  brandId String
+  brandId         String
 
   action EscrowAdjustmentProposalAction @default(ADJUSTMENT)
 
   // SIGNED cents for an ADJUSTMENT proposal (mirrors EscrowLedgerEntry's own
   // ADJUSTMENT sign rule); always 0 for an UNFREEZE proposal (no balance
   // change — see lib/escrow/proposal.ts).
-  amountCents Int      @default(0)
-  reason      String   @db.Text
+  amountCents Int    @default(0)
+  reason      String @db.Text
 
   proposedByUserId String
   approvedByUserId String?

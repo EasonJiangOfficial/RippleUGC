@@ -196,6 +196,7 @@ describe("toEntryPayload", () => {
       authorUserId: "creator-1",
       entryDate: new Date("2026-07-22T00:00:00.000Z"),
       body: "Posted a reel",
+      visibility: "SHARED" as const,
       createdAt: new Date("2026-07-22T09:00:00.000Z"),
       updatedAt: new Date("2026-07-22T09:00:00.000Z"),
     };
@@ -208,6 +209,8 @@ describe("toEntryPayload", () => {
     expect(payload).toEqual({
       id: "e1",
       authorRole: "MEMBER",
+      // Carried through so the LEADER timeline can badge a private entry.
+      visibility: "SHARED",
       authorName: "Alice",
       entryDate: "2026-07-22T00:00:00.000Z",
       body: "Posted a reel",
@@ -217,6 +220,24 @@ describe("toEntryPayload", () => {
     });
   });
 
+  it("carries PRIVATE through to the payload verbatim", () => {
+    const payload = toEntryPayload(
+      {
+        id: "e2",
+        authorRole: "LEADER" as const,
+        authorUserId: "leader-1",
+        entryDate: new Date("2026-07-22T00:00:00.000Z"),
+        body: "chase the missed call",
+        visibility: "PRIVATE" as const,
+        createdAt: new Date("2026-07-22T09:00:00.000Z"),
+        updatedAt: new Date("2026-07-22T09:00:00.000Z"),
+      },
+      "Manager",
+      "leader-1",
+    );
+    expect(payload.visibility).toBe("PRIVATE");
+  });
+
   it("editable is false for a different viewer", () => {
     const row = {
       id: "e1",
@@ -224,6 +245,7 @@ describe("toEntryPayload", () => {
       authorUserId: "creator-1",
       entryDate: new Date("2026-07-22T00:00:00.000Z"),
       body: "Posted a reel",
+      visibility: "SHARED" as const,
       createdAt: new Date("2026-07-22T09:00:00.000Z"),
       updatedAt: new Date("2026-07-22T09:00:00.000Z"),
     };

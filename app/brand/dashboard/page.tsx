@@ -50,6 +50,7 @@ import {
   type OverviewPeriod,
 } from "@/lib/brand/overview-period";
 import { AlertNotificationStrip } from "@/components/alerts/AlertNotificationStrip";
+import { CreatorRemindersDueCard } from "@/components/org/CreatorRemindersDueCard";
 import { BrandOverviewSection } from "./BrandOverviewSection";
 import { BrandTopVideos } from "./BrandTopVideosSection";
 import type { FetchTopVideos } from "./BrandTopVideosSection";
@@ -68,8 +69,10 @@ interface DashboardData {
   campaigns: CampaignsData;
   content: ContentData;
   members: CommunityMemberRowWithEarnings[]; // the brand's creators
-  /** All-time views ranking (money-free), FULL roster; rows carry @handles. */
+  /** All-time views ranking (money-free), FULL roster. Rows carry `accounts`
+   *  in the PAYLOAD; no leaderboard view renders the @handles. */
   leaderboard: CommunityLeaderboardEntry[];
+  hiddenBlocks?: string[];
 }
 
 const DashboardCharts = dynamic(
@@ -211,6 +214,40 @@ export default function BrandDashboardPage() {
     }
   }, [isSyncing, toast, fetchData, window]);
 
+  // Start a read-only "View as" session from the leaderboard — the SAME
+  // affordance the community dashboard's leaderboard has always had, and the
+  // same starter the brand creators page uses (POST sets the signed httpOnly
+  // rc_impersonate cookie server-side, then we soft-navigate into the creator
+  // dashboard; middleware enforces read-only regardless).
+  const [viewingAs, setViewingAs] = useState<string | null>(null);
+  const viewAs = useCallback(
+    async (creatorId: string) => {
+      // One session at a time — a second click while one is being minted is a
+      // no-op (mirrors the community dashboard's guard).
+      if (viewingAs !== null) return;
+      setViewingAs(creatorId);
+      try {
+        const res = await fetch(`/api/brand/impersonate/${creatorId}`, {
+          method: "POST",
+        });
+        if (!res.ok) {
+          const body = await res
+            .json()
+            .catch(() => ({ error: "Could not start view-as session" }));
+          throw new Error(body.error ?? `HTTP ${res.status}`);
+        }
+        const body: { redirect?: string } = await res.json();
+        router.push(body.redirect ?? "/dashboard");
+      } catch (err: unknown) {
+        toast.error(
+          err instanceof Error ? err.message : "Could not start view-as session",
+        );
+        setViewingAs(null);
+      }
+    },
+    [router, toast, viewingAs],
+  );
+
   // Top-Videos control fetcher — drives the Content band's range tabs + "Show
   // more" pagination off the focused `/api/brand/top-videos` endpoint (NOT a full
   // dashboard refetch). Brand-scoped server-side; throws on a non-2xx so the
@@ -312,6 +349,8 @@ export default function BrandDashboardPage() {
     return <DashboardSkeleton />;
   }
 
+  const hidden = new Set(data.hiddenBlocks ?? []);
+
   return (
     <div className="space-y-10">
       {/* Header */}
@@ -357,6 +396,13 @@ export default function BrandDashboardPage() {
           failures are silent (alerts are secondary to the dashboard). */}
       <AlertNotificationStrip variant="brand" />
 
+      {/* Per-creator reminders this team set that have come due today (or
+          earlier). Renders NOTHING unless somebody here scheduled something, so
+          it is not a standing second feed. Deliberately NOT folded into the
+          alert strip above and NOT behind the alerts toggles — see the header
+          comment in CreatorRemindersDueCard. */}
+      <CreatorRemindersDueCard variant="brand" />
+
       {/* OVERVIEW band: the range-filterable hero tiles + the cost-per-download
           strip, grouped at the section's internal rhythm (space-y-4) so the CPD
           tile reads as the band's full-width summary row instead of an orphan
@@ -380,6 +426,7 @@ export default function BrandDashboardPage() {
         <BrandOverviewSection
           key={`overview-${refreshNonce}`}
           onPeriodChange={setPeriod}
+          hiddenCards={hidden}
         />
         <CostPerDownloadTile key={`cpd-${refreshNonce}`} window={window} />
       </div>
@@ -395,19 +442,27 @@ export default function BrandDashboardPage() {
         onWindowChange={setWindow}
         isRefreshing={isLoading}
         variant="brand"
+        hiddenCards={data.hiddenBlocks}
       />
 
       {/* Creator-share donuts — who drives videos / per-platform views /
           engagement (Top 10 creators + Others), directly below the Content
           band. Scoped by the Overview selector; brand-scoped server-side. */}
-      <CreatorShareSection key={`shares-${refreshNonce}`} period={period} />
+      <CreatorShareSection
+        key={`shares-${refreshNonce}`}
+        period={period}
+        hiddenCards={hidden}
+      />
 
       {/* The ONE combined creator leaderboard — Top-5 cards (default) ↔
           all-creators medal rows, with the Most Views / Most Videos toggle
           (client-side re-sort over the FULL roster payload). It starts from
           the baked all-time payload for first paint, then refetches from the
-          windowed endpoint keyed by the Overview selector. Cards/rows open the
-          creator's detail page. */}
+          windowed endpoint keyed by the Overview selector.
+          Affordances are IDENTICAL to the community dashboard's leaderboard:
+          the card/row opens the creator's detail page, and the explicit
+          per-card/row "View as" starts a read-only session. */}
+      {!hidden.has("leaderboard") && (
       <WindowedCreatorLeaderboard
         key={`leaderboard-${refreshNonce}`}
         initialEntries={data.leaderboard}
@@ -415,7 +470,9 @@ export default function BrandDashboardPage() {
         period={period}
         showAllCreatorsView
         onSelect={(creatorId) => router.push(`/brand/creators/${creatorId}`)}
+        onViewAs={viewAs}
       />
+      )}
 
       {/* Top Videos + Top Creators — side by side >=lg, stacked on mobile
           (owner: "you use to have the top creators next to the top videos...
@@ -424,7 +481,9 @@ export default function BrandDashboardPage() {
           unified dashboard pager standard. Top Creators ranks by in-range
           views over the same brand-scoped post set and links each handle
           chip to the creator's profile on that platform. */}
+      {(!hidden.has("topVideos") || !hidden.has("topCreators")) && (
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {!hidden.has("topVideos") && (
         <BrandTopVideos
           key={`topvideos-${refreshNonce}`}
           initialVideos={data.content.topVideos}
@@ -436,11 +495,15 @@ export default function BrandDashboardPage() {
           }
           campaignOptions={campaignOptions}
         />
+        )}
+        {!hidden.has("topCreators") && (
         <BrandTopCreators
           key={`topcreators-${refreshNonce}`}
           fetchTopCreators={fetchTopCreators}
         />
+        )}
       </div>
+      )}
 
       {/* Latest Posts — the brand's newest posts (postedAt desc), NOT de-duped:
           IG + TikTok copies are separate rows by design. Self-contained — owns
@@ -449,6 +512,7 @@ export default function BrandDashboardPage() {
           (The old bottom creators TABLE folded into the leaderboard's
           all-creators view above; per-creator earnings live on /brand/payments
           and /brand/creators.) */}
+      {!hidden.has("latestPosts") && (
       <LatestPostsSection
         key={`latest-${refreshNonce}`}
         thumbnailHealUrl={(postId) =>
@@ -456,6 +520,7 @@ export default function BrandDashboardPage() {
         }
         campaignOptions={campaignOptions}
       />
+      )}
     </div>
   );
 }

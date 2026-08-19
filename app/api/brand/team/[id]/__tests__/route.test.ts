@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   changeTeamRole: vi.fn(),
   removeTeamMember: vi.fn(),
   setTeamMemberAlertEmailPref: vi.fn(),
+  refuseHiddenNavFeature: vi.fn(),
 }));
 
 vi.mock("next-auth", () => ({ getServerSession: mocks.getServerSession }));
@@ -30,6 +31,9 @@ vi.mock("@/lib/team/manage", () => ({
   changeTeamRole: mocks.changeTeamRole,
   removeTeamMember: mocks.removeTeamMember,
   setTeamMemberAlertEmailPref: mocks.setTeamMemberAlertEmailPref,
+}));
+vi.mock("@/lib/org/nav-feature-guard", () => ({
+  refuseHiddenNavFeature: (...a: unknown[]) => mocks.refuseHiddenNavFeature(...a),
 }));
 
 import { PATCH, DELETE } from "@/app/api/brand/team/[id]/route";
@@ -86,6 +90,7 @@ beforeEach(() => {
     status: "updated",
     member: memberSummary(),
   });
+  mocks.refuseHiddenNavFeature.mockResolvedValue(null);
 });
 
 describe("PATCH /api/brand/team/[id] — auth + validation", () => {

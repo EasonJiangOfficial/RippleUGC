@@ -22,7 +22,7 @@ import { motion } from "framer-motion";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
-import { AlertCircle, Sparkles, LogIn, UserPlus } from "lucide-react";
+import { AlertCircle, Sparkles, LogIn, UserPlus, Lock } from "lucide-react";
 
 interface InviteMeta {
   valid: boolean;
@@ -30,6 +30,12 @@ interface InviteMeta {
   role: string;
   orgName: string;
   orgKind: string;
+  /**
+   * Set only when this invite is for an editor seat AND the org has
+   * `editorsExclusive` on. Rendered BEFORE the Join button so the editor knows
+   * the restriction at join time, never after acceptance.
+   */
+  editorsExclusiveNotice?: string | null;
 }
 
 const ROLE_LABEL: Record<string, string> = {
@@ -270,6 +276,28 @@ export default function TeamInviteAcceptPage({
             You&apos;ve been invited to join {orgName} as a{" "}
             <span className="font-semibold text-themed">{roleLabel}</span>.
           </p>
+
+          {meta?.editorsExclusiveNotice && (
+            <div
+              role="note"
+              data-testid="editors-exclusive-notice"
+              className="mb-6 rounded-xl border p-4 text-left"
+              style={{
+                borderColor:
+                  "color-mix(in srgb, var(--color-warning) 40%, transparent)",
+                background:
+                  "color-mix(in srgb, var(--color-warning) 10%, transparent)",
+              }}
+            >
+              <p className="flex items-start gap-2 text-sm text-themed">
+                <Lock
+                  aria-hidden="true"
+                  className="mt-0.5 h-4 w-4 shrink-0 text-themed-muted"
+                />
+                <span>{meta.editorsExclusiveNotice}</span>
+              </p>
+            </div>
+          )}
 
           {authStatus === "authenticated" ? (
             <div className="space-y-3">

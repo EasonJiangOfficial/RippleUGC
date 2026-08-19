@@ -31,6 +31,14 @@ const objectExistsMock = vi.fn();
 const deleteStorageObjectMock = vi.fn();
 const checkRateLimitMock = vi.fn();
 
+vi.mock("@/lib/org/nav-feature-guard", () => ({
+  // Wiring only: this suite is not about the Team-members visibility toggles,
+  // and the real guard reads prisma. The gate itself is covered by
+  // lib/org/__tests__/nav-feature-guard.test.ts.
+  refuseHiddenNavFeature: vi.fn().mockResolvedValue(null),
+  isNavFeatureVisible: vi.fn().mockResolvedValue(true),
+}));
+
 vi.mock("@/lib/community/auth", () => ({
   requireOrgLeader: () => requireOrgLeaderMock(),
 }));
@@ -106,7 +114,10 @@ const ENDPOINTS: { name: string; handler: typeof CREATE; body: unknown }[] = [
 beforeEach(() => {
   vi.clearAllMocks();
   requireOrgLeaderMock.mockResolvedValue({ userId: "user-1", orgId: ORG, error: null });
-  findOwnedLessonMock.mockResolvedValue({ id: LESSON });
+  findOwnedLessonMock.mockResolvedValue({
+    id: LESSON,
+    module: { course: { kind: "COURSE" } },
+  });
   checkRateLimitMock.mockResolvedValue({ allowed: true });
   createMultipartUploadMock.mockResolvedValue("upload-1");
   createSignedPartUploadUrlMock.mockImplementation(

@@ -20,6 +20,8 @@ import {
   EyeOff,
   RotateCcw,
   Check,
+  ChevronDown,
+  ChevronRight,
   X,
   ExternalLink,
 } from "lucide-react";
@@ -33,6 +35,8 @@ import { OpportunityFormModal } from "./OpportunityFormModal";
 import { OpportunityApplicationsPanel } from "./OpportunityApplicationsPanel";
 import {
   buildOpportunityBody,
+  COMPENSATION_UNSPECIFIED,
+  fmtCompensation,
   fmtDeadline,
   isHttpUrl,
   leaderSlotsLabel,
@@ -76,13 +80,108 @@ function NicheChips({ niches }: { niches: string[] }) {
 function MetaLine({ opp }: { opp: LeaderOpp }) {
   const bits: string[] = [];
   if (opp.videoType) bits.push(opp.videoType);
-  if (opp.payRange) bits.push(opp.payRange);
   const deadline = fmtDeadline(opp.deadline);
   if (deadline) bits.push(`Due ${deadline}`);
   const slots = leaderSlotsLabel(opp.slots, opp.applicationCount);
   if (slots) bits.push(slots);
   if (bits.length === 0) return null;
   return <p className="mt-2 text-xs text-themed-dim">{bits.join(" · ")}</p>;
+}
+
+/**
+ * The COLLAPSED leader row summary: name + a two-line description clamp +
+ * compensation, with everything else behind a "Details" disclosure.
+ *
+ * Same complaint, same fix as the member card (owner: "opportunities formatting
+ * looks super ugly ngl"). The leader board showed the FULL pre-wrapped
+ * description, the niche chips, the meta line and the bonuses line inline on
+ * every row of a vertical list, so a handful of posts with long briefs pushed
+ * the moderation actions pages apart.
+ *
+ * IDIOM: an in-row chevron disclosure with `aria-expanded`, NOT a modal —
+ * matching OpportunityApplicationsPanel, the drawer that already sits directly
+ * below this summary in the same row. A leader moderates in place (approve /
+ * reject / close / edit / applicants), so their detail must not steal focus into
+ * an overlay the way the member's browse detail does.
+ */
+export function LeaderOpportunitySummary({ opp }: { opp: LeaderOpp }) {
+  const [open, setOpen] = useState(false);
+  const compensation = fmtCompensation(opp.payRange);
+  const hasMore =
+    Boolean(opp.description) ||
+    (opp.niches ?? []).length > 0 ||
+    Boolean(opp.videoType) ||
+    Boolean(opp.deadline) ||
+    opp.slots != null ||
+    Boolean(opp.bonuses) ||
+    isHttpUrl(opp.externalLink) ||
+    opp.postedByUserId === null;
+
+  return (
+    <div className="min-w-0">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="break-words text-sm font-semibold text-themed">{opp.title}</h3>
+        <KindBadge kind={opp.kind} />
+        {opp.effectiveStatus === "EXPIRED" && <Badge variant="warning">Expired</Badge>}
+      </div>
+
+      {opp.description && !open && (
+        <p className="mt-1 line-clamp-2 break-words text-sm text-themed-muted">
+          {opp.description}
+        </p>
+      )}
+
+      <p
+        className={`mt-2 text-sm font-medium ${
+          compensation ? "text-themed" : "text-themed-dim"
+        }`}
+      >
+        {compensation ?? COMPENSATION_UNSPECIFIED}
+      </p>
+
+      {hasMore && (
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          className="mt-2 inline-flex items-center gap-1.5 text-sm font-medium text-themed-muted transition hover:text-themed"
+        >
+          {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+          Details
+        </button>
+      )}
+
+      {open && (
+        <div className="mt-2">
+          {opp.description && (
+            <p className="whitespace-pre-wrap break-words text-sm text-themed-muted">
+              {opp.description}
+            </p>
+          )}
+          <NicheChips niches={opp.niches ?? []} />
+          <MetaLine opp={opp} />
+          {opp.bonuses && (
+            <p className="mt-1 text-xs text-themed-dim">Bonuses: {opp.bonuses}</p>
+          )}
+          <div className="mt-2 flex flex-wrap items-center gap-3">
+            {isHttpUrl(opp.externalLink) && (
+              <a
+                href={opp.externalLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline dark:text-blue-300"
+              >
+                View brief <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
+            {opp.postedByUserId === null && (
+              <span className="text-xs text-themed-dim">Posted by a former member</span>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function CommunityOpportunitiesBoard() {
@@ -311,40 +410,7 @@ export function CommunityOpportunitiesBoard() {
           {opps.map((o) => (
             <div key={o.id} className="rounded-xl surface-card p-4">
               <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-sm font-semibold text-themed">{o.title}</h3>
-                    <KindBadge kind={o.kind} />
-                    {o.effectiveStatus === "EXPIRED" && (
-                      <Badge variant="warning">Expired</Badge>
-                    )}
-                  </div>
-                  {o.description && (
-                    <p className="mt-1 whitespace-pre-wrap text-sm text-themed-muted">
-                      {o.description}
-                    </p>
-                  )}
-                  <NicheChips niches={o.niches} />
-                  <MetaLine opp={o} />
-                  {o.bonuses && (
-                    <p className="mt-1 text-xs text-themed-dim">Bonuses: {o.bonuses}</p>
-                  )}
-                  <div className="mt-2 flex flex-wrap items-center gap-3">
-                    {isHttpUrl(o.externalLink) && (
-                      <a
-                        href={o.externalLink}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline dark:text-blue-300"
-                      >
-                        View brief <ExternalLink className="h-3 w-3" />
-                      </a>
-                    )}
-                    {o.postedByUserId === null && (
-                      <span className="text-xs text-themed-dim">Posted by a former member</span>
-                    )}
-                  </div>
-                </div>
+                <LeaderOpportunitySummary opp={o} />
 
                 <div className="flex shrink-0 items-center gap-1">
                   {tab === "PENDING" ? (

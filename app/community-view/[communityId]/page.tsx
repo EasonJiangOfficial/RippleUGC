@@ -27,9 +27,15 @@ import { COMMUNITY_ORG_TYPE } from "@/lib/community/gating";
 import { parseBrandThemeColors } from "@/lib/brand-theme";
 import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
 import { CommunityMemberTabs } from "@/components/community/CommunityMemberTabs";
+import { isMemberBlockHidden } from "@/lib/org/member-blocks";
+import {
+  isStudentNavTab,
+  visibleStudentNavTabs,
+} from "@/lib/community/student-nav";
 
 interface PageProps {
   params: Promise<{ communityId: string }>;
+  searchParams?: Promise<{ tab?: string }>;
 }
 
 /**
@@ -45,16 +51,21 @@ interface PageProps {
  *   1. session identity (impersonation-aware) — no session → notFound().
  *   2. the target is a real role=BRAND, orgType=COMMUNITY org — else notFound().
  *   3. a live BrandMembership for the acting user — else notFound().
- *   4. ONLY THEN read brandColors + opportunitiesEnabled + roadmapEnabled and
- *      hand the validated flags to CommunityMemberTabs (which omits the
- *      Opportunities tab and resets a disabled `?tab=opportunities` deep-link
- *      when that flag is false, and drops the Roadmap tab entirely when its
- *      org-level MASTER toggle is off).
+ *   4. ONLY THEN read brandColors + opportunitiesEnabled + roadmapEnabled +
+ *      todosAndWeeklyGoalsEnabled and hand the validated flags to
+ *      CommunityMemberTabs (which omits the Opportunities tab and resets a
+ *      disabled `?tab=opportunities` deep-link when that flag is false, drops
+ *      the Roadmap tab entirely when its org-level MASTER toggle is off, and
+ *      drops BOTH the To-Dos and Weekly Goals tabs when the org switched their
+ *      shared MASTER toggle off).
  *
  * `notFound()` (not a 403) is used throughout so a non-member learns nothing
  * about the community — including whether Opportunities or Roadmap is enabled.
  */
-export default async function CommunityMemberViewPage({ params }: PageProps) {
+export default async function CommunityMemberViewPage({
+  params,
+  searchParams,
+}: PageProps) {
   const { communityId } = await params;
 
   // 1. Authenticate — identity comes from the SESSION, never the client. A
@@ -113,16 +124,85 @@ export default async function CommunityMemberViewPage({ params }: PageProps) {
   //    level so `--color-primary` covers every tab, including Roadmap's
   //    journey trail (the per-tab mount inside MemberLeaderboardClient only
   //    themed Members). opportunitiesEnabled gates the member Opportunities
-  //    tab — fail CLOSED (`?? false`), a missing flag never leaves the tab
-  //    silently reachable. roadmapEnabled gates the Roadmap tab — fail OPEN
-  //    (`?? true`), matching the Sidebar's nav-flag convention.
+  //    tab — fail OPEN (`?? true`), same as Roadmap: a missing flag must
+  //    never invent a hide the manager did not save. roadmapEnabled gates
+  //    the Roadmap tab — fail OPEN (`?? true`), matching the Sidebar.
   const communityFields = await prisma.user.findUnique({
     where: { id: communityId },
-    select: { brandColors: true, opportunitiesEnabled: true, roadmapEnabled: true },
+    select: {
+      brandColors: true,
+      opportunitiesEnabled: true,
+      roadmapEnabled: true,
+      // PER-BLOCK member visibility (owner, 2026-08-08). Read on the SAME query
+      // as the other member-facing flags — no extra round trip, and (like them)
+      // only AFTER the membership guard above, so a non-member never learns
+      // which blocks this community hides.
+      hiddenMemberBlocks: true,
+      showMemberCommunityAnalytics: true,
+      showMemberDashboardRoadmap: true,
+      showMemberDashboardTodos: true,
+      // To-Dos + Weekly Goals MASTER toggle (owner, 2026-08-09). Same query,
+      // same post-membership ordering as the flags above, for the same reason:
+      // a non-member never learns which features this community switched off.
+      todosAndWeeklyGoalsEnabled: true,
+    },
   });
   const theme = parseBrandThemeColors(communityFields?.brandColors ?? null);
-  const opportunitiesEnabled = communityFields?.opportunitiesEnabled ?? false;
+  const opportunitiesEnabled = communityFields?.opportunitiesEnabled ?? true;
   const roadmapEnabled = communityFields?.roadmapEnabled ?? true;
+  // The Course tab is a "master"-kind block: dropping the tab here is only the
+  // visible half — every member-facing course route also 404s
+  // (requireCommunityMember(..., { block: "course" })), so this is not a CSS
+  // hide. Fail OPEN on a missing row (`?? {}` → nothing hidden), matching the
+  // roadmapEnabled convention: a read that returns nothing must never invent a
+  // hide the manager did not configure.
+  const courseEnabled = !isMemberBlockHidden(
+    communityFields ?? {},
+    "course",
+  );
+  // Recorded calls tab follows the same master-block pattern as Course: a
+  // Course twin (kind=RECORDED_CALLS), fail OPEN on a missing row.
+  const recordedCallsEnabled = !isMemberBlockHidden(
+    communityFields ?? {},
+    "recorded-calls",
+  );
+  const dashboardEnabled = !isMemberBlockHidden(
+    communityFields ?? {},
+    "dashboard",
+  );
+  const resourcesEnabled = !isMemberBlockHidden(
+    communityFields ?? {},
+    "resources",
+  );
+  // To-Dos + Weekly Goals MASTER toggle. Fail OPEN (`?? true`), matching
+  // roadmapEnabled: the owner's directive is that these default ON, so a read
+  // that returns nothing must never invent a hide. Dropping the two tabs here
+  // is the visible half only — the member to-do/weekly-goal payloads withhold
+  // this org's assigned rows too, so a deep link cannot reach them.
+  const todosAndWeeklyGoalsEnabled =
+    communityFields?.todosAndWeeklyGoalsEnabled ?? true;
+  const showMemberDashboardRoadmap =
+    communityFields?.showMemberDashboardRoadmap ?? true;
+  const showMemberDashboardTodos =
+    communityFields?.showMemberDashboardTodos ?? true;
+
+  const requestedTab = searchParams
+    ? (await searchParams).tab
+    : undefined;
+  if (requestedTab && isStudentNavTab(requestedTab)) {
+    const visible = visibleStudentNavTabs({
+      courseEnabled,
+      recordedCallsEnabled,
+      opportunitiesEnabled,
+      roadmapEnabled,
+      todosAndWeeklyGoalsEnabled,
+      showMemberDashboardRoadmap,
+      showMemberDashboardTodos,
+      dashboardEnabled,
+      resourcesEnabled,
+    });
+    if (!visible.includes(requestedTab)) notFound();
+  }
 
   return (
     <div className="container mx-auto px-4 py-8">
@@ -134,6 +214,13 @@ export default async function CommunityMemberViewPage({ params }: PageProps) {
           communityId={communityId}
           opportunitiesEnabled={opportunitiesEnabled}
           roadmapEnabled={roadmapEnabled}
+          courseEnabled={courseEnabled}
+          recordedCallsEnabled={recordedCallsEnabled}
+          todosAndWeeklyGoalsEnabled={todosAndWeeklyGoalsEnabled}
+          showMemberDashboardRoadmap={showMemberDashboardRoadmap}
+          showMemberDashboardTodos={showMemberDashboardTodos}
+          dashboardEnabled={dashboardEnabled}
+          resourcesEnabled={resourcesEnabled}
         />
       </Suspense>
     </div>

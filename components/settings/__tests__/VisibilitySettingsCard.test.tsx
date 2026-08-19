@@ -69,6 +69,16 @@ describe("VisibilitySettingsCard · owner (default / disabled=false)", () => {
       .toBeDisabled();
     expect(screen.queryByText(/owner only/i)).toBeNull();
   });
+
+  it("lays description-heavy toggles in a single-column list, never 3-col", async () => {
+    stubFetch({ showDashboardAlerts: true, showNotificationBell: true });
+    render(<VisibilitySettingsCard endpoint="/api/brand/settings" />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const grid = screen.getByTestId("settings-toggle-grid");
+    expect(grid.className).toContain("grid-cols-1");
+    expect(grid.className).not.toContain("grid-cols-2");
+    expect(grid.className).not.toContain("grid-cols-3");
+  });
 });
 
 describe("VisibilitySettingsCard · disabled=true (manager, owner-only field on this surface)", () => {

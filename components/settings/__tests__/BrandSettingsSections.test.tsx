@@ -54,14 +54,19 @@ vi.mock("@/components/settings/FeaturesSettingsCard", () => ({
     <div data-testid="card-features" data-disabled={String(!!disabled)} />
   ),
 }));
-vi.mock("@/components/settings/SidebarItemsSettingsCard", () => ({
-  SidebarItemsSettingsCard: ({ disabled }: { disabled?: boolean }) => (
-    <div data-testid="card-sidebar-items" data-disabled={String(!!disabled)} />
-  ),
-}));
-vi.mock("@/components/settings/MemberDashboardVisibilityCard", () => ({
-  MemberDashboardVisibilityCard: ({ disabled }: { disabled?: boolean }) => (
-    <div data-testid="card-member-dashboard" data-disabled={String(!!disabled)} />
+vi.mock("@/components/settings/AudienceVisibilityCard", () => ({
+  AudienceVisibilityCard: ({
+    disabled,
+    memberBlocksInert,
+  }: {
+    disabled?: boolean;
+    memberBlocksInert?: boolean;
+  }) => (
+    <div
+      data-testid="card-audience-visibility"
+      data-disabled={String(!!disabled)}
+      data-inert={String(!!memberBlocksInert)}
+    />
   ),
 }));
 vi.mock("@/components/settings/MemberStatusSettings", () => ({
@@ -141,19 +146,26 @@ describe("BrandSettingsSections · owner (isOwner=true, default)", () => {
       .toBeDisabled();
   });
 
+  it("stacks Visibility full-width, never in a 3-col crush, and has no Features card", async () => {
+    await renderCard(true);
+    const stack = screen.getByTestId("settings-copy-card-stack");
+    expect(stack.className).toContain("grid-cols-1");
+    expect(stack.className).not.toContain("grid-cols-2");
+    expect(stack.className).not.toContain("grid-cols-3");
+    expect(stack.contains(screen.getByTestId("card-visibility"))).toBe(true);
+    expect(screen.queryByTestId("card-features")).toBeNull();
+  });
+
   it("passes disabled=false down to every owner-gated sub-card", async () => {
     await renderCard(true);
     expect(screen.getByTestId("card-visibility").dataset.disabled).toBe(
       "false",
     );
-    expect(screen.getByTestId("card-features").dataset.disabled).toBe(
+    expect(screen.getByTestId("card-audience-visibility").dataset.disabled).toBe(
       "false",
     );
-    expect(screen.getByTestId("card-sidebar-items").dataset.disabled).toBe(
-      "false",
-    );
-    expect(screen.getByTestId("card-member-dashboard").dataset.disabled).toBe(
-      "false",
+    expect(screen.getByTestId("card-audience-visibility").dataset.inert).toBe(
+      "true",
     );
   });
 });
@@ -198,13 +210,7 @@ describe("BrandSettingsSections · manager (isOwner=false)", () => {
     expect(screen.getByTestId("card-visibility").dataset.disabled).toBe(
       "true",
     );
-    expect(screen.getByTestId("card-features").dataset.disabled).toBe(
-      "true",
-    );
-    expect(screen.getByTestId("card-sidebar-items").dataset.disabled).toBe(
-      "true",
-    );
-    expect(screen.getByTestId("card-member-dashboard").dataset.disabled).toBe(
+    expect(screen.getByTestId("card-audience-visibility").dataset.disabled).toBe(
       "true",
     );
   });

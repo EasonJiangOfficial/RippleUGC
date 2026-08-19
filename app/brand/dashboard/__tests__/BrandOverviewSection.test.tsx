@@ -4,9 +4,11 @@
  * Overview band (selector mechanics + tile rendering).
  *
  * Pinned:
- *  - Mounts with an all-time fetch and renders the five tiles (Videos · Views ·
- *    Audience · Payouts) with per-platform IG/TT/YT chips; no CPM tile (owner:
- *    recomputes from the RANGED paid ÷ views.
+ *  - Mounts with an all-time fetch and renders the four brand tiles (Videos ·
+ *    Views · Audience · Payouts) with per-platform IG/TT/YT chips; no CPM tile
+ *    (owner: recomputes from the RANGED paid ÷ views).
+ *  - Tile count == skeleton count == the grid's xl column count, for BOTH
+ *    variants and with/without the optional `payouts` key.
  *  - Deltas render ONLY when the server returns them (trailing ranges); the
  *    all-time response shows static captions instead.
  *  - "Cycle ▾" lists the brand's pay cycles (current first, labeled by date
@@ -21,7 +23,13 @@
  * real component logic runs.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import {
+  render,
+  screen,
+  waitFor,
+  fireEvent,
+  within,
+} from "@testing-library/react";
 import { BrandOverviewSection } from "@/app/brand/dashboard/BrandOverviewSection";
 import type { BrandOverviewData } from "@/lib/brand/overview-types";
 
@@ -352,8 +360,12 @@ describe("BrandOverviewSection · stale-range guard", () => {
   });
 });
 
-/** Money-free community payload (no payouts/cycles keys; members instead). */
-function communityOverview() {
+/** Community payload: no cycles/cycleId keys, `members` instead. `payouts` is
+ *  OPTIONAL here — the live leader-gated route always sends it, so the
+ *  omitting variant below is the degraded-payload case. */
+function communityOverview(
+  over: { payouts?: { total: number; paid: number; pending: number } } = {},
+) {
   const base = overview();
   return {
     range: base.range,
@@ -364,10 +376,26 @@ function communityOverview() {
     audience: base.audience,
     members: { total: 7 },
     deltas: null,
+    ...over,
   };
 }
 
-describe("BrandOverviewSection · community variant (money-free)", () => {
+/** The grid holding the tiles (the [aria-busy] ancestor of any tile). */
+function gridOf(el: HTMLElement): HTMLElement {
+  const grid = el.closest("[aria-busy]");
+  if (!(grid instanceof HTMLElement)) throw new Error("tiles grid not found");
+  return grid;
+}
+
+/** The `xl:grid-cols-N` count DERIVED from the grid's own class list — never
+ *  hardcoded, so the guard fails when the class and the tiles disagree. */
+function xlColumnCount(grid: HTMLElement): number {
+  const match = /xl:grid-cols-(\d+)/.exec(grid.className);
+  if (!match) throw new Error(`no xl:grid-cols-* on "${grid.className}"`);
+  return Number(match[1]);
+}
+
+describe("BrandOverviewSection · community variant", () => {
   it("fetches the COMMUNITY endpoint and renders Members · Videos · Views · Audience", async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
@@ -392,7 +420,33 @@ describe("BrandOverviewSection · community variant (money-free)", () => {
     expect(screen.queryByText("Campaign at a glance")).toBeNull();
   });
 
-  it("renders NO Payouts tile, NO Cycle tab and no money anywhere (hard rule)", async () => {
+  // INVERTED (was "renders NO Payouts tile … no money anywhere"): the
+  // leader-gated /api/community/overview route DOES carry a leader-only
+  // payouts rollup and the band has rendered that tile ever since. What stays
+  // money-free is the pay-CYCLE construct (no Cycle tab) and the member-facing
+  // lens (which never mounts this section at all).
+  it("renders the leader-only Payouts tile but still NO Cycle tab", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () =>
+          communityOverview({ payouts: { total: 900, paid: 600, pending: 300 } }),
+      }),
+    );
+    render(<BrandOverviewSection variant="community" />);
+    await waitFor(() => expect(screen.getByText("Videos")).toBeInTheDocument());
+
+    expect(screen.getByText("Payouts")).toBeInTheDocument();
+    expect(screen.getByText("$900")).toBeInTheDocument();
+    expect(screen.getByText("Paid $600")).toBeInTheDocument();
+    expect(screen.getByText("Pending $300")).toBeInTheDocument();
+    expect(screen.getByText("total earned by members")).toBeInTheDocument();
+    // A pay CYCLE window is still a brand-only construct.
+    expect(screen.queryByRole("button", { name: /cycle/i })).toBeNull();
+  });
+
+  it("renders a $0 Payouts tile when the payload omits payouts — the SAME degradation as brand (regression: the tile used to vanish and leave a hole in the 5-column grid)", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue({
@@ -400,15 +454,13 @@ describe("BrandOverviewSection · community variant (money-free)", () => {
         json: async () => communityOverview(),
       }),
     );
-    const { container } = render(<BrandOverviewSection variant="community" />);
+    render(<BrandOverviewSection variant="community" />);
     await waitFor(() => expect(screen.getByText("Videos")).toBeInTheDocument());
 
-    expect(screen.queryByText("Payouts")).toBeNull();
-    expect(screen.queryByText(/^Paid /)).toBeNull();
-    expect(screen.queryByText(/^Pending /)).toBeNull();
-    expect(screen.queryByRole("button", { name: /cycle/i })).toBeNull();
-    // No currency renders at all on the money-free variant.
-    expect(container.textContent).not.toContain("$");
+    expect(screen.getByText("Payouts")).toBeInTheDocument();
+    expect(screen.getByText("$0")).toBeInTheDocument();
+    expect(screen.getByText("Paid $0")).toBeInTheDocument();
+    expect(screen.getByText("Pending $0")).toBeInTheDocument();
   });
 
   it("keeps the range tabs (All time · Day · Week · Month · Custom) working against the community endpoint", async () => {
@@ -425,6 +477,97 @@ describe("BrandOverviewSection · community variant (money-free)", () => {
       expect(
         String(fetchMock.mock.calls[fetchMock.mock.calls.length - 1][0]),
       ).toBe("/api/community/overview?range=week"),
+    );
+  });
+});
+
+/**
+ * The band draws its skeleton BEFORE the payload lands, so the skeleton count,
+ * the settled tile count and the grid's `xl:grid-cols-N` must all be the same
+ * number — otherwise the band re-flows on load and/or leaves an empty trailing
+ * column. Regression: the community lens drew 5 skeletons in a 5-column grid
+ * and then settled into 4 tiles whenever the payload omitted `payouts`.
+ *
+ * Every number here is DERIVED (skeletons counted from the DOM, columns parsed
+ * off the grid's own class) — nothing is hardcoded, so the guard fails if any
+ * one of the three drifts.
+ */
+describe("BrandOverviewSection · tile count == skeleton count == grid columns", () => {
+  const CASES: ReadonlyArray<{
+    name: string;
+    variant?: "community";
+    payload: () => unknown;
+  }> = [
+    { name: "brand", payload: () => overview() },
+    {
+      name: "community (payouts present)",
+      variant: "community",
+      payload: () =>
+        communityOverview({ payouts: { total: 900, paid: 600, pending: 300 } }),
+    },
+    {
+      name: "community (payouts MISSING — the degraded payload)",
+      variant: "community",
+      payload: () => communityOverview(),
+    },
+  ];
+
+  for (const testCase of CASES) {
+    it(`${testCase.name}: the three counts agree`, async () => {
+      // 1. Loading branch — a fetch that never settles keeps the skeleton up.
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(() => new Promise(() => {})),
+      );
+      const loading = render(
+        <BrandOverviewSection variant={testCase.variant} />,
+      );
+      const skeletonGrid = loading.getByLabelText("Loading overview");
+      const skeletonCount = within(skeletonGrid).getAllByTestId(
+        "overview-skeleton",
+      ).length;
+      const skeletonColumns = xlColumnCount(skeletonGrid);
+      loading.unmount();
+
+      // 2. Settled branch — same variant, real payload.
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue({ ok: true, json: async () => testCase.payload() }),
+      );
+      const settled = render(
+        <BrandOverviewSection variant={testCase.variant} />,
+      );
+      await waitFor(() =>
+        expect(settled.getByText("Videos")).toBeInTheDocument(),
+      );
+      const tiles = settled.getAllByTestId("overview-tile");
+      const tileColumns = xlColumnCount(gridOf(tiles[0]));
+
+      expect(skeletonCount).toBe(tiles.length);
+      expect(skeletonColumns).toBe(tiles.length);
+      expect(tileColumns).toBe(tiles.length);
+      // Sanity floor: the derivation is worthless if it counts nothing.
+      expect(tiles.length).toBeGreaterThan(0);
+    });
+  }
+
+  it("the community lens renders exactly ONE more tile than brand (its Members roster headline)", async () => {
+    mockFetchOk(overview());
+    const brand = render(<BrandOverviewSection />);
+    await waitFor(() => expect(brand.getByText("Videos")).toBeInTheDocument());
+    const brandTiles = brand.getAllByTestId("overview-tile").length;
+    brand.unmount();
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({ ok: true, json: async () => communityOverview() }),
+    );
+    const community = render(<BrandOverviewSection variant="community" />);
+    await waitFor(() =>
+      expect(community.getByText("Videos")).toBeInTheDocument(),
+    );
+    expect(community.getAllByTestId("overview-tile").length).toBe(
+      brandTiles + 1,
     );
   });
 });

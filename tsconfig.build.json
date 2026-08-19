@@ -1,0 +1,37 @@
+{
+  // ─────────────────────────────────────────────────────────────────────────
+  // THE BUILD'S type-check surface — PRODUCTION CODE ONLY.
+  //
+  // WHY THIS FILE EXISTS: `tsconfig.json` includes `**/*.ts` + `**/*.tsx`,
+  // which is 4,432 files of which 2,117 are TESTS. `next build` spawns a
+  // worker to type-check that whole set, and on Vercel's build container that
+  // worker was SIGKILLed by the OOM killer:
+  //
+  //     Next.js build worker exited with code: null and signal: SIGKILL
+  //     • At least one "Out of Memory" ("OOM") event was detected
+  //
+  // Test files are not in the production bundle, so type-checking them during
+  // the BUILD buys nothing — it only has to fit in memory.
+  //
+  // ⚠️ TYPE SAFETY IS NOT REDUCED. Tests are still fully type-checked by BOTH
+  // gates that actually protect main:
+  //   · .github/workflows/test.yml runs `tsc --noEmit` on every PR, and
+  //   · the pre-merge gate runs the same command locally,
+  // and both use tsconfig.json, which still includes everything. This file is
+  // read ONLY by `next build` (next.config.ts -> typescript.tsconfigPath).
+  // ─────────────────────────────────────────────────────────────────────────
+  "extends": "./tsconfig.json",
+  "exclude": [
+    "node_modules",
+    "stress",
+    "portfolio-scaffold",
+    "**/__tests__/**",
+    "**/*.test.ts",
+    "**/*.test.tsx",
+    "**/*.spec.ts",
+    "**/*.spec.tsx",
+    "e2e",
+    "integration",
+    "scripts"
+  ]
+}

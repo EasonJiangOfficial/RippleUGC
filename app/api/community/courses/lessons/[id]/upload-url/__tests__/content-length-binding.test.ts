@@ -19,6 +19,14 @@ const requireOrgLeaderMock = vi.fn();
 const findOwnedLessonMock = vi.fn();
 const createSignedUploadUrlMock = vi.fn();
 
+vi.mock("@/lib/org/nav-feature-guard", () => ({
+  // Wiring only: this suite is not about the Team-members visibility toggles,
+  // and the real guard reads prisma. The gate itself is covered by
+  // lib/org/__tests__/nav-feature-guard.test.ts.
+  refuseHiddenNavFeature: vi.fn().mockResolvedValue(null),
+  isNavFeatureVisible: vi.fn().mockResolvedValue(true),
+}));
+
 vi.mock("@/lib/community/auth", () => ({
   requireOrgLeader: () => requireOrgLeaderMock(),
 }));
@@ -43,7 +51,10 @@ const ctx = () => ({ params: Promise.resolve({ id: LESSON_ID }) });
 beforeEach(() => {
   vi.clearAllMocks();
   requireOrgLeaderMock.mockResolvedValue({ orgId: "org-1", error: null });
-  findOwnedLessonMock.mockResolvedValue({ id: LESSON_ID });
+  findOwnedLessonMock.mockResolvedValue({
+    id: LESSON_ID,
+    module: { course: { kind: "COURSE" } },
+  });
   createSignedUploadUrlMock.mockResolvedValue("https://s3.example/signed-put");
 });
 

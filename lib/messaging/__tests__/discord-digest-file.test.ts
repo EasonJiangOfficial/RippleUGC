@@ -1,6 +1,12 @@
 /**
  * sendDigestMessage — multipart file attachment + JSON fallback (mocked fetch).
  *
+ * This is a TRANSPORT test. The only caller that still passes a file is the
+ * post-referencing ALERT path (lib/alerts/discord-ping.ts); the daily creator
+ * rundown is text-only and attaches nothing (see
+ * lib/community/__tests__/digest-delivery-fallback.test.ts), so the fixture
+ * below is an alert embed, not a rundown.
+ *
  * Covers the alert media path added for post-referencing alerts:
  *   - with a file → a well-formed multipart body (payload_json + files[0]),
  *     Authorization header present, Content-Type NOT hand-set (fetch derives
@@ -27,8 +33,8 @@ function jsonResponse(body: unknown, status = 200): Response {
 const config = { botAccessToken: "bot-token-123", channelId: "chan-99" };
 
 const embed: DiscordEmbed = {
-  title: "Breakout post detected",
-  description: "A post hit 120,000 views, 4x their usual 30,000 average.",
+  title: "Post ready for review",
+  description: "A new video is waiting on your approval.",
   color: 0x57f287,
 };
 
@@ -68,7 +74,7 @@ describe("sendDigestMessage — media attachment", () => {
     const payload = form.get("payload_json");
     expect(typeof payload).toBe("string");
     const parsed = JSON.parse(payload as string);
-    expect(parsed.embeds[0].title).toBe("Breakout post detected");
+    expect(parsed.embeds[0].title).toBe("Post ready for review");
     const filePart = form.get("files[0]");
     expect(filePart).toBeInstanceOf(Blob);
     expect((filePart as File).name ?? "post-preview.mp4").toContain("post-preview.mp4");
@@ -87,7 +93,7 @@ describe("sendDigestMessage — media attachment", () => {
     expect(init.headers["Content-Type"]).toBe("application/json");
     expect(typeof init.body).toBe("string");
     const parsed = JSON.parse(init.body as string);
-    expect(parsed.embeds[0].title).toBe("Breakout post detected");
+    expect(parsed.embeds[0].title).toBe("Post ready for review");
   });
 
   it("renders a thumbnail via embed.image.url on the JSON path (no file)", async () => {

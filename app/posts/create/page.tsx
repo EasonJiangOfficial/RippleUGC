@@ -77,12 +77,14 @@ import { PostCalendar } from "@/components/posts/PostCalendar";
 import { PlannerViewMenu } from "@/components/posts/PlannerViewMenu";
 import { AccountsModal } from "@/components/posts/AccountsModal";
 import { NewVideoComposer } from "@/components/posts/composer/NewVideoComposer";
+import { SendClipsAccessProvider } from "@/components/posts/SendClipsAccess";
 import {
   FirstRunChecklist,
   TrendingInspirationStrip,
 } from "@/components/posts/PlannerEmptyState";
 import { CreatorWorkspaceHub } from "@/components/creator/CreatorWorkspaceHub";
 import { CampaignsPageContent } from "@/components/campaigns/CampaignsPageContent";
+import { SectionErrorBoundary } from "@/components/ui/SectionErrorBoundary";
 import { deriveCounterView, type UploadLimit } from "@/lib/planner/upload-counter";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { ACCOUNTS_SURFACE_PARAM } from "@/lib/accounts-surface";
@@ -321,9 +323,75 @@ function AutoPosterPageInner() {
 
   const showTrendingStrip = setupLoaded && hasAccount && plannerIsEmpty;
 
+  // ─── The Planner tab's body ───────────────────────────────────────────────
+  // Lifted out of the JSX verbatim (same four branches, same order, same
+  // markup) so the tab's `SectionErrorBoundary` wraps ONE expression instead
+  // of a four-deep ternary — the alternative was three copies of the boundary
+  // or a wrapper that changes the layout. Nothing about which branch renders
+  // has changed.
+  const plannerBody = showFirstRun ? (
+    <FirstRunChecklist
+      hasCampaign={hasCampaign}
+      hasAccount={hasAccount}
+      onConnectAccounts={openAccounts}
+      onStartVideo={() => setActiveTab("new")}
+    />
+  ) : showTrendingStrip ? (
+    <TrendingInspirationStrip />
+  ) : plannerView === "calendar" ? (
+    <div className="space-y-4">
+      {/* D13: the standalone List/Calendar segmented control is gone — the
+          same PlannerViewMenu the table uses lives here too, reduced to
+          its View section only (no groupMode/sortMode: neither applies to
+          a month grid). It is the only way back to List, so it must exist
+          here even though PostPlannerTable — which owns the full menu — is
+          unmounted while this branch renders. */}
+      <div className="flex justify-end">
+        <PlannerViewMenu view="calendar" onViewChange={setPlannerView} />
+      </div>
+      {/* PostCalendar's month grid + its footer legend are wider than a
+          390px viewport, and unwrapped they made the PAGE BODY scroll
+          sideways — the legend rendered outside the card, past the edge of
+          the screen. Contain the overflow in its own box instead: the
+          calendar scrolls, the page does not. The component itself is
+          untouched (it is shared with other surfaces). */}
+      <div className="-mx-2 overflow-x-auto px-2">
+        <div className="min-w-[22rem]">
+          <PostCalendar />
+        </div>
+      </div>
+    </div>
+  ) : (
+    <div data-tutorial="post-planner">
+      <PostPlannerTable
+        key={plannerKey}
+        refreshKey={plannerKey}
+        onViewChange={setPlannerView}
+        onRowClick={(campaignId, date, postId, slotIndex) => {
+          setSlideoutCampaignId(campaignId);
+          setSlideoutDate(date);
+          setSlideoutPostId(postId);
+          setSlideoutSlotIndex(slotIndex ?? 0);
+          setSlideoutOpen(true);
+        }}
+      />
+      {/* The "Your editors" roster cards used to hang HERE, below the planner
+          table, and rendered ONCE PER ORG — the owner saw two stacked copies
+          (2026-08-18: *"dont have cards for editors at the bottom of post
+          planner, they should be in the post planner slideout and in the
+          planning flow itself"*). The hand-off control now lives where the
+          work is: components/posts/SendClipsToEditorButton.tsx, rendered by
+          BOTH slide-out branches and the composer's video step.
+          components/editor/CreatorEditorRoster.tsx stays in the tree — the
+          editor-roster API and its review harness still use it — it is just
+          no longer mounted on the planner. */}
+    </div>
+  );
+
   // ─── Render ───────────────────────────────────────────────────────────────
 
   return (
+    <SendClipsAccessProvider>
     <div className="max-w-7xl mx-auto space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
       {/* Header — a title, a quiet counter, one button. No subtitle. */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -474,6 +542,15 @@ function AutoPosterPageInner() {
         </div>
       )}
 
+      {/* ─── Tab bodies, each behind its OWN boundary (2026-08-09) ─────────
+          A creator reported this page rendering nothing but "Something went
+          wrong". The three panels below fetch independently and share nothing
+          but this page, so one of them meeting an unexpected payload must cost
+          the creator that panel and not the whole Auto Poster — the composer
+          is how they work, and a white card is indistinguishable from data
+          loss. The boundaries also name the failing section in telemetry
+          (components/ui/SectionErrorBoundary.tsx). They are a floor, not a
+          licence: an unguarded payload is still a bug to fix at the source. */}
       {activeTab === "campaigns" ? (
         /* Owner 2026-08-02: "add campaigns tab back". The SAME component
            `/campaigns` renders — mounted, not copied — so the standalone route
@@ -481,83 +558,49 @@ function AutoPosterPageInner() {
            `hideHeading` only drops its <h1>: this page already has one, and the
            New Campaign / Join Brand buttons stay. */
         <div data-testid="campaigns-tab-panel">
-          <CampaignsPageContent hideHeading />
+          <SectionErrorBoundary name="campaigns" label="your campaigns">
+            <CampaignsPageContent hideHeading />
+          </SectionErrorBoundary>
         </div>
       ) : activeTab === "new" ? (
-        showFirstRun ? (
-          <FirstRunChecklist
-            hasCampaign={hasCampaign}
-            hasAccount={hasAccount}
-            onConnectAccounts={openAccounts}
-            onStartVideo={() => setActiveTab("new")}
-          />
-        ) : (
-          <NewVideoComposer
-            campaigns={campaigns.map((c) => ({
-              id: c.id,
-              name: c.name,
-              defaultHashtags: c.defaultHashtags ?? null,
-              connectedAccounts: c.connectedAccounts.map((a) => ({
-                id: a.id,
-                platform: a.platform,
-                username: a.username,
-                tokenExpiresAt: a.tokenExpiresAt,
-              })),
-            }))}
-            onCreated={() => {
-              setPlannerKey((k) => k + 1);
-              setActiveTab("planner");
-            }}
-            onConnectAccounts={openAccounts}
-          />
-        )
-      ) : showFirstRun ? (
-        <FirstRunChecklist
-          hasCampaign={hasCampaign}
-          hasAccount={hasAccount}
-          onConnectAccounts={openAccounts}
-          onStartVideo={() => setActiveTab("new")}
-        />
-      ) : showTrendingStrip ? (
-        <TrendingInspirationStrip />
-      ) : plannerView === "calendar" ? (
-        <div className="space-y-4">
-          {/* D13: the standalone List/Calendar segmented control is gone — the
-              same PlannerViewMenu the table uses lives here too, reduced to
-              its View section only (no groupMode/sortMode: neither applies to
-              a month grid). It is the only way back to List, so it must exist
-              here even though PostPlannerTable — which owns the full menu — is
-              unmounted while this branch renders. */}
-          <div className="flex justify-end">
-            <PlannerViewMenu view="calendar" onViewChange={setPlannerView} />
-          </div>
-          {/* PostCalendar's month grid + its footer legend are wider than a
-              390px viewport, and unwrapped they made the PAGE BODY scroll
-              sideways — the legend rendered outside the card, past the edge of
-              the screen. Contain the overflow in its own box instead: the
-              calendar scrolls, the page does not. The component itself is
-              untouched (it is shared with other surfaces). */}
-          <div className="-mx-2 overflow-x-auto px-2">
-            <div className="min-w-[22rem]">
-              <PostCalendar />
-            </div>
-          </div>
-        </div>
+        <SectionErrorBoundary name="composer" label="the composer">
+          {showFirstRun ? (
+            <FirstRunChecklist
+              hasCampaign={hasCampaign}
+              hasAccount={hasAccount}
+              onConnectAccounts={openAccounts}
+              onStartVideo={() => setActiveTab("new")}
+            />
+          ) : (
+            <NewVideoComposer
+              campaigns={campaigns.map((c) => ({
+                id: c.id,
+                name: c.name,
+                defaultHashtags: c.defaultHashtags ?? null,
+                // `?? []` — the same guard the slide-out branch below has
+                // always had. `/api/campaigns` includes the relation today, so
+                // this is belt-and-braces; the two branches reading the SAME
+                // field with different levels of trust is the drift that makes
+                // one of them the next outage.
+                connectedAccounts: (c.connectedAccounts ?? []).map((a) => ({
+                  id: a.id,
+                  platform: a.platform,
+                  username: a.username,
+                  tokenExpiresAt: a.tokenExpiresAt,
+                })),
+              }))}
+              onCreated={() => {
+                setPlannerKey((k) => k + 1);
+                setActiveTab("planner");
+              }}
+              onConnectAccounts={openAccounts}
+            />
+          )}
+        </SectionErrorBoundary>
       ) : (
-        <div data-tutorial="post-planner">
-          <PostPlannerTable
-            key={plannerKey}
-            refreshKey={plannerKey}
-            onViewChange={setPlannerView}
-            onRowClick={(campaignId, date, postId, slotIndex) => {
-              setSlideoutCampaignId(campaignId);
-              setSlideoutDate(date);
-              setSlideoutPostId(postId);
-              setSlideoutSlotIndex(slotIndex ?? 0);
-              setSlideoutOpen(true);
-            }}
-          />
-        </div>
+        <SectionErrorBoundary name="planner" label="your planner">
+          {plannerBody}
+        </SectionErrorBoundary>
       )}
 
       {/* Roadmap + to-dos/weekly-goals hub — BELOW the Planner, and ONLY on
@@ -662,6 +705,7 @@ function AutoPosterPageInner() {
         onAccountsChanged={refreshSetupState}
       />
     </div>
+    </SendClipsAccessProvider>
   );
 }
 

@@ -9,7 +9,8 @@
  * Two paths, forked by one question — "do you already have the video?" (D2):
  *
  *   Post → ① campaign  ② video      ③ caption + hashtags  ④ platforms  ⑤ schedule
- *   Plan → ① campaign  ② reference  ③ caption + hashtags  ④ platforms  ⑤ schedule
+ *   Plan → ① campaign  ② reference  ③ clips  ④ caption + hashtags  ⑤ platforms
+ *          ⑥ schedule   (③ only when this creator can hand clips to an editor)
  *
  * ── Why the campaign comes FIRST (owner, 2026-08-02) ───────────────────────
  * *"since the flow is different when you plan a video or make it, the first
@@ -54,6 +55,7 @@ export type ComposerStepId =
   | "campaign"
   | "video"
   | "reference"
+  | "clips"
   | "caption"
   | "platforms"
   | "schedule";
@@ -66,8 +68,33 @@ const POST_TAIL: ReadonlyArray<ComposerStepId> = [
   "schedule",
 ];
 
+/**
+ * ── Why the Plan path now has a `clips` step ──────────────────────────────
+ *
+ * Owner, 2026-08-18: *"for the plan flow I still dont see the page for
+ * uploading clips for auto editing, copy the same flow on v2"*.
+ *
+ * The Plan path deliberately has no `video` step — you are planning something
+ * you have not shot. But that is not the same as having nothing to hand an
+ * editor: raw footage is exactly what a planned row produces. Without a step
+ * for it, a creator walked the whole Plan flow and never saw the words "upload
+ * clips" (the report that produced the disabled-with-a-reason fix in #1340 —
+ * this is the other half of it).
+ *
+ * V2 solved it with its own `assets` step between `reference` and `caption`,
+ * over an EditRequest/EditRequestAsset multi-file substrate that does not
+ * exist on this branch. The SHAPE is ported; the substrate is not. This step
+ * uses the one footage slot main already has, plus the hand-off PATCH that
+ * already exists.
+ *
+ * It is the second data-dependent step (see `campaignCount` above): present
+ * only when the creator can actually hand off, i.e. `autoEditingAvailable`.
+ * A creator with no assigned editor, or with their own auto-editing switch
+ * off, gets the flow exactly as it is today.
+ */
 const PLAN_TAIL: ReadonlyArray<ComposerStepId> = [
   "reference",
+  "clips",
   "caption",
   "platforms",
   "schedule",
@@ -87,6 +114,15 @@ export const PLAN_STEPS: ReadonlyArray<ComposerStepId> = ["campaign", ...PLAN_TA
 export interface ComposerFlowOptions {
   /** How many campaigns the creator can choose between. */
   readonly campaignCount: number;
+  /**
+   * May this creator hand raw clips to an editor right now?
+   *
+   * `canSeeAutoEditingUi(hasAssignedEditor, autoEditingEnabled)` — an AND of
+   * "an editor is assigned" and "the creator's own auto-editing switch is on".
+   * Optional and defaulting FALSE so a caller that has not resolved it yet
+   * shows today's flow rather than a step that leads nowhere.
+   */
+  readonly autoEditingAvailable?: boolean;
 }
 
 /**
@@ -101,13 +137,16 @@ export function stepsForPath(
   options: ComposerFlowOptions,
 ): ReadonlyArray<ComposerStepId> {
   const full = path === "post" ? POST_STEPS : PLAN_STEPS;
-  return options.campaignCount > 1 ? full : full.slice(1);
+  const withCampaign = options.campaignCount > 1 ? full : full.slice(1);
+  if (options.autoEditingAvailable) return withCampaign;
+  return withCampaign.filter((step) => step !== "clips");
 }
 
 export const COMPOSER_STEP_TITLES: Record<ComposerStepId, string> = {
   campaign: "Which campaign is this for?",
   video: "Add your video",
   reference: "Start from a reference",
+  clips: "Hand your editor the clips",
   caption: "What does this post say?",
   platforms: "Where should it post?",
   schedule: "When should it go out?",
@@ -118,10 +157,58 @@ export const COMPOSER_STEP_HINTS: Record<ComposerStepId, string> = {
     "It decides which accounts you can post to, and fills in your default hashtags.",
   video: "Upload the file you want Ripple to post for you.",
   reference: "Optional — pick a video to model this one on, or skip it.",
+  clips:
+    "Optional. Upload the raw footage now, or come back to this row once you have filmed it.",
   caption: "The caption, and the hashtags that go under it. Both are editable later.",
   platforms: "Pick the accounts this video publishes to.",
   schedule: "Pick a time in the future. Ripple posts it for you.",
 };
+
+/**
+ * Why a selected account's per-platform settings are not submittable yet.
+ *
+ * These live on the PLATFORMS step (inside "Advanced settings", next to the
+ * account that is selected), so the step machine has to know about them: a
+ * gate that fires later has nothing on screen to point at. See the block
+ * comment on `canAdvance`.
+ *
+ * The reason implies the platform — one field, so the two can never disagree.
+ */
+export type PlatformGapReason =
+  /** creator_info answered and this account offers no chosen privacy level. */
+  | "tiktok-privacy"
+  /** creator_info has not answered yet, or failed — capabilities unknown. */
+  | "tiktok-capabilities"
+  | "youtube-title"
+  | "youtube-kids";
+
+export interface PlatformSettingsGap {
+  readonly reason: PlatformGapReason;
+  /** The account's handle, WITHOUT the leading "@". */
+  readonly username: string;
+}
+
+/**
+ * The one place the copy for an incomplete platform setting is written.
+ *
+ * Shared deliberately: the inline "why Continue is disabled" line on the
+ * platforms step and the late guard's toast in `handleFinish` must say the
+ * same sentence, because they describe the same missing control. Every string
+ * names a control that is ON THE PLATFORMS STEP — never one the reader has to
+ * navigate to and guess at.
+ */
+export function platformGapMessage(gap: PlatformSettingsGap): string {
+  switch (gap.reason) {
+    case "tiktok-privacy":
+      return `TikTok @${gap.username}: pick who can view this post under Advanced settings.`;
+    case "tiktok-capabilities":
+      return `TikTok @${gap.username}: still loading this account's TikTok options — open Advanced settings, or deselect the account.`;
+    case "youtube-title":
+      return `YouTube @${gap.username}: add a title under Advanced settings.`;
+    case "youtube-kids":
+      return `YouTube @${gap.username}: pick "Made for kids?" under Advanced settings. Required by COPPA.`;
+  }
+}
 
 /** The fields the step machine reads to decide whether a step is satisfied. */
 export interface ComposerState {
@@ -130,6 +217,15 @@ export interface ComposerState {
   readonly caption: string;
   readonly accountIds: ReadonlyArray<string>;
   readonly scheduledAt: string;
+  /**
+   * Selected accounts whose per-platform settings are still incomplete.
+   *
+   * Computed by the composer, not here: the rules belong to the settings
+   * components that own them (`isTikTokSettingsValid`,
+   * `isYouTubeSettingsValid`), and duplicating them in this module would be a
+   * second copy to drift. What this module owns is WHERE the block happens.
+   */
+  readonly settingsGaps: ReadonlyArray<PlatformSettingsGap>;
 }
 
 /**
@@ -143,8 +239,27 @@ export interface ComposerState {
  *   - `video`     — nothing to post without a file.
  *   - `platforms` — a post with no target can never publish (this is exactly
  *                   the "targetless draft presenting as SCHEDULED" class the
- *                   planner already has to warn about).
+ *                   planner already has to warn about) — AND every target it
+ *                   does have must carry the settings its platform demands.
  *   - `schedule`  — a time is required to schedule.
+ *
+ * ── Why the platform settings are gated HERE and not at submit ─────────────
+ * They used to be checked only in the composer's `handleFinish`, which runs on
+ * the LAST step. The controls they check (TikTok privacy, the YouTube title)
+ * render inside "Advanced settings" on the PLATFORMS step. So a creator who
+ * left TikTok's privacy unpicked walked all the way to `schedule`, pressed
+ * "Schedule it", and was told to fix something "under Advanced settings" —
+ * a disclosure on a screen they had already left. The instruction was
+ * unfollowable and pressing again just repeated it (owner, 2026-08-09, with a
+ * screenshot of two stacked identical toasts).
+ *
+ * That was correct code invalidated by a later refactor: the check and the
+ * control were on ONE screen when this composer was a single form, and the
+ * step machine moved them apart. `PlannerSlideout` still is one screen, which
+ * is exactly why the same check is fine there and broken here.
+ *
+ * A blocking condition must live on the step that owns the control. Anything
+ * else strands the user.
  *
  * `reference` and `caption` NEVER block. The reference is optional by
  * decision; an empty caption is recoverable (the row still gets a real title —
@@ -160,9 +275,14 @@ export function canAdvance(step: ComposerStepId, state: ComposerState): boolean 
     case "video":
       return Boolean(state.videoId);
     case "platforms":
-      return state.accountIds.length > 0;
+      return state.accountIds.length > 0 && state.settingsGaps.length === 0;
     case "schedule":
       return state.scheduledAt.trim().length > 0;
+    // `clips` NEVER blocks, for the same reason `reference` does not: on the
+    // Plan path the footage usually does not exist yet — that is what planning
+    // means. A required upload here would make the flow unfinishable for the
+    // exact creator it was added for.
+    case "clips":
     case "reference":
     case "caption":
       return true;
@@ -181,7 +301,12 @@ export function blockedReason(
     case "video":
       return "Upload a video to continue.";
     case "platforms":
-      return "Pick at least one account.";
+      // Order matters: with nothing selected there are no gaps to report, and
+      // "pick an account" is the first thing to do anyway.
+      if (state.accountIds.length === 0) return "Pick at least one account.";
+      return state.settingsGaps[0]
+        ? platformGapMessage(state.settingsGaps[0])
+        : null;
     case "schedule":
       return "Pick a date and time.";
     default:

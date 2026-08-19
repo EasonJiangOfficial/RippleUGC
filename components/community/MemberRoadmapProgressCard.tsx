@@ -1,15 +1,19 @@
 "use client";
 
 /**
- * Leader-facing per-member roadmap progress, rendered on the community
- * creator-detail page (`app/community/creators/[id]`). Read-only — shows exactly
- * what the member sees (their join-relative dates + status), so the leader can
- * tell who is on track. Hides itself entirely when there's no published roadmap
- * or the member has no steps. Backed by /api/community/creators/[id]/roadmap.
+ * Leader-facing per-member roadmap progress, rendered on BOTH leader
+ * creator-detail pages (`app/community/creators/[id]`, `app/brand/creators/[id]`).
+ * Read-only — shows exactly what the member sees (their join-relative dates +
+ * status), so the leader can tell who is on track. Hides itself entirely when
+ * there's no published roadmap or the member has no steps. Backed by
+ * `${apiPrefix}/[id]/roadmap` — Roadmap is a SHARED org surface (both COMMUNITY
+ * and BRAND orgs build one at /community/roadmap resp. /brand/roadmap), so each
+ * side reads its own org's progress through its own guard.
  */
 import { useEffect, useState } from "react";
 import { Map as MapIcon, CheckCircle2, Circle, AlertCircle } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
+import type { MemberOpsApiPrefix } from "@/components/community/member-ops-api";
 
 type Status = "done" | "overdue" | "due" | "upcoming";
 interface Step {
@@ -45,19 +49,35 @@ function StatusIcon({ status, completed }: { status: Status; completed: boolean 
 
 export function MemberRoadmapProgressCard({
   memberId,
+  apiPrefix,
   /** When true (tab pane): skip GlassCard/header and show an empty state
    *  instead of self-hiding, so the parent tab layout stays stable. */
   embedded = false,
+  /** Read-only "View as": render the list WITHOUT the check-off control. */
+  readOnly = false,
 }: {
   memberId: string;
+  apiPrefix: MemberOpsApiPrefix;
   embedded?: boolean;
+  readOnly?: boolean;
 }) {
   const [progress, setProgress] = useState<Progress | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  async function reload() {
+    const res = await fetch(`${apiPrefix}/${memberId}/roadmap`);
+    if (res.ok) {
+      const d = (await res.json()) as { progress: Progress | null };
+      setProgress(d.progress);
+    } else {
+      setProgress(null);
+    }
+  }
 
   useEffect(() => {
     let active = true;
-    fetch(`/api/community/creators/${memberId}/roadmap`)
+    fetch(`${apiPrefix}/${memberId}/roadmap`)
       .then((r) => (r.ok ? r.json() : { progress: null }))
       .then((d) => {
         if (active) setProgress(d.progress);
@@ -69,7 +89,19 @@ export function MemberRoadmapProgressCard({
     return () => {
       active = false;
     };
-  }, [memberId]);
+  }, [memberId, apiPrefix]);
+
+  async function toggle(step: Step) {
+    if (readOnly || busy) return;
+    setBusy(true);
+    await fetch(`${apiPrefix}/${memberId}/roadmap/steps/${step.id}/check`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ completed: !step.completedAt }),
+    });
+    await reload();
+    setBusy(false);
+  }
 
   // Standalone: hide until loaded / empty. Embedded: quiet empty/loading state.
   if (!loaded) {
@@ -144,9 +176,21 @@ export function MemberRoadmapProgressCard({
             key={s.id}
             className="flex items-start gap-3 rounded-lg surface-secondary px-3 py-2.5"
           >
-            <span className="mt-0.5 shrink-0">
-              <StatusIcon status={s.status} completed={!!s.completedAt} />
-            </span>
+            {readOnly ? (
+              <span className="mt-0.5 shrink-0">
+                <StatusIcon status={s.status} completed={!!s.completedAt} />
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void toggle(s)}
+                disabled={busy}
+                className="mt-0.5 shrink-0 disabled:opacity-40"
+                aria-label={s.completedAt ? "Mark incomplete" : "Mark complete"}
+              >
+                <StatusIcon status={s.status} completed={!!s.completedAt} />
+              </button>
+            )}
             <div className="min-w-0 flex-1">
               <p
                 className={`text-sm ${s.completedAt ? "text-themed-dim line-through" : "text-themed"}`}

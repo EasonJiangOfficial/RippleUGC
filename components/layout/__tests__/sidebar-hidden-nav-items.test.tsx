@@ -21,7 +21,7 @@
  * Mirrors sidebar-org-feature-toggles.test.tsx's mocks/session helpers.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 
 vi.mock("framer-motion", () => {
   const React = require("react");
@@ -104,7 +104,10 @@ function stubSession(orgType: "BRAND" | "COMMUNITY") {
 }
 
 function stubFetch(opts: {
-  settings?: { hiddenNavItems?: string[] } | "error" | "pending";
+  settings?:
+    | { hiddenNavItems?: string[]; showMemberDashboardRoadmap?: boolean }
+    | "error"
+    | "pending";
 }) {
   const { settings = {} } = opts;
   fetchMock.mockImplementation((url: RequestInfo | URL) => {
@@ -155,7 +158,7 @@ describe("Sidebar · brand hidden nav items", () => {
     expect(screen.getByRole("link", { name: /creator payments/i })).toBeTruthy();
   });
 
-  it("hides multiple hideable items at once (payments, team, editors, vas)", async () => {
+  it("hides creator-tab items for the leader, but Team / Editors / VAs stay", async () => {
     stubSession("BRAND");
     stubFetch({
       settings: { hiddenNavItems: ["payments", "team", "editors", "vas"] },
@@ -165,11 +168,65 @@ describe("Sidebar · brand hidden nav items", () => {
     await waitFor(() =>
       expect(screen.queryByRole("link", { name: /creator payments/i })).toBeNull(),
     );
-    expect(screen.queryByRole("link", { name: /^team$/i })).toBeNull();
-    expect(screen.queryByRole("link", { name: /editors/i })).toBeNull();
-    expect(screen.queryByRole("link", { name: /vas/i })).toBeNull();
-    // Course wasn't hidden.
+    expect(screen.getByRole("link", { name: /^team$/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /editors/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /vas/i })).toBeTruthy();
     expect(screen.getByRole("link", { name: /course/i })).toBeTruthy();
+  });
+
+  // ── The reported bug ──────────────────────────────────────────────────
+  // "I disabled the VA feature why is it still sohwing up". The owner used the
+  // Team members tab, which exempted them. Owners and managers are ONE group
+  // now, so the group's own key removes the row from the OWNER'S OWN sidebar.
+  it("the owner group's own key removes the row from the OWNER'S own sidebar", async () => {
+    stubSession("BRAND");
+    stubFetch({ settings: { hiddenNavItems: ["staff:manager:vas"] } });
+    render(<SidebarContent />);
+
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: /vas/i })).toBeNull(),
+    );
+    // Only that row. Nothing else moved.
+    expect(screen.getByRole("link", { name: /^team$/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /editors/i })).toBeTruthy();
+  });
+
+  it("an EDITOR-only or VA-only key leaves the owner's own sidebar alone", async () => {
+    stubSession("BRAND");
+    stubFetch({
+      settings: { hiddenNavItems: ["staff:editor:vas", "staff:va:vas"] },
+    });
+    render(<SidebarContent />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(screen.getByRole("link", { name: /vas/i })).toBeTruthy();
+  });
+
+  // DEPLOY SAFETY: bare team/editors/vas keys were written while the owner was
+  // exempt, so they meant "hide from staff". They must not start stripping the
+  // owner's nav the moment this ships.
+  it("a LEGACY unprefixed staff key does NOT hide the row from the owner", async () => {
+    stubSession("BRAND");
+    stubFetch({ settings: { hiddenNavItems: ["team", "editors", "vas"] } });
+    render(<SidebarContent />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(screen.getByRole("link", { name: /^team$/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /editors/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /vas/i })).toBeTruthy();
+  });
+
+  it("⛔ the owner can ALWAYS reach Settings, even with staff:manager:settings stored", async () => {
+    stubSession("BRAND");
+    stubFetch({
+      settings: { hiddenNavItems: ["staff:manager:settings"] },
+    });
+    render(<SidebarContent />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(
+      screen.getByRole("link", { name: /settings/i }).getAttribute("href"),
+    ).toBe("/settings");
   });
 
   it("NEVER hides Dashboard/Creators/Settings, even if hiddenNavItems maliciously names them (hard guard)", async () => {
@@ -227,7 +284,7 @@ describe("Sidebar · community hidden nav items", () => {
     expect(screen.getByRole("link", { name: /^team$/i })).toBeTruthy();
   });
 
-  it("NEVER hides Dashboard/Creators/Settings for a community org either (hard guard)", async () => {
+  it("NEVER hides Dashboard/Creators for a community org (hard guard)", async () => {
     stubSession("COMMUNITY");
     stubFetch({
       settings: { hiddenNavItems: ["dashboard", "creators", "settings"] },
@@ -241,23 +298,161 @@ describe("Sidebar · community hidden nav items", () => {
     expect(screen.getByRole("link", { name: /creators/i }).getAttribute("href")).toBe(
       "/community/creators",
     );
-    expect(screen.getByRole("link", { name: /settings/i }).getAttribute("href")).toBe(
-      "/settings",
+  });
+
+  // CONTRACT CHANGE: the community navbar USED to have no Settings row while
+  // the brand navbar did, so a community owner had to know the avatar menu to
+  // reach settings at all ("if im both sutdent and owner, I should see settings
+  // for both"). /settings is faceted, so ONE row reaches both identities.
+  it("navbar HAS a Settings link, and the profile menu still has one too", async () => {
+    stubSession("COMMUNITY");
+    stubFetch({ settings: { hiddenNavItems: [] } });
+    render(<SidebarContent />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const navSettings = screen
+      .queryAllByRole("link", { name: /settings/i })
+      .filter((el) => el.getAttribute("href") === "/settings");
+    expect(navSettings).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: /user menu/i }));
+    expect(
+      screen
+        .queryAllByRole("link", { name: /settings/i })
+        .filter((el) => el.getAttribute("href") === "/settings"),
+    ).toHaveLength(2);
+  });
+
+  it("stale Features keys in hiddenNavItems are no-ops; leader keeps Team", async () => {
+    stubSession("COMMUNITY");
+    stubFetch({
+      settings: {
+        hiddenNavItems: ["team", "roadmap", "alerts", "opportunities"],
+      },
+    });
+    render(<SidebarContent />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(screen.getByRole("link", { name: /opportunities/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /roadmap/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /alerts/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /^team$/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /leaderboard/i })).toBeTruthy();
+  });
+});
+
+function stubCoachSession(
+  orgType: "BRAND" | "COMMUNITY",
+  seat: "MANAGER" | "EDITOR" | "VA" = "MANAGER",
+) {
+  mockUseSession.mockReturnValue({
+    data: {
+      user: {
+        id: "coach-1",
+        role: "CREATOR",
+        name: "Coach",
+        email: "coach@example.com",
+        isCoachingAccount: true,
+        teamMemberships: [{ brandId: "org-1", role: seat, orgType }],
+      },
+    },
+    status: "authenticated",
+  });
+}
+
+describe("Sidebar · Team members toggles hide staff chrome for staff only", () => {
+  // The seat here used to be MANAGER. A manager is a CO-LEADER now, grouped
+  // with the owner and ungated by these toggles, so the coverage moved to a VA
+  // seat — a role that is still governed. The manager case is asserted right
+  // below, in the direction the owner asked for.
+  it("coach-only VA staff lose Team / Editors / VAs when those keys are hidden", async () => {
+    stubCoachSession("COMMUNITY", "VA");
+    stubFetch({
+      settings: { hiddenNavItems: ["team", "editors", "vas"] },
+    });
+    render(<SidebarContent />);
+
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: /^team$/i })).toBeNull(),
+    );
+    expect(screen.queryByRole("link", { name: /editors/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /vas/i })).toBeNull();
+    expect(screen.getByRole("link", { name: /dashboard/i })).toBeTruthy();
+  });
+
+  it("a MANAGER seat KEEPS staff chrome on those same legacy keys (co-leader)", async () => {
+    stubCoachSession("COMMUNITY", "MANAGER");
+    stubFetch({
+      settings: { hiddenNavItems: ["team", "editors", "vas"] },
+    });
+    render(<SidebarContent />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(screen.getByRole("link", { name: /^team$/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /editors/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /vas/i })).toBeTruthy();
+  });
+
+  it("a MANAGER seat loses the row when the Owners & Managers key is set", async () => {
+    stubCoachSession("COMMUNITY", "MANAGER");
+    stubFetch({ settings: { hiddenNavItems: ["staff:manager:vas"] } });
+    render(<SidebarContent />);
+
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: /vas/i })).toBeNull(),
+    );
+    expect(screen.getByRole("link", { name: /^team$/i })).toBeTruthy();
+  });
+
+  // INVERTED (was "coach-only staff lose Roadmap when
+  // showMemberDashboardRoadmap is off"). That column is CREATOR-facing - the
+  // Creators tab wrote it until #1331 re-pointed the toggle to
+  // `roadmapEnabled` with no migration - so reading it here took Roadmap away
+  // from exactly the audience the customer did not choose.
+  it("coach-only staff KEEP Roadmap on the legacy showMemberDashboardRoadmap column", async () => {
+    stubCoachSession("COMMUNITY");
+    stubFetch({
+      settings: { showMemberDashboardRoadmap: false, hiddenNavItems: [] },
+    });
+    render(<SidebarContent />);
+
+    await waitFor(() =>
+      expect(screen.getByRole("link", { name: /roadmap/i })).toBeTruthy(),
+    );
+    expect(screen.getByRole("link", { name: /dashboard/i })).toBeTruthy();
+  });
+
+  it("coach-only staff lose Roadmap on their OWN staff:<role>:roadmap key", async () => {
+    stubCoachSession("COMMUNITY");
+    stubFetch({
+      settings: { hiddenNavItems: ["staff:manager:roadmap"] },
+    });
+    render(<SidebarContent />);
+
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: /roadmap/i })).toBeNull(),
+    );
+    expect(screen.getByRole("link", { name: /dashboard/i })).toBeTruthy();
+  });
+
+  it("a VA's key never hides a MANAGER's Roadmap", async () => {
+    stubCoachSession("COMMUNITY");
+    stubFetch({ settings: { hiddenNavItems: ["staff:va:roadmap"] } });
+    render(<SidebarContent />);
+
+    await waitFor(() =>
+      expect(screen.getByRole("link", { name: /roadmap/i })).toBeTruthy(),
     );
   });
 
-  it("Roadmap/Alerts/Opportunities stay governed by their OWN master toggles, not hiddenNavItems (no double-gating)", async () => {
+  it("leader keeps Roadmap when showMemberDashboardRoadmap is off", async () => {
     stubSession("COMMUNITY");
-    // hiddenNavItems includes non-hideable master-toggle keys; the feature
-    // flags themselves are left at their (default-true) values.
     stubFetch({
-      settings: { hiddenNavItems: ["roadmap", "alerts", "opportunities"] },
+      settings: { showMemberDashboardRoadmap: false, hiddenNavItems: [] },
     });
     render(<SidebarContent />);
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(screen.getByRole("link", { name: /roadmap/i })).toBeTruthy();
-    expect(screen.getByRole("link", { name: /alerts/i })).toBeTruthy();
-    expect(screen.getByRole("link", { name: /opportunities/i })).toBeTruthy();
   });
 });

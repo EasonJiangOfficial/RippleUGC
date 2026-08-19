@@ -19,6 +19,7 @@ import {
   setTeamMemberAlertEmailPref,
 } from "@/lib/team/manage";
 import { CROSS_ORG_STAFF_ERROR } from "@/lib/team/seat-conflict";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 const patchSchema = z
   .object({
@@ -48,6 +49,8 @@ export async function PATCH(
   // Any team member may reach this far; the per-field rules above decide.
   const { userId, brandId, teamRole, error } = await requireBrandSession();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(brandId!, userId!, "team");
+  if (disabled) return disabled;
 
   const { id: memberId } = await params;
 
@@ -128,6 +131,8 @@ export async function DELETE(
 ) {
   const { userId, brandId, error } = await requireBrandOwner();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(brandId!, userId!, "team");
+  if (disabled) return disabled;
 
   const { id: memberId } = await params;
 

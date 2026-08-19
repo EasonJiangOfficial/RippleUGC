@@ -389,4 +389,12 @@ describe("recordRoadmapCompletion — step INPUT FIELDS (required-field gate + a
     expect(call.where).not.toHaveProperty("brandId");
     expect(call.where).not.toHaveProperty("creatorId");
   });
+
+  it("skipFieldGate: a leader can complete a required-field step without answers", async () => {
+    stepWithFields([urlField]);
+    const r = await recordRoadmapCompletion("step1", "member1", NOW, [], { skipFieldGate: true });
+    expect(r).toEqual({ newlyCompleted: true, is100: false });
+    expect(txMock.roadmapStepProgress.upsert).toHaveBeenCalledOnce();
+    expect(txMock.roadmapStepFieldResponse.upsert).not.toHaveBeenCalled();
+  });
 });

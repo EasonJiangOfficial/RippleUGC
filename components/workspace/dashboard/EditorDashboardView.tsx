@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useSession } from "next-auth/react";
 import {
@@ -15,6 +15,8 @@ import {
 import { Spinner } from "@/components/ui/Spinner";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { AssignedPersonGrid } from "@/components/workspace/AssignedPersonGrid";
+import { PlannerViewerBoard } from "@/components/posts/PlannerViewerBoard";
+import { ScheduledPostsPagination } from "@/components/posts/ScheduledPostsPagination";
 import type { WorkspacePeriod } from "@/lib/workspace/period";
 import { WorkspacePeriodTabs } from "./WorkspacePeriodTabs";
 import { WorkspaceOverviewTiles } from "./WorkspaceOverviewTiles";
@@ -24,19 +26,23 @@ import { WorkspaceQueueBars } from "./WorkspaceQueueBars";
 import { ReadOnlyPostDetail } from "@/components/posts/ReadOnlyPostDetail";
 import type { ViewerPlannerPost } from "@/lib/planner/viewer-post";
 import type { EditorDashboardResponse, WorkspaceActivityItem } from "./types";
-import { formatDurationMs } from "./format";
+import { formatDurationMs, greeting, withPeriod } from "./format";
+
+const CHART_FALLBACK = (
+  <div className="surface-card flex h-[280px] items-center justify-center rounded-2xl">
+    <Spinner size="md" />
+  </div>
+);
 
 const WorkspaceTrendChart = dynamic(
+  () => import("./WorkspaceTrendChart").then((m) => m.WorkspaceTrendChart),
+  { ssr: false, loading: () => CHART_FALLBACK },
+);
+
+const WorkspaceDistributionChart = dynamic(
   () =>
-    import("./WorkspaceTrendChart").then((m) => m.WorkspaceTrendChart),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="surface-card flex h-[280px] items-center justify-center rounded-2xl">
-        <Spinner size="md" />
-      </div>
-    ),
-  },
+    import("./WorkspaceDistributionChart").then((m) => m.WorkspaceDistributionChart),
+  { ssr: false, loading: () => CHART_FALLBACK },
 );
 
 interface EditorStudent {
@@ -52,12 +58,7 @@ function formatAvgRevisions(value: number | null | undefined): string {
   return value.toFixed(1);
 }
 
-function greeting(): string {
-  const h = new Date().getHours();
-  if (h < 12) return "Good morning";
-  if (h < 17) return "Good afternoon";
-  return "Good evening";
-}
+const ACTIVITY_PAGE_SIZE = 5;
 
 export interface EditorDashboardViewProps {
   /** Optional injected data for tests / storybook. */
@@ -69,18 +70,23 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
   const [period, setPeriod] = useState<WorkspacePeriod>("30d");
   const [dashboard, setDashboard] = useState<EditorDashboardResponse | null>(initialData);
   const [students, setStudents] = useState<EditorStudent[] | null>(null);
+  const [hasOrgRelationship, setHasOrgRelationship] = useState(
+    initialData?.hasOrgRelationship ?? false,
+  );
   const [loading, setLoading] = useState(!initialData);
   const [error, setError] = useState<string | null>(null);
   const [selectedPost, setSelectedPost] = useState<ViewerPlannerPost | null>(null);
+  const [activityPage, setActivityPage] = useState(1);
 
-  // Requirement H: an activity row click opens the SAME read-only detail as the
-  // planner board — reusing the money-free viewer, not a bespoke one. Only rows
-  // the backend enriched with a money-free `post` are click-to-open.
   const onSelectActivity = useCallback((item: WorkspaceActivityItem) => {
     if (item.post) setSelectedPost(item.post);
   }, []);
 
+  const loadToken = useRef(0);
+
   const load = useCallback(async () => {
+    const token = ++loadToken.current;
+    const isStale = () => token !== loadToken.current;
     setLoading(true);
     setError(null);
     try {
@@ -97,7 +103,10 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
       }
 
       if (!videosRes.ok) throw new Error(`Failed to load students (${videosRes.status})`);
-      const videosData = (await videosRes.json()) as { students?: EditorStudent[] };
+      const videosData = (await videosRes.json()) as {
+        students?: EditorStudent[];
+        hasOrgRelationship?: boolean;
+      };
       const studentList = videosData.students ?? [];
 
       if (!dash) {
@@ -111,6 +120,7 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
             assignedStudents: number;
             avgRevisionsPerVideo?: number | null;
           };
+          hasOrgRelationship?: boolean;
         };
         const p = perfData.performance;
         const inEditing = studentList.reduce((n, s) => n + s.videos.length, 0);
@@ -134,19 +144,24 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
             count: s.videos.length,
             href: `/editor/${s.id}`,
           })),
-          queue: [
-            { label: "Not started editing", count: inEditing, colorClass: "bg-slate-400" },
-          ],
+          queue: [{ label: "Not started editing", count: inEditing }],
           activity: [],
+          hasOrgRelationship: perfData.hasOrgRelationship,
         };
       }
 
+      if (isStale()) return;
       setDashboard(dash);
       setStudents(studentList);
+      setActivityPage(1);
+      setHasOrgRelationship(
+        dash.hasOrgRelationship ?? videosData.hasOrgRelationship ?? false,
+      );
     } catch (e) {
+      if (isStale()) return;
       setError(e instanceof Error ? e.message : "Something went wrong");
     } finally {
-      setLoading(false);
+      if (!isStale()) setLoading(false);
     }
   }, [period]);
 
@@ -154,6 +169,13 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
     if (initialData) return;
     void load();
   }, [load, initialData]);
+
+  useEffect(
+    () => () => {
+      loadToken.current += 1;
+    },
+    [],
+  );
 
   const overviewTiles = useMemo(() => {
     const o = dashboard?.overview;
@@ -170,7 +192,9 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
         icon: RotateCcw,
       },
       { label: "In editing", value: o?.inEditingNow ?? 0, icon: Film },
-      { label: "Assigned", value: o?.assignedStudents ?? 0, icon: Users },
+      ...(hasOrgRelationship
+        ? [{ label: "Assigned clients", value: o?.assignedStudents ?? 0, icon: Users }]
+        : []),
       { label: "Queue total", value: o?.queueTotal ?? 0, icon: Layers },
       {
         label: "Completed this week",
@@ -179,7 +203,17 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
         colorClass: "text-emerald-500",
       },
     ];
-  }, [dashboard]);
+  }, [dashboard, hasOrgRelationship]);
+
+  const overviewColumns: 6 | 7 = overviewTiles.length === 7 ? 7 : 6;
+
+  const activity = dashboard?.activity ?? [];
+  const activityPageCount = Math.max(1, Math.ceil(activity.length / ACTIVITY_PAGE_SIZE));
+  const clampedActivityPage = Math.min(activityPage, activityPageCount);
+  const pagedActivity = activity.slice(
+    (clampedActivityPage - 1) * ACTIVITY_PAGE_SIZE,
+    clampedActivityPage * ACTIVITY_PAGE_SIZE,
+  );
 
   const people = useMemo(
     () =>
@@ -190,9 +224,7 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
         image: s.image,
         href: `/editor/${s.id}`,
         accentColor: "#6366f1",
-        stats: [
-          { label: "in editing", value: s.videos.length, icon: Film },
-        ],
+        stats: [{ label: "in editing", value: s.videos.length, icon: Film }],
       })),
     [students],
   );
@@ -223,42 +255,67 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
             {greeting()}, {displayName.split(" ")[0]}
           </h1>
           <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
-            Your editing workspace — throughput and queue at a glance.
+            Your editing workspace: throughput and queue at a glance.
           </p>
         </div>
         <WorkspacePeriodTabs value={period} onChange={setPeriod} />
       </div>
 
-      <WorkspaceOverviewTiles tiles={overviewTiles} loading={loading} columns={7} />
+      <WorkspaceOverviewTiles tiles={overviewTiles} loading={loading} columns={overviewColumns} />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <WorkspaceTrendChart
           data={dashboard?.trend ?? []}
-          label="Edits completed"
-          color="#6366f1"
+          label={withPeriod("Edits completed", period)}
           loading={loading}
         />
         <WorkspacePersonBreakdown
-          title="By student"
+          title={withPeriod("By client", period)}
           rows={dashboard?.byStudent ?? []}
           loading={loading}
-          emptyMessage="No assigned students yet"
+          emptyMessage="No client activity yet"
         />
       </div>
+
+      {(dashboard?.editTimeDistribution || dashboard?.revisionDistribution) && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {dashboard?.editTimeDistribution && (
+            <WorkspaceDistributionChart
+              title={withPeriod("Edit time spread, net of breaks", period)}
+              distribution={dashboard.editTimeDistribution}
+              loading={loading}
+            />
+          )}
+          {dashboard?.revisionDistribution && (
+            <WorkspaceDistributionChart
+              title={withPeriod("Revisions per edit", period)}
+              distribution={dashboard.revisionDistribution}
+              loading={loading}
+            />
+          )}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <WorkspaceQueueBars
           title="Queue snapshot"
           bars={dashboard?.queue ?? []}
           loading={loading}
-          footerHref="/editor/overall"
-          footerLabel="View overall queue"
+          emptyMessage="No data for this period"
         />
-        <WorkspaceActivityFeed
-          items={dashboard?.activity ?? []}
-          loading={loading}
-          onSelect={onSelectActivity}
-        />
+        <div className="space-y-2">
+          <WorkspaceActivityFeed
+            items={pagedActivity}
+            loading={loading}
+            onSelect={onSelectActivity}
+          />
+          <ScheduledPostsPagination
+            page={clampedActivityPage}
+            pageCount={activityPageCount}
+            onPageChange={setActivityPage}
+            ariaLabel="Recent activity pagination"
+          />
+        </div>
       </div>
 
       <ReadOnlyPostDetail
@@ -267,15 +324,19 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
         onClose={() => setSelectedPost(null)}
       />
 
-      <div>
-        <h2 className="mb-4 text-lg font-semibold text-themed">Your students</h2>
-        <AssignedPersonGrid
-          people={people}
-          emptyIcon={<Users className="h-8 w-8 text-[var(--glass-text-dim)]" />}
-          emptyTitle="No students assigned yet"
-          emptyDescription="Once your community assigns a student to you, they show up here."
-        />
-      </div>
+      <PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />
+
+      {hasOrgRelationship && (
+        <div>
+          <h2 className="mb-4 text-lg font-semibold text-themed">Assigned clients</h2>
+          <AssignedPersonGrid
+            people={people}
+            emptyIcon={<Users className="h-8 w-8 text-[var(--glass-text-dim)]" />}
+            emptyTitle="No clients assigned yet"
+            emptyDescription="Once your brand or community assigns a client to you, they show up here."
+          />
+        </div>
+      )}
     </div>
   );
 }

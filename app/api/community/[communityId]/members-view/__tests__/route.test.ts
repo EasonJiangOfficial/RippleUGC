@@ -13,10 +13,19 @@
  *    userId (never a client value).
  *  - MONEY PRIVACY: the serialized response contains ZERO money-shaped keys, and
  *    no money-reading Prisma model is ever touched on this path.
- *  - LEADERBOARD: ranked by total views (desc); the viewer's row is flagged
- *    (`isViewer`) and `viewerRank` matches; headline totals reconcile.
+ *  - PEER VISIBILITY (owner, 2026-08-08, TWO instructions): the members list is
+ *    a VIEWS-RANKED leaderboard again — a creator on a brand campaign already
+ *    sees one — carrying rank + views + video count, and NOTHING deeper. The
+ *    withheld-key list is DERIVED from `lib/community/member-view/types.ts`
+ *    (fields of `MemberLeaderboardRow` minus fields of `MemberLeaderboardEntry`),
+ *    so a metric added later is withheld automatically, and a field the peer
+ *    entry gains is un-banned automatically — no hand-edited list to drift.
+ *  - VIEWER: their own stats + `viewerRank` still surface; headline totals
+ *    reconcile.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 
 // ── Mock the SESSION guard (caller identity comes from here, never the client) ─
 const mockRequireSession = vi.hoisted(() => vi.fn());
@@ -442,7 +451,7 @@ describe("members-view — MONEY privacy", () => {
 // ───────────────────────────── DASHBOARD BUNDLE ───────────────────────────
 
 describe("members-view — money-free dashboard bundle", () => {
-  it("attaches a fully-shaped dashboard (hero · trends · creators · content)", async () => {
+  it("attaches a fully-shaped COMMUNITY-WIDE dashboard (hero · trends · content mix)", async () => {
     seedHealthyCommunity();
     const res = await call();
     const body = (await res.json()) as {
@@ -450,24 +459,26 @@ describe("members-view — money-free dashboard bundle", () => {
         window: string;
         hero: { totalMembers: number; totalViews: number };
         trends: { viewsByPlatform: unknown[]; cadence: unknown[]; newMembers: unknown[] };
-        creators: { activity: { total: number } };
-        content: { topVideos: unknown[]; platformViews: unknown[] };
+        content: { platformViews: unknown[]; viewDistribution: unknown[] };
       } | null;
     };
 
     expect(body.dashboard).not.toBeNull();
     const d = body.dashboard!;
     expect(d.window).toBe("30d");
-    // Hero reconciles with the leaderboard totals (16000 across 3 members).
+    // Hero reconciles with the community-wide totals (16000 across 3 members).
     expect(d.hero.totalMembers).toBe(3);
     expect(d.hero.totalViews).toBe(16000);
-    // Each band is present + shaped.
+    // Each SURVIVING band is present + shaped.
     expect(Array.isArray(d.trends.viewsByPlatform)).toBe(true);
     expect(Array.isArray(d.trends.cadence)).toBe(true);
     expect(Array.isArray(d.trends.newMembers)).toBe(true);
-    expect(d.creators.activity.total).toBe(3);
-    expect(Array.isArray(d.content.topVideos)).toBe(true);
     expect(d.content.platformViews.length).toBe(4); // IG / TikTok / YouTube / Facebook
+    expect(Array.isArray(d.content.viewDistribution)).toBe(true);
+    // The per-peer bands are NOT attached any more (INVERTED: `creators` and
+    // `content.topVideos` used to be asserted present here).
+    expect("creators" in d).toBe(false);
+    expect("topVideos" in d.content).toBe(false);
   });
 
   it("the hero KPI bundle has NO earnings field (only members/videos/views)", async () => {
@@ -518,65 +529,255 @@ describe("members-view — money-free dashboard bundle", () => {
   });
 });
 
-// ───────────────────────────── LEADERBOARD ────────────────────────────────
+// ────────────────── LEADERBOARD + THE REAL PRIVACY LINE ───────────────────
+// TWO owner instructions, both 2026-08-08, in order:
+//
+//  (1) "on student view can you remove them being able to see the other members
+//      analytics?" — the route stopped serializing peer metrics entirely and
+//      served a name-sorted, identity-only roster.
+//  (2) "on the brand and communtiy side creator view into the community or brand
+//      there shouldnt just be a member list it should be the leaderboard", and
+//      when challenged: "are you sure? I swear if a creator hits through on a
+//      brand campaign what do they see then?"
+//
+// (2) is correct about the product: a creator on a brand-sponsored campaign
+// ALREADY sees peers' rank / views / videos / engagement (and a per-peer video
+// drill-down) via /api/campaigns/[id]/leaderboard → `CampaignCreatorRow`. So
+// creator-to-creator PERFORMANCE is shared here too, ranked, as it is there.
+//
+// THE LINE THAT DID NOT MOVE IS MONEY. `CampaignCreatorRow` states it: "NO
+// money anywhere — the API never sends earnings for ANY creator". These cases
+// are the RE-INVERTED forms of the (1) suite: the ranking and the two headline
+// metrics come back, everything else stays server-side, and money never ships.
 
-describe("members-view — leaderboard + viewer flag", () => {
-  it("ranks members by total views (desc) with 1-based ranks", async () => {
+describe("members-view — leaderboard (ranked again, money-free)", () => {
+  it("returns every member as a VIEWS-RANKED leaderboard entry", async () => {
     seedHealthyCommunity();
     const res = await call();
     const body = (await res.json()) as {
       leaderboard: Array<{
-        rank: number;
         creatorId: string;
+        name: string | null;
+        rank: number;
         totalViews: number;
         isViewer: boolean;
       }>;
     };
 
-    const lb = body.leaderboard;
-    // Peer A (10000) > Viewer (5000) > Peer B (1000).
-    expect(lb.map((r) => r.creatorId)).toEqual([PEER_A, VIEWER_ID, PEER_B]);
-    expect(lb.map((r) => r.rank)).toEqual([1, 2, 3]);
-    // Sorted strictly descending by totalViews.
-    for (let i = 1; i < lb.length; i++) {
-      expect(lb[i - 1].totalViews).toBeGreaterThanOrEqual(lb[i].totalViews);
-    }
+    expect(body.leaderboard.map((r) => r.creatorId).sort()).toEqual(
+      [PEER_A, PEER_B, VIEWER_ID].sort(),
+    );
+    // RE-INVERTED: this asserted NAME order (Alice · Bob · Viewer) while the
+    // metrics were withheld, precisely so the ORDER could not leak the
+    // ranking. The ranking IS the ask now, so views-desc is restored:
+    // peer A (10000) > viewer (5000) > peer B (1000).
+    expect(body.leaderboard.map((r) => r.name)).toEqual([
+      "Alice",
+      "Viewer",
+      "Bob",
+    ]);
+    expect(body.leaderboard.map((r) => r.rank)).toEqual([1, 2, 3]);
+    expect(body.leaderboard.map((r) => r.totalViews)).toEqual([
+      10000, 5000, 1000,
+    ]);
+    // Exactly one entry is flagged as the viewer.
+    const flagged = body.leaderboard.filter((r) => r.isViewer);
+    expect(flagged).toHaveLength(1);
+    expect(flagged[0].creatorId).toBe(VIEWER_ID);
   });
 
-  it("flags exactly one row as the viewer and reports viewerRank", async () => {
+  it("no longer sends the interim `roster` key", async () => {
+    // RE-INVERTED from "no longer sends a `leaderboard` key at all".
+    seedHealthyCommunity();
+    const res = await call();
+    const body = (await res.json()) as Record<string, unknown>;
+    expect("roster" in body).toBe(false);
+    expect("leaderboard" in body).toBe(true);
+  });
+
+  it("keeps the viewer's OWN stats + rank (their own numbers are not 'other members')", async () => {
     seedHealthyCommunity();
     const res = await call();
     const body = (await res.json()) as {
       viewerRank: number | null;
-      leaderboard: Array<{ creatorId: string; rank: number; isViewer: boolean }>;
+      viewerStats: { creatorId: string; rank: number; totalViews: number } | null;
     };
 
-    const flagged = body.leaderboard.filter((r) => r.isViewer);
-    expect(flagged).toHaveLength(1);
-    expect(flagged[0].creatorId).toBe(VIEWER_ID);
-    expect(body.viewerRank).toBe(flagged[0].rank);
+    // Peer A (10000) > Viewer (5000) > Peer B (1000) → the viewer is #2.
     expect(body.viewerRank).toBe(2);
+    expect(body.viewerStats).not.toBeNull();
+    expect(body.viewerStats!.creatorId).toBe(VIEWER_ID);
+    expect(body.viewerStats!.rank).toBe(2);
+    expect(body.viewerStats!.totalViews).toBe(5000);
   });
 
-  it("reconciles headline totals with the per-member rows", async () => {
+  it("still reconciles the community-WIDE totals (summed server-side, not from peer rows)", async () => {
     seedHealthyCommunity();
     const res = await call();
     const body = (await res.json()) as {
       totalMembers: number;
       totalVideos: number;
       totalViews: number;
-      leaderboard: Array<{ videoCount: number; totalViews: number }>;
     };
 
     expect(body.totalMembers).toBe(3);
-    expect(body.totalViews).toBe(
-      body.leaderboard.reduce((s, r) => s + r.totalViews, 0),
-    );
-    expect(body.totalVideos).toBe(
-      body.leaderboard.reduce((s, r) => s + r.videoCount, 0),
-    );
-    // 10000 + 5000 + 1000.
     expect(body.totalViews).toBe(16000);
+    expect(body.totalVideos).toBe(4);
+  });
+});
+
+/**
+ * DERIVED privacy guard. The banned key list is not hand-written: it is read
+ * from `lib/community/member-view/types.ts` at test time as
+ *   fields(MemberLeaderboardRow) \ fields(MemberLeaderboardEntry)
+ * so a metric added to the row shape LATER is automatically part of the ban,
+ * AND a field the peer entry gains automatically drops OUT of the ban. That
+ * self-adjustment is why this survived the re-widening intact: when the peer
+ * entry gained rank/totalViews/videoCount, the guard stopped banning exactly
+ * those three and kept banning every other metric — no hand-editing, no chance
+ * of quietly un-banning something nobody meant to ship.
+ *
+ * The peer-entry assertion is an exact-key-set match, so a metric smuggled onto
+ * the peer entry fails even if it is not on `MemberLeaderboardRow` at all.
+ */
+describe("members-view — DERIVED: the member payload carries no per-peer metric", () => {
+  const TYPES_FILE = path.join(
+    process.cwd(),
+    "lib/community/member-view/types.ts",
+  );
+
+  /**
+   * Field names declared on `export interface <name>` in `source`.
+   * COMMENTS ARE STRIPPED FIRST — the doc comments in that file mention field
+   * names of OTHER shapes, and a comment must never outrank real code here.
+   */
+  function declaredFields(source: string, name: string): string[] {
+    const withoutComments = source
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\/\/.*$/gm, "");
+    const start = withoutComments.indexOf(`export interface ${name} {`);
+    if (start < 0) throw new Error(`interface ${name} not found in ${TYPES_FILE}`);
+    const end = withoutComments.indexOf("\n}", start);
+    if (end < start) throw new Error(`interface ${name} not terminated`);
+    const body = withoutComments.slice(start, end);
+    return [...body.matchAll(/^\s{2}(\w+)\??:/gm)].map((m) => m[1]);
+  }
+
+  const source = readFileSync(TYPES_FILE, "utf8");
+  const VISIBLE_FIELDS = declaredFields(source, "MemberLeaderboardEntry");
+  const METRIC_FIELDS = declaredFields(source, "MemberLeaderboardRow").filter(
+    (f) => !VISIBLE_FIELDS.includes(f),
+  );
+
+  it("derives a non-trivial withheld set from the tree (the guard can fail)", () => {
+    // Sanity: if the parse ever silently returns nothing, every assertion below
+    // would pass vacuously.
+    //
+    // RE-INVERTED: this used to pin the 4 identity fields. The peer entry now
+    // also carries rank + the two headline metrics — the exact re-widening the
+    // owner asked for, pinned here so a SILENT further widening still fails.
+    expect(VISIBLE_FIELDS.sort()).toEqual([
+      "creatorId",
+      "image",
+      "isViewer",
+      "name",
+      "rank",
+      "totalViews",
+      "videoCount",
+    ]);
+    // …and everything else on the full row is still WITHHELD from peers.
+    expect(METRIC_FIELDS.sort()).toEqual([
+      "avgViews",
+      "engagementRate",
+      "followers",
+      "platforms",
+      "postsPerWeek",
+      "videos",
+    ]);
+  });
+
+  /** Every object anywhere in a JSON value, with the path it sits at. */
+  function objects(
+    value: unknown,
+    where = "$",
+  ): Array<[string, Record<string, unknown>]> {
+    if (Array.isArray(value)) {
+      return value.flatMap((v, i) => objects(v, `${where}[${i}]`));
+    }
+    if (value && typeof value === "object") {
+      const self: Array<[string, Record<string, unknown>]> = [
+        [where, value as Record<string, unknown>],
+      ];
+      return self.concat(
+        Object.entries(value as Record<string, unknown>).flatMap(([k, v]) =>
+          objects(v, `${where}.${k}`),
+        ),
+      );
+    }
+    return [];
+  }
+
+  it("every leaderboard entry carries EXACTLY the declared fields — nothing else", async () => {
+    seedHealthyCommunity();
+    const res = await call();
+    const body = (await res.json()) as { leaderboard: Record<string, unknown>[] };
+
+    expect(body.leaderboard.length).toBe(3);
+    for (const entry of body.leaderboard) {
+      expect(Object.keys(entry).sort()).toEqual(VISIBLE_FIELDS.slice().sort());
+    }
+  });
+
+  it("NO object anywhere in the payload attributes a metric to a PEER", async () => {
+    seedHealthyCommunity();
+    const res = await call();
+    const body = await res.json();
+
+    for (const [at, obj] of objects(body)) {
+      const owner = obj.creatorId;
+      // The viewer's OWN stats block is allowed to carry metrics; anything else
+      // that names a creator must be identity-only.
+      if (typeof owner !== "string" || owner === VIEWER_ID) continue;
+      for (const metric of METRIC_FIELDS) {
+        expect(
+          metric in obj,
+          `peer metric "${metric}" leaked for ${owner} at ${at}`,
+        ).toBe(false);
+      }
+    }
+  });
+
+  it("no peer-attributed content survives either (no creatorName / top videos / health rows)", async () => {
+    seedHealthyCommunity();
+    const res = await call();
+    const body = await res.json();
+
+    for (const [at, obj] of objects(body)) {
+      expect(
+        "creatorName" in obj,
+        `a creator-named object leaked at ${at}`,
+      ).toBe(false);
+    }
+    const dashboard = (body as { dashboard: Record<string, unknown> }).dashboard;
+    // The per-peer bands are gone from the bundle entirely.
+    expect("creators" in dashboard).toBe(false);
+    expect("topVideos" in (dashboard.content as Record<string, unknown>)).toBe(false);
+  });
+
+  it("a PEER's individual videos never ship (thumbnails/captions/views included)", async () => {
+    seedHealthyCommunity();
+    const res = await call();
+    const serialized = JSON.stringify(await res.json());
+
+    // Peer A's + peer B's post ids/captions are in the seeded PlatformPost rows
+    // and used to travel in their leaderboard drill-down. The viewer's own
+    // ("v1"/"V1") still may.
+    for (const peerOnly of ["a1", "a2", "b1", "A1", "A2", "B1"]) {
+      expect(
+        serialized.includes(`"${peerOnly}"`),
+        `peer video "${peerOnly}" leaked`,
+      ).toBe(false);
+    }
   });
 });
 
@@ -661,10 +862,15 @@ describe("members-view — showMemberCommunityAnalytics flag", () => {
     const body = (await res.json()) as {
       dashboard: unknown;
       leaderboard: unknown[];
+      viewerStats: unknown;
       communityAnalyticsHidden?: boolean;
     };
     expect(body.dashboard).not.toBeNull();
+    // The LEADERBOARD is what this flag governs — the WITHHELD peer metrics
+    // (cadence, followers, engagement, videos) are gone regardless of it (see
+    // the leaderboard/derived suites above).
     expect(body.leaderboard.length).toBe(3);
+    expect(body.viewerStats).not.toBeNull();
     expect(body.communityAnalyticsHidden ?? false).toBe(false);
   });
 
@@ -682,7 +888,7 @@ describe("members-view — showMemberCommunityAnalytics flag", () => {
     expect(body.communityAnalyticsHidden ?? false).toBe(false);
   });
 
-  it("flag FALSE → dashboard:null, leaderboard:[], but viewerRank + totalMembers kept", async () => {
+  it("flag FALSE → dashboard:null, leaderboard:[], viewerStats:null, but viewerRank + totalMembers kept", async () => {
     seedHealthyCommunity();
     setAnalyticsFlag(false);
     const res = await call();
@@ -690,6 +896,7 @@ describe("members-view — showMemberCommunityAnalytics flag", () => {
     const body = (await res.json()) as {
       dashboard: unknown;
       leaderboard: unknown[];
+      viewerStats: unknown;
       viewerRank: number | null;
       totalMembers: number;
       totalVideos: number;
@@ -699,6 +906,7 @@ describe("members-view — showMemberCommunityAnalytics flag", () => {
     // Community-WIDE analytics are gone (never reach the browser).
     expect(body.dashboard).toBeNull();
     expect(body.leaderboard).toEqual([]);
+    expect(body.viewerStats).toBeNull();
     // Community-wide totals are zeroed (they ARE community-wide analytics).
     expect(body.totalVideos).toBe(0);
     expect(body.totalViews).toBe(0);
@@ -722,7 +930,7 @@ describe("members-view — showMemberCommunityAnalytics flag", () => {
     await call();
     const body = await (await call()).json();
     // buildMemberDashboard reads platformPost several times for the bands. With
-    // the flag off it must not run — the leaderboard aggregation still runs once
+    // the flag off it must not run — the ranked aggregation still runs once
     // (for viewerRank), so we assert the response carries no dashboard bundle.
     expect((body as { dashboard: unknown }).dashboard).toBeNull();
   });

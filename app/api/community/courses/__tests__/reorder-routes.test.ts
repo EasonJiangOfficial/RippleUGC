@@ -20,6 +20,14 @@ const mocks = vi.hoisted(() => ({
   reorderModuleLessons: vi.fn(),
 }));
 
+vi.mock("@/lib/org/nav-feature-guard", () => ({
+  // Wiring only: this suite is not about the Team-members visibility toggles,
+  // and the real guard reads prisma. The gate itself is covered by
+  // lib/org/__tests__/nav-feature-guard.test.ts.
+  refuseHiddenNavFeature: vi.fn().mockResolvedValue(null),
+  isNavFeatureVisible: vi.fn().mockResolvedValue(true),
+}));
+
 vi.mock("@/lib/community/auth", () => ({ requireOrgLeader: mocks.requireOrgLeader }));
 vi.mock("@/lib/community/courses", () => ({
   findOwnedCourse: mocks.findOwnedCourse,
@@ -44,8 +52,12 @@ const lesReq = (b: unknown) => req("/api/community/courses/lessons/reorder", b);
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.requireOrgLeader.mockResolvedValue({ orgId: "org-1", error: null });
-  mocks.findOwnedCourse.mockResolvedValue({ id: "course-1" });
-  mocks.findOwnedModule.mockResolvedValue({ id: "mod-1", courseId: "course-1" });
+  mocks.findOwnedCourse.mockResolvedValue({ id: "course-1", kind: "COURSE" });
+  mocks.findOwnedModule.mockResolvedValue({
+    id: "mod-1",
+    courseId: "course-1",
+    course: { kind: "COURSE" },
+  });
   mocks.reorderCourseModules.mockResolvedValue({ ok: true });
   mocks.reorderModuleLessons.mockResolvedValue({ ok: true });
 });

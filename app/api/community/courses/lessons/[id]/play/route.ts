@@ -20,8 +20,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireCommunityMember } from "@/lib/community/member-access";
 import { getLessonForPlayback } from "@/lib/community/courses";
+import { memberBlockForCourseKind, navFeatureKeyForCourseKind } from "@/lib/community/course-kind";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { resolveLessonVideoPlayback } from "@/lib/community/lesson-transcode";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 export async function GET(
   req: NextRequest,
@@ -40,20 +42,40 @@ export async function GET(
     return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
   }
 
-  const { error } = await requireCommunityMember(lesson.module.course.brandId);
+  // `block: "course"` — the manager may switch the Course block off for members
+  // (owner, 2026-08-08). This route hands out SIGNED ASSET URLs, so it is the
+  // one that most needs the gate: a hidden Course must not remain playable by a
+  // member who kept a lesson URL. Checked after membership inside the guard, so
+  // a non-member never learns the block state. See lib/org/member-blocks.ts.
+  const { memberId, error } = await requireCommunityMember(lesson.module.course.brandId, {
+    block: memberBlockForCourseKind(lesson.module.course.kind),
+  });
   if (error) {
-    // J3-2: collapse the impersonation community-MISMATCH 404 ("Community not
-    // found") into the SAME lesson-not-found 404 body. Otherwise an impersonating
-    // leader can distinguish "published lesson in another community" (the
-    // reconcile 404) from "no such lesson" (the read-check 404) and enumerate
-    // which opaque lesson ids are published in OTHER communities. The reconcile
-    // mismatch is the ONLY 404 requireCommunityMember returns (401/403 are its
-    // other outcomes), and it only ever fires while impersonating — so the 401
-    // and the non-member 403 signals pass through unchanged.
+    // J3-2: collapse EVERY 404 requireCommunityMember can return into the SAME
+    // lesson-not-found body. Otherwise an impersonating leader can distinguish
+    // "published lesson in another community" (the reconcile 404) from "no such
+    // lesson" (the read-check 404) and enumerate which opaque lesson ids are
+    // published in OTHER communities. Two 404s now flow through here — the
+    // impersonation reconcile mismatch and the `course_hidden` block gate — and
+    // collapsing both is required, not optional: a distinguishable
+    // `course_hidden` would turn this route into an oracle for which OTHER
+    // communities have hidden their course. The 401 and the non-member 403
+    // signals pass through unchanged.
     if (error.status === 404) {
       return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
     }
     return error;
+  }
+
+  // Org-wide MASTER gate — outranks the member block above. Same 404 shape as
+  // the existence check so this stays indistinguishable to a non-member.
+  const disabled = await refuseHiddenNavFeature(
+    lesson.module.course.brandId,
+    memberId!,
+    navFeatureKeyForCourseKind(lesson.module.course.kind),
+  );
+  if (disabled) {
+    return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
   }
 
   // Only now — for a PROVEN member of this lesson's community — resolve which

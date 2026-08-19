@@ -28,7 +28,7 @@
  *       creator group → RED.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, cleanup } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 
 const mockUseSession = vi.hoisted(() => vi.fn());
 vi.mock("next-auth/react", () => ({
@@ -124,6 +124,13 @@ describe("unified settings — facet matrix (present AND absent groups)", () => 
     expect(visibleGroups()).toEqual({
       creator: true,
       card: true,
+      brand: false,
+      community: false,
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "Brand" }));
+    expect(visibleGroups()).toEqual({
+      creator: false,
+      card: false,
       brand: true,
       community: false,
     });
@@ -135,6 +142,13 @@ describe("unified settings — facet matrix (present AND absent groups)", () => 
     expect(visibleGroups()).toEqual({
       creator: true,
       card: true,
+      brand: false,
+      community: false,
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "Community" }));
+    expect(visibleGroups()).toEqual({
+      creator: false,
+      card: false,
       brand: false,
       community: true,
     });
@@ -156,6 +170,13 @@ describe("unified settings — facet matrix (present AND absent groups)", () => 
     render(<SettingsPage />);
     expect(visibleGroups()).toEqual({
       creator: true,
+      card: false,
+      brand: false,
+      community: false,
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "Brand" }));
+    expect(visibleGroups()).toEqual({
+      creator: false,
       card: false,
       brand: true,
       community: false,
@@ -222,11 +243,19 @@ describe("unified settings — order, growth, and loading", () => {
   it("orders creator group ABOVE the brand group, with the disable card between (#820)", () => {
     stubSession({ role: "BRAND", orgType: "BRAND", isCreatorEnabled: true });
     render(<SettingsPage />);
-    const markers = screen.getAllByTestId(
-      /creator-group|creator-account-card|brand-group/,
+    expect(screen.getAllByRole("tab").map((el) => el.textContent)).toEqual([
+      "Creator",
+      "Brand",
+    ]);
+    const creatorMarkers = screen.getAllByTestId(
+      /creator-group|creator-account-card/,
     );
-    const order = markers.map((m) => m.getAttribute("data-testid"));
-    expect(order).toEqual(["creator-group", "creator-account-card", "brand-group"]);
+    expect(creatorMarkers.map((m) => m.getAttribute("data-testid"))).toEqual([
+      "creator-group",
+      "creator-account-card",
+    ]);
+    fireEvent.click(screen.getByRole("tab", { name: "Brand" }));
+    expect(screen.getByTestId("brand-group")).toBeTruthy();
   });
 
   it("enabling the creator account GROWS the page: brand-only owner gains the creator group + card", () => {
@@ -245,9 +274,11 @@ describe("unified settings — order, growth, and loading", () => {
     expect(visibleGroups()).toEqual({
       creator: true,
       card: true,
-      brand: true,
+      brand: false,
       community: false,
     });
+    fireEvent.click(screen.getByRole("tab", { name: "Brand" }));
+    expect(visibleGroups().brand).toBe(true);
   });
 
   it("shows a spinner (no groups) while the session is loading", () => {

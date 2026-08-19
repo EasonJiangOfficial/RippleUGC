@@ -7,15 +7,18 @@
  *
  * Returns a bare `CommunityLeaderboardEntry[]` so the shared
  * `components/brand/Leaderboard.tsx` can consume it via its `apiPath` prop.
- * The TOP rows additionally carry per-platform @handles (`accounts`) for the
- * top-5 card leaderboard — community-scoped (all the member's connected
- * accounts, never another member's), no emails, no money.
+ * The TOP rows additionally carry per-platform @handles (`accounts`) —
+ * community-scoped (all the member's connected accounts, never another
+ * member's), no emails, no money. The leaderboard VIEWS stopped rendering
+ * these on 2026-08-08 (owner: "I only wanted the usernames removed"); the
+ * payload keeps them.
  * Money-free by type. Guarded by `requireCommunityLeader()`. An invalid
  * `window` value is a 400. See docs/plans/community-feature.md.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireCommunityLeader } from "@/lib/community/auth";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 import { attachLeaderboardAccounts } from "@/lib/community/dashboard/leaderboard-accounts";
 import {
   getCommunityMemberIds,
@@ -28,6 +31,9 @@ const windowSchema = z.enum(["7d", "30d", "all"]);
 export async function GET(req: NextRequest) {
   const leader = await requireCommunityLeader();
   if (leader.error) return leader.error;
+
+  const disabled = await refuseHiddenNavFeature(leader.communityId, leader.userId, "leaderboard");
+  if (disabled) return disabled;
 
   const parsed = windowSchema.safeParse(
     req.nextUrl.searchParams.get("window") ?? "all",

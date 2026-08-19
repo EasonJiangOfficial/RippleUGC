@@ -20,6 +20,8 @@
  * remount subtrees per render — known flake source), matching the sibling
  * sidebar test files.
  */
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -334,5 +336,66 @@ describe("Sidebar · Join Discord card · dismiss via the CTA itself", () => {
         }),
       );
     });
+  });
+});
+
+/**
+ * ═══ V2.1 TREATMENT (owner gate, Wave 2 review) ═══════════════════════════
+ * Reviewing the redesign against real screenshots, this card was the single
+ * highest-chroma object on the page in dark mode: a `rounded-xl` blurple→indigo
+ * GRADIENT with `shadow-sm`, a hover lift and `active:scale`. V2.1 sets
+ * `--radius: 0`, uses no gradients, and expresses depth structurally.
+ *
+ * The brand colour itself is NOT the defect and is deliberately retained —
+ * platform brand hues are frozen by the same rule that keeps YouTube red out
+ * of `--color-danger`. What changed is the treatment: the blurple moved from a
+ * full-bleed fill to the 2px inset accent edge and the mark.
+ */
+describe("JoinDiscordCard — V2.1 treatment", () => {
+  // cwd-relative, NOT `new URL(..., import.meta.url)`: this file runs in the
+  // jsdom environment, where import.meta.url is not a file: URL and readFileSync
+  // throws "The URL must be of scheme file".
+  const raw = readFileSync(
+    path.resolve(process.cwd(), "components/layout/JoinDiscordCard.tsx"),
+    "utf8",
+  );
+  // Strip comments BEFORE matching. The first version of these guards failed
+  // on the component's own docblock, which described the removed treatment in
+  // prose — the same trap that once made the animate-spin ban match the
+  // comment explaining the ban. Only real code counts.
+  const source = raw
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\{\/\*[\s\S]*?\*\/\}/g, "")
+    .replace(/^\s*\/\/.*$/gm, "");
+
+  it("read the component (guards the guard)", () => {
+    expect(source.length).toBeGreaterThan(1000);
+  });
+
+  it("uses no gradient", () => {
+    expect(source).not.toMatch(/bg-gradient-to-|from-\[#|via-\[#|to-\[#/);
+  });
+
+  it("uses no shadow-as-depth and no rounded corners", () => {
+    // `shadow-[inset_…]` IS the V2.1 accent-edge idiom and is allowed; a
+    // drop shadow (shadow-sm/md/lg) is not.
+    expect(source).not.toMatch(/shadow-(sm|md|lg|xl)\b/);
+    expect(source).not.toMatch(/rounded-(xl|lg|md|full)\b/);
+  });
+
+  it("does not animate position or scale on hover/press", () => {
+    expect(source).not.toMatch(/hover:-?translate-|active:scale-|hover:brightness-/);
+  });
+
+  it("KEEPS Discord's brand colour, as the accent edge and the mark", () => {
+    // Losing the brand entirely would be the opposite error — a Discord CTA
+    // should read as Discord.
+    expect(source).toContain("#5865F2");
+    expect(source).toContain("shadow-[inset_2px_0_0_#5865F2]");
+  });
+
+  it("sits on the shared surface + hairline tokens like the other footer cards", () => {
+    expect(source).toContain("border-[var(--hairline)]");
+    expect(source).toContain("bg-[var(--surface-secondary)]");
   });
 });

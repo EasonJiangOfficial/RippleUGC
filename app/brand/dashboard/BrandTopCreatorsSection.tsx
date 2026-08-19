@@ -195,6 +195,7 @@ export function BrandTopCreators({ fetchTopCreators }: BrandTopCreatorsProps) {
       accent="var(--chart-3)"
       height="auto"
       delay={0.05}
+      cardKey="topCreators"
       action={
         <SegmentedTabs
           options={RANGE_TABS}

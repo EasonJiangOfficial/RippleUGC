@@ -205,6 +205,7 @@ export function LatestPostsSection({
       accent="var(--chart-videos)"
       height="auto"
       delay={0.05}
+      cardKey="latestPosts"
       action={
         <CampaignFilterSelect
           options={campaignOptions}

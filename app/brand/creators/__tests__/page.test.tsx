@@ -44,25 +44,47 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
 }));
 
+const { readOnly } = vi.hoisted(() => ({ readOnly: { value: false } }));
 vi.mock("@/components/ImpersonationBanner", () => ({
-  useImpersonation: () => ({ readOnly: false }),
+  useImpersonation: () => ({ readOnly: readOnly.value }),
 }));
 
 // Children irrelevant to the load/retry mechanics — render markers only.
-vi.mock("@/components/brand/InviteCreatorsCard", () => ({
-  InviteCreatorsCard: () => <div data-testid="invite-card" />,
+// The shared invite card (components/org/OrgInviteCreatorsCard) owns the
+// campaign invite-code fetch now, so the marker also reports a code up the
+// way the real card does: the empty-state "Copy Invite Code" CTA reads it.
+vi.mock("@/components/org/OrgInviteCreatorsCard", () => ({
+  OrgInviteCreatorsCard: ({
+    orgKind,
+    onCodeChange,
+  }: {
+    orgKind: string;
+    onCodeChange?: (code: string | null) => void;
+  }) => {
+    const React = require("react");
+    React.useEffect(() => {
+      onCodeChange?.("CODE1234");
+    }, [onCodeChange]);
+    return <div data-testid="invite-card">{orgKind}</div>;
+  },
 }));
-vi.mock("@/components/brand/BrandCreatorsLeaderboard", () => ({
-  BrandCreatorsLeaderboard: ({
+// The SHARED roster (components/org/OrgCreatorsRoster) — the exact component
+// /community/creators renders. Irrelevant to this file's load/retry mechanics,
+// so it renders as a marker that still exposes the two callbacks the page owns.
+// `showEarnings` is echoed so the brand lens's money opt-in stays visible here.
+vi.mock("@/components/org/OrgCreatorsRoster", () => ({
+  OrgCreatorsRoster: ({
     creators,
     onRemove,
     onStatusChange,
+    showEarnings,
   }: {
     creators: Array<{ id: string }>;
     onRemove?: (id: string) => void;
     onStatusChange?: (id: string, statusId: string | null) => void;
+    showEarnings?: boolean;
   }) => (
-    <div data-testid="leaderboard">
+    <div data-testid="roster" data-show-earnings={String(showEarnings ?? false)}>
       {creators.length}
       {creators.map((c) => (
         <div key={c.id}>
@@ -136,10 +158,42 @@ function creatorsCalls(fn: ReturnType<typeof vi.fn>): number {
 
 beforeEach(() => {
   vi.unstubAllGlobals();
+  readOnly.value = false;
+});
+
+/**
+ * The invite surface is OWNER-ONLY in effect: /api/brand/invites and
+ * /api/brand/campaign/regenerate-code are guarded for the org, and a
+ * "view as" session acts as the MEMBER. The brand roster used to render its
+ * invite card unconditionally (only the community roster gated it), so an
+ * impersonating leader saw controls whose API would reject them. Both
+ * rosters honour the gate now — the community half is pinned in
+ * app/community/creators/__tests__/page.test.tsx.
+ */
+describe("BrandCreatorsPage · the invite card is hidden in a view-as session", () => {
+  it("renders the invite card in a normal session", async () => {
+    mockFetch(async () => ({ ok: true, json: async () => ({ creators: [] }) }));
+    renderPage();
+    expect(await screen.findByTestId("invite-card")).toBeInTheDocument();
+  });
+
+  it("hides it while impersonating (read-only)", async () => {
+    readOnly.value = true;
+    mockFetch(async () => ({ ok: true, json: async () => ({ creators: [] }) }));
+    renderPage();
+    // The page itself still renders (the empty state proves the load ran).
+    expect(await screen.findByText(/no creators yet/i)).toBeInTheDocument();
+    expect(screen.queryByTestId("invite-card")).toBeNull();
+    readOnly.value = false;
+  });
 });
 
 describe("BrandCreatorsPage · member status tenant context", () => {
   it("uses brand-scoped URLs for definitions and assignment", async () => {
+    // The status control moved off the roster card and into the Tracker
+    // view's Notes dropdown (owner, 2026-08-14). CreatorTracker renders for
+    // real here (it is NOT mocked in this file), so the fixture needs a
+    // `tracker` field or the real component crashes reading `c.tracker`.
     const creator = {
       id: "c1",
       name: "Casey",
@@ -154,14 +208,28 @@ describe("BrandCreatorsPage · member status tenant context", () => {
       joinedAt: new Date().toISOString(),
       publicProfileUrl: null,
       status: null,
+      latestEntry: null,
+      tracker: {
+        light: null,
+        startDate: null,
+        milestone: null,
+        notes: null,
+        phase: null,
+      },
     };
     const fn = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       const u = String(url);
       if (u.includes("/api/brand/campaign")) {
         return { ok: true, json: async () => ({ inviteCode: "CODE1234" }) };
       }
+      if (u.includes("/api/brand/creators/c1/info")) {
+        return { ok: true, json: async () => ({ info: {}, email: null }) };
+      }
       if (u.includes("/api/brand/creators")) {
         return { ok: true, json: async () => ({ creators: [creator] }) };
+      }
+      if (u.startsWith("/api/org/tracker-phases")) {
+        return { ok: true, json: async () => ({ phases: [] }) };
       }
       if (u.startsWith("/api/org/member-statuses")) {
         return {
@@ -179,7 +247,19 @@ describe("BrandCreatorsPage · member status tenant context", () => {
     vi.stubGlobal("fetch", fn);
 
     renderPage();
-    fireEvent.click(await screen.findByText("status-c1"));
+
+    // Switch to the Tracker view, then open Casey's Notes dropdown — the
+    // status control now lives there instead of on the roster card.
+    fireEvent.click(await screen.findByRole("tab", { name: /tracker/i }));
+    const notesSummary = (await screen.findByText("Add notes")).closest(
+      "summary",
+    )!;
+    fireEvent.click(notesSummary);
+
+    const statusSelect = await screen.findByRole("combobox", {
+      name: /set status for casey/i,
+    });
+    fireEvent.change(statusSelect, { target: { value: "s1" } });
 
     await waitFor(() => {
       expect(

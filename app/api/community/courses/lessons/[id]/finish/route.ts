@@ -34,6 +34,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireCommunityMember } from "@/lib/community/member-access";
+import { memberBlockForCourseKind, skipLessonVideoFinishGate, navFeatureKeyForCourseKind } from "@/lib/community/course-kind";
 import {
   canFinishLesson,
   getLessonForPlayback,
@@ -42,6 +43,7 @@ import {
 } from "@/lib/community/courses";
 import { recomputeLessonStepsForMember } from "@/lib/community/roadmap";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 async function postHandler(
   _req: NextRequest,
@@ -56,8 +58,23 @@ async function postHandler(
     return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
   }
 
-  const { memberId, error } = await requireCommunityMember(lesson.module.course.brandId);
+  // Course block off for this org's members → 404, same as a missing lesson
+  // (owner, 2026-08-08; see lib/org/member-blocks.ts).
+  const { memberId, error } = await requireCommunityMember(
+    lesson.module.course.brandId,
+    { block: memberBlockForCourseKind(lesson.module.course.kind) },
+  );
   if (error) return error;
+
+  // Org-wide MASTER gate — outranks the member block above.
+  const disabled = await refuseHiddenNavFeature(
+    lesson.module.course.brandId,
+    memberId!,
+    navFeatureKeyForCourseKind(lesson.module.course.kind),
+  );
+  if (disabled) {
+    return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
+  }
 
   const progress = await getLessonProgressState(id, memberId);
 
@@ -68,7 +85,10 @@ async function postHandler(
     return NextResponse.json({ finished: true, alreadyFinished: true, completedSteps: [] });
   }
 
-  if (!canFinishLesson(lesson, progress)) {
+  const finishUnlocked = skipLessonVideoFinishGate(lesson.module.course.kind)
+    ? lessonHasContent(lesson)
+    : canFinishLesson(lesson, progress);
+  if (!finishUnlocked) {
     return NextResponse.json(
       {
         error: "Watch to the end of the video before marking this lesson finished.",

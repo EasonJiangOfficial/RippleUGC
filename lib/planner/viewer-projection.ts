@@ -11,7 +11,7 @@
  * exported so it can be unit-tested with plain objects.
  */
 import { Prisma } from "@prisma/client";
-import { getPublicUrl } from "@/lib/storage";
+import { getPublicUrlSafe } from "@/lib/media/safe-url";
 import type {
   ViewerEditorState,
   ViewerPlanner,
@@ -99,16 +99,6 @@ export interface ProjectableScheduledPost {
   } | null;
 }
 
-/** Safely derive a public URL for a storage path (never throws). */
-function safePublicUrl(path: string | null | undefined): string | null {
-  if (!path) return null;
-  try {
-    return getPublicUrl(path);
-  } catch {
-    return null;
-  }
-}
-
 function coerceEditorState(raw: string): ViewerEditorState {
   return raw === "IN_PROGRESS" || raw === "DONE" ? raw : "NOT_STARTED";
 }
@@ -144,8 +134,8 @@ export function projectViewerPost(
           id: row.video.id,
           filename: row.video.filename,
           durationSec: row.video.durationSec,
-          thumbnailUrl: safePublicUrl(row.video.thumbnailPath),
-          url: includeVideoUrl ? safePublicUrl(row.video.storagePath) : null,
+          thumbnailUrl: getPublicUrlSafe(row.video.thumbnailPath),
+          url: includeVideoUrl ? getPublicUrlSafe(row.video.storagePath) : null,
         }
       : null,
     referenceVideoType: row.referenceVideoType,

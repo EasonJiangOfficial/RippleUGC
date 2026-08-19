@@ -36,6 +36,14 @@ const mocks = vi.hoisted(() => {
       findUnique: vi.fn(async () => null),
       updateMany: vi.fn(async () => ({ count: 0 })),
     },
+    // Kept on the mock ON PURPOSE even though nothing calls it any more: the
+    // seat-departure reminder cleanup was REMOVED on 2026-08-09 (reminders are
+    // the ORG's now, so a departing author leaves them behind), and the
+    // assertions below prove that by watching this exact spy. Delete the spy and
+    // those become unfalsifiable.
+    creatorReminder: {
+      deleteMany: vi.fn(async () => ({ count: 0 })),
+    },
     $queryRaw: vi.fn(async () => []),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     $transaction: vi.fn(async (fn: (tx: any) => unknown) => fn(prisma)),
@@ -375,7 +383,7 @@ describe("changeTeamRole", () => {
     expect(mocks.prisma.editTask.updateMany).not.toHaveBeenCalled();
   });
 
-  it("PROMOTING a MANAGER → EDITOR does NOT detach (was never an editor)", async () => {
+  it("PROMOTING a MANAGER → EDITOR does NOT detach EDITOR TASKS (was never an editor)", async () => {
     mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
       brandId: ORG_ID,
       userId: "coach-1",
@@ -391,8 +399,129 @@ describe("changeTeamRole", () => {
     const result = await changeTeamRole(ORG_ID, "m-mgr", "EDITOR");
 
     expect(result.status).toBe("updated");
-    expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
+    // The editor-task detach is still skipped — that was, and remains, the point
+    // of this test.
     expect(mocks.prisma.editTask.findMany).not.toHaveBeenCalled();
+    expect(mocks.prisma.editTask.updateMany).not.toHaveBeenCalled();
+  });
+
+  /**
+   * INVERTED AGAIN, 2026-08-09 — and this is the SECOND inversion of the same
+   * assertion, so read the whole history before touching it:
+   *
+   *   v1  "MANAGER → EDITOR opens no transaction at all"      (before PR #1272)
+   *   v2  "DEMOTING a MANAGER → EDITOR deletes that manager's reminders for
+   *        THIS org, atomically"                              (PR #1272)
+   *   v3  THIS — the demotion deletes NOTHING.
+   *
+   * v2 existed for one stated reason: reminders were PRIVATE TO THEIR AUTHOR, so
+   * a demoted manager's rows became unreachable by them AND had never been
+   * reachable by anyone else — invisible, undeletable notes about named
+   * students. THAT REASON IS NOW FALSE. Reminders are org-visible (owner,
+   * 2026-08-09: "it should just show the reminder to whoever is logged in"), so
+   * the rows stay on every remaining manager's dashboard, still attributed, and
+   * the team still wants the work done. Deleting them would be silent loss of
+   * the ORG's data triggered by one person's role change.
+   *
+   * detachEditorFromOrg is deliberately NOT changed by the same reasoning: an
+   * unclaimed edit task must return to the pool or nobody can pick it up. A
+   * reminder has no such claim.
+   */
+  it("*** DEMOTING a MANAGER → EDITOR deletes NO reminders — the team still wants them ***", async () => {
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+      brandId: ORG_ID,
+      userId: "coach-1",
+      role: "MANAGER",
+    });
+    mocks.prisma.brandTeamMember.update.mockResolvedValue({
+      id: "m-mgr",
+      userId: "coach-1",
+      role: "EDITOR",
+      user: { name: "Coach", email: "c@example.com", image: null },
+    });
+
+    const result = await changeTeamRole(ORG_ID, "m-mgr", "EDITOR");
+
+    expect(result.status).toBe("updated");
+    expect(mocks.prisma.creatorReminder.deleteMany).not.toHaveBeenCalled();
+    // ...and with nothing left to make atomic alongside the role write, the
+    // demotion is a plain update again (MANAGER was never an editor, so there is
+    // no editor-task detach either). This is v1's assertion, back on its merits.
+    expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("MANAGER → OWNER deletes no reminders either", async () => {
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+      brandId: ORG_ID,
+      userId: "coach-1",
+      role: "MANAGER",
+    });
+    mocks.prisma.brandTeamMember.update.mockResolvedValue({
+      id: "m-mgr",
+      userId: "coach-1",
+      role: "OWNER",
+      user: { name: "Coach", email: "c@example.com", image: null },
+    });
+
+    const result = await changeTeamRole(ORG_ID, "m-mgr", "OWNER");
+
+    expect(result.status).toBe("updated");
+    expect(mocks.prisma.creatorReminder.deleteMany).not.toHaveBeenCalled();
+    expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("EDITOR → VA runs no reminder cleanup", async () => {
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+      brandId: ORG_ID,
+      userId: "editor-1",
+      role: "EDITOR",
+    });
+    mocks.prisma.brandTeamMember.findFirst.mockResolvedValue(null);
+    mocks.prisma.brandTeamMember.update.mockResolvedValue({
+      id: "m-ed",
+      userId: "editor-1",
+      role: "VA",
+      user: { name: "Ed", email: "e@example.com", image: null },
+    });
+
+    const result = await changeTeamRole(ORG_ID, "m-ed", "VA");
+
+    expect(result.status).toBe("updated");
+    expect(mocks.prisma.creatorReminder.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("*** NO role change, in EITHER direction, ever deletes a reminder ***", async () => {
+    // Derived from the real role list rather than a hand-picked pair, so a role
+    // added later is covered without anyone remembering to extend this.
+    const ROLES = ["OWNER", "MANAGER", "EDITOR", "HEAD_EDITOR", "VA"] as const;
+    for (const from of ROLES) {
+      for (const to of ROLES) {
+        if (from === to) continue;
+        vi.clearAllMocks();
+        mocks.prisma.$transaction.mockImplementation(
+          async (fn: (tx: unknown) => unknown) => fn(mocks.prisma),
+        );
+        mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+          brandId: ORG_ID,
+          userId: "u-1",
+          role: from,
+        });
+        mocks.prisma.brandTeamMember.findFirst.mockResolvedValue(null);
+        mocks.prisma.brandTeamMember.update.mockResolvedValue({
+          id: "m-1",
+          userId: "u-1",
+          role: to,
+          user: { name: "U", email: "u@example.com", image: null },
+        });
+        mocks.prisma.editTask.findMany.mockResolvedValue([]);
+
+        await changeTeamRole(ORG_ID, "m-1", to);
+        expect(
+          mocks.prisma.creatorReminder.deleteMany,
+          `${from} -> ${to} must not delete reminders`,
+        ).not.toHaveBeenCalled();
+      }
+    }
   });
 });
 
@@ -696,6 +825,107 @@ describe("removeTeamMember", () => {
     expect(mocks.prisma.brandTeamMember.delete).toHaveBeenCalledWith({
       where: { id: "m-1" },
     });
+  });
+
+  /**
+   * ── INVERTED 2026-08-09 ───────────────────────────────────────────────────
+   * These three tests asserted that removing a seat DELETED that user's
+   * reminders for the org ("deletes the departing user's reminders for THIS org,
+   * in the same transaction" / "scopes the reminder cleanup to THIS org").
+   *
+   * The justification was explicit and is quoted in the old code: reminders were
+   * private to their author, so a departed seat left "rows nobody — not even the
+   * author — can ever reach again". Once reminders became ORG-VISIBLE (owner,
+   * 2026-08-09: "it should just show the reminder to whoever is logged in") that
+   * premise is simply untrue: every remaining manager still sees the row, still
+   * knows who set it, and still has the check-in to do. So the cleanup was
+   * removed along with lib/org/reminder-seat-cleanup.ts, and these assert the
+   * opposite — inverted rather than deleted, so the reversal is legible.
+   *
+   * A reminder is now treated exactly like a ProgressLogEntry the departing
+   * person wrote: it belongs to the ORG and it stays.
+   */
+  it("*** does NOT delete the departing user's reminders — they are the ORG's ***", async () => {
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+      brandId: ORG_ID,
+      userId: "u-2",
+      role: "MANAGER",
+    });
+    mocks.prisma.brandTeamMember.delete.mockResolvedValue({});
+
+    expect(await removeTeamMember(ORG_ID, "m-1", "acting")).toEqual({
+      status: "removed",
+    });
+    expect(mocks.prisma.creatorReminder.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("*** removes NO reminder for ANY seat role ***", async () => {
+    // Derived over the whole role list rather than one hand-picked seat: the old
+    // cleanup was UNCONDITIONAL ("any seat may have held org authority at some
+    // point"), so its removal has to be proven unconditional too.
+    for (const role of ["OWNER", "MANAGER", "EDITOR", "HEAD_EDITOR", "VA"] as const) {
+      vi.clearAllMocks();
+      mocks.prisma.$transaction.mockImplementation(
+        async (fn: (tx: unknown) => unknown) => fn(mocks.prisma),
+      );
+      mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+        brandId: ORG_ID,
+        userId: "u-2",
+        role,
+      });
+      mocks.prisma.brandTeamMember.delete.mockResolvedValue({});
+      mocks.prisma.editTask.findMany.mockResolvedValue([]);
+
+      await removeTeamMember(ORG_ID, "m-1", "acting");
+      expect(
+        mocks.prisma.creatorReminder.deleteMany,
+        `removing a ${role} seat must not delete reminders`,
+      ).not.toHaveBeenCalled();
+    }
+  });
+
+  it("still deletes the SEAT itself — only the reminder cleanup went away", async () => {
+    // Guards against "the cleanup was removed by deleting the whole
+    // transaction", which would also have stopped the editor-task detach.
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+      brandId: ORG_ID,
+      userId: "u-2",
+      role: "EDITOR",
+    });
+    mocks.prisma.brandTeamMember.delete.mockResolvedValue({});
+    mocks.prisma.editTask.findMany.mockResolvedValue([]);
+
+    await removeTeamMember(ORG_ID, "m-1", "acting");
+
+    expect(mocks.prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(mocks.prisma.brandTeamMember.delete).toHaveBeenCalledWith({
+      where: { id: "m-1" },
+    });
+    // The editor detach is a DIFFERENT case and still runs: an unclaimed task
+    // must return to the pool or nobody can pick it up.
+    expect(mocks.prisma.editTask.findMany).toHaveBeenCalled();
+  });
+
+  it("does NOT touch reminders when the removal is refused (not-found / self)", async () => {
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+      brandId: "other-org",
+      userId: "u-2",
+      role: "MANAGER",
+    });
+    expect(await removeTeamMember(ORG_ID, "m-1", "acting")).toEqual({
+      status: "not-found",
+    });
+
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+      brandId: ORG_ID,
+      userId: "acting",
+      role: "MANAGER",
+    });
+    expect(await removeTeamMember(ORG_ID, "m-1", "acting")).toEqual({
+      status: "self",
+    });
+
+    expect(mocks.prisma.creatorReminder.deleteMany).not.toHaveBeenCalled();
   });
 
   // ── DE1: removing an editor seat detaches their CLAIMED pool tasks ─────────

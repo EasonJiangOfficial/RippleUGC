@@ -33,7 +33,7 @@ vi.mock("@/lib/community/auth", () => ({
 
 const mockPrisma = vi.hoisted(() => ({
   brandMembership: { findMany: vi.fn() },
-  user: { findMany: vi.fn() },
+  user: { findMany: vi.fn(), findUnique: vi.fn() },
   scheduledPost: { findMany: vi.fn() },
   campaign: { findMany: vi.fn() },
   payment: { groupBy: vi.fn() },
@@ -41,6 +41,7 @@ const mockPrisma = vi.hoisted(() => ({
   postTarget: { findMany: vi.fn() },
   // @handle decoration for the TOP leaderboard rows (attachLeaderboardAccounts).
   connectedAccount: { findMany: vi.fn() },
+  brandTeamMember: { findUnique: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 

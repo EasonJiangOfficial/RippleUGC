@@ -7,10 +7,14 @@ const mockPrisma = vi.hoisted(() => ({
 const mockGetEditorSelfPerformance = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
-vi.mock("@/lib/editor/analytics", () => ({
-  getEditorSelfPerformance: (...args: unknown[]) =>
-    mockGetEditorSelfPerformance(...args),
-}));
+vi.mock("@/lib/editor/analytics", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/editor/analytics")>();
+  return {
+    ...actual,
+    getEditorSelfPerformance: (...args: unknown[]) =>
+      mockGetEditorSelfPerformance(...args),
+  };
+});
 
 import {
   getEditorDashboard,

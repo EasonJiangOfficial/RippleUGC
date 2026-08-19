@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   createOrRotateTeamInvite: vi.fn(),
   listTeamInvites: vi.fn(),
   revokeTeamInvite: vi.fn(),
+  refuseHiddenNavFeature: vi.fn(),
 }));
 
 vi.mock("@/lib/community/auth", () => ({
@@ -25,6 +26,9 @@ vi.mock("@/lib/team/invite-link", () => ({
   createOrRotateTeamInvite: mocks.createOrRotateTeamInvite,
   listTeamInvites: mocks.listTeamInvites,
   revokeTeamInvite: mocks.revokeTeamInvite,
+}));
+vi.mock("@/lib/org/nav-feature-guard", () => ({
+  refuseHiddenNavFeature: (...a: unknown[]) => mocks.refuseHiddenNavFeature(...a),
 }));
 
 import { GET, POST, DELETE } from "@/app/api/community/team/invite-link/route";
@@ -73,6 +77,7 @@ beforeEach(() => {
   mocks.createOrRotateTeamInvite.mockResolvedValue({ id: "ti-1", token: "tok" });
   mocks.listTeamInvites.mockResolvedValue([]);
   mocks.revokeTeamInvite.mockResolvedValue(true);
+  mocks.refuseHiddenNavFeature.mockResolvedValue(null);
 });
 
 describe("community invite-link auth", () => {

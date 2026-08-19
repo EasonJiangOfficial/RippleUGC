@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 export async function GET(req: NextRequest) {
   // READ: any team member (owner OR manager) of the brand may view the
@@ -8,6 +9,9 @@ export async function GET(req: NextRequest) {
   // — NOT the caller's userId (a team member never owns the campaign row).
   const brand = await requireBrandSession();
   if (brand.error) return brand.error;
+
+  const disabled = await refuseHiddenNavFeature(brand.brandId!, brand.userId!, "leaderboard");
+  if (disabled) return disabled;
 
   const campaignId = req.nextUrl.searchParams.get("campaignId");
   if (!campaignId) {

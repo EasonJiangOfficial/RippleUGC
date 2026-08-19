@@ -38,8 +38,10 @@
  *    only. It is the DISABLE home; the enable home is the sidebar "Add creator
  *    account" button, which hides itself once enabled — so the two never overlap.
  */
+import { useState } from "react";
 import { useSession } from "next-auth/react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { cn } from "@/lib/utils";
 import { CreatorSettingsSections } from "@/components/settings/CreatorSettingsSections";
 import { BrandSettingsSections } from "@/components/settings/BrandSettingsSections";
 import { CommunitySettingsSections } from "@/components/settings/CommunitySettingsSections";
@@ -59,8 +61,11 @@ interface SettingsSessionUser {
   teamMemberships?: { orgType?: string; role?: string }[];
 }
 
+type SettingsFacet = "creator" | "community" | "brand";
+
 export default function SettingsPage() {
   const { data: session, status } = useSession();
+  const [facet, setFacet] = useState<SettingsFacet | null>(null);
 
   if (status === "loading") {
     return (
@@ -107,8 +112,21 @@ export default function SettingsPage() {
   // Disable-home for the creator opt-in — only when already enabled.
   const showCreatorAccountCard = role === "BRAND" && user?.isCreatorEnabled === true;
 
+  const facets: { id: SettingsFacet; label: string }[] = [];
+  if (showCreator) facets.push({ id: "creator", label: "Creator" });
+  if (showCommunity) facets.push({ id: "community", label: "Community" });
+  if (showBrand) facets.push({ id: "brand", label: "Brand" });
+  // Editor tab omitted: there are no editor settings cards (do not invent,
+  // do not show an empty tab).
+
+  const active =
+    facet && facets.some((f) => f.id === facet) ? facet : (facets[0]?.id ?? null);
+
   return (
-    <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500 max-w-3xl">
+    <div
+      data-testid="settings-page"
+      className="mx-auto w-full max-w-6xl space-y-5 animate-in fade-in slide-in-from-bottom-4 duration-500"
+    >
       <div>
         <h1 className="text-2xl font-bold text-themed">Settings</h1>
         <p className="mt-2 text-themed-muted">
@@ -116,10 +134,47 @@ export default function SettingsPage() {
         </p>
       </div>
 
-      {showCreator && <CreatorSettingsSections />}
-      {showCreatorAccountCard && <CreatorAccountCard />}
-      {showBrand && <BrandSettingsSections isOwner={isBrandOwner} />}
-      {showCommunity && <CommunitySettingsSections isOwner={isCommunityOwner} />}
+      {facets.length > 1 && (
+        <div
+          role="tablist"
+          aria-label="Settings sections"
+          className="flex flex-wrap gap-1 border-b border-themed"
+        >
+          {facets.map((f) => {
+            const selected = active === f.id;
+            return (
+              <button
+                key={f.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => setFacet(f.id)}
+                className={cn(
+                  "min-h-11 cursor-pointer px-4 py-2.5 text-sm font-medium transition-colors",
+                  selected
+                    ? "border-b-2 border-[var(--color-primary)] text-themed"
+                    : "border-b-2 border-transparent text-themed-muted hover:text-themed",
+                )}
+              >
+                {f.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {active === "creator" && (
+        <>
+          {showCreator && <CreatorSettingsSections />}
+          {showCreatorAccountCard && <CreatorAccountCard />}
+        </>
+      )}
+      {active === "community" && showCommunity && (
+        <CommunitySettingsSections isOwner={isCommunityOwner} />
+      )}
+      {active === "brand" && showBrand && (
+        <BrandSettingsSections isOwner={isBrandOwner} />
+      )}
     </div>
   );
 }

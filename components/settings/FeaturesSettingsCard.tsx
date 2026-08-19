@@ -24,6 +24,7 @@ interface FeaturesShape {
   roadmapEnabled?: boolean;
   alertsEnabled?: boolean;
   opportunitiesEnabled?: boolean;
+  todosAndWeeklyGoalsEnabled?: boolean;
 }
 
 /**
@@ -54,6 +55,9 @@ export function FeaturesSettingsCard({
   const [roadmapEnabled, setRoadmapEnabled] = useState(true);
   const [alertsEnabled, setAlertsEnabled] = useState(true);
   const [opportunitiesEnabled, setOpportunitiesEnabled] = useState(true);
+  // Defaults TRUE — the owner's directive is "by default it should be on".
+  const [todosAndWeeklyGoalsEnabled, setTodosAndWeeklyGoalsEnabled] =
+    useState(true);
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
@@ -65,6 +69,7 @@ export function FeaturesSettingsCard({
         setRoadmapEnabled(raw.roadmapEnabled ?? true);
         setAlertsEnabled(raw.alertsEnabled ?? true);
         setOpportunitiesEnabled(raw.opportunitiesEnabled ?? true);
+        setTodosAndWeeklyGoalsEnabled(raw.todosAndWeeklyGoalsEnabled ?? true);
       })
       .catch(() => {
         /* leave defaults; the parent surfaces load errors for its own fields */
@@ -81,7 +86,14 @@ export function FeaturesSettingsCard({
       // opportunitiesEnabled is sent ONLY on the community surface — the brand
       // endpoint neither accepts nor persists it (codex round-2 finding 17). A
       // brand mount (showOpportunities=false) must never put it on the wire.
-      const body: FeaturesShape = { roadmapEnabled, alertsEnabled };
+      // todosAndWeeklyGoalsEnabled goes on the wire for BOTH lenses — unlike
+      // opportunitiesEnabled, both settings routes accept and persist it (the
+      // owner asked for the toggle on the brand side too).
+      const body: FeaturesShape = {
+        roadmapEnabled,
+        alertsEnabled,
+        todosAndWeeklyGoalsEnabled,
+      };
       if (showOpportunities) {
         body.opportunitiesEnabled = opportunitiesEnabled;
       }
@@ -99,6 +111,9 @@ export function FeaturesSettingsCard({
       const raw = (await res.json()) as FeaturesShape;
       setRoadmapEnabled(raw.roadmapEnabled ?? roadmapEnabled);
       setAlertsEnabled(raw.alertsEnabled ?? alertsEnabled);
+      setTodosAndWeeklyGoalsEnabled(
+        raw.todosAndWeeklyGoalsEnabled ?? todosAndWeeklyGoalsEnabled,
+      );
       if (showOpportunities) {
         setOpportunitiesEnabled(raw.opportunitiesEnabled ?? opportunitiesEnabled);
       }
@@ -113,31 +128,64 @@ export function FeaturesSettingsCard({
   };
 
   return (
-    <Card className="p-5">
-      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+    <Card className="p-4">
+      <div className="mb-3 flex items-center gap-2.5 border-b border-themed pb-3">
         <Sparkles className="h-5 w-5 text-blue-500 dark:text-blue-400" />
         <h2 className="text-base font-semibold text-themed">Features</h2>
         {disabled && <OwnerOnlyBadge className="ml-auto" />}
       </div>
+      <p
+        data-testid="features-org-kill-note"
+        className="mb-3 text-xs text-themed-dim"
+      >
+        Org-wide kill for the whole org — not the Creators / Team members
+        tabs. Off removes the product for everyone: nav, pages, emails, and
+        jobs. Use What people see to hide a thing that is still on.
+      </p>
 
-      <div className="space-y-5">
+      <div className="space-y-3">
+        <div
+          data-testid="settings-toggle-grid"
+          className="grid grid-cols-1 gap-2"
+        >
         <Toggle
           checked={roadmapEnabled}
           onChange={setRoadmapEnabled}
           disabled={disabled}
           tone="blue"
+          size="sm"
+          className="min-h-11 min-w-0 rounded-lg border border-themed px-2.5 py-1.5 !mx-0"
           testId="roadmap-enabled-toggle"
           label="Roadmap"
-          description="Turning this off removes Roadmap from the nav bar and takes it out of effect for your creators — no new step completions notify your team, and the roadmap pages become unavailable. Re-enabling instantly restores everything; nothing is deleted."
+          description="Org-wide kill, not the Creators / Team members tabs. Off removes Roadmap from every nav and takes it out of effect — no new step completions notify your team, and the roadmap pages become unavailable. Re-enabling instantly restores everything; nothing is deleted."
         />
         <Toggle
           checked={alertsEnabled}
           onChange={setAlertsEnabled}
           disabled={disabled}
           tone="blue"
+          size="sm"
+          className="min-h-11 min-w-0 rounded-lg border border-themed px-2.5 py-1.5 !mx-0"
           testId="alerts-enabled-toggle"
           label="Alerts"
-          description="Turning this off removes Alerts from the nav bar and takes it out of effect — the nightly trend evaluation stops generating alerts for your org, digest emails and Discord pings stop, and the Alerts page shows as disabled. Existing alerts are preserved; re-enabling restores the feed."
+          description="Org-wide kill for the whole org. Off removes Alerts from the nav and takes it out of effect — the nightly trend evaluation stops generating alerts, digest emails and Discord pings stop, and the Alerts page shows as disabled. Existing alerts are preserved; re-enabling restores the feed."
+        />
+        {/* ORG-WIDE To-Dos + Weekly Goals master toggle (owner, 2026-08-09:
+            "by default it should be on, you should be able to disable it for
+            everyone in settings"). Rendered on BOTH lenses — the brand and
+            community creator-detail pages mount the same member-ops card, so
+            the toggle has to exist on both. ONE toggle for the two features on
+            purpose: see lib/org/todos-weekly-goals.ts. */}
+        <Toggle
+          checked={todosAndWeeklyGoalsEnabled}
+          onChange={setTodosAndWeeklyGoalsEnabled}
+          disabled={disabled}
+          tone="blue"
+          size="sm"
+          className="min-h-11 min-w-0 rounded-lg border border-themed px-2.5 py-1.5 !mx-0"
+          testId="todos-weekly-goals-enabled-toggle"
+          label="To-dos & Weekly goals"
+          description="Org-wide kill for the whole org — not the Creators / Team members tabs. Off removes To-dos and Weekly goals for everyone: your creator-detail pages, member community view, and sidebar. Assigned to-dos and goals stop reaching members, daily reminder emails stop, and every to-do/weekly-goal route for this org stops answering. Members keep their own personal to-dos and goals. Nothing is deleted; re-enabling instantly restores everything."
         />
         {/* COMMUNITY-only — the brand mount passes showOpportunities=false so
             this toggle (and its opportunitiesEnabled field) never appear on the
@@ -148,13 +196,16 @@ export function FeaturesSettingsCard({
             onChange={setOpportunitiesEnabled}
             disabled={disabled}
             tone="blue"
+            size="sm"
+            className="min-h-11 min-w-0 rounded-lg border border-themed px-2.5 py-1.5 !mx-0"
             testId="opportunities-enabled-toggle"
             label="Opportunities"
-            description="Turning this off removes Opportunities from your nav bar and takes it out of effect — your creators can no longer browse or apply to opportunities, member referrals stop, and the board pages become unavailable. Existing posts and applications are preserved; re-enabling instantly restores everything."
+            description="Org-wide kill, not the Creators / Team members tabs. Off removes Opportunities from every nav and takes it out of effect — creators can no longer browse or apply, member referrals stop, and the board pages become unavailable. Existing posts and applications are preserved; re-enabling instantly restores everything."
           />
         )}
+        </div>
 
-        <div className="pt-1">
+        <div className="flex justify-end border-t border-themed pt-3">
           <Button
             variant="primary"
             size="sm"

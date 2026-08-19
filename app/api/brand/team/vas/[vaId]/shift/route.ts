@@ -53,6 +53,7 @@ import {
   vaShiftBodySchema,
   toWorkingHoursJson,
 } from "@/lib/ultra/va-profile-contract";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 /**
  * Resolve the acting brand manager's org, then confirm the target VA is one this
@@ -65,8 +66,10 @@ import {
 async function resolveEditableBrandVa(
   vaId: string,
 ): Promise<{ orgId: string } | { error: NextResponse }> {
-  const { orgId, error } = await requireOrgManager();
+  const { orgId, userId, error } = await requireOrgManager();
   if (error) return { error };
+  const disabled = await refuseHiddenNavFeature(orgId!, userId!, "vas");
+  if (disabled) return { error: disabled };
 
   const notFound = () =>
     NextResponse.json({ error: "VA not found" }, { status: 404 });

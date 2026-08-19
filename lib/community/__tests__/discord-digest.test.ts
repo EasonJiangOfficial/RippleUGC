@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // Mock prisma + every reuse helper buildCreatorDigest calls, so these tests
 // exercise the digest's OWN logic (delta math, trend classification, hasContent,
 // section rendering).
-const { prismaMock, viewStatsMock, leaderTodosMock, selfTodosMock, weeklyGoalsMock, roadmapMock } =
+const { prismaMock, viewStatsMock, leaderTodosMock, selfTodosMock, weeklyGoalsMock, roadmapMock, incomeMock } =
   vi.hoisted(() => ({
     prismaMock: {
       creatorViewSnapshot: { findMany: vi.fn() },
@@ -12,12 +12,18 @@ const { prismaMock, viewStatsMock, leaderTodosMock, selfTodosMock, weeklyGoalsMo
       creatorTrendAlert: { findMany: vi.fn().mockResolvedValue([]) },
       campaignMessaging: { findFirst: vi.fn() },
       creatorApprovalChannel: { findUnique: vi.fn(), findMany: vi.fn() },
+      // The digest resolves the org's To-Dos + Weekly Goals master toggle
+      // (owner, 2026-08-09) before it gathers sections. Default ENABLED here,
+      // which is the org default, so every pre-existing case is unchanged; the
+      // disabled direction gets its own case at the bottom of this file.
+      user: { findUnique: vi.fn() },
     },
     viewStatsMock: vi.fn(),
     leaderTodosMock: vi.fn(),
     selfTodosMock: vi.fn(),
     weeklyGoalsMock: vi.fn(),
     roadmapMock: vi.fn(),
+    incomeMock: vi.fn(),
   }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/brand-view-stats", () => ({ aggregateMemberViewStats: viewStatsMock }));
@@ -25,6 +31,7 @@ vi.mock("@/lib/community/creator-todos", () => ({ getCreatorTodosForLeader: lead
 vi.mock("@/lib/community/self-todos", () => ({ getSelfTodosForCreator: selfTodosMock }));
 vi.mock("@/lib/community/weekly-goals", () => ({ getWeeklyGoalsForCreator: weeklyGoalsMock }));
 vi.mock("@/lib/community/roadmap", () => ({ getMemberRoadmapProgressForLeader: roadmapMock }));
+vi.mock("@/lib/finances/creator-projection", () => ({ projectCreatorIncome: incomeMock }));
 vi.mock("@/lib/posts/ensure-daily-rows", () => ({
   ensureDailyRows: vi.fn().mockResolvedValue({ created: 0 }),
   localDayWindowUtc: vi.fn(() => ({
@@ -92,10 +99,16 @@ beforeEach(() => {
   vi.clearAllMocks();
   setViews(0, 0);
   prismaMock.creatorViewSnapshot.findMany.mockResolvedValue([]);
+  // Org's To-Dos + Weekly Goals master toggle — ON, the org default.
+  prismaMock.user.findUnique.mockResolvedValue({
+    todosAndWeeklyGoalsEnabled: true,
+  });
   leaderTodosMock.mockResolvedValue([]);
   selfTodosMock.mockResolvedValue([]);
   weeklyGoalsMock.mockResolvedValue([]);
   roadmapMock.mockResolvedValue(null);
+  // Underivable by default (no deals / no rate) — the honest default.
+  incomeMock.mockResolvedValue(null);
 });
 
 describe("formatCompact", () => {
@@ -188,7 +201,8 @@ describe("buildCreatorDigest", () => {
     const d = await buildCreatorDigest({ brandId: BID, creatorId: CID, now: NOW });
     expect(d.viewsDelta).toBe(300);
     expect(d.viewPerformance).toBeNull();
-    expect(d.hasContent).toBe(true);
+    // Views are no longer part of the rundown, so they no longer justify a send.
+    expect(d.hasContent).toBe(false);
   });
 
   it("clamps the delta at 0 when the cumulative total dropped (deleted video)", async () => {
@@ -219,11 +233,11 @@ describe("buildCreatorDigest", () => {
     expect(d.viewPerformance).toBe("down");
   });
 
-  it("a video posted yesterday is content", async () => {
+  it("a video posted yesterday is NOT content (the section was removed)", async () => {
     setViews(0, 2);
     const d = await buildCreatorDigest({ brandId: BID, creatorId: CID, now: NOW });
     expect(d.videosYesterday).toBe(2);
-    expect(d.hasContent).toBe(true);
+    expect(d.hasContent).toBe(false);
   });
 
   it("buckets open to-dos (due today / overdue) and ignores completed ones", async () => {
@@ -233,7 +247,9 @@ describe("buildCreatorDigest", () => {
     expect(d.dueToday).toEqual(["Film a reel"]);
     expect(d.overdueTodos).toBe(1);
     expect(d.openTodos).toBe(2);
-    expect(d.hasContent).toBe(true);
+    // To-dos are gathered (other surfaces read them) but no longer RENDERED,
+    // so on their own they must not trigger a send.
+    expect(d.hasContent).toBe(false);
   });
 
   it("buckets open weekly goals (due today / overdue)", async () => {
@@ -246,6 +262,37 @@ describe("buildCreatorDigest", () => {
     expect(d.weeklyGoalsOverdue).toBe(1);
     expect(d.openWeeklyGoals).toBe(2);
     expect(d.hasContent).toBe(true);
+  });
+
+  // ORG-WIDE To-Dos + Weekly Goals master toggle (owner, 2026-08-09): switching
+  // it off has to stop the SENDING side too, the same way alertsEnabled stops
+  // the trend crons — a manager must not keep receiving a digest about a list
+  // their org took out of effect.
+  it("org toggle OFF: the org's ASSIGNED to-dos are never even fetched", async () => {
+    prismaMock.user.findUnique.mockResolvedValue({
+      todosAndWeeklyGoalsEnabled: false,
+    });
+    leaderTodosMock.mockResolvedValue([todo("due", "Film a reel")]);
+    selfTodosMock.mockResolvedValue([]);
+
+    const d = await buildCreatorDigest({ brandId: BID, creatorId: CID, now: NOW });
+
+    expect(leaderTodosMock).not.toHaveBeenCalled();
+    expect(d.dueToday).toEqual([]);
+    expect(d.openTodos).toBe(0);
+  });
+
+  it("org toggle OFF: the creator's OWN self-to-dos still count (not the org's to remove)", async () => {
+    prismaMock.user.findUnique.mockResolvedValue({
+      todosAndWeeklyGoalsEnabled: false,
+    });
+    leaderTodosMock.mockResolvedValue([todo("due", "Assigned, withheld")]);
+    selfTodosMock.mockResolvedValue([todo("due", "My own task")]);
+
+    const d = await buildCreatorDigest({ brandId: BID, creatorId: CID, now: NOW });
+
+    expect(d.dueToday).toEqual(["My own task"]);
+    expect(d.openTodos).toBe(1);
   });
 
   it("rolls up roadmap items-left, overdue, next step AND the 1-based position", async () => {
@@ -310,98 +357,186 @@ describe("formatDigestEmbed", () => {
     hasContent: true,
     totalViews: 12340,
     viewsDelta: 300,
-    viewPerformance: null,
+    viewPerformance: "up",
     videosYesterday: 1,
-    dueToday: [],
-    overdueTodos: 0,
-    openTodos: 0,
+    dueToday: ["Film a reel"],
+    overdueTodos: 2,
+    openTodos: 3,
     weeklyGoalsDueToday: [],
     weeklyGoalsOverdue: 0,
     openWeeklyGoals: 0,
     roadmapDueToday: [],
     roadmapOverdue: [],
-    wins: [],
+    wins: [{ title: "Breakout post detected", message: "A post hit 120K views" }],
     videosTodayByBrand: [],
+    income: null,
     roadmap: null,
   };
   const fieldValue = (embed: ReturnType<typeof formatDigestEmbed>, name: string) =>
     embed.fields?.find((f) => f.name.includes(name))?.value;
+  const text = (embed: ReturnType<typeof formatDigestEmbed>) => JSON.stringify(embed);
 
-  it("renders +delta · total and singular video wording", () => {
-    const e = formatDigestEmbed(base, "Acme", NOW);
+  const full: CreatorDigestData = {
+    ...base,
+    income: { monthly: 1200, daily: 40 },
+    roadmap: { itemsLeft: 3, overdue: 1, nextTitle: "Week 2", currentStep: 3, totalSteps: 5 },
+    weeklyGoalsDueToday: ["Post 3 reels"],
+    openWeeklyGoals: 1,
+    videosTodayByBrand: [
+      {
+        brandLabel: "Composio",
+        accentColor: "#6366f1",
+        totalDue: 3,
+        campaigns: [{ name: "Composio", color: "#6366f1", dueToday: 3, dailyTarget: 3 }],
+      },
+    ],
+  };
+
+  it("renders EXACTLY the five allowed sections, in order", () => {
+    const e = formatDigestEmbed(full, "Acme", NOW);
+    expect(e.fields?.map((f) => f.name)).toEqual([
+      "🗺️ Roadmap",
+      "💰 Projected income this month",
+      "💵 Projected income today",
+      "📹 Videos to film today",
+      "🎯 Weekly goals",
+    ]);
     expect(e.title).toContain("Your daily rundown");
-    expect(fieldValue(e, "Views")).toBe("+300 since yesterday · 12.3K total");
-    expect(fieldValue(e, "Posted yesterday")).toBe("1 video");
     expect(e.footer?.text).toContain("Acme");
   });
 
-  it("appends the performance line under the views total when a trend is known", () => {
-    expect(fieldValue(formatDigestEmbed({ ...base, viewPerformance: "up" }, "Acme", NOW), "Views")).toBe(
-      "+300 since yesterday · 12.3K total\n📈 Doing well — up on your recent average",
-    );
-    expect(
-      fieldValue(formatDigestEmbed({ ...base, viewPerformance: "down" }, "Acme", NOW), "Views"),
-    ).toContain("📉 Down on your recent average");
-    expect(
-      fieldValue(formatDigestEmbed({ ...base, viewPerformance: "flat" }, "Acme", NOW), "Views"),
-    ).toContain("➡️ About the same as your recent average");
+  it("never mentions views, posted yesterday, wins/breakout, or to-dos", () => {
+    // `full` deliberately carries a win, a to-do, views and a video posted
+    // yesterday: none of them may reach the message.
+    const body = text(formatDigestEmbed(full, "Acme", NOW));
+    for (const banned of [
+      "breakout",
+      "Breakout",
+      "winning",
+      "Wins",
+      "Views",
+      "Posted yesterday",
+      "recent average",
+      "12.3K",
+      "Film a reel",
+      "to-do",
+    ]) {
+      expect(body).not.toContain(banned);
+    }
   });
 
-  it("omits the performance line entirely when the trend is null (no history)", () => {
-    const v = fieldValue(formatDigestEmbed(base, "Acme", NOW), "Views");
-    expect(v).toBe("+300 since yesterday · 12.3K total");
-    expect(v).not.toContain("recent average");
+  it("attaches no image and never references the old summary card", () => {
+    const e = formatDigestEmbed(full, "Acme", NOW);
+    expect(e.image).toBeUndefined();
+    expect(text(e)).not.toContain("attachment://");
+    expect(text(e)).not.toContain("summary card");
   });
 
-  it("shows total-only (and no trend line) when there's no prior snapshot", () => {
-    const e = formatDigestEmbed({ ...base, viewsDelta: null, viewPerformance: null }, "Acme", NOW);
-    expect(fieldValue(e, "Views")).toBe("12.3K total");
+  it("uses no em dash or en dash anywhere in the copy", () => {
+    expect(text(formatDigestEmbed(full, "Acme", NOW))).not.toMatch(/[–—]/);
+    expect(text(formatDigestEmbed(base, "Acme", NOW))).not.toMatch(/[–—]/);
   });
 
-  it("omits the to-dos section when nothing is open, includes it with overdue count", () => {
-    expect(fieldValue(formatDigestEmbed(base, "Acme", NOW), "To-dos")).toBeUndefined();
+  // ── 1. Roadmap ─────────────────────────────────────────────────────────────
+
+  it("NO roadmap items → no roadmap section at all (not an empty heading)", () => {
+    const e = formatDigestEmbed({ ...full, roadmap: null, roadmapDueToday: [], roadmapOverdue: [] }, "Acme", NOW);
+    expect(e.fields?.some((f) => f.name.includes("Roadmap"))).toBe(false);
+    expect(text(e)).not.toContain("Roadmap");
+  });
+
+  it("a finished roadmap (0 items left) also renders no section", () => {
     const e = formatDigestEmbed(
-      { ...base, dueToday: ["Film a reel"], overdueTodos: 2, openTodos: 3 },
+      { ...full, roadmap: { itemsLeft: 0, overdue: 0, nextTitle: null, currentStep: 5, totalSteps: 5 } },
       "Acme",
       NOW,
     );
-    expect(fieldValue(e, "To-dos")).toContain("• Film a reel");
-    expect(fieldValue(e, "To-dos")).toContain("2 to-do overdue");
+    expect(fieldValue(e, "Roadmap")).toBeUndefined();
   });
 
-  it("omits the roadmap section unless there are items left", () => {
-    expect(fieldValue(formatDigestEmbed(base, "Acme", NOW), "Roadmap")).toBeUndefined();
-  });
-
-  it("renders explicit roadmap position (step X of Y — name) + steps left + overdue", () => {
-    const e = formatDigestEmbed(
-      {
-        ...base,
-        roadmap: { itemsLeft: 3, overdue: 1, nextTitle: "Week 2", currentStep: 3, totalSteps: 5 },
-      },
-      "Acme",
-      NOW,
-    );
-    const v = fieldValue(e, "Roadmap");
-    expect(v).toContain("Step 3 of 5 — Week 2");
+  it("renders the roadmap position and steps left", () => {
+    const v = fieldValue(formatDigestEmbed(full, "Acme", NOW), "Roadmap");
+    expect(v).toContain("Step 3 of 5: Week 2");
     expect(v).toContain("3 steps left");
-    expect(v).not.toContain("overdue");
-    // The old bare "Next:" phrasing is replaced by the position line.
-    expect(v).not.toContain("Next: Week 2");
   });
 
-  it("shows position even when there's no next-step title", () => {
-    const e = formatDigestEmbed(
-      {
-        ...base,
-        roadmap: { itemsLeft: 1, overdue: 0, nextTitle: null, currentStep: 4, totalSteps: 4 },
-      },
-      "Acme",
-      NOW,
+  it("renders due-today and overdue roadmap steps when there are any", () => {
+    const v = fieldValue(
+      formatDigestEmbed({ ...full, roadmapDueToday: ["Week 3"], roadmapOverdue: ["Week 2"] }, "Acme", NOW),
+      "Roadmap",
     );
-    const v = fieldValue(e, "Roadmap");
-    expect(v).toContain("Step 4 of 4");
-    expect(v).toContain("1 step left"); // singular
+    expect(v).toContain("• Week 3");
+    expect(v).toContain("• Week 2");
+  });
+
+  // ── 2 + 3. Projected income ────────────────────────────────────────────────
+
+  it("renders both income lines and labels the number honestly", () => {
+    const e = formatDigestEmbed(full, "Acme", NOW);
+    expect(fieldValue(e, "Projected income this month")).toContain("$1,200");
+    expect(fieldValue(e, "Projected income this month")).toContain("Base pay only");
+    expect(fieldValue(e, "Projected income this month")).toContain("If you post every video");
+    expect(fieldValue(e, "Projected income today")).toBe("$40");
+  });
+
+  it("shows cents when the projection is not a whole dollar amount", () => {
+    const e = formatDigestEmbed({ ...full, income: { monthly: 1234.5, daily: 41.25 } }, "Acme", NOW);
+    expect(fieldValue(e, "Projected income this month")).toContain("$1,234.50");
+    expect(fieldValue(e, "Projected income today")).toBe("$41.25");
+  });
+
+  it("OMITS both income lines when income is underivable — never prints $0", () => {
+    const e = formatDigestEmbed({ ...full, income: null }, "Acme", NOW);
+    expect(fieldValue(e, "Projected income this month")).toBeUndefined();
+    expect(fieldValue(e, "Projected income today")).toBeUndefined();
+    expect(text(e)).not.toContain("$0");
+    expect(text(e)).not.toContain("Projected income");
+  });
+
+  it("a real, derivable $0 still renders (rate known, nothing scheduled)", () => {
+    const e = formatDigestEmbed({ ...full, income: { monthly: 0, daily: 0 } }, "Acme", NOW);
+    expect(fieldValue(e, "Projected income today")).toBe("$0");
+  });
+
+  // ── 4. Videos to film today, per deal ──────────────────────────────────────
+
+  it("renders the per-deal film count with the spaces intact", () => {
+    const v = fieldValue(formatDigestEmbed(full, "Acme", NOW), "Videos to film today");
+    expect(v).toContain("**Composio** (3 total)");
+    // Guards the "3of 3" wrap bug: the spaces around `of` are load-bearing.
+    expect(v).toContain("• Composio: 3 of 3 left today");
+    expect(v).not.toMatch(/\d(of|left)/);
+  });
+
+  it("omits the videos section when there is nothing to film", () => {
+    expect(fieldValue(formatDigestEmbed({ ...full, videosTodayByBrand: [] }, "Acme", NOW), "Videos to film")).toBeUndefined();
+  });
+
+  // ── 5. Weekly goals ────────────────────────────────────────────────────────
+
+  it("renders weekly goals due today and the overdue count", () => {
+    const v = fieldValue(
+      formatDigestEmbed({ ...full, weeklyGoalsOverdue: 2, openWeeklyGoals: 3 }, "Acme", NOW),
+      "Weekly goals",
+    );
+    expect(v).toContain("• Post 3 reels");
+    expect(v).toContain("2 weekly goal overdue");
+  });
+
+  it("omits weekly goals when none are open", () => {
+    expect(
+      fieldValue(formatDigestEmbed({ ...full, openWeeklyGoals: 0, weeklyGoalsDueToday: [] }, "Acme", NOW), "Weekly goals"),
+    ).toBeUndefined();
+  });
+
+  // ── Nothing at all ─────────────────────────────────────────────────────────
+
+  it("with nothing to show it still reads as a sane message, not an empty embed", () => {
+    const e = formatDigestEmbed(base, "Acme", NOW);
+    expect(e.fields).toEqual([{ name: "📋 Today", value: "Nothing due today. Enjoy it." }]);
+    // The worker never sends this one (hasContent is false); only the leader's
+    // manual "send test digest" can reach it.
+    expect(e.title).toContain("Your daily rundown");
   });
 });
 
