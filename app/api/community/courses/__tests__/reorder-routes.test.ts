@@ -52,8 +52,12 @@ const lesReq = (b: unknown) => req("/api/community/courses/lessons/reorder", b);
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.requireOrgLeader.mockResolvedValue({ orgId: "org-1", error: null });
-  mocks.findOwnedCourse.mockResolvedValue({ id: "course-1" });
-  mocks.findOwnedModule.mockResolvedValue({ id: "mod-1", courseId: "course-1" });
+  mocks.findOwnedCourse.mockResolvedValue({ id: "course-1", kind: "COURSE" });
+  mocks.findOwnedModule.mockResolvedValue({
+    id: "mod-1",
+    courseId: "course-1",
+    course: { kind: "COURSE" },
+  });
   mocks.reorderCourseModules.mockResolvedValue({ ok: true });
   mocks.reorderModuleLessons.mockResolvedValue({ ok: true });
 });
