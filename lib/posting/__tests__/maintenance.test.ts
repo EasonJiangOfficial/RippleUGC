@@ -28,27 +28,45 @@ import {
 } from "@/lib/posting/maintenance";
 
 // ─── mocks for the DB/queue-backed seams ─────────────────────────────────────
-const mockPostUpdateMany = vi.fn(async () => ({ count: 1 }));
-const mockTargetFindMany = vi.fn(async () => []);
-const mockPostFindFirst = vi.fn(async () => null);
+// Each mock declares the ARGUMENTS it receives, not just its return value.
+// `vi.fn(async () => ...)` has a zero-length parameter tuple, so
+// `mock.calls[0][0]` is a compile error (TS2493/TS2352) even though the call
+// really does carry an argument at runtime. Typing the parameters is what lets
+// the assertions below read the recorded arguments directly.
+type PrismaQueryArgs = {
+  where?: Record<string, unknown>;
+  data?: Record<string, unknown>;
+  select?: Record<string, unknown>;
+  include?: Record<string, unknown>;
+  take?: number;
+  orderBy?: unknown;
+};
+
+const mockPostUpdateMany = vi.fn(async (_args: PrismaQueryArgs) => ({
+  count: 1,
+}));
+const mockTargetFindMany = vi.fn(async (_args: PrismaQueryArgs) => []);
+const mockPostFindFirst = vi.fn(async (_args: PrismaQueryArgs) => null);
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     scheduledPost: {
-      updateMany: (...a: unknown[]) => mockPostUpdateMany(...(a as [])),
-      findFirst: (...a: unknown[]) => mockPostFindFirst(...(a as [])),
+      updateMany: mockPostUpdateMany,
+      findFirst: mockPostFindFirst,
     },
     postTarget: {
-      findMany: (...a: unknown[]) => mockTargetFindMany(...(a as [])),
-      updateMany: vi.fn(async () => ({ count: 0 })),
+      findMany: mockTargetFindMany,
+      updateMany: vi.fn(async (_args: PrismaQueryArgs) => ({ count: 0 })),
     },
-    postLog: { create: vi.fn(async () => ({})) },
+    postLog: { create: vi.fn(async (_args: PrismaQueryArgs) => ({})) },
   },
 }));
 
-const mockQueueAdd = vi.fn(async () => ({ id: "job-1" }));
+const mockQueueAdd = vi.fn(
+  async (_name: string, _data?: unknown, _opts?: unknown) => ({ id: "job-1" }),
+);
 vi.mock("@/lib/queue", () => ({
-  postQueue: { add: (...a: unknown[]) => mockQueueAdd(...(a as [])) },
+  postQueue: { add: mockQueueAdd },
   enqueuePostReminder: vi.fn(async () => {}),
   enqueueRetryTarget: vi.fn(async () => {}),
 }));
@@ -206,9 +224,7 @@ describe("reEnqueueScheduledPublish", () => {
     await expect(reEnqueueScheduledPublish(opts)).resolves.toBe(true);
 
     expect(mockPostUpdateMany).toHaveBeenCalledTimes(1);
-    const cas = mockPostUpdateMany.mock.calls[0][0] as {
-      where: Record<string, unknown>;
-    };
+    const cas = mockPostUpdateMany.mock.calls[0][0];
     // Still the compare-and-swap that makes a double-post impossible.
     expect(cas.where).toMatchObject({
       id: "p1",
