@@ -535,7 +535,7 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
           <div style={{ display: "grid", gap: 24, gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))" }}>
             <div
               className="dl-theme-panel"
-              style={{ background: "#FFFFFF", color: "#1B2A4A", "--dl-hairline": "rgba(27,42,74,0.16)" } as React.CSSProperties}
+              style={{ background: "#FFFFFF", color: "#1B2A4A", "--dl-hairline": "rgba(27,42,74,0.16)", "--dl-muted": "#4E5A72", "--dl-faint": "#5E6883" } as React.CSSProperties}
             >
               <div className="dl-micro" style={{ marginBottom: 16, color: "#4E5A72" }}>Day — light</div>
               <div className="dl-swatchgrid">
@@ -546,7 +546,7 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
             </div>
             <div
               className="dl-theme-panel"
-              style={{ background: "#07090F", color: "#E6E8EC", borderColor: "rgba(230,232,236,0.13)", "--dl-hairline": "rgba(230,232,236,0.15)" } as React.CSSProperties}
+              style={{ background: "#07090F", color: "#E6E8EC", borderColor: "rgba(230,232,236,0.13)", "--dl-hairline": "rgba(230,232,236,0.15)", "--dl-muted": "#A3AABF", "--dl-faint": "#818BA6" } as React.CSSProperties}
             >
               <div className="dl-micro" style={{ marginBottom: 16, color: "#A3AABF" }}>Night — dark, its own identity</div>
               <div className="dl-swatchgrid">
