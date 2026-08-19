@@ -753,6 +753,13 @@ model User {
   editTasksAsEditor   EditTask[]         @relation("EditTaskEditor")
   // ULTRA Inc 8: editing breaks this user took as the acting editor. Additive.
   editBreaks          EditBreak[]        @relation("EditBreakEditor")
+  // Editing REQUESTS (the standalone send-to-an-editor loop, separate from the
+  // planner-bound EditTask above): as a creator, the jobs you raised; as an
+  // editor, the jobs you took; as an org, the jobs your creators raised.
+  // Additive, all three nullable or cascade-safe.
+  editRequestsAsCreator EditRequest[]    @relation("EditRequestCreator")
+  editRequestsAsEditor  EditRequest[]    @relation("EditRequestEditor")
+  editRequestsAsBrand   EditRequest[]    @relation("EditRequestBrand")
   preferredEditorFor  BrandMembership[]  @relation("PreferredEditorMembership")
 
   // Paid VA-warmup add-on entitlement for this org (VA product, #172). One row
@@ -1099,6 +1106,7 @@ model Campaign {
   niche                 Niche?                   @relation(fields: [nicheId], references: [id], onDelete: SetNull)
   sponsoredClicks       SponsoredCampaignClick[]
   editTasks             EditTask[]
+  editRequests          EditRequest[]
   campaignTrendAlerts   CampaignTrendAlert[]
   // Popular Creators admin shortcut — PublicCreator rows assigned to this
   // campaign via "Assign to campaign…" (lib/inspiration/popular-creators.ts).
@@ -1657,6 +1665,9 @@ model ScheduledPost {
   // Durable revision-iteration ledger (owner directive 2026-07-10): one row per
   // revision request against this post, regardless of source. Additive.
   revisionEvents     PostRevisionEvent[]
+  // Editing requests raised FROM this planner row (composer path). Null on the
+  // standalone path, where the planner row is created later instead. Additive.
+  editRequests       EditRequest[]       @relation("EditRequestPlannedPost")
 
   // Inc 9: a PARTIAL unique index on (campaignId, scheduledAt) over the
   // OCCUPYING statuses (SCHEDULED | PENDING_APPROVAL | PUBLISHING), WHERE
@@ -7737,4 +7748,262 @@ model EscrowKillSwitch {
   engagedAt DateTime?
 
   updatedAt DateTime @updatedAt
+}
+
+// ─── Editing requests (ported from V2, 2026-08-19) ────────────────────────────
+//
+// One creator's request for ONE video to be edited by a human editor, plus the
+// ingredient files, the remake rounds, and the reasoned exits raised on it.
+//
+// "Auto editing" here is the HUMAN loop, per the owner: the editor gets the
+// video, edits it, and gives it back to the creator. There is no automated
+// editing engine, and nothing in this block models one.
+//
+// WHY A NEW TABLE AND NOT EditTask: `EditTask.scheduledPostId` is @unique, so
+// an EditTask is 1:1 with an EXISTING planner row and cannot exist before one.
+// An EditRequest is raised from a standalone page BEFORE any ScheduledPost
+// exists (the planner row is created later, when the creator adopts the
+// delivered cut). EditTask is left untouched and keeps serving the Ultra
+// planner/Drive flow.
+//
+// CUT ON THE WAY OVER FROM V2 (nothing credit, pay or marketplace shaped
+// crosses to main): the `creditsCharged` / `refundedAt` columns, the
+// `trialSubsidised` subsidy-accounting column and its index, the
+// `earnings EditorEarning[]` relation, the `autoEdit` / `autoEditStage`
+// automated-stage pair and its index, the `batchGroupId` bulk-send column and
+// its index, and the whole `EditorProfile` model (a marketplace scope and
+// application record, not part of the editing loop).
+
+model EditRequest {
+  id            String @id @default(cuid())
+  creatorUserId String
+
+  /// Denormalized org id of the creator at submit time (null = own content, no
+  /// org). Powers the org-scoped pool read without a join, exactly as
+  /// EditTask.brandId does.
+  brandId    String?
+  campaignId String?
+
+  /// REQUIRED. A request with no reference video is one the editor has to
+  /// guess at, so the NOT NULL is deliberately stronger than the API guard.
+  /// No FK: the TrendVideo / PublicCreatorVideo source row can be deleted by
+  /// ingestion churn, exactly as ScheduledPost's reference-video trio does.
+  referenceVideoId       String
+  referenceVideoType     ReferenceVideoType?
+  /// Display fields captured at link time: { title, thumbnailUrl, videoUrl,
+  /// platform, createdAt }. Same shape as ScheduledPost.referenceVideoSnapshot.
+  referenceVideoSnapshot Json?
+
+  title   String?
+  caption String? @db.Text
+  /// The creator's brief to the editor.
+  notes   String? @db.Text
+
+  /// AVAILABLE | CLAIMED | DELIVERED | CANCELLED. A free-form String matching
+  /// the EditTask / VaWarmupTask / ScheduledPost.editorState convention, and
+  /// additionally bounded by a CHECK constraint added in the migration
+  /// (invisible to Prisma introspection, so it causes no drift).
+  status String @default("AVAILABLE")
+
+  /// Null until an editor takes the job.
+  editorUserId String?
+  claimedAt    DateTime?
+  deliveredAt  DateTime?
+  cancelledAt  DateTime?
+
+  /// Why it was cancelled: "CLAIM_TIMEOUT" | "DELIVERY_TIMEOUT" | "CREATOR".
+  cancelReason String?
+
+  /// The editor's finished cut. Storage path, not a signed URL (those expire).
+  deliveredAssetPath String?
+  deliveryNote       String? @db.Text
+
+  /// How many times the abandon sweep has returned this request to the pool.
+  /// An abandoned job goes BACK to the pool first, and is only cancelled if it
+  /// goes stale again. This counter is what distinguishes the two.
+  reclaimCount Int @default(0)
+
+  /// The two timers, persisted rather than computed so the sweep is a plain
+  /// index scan and so a deadline can never silently move when a constant is
+  /// re-tuned.
+  claimDeadlineAt    DateTime
+  /// Set when claimed, cleared when returned to the pool.
+  deliveryDeadlineAt DateTime?
+
+  /// The planner row this request was raised from, when there was one.
+  /// NULL for a request raised from the standalone editing page, where the
+  /// planner row is created LATER by adopting the delivered cut. NON-NULL when
+  /// the composer raised the request against a post that already existed, so
+  /// adoption reuses THAT row instead of minting a second one.
+  ///
+  /// SetNull, not Cascade: deleting a planner row must never destroy the
+  /// creator's editing request.
+  scheduledPostId String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  creator  User      @relation("EditRequestCreator", fields: [creatorUserId], references: [id], onDelete: Cascade)
+  /// SetNull, matching EditTask.editor: a deleted editor account releases the
+  /// claim instead of destroying the creator's request.
+  editor   User?     @relation("EditRequestEditor", fields: [editorUserId], references: [id], onDelete: SetNull)
+  brand    User?     @relation("EditRequestBrand", fields: [brandId], references: [id], onDelete: SetNull)
+  campaign Campaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+
+  scheduledPost ScheduledPost? @relation("EditRequestPlannedPost", fields: [scheduledPostId], references: [id], onDelete: SetNull)
+
+  assets EditRequestAsset[]
+  /// Every remake asked for on this job, newest last. A relation field only:
+  /// it adds no SQL to this table. The revision COUNT is `_count.revisions`,
+  /// deliberately rather than a counter column, because a counter is a second
+  /// copy of a fact the rows already carry and the two drift.
+  revisions EditRequestRevision[]
+  /// Every reasoned exit or objection raised on this job. Relation field only.
+  issues EditRequestIssue[]
+
+  /// Org-scoped pool read.
+  @@index([status, brandId])
+  /// Open pool read + the claim-timeout sweep.
+  @@index([status, createdAt])
+  @@index([status, claimDeadlineAt])
+  /// The delivery-timeout (abandoned-job) sweep.
+  @@index([status, deliveryDeadlineAt])
+  /// "My claimed requests" (editor board).
+  @@index([editorUserId, status])
+  /// "My requests" (creator board).
+  @@index([creatorUserId, status])
+  /// "Does this planner row already have an editing request?"
+  @@index([scheduledPostId])
+}
+
+/// ONE INGREDIENT FILE belonging to one EditRequest: the images, videos and
+/// sound effects the creator hands the editor along with the brief.
+///
+/// `storagePath` is a SERVER-DERIVED key, never the client's filename, and
+/// `sizeBytes` is re-verified against the STORED object's ContentLength rather
+/// than the client's claim. Follow lib/org/resources.ts here, NOT
+/// app/api/videos/presign/route.ts, whose unsanitized key construction
+/// (`filename.split(".").pop()`) must not be copied.
+///
+/// Cascade on the request: dropping a request drops its ingredient rows. The
+/// BYTES are a separate concern, a storage sweep rather than an FK.
+model EditRequestAsset {
+  id            String @id @default(cuid())
+  editRequestId String
+
+  /// IMAGE | VIDEO | AUDIO. AUDIO is new to this repo: no existing MIME
+  /// allowlist covers sound effects (videos/presign is video-only,
+  /// org/resources is image/PDF/video).
+  kind String
+
+  /// Server-derived storage key. NEVER the client's path.
+  storagePath String
+  /// Sanitized original filename, for display only.
+  filename    String
+  contentType String
+  /// Re-verified against the stored object, never the client's claim.
+  sizeBytes   Int
+
+  createdAt DateTime @default(now())
+
+  request EditRequest @relation(fields: [editRequestId], references: [id], onDelete: Cascade)
+
+  @@index([editRequestId])
+}
+
+/// ONE REMAKE the creator asked for on a delivered edit. Revisions are free and
+/// unlimited, so this model carries no price, pay or rate field of any kind.
+///
+/// WHY THIS TABLE HAD TO EXIST. Neither obvious reuse works:
+///   - PostRevisionEvent.scheduledPostId is NOT NULL with an FK, so it cannot
+///     hold a revision on a standalone request (EditRequest.scheduledPostId is
+///     nullable and often null). It would silently drop the feedback.
+///   - EditRequest.notes is the creator's ORIGINAL brief, rendered to the
+///     editor as such. Appending revision text destroys the brief and turns
+///     "how many rounds has this had" into a free-text parse.
+model EditRequestRevision {
+  id            String @id @default(cuid())
+  editRequestId String
+
+  /// 1-BASED, and unique per request: the round this feedback opened.
+  ///
+  /// Allocated under the same transaction that flips the request back to
+  /// CLAIMED, and the @@unique below is what makes that safe. Two concurrent
+  /// rejections (a double-click, two tabs) both read `count = n`, both try to
+  /// insert `n + 1`, and exactly one wins. The loser is a P2002 the caller
+  /// reports as "already sent", never a silently swallowed second round.
+  revisionNumber Int
+
+  /// What the creator asked to be changed. REQUIRED: a remake with no
+  /// instruction is an editor being told to guess.
+  note String @db.Text
+
+  /// The creator who asked. No FK, matching
+  /// PostRevisionEvent.requestedByUserId: the record must survive the account
+  /// being deleted.
+  requestedByUserId String
+
+  /// The `deliveredAssetPath` this revision REJECTED, snapshotted before the
+  /// request was flipped back to CLAIMED and the column cleared. Without it the
+  /// flip would overwrite the only pointer to the editor's previous work.
+  /// Nullable only for the impossible case of a delivery with no stored asset.
+  supersededAssetPath String?
+
+  createdAt DateTime @default(now())
+
+  request EditRequest @relation(fields: [editRequestId], references: [id], onDelete: Cascade)
+
+  /// The concurrency guard described on `revisionNumber` above.
+  @@unique([editRequestId, revisionNumber])
+  /// The detail view's history read: newest first, bounded.
+  @@index([editRequestId, createdAt])
+}
+
+/// EVERY REASONED EXIT OR OBJECTION ON AN EDIT REQUEST.
+///
+/// Three kinds share one table because they share one shape (who, on which
+/// job, why as a bounded code, plus an optional sentence):
+///   EDITOR_RELEASE    an editor handed a CLAIMED job back to the pool;
+///   CREATOR_CANCEL    a creator withdrew their own still-unclaimed request;
+///   EDITOR_ESCALATION an editor flagged a revision request as unreasonable.
+///
+/// WHY A TABLE AND NOT COLUMNS ON EditRequest: a released request goes back to
+/// the pool with `editorUserId` nulled and can be claimed and released again by
+/// a DIFFERENT editor. Columns hold exactly one such event, so the second
+/// release would overwrite the first, and "how often does this editor hand jobs
+/// back" is precisely the question the row set has to answer.
+model EditRequestIssue {
+  id            String @id @default(cuid())
+  editRequestId String
+
+  /// "EDITOR_RELEASE" | "CREATOR_CANCEL" | "EDITOR_ESCALATION".
+  /// CHECK-constrained in the migration to exactly those three.
+  kind String
+
+  /// Who raised it. No FK, see the model docblock.
+  actorUserId String
+
+  /// A member of the reason set for `kind`. REQUIRED even here, because an
+  /// alert cannot be raised on prose: the point of the bounded set is that
+  /// "this editor keeps releasing for BRIEF_UNCLEAR" is a sentence the platform
+  /// can compute.
+  reasonCode String
+
+  /// The optional sentence. Mandatory ONLY when `reasonCode` is "OTHER", which
+  /// the server validator enforces.
+  reasonNote String? @db.Text
+
+  createdAt DateTime @default(now())
+
+  request EditRequest @relation(fields: [editRequestId], references: [id], onDelete: Cascade)
+
+  /// The rolling-window rate query this table exists to serve: "how many
+  /// EDITOR_RELEASE rows does this actor have since <date>". Both the editor's
+  /// own dashboard tile and the admin reconciler need an index seek here, not a
+  /// scan of every issue ever raised.
+  @@index([actorUserId, kind, createdAt])
+  /// One job's own history, newest last.
+  @@index([editRequestId, createdAt])
+  /// The admin escalation queue: newest escalations first, across all editors.
+  @@index([kind, createdAt])
 }
