@@ -53,9 +53,14 @@ const captured = vi.hoisted(
   () => ({ calls: [] as Array<{ where: Record<string, unknown>; select: unknown; take: number; orderBy: unknown }> }),
 );
 
-/** Equality-match every scalar key, plus the S1(d) creator-membership relation. */
+/** Equality-match every scalar key, plus the S1(d) creator-membership relation
+ *  and the multi-seat `OR: [{ brandId, creator }, …]` per-seat disjunction. */
 function matchesWhere(t: StoredTask, where: Record<string, unknown>): boolean {
   return Object.entries(where).every(([k, v]) => {
+    if (k === "OR") {
+      // Each disjunct pins brandId + the creator's membership to the SAME seat.
+      return (v as Record<string, unknown>[]).some((clause) => matchesWhere(t, clause));
+    }
     if (k === "creator") {
       // Faithful `creator: { creatorMemberships: { some: { brandId } } }` — the
       // task's creator must STILL hold a membership in the acting org.
@@ -146,7 +151,7 @@ describe("getEditorPoolQueue — IDOR scoping", () => {
       makeTask({ id: "submitted-me", scheduledPostId: "p-c3", status: "SUBMITTED", brandId: "brand-1", editorUserId: "editor-A" }),
     ];
 
-    const queue = await getEditorPoolQueue("editor-A", "brand-1");
+    const queue = await getEditorPoolQueue("editor-A", ["brand-1"]);
 
     // AVAILABLE bucket: only brand-1, and NOT the CLAIMED brand-1 rows.
     expect(queue.available.map((r) => r.id)).toEqual(["avail-b1"]);
@@ -157,7 +162,7 @@ describe("getEditorPoolQueue — IDOR scoping", () => {
   });
 
   it("queries AVAILABLE by {brandId,status} and CLAIMED by {brandId,editorUserId,status} — claimed is org- AND owner-scoped", async () => {
-    await getEditorPoolQueue("editor-A", "brand-1");
+    await getEditorPoolQueue("editor-A", ["brand-1"]);
 
     expect(captured.calls).toHaveLength(2);
     const availWhere = captured.calls.find(
@@ -169,23 +174,24 @@ describe("getEditorPoolQueue — IDOR scoping", () => {
 
     // Both buckets ALSO carry the S1(d) live creator-membership predicate so a
     // moved/removed creator's stranded task can never surface in the pool read.
+    // MULTI-SEAT: the seat scope is now a per-seat `OR` disjunction (one
+    // brandId+creator pair PER seat held), not a flat brandId — a flat `in`
+    // would let a task in org A surface via a creator who is only a member of
+    // org B, which the per-seat pairing deliberately forecloses.
     const creatorInOrg = { creatorMemberships: { some: { brandId: "brand-1" } } };
     expect(availWhere).toEqual({
-      brandId: "brand-1",
+      OR: [{ brandId: "brand-1", creator: creatorInOrg }],
       status: "AVAILABLE",
-      creator: creatorInOrg,
     });
-    // The claimed bucket keys on BOTH brandId (org) AND editorUserId (ownership).
-    // Owner-only would surface the tasks this editor's id holds in a DIFFERENT
-    // org (cross-org leak, FIX 2); org-only would surface OTHER editors' claimed
-    // tasks in this org. Both keys are required to be safe.
+    // The claimed bucket keys on BOTH the seat scope (org) AND editorUserId
+    // (ownership). Owner-only would surface the tasks this editor's id holds in
+    // a DIFFERENT org (cross-org leak, FIX 2); org-only would surface OTHER
+    // editors' claimed tasks in this org. Both keys are required to be safe.
     expect(claimWhere).toEqual({
-      brandId: "brand-1",
+      OR: [{ brandId: "brand-1", creator: creatorInOrg }],
       editorUserId: "editor-A",
       status: "CLAIMED",
-      creator: creatorInOrg,
     });
-    expect(claimWhere).toHaveProperty("brandId", "brand-1");
   });
 
   it("(S1 d) EXCLUDES a task whose creator has LEFT the acting org — even an AVAILABLE brand-1 row", async () => {
@@ -196,7 +202,7 @@ describe("getEditorPoolQueue — IDOR scoping", () => {
       // a legitimately in-org creator's task DOES surface.
       makeTask({ id: "legit", scheduledPostId: "p-l", status: "AVAILABLE", brandId: "brand-1", editorUserId: null, creatorOrgs: ["brand-1"] }),
     ];
-    const queue = await getEditorPoolQueue("editor-A", "brand-1");
+    const queue = await getEditorPoolQueue("editor-A", ["brand-1"]);
     expect(queue.available.map((r) => r.id)).toEqual(["legit"]);
     expect(queue.available.map((r) => r.id)).not.toContain("stranded");
   });
@@ -224,7 +230,7 @@ describe("getEditorPoolQueue — IDOR scoping", () => {
     ];
 
     // Acting under brand-1 — the brand-2 task this same id claimed must NOT leak.
-    const queue = await getEditorPoolQueue("editor-A", "brand-1");
+    const queue = await getEditorPoolQueue("editor-A", ["brand-1"]);
 
     expect(queue.claimed.map((r) => r.id)).toEqual(["mine-b1"]);
     expect(queue.claimed.map((r) => r.id)).not.toContain("mine-b2");
@@ -236,13 +242,13 @@ describe("getEditorPoolQueue — IDOR scoping", () => {
 
   it("short-circuits to empty buckets with NO DB query when brandId is empty (fail-closed)", async () => {
     store.tasks = [makeTask({ id: "x", status: "AVAILABLE", brandId: "brand-1" })];
-    const queue = await getEditorPoolQueue("editor-A", "");
+    const queue = await getEditorPoolQueue("editor-A", []);
     expect(queue).toEqual({ available: [], claimed: [] });
     expect(mockPrisma.editTask.findMany).not.toHaveBeenCalled();
   });
 
   it("caps each bucket at 200 rows and orders by createdAt asc", async () => {
-    await getEditorPoolQueue("editor-A", "brand-1");
+    await getEditorPoolQueue("editor-A", ["brand-1"]);
     for (const c of captured.calls) {
       expect(c.take).toBe(200);
       expect(c.orderBy).toEqual({ createdAt: "asc" });
@@ -264,7 +270,7 @@ describe("getEditorPoolQueue — revision note + row shape", () => {
         claimedAt: new Date("2026-07-08T02:00:00.000Z"),
       }),
     ];
-    const queue = await getEditorPoolQueue("editor-A", "brand-1");
+    const queue = await getEditorPoolQueue("editor-A", ["brand-1"]);
     const row = queue.claimed[0];
     expect(row.revisionNote).toBe("Tighten the first 3 seconds — hook is too slow.");
     expect(row.editRevisionCount).toBe(2);
@@ -307,7 +313,7 @@ describe("getEditorPoolQueue — revision note + row shape", () => {
         },
       }),
     ];
-    const queue = await getEditorPoolQueue("editor-A", "brand-1");
+    const queue = await getEditorPoolQueue("editor-A", ["brand-1"]);
     const withRef = queue.available.find((r) => r.id === "withref");
     const emptyRef = queue.available.find((r) => r.id === "emptyref");
     expect(withRef?.referenceVideo).toEqual({
@@ -322,7 +328,7 @@ describe("getEditorPoolQueue — revision note + row shape", () => {
 
 describe("getEditorPoolQueue — MONEY-FREE (editor convention)", () => {
   it("never SELECTs a pay/earnings/token field and DOES select the workflow whitelist", async () => {
-    await getEditorPoolQueue("editor-A", "brand-1");
+    await getEditorPoolQueue("editor-A", ["brand-1"]);
     for (const call of captured.calls) {
       const keys = deepKeys(call.select);
       const leaked = keys.filter((k) => MONEY_KEY.test(k));
@@ -336,7 +342,7 @@ describe("getEditorPoolQueue — MONEY-FREE (editor convention)", () => {
 
   it("emitted rows expose no money-bearing key", async () => {
     store.tasks = [makeTask({ id: "r1", status: "AVAILABLE", brandId: "brand-1" })];
-    const queue = await getEditorPoolQueue("editor-A", "brand-1");
+    const queue = await getEditorPoolQueue("editor-A", ["brand-1"]);
     const keys = deepKeys(queue.available[0]);
     expect(keys.filter((k) => MONEY_KEY.test(k))).toEqual([]);
   });
@@ -367,6 +373,8 @@ describe("GET /api/editor/queue — auth gate + scope pass-through", () => {
     requireEditorMock.mockResolvedValue({
       userId: null,
       brandId: null,
+      brandIds: null,
+      headEditorBrandIds: null,
       error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
     });
     const res = await GET();
@@ -379,6 +387,8 @@ describe("GET /api/editor/queue — auth gate + scope pass-through", () => {
     requireEditorMock.mockResolvedValue({
       userId: null,
       brandId: null,
+      brandIds: null,
+      headEditorBrandIds: null,
       error: NextResponse.json({ error: "Editor access required" }, { status: 403 }),
     });
     const res = await GET();
@@ -390,6 +400,8 @@ describe("GET /api/editor/queue — auth gate + scope pass-through", () => {
     requireEditorMock.mockResolvedValue({
       userId: "editor-A",
       brandId: "brand-1",
+      brandIds: ["brand-1"],
+      headEditorBrandIds: [],
       creatorUserIds: [],
       isHeadEditor: false,
       error: null,
@@ -414,10 +426,11 @@ describe("GET /api/editor/queue — auth gate + scope pass-through", () => {
     // S1(d) live creator-membership predicate on top.
     const claimWhere = captured.calls.find((c) => c.where.status === "CLAIMED")?.where;
     expect(claimWhere).toEqual({
-      brandId: "brand-1",
+      OR: [
+        { brandId: "brand-1", creator: { creatorMemberships: { some: { brandId: "brand-1" } } } },
+      ],
       editorUserId: "editor-A",
       status: "CLAIMED",
-      creator: { creatorMemberships: { some: { brandId: "brand-1" } } },
     });
   });
 });

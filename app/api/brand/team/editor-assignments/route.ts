@@ -70,6 +70,9 @@ export async function POST(req: NextRequest) {
     parsed.data.creatorUserId,
   );
 
+  if (result.status === "exclusive-elsewhere") {
+    return NextResponse.json({ error: result.message }, { status: 403 });
+  }
   if (result.status === "invalid-editor") {
     return NextResponse.json(
       { error: "Editor not found in this org" },

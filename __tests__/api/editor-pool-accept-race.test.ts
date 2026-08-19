@@ -58,13 +58,21 @@ const store = vi.hoisted(() => ({
 }));
 
 /** Does a stored row satisfy every key present in a Prisma `where` clause?
- *  Understands flat equality (incl. explicit null) plus the `{ in }` / `{ notIn }`
- *  operators the S11 atomic accept uses on the linked post's status + the void. */
+ *  Understands flat equality (incl. explicit null), the `{ in }` / `{ notIn }`
+ *  operators the S11 atomic accept uses on the linked post's status + the void,
+ *  and the multi-seat `OR: [...]` disjunction acceptEditTask's brandScope uses
+ *  (a brand-null seat is OR-ed in explicitly since Prisma's `in` never matches
+ *  NULL). */
 function whereMatches(
   row: Record<string, unknown>,
   where: Record<string, unknown>,
 ): boolean {
   return Object.entries(where).every(([k, v]) => {
+    if (k === "OR") {
+      return (v as Record<string, unknown>[]).some((clause) =>
+        whereMatches(row, clause),
+      );
+    }
     if (v !== null && typeof v === "object" && !(v instanceof Date)) {
       const cond = v as Record<string, unknown>;
       if ("notIn" in cond) {
@@ -136,6 +144,14 @@ const mockPrisma = vi.hoisted(() => ({
       async ({ where }: { where: { id: string } }) =>
         store.posts.get(where.id) ?? null,
     ),
+  },
+  // findBlockingExclusiveOrg (lib/editor/exclusivity.ts) reads the editor's
+  // seats to check org-level exclusivity before the claim. None of this
+  // suite's fixture orgs are exclusive, so no seats ever come back — the
+  // claim-door check is always a no-op here (exclusivity itself is covered by
+  // exclusivity.test.ts / a dedicated accept-exclusivity suite).
+  brandTeamMember: {
+    findMany: vi.fn(async () => []),
   },
   // S11: accept is now ONE interactive transaction (claim + validated post entry
   // + void-on-cancel). The mock runs the callback against the same in-memory
@@ -216,7 +232,7 @@ describe("acceptEditTask — atomic Uber-ACCEPT", () => {
     seedTask();
     seedPost();
 
-    const res = await acceptEditTask("task-1", "editor-1", BRAND_A);
+    const res = await acceptEditTask("task-1", "editor-1", [BRAND_A]);
 
     expect(res).toEqual({
       ok: true,
@@ -242,8 +258,8 @@ describe("acceptEditTask — atomic Uber-ACCEPT", () => {
     seedPost();
 
     const [r1, r2] = await Promise.all([
-      acceptEditTask("task-1", "editor-1", BRAND_A),
-      acceptEditTask("task-1", "editor-2", BRAND_A),
+      acceptEditTask("task-1", "editor-1", [BRAND_A]),
+      acceptEditTask("task-1", "editor-2", [BRAND_A]),
     ]);
 
     const wins = [r1, r2].filter((r) => r.ok === true);
@@ -286,7 +302,7 @@ describe("acceptEditTask — atomic Uber-ACCEPT", () => {
       editedByUserId: "editor-1",
     });
 
-    const res = await acceptEditTask("task-1", "editor-2", BRAND_A);
+    const res = await acceptEditTask("task-1", "editor-2", [BRAND_A]);
 
     expect(res.ok).toBe(false);
     expect((res as { status: number }).status).toBe(409);
@@ -307,7 +323,7 @@ describe("acceptEditTask — atomic Uber-ACCEPT", () => {
       submittedAt: new Date("2026-01-02T00:00:00Z"),
     });
 
-    const res = await acceptEditTask("task-1", "editor-2", BRAND_A);
+    const res = await acceptEditTask("task-1", "editor-2", [BRAND_A]);
 
     expect(res.ok).toBe(false);
     expect((res as { status: number }).status).toBe(409);
@@ -323,7 +339,7 @@ describe("acceptEditTask — atomic Uber-ACCEPT", () => {
     // brand-B editor supplies their own org scope → compare-and-set filters on
     // brandId=brand-B → 0 rows → findFirst(brandId=brand-B) misses → 404
     // (never 409, so no cross-org existence is leaked).
-    const res = await acceptEditTask("task-1", "editor-x", BRAND_B);
+    const res = await acceptEditTask("task-1", "editor-x", [BRAND_B]);
 
     expect(res.ok).toBe(false);
     expect((res as { status: number }).status).toBe(404);
@@ -338,7 +354,7 @@ describe("acceptEditTask — atomic Uber-ACCEPT", () => {
   });
 
   it("accepting a non-existent task id → 404", async () => {
-    const res = await acceptEditTask("ghost", "editor-1", BRAND_A);
+    const res = await acceptEditTask("ghost", "editor-1", [BRAND_A]);
     expect(res.ok).toBe(false);
     expect((res as { status: number }).status).toBe(404);
     expect(store.editTasks.size).toBe(0);
@@ -356,7 +372,7 @@ describe("acceptEditTask — atomic Uber-ACCEPT", () => {
       editedByUserId: "editor-original",
     });
 
-    const res = await acceptEditTask("task-1", "editor-late", BRAND_A);
+    const res = await acceptEditTask("task-1", "editor-late", [BRAND_A]);
 
     expect(res.ok).toBe(true);
     // Task itself was claimed by the late editor.
@@ -370,11 +386,15 @@ describe("acceptEditTask — atomic Uber-ACCEPT", () => {
   it("does NOT re-issue a claim after the first compare-and-set fails (single updateMany on miss)", async () => {
     seedTask({ status: "CLAIMED", editorUserId: "editor-1" });
 
-    await acceptEditTask("task-1", "editor-2", BRAND_A);
+    await acceptEditTask("task-1", "editor-2", [BRAND_A]);
 
     // Exactly one claim attempt was made; the loser path uses findFirst, not a
     // second updateMany (no accidental retry that could double-claim).
     expect(mockPrisma.editTask.updateMany).toHaveBeenCalledTimes(1);
+    // The (a0) claim-door exclusivity pre-check adds NO editTask query on the
+    // default path: it short-circuits on an empty exclusive-seat list, which is
+    // every org unless one opts in. So this stays at ONE findFirst (the
+    // post-miss classification), as it always was.
     expect(mockPrisma.editTask.findFirst).toHaveBeenCalledTimes(1);
   });
 });
@@ -389,7 +409,7 @@ describe("acceptEditTask — S11 atomic post validation + cancel-void", () => {
       seedTask(); // AVAILABLE
       seedPost({ status: deadStatus, editorState: "NOT_STARTED" });
 
-      const res = await acceptEditTask("task-1", "editor-1", BRAND_A);
+      const res = await acceptEditTask("task-1", "editor-1", [BRAND_A]);
 
       // The creator-cancel message + a retryable 409 (never a silent claim).
       expect(res).toEqual({
@@ -417,7 +437,7 @@ describe("acceptEditTask — S11 atomic post validation + cancel-void", () => {
     seedTask({ status: "VOID", editorUserId: null, claimedAt: null });
     seedPost({ status: "CANCELLED" });
 
-    const res = await acceptEditTask("task-1", "editor-2", BRAND_A);
+    const res = await acceptEditTask("task-1", "editor-2", [BRAND_A]);
 
     // Not AVAILABLE → claim misses → in-org but not claimable → 409, never re-claimed.
     expect(res.ok).toBe(false);
@@ -438,7 +458,7 @@ describe("acceptEditTask — S11 atomic post validation + cancel-void", () => {
       editedByUserId: "editor-original",
     });
 
-    const res = await acceptEditTask("task-1", "editor-late", BRAND_A);
+    const res = await acceptEditTask("task-1", "editor-late", [BRAND_A]);
 
     expect(res.ok).toBe(true);
     const task = getTask();
@@ -453,7 +473,7 @@ describe("acceptEditTask — S11 atomic post validation + cancel-void", () => {
     seedTask();
     seedPost({ status: "CANCELLED" });
 
-    await acceptEditTask("task-1", "editor-1", BRAND_A);
+    await acceptEditTask("task-1", "editor-1", [BRAND_A]);
 
     // Exactly one transaction wrapped claim → validate → void.
     expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
@@ -463,7 +483,7 @@ describe("acceptEditTask — S11 atomic post validation + cancel-void", () => {
     seedTask();
     seedPost({ status: "PENDING_APPROVAL", editorState: "NOT_STARTED" });
 
-    const res = await acceptEditTask("task-1", "editor-1", BRAND_A);
+    const res = await acceptEditTask("task-1", "editor-1", [BRAND_A]);
 
     expect(res).toEqual({
       ok: true,
@@ -486,7 +506,7 @@ describe("acceptEditTask — brand-null Ultra task (debrand)", () => {
     seedTask({ brandId: null });
     seedPost();
 
-    const res = await acceptEditTask("task-1", "editor-1", null);
+    const res = await acceptEditTask("task-1", "editor-1", [null]);
 
     expect(res).toEqual({
       ok: true,
@@ -504,8 +524,8 @@ describe("acceptEditTask — brand-null Ultra task (debrand)", () => {
     seedPost();
 
     const [r1, r2] = await Promise.all([
-      acceptEditTask("task-1", "editor-1", null),
-      acceptEditTask("task-1", "editor-2", null),
+      acceptEditTask("task-1", "editor-1", [null]),
+      acceptEditTask("task-1", "editor-2", [null]),
     ]);
 
     expect([r1, r2].filter((r) => r.ok === true)).toHaveLength(1);
@@ -525,7 +545,7 @@ describe("acceptEditTask — brand-null Ultra task (debrand)", () => {
     });
     seedPost({ editorState: "IN_PROGRESS", editedByUserId: "editor-1" });
 
-    const res = await acceptEditTask("task-1", "editor-2", null);
+    const res = await acceptEditTask("task-1", "editor-2", [null]);
 
     expect(res.ok).toBe(false);
     expect((res as { status: number }).status).toBe(409);
@@ -593,6 +613,8 @@ describe("POST /api/editor/tasks/[id]/accept — auth guard", () => {
     requireEditorMock.mockResolvedValue({
       userId: null,
       brandId: null,
+      brandIds: null,
+      headEditorBrandIds: null,
       creatorUserIds: null,
       isHeadEditor: null,
       error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
@@ -612,6 +634,8 @@ describe("POST /api/editor/tasks/[id]/accept — auth guard", () => {
     requireEditorMock.mockResolvedValue({
       userId: null,
       brandId: null,
+      brandIds: null,
+      headEditorBrandIds: null,
       creatorUserIds: null,
       isHeadEditor: null,
       error: NextResponse.json({ error: "Editor access required" }, { status: 403 }),
@@ -631,6 +655,8 @@ describe("POST /api/editor/tasks/[id]/accept — auth guard", () => {
     requireEditorMock.mockResolvedValue({
       userId: "editor-x",
       brandId: BRAND_B,
+      brandIds: [BRAND_B],
+      headEditorBrandIds: [],
       creatorUserIds: [],
       isHeadEditor: false,
       error: null,
@@ -650,6 +676,8 @@ describe("POST /api/editor/tasks/[id]/accept — auth guard", () => {
     requireEditorMock.mockResolvedValue({
       userId: "editor-1",
       brandId: BRAND_A,
+      brandIds: [BRAND_A],
+      headEditorBrandIds: [],
       creatorUserIds: [],
       isHeadEditor: false,
       error: null,

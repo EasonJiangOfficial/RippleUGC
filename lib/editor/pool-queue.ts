@@ -152,14 +152,20 @@ function sortFootageReadyFirst(rows: readonly EditorPoolRow[]): EditorPoolRow[] 
 }
 
 /**
- * Build the two-bucket pool queue for an editor scoped to their org. Empty
- * `brandId` (should never happen post-requireEditor) yields empty buckets.
+ * Build the two-bucket pool queue for an editor across EVERY seat they hold
+ * (platform pool + brand + community — see requireEditor). An empty `brandIds`
+ * (should never happen post-requireEditor) yields empty buckets.
+ *
+ * MERGED VIEW, not a switcher: the two buckets are the union over seats. An
+ * editor with a platform seat and a brand seat sees one pool, which is the
+ * whole point of multi-seat — the old single-org resolution made the second
+ * seat's work invisible and unclaimable.
  */
 export async function getEditorPoolQueue(
   editorUserId: string,
-  brandId: string,
+  brandIds: readonly string[],
 ): Promise<EditorPoolQueue> {
-  if (!brandId) return { available: [], claimed: [] };
+  if (brandIds.length === 0) return { available: [], claimed: [] };
   // DEFENSE-IN-DEPTH (round-b S1 d): require the task's creator to STILL hold a
   // membership in the acting org. EditTask.brandId is denormalized at mint and is
   // reconciled on an org move/removal, but this live predicate is the standing
@@ -167,17 +173,26 @@ export async function getEditorPoolQueue(
   // against the reconciliation tx, a stale row) never surfaces in the pool read,
   // so it can't be listed OR selected for accept. Mirrors the double-scope
   // resolveVaCreatorIds uses for the VA runsheet.
-  const creatorInOrg = { creator: { creatorMemberships: { some: { brandId } } } };
+  //
+  // PER-SEAT pairing, NOT a flat `brandId: { in: brandIds }`. Each disjunct
+  // keeps the task's org and the creator's membership pinned to the SAME seat,
+  // so a task in org A can never be surfaced by a creator who is a member of
+  // org B. A flat `in` would silently widen this fence into a cross-org leak.
+  const seatScope = {
+    OR: brandIds.map((seatBrandId) => ({
+      brandId: seatBrandId,
+      creator: { creatorMemberships: { some: { brandId: seatBrandId } } },
+    })),
+  };
   const [available, claimed] = await Promise.all([
-    loadTasks({ brandId, status: EDIT_TASK_STATUS.AVAILABLE, ...creatorInOrg }),
-    // Claimed bucket is scoped by BOTH brandId AND editorUserId: a multi-org
-    // editor acting under this org must never see the tasks their own id holds
-    // in a DIFFERENT org (creator/script/caption/revision-note cross-org leak).
+    loadTasks({ ...seatScope, status: EDIT_TASK_STATUS.AVAILABLE }),
+    // Claimed bucket is scoped by BOTH the seat set AND editorUserId: an editor
+    // never sees tasks their own id holds in an org they hold no seat in
+    // (creator/script/caption/revision-note cross-org leak).
     loadTasks({
-      brandId,
+      ...seatScope,
       editorUserId,
       status: EDIT_TASK_STATUS.CLAIMED,
-      ...creatorInOrg,
     }),
   ]);
   return {
