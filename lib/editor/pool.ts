@@ -29,6 +29,10 @@ import { EFFECTIVE_PLAN_SELECT } from "@/lib/plan";
 import { isUltraManagedCreator } from "@/lib/ultra/managed";
 
 export { submitEditTask } from "@/lib/editor/pool-submit";
+import {
+  editorExclusivityError,
+  findExclusiveEditorOrgs,
+} from "@/lib/editor/exclusivity";
 
 export const EDIT_TASK_STATUS = {
   AVAILABLE: "AVAILABLE",
@@ -220,18 +224,26 @@ export interface AcceptedTask {
   readonly creatorUserId: string;
 }
 
-type AcceptFailure = { ok: false; status: 404 | 409; message: string };
+/** 403 = the editor's org has editorsExclusive on and this task is elsewhere. */
+type AcceptFailure = { ok: false; status: 403 | 404 | 409; message: string };
 
 /**
  * Uber-ACCEPT — the atomic claim, ATOMIC with the post's validated phase entry
  * (S11). ONE `$transaction`:
  *   (a) claim the task — `updateMany` guarded on (status=AVAILABLE,
- *       editorUserId=null, brandId=actingOrg): count 0 means the task was already
- *       claimed by another editor OR is out of the editor's org (IDOR) OR does
- *       not exist → 409/404. `brandId` is `string | null`: a brand-null Ultra
- *       own-content task (minted only for an ULTRA-managed creator) is claimed by
- *       passing `null`, which matches on `brandId IS NULL`; a branded task is
- *       claimed with the editor's org id exactly as before.
+ *       editorUserId=null, brandId IN the editor's seats): count 0 means the task
+ *       was already claimed by another editor OR is out of every org the editor
+ *       holds a seat in (IDOR) OR does not exist → 409/404. `brandIds` is EVERY
+ *       seat (see requireEditor) — an editor with a platform-pool seat and a
+ *       brand seat claims from both pools without one seat burying the other.
+ *       A `null` entry matches a brand-null Ultra own-content task on
+ *       `brandId IS NULL`, exactly as the single-org `brandId: null` did.
+ *
+ *   (a0) EXCLUSIVITY, the CLAIM door — refuse the claim BEFORE it happens when
+ *       an org this editor sits in has `editorsExclusive` on and the task is not
+ *       that org's (lib/editor/exclusivity.ts). This is one of only two places
+ *       the flag is read; it is deliberately absent from submitEditTask so an
+ *       already-CLAIMED task still delivers and pays after a flip.
  *   (b) enter the linked post into EDITING/IN_PROGRESS with the START stamps,
  *       guarded on editorState=NOT_STARTED AND a LIVE post status (not
  *       CANCELLED/FAILED/PUBLISHED/PARTIALLY_PUBLISHED). Ultra rows have no
@@ -247,17 +259,50 @@ type AcceptFailure = { ok: false; status: 404 | 409; message: string };
 export async function acceptEditTask(
   editTaskId: string,
   editorUserId: string,
-  brandId: string | null,
+  brandIds: readonly (string | null)[],
 ): Promise<AcceptedTask | AcceptFailure> {
   const now = new Date();
+  // Multi-seat org fence. Prisma's `in` never matches NULL, so a brand-null
+  // seat entry is OR-ed in explicitly rather than folded into the list.
+  const seatOrgIds = brandIds.filter((id): id is string => id !== null);
+  const brandScope = brandIds.includes(null)
+    ? { OR: [{ brandId: { in: seatOrgIds } }, { brandId: null }] }
+    : { brandId: { in: seatOrgIds } };
   return prisma.$transaction<AcceptedTask | AcceptFailure>(async (tx) => {
+    // (a0) CLAIM-DOOR exclusivity check. Read in-transaction so it rolls back
+    // with the claim, and BEFORE the compare-and-set so a refused claim never
+    // transiently owns the task.
+    // Cheap first: no exclusive seat is the case for EVERY org by default, and
+    // it costs one indexed seat read. Only an editor who actually sits in an
+    // exclusive org pays for the extra task lookup below, so the ordinary claim
+    // path issues exactly the queries it always did.
+    const exclusiveOrgs = await findExclusiveEditorOrgs(tx, editorUserId);
+    if (exclusiveOrgs.length > 0) {
+      const target = await tx.editTask.findFirst({
+        where: { id: editTaskId, ...brandScope },
+        select: { brandId: true },
+      });
+      // A task that is not visible at all falls through to the normal 404 path
+      // below rather than being explained away as an exclusivity refusal.
+      const blocking = target
+        ? (exclusiveOrgs.find((org) => org.id !== target.brandId) ?? null)
+        : null;
+      if (blocking) {
+        return {
+          ok: false,
+          status: 403,
+          message: editorExclusivityError(blocking.name),
+        };
+      }
+    }
+
     // (a) The atomic claim.
     const claim = await tx.editTask.updateMany({
       where: {
         id: editTaskId,
         status: EDIT_TASK_STATUS.AVAILABLE,
         editorUserId: null,
-        brandId,
+        ...brandScope,
       },
       data: {
         status: EDIT_TASK_STATUS.CLAIMED,
@@ -268,7 +313,7 @@ export async function acceptEditTask(
     if (claim.count === 0) {
       // Distinguish "gone" from "already claimed" without leaking cross-org ids.
       const exists = await tx.editTask.findFirst({
-        where: { id: editTaskId, brandId },
+        where: { id: editTaskId, ...brandScope },
         select: { id: true },
       });
       return exists

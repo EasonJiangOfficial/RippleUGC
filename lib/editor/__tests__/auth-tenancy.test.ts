@@ -2,17 +2,30 @@
  * Tenancy contract for `requireEditor` (lib/editor/auth.ts) — the SINGLE
  * chokepoint every /api/editor/* route and the /editor page authorise through.
  *
- * The property under test: an editor may NEVER see or act on a creator from an
- * org other than the ONE org their acting seat resolves to. Two mechanisms
- * carry that, and each is pinned here because losing either is silent:
+ * ⚠️ THE CONTRACT CHANGED ON 2026-08-18, DELIBERATELY. This file used to pin
+ * "seat resolution picks exactly ONE org" and "a two-seat editor acts as one
+ * org". That rule was the bug: an editor in the Ripple platform pool who gained
+ * a brand seat lost their entire platform roster, with no switch and no way
+ * back. Owner: "Editors should be able to have a platform pool seat and a brand
+ * seat and Community seat. It's not that any seat loses. They can co-exist."
  *
- *   1. SEAT RESOLUTION picks exactly ONE org (a real org seat beats the
- *      platform pool; among equals the OLDEST wins). A multi-seat editor
- *      therefore acts as one org at a time — never the union.
- *   2. The assignment read is DOUBLE-SCOPED: `brandId` AND the student is
- *      STILL a `BrandMembership` creator of that same org. So neither a
- *      cross-org row nor a STALE row for a departed creator can widen
- *      `creatorUserIds`.
+ * The property under test is UNCHANGED and is the whole point of this file:
+ * an editor may NEVER see or act on a creator from an org they hold NO seat in.
+ * What changed is only the size of the permitted set — from one seat to every
+ * seat. Two mechanisms carry it, and each is pinned here because losing either
+ * is silent:
+ *
+ *   1. SEAT COLLECTION returns EVERY editor seat in `brandIds`, and a single
+ *      PRIMARY seat in `brandId` (a real org beats the platform pool; among
+ *      equals the OLDEST wins) used only for org-management defaults.
+ *   2. The assignment read is PER-SEAT DOUBLE-SCOPED: an `OR` of
+ *      `{ brandId: seat, creator: { creatorMemberships: { some: { brandId:
+ *      seat } } } }` pairs. Both halves of each disjunct name the SAME org, so
+ *      neither a cross-org row, nor a STALE row for a departed creator, nor a
+ *      creator of an org the editor holds no seat in can widen
+ *      `creatorUserIds`. A flat `brandId: { in: brandIds }` would let an
+ *      assignment in org A satisfy itself with a membership in org B — that is
+ *      the exact regression these tests exist to catch.
  *
  * These are guard tests, not behaviour changes — they fail if the scoping is
  * ever loosened.
@@ -21,7 +34,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mockGetServerSession = vi.hoisted(() => vi.fn());
 const mockResolveEffectiveSession = vi.hoisted(() => vi.fn());
-const mockTeamMemberFindFirst = vi.hoisted(() => vi.fn());
+const mockTeamMemberFindMany = vi.hoisted(() => vi.fn());
 const mockAssignmentFindMany = vi.hoisted(() => vi.fn());
 
 vi.mock("next-auth", () => ({
@@ -35,7 +48,7 @@ vi.mock("@/lib/admin/effective-user", () => ({
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     brandTeamMember: {
-      findFirst: (...args: unknown[]) => mockTeamMemberFindFirst(...args),
+      findMany: (...args: unknown[]) => mockTeamMemberFindMany(...args),
     },
     editorAssignment: {
       findMany: (...args: unknown[]) => mockAssignmentFindMany(...args),
@@ -43,7 +56,11 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
-import { requireEditor, requireHeadEditor } from "@/lib/editor/auth";
+import {
+  requireEditor,
+  requireHeadEditor,
+  resolveHeadEditorOrg,
+} from "@/lib/editor/auth";
 
 const EDITOR = "editor-1";
 const ORG_A = "org-a";
@@ -58,7 +75,92 @@ function signedIn(userId: string = EDITOR) {
   });
 }
 
-describe("requireEditor — seat resolution picks exactly ONE org", () => {
+/** A BrandTeamMember row shaped as requireEditor's select returns it. */
+function seat(brandId: string, role = "EDITOR", isPlatformOrg = false) {
+  return { brandId, role, brand: { isPlatformOrg } };
+}
+
+/**
+ * The DB returns only rows matching the where-clause, so a faithful mock
+ * answers the per-seat OR rather than hand-feeding rows the query would have
+ * excluded. `rows` maps an org id to the creators genuinely assigned AND still
+ * a member THERE; anything else is invisible to the real query.
+ */
+function assignmentsByOrg(rows: Record<string, string[]>) {
+  mockAssignmentFindMany.mockImplementation(
+    async (args: { where: { OR: { brandId: string; creator: unknown }[] } }) =>
+      args.where.OR.flatMap((disjunct) =>
+        (rows[disjunct.brandId] ?? []).map((creatorUserId) => ({
+          creatorUserId,
+        })),
+      ),
+  );
+}
+
+describe("requireEditor — SEATS CO-EXIST (multi-seat)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    signedIn();
+    mockAssignmentFindMany.mockResolvedValue([]);
+  });
+
+  it("returns EVERY seat in brandIds — platform pool AND brand AND community", async () => {
+    mockTeamMemberFindMany.mockResolvedValue([
+      seat(PLATFORM, "EDITOR", true),
+      seat(ORG_A),
+      seat(ORG_B),
+    ]);
+
+    const result = await requireEditor();
+
+    expect(result.error).toBeNull();
+    expect(result.brandIds).toEqual([PLATFORM, ORG_A, ORG_B]);
+  });
+
+  it("REGRESSION: a platform-pool editor who gains a brand seat KEEPS their platform students", async () => {
+    // The exact live bug. Under the old single-org rule the brand seat won and
+    // the platform roster vanished; both must now be present.
+    mockTeamMemberFindMany.mockResolvedValue([
+      seat(PLATFORM, "EDITOR", true),
+      seat(ORG_A),
+    ]);
+    assignmentsByOrg({
+      [PLATFORM]: ["creator-platform-1", "creator-platform-2"],
+      [ORG_A]: ["creator-a1"],
+    });
+
+    const result = await requireEditor();
+
+    expect(result.creatorUserIds).toEqual([
+      "creator-platform-1",
+      "creator-platform-2",
+      "creator-a1",
+    ]);
+  });
+
+  it("de-duplicates a creator reachable through more than one seat", async () => {
+    mockTeamMemberFindMany.mockResolvedValue([seat(ORG_A), seat(ORG_B)]);
+    assignmentsByOrg({ [ORG_A]: ["shared"], [ORG_B]: ["shared"] });
+
+    const result = await requireEditor();
+
+    expect(result.creatorUserIds).toEqual(["shared"]);
+  });
+
+  it("collects seats deterministically (invitedAt asc, then id)", async () => {
+    mockTeamMemberFindMany.mockResolvedValue([seat(ORG_A)]);
+    await requireEditor();
+    expect(mockTeamMemberFindMany.mock.calls[0][0].orderBy).toEqual([
+      { invitedAt: "asc" },
+      { id: "asc" },
+    ]);
+    expect(mockTeamMemberFindMany.mock.calls[0][0].where.role.in).toEqual(
+      expect.arrayContaining(["EDITOR", "HEAD_EDITOR"]),
+    );
+  });
+});
+
+describe("requireEditor — the PRIMARY seat (org-management default only)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     signedIn();
@@ -66,32 +168,21 @@ describe("requireEditor — seat resolution picks exactly ONE org", () => {
   });
 
   it("prefers a REAL org seat over the platform-pool seat, regardless of age", async () => {
-    // First query is the real-org lookup (brand.isPlatformOrg false).
-    mockTeamMemberFindFirst.mockResolvedValueOnce({
-      brandId: ORG_A,
-      role: "EDITOR",
-    });
+    mockTeamMemberFindMany.mockResolvedValue([
+      seat(PLATFORM, "EDITOR", true), // older
+      seat(ORG_A), // newer, but a real org
+    ]);
 
     const result = await requireEditor();
 
-    expect(result.error).toBeNull();
     expect(result.brandId).toBe(ORG_A);
     expect(result.hasOrgRelationship).toBe(true);
-    // The real-org query must actually filter on isPlatformOrg: false —
-    // without it the oldest-seat rule resolves the platform org forever.
-    const where = mockTeamMemberFindFirst.mock.calls[0][0].where;
-    expect(where.brand).toEqual({ isPlatformOrg: false });
-    expect(where.role.in).toEqual(
-      expect.arrayContaining(["EDITOR", "HEAD_EDITOR"]),
-    );
-    // A real seat was found, so the platform fallback must not have run.
-    expect(mockTeamMemberFindFirst).toHaveBeenCalledTimes(1);
+    // ...and the platform seat is still HELD, not displaced.
+    expect(result.brandIds).toContain(PLATFORM);
   });
 
   it("falls back to the platform seat and reports hasOrgRelationship false", async () => {
-    mockTeamMemberFindFirst
-      .mockResolvedValueOnce(null) // no real org seat
-      .mockResolvedValueOnce({ brandId: PLATFORM, role: "EDITOR" });
+    mockTeamMemberFindMany.mockResolvedValue([seat(PLATFORM, "EDITOR", true)]);
 
     const result = await requireEditor();
 
@@ -99,65 +190,93 @@ describe("requireEditor — seat resolution picks exactly ONE org", () => {
     expect(result.hasOrgRelationship).toBe(false);
   });
 
-  it("resolves the OLDEST seat deterministically (invitedAt asc, then id)", async () => {
-    mockTeamMemberFindFirst.mockResolvedValueOnce({
-      brandId: ORG_A,
-      role: "EDITOR",
-    });
-    await requireEditor();
-    expect(mockTeamMemberFindFirst.mock.calls[0][0].orderBy).toEqual([
-      { invitedAt: "asc" },
-      { id: "asc" },
-    ]);
-  });
-
-  it("a TWO-SEAT editor acts as ONE org — the other org's students never appear", async () => {
-    // Seats in BOTH org A and org B; resolution returns A only.
-    mockTeamMemberFindFirst.mockResolvedValueOnce({
-      brandId: ORG_A,
-      role: "EDITOR",
-    });
-    // The DB returns only rows matching the where — model that faithfully by
-    // asserting on the filter rather than hand-feeding cross-org rows.
-    mockAssignmentFindMany.mockResolvedValue([{ creatorUserId: "creator-a1" }]);
-
+  it("among real org seats the OLDEST is primary", async () => {
+    mockTeamMemberFindMany.mockResolvedValue([seat(ORG_A), seat(ORG_B)]);
     const result = await requireEditor();
-
     expect(result.brandId).toBe(ORG_A);
-    expect(result.creatorUserIds).toEqual(["creator-a1"]);
-    const where = mockAssignmentFindMany.mock.calls[0][0].where;
-    // Bound to the acting editor AND the ONE resolved org — never ORG_B.
-    expect(where.editorUserId).toBe(EDITOR);
-    expect(where.brandId).toBe(ORG_A);
-    expect(where.brandId).not.toBe(ORG_B);
   });
 });
 
-describe("requireEditor — the assignment read is DOUBLE-scoped", () => {
+describe("requireEditor — the assignment read is PER-SEAT DOUBLE-scoped", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     signedIn();
-    mockTeamMemberFindFirst.mockResolvedValueOnce({
-      brandId: ORG_A,
-      role: "EDITOR",
-    });
     mockAssignmentFindMany.mockResolvedValue([]);
   });
 
-  it("requires the student to STILL be a member of the acting org", async () => {
+  it("emits one OR disjunct per seat, each pairing the SAME org on both halves", async () => {
+    mockTeamMemberFindMany.mockResolvedValue([seat(ORG_A), seat(ORG_B)]);
+
     await requireEditor();
+
     const where = mockAssignmentFindMany.mock.calls[0][0].where;
-    // The second scope. A stale EditorAssignment for a creator who left the
-    // org cannot widen creatorUserIds while this clause stands.
-    expect(where.creator).toEqual({
-      creatorMemberships: { some: { brandId: ORG_A } },
-    });
+    expect(where.editorUserId).toBe(EDITOR);
+    expect(where.OR).toEqual([
+      {
+        brandId: ORG_A,
+        creator: { creatorMemberships: { some: { brandId: ORG_A } } },
+      },
+      {
+        brandId: ORG_B,
+        creator: { creatorMemberships: { some: { brandId: ORG_B } } },
+      },
+    ]);
+    // Every disjunct must name ONE org on BOTH halves. This is the assertion
+    // that fails if anyone "simplifies" it to brandId: { in: brandIds }.
+    for (const disjunct of where.OR) {
+      expect(disjunct.creator.creatorMemberships.some.brandId).toBe(
+        disjunct.brandId,
+      );
+    }
   });
 
-  it("uses the SAME brandId for the row scope and the membership scope", async () => {
+  it("NEVER widens to a flat brandId: { in: [...] }", async () => {
+    mockTeamMemberFindMany.mockResolvedValue([seat(ORG_A), seat(ORG_B)]);
     await requireEditor();
     const where = mockAssignmentFindMany.mock.calls[0][0].where;
-    expect(where.creator.creatorMemberships.some.brandId).toBe(where.brandId);
+    // A top-level brandId at all (scalar OR `in`) means the pairing is gone.
+    expect(where.brandId).toBeUndefined();
+  });
+
+  it("TENANCY: a creator of an org the editor holds NO seat in never appears", async () => {
+    mockTeamMemberFindMany.mockResolvedValue([seat(ORG_A)]);
+    // ORG_B has creators, but the editor holds no ORG_B seat, so no disjunct
+    // names ORG_B and the real query cannot return them.
+    assignmentsByOrg({ [ORG_A]: ["creator-a1"], [ORG_B]: ["creator-b1"] });
+
+    const result = await requireEditor();
+
+    expect(result.creatorUserIds).toEqual(["creator-a1"]);
+    expect(result.creatorUserIds).not.toContain("creator-b1");
+    const orgs = mockAssignmentFindMany.mock.calls[0][0].where.OR.map(
+      (d: { brandId: string }) => d.brandId,
+    );
+    expect(orgs).toEqual([ORG_A]);
+  });
+
+  it("TENANCY: losing a seat immediately removes that org's creators", async () => {
+    // Same editor, same DB rows — only the seat set shrinks.
+    assignmentsByOrg({ [ORG_A]: ["creator-a1"], [ORG_B]: ["creator-b1"] });
+
+    mockTeamMemberFindMany.mockResolvedValue([seat(ORG_A), seat(ORG_B)]);
+    expect((await requireEditor()).creatorUserIds).toEqual([
+      "creator-a1",
+      "creator-b1",
+    ]);
+
+    mockTeamMemberFindMany.mockResolvedValue([seat(ORG_A)]);
+    expect((await requireEditor()).creatorUserIds).toEqual(["creator-a1"]);
+  });
+
+  it("requires the student to STILL be a member of the org the assignment names", async () => {
+    mockTeamMemberFindMany.mockResolvedValue([seat(ORG_A)]);
+    await requireEditor();
+    const where = mockAssignmentFindMany.mock.calls[0][0].where;
+    // A stale EditorAssignment for a creator who left the org cannot widen
+    // creatorUserIds while this clause stands.
+    expect(where.OR[0].creator).toEqual({
+      creatorMemberships: { some: { brandId: ORG_A } },
+    });
   });
 });
 
@@ -172,6 +291,7 @@ describe("requireEditor — fails closed", () => {
     const result = await requireEditor();
     expect(result.error?.status).toBe(401);
     expect(result.brandId).toBeNull();
+    expect(result.brandIds).toBeNull();
   });
 
   it("401s when the session carries no user id", async () => {
@@ -183,7 +303,7 @@ describe("requireEditor — fails closed", () => {
 
   it("403s an authenticated user holding NO editor seat anywhere", async () => {
     signedIn();
-    mockTeamMemberFindFirst.mockResolvedValue(null);
+    mockTeamMemberFindMany.mockResolvedValue([]);
     const result = await requireEditor();
     expect(result.error?.status).toBe(403);
     expect(result.creatorUserIds).toBeNull();
@@ -191,17 +311,15 @@ describe("requireEditor — fails closed", () => {
 
   it("403s (never opens up) when the seat lookup throws", async () => {
     signedIn();
-    mockTeamMemberFindFirst.mockRejectedValue(new Error("db down"));
+    mockTeamMemberFindMany.mockRejectedValue(new Error("db down"));
     const result = await requireEditor();
     expect(result.error?.status).toBe(403);
+    expect(result.brandIds).toBeNull();
   });
 
   it("yields NO students (not all of them) when the assignment read throws", async () => {
     signedIn();
-    mockTeamMemberFindFirst.mockResolvedValueOnce({
-      brandId: ORG_A,
-      role: "EDITOR",
-    });
+    mockTeamMemberFindMany.mockResolvedValue([seat(ORG_A)]);
     mockAssignmentFindMany.mockRejectedValue(new Error("db down"));
     const result = await requireEditor();
     expect(result.error).toBeNull();
@@ -209,7 +327,7 @@ describe("requireEditor — fails closed", () => {
   });
 });
 
-describe("requireHeadEditor", () => {
+describe("requireHeadEditor + resolveHeadEditorOrg", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     signedIn();
@@ -217,27 +335,47 @@ describe("requireHeadEditor", () => {
   });
 
   it("admits a HEAD_EDITOR seat", async () => {
-    mockTeamMemberFindFirst.mockResolvedValueOnce({
-      brandId: ORG_A,
-      role: "HEAD_EDITOR",
-    });
+    mockTeamMemberFindMany.mockResolvedValue([seat(ORG_A, "HEAD_EDITOR")]);
     const result = await requireHeadEditor();
     expect(result.error).toBeNull();
     expect(result.isHeadEditor).toBe(true);
+    expect(result.headEditorBrandIds).toEqual([ORG_A]);
   });
 
   it("403s a plain EDITOR seat", async () => {
-    mockTeamMemberFindFirst.mockResolvedValueOnce({
-      brandId: ORG_A,
-      role: "EDITOR",
-    });
+    mockTeamMemberFindMany.mockResolvedValue([seat(ORG_A, "EDITOR")]);
     const result = await requireHeadEditor();
     expect(result.error?.status).toBe(403);
+  });
+
+  it("REGRESSION: head editor of ORG_B who also holds a plain editor seat in ORG_A is admitted", async () => {
+    // The primary seat is ORG_A (oldest real org) and is only role EDITOR, so
+    // the old "primary seat's role" rule 403'd them out of routes their own nav
+    // still offered. isHeadEditor is now "holds a HEAD_EDITOR seat anywhere".
+    mockTeamMemberFindMany.mockResolvedValue([
+      seat(ORG_A, "EDITOR"),
+      seat(ORG_B, "HEAD_EDITOR"),
+    ]);
+    const result = await requireHeadEditor();
+    expect(result.error).toBeNull();
+    expect(result.brandId).toBe(ORG_A);
+    // ...but they may only MANAGE the org they actually lead.
+    expect(result.headEditorBrandIds).toEqual([ORG_B]);
   });
 
   it("propagates the 401 from an unauthenticated caller", async () => {
     mockGetServerSession.mockResolvedValue(null);
     const result = await requireHeadEditor();
     expect(result.error?.status).toBe(401);
+  });
+
+  it("resolveHeadEditorOrg allow-lists the requested org and never trusts it", () => {
+    expect(resolveHeadEditorOrg([ORG_A, ORG_B], ORG_B)).toBe(ORG_B);
+    // An org they hold no HEAD_EDITOR seat in is refused, not silently swapped.
+    expect(resolveHeadEditorOrg([ORG_A], ORG_B)).toBeNull();
+    expect(resolveHeadEditorOrg([ORG_A], "org-they-never-heard-of")).toBeNull();
+    // Absent -> the oldest head-editor seat, so single-org callers are unchanged.
+    expect(resolveHeadEditorOrg([ORG_A, ORG_B], null)).toBe(ORG_A);
+    expect(resolveHeadEditorOrg([], null)).toBeNull();
   });
 });

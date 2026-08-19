@@ -37,10 +37,16 @@ function p2002(): Error {
   return Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
 }
 
-/** Strict-equality where-matcher (all pool where-clauses are flat equality,
- *  including explicit `null`, e.g. editorUserId:null). */
+/** Where-matcher: flat equality (including explicit `null`, e.g.
+ *  editorUserId:null) plus the `{ in }` operator the multi-seat
+ *  brandId scoping now uses (submitEditTask / classifyClaimMiss). */
 function matches(row: Row, where: Row): boolean {
-  return Object.entries(where).every(([k, v]) => row[k] === v);
+  return Object.entries(where).every(([k, v]) => {
+    if (v !== null && typeof v === "object" && "in" in (v as Row)) {
+      return ((v as Row).in as unknown[]).includes(row[k]);
+    }
+    return row[k] === v;
+  });
 }
 
 const mockPrisma = vi.hoisted(() => ({
@@ -549,7 +555,7 @@ describe("submitEditTask — pool submit reaches the VA queue", () => {
     seedClaimedTask();
     seedPost({ editorState: "IN_PROGRESS", creativePhase: "EDITING", footageApprovedAt: new Date() });
 
-    const res = await submitEditTask("et-1", "editor-1", BRAND_A);
+    const res = await submitEditTask("et-1", "editor-1", [BRAND_A]);
 
     expect(res).toEqual({ ok: true });
 
@@ -569,7 +575,7 @@ describe("submitEditTask — pool submit reaches the VA queue", () => {
     seedClaimedTask({ editorUserId: "editor-1" });
     seedPost();
 
-    const res = await submitEditTask("et-1", "editor-INTRUDER", BRAND_A);
+    const res = await submitEditTask("et-1", "editor-INTRUDER", [BRAND_A]);
 
     expect(res).toEqual({
       ok: false,
@@ -585,7 +591,7 @@ describe("submitEditTask — pool submit reaches the VA queue", () => {
   });
 
   it("returns 404 for a task that does not exist", async () => {
-    const res = await submitEditTask("nope", "editor-1", BRAND_A);
+    const res = await submitEditTask("nope", "editor-1", [BRAND_A]);
     expect(res).toEqual({ ok: false, status: 404, message: "Task not found." });
   });
 
@@ -593,7 +599,7 @@ describe("submitEditTask — pool submit reaches the VA queue", () => {
     seedClaimedTask({ status: "SUBMITTED", submittedAt: new Date("2026-01-01") });
     seedPost();
 
-    const res = await submitEditTask("et-1", "editor-1", BRAND_A);
+    const res = await submitEditTask("et-1", "editor-1", [BRAND_A]);
 
     expect(res).toEqual({
       ok: false,
@@ -616,7 +622,7 @@ describe("submitEditTask — pool submit reaches the VA queue", () => {
       footageApprovedAt: null,
     });
 
-    const res = await submitEditTask("et-1", "editor-2", BRAND_A);
+    const res = await submitEditTask("et-1", "editor-2", [BRAND_A]);
 
     expect(res).toEqual({ ok: true });
     const post = store.posts[0];
@@ -635,7 +641,7 @@ describe("submitEditTask — pool submit reaches the VA queue", () => {
     seedClaimedTask({ editorUserId: "editor-1", brandId: BRAND_B });
     seedPost({ editorState: "IN_PROGRESS", creativePhase: "EDITING" });
 
-    const res = await submitEditTask("et-1", "editor-1", BRAND_A);
+    const res = await submitEditTask("et-1", "editor-1", [BRAND_A]);
 
     expect(res).toEqual({ ok: false, status: 404, message: "Task not found." });
     // The brand-B task is UNTOUCHED — still CLAIMED, never SUBMITTED.
@@ -662,7 +668,7 @@ describe("submitEditTask — pool submit reaches the VA queue", () => {
       footageApprovedAt: new Date("2026-01-02T00:00:00Z"),
     });
 
-    const res = await submitEditTask("et-1", "editor-1", BRAND_A);
+    const res = await submitEditTask("et-1", "editor-1", [BRAND_A]);
 
     expect(res).toEqual({ ok: true });
     // Both sides committed together: task SUBMITTED, post normalized to DONE.
@@ -689,7 +695,7 @@ describe("submitEditTask — pool submit reaches the VA queue", () => {
       editDoneAt: null,
     });
 
-    const res = await submitEditTask("et-1", "editor-1", BRAND_A);
+    const res = await submitEditTask("et-1", "editor-1", [BRAND_A]);
 
     expect(res).toEqual({
       ok: false,
@@ -711,7 +717,7 @@ describe("submitEditTask — pool submit reaches the VA queue", () => {
     seedClaimedTask({ editorUserId: "editor-1" });
     seedPost({ editorState: "IN_PROGRESS", creativePhase: "EDITING" });
 
-    const res = await submitEditTask("et-1", "editor-1", BRAND_A);
+    const res = await submitEditTask("et-1", "editor-1", [BRAND_A]);
 
     expect(res).toEqual({ ok: true });
     // Exactly one transaction wrapped the whole submit.
@@ -772,7 +778,7 @@ describe("submitEditTask — F2 net-time accounting on the locked row", () => {
     // one 5-minute CLOSED break inside the session
     seedBreak(new Date(FIXED.getTime() - 25 * MIN), new Date(FIXED.getTime() - 20 * MIN));
 
-    const res = await submitEditTask("et-1", "editor-1", BRAND_A);
+    const res = await submitEditTask("et-1", "editor-1", [BRAND_A]);
     expect(res).toEqual({ ok: true });
 
     const post = store.posts[0];
@@ -795,7 +801,7 @@ describe("submitEditTask — F2 net-time accounting on the locked row", () => {
       editBreakCount: 0,
     });
 
-    const res = await submitEditTask("et-1", "editor-2", BRAND_A);
+    const res = await submitEditTask("et-1", "editor-2", [BRAND_A]);
     expect(res).toEqual({ ok: true });
 
     const post = store.posts[0];
@@ -820,7 +826,7 @@ describe("submitEditTask — F2 net-time accounting on the locked row", () => {
     // an OPEN break [now−10m, —] must be closed to now and its 10m netted out.
     seedBreak(new Date(FIXED.getTime() - 10 * MIN), null);
 
-    const res = await submitEditTask("et-1", "editor-1", BRAND_A);
+    const res = await submitEditTask("et-1", "editor-1", [BRAND_A]);
     expect(res).toEqual({ ok: true });
 
     const post = store.posts[0];
