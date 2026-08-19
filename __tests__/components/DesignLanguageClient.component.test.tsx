@@ -583,3 +583,73 @@ describe("DesignLanguageClient — the section numbering", () => {
     expect(idx).toEqual(idx.map((_, i) => String(i + 1).padStart(2, "0")));
   });
 });
+
+describe("DesignLanguageClient — sub-display text never sits bare on the graticule", () => {
+  /**
+   * This is the branch's OWN rule A, brought in-suite.
+   *
+   * The graticule replaced washi grain, and the failure mode moved with it:
+   * small mono/body text laid straight onto a ruled surface has gridlines
+   * running through the letterforms. The branch fixed it twice by hand
+   * ("plate the last two sub-display texts on grain"), which is exactly the
+   * shape of defect that comes back — the next person adds one readout to a
+   * .dl-grid panel and it looks fine on their monitor at 150%.
+   *
+   * e2e/visual/design-language-audit.mjs already enforces this, but it drives
+   * a real browser against a running dev server, so it never runs in the
+   * suite and nothing catches a regression before review. The DOM carries
+   * enough to check it statically: walk the text leaves inside each .dl-grid
+   * and require each one to be plated by something opaque between it and the
+   * grid — a .dl-shield, or its own solid fill.
+   *
+   * Display type is exempt for the same reason as in the browser auditor:
+   * at 34px+ the gridlines read as texture behind a headline, not as noise
+   * through body copy. That is the rule, not a carve-out for a failure.
+   */
+
+  /** Classes that paint their own opaque fill, so they plate their content. */
+  const SOLID_FILL = ["dl-shield", "dl-btn-primary", "dl-btn-danger"];
+  /** Display type — big enough to sit on the grid unplated, by the rule. */
+  const DISPLAY = ["dl-display", "dl-d1", "dl-d2"];
+
+  const hasOwnText = (el: Element) =>
+    Array.from(el.childNodes).some(
+      (n) => n.nodeType === 3 && (n.textContent ?? "").trim().length > 0,
+    );
+
+  /** Walk el -> (exclusive) grid, looking for something opaque. */
+  function plated(el: Element, grid: Element): boolean {
+    for (let n: Element | null = el; n && n !== grid; n = n.parentElement) {
+      if (SOLID_FILL.some((c) => n!.classList.contains(c))) return true;
+      if (/(^|;)\s*background/.test(n.getAttribute("style") ?? "")) return true;
+    }
+    return false;
+  }
+
+  for (const theme of ["light", "dark"] as const) {
+    it(`${theme}: every sub-display text leaf on a .dl-grid surface is plated`, () => {
+      const { container } = render(<DesignLanguageClient initialTheme={theme} />);
+      const grids = Array.from(container.querySelectorAll(".dl-grid"));
+
+      // Fail closed: a renamed .dl-grid class would make this vacuous, and
+      // "zero bare text found" would read as a pass.
+      expect(grids.length).toBeGreaterThanOrEqual(2);
+
+      let examined = 0;
+      const bare: string[] = [];
+      for (const grid of grids) {
+        for (const el of Array.from(grid.querySelectorAll("*"))) {
+          if (!hasOwnText(el)) continue;
+          if (DISPLAY.some((c) => el.classList.contains(c))) continue;
+          examined++;
+          if (!plated(el, grid)) {
+            bare.push(`<${el.tagName.toLowerCase()} class="${el.className}">${(el.textContent ?? "").trim().slice(0, 40)}`);
+          }
+        }
+      }
+
+      expect(examined).toBeGreaterThan(0);
+      expect(bare).toEqual([]);
+    });
+  }
+});

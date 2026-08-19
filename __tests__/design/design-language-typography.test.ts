@@ -225,3 +225,55 @@ describe("design-language — RippleLoader inherits a legible Klein per theme", 
     expect(contrast(t["--color-primary"], t["--dl-bg"])).toBeGreaterThanOrEqual(3);
   });
 });
+
+/* ------------------------------------------------------------------ */
+/* 4 — the mono WEIGHTS cross the same file boundary as the name       */
+/* ------------------------------------------------------------------ */
+
+/**
+ * next/font self-hosts only the weights `page.tsx` asks for. The stylesheet
+ * in DesignLanguageClient.tsx then applies weights to the mono classes with
+ * no link back to that list.
+ *
+ * Ask for a weight that was never loaded and nothing errors: the browser
+ * synthesises it, faux-bolding every counted figure on the page — the
+ * planner numbers, the FIG. readouts, the swatch hexes — at a stroke weight
+ * Geist Mono does not have. It survives type-check, review and a green
+ * suite, and it is invisible in code because the two halves live in two
+ * files. Test 1 above binds the variable NAME across that boundary; this
+ * binds the weights across the same boundary.
+ */
+describe("design-language — every mono weight applied is a mono weight loaded", () => {
+  const monoVar = /variable:\s*"(--[a-z0-9-]+)"/i.exec(PAGE)?.[1];
+  const weightList = /weight:\s*\[([^\]]*)\]/.exec(PAGE)?.[1] ?? "";
+  const loaded = new Set(Array.from(weightList.matchAll(/"(\d+)"/g)).map((m) => m[1]));
+
+  /** Rules whose font-family really is the mono face. */
+  const monoRules = RULES.filter(
+    (r) => monoVar && (r.decls["font-family"] ?? "").includes(`var(${monoVar})`),
+  );
+
+  it("page.tsx loads an explicit weight list", () => {
+    // A missing list means next/font picks a default, and the assertions
+    // below would compare against an empty set and pass vacuously.
+    expect(loaded.size).toBeGreaterThan(0);
+  });
+
+  it("found the mono rules at all", () => {
+    expect(monoRules.length).toBeGreaterThan(0);
+  });
+
+  it("loads 400 — mono text that declares no weight renders at the normal weight", () => {
+    // .dl-mono and .dl-num declare no font-weight, so they inherit and land
+    // on normal. Dropping 400 from the list faux-synthesises all of them.
+    expect(loaded.has("400")).toBe(true);
+  });
+
+  for (const r of monoRules) {
+    const w = r.decls["font-weight"];
+    if (!w) continue;
+    it(`${r.selector} asks for a weight page.tsx actually loads (${w})`, () => {
+      expect(loaded.has(w.trim())).toBe(true);
+    });
+  }
+});

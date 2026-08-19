@@ -126,3 +126,29 @@ describe("design-language page — ?theme= parsing", () => {
     }
   });
 });
+
+describe("design-language page — the mono font is loaded, not linked at runtime", () => {
+  /**
+   * The page's own comment promises "self-hosted at build — no runtime CDN,
+   * no new dependency". next/font keeps that promise only if the font is
+   * declared through the loader; a hand-written <link> to fonts.googleapis
+   * (the reflex fix when the variable stops resolving) silently reintroduces
+   * a third-party request on a page that renders unreleased brand work, and
+   * ships a render-blocking round trip with it.
+   */
+  it("declares the face through next/font, not a stylesheet link", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const src = readFileSync(
+      join(__dirname, "..", "..", "app", "review", "harness", "design-language", "page.tsx"),
+      "utf8",
+    );
+    expect(src).toMatch(/from "next\/font\/google"/);
+    expect(src).not.toMatch(/fonts\.googleapis\.com|fonts\.gstatic\.com/);
+  });
+
+  it("titles the tab, so a reviewer with ten harness tabs open can tell them apart", async () => {
+    const mod = await import("@/app/review/harness/design-language/page");
+    expect(mod.metadata?.title).toEqual(expect.stringMatching(/\S/));
+  });
+});

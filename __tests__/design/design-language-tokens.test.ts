@@ -233,3 +233,44 @@ describe("design-language palette — AA floor on the pairings actually rendered
     expect(contrast(label, override[1])).toBeGreaterThanOrEqual(AA);
   });
 });
+
+/* ------------------------------------------------------------------ */
+/* The Day/Night toggle paints its own label, in literals              */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The masthead toggle does not use --dl-accent-label. It hard-codes the
+ * active label ("#FFFFFF") in an inline style and fills behind it with
+ * var(--dl-accent) — so it is a literal-vs-TOKEN pair, which falls through
+ * every sweep on this page: the token floor above only walks token pairs,
+ * and the component test's literal sweep only walks literal-vs-literal.
+ *
+ * That gap matters because the dark theme lifts Klein everywhere else
+ * (--dl-link becomes #7C96FF so links stay legible on night). Re-pointing
+ * --dl-accent the same way is the obvious next edit, and it would drop the
+ * active toggle to white-on-#7C96FF — 2.31:1 — while every existing test
+ * stayed green, because --dl-accent-label would have been lifted with it.
+ */
+describe("design-language — the theme toggle's own label clears AA", () => {
+  const AA = 4.5;
+
+  // Read the literals out of the toggle itself: hard-coding "#FFFFFF" here
+  // would keep passing after someone changed the button.
+  const toggle = /aria-label="Theme"[\s\S]{0,1200}?\{t === "light" \? "Day" : "Night"\}/.exec(SRC);
+  const fill = toggle && /background:\s*theme === t \? "var\((--dl-[a-z0-9-]+)\)"/.exec(toggle[0]);
+  const label = toggle && /color:\s*theme === t \? "(#[0-9a-fA-F]{6})"/.exec(toggle[0]);
+
+  it("found the toggle's painted pair at all — an unparsed toggle would pass vacuously", () => {
+    if (!toggle) throw new Error("DesignLanguageClient: cannot find the Theme toggle group");
+    if (!fill) throw new Error("DesignLanguageClient: the toggle's active fill is no longer a --dl- token");
+    if (!label) throw new Error("DesignLanguageClient: the toggle's active label is no longer a literal hex");
+    expect(fill[1]).toMatch(/^--dl-/);
+  });
+
+  for (const { label: theme, tokens } of THEMES) {
+    it(`${theme}: the active toggle label clears AA on its own fill`, () => {
+      if (!fill || !label) throw new Error("toggle pair unparsed");
+      expect(contrast(label[1], tok(tokens, fill[1], theme))).toBeGreaterThanOrEqual(AA);
+    });
+  }
+});
