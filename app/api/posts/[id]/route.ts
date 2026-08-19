@@ -64,6 +64,11 @@ import {
   rescheduleManagedUltraPost,
 } from "@/lib/ultra/snap-schedule";
 import { postNeedsApproval } from "@/lib/approval/gate";
+import {
+  isPostingPaused,
+  POSTING_PAUSED_STATUS,
+  postingPausedResponseBody,
+} from "@/lib/posting/maintenance";
 import { resubmitGateFor } from "@/lib/review-link/resubmit-gate";
 import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 import { editorHoldReason } from "@/lib/posts/editor-hold";
@@ -1386,6 +1391,26 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   }
 
   const { description, hashtags, script, scheduledAt, videoId, editedVideoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow, tiktokSettings, youtubeSettings, instagramSettings, campaignId: nextCampaignId, footageAction, creatorRequireApproval: nextCreatorRequireApproval, resubmitForReview } = parsed.data;
+
+  // ── POSTING MAINTENANCE MODE (lib/posting/maintenance.ts) ────────────────
+  // Refuse only the fields that COMMIT A POST TO PUBLICATION, never the
+  // planning fields. `postToAccountIds` (choose destinations) and `postNow`
+  // are sent only by the composer / planner-slideout "Schedule" and "Post now"
+  // submits; a FAILED → SCHEDULED resubmission arrives as `status`.
+  // Everything else a planner does — caption, hashtags, script, video attach,
+  // creative phase, sort order, dragging a row to another day (`scheduledAt`
+  // alone) — is untouched, so planning keeps working exactly as before.
+  // Nothing is written before this point, so the row is unchanged.
+  if (
+    isPostingPaused() &&
+    (postNow === true ||
+      postToAccountIds !== undefined ||
+      nextStatus === "SCHEDULED")
+  ) {
+    return NextResponse.json(postingPausedResponseBody(), {
+      status: POSTING_PAUSED_STATUS,
+    });
+  }
 
   let footageWorkflowPatch: Record<string, unknown> | null = null;
   if (footageAction) {
@@ -3103,7 +3128,13 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   // PENDING_APPROVAL so nothing is left SCHEDULED with a phantom publishJobId.
   // Tutorial posts (never enqueued) and drafts (no video) just drop the hold: they
   // still flip to SCHEDULED under the lock but mint NO job.
+  // POSTING MAINTENANCE MODE: a release-from-hold is a side effect of a
+  // campaign/hold setting change, not a "schedule" click, so the row still
+  // flips to SCHEDULED (a plan state) — we only decline to MINT the publish
+  // job. `publishJobId` is left null by the branch below, which is exactly the
+  // shape the overdue-recovery sweep re-enqueues once posting is back on.
   const releaseEligible =
+    !isPostingPaused() &&
     releaseFromHold &&
     !isTutorialPost &&
     Boolean(updated.videoId) &&

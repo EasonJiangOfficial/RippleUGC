@@ -3,6 +3,7 @@ import { getToken } from "next-auth/jwt";
 import { assertNotImpersonatingMutation } from "@/lib/community/mutation-guard";
 import { sessionIsEditor } from "@/lib/editor/session";
 import { sessionIsVa } from "@/lib/va/session";
+import { isStaffOrgContentApi } from "@/lib/org/staff-content-access";
 import {
   isCreatorApiPath,
   isCreatorBootstrapApiPath,
@@ -450,6 +451,11 @@ export async function middleware(req: NextRequest) {
       const editorCreatorExempt =
         isCreatorBootstrapApi ||
         ((isCreatorPage || isCreatorApi) && token?.isCreatorEnabled === true);
+      // Org-CONTENT APIs (Resources + Courses/Recorded calls). The editor's own
+      // /editor/resources + /editor/recorded-calls pages call these; the pages
+      // themselves are inside /editor so they need no exemption. Scoping to the
+      // editor's own org is done server-side by requireOrgLeader — this only
+      // opens the edge. See lib/org/staff-content-access.ts.
       // isVaInviteAcceptSurface: an EDITOR/HEAD_EDITOR invited as a VA must
       // reach the invite landing page + accept POST (same exemption as the VA
       // block below) instead of being bounced to /editor / 403'd.
@@ -461,7 +467,8 @@ export async function middleware(req: NextRequest) {
         !adminActingAs &&
         !isVaInviteAcceptSurface &&
         !isTeamInviteAcceptSurface &&
-        !editorCreatorExempt
+        !editorCreatorExempt &&
+        !isStaffOrgContentApi(pathname)
       ) {
         if (pathname.startsWith("/api/")) {
           return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -538,12 +545,15 @@ export async function middleware(req: NextRequest) {
       const vaCreatorExempt =
         isCreatorBootstrapApi ||
         ((isCreatorPage || isCreatorApi) && token?.isCreatorEnabled === true);
+      // Org-CONTENT APIs — same exemption as the editor block above; the VA's
+      // /va/resources + /va/recorded-calls pages live inside /va and call these.
       if (
         !isVaSurface &&
         !isAuthApi &&
         !adminActingAs &&
         !isVaInviteAcceptSurface &&
-        !vaCreatorExempt
+        !vaCreatorExempt &&
+        !isStaffOrgContentApi(pathname)
       ) {
         if (pathname.startsWith("/api/")) {
           return NextResponse.json({ error: "Forbidden" }, { status: 403 });

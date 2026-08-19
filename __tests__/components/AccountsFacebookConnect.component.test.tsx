@@ -69,9 +69,6 @@ vi.mock("framer-motion", async () => {
   };
 });
 
-vi.mock("@/components/engagement/BatchLinkCookiesModal", () => ({
-  BatchLinkCookiesModal: () => null,
-}));
 
 // The default export was dropped when this became a modal body rather
 // than a route (Auto Poster redesign, D5). Alias the NAMED export so the

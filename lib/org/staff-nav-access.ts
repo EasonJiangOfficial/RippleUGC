@@ -130,9 +130,10 @@ export async function refuseHiddenStaffNav(
 /**
  * After auth: 404 a team member when the Team members tab hid Roadmap for
  * that seat's role. The org account and leaders keep /community/roadmap and
- * /brand/roadmap. `requireOrgLeader` admits VA and EDITOR seats, so this is
- * the only server-side gate on the roadmap APIs — the layout redirect is
- * client-side and fails OPEN on a settings-read error.
+ * /brand/roadmap. This is the only server-side gate on the roadmap APIs
+ * beyond `requireOrgLeader` itself — the layout redirect is client-side and
+ * fails OPEN on a settings-read error. (Confined VA/EDITOR seats are refused
+ * by `requireOrgLeader` outright: roadmap does not opt into `allowStaff`.)
  *
  * Reads ONLY `staff:<role>:roadmap`. It used to also 404 on the legacy
  * CREATOR-facing `showMemberDashboardRoadmap` column — see

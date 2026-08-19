@@ -127,7 +127,14 @@ describe("pfmAccountChoiceInterstitial", () => {
       expect(body).toContain("Business");
       expect(body).toContain("Creator");
       expect(body).not.toContain("Facebook Page");
-      expect(body).toContain("username and password");
+      // The callout still tells the creator they sign in with Instagram
+      // rather than Facebook, but a RippleUGC-hosted page carrying Instagram
+      // branding must NEVER instruct credential entry — that reads as
+      // impersonation to Google Safe Browsing. Sign-in happens on
+      // instagram.com, and the copy has to say so.
+      expect(body).toContain("Instagram's own site");
+      expect(body).toContain("never sees or stores your password");
+      expect(body).not.toContain("username and password");
       expect(body).toContain("Approve");
       expect(body).toContain("If Instagram tells you to switch");
       expect(body).toContain("3 dots");

@@ -18,9 +18,10 @@ export async function GET() {
   if (!roadmapEnabled) {
     return NextResponse.json({ error: "roadmap_disabled" }, { status: 404 });
   }
-  // Team members tab, per-role Roadmap. requireOrgLeader admits VA and
-  // EDITOR seats, so this is the only SERVER-side gate on the leader roadmap
-  // API; the layout redirect is client-side and fails OPEN on a read error.
+  // Team members tab, per-role Roadmap. This is the only SERVER-side gate on
+  // the leader roadmap API; the layout redirect is client-side and fails OPEN
+  // on a read error. (Confined staff seats never reach here at all: roadmap
+  // does not opt into `allowStaff` — see lib/org/staff-content-access.ts.)
   const staffHidden = await refuseHiddenStaffRoadmap(orgId!, userId!);
   if (staffHidden) return staffHidden;
   const overview = await getCommunityRoadmapOverview(orgId!);
