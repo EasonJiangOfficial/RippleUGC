@@ -66,6 +66,7 @@ import {
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { resubmitGateFor } from "@/lib/review-link/resubmit-gate";
 import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
+import { isOutAtEditor } from "@/lib/posts/editor-hold";
 import { notifyApprovalRequest } from "@/lib/messaging";
 import {
   notifyEditorsRevisionRequested,
@@ -3391,6 +3392,13 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     Boolean(effectiveScheduledAt) &&
     (updated.status === "SCHEDULED" || isReschedule) &&
     Boolean(updated.videoId) &&
+    // #1349 regression: while the row is out at an editor its `videoId` is the
+    // creator's RAW clips, so never queue a publish for it. The worker holds
+    // the same rows too (worker/index.ts) — that is the real chokepoint; this
+    // keeps a raw-clips job from ever reaching the queue in the first place.
+    // Nothing is lost: the overdue-SCHEDULED recovery cron enqueues the row
+    // once the edit is back.
+    !isOutAtEditor(updated) &&
     (await prisma.postTarget.count({ where: { scheduledPostId: id } })) > 0;
   if (canEnqueue && effectiveScheduledAt) {
     // Use a versioned jobId so stale active jobs detect the mismatch and abort.

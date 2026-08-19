@@ -172,6 +172,7 @@ import {
   EARLY_REENQUEUE_BUFFER_MS,
 } from "@/lib/posts/recover-scheduled";
 import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
+import { isOutAtEditor } from "@/lib/posts/editor-hold";
 import {
   isTransientPublishError,
   scheduleTransientRetryIfEligible,
@@ -670,6 +671,30 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
     }
     if (post.status === "REJECTED") {
       console.log(`[worker] Post ${scheduledPostId} was rejected — skipping`);
+      return;
+    }
+
+    // EDITOR HOLD (regression from #1349 — see lib/posts/editor-hold.ts).
+    // `videoId` holds the creator's RAW clips while the row is out at an
+    // editor, so publishing here posts unedited footage to real accounts.
+    // Hold instead: the row stays SCHEDULED, and the overdue-SCHEDULED
+    // recovery cron re-enqueues it, so it publishes on its own once the
+    // editor's cut comes back (creativePhase leaves EDITING). This is the
+    // chokepoint EVERY enqueue path (compose, reschedule, approve, ultra
+    // dispatch, recovery cron) funnels through — the route-level check is
+    // defence in depth, not the fix.
+    if (isOutAtEditor(post)) {
+      await prisma.postLog.create({
+        data: {
+          scheduledPostId,
+          level: "WARN",
+          message:
+            "Held: this post is with your editor, so Ripple did not publish the raw clips. It will publish once the edited video is back.",
+        },
+      });
+      console.log(
+        `[worker] Post ${scheduledPostId} is out at an editor (creativePhase=EDITING) — holding, not publishing raw clips`,
+      );
       return;
     }
 
