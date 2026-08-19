@@ -165,7 +165,7 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     if (/cron\.schedule\(/.test(l)) cronLineIdxs.push(idx);
   });
 
-  it("registers exactly 46 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
+  it("registers exactly 48 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
     // 41 -> 42: escrow epic U7 added the "escrow-reconcile" daily cron
     // (worker/index.ts, "0 3 * * *", gated on roles.has("housekeeping")).
     // 42 -> 43: U7 round 2 scope addition added the "escrow-deposit-release"
@@ -192,7 +192,11 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // worker/refresh-orchestrator-tick.ts.
     // +1 for the Outstand reconciliation cron (the safety net for a dropped
     // post.published webhook), registered with the other publish crons.
-    expect(cronLineIdxs.length).toBe(47);
+    // 47 -> 48: the provider-independent view-metrics path added the
+    // "social-metrics-refresh" cron ("30 */6 * * *", gated on
+    // roles.has("enrich")) for the Instagram + TikTok Apify jobs. Double-gated
+    // at runtime and OFF by default (APIFY_SOCIAL_METRICS_ENABLED).
+    expect(cronLineIdxs.length).toBe(48);
   });
 
   it("every cron.schedule( site is role-gated — either inline on the same line (`if (roles.has(\"role\")) cron.schedule(`) or wrapped by an `if (publishActive) {` / `if (roles.has(\"role\")) {` block opener within the preceding 15 lines", () => {
