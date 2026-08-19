@@ -226,3 +226,39 @@ ALTER TABLE "EditRequestRevision" ADD CONSTRAINT "EditRequestRevision_number_pos
 -- have persisted. This is that layer.
 ALTER TABLE "EditRequest" ADD CONSTRAINT "EditRequest_referenceVideoId_nonblank_check"
   CHECK (btrim("referenceVideoId") <> '');
+
+-- ─── Row Level Security ──────────────────────────────────────────────────────
+-- Required of every new table by prisma/__tests__/rls-new-table-guard.test.ts.
+-- These four hold creator work product: what a creator asked to have edited, the
+-- files they handed over, every remake they asked for, and every hand-back. The
+-- app connects as the owner and is unaffected; this closes direct access by the
+-- Supabase `anon` / `authenticated` roles, which must never read another
+-- creator's footage or notes.
+--
+-- ENABLE always runs. The REVOKEs are guarded on role existence so a plain
+-- Postgres (docker, CI, a fresh non-Supabase database) where `anon` and
+-- `authenticated` do not exist still replays cleanly via `migrate deploy`.
+DO $$
+DECLARE
+  has_anon boolean;
+  has_auth boolean;
+BEGIN
+  SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') INTO has_anon;
+  SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') INTO has_auth;
+
+  EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', 'public', 'EditRequest');
+  IF has_anon THEN EXECUTE format('REVOKE ALL ON TABLE %I.%I FROM anon', 'public', 'EditRequest'); END IF;
+  IF has_auth THEN EXECUTE format('REVOKE ALL ON TABLE %I.%I FROM authenticated', 'public', 'EditRequest'); END IF;
+
+  EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', 'public', 'EditRequestAsset');
+  IF has_anon THEN EXECUTE format('REVOKE ALL ON TABLE %I.%I FROM anon', 'public', 'EditRequestAsset'); END IF;
+  IF has_auth THEN EXECUTE format('REVOKE ALL ON TABLE %I.%I FROM authenticated', 'public', 'EditRequestAsset'); END IF;
+
+  EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', 'public', 'EditRequestRevision');
+  IF has_anon THEN EXECUTE format('REVOKE ALL ON TABLE %I.%I FROM anon', 'public', 'EditRequestRevision'); END IF;
+  IF has_auth THEN EXECUTE format('REVOKE ALL ON TABLE %I.%I FROM authenticated', 'public', 'EditRequestRevision'); END IF;
+
+  EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', 'public', 'EditRequestIssue');
+  IF has_anon THEN EXECUTE format('REVOKE ALL ON TABLE %I.%I FROM anon', 'public', 'EditRequestIssue'); END IF;
+  IF has_auth THEN EXECUTE format('REVOKE ALL ON TABLE %I.%I FROM authenticated', 'public', 'EditRequestIssue'); END IF;
+END $$;

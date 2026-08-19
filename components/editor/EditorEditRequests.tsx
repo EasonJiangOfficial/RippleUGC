@@ -17,7 +17,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Clapperboard, Download, UploadCloud } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { ALLOWED_VIDEO_MIME } from "@/lib/videos/upload-limits";
 import { safeJson } from "@/lib/safe-json";
@@ -100,7 +100,7 @@ export function EditorEditRequests() {
   if (rows === null) {
     return (
       <div className="flex justify-center py-8">
-        <Spinner />
+        <RippleLoader />
       </div>
     );
   }
