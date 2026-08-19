@@ -471,6 +471,7 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
                 <button
                   key={t}
                   type="button"
+                  aria-pressed={theme === t}
                   onClick={() => setTheme(t)}
                   className="dl-micro"
                   style={{

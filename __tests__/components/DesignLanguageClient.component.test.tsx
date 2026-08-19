@@ -653,3 +653,59 @@ describe("DesignLanguageClient — sub-display text never sits bare on the grati
     });
   }
 });
+
+describe("DesignLanguageClient — the theme toggle announces which theme is on", () => {
+  /**
+   * The Day/Night pair lives in a `role="group" aria-label="Theme"`, and the
+   * active one is painted with the Klein fill. Paint is the ONLY signal:
+   * to a screen reader both read as plain buttons named "Day" and "Night",
+   * so the current theme is unannounceable — and in forced-colors mode the
+   * fill is overridden away, so it is invisible to a sighted keyboard user
+   * too. `aria-pressed` is what makes the selected state exist outside the
+   * pixels, and it has to TRACK the state, not be a static attribute.
+   */
+  const toggle = (c: HTMLElement, name: "Day" | "Night") =>
+    Array.from(c.querySelectorAll<HTMLButtonElement>('[aria-label="Theme"] button')).find(
+      (b) => (b.textContent ?? "").trim() === name,
+    )!;
+
+  it("exposes both toggles inside the labelled group", () => {
+    // Fail-closed: an empty group would make the pressed-state checks vacuous.
+    const { container } = render(<DesignLanguageClient initialTheme="light" />);
+    expect(toggle(container, "Day")).toBeDefined();
+    expect(toggle(container, "Night")).toBeDefined();
+  });
+
+  it.each(["light", "dark"] as const)("marks the seeded theme (%s) pressed on first paint", (seed) => {
+    const { container } = render(<DesignLanguageClient initialTheme={seed} />);
+    expect(toggle(container, "Day")).toHaveAttribute("aria-pressed", String(seed === "light"));
+    expect(toggle(container, "Night")).toHaveAttribute("aria-pressed", String(seed === "dark"));
+  });
+
+  it("moves the pressed state with the theme, in both directions", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<DesignLanguageClient initialTheme="light" />);
+
+    await user.click(toggle(container, "Night"));
+    expect(root(container)).toHaveClass("dark");
+    expect(toggle(container, "Night")).toHaveAttribute("aria-pressed", "true");
+    expect(toggle(container, "Day")).toHaveAttribute("aria-pressed", "false");
+
+    await user.click(toggle(container, "Day"));
+    expect(root(container)).not.toHaveClass("dark");
+    expect(toggle(container, "Day")).toHaveAttribute("aria-pressed", "true");
+    expect(toggle(container, "Night")).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("never marks both themes pressed at once", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<DesignLanguageClient initialTheme="dark" />);
+    for (const name of ["Day", "Night", "Night", "Day"] as const) {
+      await user.click(toggle(container, name));
+      const pressed = Array.from(
+        container.querySelectorAll('[aria-label="Theme"] button[aria-pressed="true"]'),
+      );
+      expect(pressed).toHaveLength(1);
+    }
+  });
+});
