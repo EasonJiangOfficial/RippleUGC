@@ -18,6 +18,15 @@
  *
  * Renders nothing when no cut has been delivered, and collapses to a plain
  * "in use" line once the delivered cut IS the post's video.
+ *
+ * ── Why there are TWO buttons ─────────────────────────────────────────────
+ * While a delivered cut is not the post's video the publish path HOLDS the row
+ * (lib/posts/editor-hold.ts) — otherwise the scheduled slot would publish the
+ * raw clips and leave the finished cut unused. A hold needs an exit for every
+ * creator, including one who decided to publish the footage they filmed, so
+ * "Keep my original" clears `editedVideoId` (`PATCH { editedVideoId: null }`)
+ * and releases the hold. Without it a creator who wants the original could
+ * never publish at all, which is worse than the bug the hold fixes.
  */
 import { useState } from "react";
 import { Check, Scissors } from "lucide-react";
@@ -30,6 +39,7 @@ export function EditorDeliveryCard({
   editedVideoUrl,
   currentVideoId,
   onUsed,
+  onDismissed,
 }: {
   readonly postId: string;
   readonly editedVideo: { id: string; filename: string } | null | undefined;
@@ -37,39 +47,59 @@ export function EditorDeliveryCard({
   /** The post's current `videoId` — what would actually publish today. */
   readonly currentVideoId: string | null | undefined;
   readonly onUsed?: (videoId: string) => void;
+  /** Fired after "Keep my original" clears the delivered cut. */
+  readonly onDismissed?: () => void;
 }) {
   const toast = useToast();
-  const [saving, setSaving] = useState(false);
+  const [saving, setSaving] = useState<"use" | "keep" | null>(null);
 
   if (!editedVideo) return null;
   const inUse = currentVideoId === editedVideo.id;
 
-  const use = async () => {
+  const patch = async (
+    which: "use" | "keep",
+    body: Record<string, unknown>,
+    ok: string,
+    fail: string,
+  ) => {
     if (saving) return;
-    setSaving(true);
+    setSaving(which);
     try {
       const res = await fetch(`/api/posts/${postId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ videoId: editedVideo.id }),
+        body: JSON.stringify(body),
       });
       if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
-        toast.error(
-          typeof body.error === "string"
-            ? body.error
-            : "Couldn't use the delivered video.",
-        );
+        const payload = (await res.json().catch(() => ({}))) as { error?: string };
+        toast.error(typeof payload.error === "string" ? payload.error : fail);
         return;
       }
-      onUsed?.(editedVideo.id);
-      toast.success("The edited video is now the one this post publishes.");
+      if (which === "use") onUsed?.(editedVideo.id);
+      else onDismissed?.();
+      toast.success(ok);
     } catch {
       toast.error("Network error. Try again.");
     } finally {
-      setSaving(false);
+      setSaving(null);
     }
   };
+
+  const use = () =>
+    patch(
+      "use",
+      { videoId: editedVideo.id },
+      "The edited video is now the one this post publishes.",
+      "Couldn't use the delivered video.",
+    );
+
+  const keepOriginal = () =>
+    patch(
+      "keep",
+      { editedVideoId: null },
+      "This post will publish the video you filmed.",
+      "Couldn't keep your original video.",
+    );
 
   return (
     <section
@@ -107,17 +137,39 @@ export function EditorDeliveryCard({
           This is the video the post publishes.
         </p>
       ) : (
-        <Button
-          type="button"
-          size="sm"
-          variant="secondary"
-          className="mt-3"
-          isLoading={saving}
-          onClick={() => void use()}
-          data-testid="editor-delivery-use"
-        >
-          Use this video
-        </Button>
+        <>
+          <p
+            data-testid="editor-delivery-hold-notice"
+            className="mt-3 text-xs text-themed-dim"
+          >
+            This post will not publish until you choose. Pick the edited video,
+            or keep the one you filmed.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              isLoading={saving === "use"}
+              disabled={saving !== null}
+              onClick={() => void use()}
+              data-testid="editor-delivery-use"
+            >
+              Use this video
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              isLoading={saving === "keep"}
+              disabled={saving !== null}
+              onClick={() => void keepOriginal()}
+              data-testid="editor-delivery-keep-original"
+            >
+              Keep my original
+            </Button>
+          </div>
+        </>
       )}
     </section>
   );
