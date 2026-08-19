@@ -22,6 +22,7 @@ import {
   impersonationViewPlanStatus,
   syncPlanFromStripe,
 } from "@/lib/plan";
+import { canSeeAutoEditingUi } from "@/lib/editor/send-clips-copy";
 
 export async function GET(req: NextRequest) {
   const { userId, error } = await requireSession();
@@ -55,6 +56,29 @@ export async function GET(req: NextRequest) {
   const status = await getPlanStatus(userId!);
   if (!status) return NextResponse.json({ error: "User not found" }, { status: 404 });
 
+  // `autoEditingUi` — the ONE extra boolean the Sidebar needs to decide whether
+  // to render the /editing nav row. It lives HERE, on a payload the Sidebar
+  // already fetches once per page, rather than in GET /api/creator/editors:
+  // that route runs four queries including two unbounded ScheduledPost scans,
+  // and the Sidebar renders on every page.
+  //
+  // Same predicate the rest of the auto-editing UI uses — assigned editor AND
+  // the creator's own toggle (lib/editor/send-clips-copy.ts). NOT `isPro`: the
+  // owner rejected a plan gate here ("dont gate it to plans gate it to people
+  // with assigned editors"). One findUnique, both facts, both indexed:
+  // `managedByEditor` is EditorAssignment.creatorUserId, which has an index.
+  const editing = await prisma.user.findUnique({
+    where: { id: userId! },
+    select: {
+      autoEditingEnabled: true,
+      managedByEditor: { take: 1, select: { id: true } },
+    },
+  });
+  const autoEditingUi = canSeeAutoEditingUi(
+    (editing?.managedByEditor.length ?? 0) > 0,
+    editing?.autoEditingEnabled ?? true,
+  );
+
   // Drive-gate signals for the planner — OPT-IN via ?drive=1 (only
   // app/posts/create asks). driveLinked = ANY watch folder with live tokens.
   // Impersonation views return the plain status above (gate fails open).
@@ -70,10 +94,11 @@ export async function GET(req: NextRequest) {
     ]);
     return NextResponse.json({
       ...status,
+      autoEditingUi,
       createdAt: me?.createdAt?.toISOString() ?? null,
       driveLinked: linkedCount > 0,
     });
   }
 
-  return NextResponse.json(status);
+  return NextResponse.json({ ...status, autoEditingUi });
 }
