@@ -12,7 +12,7 @@ export default function CommunityEditorDetailPage() {
     <LeaderEditorDetailView
       editorId={editorId}
       detailEndpoint={`/api/community/team/editors/${editorId}`}
-      overviewHref="/community/team/editors"
+      overviewHref="/community/team?tab=editors"
     />
   );
 }
