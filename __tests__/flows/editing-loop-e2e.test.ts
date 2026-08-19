@@ -193,6 +193,7 @@ import { GET as GET_DELIVERY } from "@/app/api/editing/requests/[id]/delivery/ro
 import { POST as ADD_TO_PLANNER } from "@/app/api/editing/requests/[id]/add-to-planner/route";
 import { PATCH as EDITOR_ACTION } from "@/app/api/editor/edit-requests/[id]/route";
 import { GET as EDITOR_BOARD } from "@/app/api/editor/edit-requests/route";
+import { PATCH as CREATOR_REMAKE } from "@/app/api/editing/requests/[id]/route";
 import { editorHoldReason } from "@/lib/posts/editor-hold";
 
 function req(body?: unknown, method = "POST"): NextRequest {
@@ -397,6 +398,175 @@ describe("the editing loop, creator to editor and back", () => {
     // The creator presses "Use this video".
     post.videoId = post.editedVideoId;
     expect(isPublishable(post)).toBe(true);
+  });
+
+  it("a remake UNHOOKS the rejected cut, so the post cannot publish it", async () => {
+    // THE DEFECT THIS PINS: `requestEditRevision` wrote only `EditRequest` and
+    // `EditRequestRevision`. It never touched the planner row the delivery had
+    // been adopted onto, so the row kept `videoId = <the rejected cut>` and
+    // Ripple published, at its scheduled time, the exact video the creator had
+    // just asked to be remade. Nothing warned them.
+    const sendRes = await SEND(
+      req({
+        referenceUrl: "https://www.tiktok.com/@a/video/123",
+        videoIds: ["raw-1"],
+        clientKey: "remake-key-00001",
+      }) as never,
+      {} as never,
+    );
+    const requestId = (await sendRes.json()).editRequestId as string;
+
+    await EDITOR_ACTION(req({ action: "CLAIM" }) as never, ctx(requestId) as never);
+    await EDITOR_ACTION(
+      req({ action: "DELIVER", deliveredVideoId: "cut-1" }) as never,
+      ctx(requestId) as never,
+    );
+
+    // The creator adds it to the planner...
+    const addRes = await ADD_TO_PLANNER(
+      req({ campaignId: "camp-1" }) as never,
+      ctx(requestId) as never,
+    );
+    const postId = (await addRes.json()).scheduledPostId as string;
+    const post = H.db.scheduledPost.find((p) => p.id === postId)!;
+
+    // ...and presses "Use this video", which is what makes it live.
+    post.videoId = post.editedVideoId;
+    expect(isPublishable(post)).toBe(true);
+
+    // Then watches it back, does not like it, and asks for a remake.
+    const remake = await CREATOR_REMAKE(
+      req({ note: "Cut the first three seconds." }, "PATCH") as never,
+      ctx(requestId) as never,
+    );
+    expect(remake.status).toBe(200);
+    expect(H.db.editRequest[0].status).toBe("AVAILABLE");
+    expect(H.db.editRequest[0].deliveredAssetPath ?? null).toBeNull();
+    expect(H.db.editRequestRevision).toHaveLength(1);
+
+    // THE ASSERTION THAT FAILED BEFORE THE FIX: the rejected cut is off the
+    // planner row, on BOTH pointers, so nothing publishes it.
+    const after = H.db.scheduledPost.find((p) => p.id === postId)!;
+    expect(after.videoId ?? null).toBeNull();
+    expect(after.editedVideoId ?? null).toBeNull();
+    expect(isPublishable(after)).toBe(false);
+
+    // And the loop still closes: the next cut lands on the SAME planner row.
+    H.db.video.push({
+      id: "cut-2",
+      userId: EDITOR,
+      filename: "cut2.mp4",
+      storagePath: "videos/editor-1/cut2.mp4",
+      sizeBytes: BigInt(9000),
+      mimeType: "video/mp4",
+    });
+    await EDITOR_ACTION(req({ action: "CLAIM" }) as never, ctx(requestId) as never);
+    await EDITOR_ACTION(
+      req({ action: "DELIVER", deliveredVideoId: "cut-2" }) as never,
+      ctx(requestId) as never,
+    );
+    const readd = await ADD_TO_PLANNER(
+      req({ campaignId: "camp-1" }) as never,
+      ctx(requestId) as never,
+    );
+    expect((await readd.json()).scheduledPostId).toBe(postId);
+    expect(H.db.scheduledPost).toHaveLength(1);
+    const reworked = H.db.scheduledPost.find((p) => p.id === postId)!;
+    expect(reworked.editedVideoId).toBeTruthy();
+    expect(reworked.editedVideoId).not.toBe("cut-1");
+    // Still held until the creator chooses the NEW cut.
+    expect(isPublishable(reworked)).toBe(false);
+  });
+
+  it("a remake NEVER clears the creator's own raw footage from a composer-raised post", async () => {
+    // The `where` on each unhook pins the exact rejected video id. On a
+    // composer-raised row `videoId` holds the creator's RAW clips, and wiping
+    // that would destroy work this call has no business touching.
+    H.db.scheduledPost.push({
+      id: "post-raw",
+      userId: CREATOR,
+      campaignId: "camp-1",
+      videoId: "raw-1",
+      editedVideoId: null,
+      status: "SCHEDULED",
+      creativePhase: "EDITING",
+    });
+    const sendRes = await SEND(
+      req({
+        referenceUrl: "https://www.tiktok.com/@a/video/123",
+        videoIds: ["raw-1"],
+        scheduledPostId: "post-raw",
+        clientKey: "remake-key-00002",
+      }) as never,
+      {} as never,
+    );
+    const requestId = (await sendRes.json()).editRequestId as string;
+    await EDITOR_ACTION(req({ action: "CLAIM" }) as never, ctx(requestId) as never);
+    await EDITOR_ACTION(
+      req({ action: "DELIVER", deliveredVideoId: "cut-1" }) as never,
+      ctx(requestId) as never,
+    );
+    await ADD_TO_PLANNER(
+      req({ campaignId: "camp-1" }) as never,
+      ctx(requestId) as never,
+    );
+
+    await CREATOR_REMAKE(
+      req({ note: "Different music please." }, "PATCH") as never,
+      ctx(requestId) as never,
+    );
+
+    const post = H.db.scheduledPost.find((p) => p.id === "post-raw")!;
+    expect(post.videoId).toBe("raw-1");
+    expect(post.editedVideoId ?? null).toBeNull();
+    // And it is held BY NAME, as reason 1: the row is out at the editor again.
+    // Without the phase reset, clearing `editedVideoId` released the
+    // unaccepted-edit hold and the raw clips would have published.
+    expect(editorHoldReason(post)).toMatch(/with your editor/);
+    expect(isPublishable(post)).toBe(false);
+  });
+
+  it("refuses a submit whose clips total more than one request may carry", async () => {
+    // `MAX_INGREDIENT_TOTAL_BYTES` (1 GB) was DEAD. The route hardcodes
+    // `ingredientBytes: 0` into the readiness predicate (it has only ids at
+    // that point), with a comment claiming the bytes were re-read inside
+    // `createEditRequest` — which never summed them and never checked the cap.
+    // Ten clips of 500 MB each were accepted.
+    for (const n of [1, 2]) {
+      H.db.video.push({
+        id: `big-${n}`,
+        userId: CREATOR,
+        filename: `big${n}.mp4`,
+        storagePath: `videos/creator-1/big${n}.mp4`,
+        sizeBytes: BigInt(600 * 1024 * 1024),
+        mimeType: "video/mp4",
+      });
+    }
+    const res = await SEND(
+      req({
+        referenceUrl: "https://www.tiktok.com/@a/video/123",
+        videoIds: ["big-1", "big-2"],
+        clientKey: "toobig-key-00001",
+      }) as never,
+      {} as never,
+    );
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.reason).toBe("REQUEST_TOO_LARGE");
+    expect(body.error).toContain("1 GB");
+    expect(H.db.editRequest).toHaveLength(0);
+
+    // One of them alone is fine, so the cap is a cap and not a wall.
+    const ok = await SEND(
+      req({
+        referenceUrl: "https://www.tiktok.com/@a/video/123",
+        videoIds: ["big-1"],
+        clientKey: "toobig-key-00002",
+      }) as never,
+      {} as never,
+    );
+    expect(ok.status).toBe(200);
+    expect(H.db.editRequest).toHaveLength(1);
   });
 
   it("two different submits are two different jobs", async () => {

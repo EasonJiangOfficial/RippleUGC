@@ -180,8 +180,17 @@ describe("EditingPageView", () => {
     expect(detail.textContent).toContain("The finished cut");
   });
 
-  /** A cut already on the planner is finished, and offers no second filing. */
-  it("says so when a cut is already on the planner", async () => {
+  /**
+   * A cut already on the planner offers no second filing — AND names the step
+   * that is still outstanding.
+   *
+   * THE DEFECT: the row this creates carries the cut on `editedVideoId` with
+   * `videoId` still null, so `hasUnacceptedEdit` holds it and it NEVER
+   * publishes until the creator opens the post and presses "Use this video".
+   * The copy said only "Added to your planner.", so someone who added three
+   * deliveries believed three posts were scheduled and got none.
+   */
+  it("says so when a cut is already on the planner, and names the step that is left", async () => {
     const user = userEvent.setup();
     stubApi({
       requests: [request({ scheduledPostId: "post-1" })],
@@ -190,7 +199,15 @@ describe("EditingPageView", () => {
     renderPage();
 
     await user.click(await screen.findByTestId("editing-queue-block"));
-    expect(await screen.findByTestId("editing-already-added")).toBeTruthy();
+    const added = await screen.findByTestId("editing-already-added");
+    expect(added.textContent).toContain("Added to your planner.");
+    expect(added.textContent).toContain("Use this video");
+    expect(added.textContent).toContain("will not publish");
+    // And the post is one click away rather than something to go hunting for.
+    const link = screen.getByTestId("editing-added-post-link");
+    expect(link.getAttribute("href")).toBe("/posts/post-1");
+    // House style.
+    expect(added.textContent).not.toContain("\u2014");
     expect(screen.queryByTestId("editing-add-to-planner")).toBeNull();
   });
 

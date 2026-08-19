@@ -76,13 +76,33 @@ export interface EditorRequestRow {
 export async function listEditorEditRequests(
   editorUserId: string,
   creatorUserIds: readonly string[],
+  brandIds: readonly string[],
 ): Promise<EditorRequestRow[]> {
-  if (creatorUserIds.length === 0) return [];
+  if (creatorUserIds.length === 0 || brandIds.length === 0) return [];
 
+  // ORG SCOPE, PER SEAT — the same fence lib/editor/pool-queue.ts puts on
+  // EditTask, and for the same reason lib/editor/auth.ts spells out: a FLAT
+  // `brandId: { in: brandIds }` lets a request filed under org A pair with a
+  // membership in org B and leaks one org's raw clips (which this very function
+  // hands out as signed download URLs) to the other org's editor. Each disjunct
+  // pins the request's org and the creator's membership to the SAME seat.
+  //
+  // `brandId: null` is its own disjunct and is NOT a hole: a null brand is a
+  // request the creator filed against no org at all (own content, no campaign),
+  // and `creatorUserIds` above has already fenced that to this editor's own
+  // assigned students. Dropping it would instead empty the board, because every
+  // request written today carries a null brandId.
   const rows = await prisma.editRequest.findMany({
     where: {
       creatorUserId: { in: [...creatorUserIds] },
       status: { not: EDIT_REQUEST_STATUS.CANCELLED },
+      OR: [
+        { brandId: null },
+        ...brandIds.map((seatBrandId) => ({
+          brandId: seatBrandId,
+          creator: { creatorMemberships: { some: { brandId: seatBrandId } } },
+        })),
+      ],
     },
     orderBy: { createdAt: "desc" },
     take: MAX_EDITOR_REQUEST_ROWS,

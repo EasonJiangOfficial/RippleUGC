@@ -445,12 +445,32 @@ function QueueDetail({
             </span>
           ))}
 
+        {/* NOT "done". The planner row this created carries the cut on
+            `editedVideoId` with `videoId` still null, so `hasUnacceptedEdit`
+            holds it and it will NEVER publish until the creator opens the post
+            and presses "Use this video". Saying only "Added to your planner."
+            is how someone adds three deliveries, believes three posts are
+            scheduled, and gets none. The remaining step is named, and the post
+            is one click away. */}
         {delivered && alreadyAdded && (
           <span
-            className="text-sm text-[var(--color-success)]"
+            className="text-sm text-themed"
             data-testid="editing-already-added"
           >
-            Added to your planner.
+            <span className="text-[var(--color-success)]">
+              Added to your planner.
+            </span>{" "}
+            One step left: open the post and press &quot;Use this video&quot;,
+            or it will not publish.{" "}
+            {r.scheduledPostId && (
+              <a
+                href={`/posts/${r.scheduledPostId}`}
+                className="text-[var(--link)] underline"
+                data-testid="editing-added-post-link"
+              >
+                Open the post
+              </a>
+            )}
           </span>
         )}
 

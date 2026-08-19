@@ -29,7 +29,7 @@
  * route), and `PlanRefusalNotice` (there is no plan gate here - access is the
  * server guard in app/editing/require-assigned-editor.ts).
  */
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Trash2, UploadCloud } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { sendEditingRequest } from "@/components/editing/editing-api";
@@ -44,6 +44,7 @@ import {
   isAllowedVideoMime,
 } from "@/lib/videos/upload-limits";
 import { useToast } from "@/lib/toast-context";
+import { safeJson } from "@/lib/safe-json";
 
 /**
  * Matches `EditRequestAsset` rows per request. A cap the creator can see beats
@@ -87,11 +88,53 @@ export function EditingSendForm({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /**
+   * THE DAILY CAP, SHOWN BEFORE ANY FILE IS PICKED.
+   *
+   * `/editing` is gated on having an assigned editor, NOT on a plan, so a FREE
+   * creator reaches this form. Every clip still goes through
+   * `POST /api/videos/presign`, which refuses with a 429 once `canUploadVideo`
+   * (which IS `canCreatePost`: 3 Free / 10 Pro / 25 Max posts a day) is
+   * exhausted. Without this the creator sees a ten-clip dropzone, picks files,
+   * waits, and gets a bare "did not upload" with no reason and nothing to do
+   * about it. `uploads` on GET /api/user/plan is the same pair of numbers the
+   * server gate reads.
+   */
+  const [uploadsUsed, setUploadsUsed] = useState<{
+    today: number;
+    limit: number;
+  } | null>(null);
+  /**
    * Minted once per attempt and reused across retries, so a double submit or a
    * retry after a timeout raises ONE job rather than two. Cleared on success.
    */
   const clientKeyRef = useRef<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const refreshAllowance = useCallback(async () => {
+    try {
+      const res = await fetch("/api/user/plan", { cache: "no-store" });
+      if (!res.ok) return;
+      const body = await safeJson<{
+        uploads?: { today?: number; limit?: number };
+      }>(res);
+      const today = body?.uploads?.today;
+      const limit = body?.uploads?.limit;
+      if (typeof today === "number" && typeof limit === "number") {
+        setUploadsUsed({ today, limit });
+      }
+    } catch {
+      // A missing allowance line is a worse page, not a broken one.
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshAllowance();
+  }, [refreshAllowance]);
+
+  // `Infinity` serialises to null through JSON, so an unlimited plan lands here
+  // as a missing limit and correctly shows nothing.
+  const capReached =
+    uploadsUsed !== null && uploadsUsed.today >= uploadsUsed.limit;
 
   const hasReference = looksLikeUrl(referenceUrl);
 
@@ -127,7 +170,19 @@ export function EditingSendForm({
           } catch (err) {
             // A cancel is a user action, not a failure.
             if (isUploadCancelled(err)) return;
-            setError(`${file.name} did not upload. Try it again.`);
+            // SAY WHY. The upload routes answer with a real sentence — the
+            // plan cap ("Daily post limit reached (3/3). Try again
+            // tomorrow."), the format refusal, the size refusal — and
+            // `uploadVideoFile` rethrows it verbatim. Swallowing it for a
+            // generic "try it again" told a creator to retry something that
+            // could not succeed until tomorrow.
+            const why =
+              err instanceof Error && err.message.trim()
+                ? err.message.trim()
+                : "Try it again.";
+            setError(`${file.name} did not upload. ${why}`);
+            // A cap refusal applies to every remaining file too.
+            void refreshAllowance();
           }
         }
         if (picked.length < files.length) {
@@ -142,7 +197,7 @@ export function EditingSendForm({
         if (fileInputRef.current) fileInputRef.current.value = "";
       }
     },
-    [clips.length],
+    [clips.length, refreshAllowance],
   );
 
   const handleSubmit = useCallback(async () => {
@@ -236,6 +291,20 @@ export function EditingSendForm({
           <span className="text-xs text-themed-dim">
             Up to {MAX_CLIPS_PER_REQUEST} clips, {MAX_VIDEO_SIZE_LABEL} each.
           </span>
+          {uploadsUsed !== null && (
+            <span
+              className={
+                capReached
+                  ? "text-xs text-[var(--color-danger)]"
+                  : "text-xs text-themed-dim"
+              }
+              data-testid="editing-upload-allowance"
+            >
+              {capReached
+                ? `Your plan allows ${uploadsUsed.limit} a day and you have used all ${uploadsUsed.limit} today. Uploads start again tomorrow, or upgrade your plan.`
+                : `Your plan allows ${uploadsUsed.limit} a day. You have used ${uploadsUsed.today} today.`}
+            </span>
+          )}
         </label>
         <input
           ref={fileInputRef}
@@ -244,7 +313,7 @@ export function EditingSendForm({
           multiple
           accept={ACCEPT_ATTRIBUTE}
           className="sr-only"
-          disabled={busy}
+          disabled={busy || capReached}
           onChange={(e) => void handlePickFiles(e.target.files)}
           data-testid="editing-clip-input"
         />

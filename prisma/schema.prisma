@@ -7989,8 +7989,15 @@ model EditRequestIssue {
   /// can compute.
   reasonCode String
 
-  /// The optional sentence. Mandatory ONLY when `reasonCode` is "OTHER", which
-  /// the server validator enforces.
+  /// The optional sentence. OPTIONAL IN EVERY CASE, "OTHER" included.
+  ///
+  /// This comment used to claim a server validator made it mandatory alongside
+  /// `reasonCode: "OTHER"`. There is no such validator and there never was: the
+  /// only writer is `cancelEditRequest` (lib/editing/requests.ts), which stores
+  /// whatever trimmed note arrives, or null, and writes the whole row
+  /// best-effort so a lost REASON can never fail a successful withdrawal. Read
+  /// this column as "may be null on any row" and do not build a report that
+  /// assumes otherwise.
   reasonNote String? @db.Text
 
   createdAt DateTime @default(now())

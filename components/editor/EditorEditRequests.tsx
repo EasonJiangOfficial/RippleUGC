@@ -11,14 +11,22 @@
  *
  * Uploading reuses `uploadVideoFile`, the same uploader the creator staged
  * their clips with, so there is ONE upload path in the product and the server
- * receives a `Video` row id it can re-prove ownership of.
+ * receives a `Video` row id it can re-prove ownership of. It is pointed at
+ * `/api/editor/videos` because middleware.ts confines an editor session to
+ * /editor + /api/editor: the creator mount point 403s an editor, and
+ * /api/videos/multipart/* is not in the creator allowlist at all, so a cut over
+ * the 16 MiB multipart threshold could never be delivered from here.
  */
 import { useCallback, useEffect, useState } from "react";
 import { Clapperboard, Download, UploadCloud } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
-import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
+import {
+  uploadVideoFile,
+  isUploadCancelled,
+  EDITOR_VIDEO_UPLOAD_BASE,
+} from "@/lib/upload/video-upload";
 import { ALLOWED_VIDEO_MIME } from "@/lib/videos/upload-limits";
 import { safeJson } from "@/lib/safe-json";
 import type { EditorRequestRow } from "@/lib/editing/editor-requests";
@@ -86,7 +94,9 @@ export function EditorEditRequests() {
       setError(null);
       let videoId: string;
       try {
-        ({ videoId } = await uploadVideoFile(file));
+        ({ videoId } = await uploadVideoFile(file, {
+          endpointBase: EDITOR_VIDEO_UPLOAD_BASE,
+        }));
       } catch (err) {
         setBusyId(null);
         if (!isUploadCancelled(err)) setError("That cut did not upload. Try again.");

@@ -57,7 +57,12 @@ import { createHash } from "node:crypto";
 import { createId } from "@paralleldrive/cuid2";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { ingredientKindFromMime } from "@/lib/editing/ingredients";
+import { EDITOR_HOLD_PHASE } from "@/lib/posts/editor-hold";
+import {
+  editRequestBlockerMessage,
+  ingredientKindFromMime,
+  MAX_INGREDIENT_TOTAL_BYTES,
+} from "@/lib/editing/ingredients";
 
 /** The request lifecycle. CHECK-constrained in the DB to exactly these four. */
 export const EDIT_REQUEST_STATUS = {
@@ -241,7 +246,8 @@ export type CreateEditRequestResult =
         | "NO_ASSIGNED_EDITOR"
         | "NO_REFERENCE_VIDEO"
         | "AUTO_EDIT_WITHOUT_MATERIAL"
-        | "INVALID_ASSET_PATH";
+        | "INVALID_ASSET_PATH"
+        | "REQUEST_TOO_LARGE";
       message: string;
     };
 
@@ -314,6 +320,24 @@ export async function createEditRequest(
       reason: "INVALID_ASSET_PATH",
       message:
         "One of the clips could not be verified. Re-upload your clips and try again.",
+    };
+  }
+
+  // (2c) THE TOTAL-BYTES CAP, ENFORCED HERE AND NOWHERE ELSE.
+  //
+  // `MAX_INGREDIENT_TOTAL_BYTES` was dead: the route passes `ingredientBytes:
+  // 0` into `evaluateEditRequestReadiness` (it has only ids at that point, not
+  // sizes), and this function never summed them, so ten clips of 500 MB each
+  // were accepted. The sizes are known HERE, on the `Video` rows the database
+  // just proved belong to this creator, which is the only place the number can
+  // be trusted rather than claimed.
+  const totalBytes = assets.reduce((sum, a) => sum + a.sizeBytes, 0);
+  if (totalBytes > MAX_INGREDIENT_TOTAL_BYTES) {
+    return {
+      ok: false,
+      status: 400,
+      reason: "REQUEST_TOO_LARGE",
+      message: editRequestBlockerMessage("REQUEST_TOO_LARGE"),
     };
   }
 
@@ -534,7 +558,12 @@ export async function requestEditRevision(
       // id must not reveal that it exists, let alone reject its delivery.
       const row = await tx.editRequest.findFirst({
         where: { id: editRequestId, creatorUserId },
-        select: { status: true, deliveredAssetPath: true },
+        select: {
+          status: true,
+          deliveredAssetPath: true,
+          // Needed to UNHOOK the rejected cut from the planner — see (e).
+          scheduledPostId: true,
+        },
       });
       if (!row) {
         return { ok: false, status: 404, message: "Request not found." };
@@ -590,6 +619,66 @@ export async function requestEditRevision(
         // COMMITS the transaction, recording feedback against a request that
         // was never sent back.
         throw new RevisionRaceLost();
+      }
+
+      // (e) UNHOOK THE REJECTED CUT FROM THE PLANNER.
+      //
+      // Without this the creator publishes the exact cut they just rejected.
+      // The sequence is ordinary: add the delivery to the planner
+      // (`editedVideoId = V`, phase FEEDBACK), press "Use this video" so the
+      // hold releases and `videoId = V` goes live, then watch it back, dislike
+      // it and ask for a remake here. Flipping the EditRequest back to
+      // AVAILABLE said nothing to the ScheduledPost, which still carried V and
+      // published it at its scheduled time with no warning.
+      //
+      // Both pointers are cleared, and BOTH `where` clauses pin the exact video
+      // id: `videoId` on a composer-raised row holds the creator's OWN raw
+      // footage, and clearing that would destroy work this call has no business
+      // touching. A row that never adopted this cut matches neither update.
+      //
+      // THE PHASE GOES BACK TO EDITING, and that half is not tidiness. On a
+      // COMPOSER-raised row `videoId` holds the creator's own raw clips and
+      // must survive, so clearing `editedVideoId` alone released
+      // `hasUnacceptedEdit` and handed the publish path a SCHEDULED row with
+      // raw footage in it — the exact defect lib/posts/editor-hold.ts exists to
+      // stop, re-opened one step later. `creativePhase: "EDITING"` is reason 1
+      // of that hold, and it is the documented way out of reason 2 ("way out 3:
+      // REQUEST_REVISION -> back to reason 1"), because a remake IS the row
+      // being out at the editor again.
+      //
+      // `videoId: null` is what stops the publish on a STANDALONE row, which
+      // never had raw footage of its own — the publish path requires a non-null
+      // `videoId` — so the post reverts to waiting for the next cut. The creator re-adopts the remake through
+      // the same "Add to planner" -> "Use this video" pair, and
+      // `addDeliveryToPlanner` fills the now-empty `editedVideoId` on THIS same
+      // row rather than minting a second one.
+      if (row.scheduledPostId && row.deliveredAssetPath) {
+        const rejected = await tx.video.findUnique({
+          where: { storagePath: row.deliveredAssetPath },
+          select: { id: true },
+        });
+        if (rejected) {
+          await tx.scheduledPost.updateMany({
+            where: {
+              id: row.scheduledPostId,
+              userId: creatorUserId,
+              editedVideoId: rejected.id,
+            },
+            data: {
+              editedVideoId: null,
+              editorDeliveredAt: null,
+              creativePhase: EDITOR_HOLD_PHASE,
+            },
+          });
+          await tx.scheduledPost.updateMany({
+            where: {
+              id: row.scheduledPostId,
+              userId: creatorUserId,
+              videoId: rejected.id,
+            },
+            data: { videoId: null, creativePhase: EDITOR_HOLD_PHASE },
+          });
+        }
       }
 
       return { ok: true, revisionNumber, deliveryDeadlineAt };
