@@ -33,6 +33,7 @@ import {
   type EmailPrefKey,
 } from "@/components/settings/EmailNotificationsCard";
 import { MyDashboardVisibilityCard } from "@/components/settings/MyDashboardVisibilityCard";
+import { AutoEditingCard } from "@/components/settings/AutoEditingCard";
 import { ConnectPayoutsCard } from "@/components/creator/ConnectPayoutsCard";
 import { useToast } from "@/lib/toast-context";
 import { useTheme } from "@/lib/theme-context";
@@ -76,6 +77,8 @@ interface UserProfile {
   /** Creator self-hide preferences for the two /dashboard blocks (reversible). */
   hideDashboardRoadmap: boolean;
   hideDashboardTodos: boolean;
+  /** The creator's own auto-editing switch. Defaults ON. */
+  autoEditingEnabled: boolean;
   _count: {
     connectedAccounts: number;
     scheduledPosts: number;
@@ -652,6 +655,12 @@ export function CreatorSettingsSections() {
       <MyDashboardVisibilityCard
         hideRoadmap={profile?.hideDashboardRoadmap ?? false}
         hideTodos={profile?.hideDashboardTodos ?? false}
+      />
+
+      {/* ── Auto editing (owner 2026-08-18) — default ON; off removes the
+          clips hand-off from every composer and planner surface. ── */}
+      <AutoEditingCard
+        autoEditingEnabled={profile?.autoEditingEnabled ?? true}
       />
       </div>
 

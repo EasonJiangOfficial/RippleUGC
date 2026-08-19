@@ -20,7 +20,7 @@ export async function GET(req: Request) {
   // stays 403.
   const user = await prisma.user.findUnique({
     where: { id: userId! },
-    select: { role: true, isCreatorEnabled: true },
+    select: { role: true, isCreatorEnabled: true, autoEditingEnabled: true },
   });
   if (!user) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
@@ -37,5 +37,14 @@ export async function GET(req: Request) {
     getCreatorEditorRoster(userId!, { since }),
     resolveSendClipsAccess(userId!),
   ]);
-  return NextResponse.json({ ...roster, sendClips });
+  // `autoEditing` is a SIBLING key, not part of `sendClips`. `sendClips` is
+  // `resolveSendClipsAccess`'s verbatim payload (lib/editor/editing-access.ts)
+  // and stays that way; the creator's own on/off preference is a different
+  // question from "may this creator hand off at all", and the two compose in
+  // the client via `canSeeAutoEditingUi`.
+  return NextResponse.json({
+    ...roster,
+    sendClips,
+    autoEditing: { enabled: user.autoEditingEnabled },
+  });
 }

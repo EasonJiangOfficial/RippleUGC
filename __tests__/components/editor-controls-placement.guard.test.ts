@@ -57,7 +57,14 @@ describe("the controls live where the work happens", () => {
     const c = src(COMPOSER);
     expect(c).toContain("PlanFlowEditorHandoffNote");
     // Plan path only — the Post path has a real video step and needs no note.
-    expect(c).toContain('path === "plan" && <PlanFlowEditorHandoffNote />');
+    //
+    // …and only when the Plan flow has NO clips step. The note points at the
+    // Planner for a screen the creator would otherwise never see; once the
+    // `clips` step is in their flow (owner 2026-08-18: *"for the plan flow I
+    // still dont see the page for uploading clips"*) they have just walked it,
+    // and sending them elsewhere for it would be wrong.
+    expect(c).toContain('path === "plan" && !flowOptions.autoEditingAvailable');
+    expect(c).toContain("<PlanFlowEditorHandoffNote />");
     // Gated on the ASSIGNMENT, not the plan.
     expect(c).toContain("canSeeAutoEditingUi");
   });
