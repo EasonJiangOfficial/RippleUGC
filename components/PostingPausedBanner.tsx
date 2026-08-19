@@ -34,7 +34,11 @@ export function PostingPausedBanner({ paused }: { paused: boolean }) {
       role="status"
       aria-live="polite"
       data-testid="posting-paused-banner"
-      className="shrink-0 border-b border-amber-500/40 bg-amber-500/15 px-4 py-2.5 text-amber-900 dark:text-amber-100"
+      /* pr-16: GlobalNotificationBell is `fixed top-2.5 right-3 z-40`, so it
+         floats over this in-flow banner's top-right corner. Reserving the
+         width of the bell keeps the dismiss button from landing underneath
+         it. If the bell's position changes, change this padding with it. */
+      className="shrink-0 border-b border-amber-500/40 bg-amber-500/15 py-2.5 pl-4 pr-16 text-amber-900 dark:text-amber-100"
     >
       <div className="mx-auto flex max-w-[1600px] items-start gap-3">
         <Wrench className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
