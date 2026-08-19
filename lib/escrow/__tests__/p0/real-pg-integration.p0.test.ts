@@ -90,26 +90,42 @@ describe("P0 #14 (C3, H6): a User/Campaign/PayCycle delete must never vaporize t
   const schemaPath = join(__dirname, "../../../../prisma/schema.prisma");
   const schema = readFileSync(schemaPath, "utf8");
 
-  function relationLine(modelField: string): string {
-    const lines = schema.split("\n");
-    const match = lines.find((l) => l.includes(modelField) && l.includes("@relation"));
-    if (!match) throw new Error(`relation line not found for ${modelField}`);
+  /**
+   * The relation line for `<model>.<field>`, matched by MODEL and FIELD NAME.
+   *
+   * WARNING: this used to match a literal like "brand        User", pinning the
+   * column alignment `prisma format` happens to produce. Adding an unrelated
+   * field anywhere in the schema re-aligns that column and the guard threw
+   * "relation line not found" - a cascade-delete safety check failing over
+   * whitespace, which reads like a money bug and is not one.
+   *
+   * Scoping to the model is also what these assertions always MEANT: `brand`
+   * and `account` appear on several models, and a whitespace-free match without
+   * a model would silently assert against the wrong one.
+   */
+  function relationLine(model: string, field: string): string {
+    const modelStart = schema.indexOf(`model ${model} {`);
+    if (modelStart === -1) throw new Error(`model not found: ${model}`);
+    const body = schema.slice(modelStart, schema.indexOf("\n}", modelStart));
+    const re = new RegExp(`^\\s*${field}\\s+\\S+\\s+.*@relation`, "m");
+    const match = body.split("\n").find((l) => re.test(l));
+    if (!match) throw new Error(`relation line not found for ${model}.${field}`);
     return match;
   }
 
   it("EscrowAccount.brand (-> User) is RESTRICT, not CASCADE — a brand delete can never vaporize the account", () => {
-    expect(relationLine("brand        User")).toMatch(/onDelete:\s*Restrict/);
+    expect(relationLine("EscrowAccount", "brand")).toMatch(/onDelete:\s*Restrict/);
   });
 
   it("EscrowLedgerEntry.account (-> EscrowAccount) is RESTRICT — the immutable ledger survives an account delete", () => {
-    expect(relationLine("account EscrowAccount @relation(fields: [escrowAccountId]")).toMatch(
+    expect(relationLine("EscrowLedgerEntry", "account")).toMatch(
       /onDelete:\s*Restrict/,
     );
   });
 
   it("EscrowReservation.account AND .payCycle are BOTH RESTRICT — a Campaign/PayCycle delete cannot strand reservedCents by deleting the hold", () => {
-    expect(relationLine("account       EscrowAccount")).toMatch(/onDelete:\s*Restrict/);
-    expect(relationLine("payCycle      PayCycle")).toMatch(/onDelete:\s*Restrict/);
+    expect(relationLine("EscrowReservation", "account")).toMatch(/onDelete:\s*Restrict/);
+    expect(relationLine("EscrowReservation", "payCycle")).toMatch(/onDelete:\s*Restrict/);
   });
 
   it("EscrowBrandDebt.account is RESTRICT — the audit trail for a clawback survives an account delete", () => {
