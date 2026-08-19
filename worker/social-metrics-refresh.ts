@@ -2,9 +2,17 @@
  * Instagram + TikTok post-metrics ingestion via Apify — the provider-independent
  * view-metrics path, modelled on worker/facebook-metrics-refresh.ts.
  *
- * WHY: Outstand (the Post for Me replacement) returns no per-post metrics, and
- * the direct platform syncs need a real platform access token that Outstand
- * never gives us. This job scrapes the account's PUBLIC profile, so it works
+ * WHY: the direct platform syncs need a real platform access token that
+ * Outstand never gives us (we store a placeholder `outstand:<id>` credential).
+ *
+ * ⚠ AMENDED 2026-08-19: this used to read "Outstand returns no per-post
+ * metrics". That is false — `GET /v1/posts/{id}/analytics` exists and
+ * lib/providers/outstand.ts `syncPosts` now reads it. This job is still
+ * REQUIRED because Outstand's `GET /posts` lists only posts CREATED THROUGH
+ * OUTSTAND, so Outstand analytics can never reach a creator's back catalogue
+ * or a post published by any other provider. The two paths are complements.
+ *
+ * This job scrapes the account's PUBLIC profile, so it works
  * for a post regardless of which provider published it — the candidate rows are
  * selected by `platform` + staleness and matched against ANY PlatformPost of
  * the account, never by `connectedAccount.provider`.
