@@ -502,3 +502,84 @@ describe("DesignLanguageClient — hard-coded colour pairs clear AA", () => {
     }
   });
 });
+
+/**
+ * The markup and the stylesheet are two hand-maintained lists that only agree
+ * by convention. Nothing joins a `className="dl-foo"` to the `.dl-foo` rule,
+ * and nothing joins a `var(--dl-bar)` INSIDE the stylesheet to the `--dl-bar`
+ * declaration — the existing token test deliberately scopes itself to inline
+ * style attributes, which is 5 of the 25 references on the page.
+ *
+ * Either half drifting is invisible: a renamed CSS class leaves the element
+ * rendering at browser defaults (the whole type-scale specimen silently
+ * collapses to 16px body copy, while still printing "clamp 56–104" beside
+ * itself), and an undeclared token resolves to nothing, painting the element
+ * transparent. Both type-check, both render, both pass every test above.
+ */
+describe("DesignLanguageClient — the markup and the stylesheet agree", () => {
+  /** This page's own sheet only — RippleLoader injects a separate `rl-` one. */
+  const own = (c: HTMLElement) => {
+    const sheets = Array.from(c.querySelectorAll("style"))
+      .map((s) => s.textContent ?? "")
+      .filter((t) => t.includes(".dl-root {"));
+    expect(sheets).toHaveLength(1);
+    return sheets[0].replace(/\/\*[\s\S]*?\*\//g, "");
+  };
+
+  it("declares a rule for every dl- class the markup wears", () => {
+    const { container } = render(<DesignLanguageClient initialTheme="light" />);
+    const declared = new Set(
+      Array.from(own(container).matchAll(/\.(dl-[A-Za-z0-9_-]+)/g)).map((m) => m[1]),
+    );
+    const used = new Set<string>();
+    for (const el of Array.from(container.querySelectorAll<HTMLElement>("[class]"))) {
+      for (const c of el.className.split(/\s+/)) if (c.startsWith("dl-")) used.add(c);
+    }
+    // Fail-closed: an empty sweep of either side would pass vacuously.
+    expect(used.size).toBeGreaterThan(40);
+    expect(declared.size).toBeGreaterThan(40);
+    expect([...used].filter((c) => !declared.has(c)).sort()).toEqual([]);
+  });
+
+  it("resolves every token the stylesheet reads back at itself", () => {
+    // Read the BASE `.dl-root` block for declarations: `.dl-root.dark` only
+    // overrides, so a token declared solely in the dark half is missing on the
+    // light page — scanning the whole sheet would hide exactly that.
+    const { container } = render(<DesignLanguageClient initialTheme="light" />);
+    const css = own(container);
+    const base = css.slice(css.indexOf(".dl-root {"), css.indexOf(".dl-root.dark {"));
+    const declared = new Set(
+      Array.from(base.matchAll(/(--dl-[A-Za-z0-9_-]+)\s*:/g)).map((m) => m[1]),
+    );
+    const used = new Set(
+      Array.from(css.matchAll(/var\((--dl-[A-Za-z0-9_-]+)/g)).map((m) => m[1]),
+    );
+    expect(used.size).toBeGreaterThan(15);
+
+    const unresolved = [...used].filter((t) => {
+      if (declared.has(t)) return false;
+      // `--dl-font-mono` is next/font's, declared on the wrapper in page.tsx.
+      if (t === "--dl-font-mono") return false;
+      // A reference that carries its own fallback still paints.
+      return !new RegExp(`var\\(${t},`).test(css);
+    });
+    expect(unresolved.sort()).toEqual([]);
+  });
+});
+
+describe("DesignLanguageClient — the section numbering", () => {
+  /**
+   * Ten `<SectionHead idx="NN">` literals, hand-typed, and the page's own copy
+   * cross-references them ("section 09"). A duplicated or skipped number is a
+   * reference document quietly pointing at the wrong section, and it is the
+   * kind of edit — insert a section in the middle — that no type check sees.
+   */
+  it("numbers the sections 01..N once each, in order", () => {
+    const { container } = render(<DesignLanguageClient initialTheme="light" />);
+    const idx = Array.from(container.querySelectorAll(".dl-idx")).map((e) =>
+      (e.textContent ?? "").trim(),
+    );
+    expect(idx.length).toBeGreaterThanOrEqual(10);
+    expect(idx).toEqual(idx.map((_, i) => String(i + 1).padStart(2, "0")));
+  });
+});
