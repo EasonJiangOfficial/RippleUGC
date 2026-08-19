@@ -231,6 +231,7 @@ import {
   runInspirationRotationTick,
 } from "./refresh-orchestrator-tick";
 import { runFacebookMetricsRefresh } from "./facebook-metrics-refresh";
+import { runSocialMetricsRefresh } from "./social-metrics-refresh";
 import { evaluateAllCreatorTrends } from "./creator-trend-alerts";
 import { evaluateAllEditorTrends } from "./editor-trend-alerts";
 import { evaluateAllVaTrends } from "./va-trend-alerts";
@@ -3646,6 +3647,19 @@ if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
 if (roles.has("enrich")) cron.schedule("0 */6 * * *", () => {
   void safeWithCronLock("facebook-metrics-refresh", 55 * 60 * 1000, async () => {
     await runFacebookMetricsRefresh();
+  });
+});
+
+// --- Instagram + TikTok metrics refresh (Apify) -----------------------------
+// The provider-independent view-metrics path: Outstand returns no per-post
+// metrics and hands us no usable platform token, so views for IG/TikTok posts
+// come from a public-profile scrape instead. Offset 30 min from the Facebook
+// job so the two never share an actor-spend spike. DOUBLE-GATED and OFF BY
+// DEFAULT: the job self-skips unless APIFY_SOCIAL_METRICS_ENABLED === "true"
+// AND APIFY_TOKEN is set, so merging this changes nothing in production.
+if (roles.has("enrich")) cron.schedule("30 */6 * * *", () => {
+  void safeWithCronLock("social-metrics-refresh", 55 * 60 * 1000, async () => {
+    await runSocialMetricsRefresh();
   });
 });
 
