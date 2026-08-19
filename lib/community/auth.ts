@@ -184,18 +184,39 @@ function orgLeaderError(error: NextResponse): OrgLeaderError {
  * Course/Roadmap rows are keyed by `brandId` (the org), so scoping every read
  * and write to the returned `orgId` keeps each org isolated to its own content.
  */
-export async function requireOrgLeader(): Promise<OrgLeaderResult> {
+export interface OrgLeaderOptions {
+  /**
+   * Admit a CONFINED STAFF seat (VA / EDITOR / HEAD_EDITOR) when the org
+   * authority check declines. Defaults to FALSE — staff denied.
+   *
+   * ONLY the routes under `STAFF_ORG_CONTENT_API_PREFIXES`
+   * (lib/org/staff-content-access.ts) may pass `true`. That is the same list
+   * the edge gate in middleware.ts reads, so the two layers name one surface;
+   * `lib/org/__tests__/staff-content-guard-parity.test.ts` derives the expected
+   * set of route files from that constant and fails if they ever drift.
+   *
+   * Before #1359 the fallback below was UNCONDITIONAL, which widened every
+   * `requireOrgLeader` route (roadmap, editor-productivity) at the server layer
+   * and left the edge allowlist as the only thing closing them — one layer of
+   * defense where the code claimed two.
+   */
+  allowStaff?: boolean;
+}
+
+export async function requireOrgLeader({
+  allowStaff = false,
+}: OrgLeaderOptions = {}): Promise<OrgLeaderResult> {
   const authority = await requireOrgSession();
   // Staff fallback (owner directive 2026-08-19). A VA / EDITOR / HEAD_EDITOR
   // seat is org staff, not a creator: they must be able to read AND add the
   // org's Resources and Recorded calls. `requireOrgSession` refuses them by
   // design (it would hand them a MANAGER seat across the money/roster routes),
-  // so the widening lives HERE — on the content guard alone — and only after
-  // that guard has already declined. A 401 (no session at all) is returned
-  // untouched; only a 403 is retried as staff. See
-  // lib/org/staff-content-access.ts.
+  // so the widening lives HERE — on the content guard alone, opted into by the
+  // allowlisted content routes only — and only after that guard has already
+  // declined. A 401 (no session at all) is returned untouched; only a 403 is
+  // retried as staff. See lib/org/staff-content-access.ts.
   const org =
-    authority.error && authority.error.status === 403
+    allowStaff && authority.error && authority.error.status === 403
       ? await requireOrgStaffSession()
       : authority;
   if (org.error) {

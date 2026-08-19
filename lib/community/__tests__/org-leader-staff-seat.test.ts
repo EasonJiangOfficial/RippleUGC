@@ -7,9 +7,13 @@
  * A VA / EDITOR / HEAD_EDITOR seat is refused by `requireOrgSession` on
  * purpose (the C1 escalation — it would hand them a MANAGER seat across ~80
  * money/roster routes). That refusal also locked them out of the org CONTENT
- * surfaces every one of which funnels through `requireOrgLeader`: Resources,
- * Courses, Recorded calls, Roadmap. The staff fallback lives on THIS guard
- * alone.
+ * surfaces that funnel through `requireOrgLeader`: Resources, Courses and
+ * Recorded calls. The staff fallback lives on THIS guard alone AND is opt-in
+ * (`{ allowStaff: true }`), so it only widens the routes the edge allowlist in
+ * lib/org/staff-content-access.ts already names — #1358 made it unconditional,
+ * which also widened Roadmap and editor-productivity at the server layer.
+ * Which route files pass the opt-in is audited by
+ * lib/org/__tests__/staff-content-guard-parity.test.ts.
  *
  * The second describe is the load-bearing half: `requireOrgManager` — the
  * money/QA guard layered on top of the same function — must still deny them.
@@ -86,11 +90,11 @@ beforeEach(() => {
   mockCanManageTeamInvites.mockResolvedValue(false);
 });
 
-describe("requireOrgLeader — confined staff seats", () => {
+describe("requireOrgLeader({ allowStaff: true }) — the CONTENT routes", () => {
   for (const role of ["VA", "EDITOR", "HEAD_EDITOR"] as const) {
     it(`resolves the employing org for a ${role} seat`, async () => {
       seed([{ brandId: ORG_ID, role }]);
-      const res = await requireOrgLeader();
+      const res = await requireOrgLeader({ allowStaff: true });
       expect(res.error).toBeNull();
       expect(res.orgId).toBe(ORG_ID);
       expect(res.userId).toBe(STAFF_ID);
@@ -101,22 +105,68 @@ describe("requireOrgLeader — confined staff seats", () => {
 
   it("still 403s an account with NO membership at all", async () => {
     seed([]);
-    const res = await requireOrgLeader();
+    const res = await requireOrgLeader({ allowStaff: true });
     expect(res.error?.status).toBe(403);
   });
 
   it("still 401s an unauthenticated caller (never retried as staff)", async () => {
     mockGetServerSession.mockResolvedValue(null);
     seed([]);
-    const res = await requireOrgLeader();
+    const res = await requireOrgLeader({ allowStaff: true });
     expect(res.error?.status).toBe(401);
   });
 
   it("leaves a real MANAGER seat resolving as MANAGER", async () => {
     seed([{ brandId: ORG_ID, role: "MANAGER" }]);
-    const res = await requireOrgLeader();
+    const res = await requireOrgLeader({ allowStaff: true });
     expect(res.teamRole).toBe("MANAGER");
   });
+});
+
+/**
+ * The DEFAULT is staff-denied, so the routes the edge allowlist does NOT name
+ * — /api/community/roadmap/**, /api/community/editor-productivity — refuse a
+ * staff seat at the SERVER too, instead of leaning on the middleware alone.
+ * These fail against #1358, where the fallback ran on every call.
+ */
+describe("requireOrgLeader() — the default denies staff", () => {
+  for (const role of ["VA", "EDITOR", "HEAD_EDITOR"] as const) {
+    it(`403s a ${role} seat with no options at all`, async () => {
+      seed([{ brandId: ORG_ID, role }]);
+      const res = await requireOrgLeader();
+      expect(res.error?.status).toBe(403);
+      expect(res.orgId).toBeNull();
+    });
+
+    it(`403s a ${role} seat on an explicit allowStaff: false`, async () => {
+      seed([{ brandId: ORG_ID, role }]);
+      const res = await requireOrgLeader({ allowStaff: false });
+      expect(res.error?.status).toBe(403);
+    });
+  }
+
+  it("never consults the staff resolver when staff is not allowed", async () => {
+    seed([{ brandId: ORG_ID, role: "VA" }]);
+    await requireOrgLeader();
+    expect(mockFindFirst).not.toHaveBeenCalled();
+  });
+
+  it("still 401s an unauthenticated caller (a 401 is never a 403)", async () => {
+    mockGetServerSession.mockResolvedValue(null);
+    seed([]);
+    const res = await requireOrgLeader();
+    expect(res.error?.status).toBe(401);
+  });
+
+  for (const role of ["OWNER", "MANAGER"] as const) {
+    it(`an org ${role} is unaffected by the default`, async () => {
+      seed([{ brandId: ORG_ID, role }]);
+      const res = await requireOrgLeader();
+      expect(res.error).toBeNull();
+      expect(res.orgId).toBe(ORG_ID);
+      expect(res.teamRole).toBe(role);
+    });
+  }
 });
 
 describe("the widening is CONTENT ONLY", () => {

@@ -22,7 +22,7 @@ const schema = z.object({
 });
 
 async function postHandler(req: NextRequest) {
-  const { orgId, userId, error } = await requireOrgLeader();
+  const { orgId, userId, error } = await requireOrgLeader({ allowStaff: true });
   if (error) return error;
 
   const parsed = schema.safeParse(await req.json().catch(() => null));
