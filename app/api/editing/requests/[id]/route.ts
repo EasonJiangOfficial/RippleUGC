@@ -31,6 +31,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { prisma } from "@/lib/prisma";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { requireEditingCreator, resolveEditingAccess } from "@/lib/editing/session";
@@ -90,7 +91,22 @@ async function patchHandler(
   // Best-effort and after the transaction committed, exactly as the submit path
   // treats its editor notification: the revision is recorded and must not be
   // rolled back because an inbox write failed.
-  const access = await resolveEditingAccess(userId!).catch(() => null);
+  //
+  // ⚠️ SCOPED BY THE REQUEST'S OWN ORG. Unscoped, `resolveEditingAccess` picks
+  // the OLDEST `EditorAssignment` in ANY org, so a creator with editors in two
+  // orgs could have a revision note about org A's footage delivered to org B's
+  // editor. `EditRequest.brandId` is the org stamped at submit time, and it is
+  // read with `creatorUserId` in the `where` so it cannot be substituted.
+  const scope = await prisma.editRequest
+    .findFirst({
+      where: { id, creatorUserId: userId! },
+      select: { brandId: true },
+    })
+    .catch(() => null);
+  const access = await resolveEditingAccess(
+    userId!,
+    scope?.brandId ?? null,
+  ).catch(() => null);
   if (access?.editorUserId) {
     await createInAppNotification({
       userId: access.editorUserId,

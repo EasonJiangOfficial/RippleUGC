@@ -53,9 +53,11 @@
  * on "unclaimed": on main AVAILABLE means "the editor has not delivered", which
  * is the state a withdrawal is safe in.
  */
+import { createHash } from "node:crypto";
 import { createId } from "@paralleldrive/cuid2";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { ingredientKindFromMime } from "@/lib/editing/ingredients";
 
 /** The request lifecycle. CHECK-constrained in the DB to exactly these four. */
 export const EDIT_REQUEST_STATUS = {
@@ -94,72 +96,24 @@ export const EDIT_REQUEST_CLAIM_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const EDIT_REQUEST_DELIVERY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 // ===========================================================================
-// STORAGE-PATH OWNERSHIP GUARDS
+// STORAGE PATHS
 // ===========================================================================
 
 /**
- * INGREDIENT STORAGE-PATH OWNERSHIP GUARD.
+ * ⚠️ THE INGREDIENT PREFIX GUARD IS GONE, AND ITS JOB IS DONE BETTER.
  *
- * Ingredient rows carry a `storagePath` and the submit payload is
- * CLIENT-SUPPLIED. Without this guard a creator could name ANY object in the
- * bucket, including another user's video, and have it attached to their request
- * and handed to an editor.
- */
-export const EDIT_REQUEST_ASSET_PREFIX = "edit-requests";
-
-export function editRequestAssetPrefix(creatorUserId: string): string {
-  return `${EDIT_REQUEST_ASSET_PREFIX}/${creatorUserId}/`;
-}
-
-/**
- * True iff `storagePath` is inside this creator's own ingredient namespace and
- * contains no traversal. Rejects `..` anywhere, a leading `/`, backslashes
- * (which some storage layers normalise into separators) and NULs.
- */
-export function isOwnedEditRequestAssetPath(
-  storagePath: string,
-  creatorUserId: string,
-): boolean {
-  if (!storagePath || storagePath.startsWith("/")) return false;
-  if (storagePath.includes("..") || storagePath.includes("\\")) return false;
-  if (storagePath.includes(" ") || storagePath.includes("\u0000")) return false;
-  const prefix = editRequestAssetPrefix(creatorUserId);
-  if (!storagePath.startsWith(prefix)) return false;
-  // Must name something INSIDE the prefix, not the prefix itself.
-  return storagePath.length > prefix.length;
-}
-
-/**
- * THE DELIVERED CUT'S STORAGE NAMESPACE.
+ * `EDIT_REQUEST_ASSET_PREFIX` / `isOwnedEditRequestAssetPath` existed because
+ * the submit payload named RAW STORAGE KEYS, so a creator could otherwise
+ * attach another user's object to a request and have it handed to an editor.
+ * The submit contract no longer carries storage keys at all: it carries `Video`
+ * row ids, and `resolveOwnedVideoAssets` below proves ownership with
+ * `userId` in the `where` clause. A row that is not this creator's own matches
+ * nothing, which is a stronger statement than any string test on a path.
  *
- * The editor's delivered path becomes `Video.storagePath` for a row owned by
- * the CREATOR when they add it to the planner. An unguarded path would let an
- * editor name ANY object in the bucket and have the platform mint a Video row
- * pointing at it and hand a signed download to someone else.
- *
- * The namespace is bound to the REQUEST, not to the editor: the request already
- * encodes who may deliver it, and keying by request means a re-delivery after a
- * revision cannot collide with the previous upload.
+ * The DELIVERY side lost its prefix guard for the same reason: the editor
+ * delivers a `Video` id, and the stored `deliveredAssetPath` is that row's
+ * server-owned `storagePath`, never a client string.
  */
-export const EDIT_DELIVERY_PREFIX = "edit-deliveries";
-
-export function editDeliveryPrefix(editRequestId: string): string {
-  return `${EDIT_DELIVERY_PREFIX}/${editRequestId}/`;
-}
-
-/** True iff `storagePath` is inside THIS request's delivery namespace and
- *  contains no traversal. Same rejections as the ingredient guard. */
-export function isOwnedEditDeliveryPath(
-  storagePath: string,
-  editRequestId: string,
-): boolean {
-  if (!storagePath || storagePath.startsWith("/")) return false;
-  if (storagePath.includes("..") || storagePath.includes("\\")) return false;
-  if (storagePath.includes(" ") || storagePath.includes("\u0000")) return false;
-  const prefix = editDeliveryPrefix(editRequestId);
-  if (!storagePath.startsWith(prefix)) return false;
-  return storagePath.length > prefix.length;
-}
 
 /** How long a signed ingredient/delivery URL lives. Long enough to start a
  *  download of a large cut, short enough that a leaked URL expires. */
@@ -191,11 +145,65 @@ export function editRequestIdFromClientKey(
   creatorUserId: string,
   clientKey: string,
 ): string {
-  // Prefixed so a derived id is visibly not a bare cuid in a log line.
-  const digest = Buffer.from(`${creatorUserId}:${clientKey}`)
-    .toString("base64url")
+  // ⚠️ HASHED, NOT TRUNCATED. This used to be
+  //     Buffer.from(`${creatorUserId}:${clientKey}`).toString("base64url").slice(0, 40)
+  // and a cuid creator id plus the ":" already fills ~35 of those 40 base64
+  // characters, so only about FOUR characters of the submit key survived. Two
+  // unrelated sends collided on the derived primary key, the second was
+  // reported back as `duplicate: true`, the route answered 200, and the form
+  // cleared - the creator's second job silently never existed. A digest reads
+  // the WHOLE key and is fixed-length by construction.
+  const digest = createHash("sha256")
+    .update(`${creatorUserId}:${clientKey}`)
+    .digest("base64url")
     .slice(0, 40);
   return `er_${digest}`;
+}
+
+/**
+ * `Video` ids -> `EditRequestAsset` rows, or `null` when any id is not this
+ * creator's own. Every recorded field comes from the `Video` row that main's
+ * uploader already verified, so nothing here is a client claim.
+ */
+export async function resolveOwnedVideoAssets(
+  creatorUserId: string,
+  videoIds: readonly string[],
+): Promise<Array<{
+  kind: string;
+  storagePath: string;
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+}> | null> {
+  const ids = [...new Set(videoIds.map((v) => v.trim()).filter(Boolean))];
+  if (ids.length === 0) return [];
+
+  const rows = await prisma.video.findMany({
+    where: { id: { in: ids }, userId: creatorUserId },
+    select: {
+      id: true,
+      filename: true,
+      storagePath: true,
+      sizeBytes: true,
+      mimeType: true,
+    },
+  });
+  // Any id that did not come back is either someone else's or does not exist.
+  if (rows.length !== ids.length) return null;
+
+  return rows.map((row) => ({
+    kind: ingredientKindFromMime(row.mimeType) ?? "VIDEO",
+    storagePath: row.storagePath,
+    filename: row.filename,
+    contentType: row.mimeType,
+    // `Video.sizeBytes` is a BigInt column; `EditRequestAsset.sizeBytes` is an
+    // Int. Clamped rather than cast, so an absurd stored value cannot overflow.
+    sizeBytes: Number(
+      row.sizeBytes > BigInt(Number.MAX_SAFE_INTEGER)
+        ? BigInt(Number.MAX_SAFE_INTEGER)
+        : row.sizeBytes,
+    ),
+  }));
 }
 
 export interface CreateEditRequestInput {
@@ -212,14 +220,12 @@ export interface CreateEditRequestInput {
   title?: string | null;
   caption?: string | null;
   notes?: string | null;
-  /** Re-derived from `HeadObject`, never client claims. */
-  assets?: Array<{
-    kind: string;
-    storagePath: string;
-    filename: string;
-    contentType: string;
-    sizeBytes: number;
-  }>;
+  /**
+   * `Video` row ids from main's one client uploader. Ownership is proven HERE,
+   * not by the caller: `resolveOwnedVideoAssets` re-reads them with
+   * `userId: creatorUserId` in the `where`.
+   */
+  videoIds?: readonly string[];
   /** Proven to belong to the creator by the caller, or null. */
   scheduledPostId?: string | null;
   autoEdit: boolean;
@@ -282,7 +288,7 @@ export async function createEditRequest(
   // here: that is the shape a stale browser tab produces, and the route
   // refuses it. Refusing it in the domain layer as well would make an
   // otherwise-persistable row unconstructible by a future backfill.
-  if (input.autoEdit === true && (input.assets?.length ?? 0) === 0) {
+  if (input.autoEdit === true && (input.videoIds?.length ?? 0) === 0) {
     return {
       ok: false,
       status: 400,
@@ -292,19 +298,23 @@ export async function createEditRequest(
     };
   }
 
-  // (2b) INGREDIENT OWNERSHIP. Reject any path outside this creator's own
-  // namespace before anything is written. A client-named key could otherwise
-  // point at another user's object and hand it to an editor.
-  for (const asset of input.assets ?? []) {
-    if (!isOwnedEditRequestAssetPath(asset.storagePath, input.creatorUserId)) {
-      return {
-        ok: false,
-        status: 400,
-        reason: "INVALID_ASSET_PATH",
-        message:
-          "One of the uploaded files could not be verified. Re-upload your ingredients and try again.",
-      };
-    }
+  // (2b) INGREDIENT OWNERSHIP, PROVEN IN THE DATABASE. Every id must resolve to
+  // a `Video` row belonging to THIS creator. An id that is not theirs matches
+  // nothing and the whole submit is refused rather than quietly dropping a
+  // clip: a request missing a clip the creator staged is a request the editor
+  // cuts wrong.
+  const assets = await resolveOwnedVideoAssets(
+    input.creatorUserId,
+    input.videoIds ?? [],
+  );
+  if (assets === null) {
+    return {
+      ok: false,
+      status: 400,
+      reason: "INVALID_ASSET_PATH",
+      message:
+        "One of the clips could not be verified. Re-upload your clips and try again.",
+    };
   }
 
   const clientKey = normalizeEditRequestClientKey(input.clientKey);
@@ -345,9 +355,7 @@ export async function createEditRequest(
         scheduledPostId: input.scheduledPostId ?? null,
         status: EDIT_REQUEST_STATUS.AVAILABLE,
         claimDeadlineAt,
-        ...(input.assets && input.assets.length > 0
-          ? { assets: { create: input.assets.map((a) => ({ ...a })) } }
-          : {}),
+        ...(assets.length > 0 ? { assets: { create: assets } } : {}),
       },
       select: { id: true },
     });

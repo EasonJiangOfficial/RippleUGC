@@ -217,3 +217,12 @@ ALTER TABLE "EditRequestIssue" ADD CONSTRAINT "EditRequestIssue_kind_check"
 -- floor, so a bad allocator cannot write round 0 or a negative round.
 ALTER TABLE "EditRequestRevision" ADD CONSTRAINT "EditRequestRevision_number_positive_check"
   CHECK ("revisionNumber" >= 1);
+
+-- EditRequest.referenceVideoId must be NON-BLANK, not merely non-null.
+-- Two docblocks (lib/editing/requests.ts, and the column comment in
+-- prisma/schema.prisma) already promised "NOT NULL plus a non-blank CHECK" as
+-- the third layer under the zod schema and the domain guard. The CHECK was
+-- never written, so the promise was false and a whitespace-only reference would
+-- have persisted. This is that layer.
+ALTER TABLE "EditRequest" ADD CONSTRAINT "EditRequest_referenceVideoId_nonblank_check"
+  CHECK (btrim("referenceVideoId") <> '');

@@ -23,6 +23,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
+import { resolveActingUserId } from "@/lib/community/acting-user";
 import { resolveSendClipsAccess } from "@/lib/editor/editing-access";
 import { canSeeAutoEditingUi } from "@/lib/editor/send-clips-copy";
 
@@ -42,11 +43,27 @@ export type EditingSession =
   | { userId: string; error: null }
   | { userId: null; error: NextResponse };
 
-/** Resolve the acting creator, or an error response. */
+/**
+ * Resolve the ACTING creator, or an error response.
+ *
+ * ⚠️ IT MUST BE THE ACTING USER, NOT THE SESSION USER. `/editing`'s server
+ * guard (app/editing/require-assigned-editor.ts) resolves the impersonated
+ * creator through `resolveActingUserId`, so a leader using read-only "View as"
+ * is admitted to the creator's page. This function used to return the SESSION
+ * user, so the page rendered THE LEADER'S OWN editing requests inside somebody
+ * else's account. The guard and the data now answer with the same id.
+ *
+ * Widening is read-only by construction: the middleware refuses every non-GET
+ * while a view-as cookie is present, so the mutation handlers that call this
+ * can never be reached under impersonation.
+ */
 export async function requireEditingCreator(): Promise<EditingSession> {
   const { userId, error } = await requireSession();
   if (error) return { userId: null, error };
-  return { userId: userId!, error: null };
+
+  const acting = await resolveActingUserId(userId!);
+  if (acting.error) return { userId: null, error: acting.error };
+  return { userId: acting.actingUserId, error: null };
 }
 
 /**

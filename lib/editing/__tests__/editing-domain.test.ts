@@ -21,11 +21,7 @@ import {
   MAX_INGREDIENT_TOTAL_BYTES,
 } from "@/lib/editing/ingredients";
 import {
-  editDeliveryPrefix,
-  editRequestAssetPrefix,
   editRequestIdFromClientKey,
-  isOwnedEditDeliveryPath,
-  isOwnedEditRequestAssetPath,
   normalizeEditRequestClientKey,
 } from "@/lib/editing/requests";
 
@@ -116,70 +112,6 @@ describe("evaluateEditRequestReadiness", () => {
       // No em dashes in user-facing copy.
       expect(msg).not.toContain("—");
     }
-  });
-});
-
-describe("isOwnedEditRequestAssetPath", () => {
-  const prefix = editRequestAssetPrefix("creator-1");
-
-  it("accepts a key inside the creator's own prefix", () => {
-    expect(isOwnedEditRequestAssetPath(`${prefix}abc/clip.mp4`, "creator-1")).toBe(
-      true,
-    );
-  });
-
-  it("refuses ANOTHER creator's prefix", () => {
-    expect(isOwnedEditRequestAssetPath(`${prefix}abc/clip.mp4`, "creator-2")).toBe(
-      false,
-    );
-    expect(
-      isOwnedEditRequestAssetPath("edit-requests/creator-2/abc/clip.mp4", "creator-1"),
-    ).toBe(false);
-  });
-
-  it("refuses traversal, absolute paths, backslashes, spaces and NULs", () => {
-    for (const bad of [
-      `${prefix}../creator-2/clip.mp4`,
-      `/${prefix}abc/clip.mp4`,
-      `${prefix}abc\\clip.mp4`,
-      `${prefix}abc/my clip.mp4`,
-      `${prefix}abc/clip\u0000.mp4`,
-      prefix, // the prefix itself names nothing inside it
-      "",
-      "videos/creator-1/clip.mp4",
-    ]) {
-      expect(isOwnedEditRequestAssetPath(bad, "creator-1")).toBe(false);
-    }
-  });
-
-  it("a sanitized filename always survives the guard", () => {
-    // The two functions are coupled: a name the sanitizer emits must be a name
-    // the guard accepts, or an upload succeeds against a key submit rejects.
-    for (const raw of [
-      "my holiday clip.MOV",
-      "../../etc/passwd",
-      "..hidden..name..mp4",
-      "  ",
-      "ünïcödé nàme.mp4",
-      "back\\slash.mp4",
-    ]) {
-      const key = `${prefix}abc/${sanitizeIngredientFilename(raw)}`;
-      expect(isOwnedEditRequestAssetPath(key, "creator-1")).toBe(true);
-    }
-  });
-});
-
-describe("isOwnedEditDeliveryPath", () => {
-  it("is bound to the REQUEST, not to the editor", () => {
-    const good = `${editDeliveryPrefix("req-1")}cut.mp4`;
-    expect(isOwnedEditDeliveryPath(good, "req-1")).toBe(true);
-    expect(isOwnedEditDeliveryPath(good, "req-2")).toBe(false);
-    expect(isOwnedEditDeliveryPath("videos/creator-1/anything.mp4", "req-1")).toBe(
-      false,
-    );
-    expect(
-      isOwnedEditDeliveryPath(`${editDeliveryPrefix("req-1")}../req-2/cut.mp4`, "req-1"),
-    ).toBe(false);
   });
 });
 
@@ -282,7 +214,8 @@ const PORTED_FILES = [
   "app/api/editing/requests/[id]/route.ts",
   "app/api/editing/requests/[id]/delivery/route.ts",
   "app/api/editing/requests/[id]/add-to-planner/route.ts",
-  "app/api/editing/requests/upload-url/route.ts",
+  "app/api/editor/edit-requests/route.ts",
+  "app/api/editor/edit-requests/[id]/route.ts",
 ];
 
 /** Strip block and line comments: the cut list is DOCUMENTED in prose, so a

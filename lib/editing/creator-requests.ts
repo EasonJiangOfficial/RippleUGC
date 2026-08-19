@@ -431,9 +431,16 @@ export async function addDeliveredEditToPlanner(args: {
       }
     }
 
-    // Already added? Return that row. THIS is the idempotency.
+    // Already added? Return that row. THIS is the idempotency. It matches on
+    // EITHER column: `editedVideoId` is where a fresh add puts the cut, and
+    // `videoId` is where it moves once the creator accepts it, so a second
+    // click after an acceptance still returns the same row instead of minting a
+    // duplicate.
     const existing = await tx.scheduledPost.findFirst({
-      where: { userId: args.creatorUserId, videoId: video.id },
+      where: {
+        userId: args.creatorUserId,
+        OR: [{ editedVideoId: video.id }, { videoId: video.id }],
+      },
       select: { id: true },
       orderBy: { createdAt: "asc" },
     });
@@ -441,34 +448,11 @@ export async function addDeliveredEditToPlanner(args: {
       return { ok: true, scheduledPostId: existing.id, created: false };
     }
 
-    if (request.scheduledPostId) {
-      const planned = await tx.scheduledPost.findFirst({
-        where: { id: request.scheduledPostId, userId: args.creatorUserId },
-        select: { id: true, videoId: true },
-      });
-      if (planned) {
-        // Only fill an EMPTY video slot. The guard is in the `where`, so two
-        // concurrent deliveries cannot both win it.
-        if (!planned.videoId) {
-          await tx.scheduledPost.updateMany({
-            where: {
-              id: planned.id,
-              userId: args.creatorUserId,
-              videoId: null,
-            },
-            data: { videoId: video.id, creativePhase: "FEEDBACK" },
-          });
-        }
-        // `created: false`: no NEW planner row exists because of this call.
-        return { ok: true, scheduledPostId: planned.id, created: false };
-      }
-    }
-
-    // THE POST CAP. Placed HERE, after both idempotent-return branches: a
-    // replay, or an attach to a row the composer already created, is completing
-    // work that was gated at ITS creation, never a fresh admission. Only the
-    // branch below, which mints a genuinely NEW ScheduledPost with a videoId,
-    // is in scope - and `canCreatePost` counts exactly the rows with a videoId.
+    // THE POST CAP, BEFORE EITHER MUTATING BRANCH. It used to sit below the
+    // attach branch, so attaching a delivery onto a videoless draft admitted
+    // work into the planner without `canCreatePost` ever running. The two
+    // returns above are pure replays and are deliberately still ahead of it: a
+    // replay admits nothing new.
     const planCheck = await canCreatePost(args.creatorUserId);
     if (!planCheck.allowed) {
       return {
@@ -479,11 +463,56 @@ export async function addDeliveredEditToPlanner(args: {
       };
     }
 
+    if (request.scheduledPostId) {
+      const planned = await tx.scheduledPost.findFirst({
+        where: { id: request.scheduledPostId, userId: args.creatorUserId },
+        select: { id: true, editedVideoId: true },
+      });
+      if (planned) {
+        // ⚠️ THE CUT LANDS ON `editedVideoId`, NEVER ON `videoId`.
+        // `videoId` is what the publish path posts, and on a row raised from
+        // the composer it holds the creator's RAW clips. Writing the delivery
+        // there would publish a cut the creator has not looked at, and
+        // publishing the raw clips is what lib/posts/editor-hold.ts exists to
+        // stop. `hasUnacceptedEdit` now holds this row until the creator
+        // presses "Use this video" (EditorDeliveryCard), which is a plain
+        // PATCH /api/posts/[id] { videoId } - the SAME accept step main's own
+        // editor delivery already uses. One accept step, one hold, one path.
+        //
+        // Only an EMPTY delivery slot is filled, in the `where`, so two
+        // concurrent deliveries cannot both win it and a cut the creator is
+        // already looking at is never overwritten.
+        if (!planned.editedVideoId) {
+          await tx.scheduledPost.updateMany({
+            where: {
+              id: planned.id,
+              userId: args.creatorUserId,
+              editedVideoId: null,
+            },
+            data: {
+              editedVideoId: video.id,
+              editorDeliveredAt: args.now ?? new Date(),
+              creativePhase: "FEEDBACK",
+            },
+          });
+        }
+        // `created: false`: no NEW planner row exists because of this call.
+        return { ok: true, scheduledPostId: planned.id, created: false };
+      }
+    }
+
     const row = await tx.scheduledPost.create({
       data: {
         userId: args.creatorUserId,
         campaignId: campaign.id,
-        videoId: video.id,
+        // ⚠️ `videoId` STAYS NULL. A standalone request has no raw footage on
+        // the planner, so the delivered cut is the only candidate - but it
+        // still goes through the accept step, because the publish gate requires
+        // a non-null `videoId` and only "Use this video" sets it. The result is
+        // that a delivered-but-unaccepted cut is UNPUBLISHABLE by construction
+        // here, not merely held by a predicate.
+        editedVideoId: video.id,
+        editorDeliveredAt: args.now ?? new Date(),
         description,
         script: request.notes ?? null,
         scheduledAt,
@@ -505,6 +534,14 @@ export async function addDeliveredEditToPlanner(args: {
         sortOrder: INITIAL_TOP_SORT_ORDER + (Date.now() % 1_000_000),
       },
       select: { id: true },
+    });
+
+    // Point the request at the row it produced. Without it a standalone
+    // request stays "needs you" forever: the creator's queue derives
+    // "already on the planner" from `EditRequest.scheduledPostId`.
+    await tx.editRequest.update({
+      where: { id: request.id },
+      data: { scheduledPostId: row.id },
     });
 
     return { ok: true, scheduledPostId: row.id, created: true };

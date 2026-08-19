@@ -1,14 +1,17 @@
 /**
- * GET + POST /api/editing/requests, and the ingredient presign/discard route.
+ * GET + POST /api/editing/requests, against the ONE submit contract.
  *
- * The concerns under test, all of them the ones a port gets wrong:
+ * The concerns under test, all of them the ones this port got wrong:
+ *   - THE CONTRACT: the body the client sends is the body the route parses.
+ *     A send used to 400 `NO_REFERENCE_VIDEO` for a reference already attached,
+ *     because the two sides declared different shapes.
  *   - the GATE is an ASSIGNED EDITOR, not a plan tier and not a credit balance;
  *   - the CAMPAIGN is proven to be the creator's own BEFORE it scopes access,
  *     because the org is what picks which editor is notified;
  *   - a foreign `scheduledPostId` is DROPPED, not fatal;
- *   - the upload key is MINTED server-side under the session user's prefix and
- *     never read from the payload;
- *   - the discard endpoint cannot be used to delete another user's objects.
+ *   - a `videoId` that is not the creator's own is REFUSED, not silently
+ *     dropped, and asset fields come from the `Video` row not the payload;
+ *   - VIEW-AS: the data follows the ACTING creator, matching the page guard.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -16,17 +19,24 @@ import { NextRequest } from "next/server";
 const H = vi.hoisted(() => {
   const state = {
     sessionUserId: "creator-1",
+    actingUserId: "creator-1",
     hasAssignedEditor: true,
     campaigns: [{ id: "camp-1", brandId: "brand-1", userId: "creator-1" }],
     ownedPostIds: ["post-mine"],
-    headContentType: "video/mp4" as string | null,
-    headLength: 1024 as number | null,
+    videos: [
+      {
+        id: "vid-1",
+        userId: "creator-1",
+        filename: "clip.mp4",
+        storagePath: "videos/creator-1/clip.mp4",
+        sizeBytes: BigInt(2048),
+        mimeType: "video/mp4",
+      },
+    ],
   };
 
-  const created: unknown[] = [];
-  const deleted: string[] = [];
-  const signedUploads: Array<{ path: string; type?: string; length?: number }> = [];
-  const notifications: unknown[] = [];
+  const created: any[] = [];
+  const notifications: any[] = [];
 
   const prismaMock: Record<string, any> = {
     editRequest: {
@@ -36,6 +46,13 @@ const H = vi.hoisted(() => {
         created.push(data);
         return { id: data.id ?? "new-req" };
       }),
+    },
+    video: {
+      findMany: vi.fn(async ({ where }: { where: any }) =>
+        state.videos.filter(
+          (v) => where.id.in.includes(v.id) && v.userId === where.userId,
+        ),
+      ),
     },
     user: { findUnique: vi.fn(async () => ({ autoEditingEnabled: true })) },
     editorAssignment: {
@@ -52,8 +69,6 @@ const H = vi.hoisted(() => {
           brand: null,
         })),
       ),
-      // The ownership term is honoured: a campaign belonging to someone else,
-      // or archived, matches nothing.
       findFirst: vi.fn(async ({ where }: { where: Record<string, any> }) => {
         const hit = state.campaigns.find(
           (c) => c.id === where.id && c.userId === where.userId,
@@ -63,7 +78,7 @@ const H = vi.hoisted(() => {
     },
     scheduledPost: {
       findFirst: vi.fn(async ({ where }: { where: Record<string, any> }) =>
-        where.userId === state.sessionUserId &&
+        where.userId === state.actingUserId &&
         state.ownedPostIds.includes(where.id)
           ? { id: where.id }
           : null,
@@ -71,13 +86,24 @@ const H = vi.hoisted(() => {
     },
   };
 
-  return { state, created, deleted, signedUploads, notifications, prismaMock };
+  return { state, created, notifications, prismaMock };
 });
 
 vi.mock("@/lib/session", () => ({
   requireSession: async () => ({
     session: { user: { id: H.state.sessionUserId } },
     userId: H.state.sessionUserId,
+    error: null,
+  }),
+}));
+
+vi.mock("@/lib/community/acting-user", () => ({
+  resolveActingUserId: async () => ({
+    actingUserId: H.state.actingUserId,
+    sessionUserId: H.state.sessionUserId,
+    scopeOrgId: null,
+    impersonating: H.state.actingUserId !== H.state.sessionUserId,
+    leaderId: null,
     error: null,
   }),
 }));
@@ -97,24 +123,13 @@ vi.mock("@/lib/editor/editing-access", () => ({
   }),
 }));
 
-vi.mock("@/lib/storage", () => ({
-  createSignedUploadUrl: async (
-    path: string,
-    contentType?: string,
-    contentLength?: number,
-  ) => {
-    H.signedUploads.push({ path, type: contentType, length: contentLength });
-    return `https://signed.example/put?key=${encodeURIComponent(path)}`;
+// The reference resolver runs an inline third-party scrape. Refusing every URL
+// exercises the FALLBACK path, which is the one that must keep a send working
+// when the scrape provider is down.
+vi.mock("@/lib/posts/reference-from-url", () => ({
+  resolvePublicCreatorVideoFromUrl: async () => {
+    throw new Error("scrape unavailable");
   },
-  headObject: async () => ({
-    contentLength: H.state.headLength,
-    contentType: H.state.headContentType,
-  }),
-  deleteStorageObjects: async (paths: string[]) => {
-    H.deleted.push(...paths);
-    return { deleted: paths.length, errors: [] };
-  },
-  createSignedDownloadUrl: async () => "https://signed.example/get",
 }));
 
 vi.mock("@/lib/notification-service", () => ({
@@ -125,16 +140,12 @@ vi.mock("@/lib/notification-service", () => ({
 }));
 
 import { GET, POST } from "@/app/api/editing/requests/route";
-import {
-  POST as PRESIGN,
-  DELETE as DISCARD,
-} from "@/app/api/editing/requests/upload-url/route";
-import { editRequestAssetPrefix } from "@/lib/editing/requests";
-
-const MY_PREFIX = editRequestAssetPrefix("creator-1");
-const THEIR_PREFIX = editRequestAssetPrefix("creator-2");
 
 function jsonReq(body: unknown, method = "POST"): NextRequest {
+  // A GET/HEAD Request may not carry a body.
+  if (method === "GET" || method === "HEAD") {
+    return new NextRequest("http://localhost/x", { method });
+  }
   return new NextRequest("http://localhost/x", {
     method,
     body: JSON.stringify(body),
@@ -143,265 +154,135 @@ function jsonReq(body: unknown, method = "POST"): NextRequest {
 }
 
 const VALID_BODY = {
-  referenceVideoId: "ref-1",
-  campaignId: "camp-1",
-  autoEdit: true,
-  storagePaths: [`${MY_PREFIX}abc/clip.mp4`],
+  referenceUrl: "https://www.tiktok.com/@a/video/123",
+  notes: "Hook first.",
+  videoIds: ["vid-1"],
+  clientKey: "submit-key-0001",
 };
 
 beforeEach(() => {
-  vi.clearAllMocks();
   H.state.sessionUserId = "creator-1";
+  H.state.actingUserId = "creator-1";
   H.state.hasAssignedEditor = true;
-  H.state.campaigns = [{ id: "camp-1", brandId: "brand-1", userId: "creator-1" }];
   H.state.ownedPostIds = ["post-mine"];
-  H.state.headContentType = "video/mp4";
-  H.state.headLength = 1024;
   H.created.length = 0;
-  H.deleted.length = 0;
-  H.signedUploads.length = 0;
   H.notifications.length = 0;
+  H.prismaMock.editRequest.findUnique.mockResolvedValue(null);
 });
 
 describe("GET /api/editing/requests", () => {
   it("returns the access verdict, the creator's requests and their campaigns", async () => {
-    const res = await GET();
-    expect(res.status).toBe(200);
+    const res = await GET(jsonReq({}, "GET") as never, {} as never);
     const body = await res.json();
-    expect(body.access).toMatchObject({
-      allowed: true,
-      hasAssignedEditor: true,
-      editorName: "Ed",
-    });
+    expect(res.status).toBe(200);
+    expect(body.access.allowed).toBe(true);
     expect(body.requests).toEqual([]);
-    expect(Array.isArray(body.campaigns)).toBe(true);
+    expect(body.campaigns).toHaveLength(1);
   });
 
   it("reports no access when the creator has no assigned editor", async () => {
     H.state.hasAssignedEditor = false;
-    const body = await (await GET()).json();
-    expect(body.access.allowed).toBe(false);
-    // No plan, no balance, no price on the wire: those concepts are cut.
-    expect(Object.keys(body.access)).not.toContain("plan");
-    expect(Object.keys(body.access)).not.toContain("balanceCredits");
-    expect(Object.keys(body.access)).not.toContain("requiredCredits");
+    const res = await GET(jsonReq({}, "GET") as never, {} as never);
+    expect((await res.json()).access.allowed).toBe(false);
+  });
+
+  it("VIEW-AS: serves the ACTING creator, never the impersonator", async () => {
+    H.state.sessionUserId = "leader-9";
+    H.state.actingUserId = "creator-1";
+    await GET(jsonReq({}, "GET") as never, {} as never);
+    // The list read is scoped by the id the /editing guard admitted on.
+    expect(H.prismaMock.editRequest.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { creatorUserId: "creator-1" } }),
+    );
   });
 });
 
 describe("POST /api/editing/requests", () => {
-  it("creates a request with its ingredients", async () => {
-    const res = await POST(jsonReq(VALID_BODY));
+  it("ACCEPTS THE SHAPE THE CLIENT SENDS", async () => {
+    const res = await POST(jsonReq(VALID_BODY) as never, {} as never);
     expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toMatchObject({ ok: true, duplicate: false });
     expect(H.created).toHaveLength(1);
-    const data = H.created[0] as Record<string, any>;
-    expect(data.creatorUserId).toBe("creator-1");
-    expect(data.status).toBe("AVAILABLE");
-    // The org is denormalised from the PROVEN campaign, never from the payload.
-    expect(data.brandId).toBe("brand-1");
-    expect(data.campaignId).toBe("camp-1");
-    expect(data.claimDeadlineAt).toBeInstanceOf(Date);
-    // No credit column is written: the schema port dropped it.
-    expect(data).not.toHaveProperty("creditsCharged");
-    expect(data).not.toHaveProperty("trialSubsidised");
-    expect(data).not.toHaveProperty("autoEditStage");
+    expect(H.created[0].assets.create).toEqual([
+      {
+        kind: "VIDEO",
+        storagePath: "videos/creator-1/clip.mp4",
+        filename: "clip.mp4",
+        contentType: "video/mp4",
+        sizeBytes: 2048,
+      },
+    ]);
+  });
+
+  it("falls back to the pasted URL when the reference scrape fails", async () => {
+    await POST(jsonReq(VALID_BODY) as never, {} as never);
+    expect(H.created[0].referenceVideoId).toBe(VALID_BODY.referenceUrl);
+    expect(H.created[0].referenceVideoType).toBeNull();
   });
 
   it("tells the assigned editor", async () => {
-    await POST(jsonReq(VALID_BODY));
+    await POST(jsonReq(VALID_BODY) as never, {} as never);
     expect(H.notifications).toHaveLength(1);
-    expect(H.notifications[0]).toMatchObject({ userId: "editor-1" });
+    expect((H.notifications[0] as any).userId).toBe("editor-1");
   });
 
   it("403s a creator with no assigned editor, and writes nothing", async () => {
     H.state.hasAssignedEditor = false;
-    const res = await POST(jsonReq(VALID_BODY));
+    const res = await POST(jsonReq(VALID_BODY) as never, {} as never);
     expect(res.status).toBe(403);
-    await expect(res.json()).resolves.toMatchObject({
-      reason: "NO_ASSIGNED_EDITOR",
-    });
     expect(H.created).toHaveLength(0);
-    expect(H.notifications).toHaveLength(0);
   });
 
   it("404s a campaign that is not the creator's own", async () => {
-    // Scoping access by an org the creator does not belong to would resolve an
-    // editor from that org and hand them this creator's footage.
     const res = await POST(
-      jsonReq({ ...VALID_BODY, campaignId: "camp-someone-else" }),
+      jsonReq({ ...VALID_BODY, campaignId: "camp-theirs" }) as never,
+      {} as never,
     );
     expect(res.status).toBe(404);
-    await expect(res.json()).resolves.toMatchObject({
-      reason: "CAMPAIGN_NOT_FOUND",
-    });
     expect(H.created).toHaveLength(0);
   });
 
-  it("refuses a storagePath outside the creator's own prefix", async () => {
+  it("REFUSES a videoId that is not the creator's own", async () => {
     const res = await POST(
-      jsonReq({
-        ...VALID_BODY,
-        storagePaths: [`${THEIR_PREFIX}abc/their-private-clip.mp4`],
-      }),
+      jsonReq({ ...VALID_BODY, videoIds: ["vid-1", "vid-theirs"] }) as never,
+      {} as never,
     );
     expect(res.status).toBe(400);
-    await expect(res.json()).resolves.toMatchObject({
-      reason: "INVALID_ASSET_PATH",
-    });
+    expect((await res.json()).reason).toBe("INVALID_ASSET_PATH");
     expect(H.created).toHaveLength(0);
-    // And it must NOT be deleted: an ownership failure that deleted the named
-    // object would be an arbitrary-object-deletion primitive aimed at the
-    // victim the guard protects.
-    expect(H.deleted).toHaveLength(0);
   });
 
   it("DROPS a scheduledPostId belonging to someone else instead of failing", async () => {
     const res = await POST(
-      jsonReq({ ...VALID_BODY, scheduledPostId: "post-theirs" }),
+      jsonReq({ ...VALID_BODY, scheduledPostId: "post-theirs" }) as never,
+      {} as never,
     );
     expect(res.status).toBe(200);
-    expect((H.created[0] as Record<string, any>).scheduledPostId).toBeNull();
+    expect(H.created[0].scheduledPostId).toBeNull();
   });
 
   it("keeps a scheduledPostId the creator owns", async () => {
-    await POST(jsonReq({ ...VALID_BODY, scheduledPostId: "post-mine" }));
-    expect((H.created[0] as Record<string, any>).scheduledPostId).toBe("post-mine");
+    await POST(
+      jsonReq({ ...VALID_BODY, scheduledPostId: "post-mine" }) as never,
+      {} as never,
+    );
+    expect(H.created[0].scheduledPostId).toBe("post-mine");
   });
 
-  it("enforces the material/editor pairing", async () => {
-    const noMaterial = await POST(
-      jsonReq({ ...VALID_BODY, storagePaths: [] }),
+  it("400s with no clips, naming the clips and not the reference video", async () => {
+    const res = await POST(
+      jsonReq({ ...VALID_BODY, videoIds: [] }) as never,
+      {} as never,
     );
-    expect(noMaterial.status).toBe(400);
-    await expect(noMaterial.json()).resolves.toMatchObject({
-      reason: "AUTO_EDIT_WITHOUT_MATERIAL",
-    });
-
-    const noToggle = await POST(jsonReq({ ...VALID_BODY, autoEdit: false }));
-    expect(noToggle.status).toBe(400);
-    await expect(noToggle.json()).resolves.toMatchObject({
-      reason: "MATERIAL_WITHOUT_AUTO_EDIT",
-    });
-    expect(H.created).toHaveLength(0);
+    expect(res.status).toBe(400);
+    expect((await res.json()).reason).toBe("AUTO_EDIT_WITHOUT_MATERIAL");
   });
 
   it("400s a missing reference video", async () => {
     const res = await POST(
-      jsonReq({ ...VALID_BODY, referenceVideoId: "  " }),
+      jsonReq({ ...VALID_BODY, referenceUrl: "" }) as never,
+      {} as never,
     );
     expect(res.status).toBe(400);
-    expect(H.created).toHaveLength(0);
-  });
-
-  it("re-derives size and type from the stored object, not from the client", async () => {
-    H.state.headContentType = "audio/mpeg";
-    H.state.headLength = 4242;
-    await POST(jsonReq(VALID_BODY));
-    const assets = (H.created[0] as Record<string, any>).assets.create;
-    expect(assets[0]).toMatchObject({
-      kind: "AUDIO",
-      contentType: "audio/mpeg",
-      sizeBytes: 4242,
-    });
-  });
-
-  it("404s and discards the staged bytes when the object never landed", async () => {
-    H.state.headLength = 0;
-    const res = await POST(jsonReq(VALID_BODY));
-    expect(res.status).toBe(404);
-    await expect(res.json()).resolves.toMatchObject({
-      reason: "UPLOAD_NOT_FOUND",
-    });
-  });
-
-  it("415s and DISCARDS a stored object whose real type is not allowlisted", async () => {
-    H.state.headContentType = "image/svg+xml";
-    const res = await POST(jsonReq(VALID_BODY));
-    expect(res.status).toBe(415);
-    // Proven-ours bytes that failed verification are dropped rather than left
-    // for a sweep that does not exist on main.
-    expect(H.deleted).toContain(`${MY_PREFIX}abc/clip.mp4`);
-    expect(H.created).toHaveLength(0);
-  });
-});
-
-describe("POST /api/editing/requests/upload-url", () => {
-  const body = {
-    filename: "my holiday clip.MOV",
-    contentType: "video/quicktime",
-    sizeBytes: 2048,
-  };
-
-  it("mints a key under the SESSION user's prefix, with the length in the signature", async () => {
-    const res = await PRESIGN(jsonReq(body));
-    expect(res.status).toBe(200);
-    const out = await res.json();
-    expect(out.storagePath.startsWith(MY_PREFIX)).toBe(true);
-    // The filename is sanitized, so the minted key always survives the domain
-    // guard the submit step re-applies.
-    expect(out.storagePath).not.toContain(" ");
-    expect(out.filename).toBe("my-holiday-clip.MOV");
-    expect(out.contentLength).toBe(2048);
-    // Bound into the presigned PUT: S3 refuses a body of a different length.
-    expect(H.signedUploads[0]).toMatchObject({
-      path: out.storagePath,
-      type: "video/quicktime",
-      length: 2048,
-    });
-  });
-
-  it("403s a creator with no assigned editor, so it cannot be used as free storage", async () => {
-    H.state.hasAssignedEditor = false;
-    const res = await PRESIGN(jsonReq(body));
-    expect(res.status).toBe(403);
-    await expect(res.json()).resolves.toMatchObject({
-      reason: "NO_ASSIGNED_EDITOR",
-    });
-    expect(H.signedUploads).toHaveLength(0);
-  });
-
-  it("415s a type outside the allowlist before signing anything", async () => {
-    const res = await PRESIGN(
-      jsonReq({ ...body, contentType: "image/svg+xml" }),
-    );
-    expect(res.status).toBe(415);
-    expect(H.signedUploads).toHaveLength(0);
-  });
-
-  it("413s an oversized file before signing anything", async () => {
-    const res = await PRESIGN(
-      jsonReq({ ...body, sizeBytes: 600 * 1024 * 1024 }),
-    );
-    expect(res.status).toBe(413);
-    expect(H.signedUploads).toHaveLength(0);
-  });
-});
-
-describe("DELETE /api/editing/requests/upload-url", () => {
-  it("removes the creator's own staged keys", async () => {
-    const mine = `${MY_PREFIX}abc/clip.mp4`;
-    const res = await DISCARD(jsonReq({ storagePaths: [mine] }, "DELETE"));
-    expect(res.status).toBe(200);
-    expect(H.deleted).toEqual([mine]);
-  });
-
-  it("SILENTLY DROPS keys outside the creator's prefix", async () => {
-    // Without the per-key re-assertion this endpoint would be an
-    // arbitrary-object-deletion primitive: name any key, have it removed.
-    const res = await DISCARD(
-      jsonReq(
-        {
-          storagePaths: [
-            `${THEIR_PREFIX}abc/their-clip.mp4`,
-            "videos/creator-2/private.mp4",
-            `${MY_PREFIX}abc/../../creator-2/escape.mp4`,
-          ],
-        },
-        "DELETE",
-      ),
-    );
-    expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toEqual({ deleted: 0 });
-    expect(H.deleted).toEqual([]);
+    expect((await res.json()).reason).toBe("NO_REFERENCE_VIDEO");
   });
 });

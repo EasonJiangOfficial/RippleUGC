@@ -23,7 +23,6 @@ import { requireEditingCreator } from "@/lib/editing/session";
 import {
   EDIT_REQUEST_ASSET_URL_TTL_SECONDS,
   EDIT_REQUEST_STATUS,
-  isOwnedEditDeliveryPath,
 } from "@/lib/editing/requests";
 
 type Params = { params: Promise<{ id: string }> };
@@ -58,13 +57,12 @@ async function getHandler(_req: Request, { params }: Params) {
   if (!request) return notAvailable();
   if (request.status !== EDIT_REQUEST_STATUS.DELIVERED) return notAvailable();
   if (!request.deliveredAssetPath) return notAvailable();
-  // Re-assert the key namespace before signing. The consequence of this NOT
-  // holding is presigning an arbitrary bucket key, which is the worst outcome
-  // available in this file. It should always hold; the guard is the price of it
-  // always holding.
-  if (!isOwnedEditDeliveryPath(request.deliveredAssetPath, id)) {
-    return notAvailable();
-  }
+  // ⚠️ NO PREFIX GUARD, BECAUSE THERE IS NO CLIENT STRING LEFT TO GUARD.
+  // `deliveredAssetPath` is written only by `deliverEditRequestByEditor`, from
+  // the `storagePath` of a `Video` row re-read with the editor's own `userId`
+  // in the `where`. The old `edit-deliveries/{requestId}/` namespace existed to
+  // stop an editor naming an arbitrary bucket key in the payload; the payload
+  // now names a row id, and the key never leaves the server.
 
   try {
     const url = await createSignedDownloadUrl(

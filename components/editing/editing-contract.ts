@@ -134,6 +134,12 @@ export function countLabel(n: number, noun: string): string {
 }
 
 /**
+ * ⚠️ ONE ASSIGNED EDITOR, NOT A POOL. Every string below says "your editor",
+ * singular, because that is what main has (`EditorAssignment`). The ported V2
+ * copy described a marketplace ("open to the editor pool", "nobody claimed
+ * it", "put it back in front of the editors") that does not exist here and
+ * would have had creators waiting on competitive bidding that never happens.
+ *
  * ⚠️ THE LABEL CARRIES THE MEANING, NOT THE TONE. Every note below says the
  * outcome in words, so the seven states stay apart in greyscale.
  *
@@ -141,17 +147,17 @@ export function countLabel(n: number, noun: string): string {
  */
 export const EDITING_STATE_META: Record<EditingRequestState, EditingStateMeta> = {
   AVAILABLE: {
-    label: "Waiting for an editor",
+    label: "Waiting for your editor",
     tone: "text-themed-muted",
-    note: (r) => `Open to the editor pool since ${shortDate(r.createdAt)}.`,
+    note: (r) => `Sent to your editor on ${shortDate(r.createdAt)}.`,
   },
   CLAIMED: {
     label: "Editor working",
     tone: "text-[var(--link)]",
     note: (r) =>
       r.deliveryDeadlineAt
-        ? `An editor took this on, due back by ${shortDate(r.deliveryDeadlineAt)}.`
-        : "An editor took this on and is working on it.",
+        ? `Your editor took this on, due back by ${shortDate(r.deliveryDeadlineAt)}.`
+        : "Your editor took this on and is working on it.",
   },
   DELIVERED: {
     label: "Delivered",
@@ -162,10 +168,10 @@ export const EDITING_STATE_META: Record<EditingRequestState, EditingStateMeta> =
         : "Your cut is ready.",
   },
   TIMED_OUT_UNCLAIMED: {
-    label: "Cancelled: nobody claimed it",
+    label: "Cancelled: your editor did not start it",
     tone: "text-[var(--color-warning)]",
     note: () =>
-      "No editor picked this up in time, so it was cancelled. Send the clips again to put it back in front of the editors.",
+      "Your editor did not start this in time, so it was cancelled. Send the clips again to put it back in front of them.",
   },
   TIMED_OUT_UNDELIVERED: {
     label: "Cancelled: editor did not deliver",

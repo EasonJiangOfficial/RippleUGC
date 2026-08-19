@@ -20,13 +20,17 @@
  * lib/editing/creator-requests.ts for the full cut list. What is left is
  * `resolveEditingAccess`, which is main's own assigned-editor predicate.
  *
+ * ==== ONE SUBMIT CONTRACT, DECLARED ONCE ===================================
+ * The body schema is `lib/editing/submit-contract.ts`, which the CLIENT also
+ * imports (components/editing/editing-api.ts). It used to be declared twice,
+ * differently, and every send 400'd. Never restate it here.
+ *
  * ==== INGREDIENT FIELDS ARE NOT CLIENT CLAIMS ==============================
- * This route accepts ONLY server-minted `storagePath`s and re-derives every
- * other field from `HeadObject` (`verifyIngredientObjects`). The client cannot
- * influence a single stored value.
+ * The payload names `Video` row ids, and `resolveOwnedVideoAssets` re-reads
+ * them with `userId` in the `where`. Filename, MIME and byte count come from
+ * those rows, never from the payload.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { prisma } from "@/lib/prisma";
@@ -41,58 +45,12 @@ import {
   listPostableCampaigns,
 } from "@/lib/editing/creator-requests";
 import {
-  verifyIngredientObjects,
-  discardIngredientObjects,
-} from "@/lib/editing/ingredient-storage";
-import {
-  MAX_INGREDIENTS_PER_REQUEST,
   editRequestBlockerMessage,
   evaluateEditRequestReadiness,
 } from "@/lib/editing/ingredients";
+import { editRequestSubmitSchema } from "@/lib/editing/submit-contract";
+import { resolveEditReference } from "@/lib/editing/reference";
 import { createInAppNotification } from "@/lib/notification-service";
-
-const bodySchema = z.object({
-  /**
-   * REQUIRED. Also enforced in the domain layer AND by a NOT NULL column plus
-   * a non-blank CHECK, so three layers must all be bypassed to persist a
-   * reference-video-less request. `.min(1)` is only the friendliest of them.
-   */
-  referenceVideoId: z.string().trim().min(1).max(255),
-  referenceVideoType: z.enum(["TREND_VIDEO", "PUBLIC_CREATOR_VIDEO"]).nullish(),
-  referenceVideoSnapshot: z.unknown().nullish(),
-  campaignId: z.string().max(255).nullish(),
-  title: z.string().max(300).nullish(),
-  caption: z.string().max(5000).nullish(),
-  notes: z.string().max(5000).nullish(),
-  /**
-   * SERVER-MINTED KEYS ONLY. Every one must have come from
-   * `POST /api/editing/requests/upload-url`, which is the only thing that mints
-   * a key under this creator's prefix.
-   */
-  storagePaths: z
-    .array(z.string().trim().min(1).max(1024))
-    .max(MAX_INGREDIENTS_PER_REQUEST)
-    .optional(),
-  /** The planner row this request was raised from. Ownership is re-proven
-   *  below against the session user; it is never trusted as sent. */
-  scheduledPostId: z.string().trim().min(1).max(255).nullish(),
-  /**
-   * THE EDITOR TOGGLE. `.default(false)` is the product decision: a body that
-   * omits the field creates a request with the toggle off. Only an explicit
-   * `true` opts a creator in, and it is paired with `storagePaths` - the
-   * readiness predicate refuses `true` with an empty list AND a non-empty list
-   * with `false`.
-   */
-  autoEdit: z.boolean().default(false),
-  /** Browser-minted submit key, so a double-click creates one request. */
-  clientKey: z
-    .string()
-    .trim()
-    .min(8)
-    .max(128)
-    .regex(/^[A-Za-z0-9._:-]+$/)
-    .optional(),
-});
 
 async function getHandler() {
   const { userId, error } = await requireEditingCreator();
@@ -122,20 +80,29 @@ async function postHandler(req: NextRequest) {
     );
   }
 
-  const parsed = bodySchema.safeParse(await parseJsonBody(req));
+  const parsed = editRequestSubmitSchema.safeParse(await parseJsonBody(req));
   if (!parsed.success) {
+    const fields = parsed.error.flatten().fieldErrors;
+    // NAME THE FIELD THAT FAILED. This used to answer NO_REFERENCE_VIDEO for
+    // every malformed body, so a client sending the wrong shape was told to
+    // attach a reference video it had already attached.
     return NextResponse.json(
       {
-        error:
-          "Attach a reference video before sending this request to your editor.",
-        reason: "NO_REFERENCE_VIDEO",
-        details: parsed.error.flatten().fieldErrors,
+        error: fields.videoIds
+          ? "Add at least one clip for your editor to work from."
+          : fields.referenceUrl
+            ? "Paste a link to the video you want your editor to aim for."
+            : "That request could not be sent. Reload the page and try again.",
+        reason: fields.videoIds
+          ? "AUTO_EDIT_WITHOUT_MATERIAL"
+          : fields.referenceUrl
+            ? "NO_REFERENCE_VIDEO"
+            : "INVALID_BODY",
+        details: fields,
       },
       { status: 400 },
     );
   }
-
-  const storagePaths = parsed.data.storagePaths ?? [];
 
   // THE CAMPAIGN IS PROVEN BEFORE IT IS USED, AND IT IS USED TO SCOPE ACCESS.
   // A campaign id that is not this creator's own matches nothing, and the
@@ -158,16 +125,15 @@ async function postHandler(req: NextRequest) {
   const access = await resolveEditingAccess(userId!, campaign?.brandId ?? null);
 
   // THE SHARED READINESS PREDICATE, the SAME function the page uses to decide
-  // whether Send is live. It is not the authority: it refuses obviously doomed
-  // requests BEFORE we spend HEAD calls on S3. `createEditRequest` re-checks
-  // everything and is what actually decides.
+  // whether Send is live. It is not the authority: `createEditRequest`
+  // re-checks everything and is what actually decides.
   const readiness = evaluateEditRequestReadiness({
     hasAssignedEditor: access.allowed,
-    hasReferenceVideo: parsed.data.referenceVideoId.trim().length > 0,
-    ingredientCount: storagePaths.length,
-    autoEdit: parsed.data.autoEdit,
-    // Byte totals are re-derived from S3 below; at this point only the count is
-    // known, so pass 0 and let `verifyIngredientObjects` own the size verdict.
+    hasReferenceVideo: parsed.data.referenceUrl.trim().length > 0,
+    ingredientCount: parsed.data.videoIds.length,
+    autoEdit: true,
+    // Byte totals live on the `Video` rows and are re-read inside
+    // `createEditRequest`; only the count is known here.
     ingredientBytes: 0,
   });
 
@@ -179,27 +145,13 @@ async function postHandler(req: NextRequest) {
     );
   }
 
-  // RE-VERIFY WHAT S3 ACTUALLY HOLDS. Every recorded field is derived from
-  // `HeadObject` and from the server-minted key, never from this payload.
-  const verified = await verifyIngredientObjects(userId!, storagePaths);
-  if (!verified.ok) {
-    return NextResponse.json(
-      { error: verified.message, reason: verified.reason },
-      { status: verified.status },
-    );
-  }
-
   // THE PLANNER LINK IS RE-PROVEN, NEVER TRUSTED. `scheduledPostId` is
   // client-supplied and it is not inert: it becomes an FK that
   // `addDeliveredEditToPlanner` later returns as THIS creator's own post. An
   // unproven id would let one creator point their request at another creator's
-  // planner row.
-  //
-  // The `userId` term is the guard. A row belonging to someone else does not
-  // match and the link is DROPPED rather than 400ing: the ingredients and the
-  // brief are the point of the submission, and refusing the whole request over
-  // an advisory link would turn a stale post id (deleted in another tab) into a
-  // failed send. A request with a null link is a fully supported shape.
+  // planner row. A row belonging to someone else does not match and the link is
+  // DROPPED rather than 400ing - a request with a null link is a fully
+  // supported shape.
   let linkedScheduledPostId: string | null = null;
   const requestedPostId = parsed.data.scheduledPostId?.trim();
   if (requestedPostId) {
@@ -210,36 +162,26 @@ async function postHandler(req: NextRequest) {
     linkedScheduledPostId = owned?.id ?? null;
   }
 
+  const reference = await resolveEditReference(parsed.data.referenceUrl);
+
   const result = await createEditRequest({
     creatorUserId: userId!,
     hasAssignedEditor: access.allowed,
-    referenceVideoId: parsed.data.referenceVideoId,
-    referenceVideoType: parsed.data.referenceVideoType ?? null,
-    referenceVideoSnapshot:
-      (parsed.data.referenceVideoSnapshot as never) ?? null,
+    referenceVideoId: reference.referenceVideoId,
+    referenceVideoType: reference.referenceVideoType,
+    referenceVideoSnapshot: reference.referenceVideoSnapshot,
     brandId: campaign?.brandId ?? null,
     campaignId: campaign?.id ?? null,
     title: parsed.data.title ?? null,
     caption: parsed.data.caption ?? null,
     notes: parsed.data.notes ?? null,
-    assets: verified.assets,
+    videoIds: parsed.data.videoIds,
     scheduledPostId: linkedScheduledPostId,
-    autoEdit: parsed.data.autoEdit,
+    autoEdit: true,
     clientKey: parsed.data.clientKey ?? null,
   });
 
   if (!result.ok) {
-    // The request was refused, so its staged bytes now reference nothing. Drop
-    // them here rather than leaving them: the creator is going to re-upload,
-    // and paying to store both copies is a cost with no upside. Ownership was
-    // already proven by `verifyIngredientObjects`.
-    if (storagePaths.length > 0) {
-      await discardIngredientObjects(
-        storagePaths,
-        `submit refused (${result.reason})`,
-        userId!,
-      );
-    }
     return NextResponse.json(
       { error: result.message, reason: result.reason },
       { status: result.status },
@@ -254,7 +196,10 @@ async function postHandler(req: NextRequest) {
       userId: access.editorUserId,
       type: "EDIT_REQUEST_RECEIVED",
       title: "New video to edit",
-      body: parsed.data.title ?? parsed.data.caption ?? "A creator sent you a video to edit.",
+      body:
+        parsed.data.title ??
+        parsed.data.caption ??
+        "A creator sent you a video to edit.",
       linkUrl: "/editor/queue",
       dedupeKey: `edit-request-received:${result.editRequestId}`,
     }).catch(() => undefined);

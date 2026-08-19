@@ -1,24 +1,24 @@
 /**
  * THE ONE MODULE THAT TALKS TO THE EDITING API.
  *
- * ⚠️ THE ROUTES BELOW DO NOT EXIST ON MAIN YET. They are the contract the
- * editing-API unit is building (branch `prod/v2-editing-api`, branched off the
- * schema port). Every fetch this page makes lives in this file precisely so
- * that rewiring to the real routes is ONE edit here, and never a hunt through
- * four components.
+ * Every fetch this page makes lives here, so the wire format is changed in one
+ * file and never hunted for across four components.
  *
- * Until they land, `GET /api/editing/requests` 404s, `loadEditingRequests`
- * returns `{ requests: [], campaigns: [] }`, and the page renders its empty
- * state. No component throws, and nothing on main breaks.
+ * ⚠️ THE SUBMIT SHAPE IS NOT DECLARED HERE. It is `EditRequestSubmitBody` from
+ * `lib/editing/submit-contract.ts`, the SAME zod schema the route parses with.
+ * This file used to declare its own copy, the route declared a different one,
+ * and every send came back 400 `NO_REFERENCE_VIDEO` for a reference video the
+ * creator had already attached. Deriving the type means a divergence is a
+ * compile error rather than a runtime refusal.
  *
  * Every function returns a plain result object rather than throwing, so the
  * components stay free of try/catch and fetch entirely.
  *
  * ═══ THE CONTRACT ══════════════════════════════════════════════════════════
  *   GET    /api/editing/requests
- *            -> { requests: EditingRequestDto[], campaigns: EditingCampaignDto[] }
- *   POST   /api/editing/requests
- *            { referenceUrl, notes, videoIds, clientKey } -> 201
+ *            -> { access, requests: EditingRequestDto[],
+ *                 campaigns: EditingCampaignDto[] }
+ *   POST   /api/editing/requests            EditRequestSubmitBody -> 200
  *   GET    /api/editing/requests/[id]/delivery      -> { url }
  *   POST   /api/editing/requests/[id]/add-to-planner
  *            { campaignId } -> 200
@@ -26,18 +26,16 @@
  *   DELETE /api/editing/requests/[id]               -> 200  (withdraw)
  *
  * `videoIds` are `Video` row ids from main's ONE client uploader
- * (`uploadVideoFile`, lib/upload/video-upload.ts). The API unit maps them to
- * `EditRequestAsset.storagePath`; the client never invents a storage key.
- *
- * `referenceUrl` is a raw pasted link. The server resolves it to
- * `EditRequest.referenceVideoId` + `referenceVideoType` exactly as
- * `POST /api/posts/[id]/reference-video/from-url` already does for a post.
+ * (`uploadVideoFile`, lib/upload/video-upload.ts). The server re-reads each one
+ * with `userId` in the `where` and maps it to an `EditRequestAsset`; the client
+ * never invents a storage key.
  */
 import { safeJson } from "@/lib/safe-json";
 import type {
   EditingCampaignDto,
   EditingRequestDto,
 } from "@/components/editing/editing-contract";
+import type { EditRequestSubmitBody } from "@/lib/editing/submit-contract";
 
 export const EDITING_REQUESTS_ENDPOINT = "/api/editing/requests";
 
@@ -159,13 +157,8 @@ export function requestEditingRevision(
   );
 }
 
-export interface SendEditingRequestInput {
-  readonly referenceUrl: string;
-  readonly notes: string | null;
-  readonly videoIds: readonly string[];
-  /** Idempotency key, so a double submit raises one job and not two. */
-  readonly clientKey: string;
-}
+/** THE submit shape, from the schema the route parses with. Not a copy. */
+export type SendEditingRequestInput = EditRequestSubmitBody;
 
 export function sendEditingRequest(
   input: SendEditingRequestInput,

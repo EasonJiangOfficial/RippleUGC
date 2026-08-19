@@ -123,9 +123,10 @@ vi.mock("@/lib/notification-service", () => ({
 import { PATCH, DELETE } from "@/app/api/editing/requests/[id]/route";
 import { GET as DELIVERY_GET } from "@/app/api/editing/requests/[id]/delivery/route";
 import { POST as ADD_TO_PLANNER } from "@/app/api/editing/requests/[id]/add-to-planner/route";
-import { editDeliveryPrefix } from "@/lib/editing/requests";
 
-const DELIVERED_PATH = `${editDeliveryPrefix("req-1")}cut.mp4`;
+// The delivered path is now a `Video.storagePath` written server-side from the
+// editor's own row, not a client string under a request-scoped prefix.
+const DELIVERED_PATH = "videos/editor-1/cut.mp4";
 
 function ctx(id = "req-1") {
   return { params: Promise.resolve({ id }) };
@@ -256,13 +257,19 @@ describe("GET /api/editing/requests/[id]/delivery", () => {
     expect(createSignedDownloadUrl).not.toHaveBeenCalled();
   });
 
-  it("refuses to sign a path outside THIS request's delivery namespace", async () => {
-    // Defence in depth: if a delivery ever stored a foreign key, signing it
-    // would hand an arbitrary bucket object to a creator.
-    rows[0].deliveredAssetPath = "videos/someone-else/private.mp4";
+  it("signs ONLY the path stored on the caller's own request", async () => {
+    // The old `edit-deliveries/{requestId}/` prefix guard is gone, because the
+    // payload no longer names a storage key: `deliveredAssetPath` is written
+    // only by `deliverEditRequestByEditor`, from a `Video` row re-read with the
+    // editor's own `userId` in the `where`. What still has to hold is that the
+    // path signed is THIS request's, reached through the `creatorUserId` scope.
+    rows[0].deliveredAssetPath = "videos/editor-1/round-two.mp4";
     const res = await DELIVERY_GET(new Request("http://localhost/x"), ctx());
-    expect(res.status).toBe(404);
-    expect(createSignedDownloadUrl).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(createSignedDownloadUrl).toHaveBeenCalledWith(
+      "videos/editor-1/round-two.mp4",
+      expect.any(Number),
+    );
   });
 
   it("404s a request that has not been delivered", async () => {
