@@ -2608,6 +2608,13 @@ export function PlannerSlideout({
           editedVideo={existingPost.editedVideo}
           editedVideoUrl={existingPost.editedVideoUrl}
           currentVideoId={existingPost.video?.id ?? existingPost.videoId ?? null}
+          onRevisionRequested={() =>
+            setExistingPost((prev) =>
+              prev
+                ? { ...prev, creativePhase: "EDITING", editorState: "NOT_STARTED" }
+                : prev,
+            )
+          }
           onUsed={(videoId) =>
             setExistingPost((prev) =>
               prev ? { ...prev, videoId } : prev,
@@ -2626,6 +2633,7 @@ export function PlannerSlideout({
             postId={existingPost.id}
             creativePhase={existingPost.creativePhase}
             hasVideo={Boolean(existingPost.video)}
+            brandId={existingPost.campaign?.brandId ?? null}
             size="panel"
             onUpdated={(patch) => {
               setExistingPost((prev) =>

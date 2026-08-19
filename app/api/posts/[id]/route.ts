@@ -232,6 +232,20 @@ const patchSchema = z.object({
   sortOrder: z.number().int().min(1).max(2_000_000_000).optional(),
   /** Creator footage workflow — structured phase transitions (see lib/footage/workflow.ts). */
   footageAction: z.enum(["HAND_OFF", "APPROVE", "REQUEST_REVISION"]).optional(),
+  /**
+   * REQUEST_REVISION only — what the creator wants changed, in their words.
+   *
+   * It is NOT persisted on ScheduledPost: the non-Ultra EditorAssignment flow
+   * has no revision-note column (`EditTask.revisionNote` belongs to the Ultra
+   * pool), and adding one is a schema change this does not need. The note rides
+   * the editor's notification body, which `notifyEditorsRevisionRequested`
+   * already supports for the VA's identical "needs changes" note.
+   *
+   * ponytail: notification-only, so the note is not re-readable on the post
+   * later. Give ScheduledPost a `revisionNote` column if the editor ever needs
+   * to re-read it after the notification scrolls away.
+   */
+  revisionNote: z.string().trim().max(1000).optional(),
   // ─── RESUBMIT A DENIED POST FOR REVIEW ────────────────────────────────────
   //
   // The ONLY way out of REJECTED (2026-07-31). `USER_TRANSITIONS.REJECTED` is
@@ -1390,7 +1404,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     );
   }
 
-  const { description, hashtags, script, scheduledAt, videoId, editedVideoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow, tiktokSettings, youtubeSettings, instagramSettings, campaignId: nextCampaignId, footageAction, creatorRequireApproval: nextCreatorRequireApproval, resubmitForReview } = parsed.data;
+  const { description, hashtags, script, scheduledAt, videoId, editedVideoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow, tiktokSettings, youtubeSettings, instagramSettings, campaignId: nextCampaignId, footageAction, revisionNote, creatorRequireApproval: nextCreatorRequireApproval, resubmitForReview } = parsed.data;
 
   // ── POSTING MAINTENANCE MODE (lib/posting/maintenance.ts) ────────────────
   // Refuse only the fields that COMMIT A POST TO PUBLICATION, never the
@@ -3617,15 +3631,26 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   const videoLabel =
     (updated.description?.trim() || updated.script?.trim() || "") as string;
   if (updated.creativePhase === "EDITING" && post.creativePhase !== "EDITING") {
+    // The creator's own revision note reaches the editor the same way the VA's
+    // does (lib/va/brand-decision.ts) — in the notification body, keyed on the
+    // NEW editRevisionCount so a second round is not deduped away as the first.
     const notify =
       footageAction === "REQUEST_REVISION"
-        ? notifyEditorsRevisionRequested
-        : notifyEditorsVideoHandedOff;
-    void notify({
-      creatorUserId: userId!,
-      postId: id,
-      videoLabel,
-    }).catch((err) =>
+        ? () =>
+            notifyEditorsRevisionRequested({
+              creatorUserId: userId!,
+              postId: id,
+              videoLabel,
+              ...(revisionNote ? { note: revisionNote } : {}),
+              revisionCount: updated.editRevisionCount,
+            })
+        : () =>
+            notifyEditorsVideoHandedOff({
+              creatorUserId: userId!,
+              postId: id,
+              videoLabel,
+            });
+    void notify().catch((err) =>
       console.warn(`[posts] editor notify failed for ${id}:`, err),
     );
   }

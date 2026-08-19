@@ -27,6 +27,14 @@
  * "Keep my original" clears `editedVideoId` (`PATCH { editedVideoId: null }`)
  * and releases the hold. Without it a creator who wants the original could
  * never publish at all, which is worse than the bug the hold fixes.
+ *
+ * ── … and now THREE, because "no" had no button ────────────────────────────
+ * `REQUEST_REVISION` has been a valid FootageAction with a full server
+ * transition since lib/footage/workflow.ts was written, and NO .tsx file ever
+ * sent it. A creator who disliked the cut could accept it or discard it, and
+ * nothing else; only a VA could send work back. It sits HERE, beside the other
+ * two, so accept / send back / keep-mine read as one decision instead of three
+ * controls in three places.
  */
 import { useState } from "react";
 import { Check, Scissors } from "lucide-react";
@@ -40,6 +48,7 @@ export function EditorDeliveryCard({
   currentVideoId,
   onUsed,
   onDismissed,
+  onRevisionRequested,
 }: {
   readonly postId: string;
   readonly editedVideo: { id: string; filename: string } | null | undefined;
@@ -49,15 +58,20 @@ export function EditorDeliveryCard({
   readonly onUsed?: (videoId: string) => void;
   /** Fired after "Keep my original" clears the delivered cut. */
   readonly onDismissed?: () => void;
+  /** Fired after "Request changes" moves the post back to EDITING. */
+  readonly onRevisionRequested?: () => void;
 }) {
   const toast = useToast();
-  const [saving, setSaving] = useState<"use" | "keep" | null>(null);
+  const [saving, setSaving] = useState<"use" | "keep" | "revise" | null>(null);
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [note, setNote] = useState("");
+  const [sentBack, setSentBack] = useState(false);
 
   if (!editedVideo) return null;
   const inUse = currentVideoId === editedVideo.id;
 
   const patch = async (
-    which: "use" | "keep",
+    which: "use" | "keep" | "revise",
     body: Record<string, unknown>,
     ok: string,
     fail: string,
@@ -76,7 +90,11 @@ export function EditorDeliveryCard({
         return;
       }
       if (which === "use") onUsed?.(editedVideo.id);
-      else onDismissed?.();
+      else if (which === "revise") {
+        setSentBack(true);
+        setNoteOpen(false);
+        onRevisionRequested?.();
+      } else onDismissed?.();
       toast.success(ok);
     } catch {
       toast.error("Network error. Try again.");
@@ -99,6 +117,20 @@ export function EditorDeliveryCard({
       { editedVideoId: null },
       "This post will publish the video you filmed.",
       "Couldn't keep your original video.",
+    );
+
+  // The note is optional: a creator who just wants another pass should not be
+  // blocked by a required field. When it is empty the key is omitted entirely
+  // so the editor's notification keeps its generic wording.
+  const requestChanges = () =>
+    patch(
+      "revise",
+      {
+        footageAction: "REQUEST_REVISION",
+        ...(note.trim() ? { revisionNote: note.trim() } : {}),
+      },
+      "Sent back to your editor.",
+      "Couldn't send this back for changes.",
     );
 
   return (
@@ -128,7 +160,15 @@ export function EditorDeliveryCard({
         />
       )}
 
-      {inUse ? (
+      {sentBack ? (
+        <p
+          data-testid="editor-delivery-sent-back"
+          className="mt-3 text-xs text-themed-dim"
+        >
+          Sent back to your editor for changes. The finished video comes back
+          onto this post.
+        </p>
+      ) : inUse ? (
         <p
           data-testid="editor-delivery-in-use"
           className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300"
@@ -161,6 +201,16 @@ export function EditorDeliveryCard({
               type="button"
               size="sm"
               variant="ghost"
+              disabled={saving !== null}
+              onClick={() => setNoteOpen((open) => !open)}
+              data-testid="editor-delivery-request-changes"
+            >
+              Request changes
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
               isLoading={saving === "keep"}
               disabled={saving !== null}
               onClick={() => void keepOriginal()}
@@ -169,6 +219,48 @@ export function EditorDeliveryCard({
               Keep my original
             </Button>
           </div>
+          {noteOpen ? (
+            <div className="mt-3 flex flex-col gap-2">
+              <label
+                htmlFor={`revision-note-${postId}`}
+                className="text-xs text-themed-dim"
+              >
+                What should change? Your editor sees this with the request.
+              </label>
+              <textarea
+                id={`revision-note-${postId}`}
+                data-testid="editor-delivery-revision-note"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                rows={3}
+                maxLength={1000}
+                placeholder="Cut the first 2 seconds, and use the second take of the hook."
+                className="w-full rounded-xl border border-themed bg-transparent px-3 py-2 text-xs text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+              />
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  isLoading={saving === "revise"}
+                  disabled={saving !== null}
+                  onClick={() => void requestChanges()}
+                  data-testid="editor-delivery-send-revision"
+                >
+                  Send back for changes
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={saving !== null}
+                  onClick={() => setNoteOpen(false)}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          ) : null}
         </>
       )}
     </section>
