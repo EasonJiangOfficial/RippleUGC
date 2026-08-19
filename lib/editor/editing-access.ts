@@ -32,6 +32,21 @@ export interface SendClipsAccess {
 
 export async function resolveSendClipsAccess(
   creatorUserId: string,
+  /**
+   * The org this access is being resolved FOR — a post's `campaign.brandId`.
+   *
+   * SECURITY: when set, ONLY an assignment in THAT org counts. Without it the
+   * oldest assignment in ANY org won, so a creator on FREE who had an editor
+   * assigned by Community B could hand off a Brand A post: the gate opened and
+   * Community B's editor was notified about Brand A footage. `requireEditor`
+   * (lib/editor/auth.ts) is scoped on brandId; this gate now matches it.
+   *
+   * ponytail: a post with no campaign has no org, so it stays unscoped (any
+   * assignment counts) — that is the creator's own footage going to their own
+   * assigned editor, not a cross-org leak. Give ScheduledPost a real org
+   * column if that ever stops being true.
+   */
+  brandId?: string | null,
 ): Promise<SendClipsAccess> {
   const [user, assignment] = await Promise.all([
     prisma.user.findUnique({
@@ -39,7 +54,7 @@ export async function resolveSendClipsAccess(
       select: EFFECTIVE_PLAN_SELECT,
     }),
     prisma.editorAssignment.findFirst({
-      where: { creatorUserId },
+      where: { creatorUserId, ...(brandId ? { brandId } : {}) },
       orderBy: { createdAt: "asc" },
       select: { editor: { select: { name: true } } },
     }),
