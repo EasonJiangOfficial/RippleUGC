@@ -40,7 +40,7 @@ describe("EditingSendForm — the daily allowance", () => {
     render(<EditingSendForm canMutate onSent={vi.fn()} />);
 
     const line = await screen.findByTestId("editing-upload-allowance");
-    expect(line.textContent).toContain("3 a day");
+    expect(line.textContent).toContain("3 uploads a day");
     expect(line.textContent).toContain("used 1 today");
     // The picker is still usable.
     expect(

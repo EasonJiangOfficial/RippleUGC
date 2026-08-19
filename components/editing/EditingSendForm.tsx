@@ -301,8 +301,8 @@ export function EditingSendForm({
               data-testid="editing-upload-allowance"
             >
               {capReached
-                ? `Your plan allows ${uploadsUsed.limit} a day and you have used all ${uploadsUsed.limit} today. Uploads start again tomorrow, or upgrade your plan.`
-                : `Your plan allows ${uploadsUsed.limit} a day. You have used ${uploadsUsed.today} today.`}
+                ? `Your plan allows ${uploadsUsed.limit} uploads a day and you have used all ${uploadsUsed.limit} today. Uploads start again tomorrow, or upgrade your plan.`
+                : `Your plan allows ${uploadsUsed.limit} uploads a day. You have used ${uploadsUsed.today} today.`}
             </span>
           )}
         </label>

@@ -128,12 +128,17 @@ export function EditingPageView({
     [toast],
   );
 
+  // The SAME sentence the row itself now carries (EditingQueue). The planner
+  // row is created with `videoId: null`, so `hasUnacceptedEdit` holds it and it
+  // never publishes until the creator opens the post and presses "Use this
+  // video". A toast that says only "Added to your planner." is how someone adds
+  // three deliveries and gets none of them posted.
   const handleAddToPlanner = useCallback(
     (requestId: string, campaignId: string) =>
       withBusy(
         requestId,
         () => addDeliveryToPlanner(requestId, campaignId),
-        "Added to your planner.",
+        'Added to your planner. Open the post and press "Use this video" to publish it.',
       ),
     [withBusy],
   );

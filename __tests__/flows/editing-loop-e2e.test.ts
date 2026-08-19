@@ -526,6 +526,104 @@ describe("the editing loop, creator to editor and back", () => {
     expect(isPublishable(post)).toBe(false);
   });
 
+  it("the delivery lands on the POST ROW as soon as the editor sends it", async () => {
+    // Owner: *"The creators should see it on their post row or their editor
+    // page"*. The /editing queue read the delivery off the EditRequest already;
+    // the planner row the request was RAISED FROM learned nothing until the
+    // creator went to /editing and pressed "Add to planner", so the post itself
+    // still looked like nothing had come back.
+    H.db.scheduledPost.push({
+      id: "post-linked",
+      userId: CREATOR,
+      campaignId: "camp-1",
+      videoId: "raw-1",
+      editedVideoId: null,
+      status: "SCHEDULED",
+      creativePhase: "EDITING",
+    });
+    const sendRes = await SEND(
+      req({
+        referenceUrl: "https://www.tiktok.com/@a/video/123",
+        videoIds: ["raw-1"],
+        scheduledPostId: "post-linked",
+        clientKey: "postrow-key-00001",
+      }) as never,
+      {} as never,
+    );
+    const requestId = (await sendRes.json()).editRequestId as string;
+    await EDITOR_ACTION(req({ action: "CLAIM" }) as never, ctx(requestId) as never);
+
+    const post = () => H.db.scheduledPost.find((p) => p.id === "post-linked")!;
+    expect(post().editedVideoId ?? null).toBeNull();
+
+    await EDITOR_ACTION(
+      req({ action: "DELIVER", deliveredVideoId: "cut-1" }) as never,
+      ctx(requestId) as never,
+    );
+
+    // NO "Add to planner" call in between. The cut is on the post row now.
+    expect(post().editedVideoId).toBe("cut-1");
+    expect(post().creativePhase).toBe("FEEDBACK");
+    // On `editedVideoId`, NEVER on `videoId`: the raw clips are untouched and
+    // the creator still has to accept before anything publishes.
+    expect(post().videoId).toBe("raw-1");
+    expect(editorHoldReason(post())).toMatch(/has not been chosen yet/);
+    expect(isPublishable(post())).toBe(false);
+
+    // Adopting from /editing is now a replay against the SAME row.
+    const addRes = await ADD_TO_PLANNER(
+      req({ campaignId: "camp-1" }) as never,
+      ctx(requestId) as never,
+    );
+    const body = await addRes.json();
+    expect(body.scheduledPostId).toBe("post-linked");
+    expect(H.db.scheduledPost).toHaveLength(1);
+
+    // "Use this video".
+    post().videoId = post().editedVideoId;
+    expect(isPublishable(post())).toBe(true);
+  });
+
+  it("a delivery never overwrites a cut the creator is already looking at", async () => {
+    // The `editedVideoId: null` term in the WHERE. Without it a second delivery
+    // could silently replace a cut mid-review.
+    H.db.scheduledPost.push({
+      id: "post-busy",
+      userId: CREATOR,
+      campaignId: "camp-1",
+      videoId: "raw-1",
+      editedVideoId: "cut-1",
+      status: "SCHEDULED",
+      creativePhase: "FEEDBACK",
+    });
+    H.db.video.push({
+      id: "cut-9",
+      userId: EDITOR,
+      filename: "other.mp4",
+      storagePath: "videos/editor-1/other.mp4",
+      sizeBytes: BigInt(1),
+      mimeType: "video/mp4",
+    });
+    const sendRes = await SEND(
+      req({
+        referenceUrl: "https://www.tiktok.com/@a/video/123",
+        videoIds: ["raw-1"],
+        scheduledPostId: "post-busy",
+        clientKey: "postrow-key-00002",
+      }) as never,
+      {} as never,
+    );
+    const requestId = (await sendRes.json()).editRequestId as string;
+    await EDITOR_ACTION(req({ action: "CLAIM" }) as never, ctx(requestId) as never);
+    await EDITOR_ACTION(
+      req({ action: "DELIVER", deliveredVideoId: "cut-9" }) as never,
+      ctx(requestId) as never,
+    );
+    expect(
+      H.db.scheduledPost.find((p) => p.id === "post-busy")!.editedVideoId,
+    ).toBe("cut-1");
+  });
+
   it("refuses a submit whose clips total more than one request may carry", async () => {
     // `MAX_INGREDIENT_TOTAL_BYTES` (1 GB) was DEAD. The route hardcodes
     // `ingredientBytes: 0` into the readiness predicate (it has only ids at

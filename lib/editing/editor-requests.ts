@@ -240,6 +240,20 @@ export async function claimEditRequestByEditor(
  * Re-delivery after a remake works with no extra branch: `requestEditRevision`
  * flips the row back to AVAILABLE, the editor claims it again, and this runs
  * unchanged against the new round.
+ *
+ * IT ALSO LANDS ON THE POST ROW, when the request was raised from one. Owner:
+ * *"The creators should see it on their post row or their editor page, like the
+ * editing page in the queue"*. The /editing queue read this off the EditRequest
+ * already; the linked `ScheduledPost` learned nothing until the creator went to
+ * /editing and pressed "Add to planner", so the post the request was raised
+ * FROM sat there showing nothing had come back.
+ *
+ * ⚠️ IT LANDS ON `editedVideoId`, NEVER ON `videoId`, and only into an EMPTY
+ * slot. `videoId` is what the publish path posts and on a composer-raised row it
+ * holds the creator's RAW clips; writing there would publish a cut nobody has
+ * looked at. The creator still presses "Use this video" — that accept step is
+ * the whole point of lib/posts/editor-hold.ts and it is deliberately not
+ * skipped here.
  */
 export async function deliverEditRequestByEditor(args: {
   editRequestId: string;
@@ -266,19 +280,51 @@ export async function deliverEditRequestByEditor(args: {
   }
 
   const now = args.now ?? new Date();
-  const delivered = await prisma.editRequest.updateMany({
-    where: {
-      id: args.editRequestId,
-      creatorUserId: { in: [...args.creatorUserIds] },
-      editorUserId: args.editorUserId,
-      status: EDIT_REQUEST_STATUS.CLAIMED,
-    },
-    data: {
-      status: EDIT_REQUEST_STATUS.DELIVERED,
-      deliveredAt: now,
-      deliveredAssetPath: video.storagePath,
-      deliveryNote: (args.note ?? "").trim() || null,
-    },
+  const delivered = await prisma.$transaction(async (tx) => {
+    const flipped = await tx.editRequest.updateMany({
+      where: {
+        id: args.editRequestId,
+        creatorUserId: { in: [...args.creatorUserIds] },
+        editorUserId: args.editorUserId,
+        status: EDIT_REQUEST_STATUS.CLAIMED,
+      },
+      data: {
+        status: EDIT_REQUEST_STATUS.DELIVERED,
+        deliveredAt: now,
+        deliveredAssetPath: video.storagePath,
+        deliveryNote: (args.note ?? "").trim() || null,
+      },
+    });
+    if (flipped.count === 0) return flipped;
+
+    // The post the request was raised from, if there was one. Read with the
+    // request id AND the assigned-creator set, so nothing here is taken from
+    // the editor's payload.
+    const link = await tx.editRequest.findFirst({
+      where: {
+        id: args.editRequestId,
+        creatorUserId: { in: [...args.creatorUserIds] },
+      },
+      select: { scheduledPostId: true, creatorUserId: true },
+    });
+    if (link?.scheduledPostId) {
+      await tx.scheduledPost.updateMany({
+        // `editedVideoId: null` in the WHERE, not just in the data: a cut the
+        // creator is already looking at is never overwritten, and two
+        // concurrent deliveries cannot both win the slot.
+        where: {
+          id: link.scheduledPostId,
+          userId: link.creatorUserId,
+          editedVideoId: null,
+        },
+        data: {
+          editedVideoId: args.deliveredVideoId,
+          editorDeliveredAt: now,
+          creativePhase: "FEEDBACK",
+        },
+      });
+    }
+    return flipped;
   });
   if (delivered.count > 0) return { ok: true };
 

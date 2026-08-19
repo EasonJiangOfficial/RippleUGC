@@ -37,7 +37,7 @@ import {
   EDITOR_VIDEO_UPLOAD_BASE,
   VIDEO_UPLOAD_BASE,
 } from "@/lib/upload/video-upload";
-import { MULTIPART_THRESHOLD_BYTES } from "@/lib/upload/part-plan";
+import { MULTIPART_THRESHOLD_BYTES, planParts } from "@/lib/upload/part-plan";
 import { CREATOR_SELF_SCOPED_API_ROUTES } from "@/lib/creator/api-prefixes";
 
 function reqFor(path: string, method = "POST"): NextRequest {
@@ -193,6 +193,53 @@ describe("uploadVideoFile — the client calls the base it is given", () => {
     expect(calls[0]).toBe("/api/editor/videos/multipart/create");
     expect(calls).toContain("/api/editor/videos/multipart/complete");
     expect(calls.every((c) => c.startsWith("/api/editor/videos/"))).toBe(true);
+  });
+
+  it("a >16 MiB cut CROSSES middleware as an unflagged editor and is never 403'd", async () => {
+    // The whole bug in one test: drive the real uploader with a real file size
+    // over the multipart threshold, and put the REAL middleware in front of
+    // every request it makes, as an editor session with `isCreatorEnabled`
+    // unset. Against the creator base every one of these came back 403.
+    mockGetToken.mockResolvedValue(UNFLAGGED_EDITOR);
+    const seen: { url: string; status: number }[] = [];
+    const deps = {
+      fetch: (async (url: string) => {
+        const gate = await middleware(reqFor(url));
+        seen.push({ url, status: gate.status });
+        if (gate.status !== 200) return gate as unknown as Response;
+        return {
+          ok: true,
+          json: async () => ({
+            videoId: "vid-1",
+            uploadId: "up-1",
+            partSize: MULTIPART_THRESHOLD_BYTES,
+            parts: planParts(90 * 1024 * 1024, MULTIPART_THRESHOLD_BYTES).map(
+              (part) => ({ ...part, url: `https://s3.test/p${part.partNumber}` }),
+            ),
+          }),
+        } as unknown as Response;
+      }) as unknown as typeof fetch,
+      put: async () => ({ etag: "etag-1", status: 200 }),
+    };
+
+    // 90 MB, the size in the bug report.
+    const big = {
+      name: "export.mp4",
+      type: "video/mp4",
+      size: 90 * 1024 * 1024,
+      slice: () => ({ size: 1 }) as unknown as Blob,
+    } as unknown as File;
+
+    const { videoId } = await uploadVideoFile(
+      big,
+      { endpointBase: EDITOR_VIDEO_UPLOAD_BASE },
+      deps,
+    );
+    expect(videoId).toBe("vid-1");
+    expect(seen.length).toBeGreaterThan(1);
+    for (const hit of seen) {
+      expect(hit.status, `${hit.url} was blocked`).toBe(200);
+    }
   });
 
   it("still defaults to the creator base when no base is given (regression)", async () => {
