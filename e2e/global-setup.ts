@@ -11,6 +11,12 @@ import { envLocalPath } from "./env-local-path";
 // of its own — see that module.
 dotenv.config({ path: envLocalPath() });
 
+// ⛔ BEFORE any client is constructed. globalSetup WRITES (user.upsert,
+// campaign.create), and envLocalPath() can resolve to the main checkout whose
+// DATABASE_URL is production. Refuse anything that is not local.
+import { assertLocalDatabase } from "./assert-local-database";
+assertLocalDatabase();
+
 import { PrismaClient } from "@prisma/client";
 import { boundedDatasourcesFromEnv } from "@/lib/prisma-pool-bound";
 import bcrypt from "bcryptjs";
