@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import { Inter, Libre_Caslon_Display } from "next/font/google";
 import { AuthProvider } from "@/components/providers/AuthProvider";
 import { AppLayout } from "@/components/layout/AppLayout";
+import { isPostingPaused } from "@/lib/posting/maintenance";
 import { ThemeProvider } from "@/lib/theme-context";
 import { Analytics } from "@vercel/analytics/next";
 import { SpeedInsights } from "@vercel/speed-insights/next";
@@ -107,7 +108,7 @@ export default async function RootLayout({
         />
         <ThemeProvider>
           <AuthProvider>
-            <AppLayout>{children}</AppLayout>
+            <AppLayout postingPaused={isPostingPaused()}>{children}</AppLayout>
             <Analytics />
             <SpeedInsights />
           </AuthProvider>

@@ -25,6 +25,7 @@ import { ImpersonationBanner } from "@/components/ImpersonationBanner";
 import { AdminImpersonationBanner } from "@/components/AdminImpersonationBanner";
 import { PreviewRoleBanner } from "@/components/PreviewRoleBanner";
 import { StudentViewBanner } from "@/components/StudentViewBanner";
+import { PostingPausedBanner } from "@/components/PostingPausedBanner";
 import { classifyRoute, isShellLessRoute } from "@/lib/route-classification";
 import { safeInternalPath } from "@/lib/safe-redirect";
 import { useSidebarCollapse } from "@/components/layout/useSidebarCollapse";
@@ -37,7 +38,15 @@ import {
 } from "@/lib/team/workspace";
 import { CREATOR_HOME } from "@/lib/onboarding/home";
 
-export const AppLayout = ({ children }: { children: React.ReactNode }) => {
+export const AppLayout = ({
+  children,
+  postingPaused = false,
+}: {
+  children: React.ReactNode;
+  /** Server-read `POSTING_PAUSED` (app/layout.tsx). Drives the shell-wide
+   * maintenance notice; see components/PostingPausedBanner.tsx. */
+  postingPaused?: boolean;
+}) => {
   const { data: session, status } = useSession();
   const router = useRouter();
   const pathname = usePathname();
@@ -288,6 +297,7 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
         {status === "authenticated" && <AdminImpersonationBanner />}
         {status === "authenticated" && <PreviewRoleBanner />}
         {status === "authenticated" && <StudentViewBanner />}
+        <PostingPausedBanner paused={postingPaused} />
         <main className="min-h-screen w-full relative z-10">{children}</main>
       </ToastProvider>
     );
@@ -305,6 +315,9 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
       <StudentViewBanner />
       <ImpersonationBanner>
       <div className="flex h-screen overflow-hidden flex-col">
+        {/* In-flow, above the mobile top bar and OUTSIDE TrialGate — it must
+            never cover the nav nor sit behind a plan gate. */}
+        <PostingPausedBanner paused={postingPaused} />
         {/* Global notification bell — see GlobalNotificationBell.tsx for the
             visibility gate (org showNotificationBell preference). */}
         <GlobalNotificationBell />
