@@ -57,6 +57,12 @@ import {
   MANUAL_FILL_HINT,
 } from "@/lib/planner/drive-fill";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
+import { RawClipsArea } from "@/components/posts/RawClipsArea";
+import { EditorDeliveryCard } from "@/components/posts/EditorDeliveryCard";
+import {
+  FINAL_VIDEO_AREA_TITLE,
+  FINAL_VIDEO_AREA_HINT,
+} from "@/lib/editor/send-clips-copy";
 import { formatContextFor } from "@/lib/planner/format-context";
 import { normalizeScriptSentences } from "@/lib/planner/script-sentences";
 import { useRouter } from "next/navigation";
@@ -249,6 +255,9 @@ interface ExistingPost {
   footageApprovedAt?: string | null;
   video: { id: string; filename: string; sizeBytes: string; mimeType: string } | null;
   videoUrl: string | null;
+  /** The editor's delivered cut (ScheduledPost.editedVideoId) — never `video`. */
+  editedVideo?: { id: string; filename: string } | null;
+  editedVideoUrl?: string | null;
   /**
    * `brandId` decides whether a BRAND owns approval on this post's campaign —
    * the same rule the compose form applies via the `campaigns` prop. Taken from
@@ -2591,6 +2600,21 @@ export function PlannerSlideout({
             creator who most needed it. It now renders disabled with a reason
             ("Attach your clips to this post first…") directly above the
             attach-video card that is the fix. */}
+        {/* The other end of the hand-off: what the editor sent back. Above the
+            clips area on purpose — a delivered cut is news; sending more clips
+            is not. */}
+        <EditorDeliveryCard
+          postId={existingPost.id}
+          editedVideo={existingPost.editedVideo}
+          editedVideoUrl={existingPost.editedVideoUrl}
+          currentVideoId={existingPost.video?.id ?? existingPost.videoId ?? null}
+          onUsed={(videoId) =>
+            setExistingPost((prev) =>
+              prev ? { ...prev, videoId } : prev,
+            )
+          }
+        />
+        <RawClipsArea>
         <SendClipsToEditorButton
             postId={existingPost.id}
             creativePhase={existingPost.creativePhase}
@@ -2610,6 +2634,7 @@ export function PlannerSlideout({
               );
             }}
           />
+        </RawClipsArea>
 
         {/* ── No video yet: the ATTACH affordance ─────────────────────────
             A SCHEDULED post that HAS targets but NO video renders through
@@ -4043,10 +4068,15 @@ export function PlannerSlideout({
 
         {/* Video upload */}
         <div>
-          <label className="block text-sm font-medium text-themed-muted mb-2 flex items-center gap-2">
+          {/* Named, not just "Video" — this box and the Raw clips area below
+              it are two different things (owner 2026-08-18). */}
+          <label className="block text-sm font-medium text-themed-muted flex items-center gap-2">
             <VideoIcon className="w-4 h-4" />
-            Video
+            {FINAL_VIDEO_AREA_TITLE}
           </label>
+          <p className="mb-2 mt-0.5 text-xs text-themed-dim">
+            {FINAL_VIDEO_AREA_HINT}
+          </p>
 
           {/* Upload mode toggle */}
           <div className="flex gap-2 mb-3">
@@ -4286,13 +4316,15 @@ export function PlannerSlideout({
               and pressing it PATCHed HAND_OFF against a draft with no video.
               What changed is only that the refusal is now VISIBLE instead of
               blank — the control no longer vanishes while there is no video. */}
-          <SendClipsToEditorButton
-            postId={existingPost?.id ?? existingPostId ?? null}
-            videoIdToAttach={persistedVideoId}
-            creativePhase={existingPost?.creativePhase ?? "NOT_STARTED"}
-            hasVideo={Boolean(persistedVideoId)}
-            size="panel"
-          />
+          <RawClipsArea>
+            <SendClipsToEditorButton
+              postId={existingPost?.id ?? existingPostId ?? null}
+              videoIdToAttach={persistedVideoId}
+              creativePhase={existingPost?.creativePhase ?? "NOT_STARTED"}
+              hasVideo={Boolean(persistedVideoId)}
+              size="panel"
+            />
+          </RawClipsArea>
         </div>
 
         {/* Schedule date/time */}

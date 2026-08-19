@@ -96,7 +96,13 @@ import { useToast } from "@/lib/toast-context";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
-import { canSeeAutoEditingUi } from "@/lib/editor/send-clips-copy";
+import {
+  canSeeAutoEditingUi,
+  FINAL_VIDEO_AREA_TITLE,
+  FINAL_VIDEO_AREA_HINT,
+  RAW_CLIPS_AREA_TITLE,
+  rawClipsAreaHint,
+} from "@/lib/editor/send-clips-copy";
 import { safeJson } from "@/lib/safe-json";
 import {
   COMPOSER_STEP_HINTS,
@@ -173,6 +179,11 @@ export function NewVideoComposer({
   onConnectAccounts,
 }: NewVideoComposerProps) {
   const toast = useToast();
+
+  /** Shared by the clips step, the clips area on the video step, and the
+   *  Plan-path fallback note. One fetch (a provider is mounted above on
+   *  /posts/create; the hook fetches for itself anywhere else). */
+  const clipsAccess = useSendClipsAccess();
 
   const [path, setPath] = useState<ComposerPath | null>(null);
   const [step, setStep] = useState<ComposerStepId>("campaign");
@@ -320,8 +331,27 @@ export function NewVideoComposer({
    * the flow" guard below has stable deps.
    */
   const flowOptions = useMemo(
-    () => ({ campaignCount: campaigns.length }),
-    [campaigns.length],
+    () => ({
+      campaignCount: campaigns.length,
+      // The Plan path's clips step exists only for a creator who can actually
+      // hand off — an assigned editor AND their own auto-editing switch on.
+      // While the access fetch is in flight this is false, so the flow starts
+      // as today's and GAINS a step rather than showing one that leads
+      // nowhere. The "current step fell out of the flow" guard below already
+      // handles a step list that changes under it.
+      autoEditingAvailable:
+        clipsAccess.status === "ready" &&
+        canSeeAutoEditingUi(
+          clipsAccess.hasAssignedEditor,
+          clipsAccess.autoEditingEnabled,
+        ),
+    }),
+    [
+      campaigns.length,
+      clipsAccess.status,
+      clipsAccess.hasAssignedEditor,
+      clipsAccess.autoEditingEnabled,
+    ],
   );
   const steps = useMemo(
     () => (path ? stepsForPath(path, flowOptions) : []),
@@ -774,8 +804,75 @@ export function NewVideoComposer({
             />
           )}
 
+          {/* ── TWO AREAS, NOT ONE CONTROL ────────────────────────────────
+              Owner 2026-08-18: *"there should be an area for clips uplaod vs
+              final video upload it should be differentiated"*. The upload box
+              and the hand-off button used to sit in one unlabelled stack, so
+              a finished cut and raw footage looked like the same thing. Each
+              now sits in its own headed area that says what happens to the
+              file. The clips area is absent entirely when this creator cannot
+              hand off (no assigned editor, or auto editing switched off) —
+              there is nothing to differentiate FROM in that case. */}
           {step === "video" && (
-            <>
+            <div className="space-y-4">
+              <UploadArea
+                testId="composer-final-video-area"
+                title={FINAL_VIDEO_AREA_TITLE}
+                hint={FINAL_VIDEO_AREA_HINT}
+              >
+                <VideoStep
+                  videoId={videoId}
+                  videoName={videoName}
+                  uploading={uploading}
+                  uploadPct={uploadPct}
+                  fileInputRef={fileInputRef}
+                  onPick={(f) => void handleFile(f)}
+                  onCancel={() => uploadAbortRef.current?.abort()}
+                  onClear={() => {
+                    setVideoId(null);
+                    setVideoName("");
+                  }}
+                />
+              </UploadArea>
+
+              {/* Gated on the creator's OWN switch only, NOT on
+                  `autoEditingAvailable`. A creator with no assigned editor
+                  must still see this area: the control inside renders
+                  disabled with SEND_CLIPS_NO_EDITOR_REASON beside it, and
+                  hiding the heading would hide the explanation with it.
+                  Only the toggle takes the whole thing away. */}
+              {clipsAccess.autoEditingEnabled && (
+                <UploadArea
+                  testId="composer-raw-clips-area"
+                  title={RAW_CLIPS_AREA_TITLE}
+                  hint={rawClipsAreaHint(clipsAccess.editorName)}
+                >
+                  <SendClipsToEditorButton
+                    postId={postId}
+                    videoIdToAttach={videoId}
+                    ensurePostId={ensureDraft}
+                    creativePhase="NOT_STARTED"
+                    hasVideo={Boolean(videoId)}
+                    size="panel"
+                  />
+                </UploadArea>
+              )}
+            </div>
+          )}
+
+          {/* PLAN path only, and only for a creator who can hand off — see
+              the `clips` step in lib/planner/composer-steps.ts. This is the
+              step the Plan flow never had (owner 2026-08-18: *"for the plan
+              flow I still dont see the page for uploading clips for auto
+              editing"*). Same two pieces as the clips AREA above, given a
+              screen of their own because on this path there is no finished
+              video to sit beside. */}
+          {step === "clips" && (
+            <UploadArea
+              testId="composer-clips-step-area"
+              title={RAW_CLIPS_AREA_TITLE}
+              hint={rawClipsAreaHint(clipsAccess.editorName)}
+            >
               <VideoStep
                 videoId={videoId}
                 videoName={videoName}
@@ -797,7 +894,7 @@ export function NewVideoComposer({
                 hasVideo={Boolean(videoId)}
                 size="panel"
               />
-            </>
+            </UploadArea>
           )}
 
           {step === "reference" && (
@@ -904,7 +1001,9 @@ export function NewVideoComposer({
                   and never sees the words "upload clips" anywhere in the flow
                   — the owner's report, 2026-08-18. This says where the upload
                   lives instead of leaving the flow silent about it. */}
-              {path === "plan" && <PlanFlowEditorHandoffNote />}
+              {path === "plan" && !flowOptions.autoEditingAvailable && (
+                <PlanFlowEditorHandoffNote />
+              )}
             </div>
           )}
         </div>
@@ -1020,6 +1119,33 @@ function PathCard({
       <span className="text-base font-semibold text-themed">{title}</span>
       <span className="text-sm text-themed-muted">{subtitle}</span>
     </button>
+  );
+}
+
+/**
+ * A headed upload area. The heading is the whole point: it is what makes
+ * "final video" and "raw clips" two different things instead of one box.
+ */
+function UploadArea({
+  testId,
+  title,
+  hint,
+  children,
+}: {
+  readonly testId: string;
+  readonly title: string;
+  readonly hint: string;
+  readonly children: React.ReactNode;
+}) {
+  return (
+    <section
+      data-testid={testId}
+      className="rounded-2xl border border-themed p-4"
+    >
+      <h3 className="text-sm font-semibold text-themed">{title}</h3>
+      <p className="mt-0.5 mb-3 text-xs text-themed-dim">{hint}</p>
+      {children}
+    </section>
   );
 }
 
@@ -1458,7 +1584,8 @@ function PlatformsStep({
 function PlanFlowEditorHandoffNote() {
   const access = useSendClipsAccess();
   if (access.status !== "ready") return null;
-  if (!canSeeAutoEditingUi(access.hasAssignedEditor)) return null;
+  if (!canSeeAutoEditingUi(access.hasAssignedEditor, access.autoEditingEnabled))
+    return null;
   return (
     <p
       data-testid="plan-flow-editor-handoff-note"

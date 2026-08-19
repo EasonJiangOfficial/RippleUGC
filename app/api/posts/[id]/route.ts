@@ -704,6 +704,15 @@ async function getHandler(_req: NextRequest, { params }: Params) {
     where: { id, userId: userId! },
     include: {
       video: true,
+      /**
+       * The editor's DELIVERED cut, if there is one (ScheduledPost.editedVideoId).
+       * Separate from `video`, which is the creator's own footage and is what
+       * the publish path posts — see the schema comment. Surfacing it here is
+       * the creator half of the round trip (owner 2026-08-18: *"when the editor
+       * gets done and attaches it on their end it should show up on the
+       * creator's end"*).
+       */
+      editedVideo: true,
       // The post owner's account-wide review-link kill switch
       // (lib/review-link/gate.ts), for deriving `reviewLink` below. Stripped
       // from the response — it is an account setting, not page data.
@@ -932,6 +941,18 @@ async function getHandler(_req: NextRequest, { params }: Params) {
   const safeVideo = post.video
     ? { ...post.video, sizeBytes: post.video.sizeBytes.toString() }
     : null;
+  const safeEditedVideo = post.editedVideo
+    ? { ...post.editedVideo, sizeBytes: post.editedVideo.sizeBytes.toString() }
+    : null;
+  let editedVideoUrl: string | null = null;
+  if (post.editedVideo) {
+    try {
+      editedVideoUrl = getPublicUrl(post.editedVideo.storagePath);
+    } catch {
+      // Non-critical — the preview just won't load; the row still says a
+      // delivery exists, which is the fact that matters.
+    }
+  }
 
   // Ultra viral-script P3 (creator surface) — join TrendingFormat name +
   // description when this row's script-drop pick matched a published format
@@ -991,6 +1012,8 @@ async function getHandler(_req: NextRequest, { params }: Params) {
         }
       : post.campaign,
     video: safeVideo,
+    editedVideo: safeEditedVideo,
+    editedVideoUrl,
     targets: enrichedTargets,
     totalViews,
     revenue,

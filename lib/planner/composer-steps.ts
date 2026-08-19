@@ -9,7 +9,8 @@
  * Two paths, forked by one question — "do you already have the video?" (D2):
  *
  *   Post → ① campaign  ② video      ③ caption + hashtags  ④ platforms  ⑤ schedule
- *   Plan → ① campaign  ② reference  ③ caption + hashtags  ④ platforms  ⑤ schedule
+ *   Plan → ① campaign  ② reference  ③ clips  ④ caption + hashtags  ⑤ platforms
+ *          ⑥ schedule   (③ only when this creator can hand clips to an editor)
  *
  * ── Why the campaign comes FIRST (owner, 2026-08-02) ───────────────────────
  * *"since the flow is different when you plan a video or make it, the first
@@ -54,6 +55,7 @@ export type ComposerStepId =
   | "campaign"
   | "video"
   | "reference"
+  | "clips"
   | "caption"
   | "platforms"
   | "schedule";
@@ -66,8 +68,33 @@ const POST_TAIL: ReadonlyArray<ComposerStepId> = [
   "schedule",
 ];
 
+/**
+ * ── Why the Plan path now has a `clips` step ──────────────────────────────
+ *
+ * Owner, 2026-08-18: *"for the plan flow I still dont see the page for
+ * uploading clips for auto editing, copy the same flow on v2"*.
+ *
+ * The Plan path deliberately has no `video` step — you are planning something
+ * you have not shot. But that is not the same as having nothing to hand an
+ * editor: raw footage is exactly what a planned row produces. Without a step
+ * for it, a creator walked the whole Plan flow and never saw the words "upload
+ * clips" (the report that produced the disabled-with-a-reason fix in #1340 —
+ * this is the other half of it).
+ *
+ * V2 solved it with its own `assets` step between `reference` and `caption`,
+ * over an EditRequest/EditRequestAsset multi-file substrate that does not
+ * exist on this branch. The SHAPE is ported; the substrate is not. This step
+ * uses the one footage slot main already has, plus the hand-off PATCH that
+ * already exists.
+ *
+ * It is the second data-dependent step (see `campaignCount` above): present
+ * only when the creator can actually hand off, i.e. `autoEditingAvailable`.
+ * A creator with no assigned editor, or with their own auto-editing switch
+ * off, gets the flow exactly as it is today.
+ */
 const PLAN_TAIL: ReadonlyArray<ComposerStepId> = [
   "reference",
+  "clips",
   "caption",
   "platforms",
   "schedule",
@@ -87,6 +114,15 @@ export const PLAN_STEPS: ReadonlyArray<ComposerStepId> = ["campaign", ...PLAN_TA
 export interface ComposerFlowOptions {
   /** How many campaigns the creator can choose between. */
   readonly campaignCount: number;
+  /**
+   * May this creator hand raw clips to an editor right now?
+   *
+   * `canSeeAutoEditingUi(hasAssignedEditor, autoEditingEnabled)` — an AND of
+   * "an editor is assigned" and "the creator's own auto-editing switch is on".
+   * Optional and defaulting FALSE so a caller that has not resolved it yet
+   * shows today's flow rather than a step that leads nowhere.
+   */
+  readonly autoEditingAvailable?: boolean;
 }
 
 /**
@@ -101,13 +137,16 @@ export function stepsForPath(
   options: ComposerFlowOptions,
 ): ReadonlyArray<ComposerStepId> {
   const full = path === "post" ? POST_STEPS : PLAN_STEPS;
-  return options.campaignCount > 1 ? full : full.slice(1);
+  const withCampaign = options.campaignCount > 1 ? full : full.slice(1);
+  if (options.autoEditingAvailable) return withCampaign;
+  return withCampaign.filter((step) => step !== "clips");
 }
 
 export const COMPOSER_STEP_TITLES: Record<ComposerStepId, string> = {
   campaign: "Which campaign is this for?",
   video: "Add your video",
   reference: "Start from a reference",
+  clips: "Hand your editor the clips",
   caption: "What does this post say?",
   platforms: "Where should it post?",
   schedule: "When should it go out?",
@@ -118,6 +157,8 @@ export const COMPOSER_STEP_HINTS: Record<ComposerStepId, string> = {
     "It decides which accounts you can post to, and fills in your default hashtags.",
   video: "Upload the file you want Ripple to post for you.",
   reference: "Optional — pick a video to model this one on, or skip it.",
+  clips:
+    "Optional. Upload the raw footage now, or come back to this row once you have filmed it.",
   caption: "The caption, and the hashtags that go under it. Both are editable later.",
   platforms: "Pick the accounts this video publishes to.",
   schedule: "Pick a time in the future. Ripple posts it for you.",
@@ -237,6 +278,11 @@ export function canAdvance(step: ComposerStepId, state: ComposerState): boolean 
       return state.accountIds.length > 0 && state.settingsGaps.length === 0;
     case "schedule":
       return state.scheduledAt.trim().length > 0;
+    // `clips` NEVER blocks, for the same reason `reference` does not: on the
+    // Plan path the footage usually does not exist yet — that is what planning
+    // means. A required upload here would make the flow unfinishable for the
+    // exact creator it was added for.
+    case "clips":
     case "reference":
     case "caption":
       return true;
