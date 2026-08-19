@@ -1,0 +1,416 @@
+// @vitest-environment jsdom
+/**
+ * Ripple V2 living design-language page — client behaviour.
+ *
+ * Two things in app/review/harness/design-language/DesignLanguageClient.tsx
+ * are computed rather than written down, and both fail silently:
+ *
+ *  1. `initialTheme` seeds useState. If the seed is dropped, ?theme=dark
+ *     still renders the light page and nobody notices, because the in-page
+ *     Day/Night toggle still works — the reviewer just never sees the dark
+ *     theme they asked for.
+ *  2. `wavePoints()` plots the signal motif from an exponentially decaying
+ *     cosine. It divides by `tau` and by `lambda`, so a zero for either
+ *     emits literal "NaN" into the polyline `points` attribute; the browser
+ *     then drops the trace and the masthead renders empty. An amplitude
+ *     larger than half the viewBox height clips the same trace instead.
+ *     Both are invisible in code review and invisible in a passing type
+ *     check. This asserts the invariant over EVERY call site on the page at
+ *     once, so a new <SignalWave> with bad geometry is caught too.
+ */
+import React from "react";
+import { describe, it, expect } from "vitest";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+import { DesignLanguageClient } from "@/app/review/harness/design-language/DesignLanguageClient";
+
+const root = (c: HTMLElement) => c.querySelector<HTMLElement>(".dl-root")!;
+
+describe("DesignLanguageClient — theme seed", () => {
+  it("opens on the light theme when the route resolved ?theme= to light", () => {
+    const { container } = render(<DesignLanguageClient initialTheme="light" />);
+    expect(root(container).className).toBe("dl-root");
+  });
+
+  it("opens on the dark theme when the route resolved ?theme=dark", () => {
+    const { container } = render(<DesignLanguageClient initialTheme="dark" />);
+    expect(root(container).className).toBe("dl-root dark");
+  });
+
+  it("the Day/Night toggle switches the theme in both directions", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<DesignLanguageClient initialTheme="light" />);
+
+    await user.click(screen.getByRole("button", { name: "Night" }));
+    expect(root(container).className).toBe("dl-root dark");
+
+    await user.click(screen.getByRole("button", { name: "Day" }));
+    expect(root(container).className).toBe("dl-root");
+  });
+
+  it("re-clicking the active theme is idempotent, not a toggle", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<DesignLanguageClient initialTheme="dark" />);
+
+    await user.click(screen.getByRole("button", { name: "Night" }));
+    expect(root(container).className).toBe("dl-root dark");
+  });
+
+  it("the sample switch reports its state to assistive tech and flips on click", async () => {
+    const user = userEvent.setup();
+    render(<DesignLanguageClient initialTheme="light" />);
+
+    const sw = screen.getByRole("switch", { name: "Auto-post" });
+    expect(sw).toHaveAttribute("aria-checked", "true");
+    await user.click(sw);
+    expect(sw).toHaveAttribute("aria-checked", "false");
+    await user.click(sw);
+    expect(sw).toHaveAttribute("aria-checked", "true");
+  });
+});
+
+describe("DesignLanguageClient — the scoped stylesheet", () => {
+  /**
+   * Every visual claim on this page rests on one inline <style> block,
+   * injected with dangerouslySetInnerHTML from a template literal. Losing it
+   * — or losing the `.dl-root.dark` half of it — type-checks, renders, and
+   * silently ships an unstyled, or permanently light, page.
+   */
+  const css = (c: HTMLElement) =>
+    Array.from(c.querySelectorAll("style"))
+      .map((s) => s.textContent ?? "")
+      .join("\n");
+
+  it("injects the scoped stylesheet", () => {
+    const { container } = render(<DesignLanguageClient initialTheme="light" />);
+    const sheet = css(container);
+    expect(sheet).toContain(".dl-root {");
+    expect(sheet.length).toBeGreaterThan(2000);
+  });
+
+  it("ships the dark half of the stylesheet, not just the light one", () => {
+    const { container } = render(<DesignLanguageClient initialTheme="dark" />);
+    expect(css(container)).toContain(".dl-root.dark {");
+  });
+
+  it("declares every --dl- token the markup reads back at it", () => {
+    // Inline styles on the page reference tokens by name; a renamed or
+    // deleted token resolves to nothing and the element paints transparent.
+    // Read the BASE `.dl-root` block only: `.dl-root.dark` merely overrides,
+    // so a token declared solely in the dark half is missing on the light
+    // page — scanning the whole sheet would hide exactly that regression.
+    const { container } = render(<DesignLanguageClient initialTheme="light" />);
+    const sheet = css(container);
+    const base = sheet.slice(sheet.indexOf(".dl-root {"), sheet.indexOf(".dl-root.dark {"));
+    expect(base.length).toBeGreaterThan(500);
+    const declared = new Set(
+      Array.from(base.matchAll(/(--dl-[A-Za-z0-9_-]+)\s*:/g)).map((m) => m[1]),
+    );
+    // Only inline style attributes on the markup — the stylesheet's own
+    // internal references (and next/font's --dl-font-mono, declared on the
+    // wrapper in page.tsx) are not this test's business.
+    const used = new Set(
+      Array.from(container.querySelectorAll<HTMLElement>("[style]")).flatMap((el) =>
+        Array.from(
+          (el.getAttribute("style") ?? "").matchAll(/var\((--dl-[A-Za-z0-9_-]+)/g),
+        ).map((m) => m[1]),
+      ),
+    );
+    expect(used.size).toBeGreaterThan(5);
+    expect([...used].filter((t) => !declared.has(t))).toEqual([]);
+  });
+});
+
+describe("DesignLanguageClient — the signal motif is a drawable trace", () => {
+  /** Every <polyline> on the page, paired with its own viewBox dimensions. */
+  function traces(container: HTMLElement) {
+    const out: Array<{ pts: Array<[number, number]>; w: number; h: number }> = [];
+    for (const poly of Array.from(container.querySelectorAll("polyline"))) {
+      const svg = poly.closest("svg");
+      const vb = (svg?.getAttribute("viewBox") ?? "").split(/\s+/).map(Number);
+      const raw = poly.getAttribute("points") ?? "";
+      const pts = raw
+        .trim()
+        .split(/\s+/)
+        .map((p) => p.split(",").map(Number) as [number, number]);
+      out.push({ pts, w: vb[2], h: vb[3] });
+    }
+    return out;
+  }
+
+  it("plots a trace for every SignalWave on the page", () => {
+    const { container } = render(<DesignLanguageClient initialTheme="light" />);
+    const found = traces(container);
+    // Masthead figure, empty-state readout band, motif specimen. Fail-closed:
+    // zero traces would make every assertion below vacuous.
+    expect(found.length).toBeGreaterThanOrEqual(3);
+    for (const t of found) expect(t.pts.length).toBeGreaterThan(10);
+  });
+
+  it("emits no NaN or Infinity — a divide-by-zero tau/lambda blanks the motif", () => {
+    const { container } = render(<DesignLanguageClient initialTheme="light" />);
+    for (const poly of Array.from(container.querySelectorAll("polyline"))) {
+      const raw = poly.getAttribute("points") ?? "";
+      expect(raw).not.toMatch(/NaN|Infinity|undefined/);
+      for (const [x, y] of raw
+        .trim()
+        .split(/\s+/)
+        .map((p) => p.split(",").map(Number))) {
+        expect(Number.isFinite(x)).toBe(true);
+        expect(Number.isFinite(y)).toBe(true);
+      }
+    }
+  });
+
+  it("stays inside its own viewBox — the trace is never clipped", () => {
+    const { container } = render(<DesignLanguageClient initialTheme="light" />);
+    for (const { pts, w, h } of traces(container)) {
+      for (const [x, y] of pts) {
+        expect(x).toBeGreaterThanOrEqual(0);
+        expect(x).toBeLessThanOrEqual(w);
+        expect(y).toBeGreaterThanOrEqual(0);
+        expect(y).toBeLessThanOrEqual(h);
+      }
+    }
+  });
+
+  it("reaches both edges of the viewBox (an odd width would stop the trace short)", () => {
+    const { container } = render(<DesignLanguageClient initialTheme="light" />);
+    for (const { pts, w } of traces(container)) {
+      expect(pts[0][0]).toBe(0);
+      expect(pts[pts.length - 1][0]).toBe(w);
+    }
+  });
+
+  it("peaks at the impulse and decays outward, symmetrically", () => {
+    const { container } = render(<DesignLanguageClient initialTheme="light" />);
+    for (const { pts, w, h } of traces(container)) {
+      const at = (x: number) => pts.find((p) => p[0] === x)?.[1];
+      // The impulse sits at the centre and is the highest point of the trace
+      // (smallest y in SVG coordinates).
+      const centre = at(w / 2);
+      expect(centre).toBeDefined();
+      expect(centre).toBe(Math.min(...pts.map((p) => p[1])));
+      // Mirror symmetry about the centre: cos() is even, decay is |d|.
+      for (const d of [2, 10, 50]) {
+        if (w / 2 - d < 0) continue;
+        expect(at(w / 2 - d)).toBeCloseTo(at(w / 2 + d)!, 5);
+      }
+      // The tails have decayed back toward the baseline: whatever is left at
+      // the edge is a small fraction of the impulse, not a wave running off
+      // the panel at full amplitude.
+      const impulse = Math.abs(centre! - h / 2);
+      expect(Math.abs(pts[0][1] - h / 2)).toBeLessThan(impulse * 0.2);
+      expect(Math.abs(pts[pts.length - 1][1] - h / 2)).toBeLessThan(impulse * 0.2);
+    }
+  });
+
+  it("the motif is decorative and hidden from assistive tech", () => {
+    const { container } = render(<DesignLanguageClient initialTheme="light" />);
+    for (const poly of Array.from(container.querySelectorAll("polyline"))) {
+      expect(poly.closest("svg")).toHaveAttribute("aria-hidden", "true");
+    }
+  });
+});
+
+describe("DesignLanguageClient — the stylesheet does not leak", () => {
+  /**
+   * The page's own header comment promises "fonts and CSS live on `.dl-root`
+   * only, nothing leaks into the product". Nothing enforced it, and this page
+   * renders a REAL product component (RippleLoader) inside that root — so a
+   * single unprefixed rule (`button { border-radius: 0 }`, `.card { ... }`)
+   * restyles shipped components from a dev-only harness surface, which is
+   * exactly the failure the comment claims is impossible.
+   *
+   * The guard is the `dl-` namespace: every selector must be anchored on a
+   * `.dl-` class, and every @keyframes name must be `dl-` prefixed (keyframe
+   * names are global — `@keyframes spin` would silently hijack any product
+   * animation of the same name).
+   */
+  /**
+   * ONLY this page's stylesheet. RippleLoader — a real product component,
+   * rendered here on purpose — injects its own `rl-` sheet into the same
+   * root, and auditing that one would be auditing the wrong file.
+   */
+  const sheet = () => {
+    const { container } = render(<DesignLanguageClient initialTheme="light" />);
+    const own = Array.from(container.querySelectorAll("style"))
+      .map((s) => s.textContent ?? "")
+      .filter((t) => t.includes(".dl-root {"));
+    expect(own).toHaveLength(1);
+    return own[0].replace(/\/\*[\s\S]*?\*\//g, "");
+  };
+
+  /** Split a selector list on top-level commas — `:is(a, button)` is ONE. */
+  function splitList(prelude: string): string[] {
+    const out: string[] = [];
+    let depth = 0;
+    let buf = "";
+    for (const ch of prelude) {
+      if (ch === "(" || ch === "[") depth++;
+      else if (ch === ")" || ch === "]") depth--;
+      if (ch === "," && depth === 0) {
+        out.push(buf.trim());
+        buf = "";
+      } else buf += ch;
+    }
+    out.push(buf.trim());
+    return out.filter(Boolean);
+  }
+
+  /** Selectors at rule level, descending through @media / @supports. */
+  function selectors(css: string): string[] {
+    const out: string[] = [];
+    const keyframes: string[] = [];
+    const walk = (s: string) => {
+      let i = 0;
+      for (;;) {
+        const open = s.indexOf("{", i);
+        if (open < 0) return;
+        const prelude = s.slice(i, open).trim();
+        let depth = 1;
+        let j = open + 1;
+        while (j < s.length && depth > 0) {
+          if (s[j] === "{") depth++;
+          else if (s[j] === "}") depth--;
+          j++;
+        }
+        const body = s.slice(open + 1, j - 1);
+        if (prelude.startsWith("@keyframes")) keyframes.push(prelude.slice("@keyframes".length).trim());
+        else if (prelude.startsWith("@media") || prelude.startsWith("@supports")) walk(body);
+        else if (!prelude.startsWith("@")) out.push(...splitList(prelude));
+        i = j;
+      }
+    };
+    walk(css);
+    return [...out, ...keyframes.map((k) => `@keyframes ${k}`)];
+  }
+
+  it("anchors every rule on the dl- namespace", () => {
+    const found = selectors(sheet());
+    // Fail-closed: a parser that stopped matching would vacuously pass.
+    expect(found.length).toBeGreaterThan(30);
+    expect(found.filter((s) => !s.startsWith(".dl-") && !s.startsWith("@keyframes dl-"))).toEqual([]);
+  });
+
+  it("declares no animation that never stops", () => {
+    // "Motion is an event, never an ambience" — the page says so in section 09
+    // and prints 0ms for reduced motion. An `infinite` in this stylesheet is a
+    // permanent repaint behind 147 rows of planner. (The RippleLoader's own
+    // looping animation is its own stylesheet, not this one.)
+    expect(sheet()).not.toMatch(/\binfinite\b/);
+  });
+
+  it("keeps grain retired", () => {
+    // The predecessor language used a film-grain overlay; V2.1 replaced it
+    // with the graticule. Re-introducing a noise tile is the regression the
+    // dev-server auditor watches for — this catches the static half of it
+    // without needing a browser.
+    const { container } = render(<DesignLanguageClient initialTheme="light" />);
+    expect(sheet()).not.toMatch(/dl-grain|feTurbulence/);
+    expect(container.querySelector("feTurbulence")).toBeNull();
+    expect(container.querySelector("[class*='grain']")).toBeNull();
+  });
+
+  it("stops every decorative transition under prefers-reduced-motion", () => {
+    const block = /@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n\}/.exec(sheet());
+    if (!block) throw new Error("the reduced-motion block is gone");
+    expect(block[1]).toMatch(/animation:\s*none/);
+    expect(block[1]).toMatch(/transition:\s*none/);
+  });
+});
+
+describe("DesignLanguageClient — accessibility wiring", () => {
+  /**
+   * The page is the reference other surfaces get built from, so its ARIA
+   * wiring is copied. A dangling aria-describedby / aria-labelledby, or a
+   * label pointing at an id that got renamed, type-checks, renders, looks
+   * correct in a screenshot, and reads as nothing at all in a screen reader.
+   */
+  it("every htmlFor label resolves to the control it names", () => {
+    const { container } = render(<DesignLanguageClient initialTheme="light" />);
+    const labels = Array.from(container.querySelectorAll("label[for]"));
+    expect(labels.length).toBeGreaterThanOrEqual(3);
+    for (const l of labels) {
+      const id = l.getAttribute("for")!;
+      const target = container.querySelector(`#${CSS.escape(id)}`);
+      expect(`${id} -> ${target?.tagName ?? "MISSING"}`).toMatch(/-> (INPUT|SELECT|TEXTAREA)$/);
+    }
+  });
+
+  it("every aria-describedby / aria-labelledby points at an element that exists", () => {
+    const { container } = render(<DesignLanguageClient initialTheme="light" />);
+    const refs = Array.from(container.querySelectorAll("[aria-describedby], [aria-labelledby]")).flatMap((el) =>
+      ["aria-describedby", "aria-labelledby"].flatMap((a) => (el.getAttribute(a) ?? "").split(/\s+/).filter(Boolean)),
+    );
+    expect(refs.length).toBeGreaterThanOrEqual(2);
+    expect(refs.filter((id) => !container.querySelector(`#${CSS.escape(id)}`))).toEqual([]);
+  });
+
+  it("uses no id twice", () => {
+    // Two elements sharing an id silently re-point every label and aria-*
+    // reference above at whichever one the browser found first.
+    const { container } = render(<DesignLanguageClient initialTheme="light" />);
+    const ids = Array.from(container.querySelectorAll("[id]")).map((e) => e.id);
+    expect(ids.length).toBeGreaterThan(0);
+    expect(ids).toHaveLength(new Set(ids).size);
+  });
+
+  it("marks the errored field invalid and describes why", () => {
+    const { container } = render(<DesignLanguageClient initialTheme="light" />);
+    const bad = container.querySelector<HTMLInputElement>("input[aria-invalid='true']");
+    expect(bad).not.toBeNull();
+    const described = container.querySelector(`#${CSS.escape(bad!.getAttribute("aria-describedby")!)}`);
+    expect((described?.textContent ?? "").trim().length).toBeGreaterThan(0);
+  });
+
+  it("labels the modal with its own heading", () => {
+    const { container } = render(<DesignLanguageClient initialTheme="light" />);
+    const dialog = container.querySelector("[role='dialog']")!;
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    const title = container.querySelector(`#${CSS.escape(dialog.getAttribute("aria-labelledby")!)}`);
+    expect((title?.textContent ?? "").trim().length).toBeGreaterThan(0);
+  });
+});
+
+describe("DesignLanguageClient — status and selection actually paint", () => {
+  /**
+   * `Status` looks its colour up in STATUS_COLOR by key. A key that is absent
+   * (a renamed status, a new one added to a row but not the map) yields
+   * `undefined`, and React then omits the style entirely: the label falls back
+   * to body ink and the 7px dot paints transparent — an invisible status on a
+   * page whose thesis is "status is information, not decoration".
+   */
+  it("gives every status swatch both a label and a coloured dot", () => {
+    const { container } = render(<DesignLanguageClient initialTheme="light" />);
+    const statuses = Array.from(container.querySelectorAll<HTMLElement>(".dl-status"));
+    expect(statuses.length).toBeGreaterThanOrEqual(5);
+    for (const s of statuses) {
+      expect((s.textContent ?? "").trim()).toMatch(/^[A-Z]+$/);
+      expect(s.style.color).not.toBe("");
+      const dot = s.querySelector<HTMLElement>("i");
+      expect(dot).not.toBeNull();
+      // The dot is the label's colour — one value, two places.
+      expect(dot!.style.background).toBe(s.style.color);
+    }
+  });
+
+  it("shows all five statuses in the specimen row", () => {
+    const { container } = render(<DesignLanguageClient initialTheme="light" />);
+    const seen = new Set(
+      Array.from(container.querySelectorAll(".dl-status")).map((s) => (s.textContent ?? "").trim()),
+    );
+    for (const k of ["POSTED", "SCHEDULED", "REVIEW", "DRAFT", "FAILED"]) expect(seen).toContain(k);
+  });
+
+  it("selects exactly one planner row — the demonstration the copy describes", () => {
+    // Section 06's caption states a row IS selected and that the Klein edge is
+    // "the only color spent on 147 rows". Zero selected rows makes the caption
+    // wrong; more than one makes the point it is proving.
+    const { container } = render(<DesignLanguageClient initialTheme="light" />);
+    const rows = Array.from(container.querySelectorAll("tbody tr"));
+    expect(rows.length).toBeGreaterThanOrEqual(8);
+    expect(rows.filter((r) => r.className.includes("dl-row-sel"))).toHaveLength(1);
+  });
+});
