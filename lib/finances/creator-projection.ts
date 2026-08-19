@@ -91,6 +91,9 @@ export interface ProjectionCampaignSource {
   id: string;
   name: string;
   brandId: string | null;
+  /** Replica → master link; `resolveOverride` hops through it before the
+   *  brand+name fallback, so every caller must select it. */
+  masterCampaignId?: string | null;
   createdAt: Date;
   dailyVideos: number;
   archivedAt: Date | null;
@@ -287,6 +290,7 @@ export const PROJECTION_CAMPAIGN_SELECT = {
   id: true,
   name: true,
   brandId: true,
+  masterCampaignId: true,
   createdAt: true,
   dailyVideos: true,
   archivedAt: true,
@@ -326,13 +330,23 @@ export interface CreatorIncomeProjection {
  *
  * `daily` is computed over today's own UTC window rather than monthly/30, so a
  * campaign created today counts the day it actually exists.
+ *
+ * `scopeBrandId` restricts the projection to ONE brand's deals, the same way
+ * the brand digest scopes views and videos-due (see
+ * `getVideosDueTodayByBrand`). A brand surface must never print another
+ * brand's rates. Omit it for the community/global number.
  */
 export async function projectCreatorIncome(
   creatorId: string,
   now: Date = new Date(),
+  scopeBrandId?: string,
 ): Promise<CreatorIncomeProjection | null> {
   const rows = await prisma.campaign.findMany({
-    where: { userId: creatorId, archivedAt: null },
+    where: {
+      userId: creatorId,
+      archivedAt: null,
+      ...(scopeBrandId ? { brandId: scopeBrandId } : {}),
+    },
     select: PROJECTION_CAMPAIGN_SELECT,
     orderBy: { name: "asc" },
   });
