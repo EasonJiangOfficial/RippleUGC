@@ -20,6 +20,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { verifyRetryToken } from "@/lib/posts/retry-token";
 import { prisma } from "@/lib/prisma";
 import { enqueueRetryTarget } from "@/lib/queue";
+import { isPostingPaused } from "@/lib/posting/maintenance";
 import {
   type RetryResultStatus,
   retryResultUrl,
@@ -74,6 +75,11 @@ export async function GET(
     // a prior success lands here).
     return resultRedirect(req, "already");
   }
+
+  // POSTING MAINTENANCE MODE: refuse before enqueueing, so the emailed retry
+  // link does not report "processing" for a job the worker will drop. The
+  // target stays FAILED and the same link works again once posting is back on.
+  if (isPostingPaused()) return resultRedirect(req, "failed");
 
   try {
     await enqueueRetryTarget(verified.postId, verified.targetId);
