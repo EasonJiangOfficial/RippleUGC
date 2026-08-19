@@ -33,8 +33,56 @@ function teamQuery(): string {
   return team ? `?teamId=${encodeURIComponent(team)}` : "";
 }
 
+/**
+ * Last two DNS labels — a good-enough registrable-domain ("eTLD+1") proxy.
+ * ponytail: naive last-two-labels; wrong for multi-part public suffixes
+ * (.co.uk, .com.au). Swap in the PSL only if we ever host on one.
+ */
+function eTldPlusOne(host: string): string {
+  return host.toLowerCase().replace(/\.$/, "").split(".").slice(-2).join(".");
+}
+
+/**
+ * The registrable domain creator portfolios are published under.
+ *
+ * SAFETY INVARIANT: it must NOT be the app's own registrable domain.
+ *
+ * Google Safe Browsing reputation is scored per SITE, not per host. Portfolios
+ * are anonymous, unreviewed, creator-authored pages with arbitrary outbound
+ * links (`app/api/portfolio/submit/route.ts` is public/no-auth, and the worker
+ * publishes straight to a live host with no human step). While they sat on
+ * `<slug>.rippleugc.com`, one spammy page poisoned the whole registrable
+ * domain and put a red interstitial on the sign-in surface. A review clears
+ * it, the next bad page re-flags it — which is exactly the recurrence the
+ * owner reported. Separate domains mean a bad portfolio can only burn the
+ * portfolio domain.
+ *
+ * There is deliberately NO fallback: an unset (or same-domain) value throws at
+ * submit and at deploy rather than silently re-sharing the app's reputation.
+ */
 export function getBaseDomain(): string {
-  return process.env.PORTFOLIO_BASE_DOMAIN ?? "rippleugc.com";
+  const base = process.env.PORTFOLIO_BASE_DOMAIN?.trim();
+  if (!base) {
+    throw new Error(
+      "PORTFOLIO_BASE_DOMAIN is required and must be a domain SEPARATE from the app domain. " +
+        "Creator portfolios are unreviewed user content; hosting them under the app's registrable " +
+        "domain lets one bad page flag the whole site in Google Safe Browsing.",
+    );
+  }
+  let appHost = "";
+  try {
+    appHost = new URL(process.env.NEXTAUTH_URL ?? "").hostname;
+  } catch {
+    appHost = "";
+  }
+  if (appHost && eTldPlusOne(base) === eTldPlusOne(appHost)) {
+    throw new Error(
+      `PORTFOLIO_BASE_DOMAIN ("${base}") shares a registrable domain with the app ` +
+        `("${appHost}"). Publish creator portfolios on a separate domain so their content ` +
+        "cannot affect the app's Safe Browsing reputation.",
+    );
+  }
+  return base;
 }
 
 /** Build the full subdomain host for a slug. */
