@@ -1394,7 +1394,20 @@ async function patchHandler(req: NextRequest, { params }: Params) {
       return NextResponse.json({ error: footagePlan.message }, { status: footagePlan.status });
     }
     if (footageAction === "HAND_OFF") {
-      const access = await resolveSendClipsAccess(userId!);
+      // Scope the gate to the post's OWN org. `resolveSendClipsAccess` used to
+      // take the oldest EditorAssignment in ANY org, so a FREE creator with an
+      // editor assigned by Community B could hand off a Brand A post and put
+      // Brand A footage in front of Community B's editor.
+      const handOffCampaign = post.campaignId
+        ? await prisma.campaign.findUnique({
+            where: { id: post.campaignId },
+            select: { brandId: true },
+          })
+        : null;
+      const access = await resolveSendClipsAccess(
+        userId!,
+        handOffCampaign?.brandId ?? null,
+      );
       if (!access.allowed) {
         return NextResponse.json(
           { error: "Upgrade to Pro or Max" },

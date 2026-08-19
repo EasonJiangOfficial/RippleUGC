@@ -170,6 +170,10 @@ describe("findOwnedLesson — scopes to this community AND reports the org-resou
         pdfPath: true,
         textContent: true,
         _count: { select: { orgResources: true } },
+        // The course `kind` rides along so the id routes can pick the right
+        // nav-feature key (Course vs Recorded calls) instead of assuming
+        // "course" — see navFeatureKeyForCourseKind.
+        module: { select: { course: { select: { kind: true } } } },
       },
     });
     expect(result?._count.orgResources).toBe(2);

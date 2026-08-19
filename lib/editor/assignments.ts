@@ -13,6 +13,10 @@
 import { prisma } from "@/lib/prisma";
 import { EDITOR_STAFF_ROLES, EDITOR_TEAM_ROLE } from "@/lib/editor/session";
 import { isPlatformOrgId } from "@/lib/platform-org";
+import {
+  editorExclusivityError,
+  findBlockingExclusiveOrg,
+} from "@/lib/editor/exclusivity";
 
 export interface OrgAccount {
   userId: string;
@@ -81,11 +85,23 @@ export async function getOrgEditorData(brandId: string): Promise<OrgEditorData> 
 export type AssignEditorResult =
   | { status: "ok"; id: string }
   | { status: "invalid-editor" }
-  | { status: "invalid-student" };
+  | { status: "invalid-student" }
+  | { status: "exclusive-elsewhere"; message: string };
 
 /**
  * Link an editor to a student within `brandId`. Validates both memberships in
  * the org before the (idempotent) upsert.
+ *
+ * ⛔ THIS IS THE ASSIGN DOOR — one of only two places `User.editorsExclusive` is
+ * read (the other is acceptEditTask). Every assignment route funnels through
+ * here (the head-editor route, the brand-team route and the admin Ultra route),
+ * so the check is written once and no door can be missed.
+ *
+ * IN-FLIGHT WORK FINISHES: the check is skipped when the EditorAssignment
+ * ALREADY exists. An org switching exclusivity on cannot retro-refuse an
+ * assignment the editor is already working, and an idempotent re-assert of an
+ * existing link keeps succeeding. Only a link that does not exist yet is new
+ * work, and only that is refused.
  */
 export async function assignEditorToStudent(
   brandId: string,
@@ -104,6 +120,25 @@ export async function assignEditorToStudent(
   ]);
 
   if (!editorMembership) return { status: "invalid-editor" };
+
+  // EXCLUSIVITY (claim/assign door). Only a NEW link is gated — see docblock.
+  const existingLink = await prisma.editorAssignment.findUnique({
+    where: { editorUserId_creatorUserId: { editorUserId, creatorUserId } },
+    select: { id: true },
+  });
+  if (!existingLink) {
+    const blocking = await findBlockingExclusiveOrg(
+      prisma,
+      editorUserId,
+      brandId,
+    );
+    if (blocking) {
+      return {
+        status: "exclusive-elsewhere",
+        message: editorExclusivityError(blocking.name),
+      };
+    }
+  }
 
   // A missing student membership is normally fatal (invalid-student). EXCEPTION:
   // when the acting org is the Ripple PLATFORM org, an Ultra creator who is

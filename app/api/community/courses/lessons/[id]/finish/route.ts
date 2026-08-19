@@ -34,7 +34,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireCommunityMember } from "@/lib/community/member-access";
-import { memberBlockForCourseKind, skipLessonVideoFinishGate } from "@/lib/community/course-kind";
+import { memberBlockForCourseKind, skipLessonVideoFinishGate, navFeatureKeyForCourseKind } from "@/lib/community/course-kind";
 import {
   canFinishLesson,
   getLessonForPlayback,
@@ -67,7 +67,11 @@ async function postHandler(
   if (error) return error;
 
   // Org-wide MASTER gate — outranks the member block above.
-  const disabled = await refuseHiddenNavFeature(lesson.module.course.brandId, memberId!, "course");
+  const disabled = await refuseHiddenNavFeature(
+    lesson.module.course.brandId,
+    memberId!,
+    navFeatureKeyForCourseKind(lesson.module.course.kind),
+  );
   if (disabled) {
     return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
   }

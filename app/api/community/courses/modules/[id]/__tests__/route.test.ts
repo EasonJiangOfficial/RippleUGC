@@ -47,7 +47,7 @@ function patchReq(body: unknown): NextRequest {
 beforeEach(() => {
   vi.clearAllMocks();
   requireLeaderMock.mockResolvedValue({ orgId: "comm-1", error: null });
-  findOwnedModuleMock.mockResolvedValue({ id: "mod-1" });
+  findOwnedModuleMock.mockResolvedValue({ id: "mod-1", course: { kind: "COURSE" } });
 });
 
 describe("PATCH /api/community/courses/modules/[id] — rename", () => {

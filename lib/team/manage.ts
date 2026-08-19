@@ -216,15 +216,17 @@ export async function changeTeamRole(
   }
 
   // Cross-org confined-workspace guard (mirrors the invite door): promoting a
-  // member INTO a VA/EDITOR/HEAD_EDITOR seat must refuse when they already hold
-  // such a seat in another org — else the invite guard is bypassed by inviting
-  // as MANAGER then promoting here. Scoped `brandId != orgId`, so re-asserting
+  // member INTO a VA seat must refuse when they already hold a confined seat in
+  // another org — else the invite guard is bypassed by inviting as MANAGER then
+  // promoting here. Promoting into EDITOR/HEAD_EDITOR is NOT blocked by another
+  // org's editor seat any more (multi-seat), only by a VA seat. Scoped `brandId != orgId`, so re-asserting
   // the member's EXISTING same-org confined role is unaffected; MANAGER/OWNER
   // targets are not confined and never blocked.
   if (isConfinedStaffRole(role)) {
     const conflictingRole = await findCrossOrgConfinedSeat(
       orgId,
       member.userId,
+      role,
     );
     if (conflictingRole) {
       return { status: "cross-org-staff" };

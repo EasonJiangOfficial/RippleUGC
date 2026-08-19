@@ -142,6 +142,29 @@ export async function middleware(req: NextRequest) {
     (req.method === "POST" &&
       /^\/api\/ultra\/va-invites\/[^/]+\/accept$/.test(pathname));
 
+  // TEAM-INVITE accept surface (multi-seat, 2026-08-18). Owner: "Editors should
+  // be able to have a platform pool seat and a brand seat and Community seat.
+  // It's not that any seat loses. They can co-exist."
+  //
+  // Without this, they cannot. An account that already holds an editor seat is
+  // confined to /editor by the gate below, and /team-invite/[token] is outside
+  // that surface — so an existing editor clicking a SECOND org's invite link was
+  // silently redirected to /editor and could never accept it. Multi-seat is
+  // unreachable in practice while that stands, and so is the join-time
+  // disclosure of an org's editorsExclusive setting, which lives on exactly this
+  // screen and must be read BEFORE acceptance.
+  //
+  // Scoped exactly like isVaInviteAcceptSurface (method + single token segment):
+  // the landing page, its metadata GET, and the accept POST. The invite-
+  // MANAGEMENT collection (/api/brand/team/invite-link etc) stays confined, and
+  // each route still enforces its own auth and token validity — tokens are
+  // hashed at rest and the granted role comes from the token, never the client.
+  const isTeamInviteAcceptSurface =
+    (req.method === "GET" && /^\/team-invite\/[^/]+$/.test(pathname)) ||
+    (req.method === "GET" && /^\/api\/team-invite\/[^/]+$/.test(pathname)) ||
+    (req.method === "POST" &&
+      /^\/api\/team-invite\/[^/]+\/accept$/.test(pathname));
+
   // ── Creator-surface detection (hoisted) ─────────────────────────────────────
   // The set of creator routes is computed ONCE up here so all three role gates
   // below can reference it: the creator-route wall (which ejects a role=BRAND
@@ -430,11 +453,14 @@ export async function middleware(req: NextRequest) {
       // isVaInviteAcceptSurface: an EDITOR/HEAD_EDITOR invited as a VA must
       // reach the invite landing page + accept POST (same exemption as the VA
       // block below) instead of being bounced to /editor / 403'd.
+      // isTeamInviteAcceptSurface: an existing editor accepting a SECOND org's
+      // team invite (multi-seat) must reach the landing page + accept POST.
       if (
         !isEditorSurface &&
         !isAuthApi &&
         !adminActingAs &&
         !isVaInviteAcceptSurface &&
+        !isTeamInviteAcceptSurface &&
         !editorCreatorExempt
       ) {
         if (pathname.startsWith("/api/")) {

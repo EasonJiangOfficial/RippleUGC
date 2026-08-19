@@ -200,7 +200,13 @@ export async function POST(
         // burned. Routed through the shared findCrossOrgConfinedSeat predicate
         // (lib/team/seat-conflict.ts); the tx variant so the read joins THIS
         // serializable transaction rather than a separate connection.
-        const crossOrgSeat = await findCrossOrgConfinedSeatTx(tx, orgId, userId!);
+        // Target role here is always VA, so every confined seat elsewhere conflicts.
+        const crossOrgSeat = await findCrossOrgConfinedSeatTx(
+          tx,
+          orgId,
+          userId!,
+          "VA",
+        );
         if (crossOrgSeat) {
           throw crossOrgConfinedSeatError(crossOrgSeat);
         }

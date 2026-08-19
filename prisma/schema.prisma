@@ -528,6 +528,27 @@ model User {
   // most ONE org can be the platform org. See lib/platform-org.ts.
   isPlatformOrg    Boolean     @default(false)
 
+  /// ORG-LEVEL editor exclusivity (owner, 2026-08-18: "The organization sets it
+  /// so that editors cannot edit for other people outside of the organization.
+  /// It should be like an organization-level setting and the editor should know
+  /// that when joining the organization").
+  ///
+  /// Editors hold MANY seats at once (platform pool + brand + community) — see
+  /// lib/editor/auth.ts requireEditor, which returns every seat. By DEFAULT an
+  /// editor may edit for anyone on Ripple, so this defaults to FALSE and no
+  /// existing org changes behaviour on deploy.
+  ///
+  /// When TRUE, an editor holding a seat in this org may not take on NEW work
+  /// outside it. Enforced in exactly ONE place — lib/editor/exclusivity.ts
+  /// `assertEditorMayTakeOn` — called from the CLAIM/ASSIGN doors only.
+  ///
+  /// NEVER read on a delivery path (submit / deliver / release / escalate /
+  /// payout / detach). Work already in flight when the flag is switched on runs
+  /// to completion and is paid — flipping the setting must never strand an
+  /// in-flight job or an editor's earnings. Pinned by
+  /// lib/editor/__tests__/exclusivity.test.ts.
+  editorsExclusive Boolean     @default(false)
+
   // ─── Creator Marketplace (auto-listing) ─────────────────────────────────────
   // Every CREATOR-role user appears in the public marketplace by default; their
   // public URL is /creators/<marketplaceSlug>. Generated from name/username,
