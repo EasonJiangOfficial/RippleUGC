@@ -7,13 +7,18 @@
  * /community-view/[communityId]?tab=... and omitting any tab the org
  * disabled via its roadmapEnabled/opportunitiesEnabled master toggle.
  *
- * It used to be a "Communities" super-header over per-program collapsible
- * dropdowns — a visible second nav bar under the real one. The super-header is
- * gone and the groups now use the sidebar's own heading pattern, led by the hat
- * ("Student · Acme" / "Owner · Acme"). The per-program COLLAPSE stays: each
- * heading is a real button with aria-expanded, the FIRST group is open by
- * default, the group owning the current route is always open, and the choice
- * persists under "ripple:program-nav-open".
+ * The LOOK is the compact nested tree: ONE "Communities" section header over
+ * the whole block, then one compact row per ORG (Building2 icon, org name,
+ * chevron) whose items sit indented under a left border rail as small text
+ * links. The ORG is the top level — a viewer holding several relations to one
+ * community gets ONE menu with a role sub-heading per relation inside it, never
+ * two sibling menus (owner: "I should be one dropdown with sub categories
+ * within"). A lone relation renders no sub-heading.
+ *
+ * The per-org COLLAPSE stays: each org row is a real button with aria-expanded,
+ * the FIRST org is open by default, the org owning the current route is always
+ * open, and the choice persists under "ripple:program-nav-open" keyed by ORG
+ * id.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
@@ -23,9 +28,9 @@ vi.mock("next/navigation", () => ({
   usePathname: () => pathname,
 }));
 
-/** Fold a group open/closed by clicking its heading button. */
-function toggleGroup(heading: string) {
-  screen.getByRole("button", { name: new RegExp(heading, "i") }).click();
+/** Fold an org's menu open/closed by clicking its row button. */
+function toggleGroup(orgName: string) {
+  screen.getByRole("button", { name: new RegExp(orgName, "i") }).click();
 }
 
 import { CreatorProgramNav } from "@/components/layout/CreatorProgramNav";
@@ -101,7 +106,7 @@ describe("CreatorProgramNav · empty states", () => {
 });
 
 describe("CreatorProgramNav · section headings", () => {
-  it("labels a joined program with the STUDENT hat and the org name, and adds no 'Communities' super-header", async () => {
+  it("names the ORG on the row and puts one shared 'Communities' header over the block", async () => {
     stubPrograms([
       {
         id: "community-1",
@@ -113,11 +118,13 @@ describe("CreatorProgramNav · section headings", () => {
     ]);
     render(<CreatorProgramNav />);
 
-    expect(await screen.findByText("Student · Creator Catalyst")).toBeTruthy();
-    expect(screen.queryByText("Communities")).toBeNull();
+    expect(await screen.findByRole("button", { name: /Creator Catalyst/i })).toBeTruthy();
+    // The org name IS the label — the hat is not welded into it any more.
+    expect(screen.queryByText("Student · Creator Catalyst")).toBeNull();
+    expect(screen.getAllByText("Communities")).toHaveLength(1);
   });
 
-  it("gives each community its OWN labelled section, with no shared super-header", async () => {
+  it("gives each community its OWN collapsible menu under the ONE shared header", async () => {
     stubPrograms([
       {
         id: "community-1",
@@ -136,22 +143,24 @@ describe("CreatorProgramNav · section headings", () => {
     ]);
     render(<CreatorProgramNav />);
 
-    await screen.findByText("Student · Creator Catalyst");
-    expect(screen.getByText("Student · Ripple Collective")).toBeTruthy();
-    expect(screen.queryByText("Communities")).toBeNull();
+    await screen.findByRole("button", { name: /Creator Catalyst/i });
+    expect(screen.getByRole("button", { name: /Ripple Collective/i })).toBeTruthy();
+    // One header for the block, not one per program — that was the second nav
+    // bar the owner complained about.
+    expect(screen.getAllByText("Communities")).toHaveLength(1);
   });
 
   it("renders NO heading at all when the creator has zero memberships (section hidden entirely)", async () => {
     stubPrograms([]);
     const { container } = render(<CreatorProgramNav />);
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    expect(screen.queryByText(/Student ·/)).toBeNull();
+    expect(screen.queryByText("Communities")).toBeNull();
     expect(container.firstChild).toBeNull();
   });
 });
 
 describe("CreatorProgramNav · community programs", () => {
-  it("renders a labelled section for the org with every tab link visible, no expand click needed", async () => {
+  it("renders the org menu with every tab link visible and NO redundant role sub-heading (one relation)", async () => {
     stubPrograms([
       {
         id: "community-1",
@@ -163,7 +172,7 @@ describe("CreatorProgramNav · community programs", () => {
     ]);
     render(<CreatorProgramNav />);
 
-    expect(await screen.findByText("Student · Creator Catalyst")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /Creator Catalyst/i })).toBeTruthy();
     expect(screen.getByRole("link", { name: /course/i }).getAttribute("href")).toBe(
       "/community-view/community-1?tab=course",
     );
@@ -178,6 +187,8 @@ describe("CreatorProgramNav · community programs", () => {
     expect(screen.getByRole("link", { name: /to-dos/i })).toBeTruthy();
     expect(screen.getByRole("link", { name: /weekly goals/i })).toBeTruthy();
     expect(screen.getByRole("link", { name: /dashboard/i })).toBeTruthy();
+    // A lone sub-section that always holds everything is noise — not rendered.
+    expect(screen.queryByText("Student")).toBeNull();
   });
 
   it("omits BOTH the To-Dos and Weekly Goals tabs when the org's todosAndWeeklyGoalsEnabled master toggle is off", async () => {
@@ -193,7 +204,7 @@ describe("CreatorProgramNav · community programs", () => {
     ]);
     render(<CreatorProgramNav />);
 
-    await screen.findByText("Student · Creator Catalyst");
+    await screen.findByRole("button", { name: /Creator Catalyst/i });
     await waitFor(() =>
       expect(screen.getByRole("link", { name: /resources/i })).toBeTruthy(),
     );
@@ -215,7 +226,7 @@ describe("CreatorProgramNav · community programs", () => {
     ]);
     render(<CreatorProgramNav />);
 
-    await screen.findByText("Student · Creator Catalyst");
+    await screen.findByRole("button", { name: /Creator Catalyst/i });
     expect(screen.queryByRole("link", { name: /roadmap/i })).toBeNull();
     expect(screen.getByRole("link", { name: /resources/i })).toBeTruthy();
   });
@@ -232,7 +243,7 @@ describe("CreatorProgramNav · community programs", () => {
     ]);
     render(<CreatorProgramNav />);
 
-    await screen.findByText("Student · Creator Catalyst");
+    await screen.findByRole("button", { name: /Creator Catalyst/i });
     expect(screen.queryByRole("link", { name: /opportunities/i })).toBeNull();
   });
 
@@ -249,7 +260,7 @@ describe("CreatorProgramNav · community programs", () => {
     ]);
     render(<CreatorProgramNav />);
 
-    await screen.findByText("Student · Creator Catalyst");
+    await screen.findByRole("button", { name: /Creator Catalyst/i });
     // The deep link goes with the tab — otherwise the sidebar would keep
     // pointing `?tab=course` at a tab bar that no longer has it.
     expect(screen.queryByRole("link", { name: /course/i })).toBeNull();
@@ -269,7 +280,7 @@ describe("CreatorProgramNav · community programs", () => {
     ]);
     render(<CreatorProgramNav />);
 
-    await screen.findByText("Student · Creator Catalyst");
+    await screen.findByRole("button", { name: /Creator Catalyst/i });
     expect(screen.getByRole("link", { name: /course/i })).toBeTruthy();
   });
 
@@ -292,11 +303,11 @@ describe("CreatorProgramNav · community programs", () => {
     ]);
     render(<CreatorProgramNav />);
 
-    await screen.findByText("Student · Creator Catalyst");
-    expect(screen.getByText("Student · Ripple Collective")).toBeTruthy();
+    await screen.findByRole("button", { name: /Creator Catalyst/i });
+    expect(screen.getByRole("button", { name: /Ripple Collective/i })).toBeTruthy();
     // Only the first group is open by default — expand the second so both
     // programs' own tab links are on screen at once.
-    toggleGroup("Student · Ripple Collective");
+    toggleGroup("Ripple Collective");
     await waitFor(() =>
       expect(screen.getAllByRole("link", { name: /resources/i })).toHaveLength(2),
     );
@@ -319,7 +330,7 @@ describe("CreatorProgramNav · community programs", () => {
     ]);
     render(<CreatorProgramNav />);
 
-    await screen.findByText("Student · Creator Catalyst");
+    await screen.findByRole("button", { name: /Creator Catalyst/i });
     const toggle = screen.getByRole("button", { name: /creator catalyst/i });
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByRole("link", { name: /resources/i })).toBeTruthy();
@@ -328,9 +339,9 @@ describe("CreatorProgramNav · community programs", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { name: /creator catalyst/i }).getAttribute("aria-expanded")).toBe("false"),
     );
-    // Folded: the heading survives, the ten tab rows do not.
+    // Folded: the org row survives, the tab rows do not.
     expect(screen.queryByRole("link", { name: /resources/i })).toBeNull();
-    expect(screen.getByText("Student · Creator Catalyst")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Creator Catalyst/i })).toBeTruthy();
   });
 
   it("only the FIRST group is open by default — several orgs are not one flat wall", async () => {
@@ -352,7 +363,7 @@ describe("CreatorProgramNav · community programs", () => {
     ]);
     render(<CreatorProgramNav />);
 
-    await screen.findByText("Student · Creator Catalyst");
+    await screen.findByRole("button", { name: /Creator Catalyst/i });
     expect(
       screen.getByRole("button", { name: /creator catalyst/i }).getAttribute("aria-expanded"),
     ).toBe("true");
@@ -383,7 +394,7 @@ describe("CreatorProgramNav · community programs", () => {
     ]);
     render(<CreatorProgramNav />);
 
-    await screen.findByText("Student · Ripple Collective");
+    await screen.findByRole("button", { name: /Ripple Collective/i });
     expect(
       screen.getByRole("button", { name: /ripple collective/i }).getAttribute("aria-expanded"),
     ).toBe("true");
@@ -409,11 +420,46 @@ describe("CreatorProgramNav · community programs", () => {
     ]);
     render(<CreatorProgramNav />);
 
-    await screen.findByText("Student · Ripple Collective");
+    await screen.findByRole("button", { name: /Ripple Collective/i });
     expect(screen.getByRole("link", { name: /resources/i })).toBeTruthy();
   });
 
-  it("restores the persisted open groups instead of the default", async () => {
+  it("restores the persisted open orgs instead of the default", async () => {
+    window.localStorage.setItem(
+      "ripple:program-nav-open",
+      JSON.stringify(["community-2"]),
+    );
+    stubPrograms([
+      {
+        id: "community-1",
+        name: "Creator Catalyst",
+        orgType: "COMMUNITY",
+        roadmapEnabled: true,
+        opportunitiesEnabled: true,
+      },
+      {
+        id: "community-2",
+        name: "Ripple Collective",
+        orgType: "COMMUNITY",
+        roadmapEnabled: true,
+        opportunitiesEnabled: true,
+      },
+    ]);
+    render(<CreatorProgramNav />);
+
+    await screen.findByRole("button", { name: /Creator Catalyst/i });
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /ripple collective/i }).getAttribute("aria-expanded"),
+      ).toBe("true"),
+    );
+    expect(
+      screen.getByRole("button", { name: /creator catalyst/i }).getAttribute("aria-expanded"),
+    ).toBe("false");
+  });
+
+  it("migrates a stored per-RELATION key to the ORG key, so an old fold is not stranded", async () => {
+    // Shipped briefly as "<orgId>:MEMBER". Anything before the colon is the org.
     window.localStorage.setItem(
       "ripple:program-nav-open",
       JSON.stringify(["community-2:MEMBER"]),
@@ -436,15 +482,12 @@ describe("CreatorProgramNav · community programs", () => {
     ]);
     render(<CreatorProgramNav />);
 
-    await screen.findByText("Student · Creator Catalyst");
+    await screen.findByRole("button", { name: /Creator Catalyst/i });
     await waitFor(() =>
       expect(
         screen.getByRole("button", { name: /ripple collective/i }).getAttribute("aria-expanded"),
       ).toBe("true"),
     );
-    expect(
-      screen.getByRole("button", { name: /creator catalyst/i }).getAttribute("aria-expanded"),
-    ).toBe("false");
   });
 
   it("writes the open groups to localStorage so the fold survives a reload", async () => {
@@ -459,8 +502,8 @@ describe("CreatorProgramNav · community programs", () => {
     ]);
     render(<CreatorProgramNav />);
 
-    await screen.findByText("Student · Creator Catalyst");
-    toggleGroup("Student · Creator Catalyst");
+    await screen.findByRole("button", { name: /Creator Catalyst/i });
+    toggleGroup("Creator Catalyst");
     await waitFor(() =>
       expect(window.localStorage.getItem("ripple:program-nav-open")).toBe("[]"),
     );
@@ -488,7 +531,8 @@ describe("CreatorProgramNav · community programs", () => {
     expect(resources.getAttribute("href")).toBe(
       "/community-view/community-1?tab=resources",
     );
-    expect(screen.queryByText("Student · Creator Catalyst")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Creator Catalyst/i })).toBeNull();
+    expect(screen.queryByText("Communities")).toBeNull();
     // No heading in a 64px rail means no chevron and nothing to fold — every
     // item stays reachable as an icon row.
     expect(screen.queryByRole("button", { name: /creator catalyst/i })).toBeNull();
@@ -531,7 +575,7 @@ describe("CreatorProgramNav · brand-org programs (no member surface yet)", () =
       },
     ]);
     render(<CreatorProgramNav />);
-    await screen.findByText("Student · Creator Catalyst");
+    await screen.findByRole("button", { name: /Creator Catalyst/i });
     expect(screen.queryByText("Axle")).toBeNull();
   });
 });
@@ -570,7 +614,7 @@ describe("CreatorProgramNav · refetch on ripple:creator-programs-refresh", () =
     window.dispatchEvent(new CustomEvent("ripple:creator-programs-refresh"));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-    expect(await screen.findByText("Student · Newly Joined Co")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /Newly Joined Co/i })).toBeTruthy();
   });
 
   it("stops listening after unmount (no refetch, no state-update-on-unmounted-component warning path)", async () => {

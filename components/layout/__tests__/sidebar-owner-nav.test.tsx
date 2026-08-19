@@ -217,22 +217,25 @@ describe("BUG 2 · one nav, not two", () => {
     relation: "MEMBER",
   };
 
-  it("the student block is a labelled SECTION of the one nav — no 'Communities' second nav", async () => {
+  it("the student block is a nested tree INSIDE the one nav, under a single shared header", async () => {
     stubFetch({ programs: [MEMBER_ROW] });
     stubSession({ role: "CREATOR", teamMemberships: [COMMUNITY_SEAT("OWNER")] });
     const { container } = render(<SidebarContent />);
 
-    const label = await screen.findByText("Student · User Generated Money");
-    expect(screen.queryByText("Communities")).toBeNull();
-    // The heading is the group's collapse toggle, wearing the same treatment as
-    // the sidebar's own CREATOR / COMMUNITY labels.
-    const heading = label.closest("button");
-    expect(heading?.getAttribute("aria-expanded")).toBeTruthy();
-    expect(heading?.className).toContain("uppercase");
-    expect(heading?.className).toContain("tracking-[0.14em]");
+    const row = await screen.findByRole("button", { name: /User Generated Money/i });
+    // ONE "Communities" header over the whole block — the restored look. What
+    // read as a second nav bar was one full section heading PER program, not
+    // this single label.
+    expect(screen.getAllByText("Communities")).toHaveLength(1);
+    // The org row is the collapse toggle.
+    expect(row.getAttribute("aria-expanded")).toBeTruthy();
     // ...and it lives INSIDE the one <nav>, not in a block beside it.
     const nav = container.querySelector('[data-testid="sidebar-nav"]');
-    expect(nav?.contains(label)).toBe(true);
+    expect(nav?.contains(row)).toBe(true);
+    // The items hang off an indent rail, not full-size icon rows.
+    const todos = screen.getByRole("link", { name: /^to-dos$/i });
+    expect(todos.closest(".border-l")).toBeTruthy();
+    expect(todos.className).toContain("text-xs");
   });
 
   it("both hats stay legible: the leader section AND the student section for the same org", async () => {
@@ -240,7 +243,7 @@ describe("BUG 2 · one nav, not two", () => {
     stubSession({ role: "CREATOR", teamMemberships: [COMMUNITY_SEAT("OWNER")] });
     render(<SidebarContent />);
 
-    await screen.findByText("Student · User Generated Money");
+    await screen.findByRole("button", { name: /User Generated Money/i });
     // The leader hat keeps the sidebar's existing "Community" heading...
     expect(screen.getByText("Community")).toBeTruthy();
     // ...with its leader rows, while the student hat has the member-view rows.
@@ -252,16 +255,24 @@ describe("BUG 2 · one nav, not two", () => {
     ).toBe("/community-view/community-1?tab=todos");
   });
 
-  it("an OWNED program does not repeat the leader dashboard the leader nav already carries", async () => {
+  it("an OWNED program gets NO program-nav menu at all — the workspace nav already is that view", async () => {
     stubFetch({
       programs: [{ ...MEMBER_ROW, relation: "OWNER" }],
     });
     stubSession({ role: "CREATOR", teamMemberships: [COMMUNITY_SEAT("OWNER")] });
     render(<SidebarContent />);
 
-    await screen.findByText("Owner · User Generated Money");
+    // The leader nav is on screen for this session...
+    expect(
+      (await screen.findByRole("link", { name: /^creators$/i })).getAttribute("href"),
+    ).toBe("/community/creators");
+    // ...so there is no "Owner ·" dropdown beside it, and no Communities block
+    // at all once the owned row is the only one.
+    expect(screen.queryByRole("button", { name: /User Generated Money/i })).toBeNull();
+    expect(screen.queryByText("Communities")).toBeNull();
     expect(screen.queryByText("Leader dashboard")).toBeNull();
-    expect(screen.getByText("Student view")).toBeTruthy();
+    // "Student view" moved to the leader dashboard header.
+    expect(screen.queryByText("Student view")).toBeNull();
   });
 
   it("the merged sections follow the sidebar into the icon rail instead of disappearing", async () => {
@@ -275,7 +286,8 @@ describe("BUG 2 · one nav, not two", () => {
       name: "To-Dos · User Generated Money",
     });
     expect(todos.getAttribute("href")).toBe("/community-view/community-1?tab=todos");
-    expect(screen.queryByText("Student · User Generated Money")).toBeNull();
+    expect(screen.queryByText("Communities")).toBeNull();
+    expect(screen.queryByRole("button", { name: /User Generated Money/i })).toBeNull();
   });
 });
 

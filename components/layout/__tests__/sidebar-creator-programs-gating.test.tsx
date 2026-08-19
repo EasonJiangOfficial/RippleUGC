@@ -116,7 +116,8 @@ describe("Sidebar · CreatorProgramNav mount gating", () => {
       status: "authenticated",
     });
     render(<SidebarContent />);
-    expect(await screen.findByText("Student · Creator Catalyst")).toBeTruthy();
+    // The org names its own menu now; the hat is no longer welded into a heading.
+    expect(await screen.findByRole("button", { name: /Creator Catalyst/i })).toBeTruthy();
     expect(programsCallCount()).toBeGreaterThanOrEqual(1);
   });
 
@@ -138,10 +139,14 @@ describe("Sidebar · CreatorProgramNav mount gating", () => {
     expect(screen.queryByText(/Creator Catalyst/)).toBeNull();
   });
 
-  // REWRITTEN (was: "does NOT fetch … for a COMMUNITY org-owner session"). THIS
-  // is the reported bug: the community org account logged in as itself is the
-  // OWNER of its own community, and must see it in the sidebar.
-  it("DOES fetch for a COMMUNITY org-owner session and renders the community they own", async () => {
+  // REWRITTEN TWICE. First (was: "does NOT fetch … for a COMMUNITY org-owner
+  // session") for the reported bug: the community org account logged in as
+  // itself must see its community in the sidebar. Then again when the owner
+  // ruled that an "Owner ·" program group is a DUPLICATE of the community
+  // WORKSPACE nav that already represents that org ("owner view shuold Not be
+  // separate"). So the fetch still happens and the community is still on
+  // screen — through the workspace nav, with no second dropdown beside it.
+  it("DOES fetch for a COMMUNITY org-owner session; the workspace nav represents the org and the program nav adds no duplicate", async () => {
     stubFetch([
       {
         id: "community-1",
@@ -159,8 +164,14 @@ describe("Sidebar · CreatorProgramNav mount gating", () => {
       status: "authenticated",
     });
     render(<SidebarContent />);
-    expect(await screen.findByText("Owner · Creator Catalyst")).toBeTruthy();
-    expect(programsCallCount()).toBeGreaterThanOrEqual(1);
+    // The org IS represented — by its own community workspace nav.
+    expect(
+      (await screen.findByRole("link", { name: /^creators$/i })).getAttribute("href"),
+    ).toBe("/community/creators");
+    await waitFor(() => expect(programsCallCount()).toBeGreaterThanOrEqual(1));
+    // ...and NOT a second time as an "Owner ·" program dropdown.
+    expect(screen.queryByRole("button", { name: /Creator Catalyst/i })).toBeNull();
+    expect(screen.queryByText("Leader dashboard")).toBeNull();
   });
 
   // UNCHANGED — a provisioned coaching account IS "part of the team", and the

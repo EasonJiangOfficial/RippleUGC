@@ -4,13 +4,21 @@
  * Program (community) nav sections — rendered INSIDE the one sidebar nav list,
  * not as a second nav of its own.
  *
- * It used to render a "Communities" super-header over per-program collapsible
- * dropdowns, which read as a whole second nav bar stacked under the real one
- * (owner: *"theres 2 different parts of the nav bar for some reaosn, combine it
- * into the collapsable one"*). What that meant was MOVE it into the one
- * sidebar, and only that: the super-header is gone and every group now uses the
- * sidebar's own heading, item row, divider and icon rail, mounted inside
- * Sidebar.tsx's <LayoutGroup> so a reader scrolls ONE list top to bottom.
+ * The complaint that moved it here was that it read as a whole second nav bar
+ * stacked under the real one (owner: *"theres 2 different parts of the nav bar
+ * for some reaosn, combine it into the collapsable one"*). What that meant was
+ * MOVE it into the one sidebar, and only that — it is still mounted inside
+ * Sidebar.tsx's <LayoutGroup>, still follows the icon rail, and still scrolls as
+ * ONE list top to bottom.
+ *
+ * The LOOK is the nested tree it had before aec55ccc, restored on the owner's
+ * ask (*"I was referring to the previous style you had before, where it's
+ * collapsible but it looked different. I like that style better"*): ONE
+ * "Communities" section header over the whole block, then one COMPACT row per
+ * group — a Building2 icon, the org name, a tiny role badge, a chevron — whose
+ * items live indented under a left border rail as small text links, not as
+ * full-size icon rows. One shared header is not the second nav bar: that was one
+ * heading per program, each with the sidebar's own full section chrome.
  *
  * The per-program COLLAPSE stays, because it is what keeps that one list short
  * (owner, after it was briefly removed: *"why did you make the nav row items
@@ -29,44 +37,67 @@
  * item shows as an icon row. A 64px rail has no room for a label to fold, and a
  * toggle you cannot see is a link you cannot reach.
  *
- * WHICH HAT: the heading leads with the relation, then the org name
- * ("Student · Acme", "Owner · Acme"), so a person who is BOTH staff and a
- * member of the same org sees two labelled groups and can tell them apart —
- * the leader group keeps its existing "Community" heading from Sidebar.tsx.
- * Hat first, name second, because the name is what truncates in a 240px rail.
+ * ONE MENU PER ORG, ROLES INSIDE IT. The org is the top level and the hats are
+ * sub-categories within it (owner: *"What I wanted was one menu for the
+ * community and then under that one menu you see options for if youre a student
+ * and then owner ... I should be one dropdown with sub categories within"*). An
+ * earlier pass gave each relation its own top-level group, so a person who was
+ * both student and owner of one community saw that community listed TWICE as
+ * two sibling menus. That is the mess this replaces.
  *
- * ONE GROUP PER RELATION, not per org. A person can hold several relations to
- * the same community at once and the owner wants every one of them
+ * The role sub-heading is a plain label on the indent rail, not a second fold —
+ * two collapsible levels in a 256px sidebar is a filing cabinet, not a nav. It
+ * is deliberately lighter than the org row (10px, dim, uppercase) so it reads as
+ * subordinate. With only ONE relation it is not rendered at all: a menu whose
+ * single sub-section always holds everything is pure noise.
+ *
+ * EVERY relation the viewer holds still renders — the owner wants all of them
  * (*"for orgs though if im an owner and student I should be able to see both
- * views ... or team member or student"*), so /api/creator/programs now reports
- * `relations: []` and this renders a separate labelled, collapsible group for
- * each. `relation` (the single highest-ranked one) is still read as the
- * fallback for an older/cached payload.
+ * views ... or team member or student"*), so /api/creator/programs reports
+ * `relations: []` and each one becomes a sub-section of that org's single menu.
+ * `relation` (the highest-ranked one) is still read as the fallback for an
+ * older/cached payload.
  *
- * What each group contains is decided by what THAT relation can actually open —
- * a group never grants a link the viewer cannot follow:
+ * What each sub-section contains is decided by what THAT relation can actually
+ * open — it never grants a link the viewer cannot follow:
  *
  *  - "MEMBER" (a community they JOINED) — deep links into that community's
  *    member view (/community-view/[id]?tab=...), omitting any tab the org has
  *    switched off via its master toggles (mirrors CommunityMemberTabs' own
  *    visible-tab logic, through the shared lib/community/student-nav.ts).
- *  - "OWNER" (a community they CREATED) — the leader dashboard they can already
- *    reach, plus "Student view", which starts a read-only self-scoped preview
- *    and lands on the member surface. Deliberately NOT the member tab links: a
- *    founder holds no BrandMembership in their own community, so those deep
- *    links would 404 for them. Never a dead link.
- *  - "STAFF" (a community they help run) — the team workspace, labelled
- *    "Team · <Org>" because a person invited as a manager or an editor reads
- *    "Team", not "Staff". One row, the workspace home: a non-owner seat holds
- *    no BrandMembership either, so the member deep links would 404 for them
- *    just as they do for an owner.
+ *  - "STAFF" (a community they help run) — the team workspace, labelled "Team"
+ *    because a person invited as a manager or an editor reads "Team", not
+ *    "Staff". One row, the workspace home: a non-owner seat holds no
+ *    BrandMembership, so the member deep links would 404 for them. Dropped
+ *    entirely under `hasLeaderNav`, which is the real app's normal case.
+ *  - "OWNER" (a community they CREATED) — NOT RENDERED HERE AT ALL. An owned
+ *    org is already represented by the community WORKSPACE nav that Sidebar.tsx
+ *    renders (Dashboard, Creators, Course, …); that IS the owner's view of it,
+ *    and a second "Owner ·" dropdown beside it is the duplication the owner
+ *    objected to twice (*"owner view shuold Not be separate. I don't know why
+ *    you did that."*). The read-only "Student view" preview that used to live
+ *    in that group moved to the leader dashboard header — see
+ *    components/community/StudentViewLauncher.tsx. It was the ONLY way to start
+ *    a preview, so it was relocated rather than deleted.
  *
  * DEDUPE, via `hasLeaderNav`: the Sidebar already renders this session's whole
  * community WORKSPACE nav whenever it owns or staffs a community. When it does,
- * the OWNER group drops its "Leader dashboard" row and the STAFF group drops
- * its "Team workspace" row — both would be literal duplicates of that nav, and
- * a duplicated nav is exactly what "2 different parts of the nav bar" meant. A
- * group left with no rows is not rendered at all (no empty heading).
+ * the OWNER sub-section drops its "Leader dashboard" row and the STAFF
+ * sub-section drops its "Team workspace" row — both would be literal duplicates
+ * of that nav, and a duplicated nav is exactly what "2 different parts of the
+ * nav bar" meant. A sub-section left with no rows is dropped, and an org left
+ * with no sub-sections is not rendered at all (never a bare heading).
+ *
+ * NOT FOLDED IN (yet): that community WORKSPACE nav itself. It is a different
+ * mechanism — `communityNavigation` in Sidebar.tsx, with its own gating and
+ * hideable/staff-role filtering — and moving it under this menu is a much
+ * larger change than restyling this component. Left where it is deliberately.
+ *
+ * ICON RAIL, two levels down: the rail keeps ONE flat list of icon rows. No org
+ * row, no sub-heading, no fold — a 64px rail has room for neither level, and a
+ * toggle you cannot see is a link you cannot reach. Every row's accessible name
+ * still carries its org ("Resources · Acme"), which is what disambiguates the
+ * same seven icons stacked once per org.
  *
  * WHERE THE MOUNT DECISION LIVES: `showsCommunityProgramNav` in
  * components/layout/Sidebar.tsx. It excludes only impersonation and coach-ONLY
@@ -88,10 +119,11 @@
  * guaranteed after a creator joins a new community mid-session (e.g. the
  * invite-code "Join Brand/Community" flow on the campaigns page).
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  Building2,
   ChevronDown,
   FolderOpen,
   GraduationCap,
@@ -124,6 +156,13 @@ const RELATION_HAT: Record<ProgramRelation, string> = {
   OWNER: "Owner",
   STAFF: "Team",
 };
+
+/** The relations that get a sub-section. OWNER is deliberately absent — the
+ *  Sidebar's own community workspace nav already is the owner's view. */
+const RENDERED_RELATIONS: ReadonlySet<ProgramRelation> = new Set<ProgramRelation>([
+  "MEMBER",
+  "STAFF",
+]);
 
 interface CreatorProgram {
   id: string;
@@ -202,27 +241,51 @@ function renderableRelations(p: CreatorProgram): ProgramRelation[] {
   const raw = p.relations ?? [p.relation];
   const seen = new Set<ProgramRelation>();
   for (const r of raw) {
-    if (r === "MEMBER" || r === "OWNER" || r === "STAFF") seen.add(r);
+    if (RENDERED_RELATIONS.has(r)) seen.add(r);
   }
   return [...seen].sort((a, b) => RELATION_ORDER[a] - RELATION_ORDER[b]);
 }
 
-/** Section heading — the Sidebar's own section label (same type scale, same
- *  divider rule it uses for every section after the first; a program section is
- *  never first), worn by a real button so the group can fold. */
-const SECTION_TOGGLE_CLASS =
-  "mt-4 flex w-full items-center gap-x-2 rounded-sm border-t border-themed px-2.5 pt-4 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim transition-colors hover:text-themed-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600";
+/** The ONE section header over the whole block — the Sidebar's own section
+ *  label type scale, with the divider rule it uses for every section after the
+ *  first (a program section is never first). */
+const SECTION_HEADER_CLASS =
+  "mt-4 border-t border-themed px-2.5 pt-4 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim";
+
+/** One program row: compact, and a real button so the group can fold.
+ *  gap-x-2 (not 2.5) — every pixel here comes straight out of the truncated
+ *  community name in a 256px sidebar. */
+const GROUP_TOGGLE_CLASS =
+  "flex w-full items-center gap-x-2 rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600";
+
+/** The role sub-heading INSIDE an org's menu. Lighter and smaller than the org
+ *  row so it reads as subordinate, and a plain label rather than a third fold. */
+const SUB_HEADING_CLASS =
+  "px-2 pt-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-themed-dim";
+
+/** An expanded item — a small text link on the indent rail, not an icon row. */
+const SUB_ITEM_CLASS =
+  "flex w-full items-center gap-1.5 truncate rounded-md px-2 py-1 text-left text-xs font-medium text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600";
 
 /** Persisted open groups (array of program ids). Absent = use the default. */
 const OPEN_STORAGE_KEY = "ripple:program-nav-open";
 
+/**
+ * The stored value is a list of OPEN ORG IDS. An earlier build keyed it per
+ * relation ("<orgId>:MEMBER"), so anything before the colon is taken as the org
+ * id — a stored fold migrates in place instead of leaving somebody with a menu
+ * collapsed for a reason they cannot see. A plain org id has no colon and is
+ * unaffected.
+ */
 function readOpenIds(): string[] | null {
   try {
     const raw = window.localStorage.getItem(OPEN_STORAGE_KEY);
     const parsed = raw ? (JSON.parse(raw) as unknown) : null;
-    return Array.isArray(parsed)
-      ? parsed.filter((x): x is string => typeof x === "string")
-      : null;
+    if (!Array.isArray(parsed)) return null;
+    const ids = parsed
+      .filter((x): x is string => typeof x === "string")
+      .map((x) => x.split(":")[0]);
+    return [...new Set(ids)];
   } catch {
     return null;
   }
@@ -246,7 +309,6 @@ export function CreatorProgramNav({
 }) {
   const pathname = usePathname();
   const [programs, setPrograms] = useState<CreatorProgram[] | null>(null);
-  const [startingId, setStartingId] = useState<string | null>(null);
   /** null = nothing chosen or restored yet, so the default (first group) wins. */
   const [openIds, setOpenIds] = useState<string[] | null>(null);
 
@@ -301,110 +363,126 @@ export function CreatorProgramNav({
     };
   }, []);
 
-  /**
-   * Start a read-only student-view preview of an OWNED community, then land on
-   * its member surface. A full-page assign (not a router push) so the new
-   * httpOnly cookie is in play for the server render of the destination.
-   */
-  const startStudentView = async (communityId: string) => {
-    if (startingId) return;
-    setStartingId(communityId);
-    try {
-      const res = await fetch(`/api/community/${communityId}/student-view`, {
-        method: "POST",
-      });
-      if (!res.ok) {
-        setStartingId(null);
-        return;
-      }
-      const data = (await res.json().catch(() => null)) as { redirect?: unknown } | null;
-      const redirect =
-        data && typeof data.redirect === "string"
-          ? data.redirect
-          : `/community-view/${communityId}`;
-      onNavigate?.();
-      window.location.assign(redirect);
-    } catch {
-      setStartingId(null);
-    }
-  };
-
   if (!programs) return null;
 
-  const rowClass = cn(ITEM_CLASS, collapsed ? "justify-center px-2 py-2" : "gap-x-2.5 px-2.5 py-1.5");
-  const iconClass = "relative z-10 h-[18px] w-[18px] shrink-0 text-themed-dim transition-colors group-hover:text-themed-muted";
+  const rowClass = collapsed
+    ? cn(ITEM_CLASS, "justify-center px-2 py-2")
+    : SUB_ITEM_CLASS;
+  const iconClass = collapsed
+    ? "relative z-10 h-[18px] w-[18px] shrink-0 text-themed-dim transition-colors group-hover:text-themed-muted"
+    : "h-3.5 w-3.5 shrink-0 text-themed-dim";
 
   /**
-   * One entry per (program, relation) — the rows it may show and the heading
-   * that names the hat. A relation whose only rows the sidebar already renders
-   * (see `hasLeaderNav`) yields none, and an empty group is dropped rather than
-   * rendered as a bare heading.
+   * ONE entry per ORG, with one sub-section per relation the viewer holds to
+   * it. A sub-section whose only rows the sidebar already renders (see
+   * `hasLeaderNav`) yields none and is dropped; an org left with no
+   * sub-sections is dropped whole rather than rendered as a bare heading.
    */
-  const groups = programs.flatMap((program) =>
-    renderableRelations(program)
+  const orgs = programs.flatMap((program) => {
+    const sections = renderableRelations(program)
       .map((relation) => ({
-        key: `${program.id}:${relation}`,
-        program,
         relation,
-        heading: `${RELATION_HAT[relation]} · ${program.name}`,
+        label: RELATION_HAT[relation],
         // MEMBER: the tabs this org still has switched on.
         tabs: relation === "MEMBER" ? visibleTabsFor(program) : [],
-        // OWNER: the leader dashboard, unless the sidebar already links it.
-        // "Student view" is always present — no other nav carries it.
-        showLeaderRow: relation === "OWNER" && !hasLeaderNav,
-        // STAFF: the workspace home, on the same dedupe rule.
+        // STAFF: the workspace home, unless the sidebar already links it.
         showWorkspaceRow: relation === "STAFF" && !hasLeaderNav,
       }))
-      // Drop a group with nothing left to show rather than render a bare
-      // heading — a staffed org whose workspace nav is already on screen, or a
-      // membership whose every tab the org switched off.
-      .filter(
-        (g) =>
-          g.relation === "OWNER" ||
-          g.tabs.length > 0 ||
-          g.showWorkspaceRow,
-      ),
-  );
+      .filter((sec) => sec.tabs.length > 0 || sec.showWorkspaceRow);
+    return sections.length > 0 ? [{ program, sections }] : [];
+  });
 
-  if (groups.length === 0) return null;
+  if (orgs.length === 0) return null;
 
-  // Default: the first group only. The group owning the current route is forced
+  // Default: the first org only. The org owning the current route is forced
   // open on top of whatever is stored, so an active item is never folded away.
-  defaultOpenRef.current = groups.slice(0, 1).map((g) => g.key);
+  defaultOpenRef.current = orgs.slice(0, 1).map((o) => o.program.id);
   const openSet = new Set(openIds ?? defaultOpenRef.current);
-  for (const g of groups) {
-    if (pathname?.startsWith(`/community-view/${g.program.id}`)) openSet.add(g.key);
+  for (const { program } of orgs) {
+    if (pathname?.startsWith(`/community-view/${program.id}`)) openSet.add(program.id);
   }
 
+  /** The rows of one sub-section. Text links on the rail indent when expanded;
+   *  icon rows with an org-bearing accessible name in the 64px rail. */
+  const rowsFor = (
+    program: CreatorProgram,
+    section: (typeof orgs)[number]["sections"][number],
+  ) =>
+    section.showWorkspaceRow ? (
+      <Link
+        href="/community/dashboard"
+        onClick={onNavigate}
+        className={rowClass}
+        title={collapsed ? `Team workspace · ${program.name}` : undefined}
+        aria-label={collapsed ? `Team workspace · ${program.name}` : undefined}
+      >
+        <Users className={iconClass} aria-hidden="true" />
+        <span className={collapsed ? "sr-only" : "relative z-10 truncate"}>
+          Team workspace
+        </span>
+      </Link>
+    ) : (
+      section.tabs.map((t) => (
+        <Link
+          key={t.tab}
+          href={`/community-view/${program.id}?tab=${t.tab}`}
+          onClick={onNavigate}
+          className={rowClass}
+          /* The rail stacks the same seven icons once per org, so the label
+             alone cannot say WHICH org this row belongs to. */
+          title={collapsed ? `${t.label} · ${program.name}` : undefined}
+          aria-label={collapsed ? `${t.label} · ${program.name}` : undefined}
+        >
+          {/* Expanded, this is a compact TEXT tree — the icon is rail-only. */}
+          {collapsed && <t.icon className={iconClass} aria-hidden="true" />}
+          <span className={collapsed ? "sr-only" : "relative z-10 truncate"}>
+            {t.label}
+          </span>
+        </Link>
+      ))
+    );
+
   return (
-    <>
-      {groups.map((group) => {
-        const { program, relation, heading } = group;
-        const basePath = `/community-view/${program.id}`;
-        // The rail has no heading to fold, so it always shows its items.
-        const isOpen = collapsed || openSet.has(group.key);
+    <div className="space-y-1">
+      {!collapsed && <p className={SECTION_HEADER_CLASS}>Communities</p>}
+      {orgs.map(({ program, sections }) => {
+        // The rail has no org row to fold, so it always shows its items.
+        const isOpen = collapsed || openSet.has(program.id);
+        const active = pathname?.startsWith(`/community-view/${program.id}`) ?? false;
 
         return (
-          <div key={group.key} className="space-y-1">
+          <div key={program.id} className="space-y-0.5">
             {collapsed ? (
-              <div
-                className="mx-2 mt-3 mb-1 border-t border-themed"
-                aria-hidden="true"
-              />
+              <div className="mx-2 mt-3 mb-1 border-t border-themed" aria-hidden="true" />
             ) : (
-              /* `title` because the sidebar is narrow enough that most real
-                 community names truncate — the full name must stay reachable. */
               <button
                 type="button"
-                onClick={() => toggleOpen(group.key)}
+                onClick={() => toggleOpen(program.id)}
                 aria-expanded={isOpen}
-                title={program.name}
-                className={SECTION_TOGGLE_CLASS}
+                className={cn(
+                  GROUP_TOGGLE_CLASS,
+                  active ? "text-themed" : "text-themed-muted hover:text-themed",
+                )}
               >
-                <span className="min-w-0 flex-1 truncate text-left">{heading}</span>
+                <Building2
+                  className={cn(
+                    "h-[18px] w-[18px] shrink-0",
+                    active ? "text-themed" : "text-themed-dim",
+                  )}
+                  aria-hidden="true"
+                />
+                {/* `title` because the sidebar is narrow enough that most real
+                    community names truncate — the full name must stay
+                    reachable. */}
+                <span
+                  className="min-w-0 flex-1 truncate text-left"
+                  title={program.name}
+                >
+                  {program.name}
+                </span>
                 <ChevronDown
                   className={cn(
-                    "h-3.5 w-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+                    "h-3.5 w-3.5 shrink-0 text-themed-dim transition-transform duration-150 motion-reduce:transition-none",
                     isOpen ? "rotate-0" : "-rotate-90",
                   )}
                   aria-hidden="true"
@@ -412,84 +490,27 @@ export function CreatorProgramNav({
               </button>
             )}
 
-            {!isOpen ? null : relation === "OWNER" ? (
-              <>
-                {/* The leader surface they can already reach — suppressed when
-                    the leader nav above already links it. */}
-                {group.showLeaderRow && (
-                  <Link
-                    href="/community/dashboard"
-                    onClick={onNavigate}
-                    className={rowClass}
-                    title={collapsed ? `Leader dashboard · ${program.name}` : undefined}
-                    aria-label={collapsed ? `Leader dashboard · ${program.name}` : undefined}
-                  >
-                    <LayoutDashboard className={iconClass} aria-hidden="true" />
-                    <span className={collapsed ? "sr-only" : "relative z-10"}>
-                      Leader dashboard
-                    </span>
-                  </Link>
-                )}
-                {/* Starts the read-only preview, then lands on the member
-                    surface. A plain ?tab= deep link would 404 for an owner
-                    (no BrandMembership) — this is the working route. */}
-                <button
-                  type="button"
-                  onClick={() => void startStudentView(program.id)}
-                  disabled={startingId === program.id}
-                  className={cn(
-                    rowClass,
-                    "w-full disabled:cursor-not-allowed disabled:opacity-60",
-                  )}
-                  title={collapsed ? `Student view · ${program.name}` : undefined}
-                  aria-label={collapsed ? `Student view · ${program.name}` : undefined}
-                >
-                  <GraduationCap className={iconClass} aria-hidden="true" />
-                  <span className={collapsed ? "sr-only" : "relative z-10"}>
-                    {startingId === program.id ? "Opening…" : "Student view"}
-                  </span>
-                </button>
-              </>
-            ) : relation === "STAFF" ? (
-              /* A non-owner seat holds no BrandMembership either, so the member
-                 deep links would 404 for them. The workspace home is the one
-                 surface the seat actually opens. */
-              group.showWorkspaceRow && (
-                <Link
-                  href="/community/dashboard"
-                  onClick={onNavigate}
-                  className={rowClass}
-                  title={collapsed ? `Team workspace · ${program.name}` : undefined}
-                  aria-label={collapsed ? `Team workspace · ${program.name}` : undefined}
-                >
-                  <Users className={iconClass} aria-hidden="true" />
-                  <span className={collapsed ? "sr-only" : "relative z-10"}>
-                    Team workspace
-                  </span>
-                </Link>
-              )
-            ) : (
-              group.tabs.map((t) => (
-                <Link
-                  key={t.tab}
-                  href={`${basePath}?tab=${t.tab}`}
-                  onClick={onNavigate}
-                  className={rowClass}
-                  /* The rail stacks the same seven icons once per org, so the
-                     label alone cannot say WHICH org this row belongs to. */
-                  title={collapsed ? `${t.label} · ${program.name}` : undefined}
-                  aria-label={collapsed ? `${t.label} · ${program.name}` : undefined}
-                >
-                  <t.icon className={iconClass} aria-hidden="true" />
-                  <span className={collapsed ? "sr-only" : "relative z-10"}>
-                    {t.label}
-                  </span>
-                </Link>
+            {!isOpen ? null : collapsed ? (
+              sections.map((section) => (
+                <Fragment key={section.relation}>{rowsFor(program, section)}</Fragment>
               ))
+            ) : (
+              <div className="ml-3 space-y-0.5 border-l border-themed pl-2">
+                {sections.map((section) => (
+                  <div key={section.relation} className="space-y-0.5">
+                    {/* One relation needs no sub-heading: a lone sub-section
+                        that always holds everything is noise. */}
+                    {sections.length > 1 && (
+                      <p className={SUB_HEADING_CLASS}>{section.label}</p>
+                    )}
+                    {rowsFor(program, section)}
+                  </div>
+                ))}
+              </div>
             )}
           </div>
         );
       })}
-    </>
+    </div>
   );
 }
