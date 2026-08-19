@@ -20,7 +20,29 @@ export type ProviderName =
   | "META_DIRECT"
   | "TIKTOK_DIRECT"
   | "YOUTUBE_DIRECT"
-  | "POST_FOR_ME";
+  | "POST_FOR_ME"
+  | "OUTSTAND";
+
+const PROVIDER_NAMES: readonly ProviderName[] = [
+  "META_DIRECT",
+  "TIKTOK_DIRECT",
+  "YOUTUBE_DIRECT",
+  "POST_FOR_ME",
+  "OUTSTAND",
+];
+
+/**
+ * Single source of truth for "is this string a provider we can route to".
+ * ConnectedAccount.provider is a plain String column, so every read of it has
+ * to be validated; before this existed the list was duplicated in
+ * lib/providers/index.ts and adding a provider there was easy to forget.
+ */
+export function isProviderName(value: unknown): value is ProviderName {
+  return (
+    typeof value === "string" &&
+    (PROVIDER_NAMES as readonly string[]).includes(value)
+  );
+}
 
 /** YouTube privacy values — match the YouTube Data API `privacyStatus` enum
  *  and Post for Me's `privacy_status` enum exactly. */
@@ -105,6 +127,7 @@ export interface SyncResult {
  *   - lib/providers/meta-direct.ts        — direct IG Graph API
  *   - lib/providers/tiktok-direct.ts      — direct TikTok Content Posting API
  *   - lib/providers/post-for-me.ts        — Post for Me (postforme.dev)
+ *   - lib/providers/outstand.ts           — Outstand (api.outstand.so)
  */
 export interface PostingProvider {
   readonly name: ProviderName;
