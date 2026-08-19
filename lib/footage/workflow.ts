@@ -33,6 +33,24 @@ export interface FootageTransitionPatch {
   editDoneAt?: null;
   editedByUserId?: null;
   editRevisionCount?: number;
+  /**
+   * REQUEST_REVISION only — UNHOOK THE REJECTED CUT.
+   *
+   * Leaving it set publishes the video the creator just asked to be remade.
+   * The route's phase flip to EDITING holds the row (reason 1 of
+   * lib/posts/editor-hold.ts) only until the editor finishes the NEXT round —
+   * and FINISH accepts NO file (the cut may go over by Drive, see
+   * app/api/editor/videos/[id]/route.ts). On that path the phase flips back to
+   * FEEDBACK with the OLD `editedVideoId` still sitting there. If the creator
+   * had already pressed "Use this video", `videoId === editedVideoId`, so
+   * `hasUnacceptedEdit` is false, nothing holds the row, and Ripple publishes
+   * the rejected cut at its scheduled time with no warning.
+   *
+   * The caller additionally clears `videoId` when it IS the rejected cut. It
+   * cannot be done here: this function is pure and does not know the ids.
+   */
+  editedVideoId?: null;
+  editorDeliveredAt?: null;
 }
 
 export type FootageTransitionPlan =
@@ -116,6 +134,10 @@ export function planFootageTransition(
       editDoneAt: null,
       editedByUserId: null,
       editRevisionCount: (editRevisionCount ?? 0) + 1,
+      // See FootageTransitionPatch.editedVideoId: without this a remake can
+      // publish the exact cut the creator rejected.
+      editedVideoId: null,
+      editorDeliveredAt: null,
     },
     notifyEditors: true,
     clearFootageApproved: true,

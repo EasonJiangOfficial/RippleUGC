@@ -1,8 +1,9 @@
 /**
  * The assigned editor can physically DELIVER a cut.
  *
- * THE BUG THIS PINS. `EditorEditRequests` and `PlannerViewerBoard` both upload
- * the finished cut with `uploadVideoFile`, which hits `/api/videos/presign`
+ * THE BUG THIS PINS. `PlannerViewerBoard` (the editor's board on
+ * /editor/[creatorId] and the editor dashboard) uploads the finished cut with
+ * `uploadVideoFile`, which hits `/api/videos/presign`
  * (<= 16 MiB) or `/api/videos/multipart/create` (over it). But middleware.ts
  * confines an EDITOR session to /editor + /api/editor and exempts creator APIs
  * only from `CREATOR_SELF_SCOPED_API_ROUTES`, and only when
@@ -13,9 +14,10 @@
  * unreachable and the loop could not close. A small cut only worked for the
  * subset of editors who happened to hold the dual-account flag.
  *
- * WHY THE EXISTING e2e MISSED IT: `__tests__/flows/editing-loop-e2e.test.ts`
- * starts from a pre-seeded `Video` row and never crosses middleware. These
- * tests cross it.
+ * This was LIVE on production, not only a defect in a port: the FINISH path
+ * these routes serve is main's own editor delivery. Nothing caught it because
+ * every existing test starts from a pre-seeded `Video` row and never crosses
+ * middleware. These tests cross it.
  *
  * THE FIX has two halves and both are pinned here, because either one alone is
  * still a broken product:

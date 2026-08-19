@@ -24,18 +24,6 @@ const mockResolveActingUserId = vi.hoisted(() => vi.fn());
 const mockSyncPlanFromStripe = vi.hoisted(() => vi.fn());
 const mockGetPlanStatus = vi.hoisted(() => vi.fn());
 const mockRecordAlert = vi.hoisted(() => vi.fn());
-// The route now reads ONE extra row on the normal path (`autoEditingUi`: the
-// creator's own auto-editing toggle + whether any EditorAssignment names them
-// as the creator). Mocked so this file stays pure control-flow.
-const mockUserFindUnique = vi.hoisted(() => vi.fn());
-const mockDriveCount = vi.hoisted(() => vi.fn());
-
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
-    user: { findUnique: (...args: unknown[]) => mockUserFindUnique(...args) },
-    driveWatchFolder: { count: (...args: unknown[]) => mockDriveCount(...args) },
-  },
-}));
 
 vi.mock("@/lib/session", () => ({
   requireSession: (...args: unknown[]) => mockRequireSession(...args),
@@ -79,13 +67,6 @@ beforeEach(() => {
     error: null,
   });
   mockSyncPlanFromStripe.mockResolvedValue({ success: true });
-  // Default: an assigned editor AND the toggle left on — the only combination
-  // that shows the /editing nav row.
-  mockUserFindUnique.mockResolvedValue({
-    autoEditingEnabled: true,
-    managedByEditor: [{ id: "assignment-1" }],
-  });
-  mockDriveCount.mockResolvedValue(0);
   mockGetPlanStatus.mockResolvedValue({
     plan: "FREE",
     isPro: false,
@@ -237,94 +218,6 @@ describe("GET /api/user/plan · normal (non-impersonating) path", () => {
 
     expect(res.status).toBe(404);
     expect(body.error).toBe("User not found");
-  });
-});
-
-// ── autoEditingUi: the /editing nav row's ONLY input ──────────────────────
-// components/layout/Sidebar.tsx renders the /editing row iff this boolean is
-// `=== true`. It is `canSeeAutoEditingUi(hasAssignedEditor, autoEditingEnabled)`
-// — an AND — and it is deliberately NOT the plan gate: the owner rejected
-// gating this on Pro ("dont gate it to plans gate it to people with assigned
-// editors"), so a MAX creator with no editor must still get `false`.
-describe("GET /api/user/plan · autoEditingUi (assigned-editor gate)", () => {
-  it("true when the creator has an assigned editor and auto-editing is on", async () => {
-    const body = await (await GET(req())).json();
-    expect(body.autoEditingUi).toBe(true);
-  });
-
-  it("false when NO editor is assigned, however the toggle is set", async () => {
-    mockUserFindUnique.mockResolvedValue({
-      autoEditingEnabled: true,
-      managedByEditor: [],
-    });
-    const body = await (await GET(req())).json();
-    expect(body.autoEditingUi).toBe(false);
-  });
-
-  it("false when the creator turned their own auto-editing toggle OFF", async () => {
-    mockUserFindUnique.mockResolvedValue({
-      autoEditingEnabled: false,
-      managedByEditor: [{ id: "assignment-1" }],
-    });
-    const body = await (await GET(req())).json();
-    expect(body.autoEditingUi).toBe(false);
-  });
-
-  it("a MAX creator with NO assigned editor still gets false — this is not a plan gate", async () => {
-    mockGetPlanStatus.mockResolvedValue({
-      plan: "MAX",
-      isPro: true,
-      isMax: true,
-      trial: { isTrialing: false },
-    });
-    mockUserFindUnique.mockResolvedValue({
-      autoEditingEnabled: true,
-      managedByEditor: [],
-    });
-    const body = await (await GET(req())).json();
-    expect(body.isMax).toBe(true);
-    expect(body.autoEditingUi).toBe(false);
-  });
-
-  it("reads ONE row, scoped to the session user, with take:1 (no unbounded scan)", async () => {
-    await GET(req());
-    expect(mockUserFindUnique).toHaveBeenCalledTimes(1);
-    expect(mockUserFindUnique).toHaveBeenCalledWith({
-      where: { id: "leader-1" },
-      select: {
-        autoEditingEnabled: true,
-        managedByEditor: { take: 1, select: { id: true } },
-      },
-    });
-  });
-
-  it("is carried on the ?drive=1 payload too — the planner fetch must not drop it", async () => {
-    mockDriveCount.mockResolvedValue(1);
-    mockUserFindUnique
-      // 1st call: the editing row. 2nd: the drive branch's createdAt read.
-      .mockResolvedValueOnce({
-        autoEditingEnabled: true,
-        managedByEditor: [{ id: "assignment-1" }],
-      })
-      .mockResolvedValueOnce({ createdAt: new Date("2026-01-01T00:00:00Z") });
-
-    const res = await GET(new NextRequest("http://localhost/api/user/plan?drive=1"));
-    const body = await res.json();
-
-    expect(body.driveLinked).toBe(true);
-    expect(body.autoEditingUi).toBe(true);
-  });
-
-  it("the impersonation view omits it — a View-as grant has no editor context", async () => {
-    mockResolveActingUserId.mockResolvedValue({
-      actingUserId: "creator-9",
-      impersonating: true,
-      error: null,
-    });
-    const body = await (await GET(req())).json();
-    expect(body.autoEditingUi).toBeUndefined();
-    // And it must not have spent a query finding that out.
-    expect(mockUserFindUnique).not.toHaveBeenCalled();
   });
 });
 

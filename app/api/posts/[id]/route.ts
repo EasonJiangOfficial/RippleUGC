@@ -1450,6 +1450,22 @@ async function patchHandler(req: NextRequest, { params }: Params) {
       }
     }
     footageWorkflowPatch = { ...(footagePlan.patch as Record<string, unknown>) };
+    // THE SECOND HALF OF THE REMAKE UNHOOK (the first is
+    // FootageTransitionPatch.editedVideoId). If the creator had already
+    // pressed "Use this video", the rejected cut is ALSO what `videoId` names,
+    // and `videoId` is what the publish path posts. Clearing only
+    // `editedVideoId` would leave the rejected cut as the post's video.
+    //
+    // The equality test is the whole guard: on a row where `videoId` still
+    // holds the creator's OWN raw clips it does not match, and their footage
+    // survives untouched.
+    if (
+      footageAction === "REQUEST_REVISION" &&
+      post.editedVideoId &&
+      post.videoId === post.editedVideoId
+    ) {
+      footageWorkflowPatch.videoId = null;
+    }
     if (footagePlan.setFootageApproved) {
       footageWorkflowPatch.footageApprovedAt = new Date();
     }

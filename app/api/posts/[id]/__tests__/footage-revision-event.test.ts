@@ -289,3 +289,67 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
     expect(prismaMock.postRevisionEvent.create).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * THE REMAKE UNHOOK.
+ *
+ * Before this, REQUEST_REVISION wrote only the phase/editor stamps. The
+ * delivered cut stayed on `editedVideoId`, and if the creator had already
+ * pressed "Use this video" it was also `videoId` — which is what the publish
+ * path posts. The phase flip to EDITING holds the row (reason 1 of
+ * lib/posts/editor-hold.ts) ONLY until the editor finishes the next round, and
+ * FINISH takes no file (the cut may go over by Drive). On that path the phase
+ * returns to FEEDBACK with the OLD cut still attached, `hasUnacceptedEdit` is
+ * false because `videoId === editedVideoId`, nothing holds the row, and Ripple
+ * publishes the exact video the creator asked to be remade.
+ */
+describe("PATCH /api/posts/[id] — REQUEST_REVISION unhooks the rejected cut", () => {
+  /** The written patch, as it reached the database. */
+  function writtenPatch(): Record<string, unknown> {
+    const call = prismaMock.scheduledPost.updateMany.mock.calls.at(-1);
+    return (call?.[0] as { data: Record<string, unknown> }).data;
+  }
+
+  it("clears editedVideoId AND videoId when the creator had accepted the cut", async () => {
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(
+      feedbackPost({ videoId: "cut-1", editedVideoId: "cut-1" }),
+    );
+
+    const res = await PATCH(makeReq({ footageAction: "REQUEST_REVISION" }), { params });
+
+    expect(res.status).toBe(200);
+    const data = writtenPatch();
+    expect(data.editedVideoId).toBeNull();
+    expect(data.videoId).toBeNull();
+    // And the row is out at the editor again, which is the documented way out
+    // of the delivered-but-not-accepted hold.
+    expect(data.creativePhase).toBe("EDITING");
+  });
+
+  it("NEVER clears the creator's own raw footage", async () => {
+    // A composer-raised row: `videoId` holds the clips the creator filmed and
+    // `editedVideoId` holds the editor's cut. Only the cut may be unhooked.
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(
+      feedbackPost({ videoId: "raw-1", editedVideoId: "cut-1" }),
+    );
+
+    await PATCH(makeReq({ footageAction: "REQUEST_REVISION" }), { params });
+
+    const data = writtenPatch();
+    expect(data.editedVideoId).toBeNull();
+    // NOT cleared, and not even mentioned in the patch.
+    expect(data.videoId ?? undefined).toBeUndefined();
+  });
+
+  it("does nothing extra on a post that never had a delivered cut", async () => {
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(
+      feedbackPost({ videoId: "raw-1", editedVideoId: null }),
+    );
+
+    await PATCH(makeReq({ footageAction: "REQUEST_REVISION" }), { params });
+
+    const data = writtenPatch();
+    expect(data.videoId ?? undefined).toBeUndefined();
+    expect(data.editedVideoId).toBeNull();
+  });
+});
