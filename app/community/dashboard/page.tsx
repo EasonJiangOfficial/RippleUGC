@@ -46,6 +46,7 @@ import { useRouter } from "next/navigation";
 import { RefreshCw, AlertOctagon } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
+import { StudentViewLauncher } from "@/components/community/StudentViewLauncher";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
 import { WindowedCreatorLeaderboard } from "@/components/leaderboard/WindowedCreatorLeaderboard";
@@ -358,6 +359,11 @@ export default function CommunityDashboardPage() {
             campaigns
           </p>
         </div>
+        <div className="flex shrink-0 items-center gap-2">
+        {/* Preview your own community exactly as a member sees it. This is the
+            ONLY entry point to a Student view since the sidebar's "Owner ·"
+            program group was removed as a duplicate of the workspace nav. */}
+        <StudentViewLauncher />
         <Button
           variant="ghost"
           size="sm"
@@ -373,6 +379,7 @@ export default function CommunityDashboardPage() {
               ? "Refreshing…"
               : "Refresh"}
         </Button>
+        </div>
       </div>
 
       {/* Creator trend alerts — renders ONLY when unread alerts exist; fetch

@@ -101,7 +101,10 @@ describe("student tab bar allowlist", () => {
 describe("student sidebar allowlist", () => {
   it("deep-links Course, Opportunities, Resources and hides Members", async () => {
     render(<CreatorProgramNav />);
-    await screen.findByText("Student · Creator Catalyst");
+    // The program nav groups by ORG now, with the role as a sub-heading
+    // INSIDE it (and omitted entirely when the viewer holds one relation),
+    // so the org row is the readiness signal, not "Student · <org>".
+    await screen.findByText("Creator Catalyst");
     expect(screen.getByRole("link", { name: /^course$/i }).getAttribute("href")).toBe(
       "/community-view/community-1?tab=course",
     );
@@ -140,7 +143,10 @@ describe("student sidebar allowlist", () => {
       return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
     });
     render(<CreatorProgramNav />);
-    await screen.findByText("Student · Creator Catalyst");
+    // The program nav groups by ORG now, with the role as a sub-heading
+    // INSIDE it (and omitted entirely when the viewer holds one relation),
+    // so the org row is the readiness signal, not "Student · <org>".
+    await screen.findByText("Creator Catalyst");
     await waitFor(() =>
       expect(screen.getByRole("link", { name: /^resources$/i })).toBeTruthy(),
     );
