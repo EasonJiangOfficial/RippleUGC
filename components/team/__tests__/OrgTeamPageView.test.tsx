@@ -294,16 +294,32 @@ describe("OrgTeamPageView · a stored visibility key still hides its surface", (
     expect(screen.getByRole("tab", { name: "VAs" })).toBeInTheDocument();
   });
 
-  it("falls back to the roster when a deep link names a now-hidden tab", async () => {
-    searchParams.value = new URLSearchParams("tab=editors");
-    mockSettings(["staff:manager:editors"]);
-    render(<OrgTeamPageView orgKind="brand" />);
+  /**
+   * THE ONLY GUARD ON THIS PATH. `staffNavKeyFromPath` (lib/org/staff-nav-access)
+   * matches on pathname alone, so `/brand/team?tab=editors` resolves to `team`,
+   * not `editors` — the layout guard sees a permitted route and lets it through.
+   * If this component did not re-check, a leader who switched Editors off could
+   * still deep-link straight into the Editors tab.
+   */
+  it.each([
+    ["editors", "editor-overview"],
+    ["vas", "va-overview"],
+  ])(
+    "a deep link to a hidden %s tab falls back to the roster, not the hidden tab",
+    async (tab, testId) => {
+      searchParams.value = new URLSearchParams(`tab=${tab}`);
+      mockSettings([`staff:manager:${tab}`]);
+      render(<OrgTeamPageView orgKind="brand" />);
 
-    await waitFor(() =>
-      expect(screen.getByTestId("org-team-card")).toBeInTheDocument(),
-    );
-    expect(screen.queryByTestId("editor-overview")).not.toBeInTheDocument();
-  });
+      await waitFor(() =>
+        expect(screen.getByTestId("org-team-card")).toBeInTheDocument(),
+      );
+      expect(screen.queryByTestId(testId)).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("tab", { name: tab === "editors" ? "Editors" : "VAs" }),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("fails OPEN: a settings read error hides nothing", async () => {
     vi.stubGlobal(
@@ -323,6 +339,112 @@ describe("OrgTeamPageView · a stored visibility key still hides its surface", (
     searchParams.value = new URLSearchParams("tab=nope");
     render(<OrgTeamPageView orgKind="brand" />);
     expect(screen.getByTestId("org-team-card")).toBeInTheDocument();
+  });
+});
+
+/**
+ * The tab half of the owners-and-managers visibility system (#1343). Each case
+ * here is the surviving half of a sidebar assertion that used to name an
+ * Editors or VAs nav ROW; see the pointers in
+ * components/layout/__tests__/sidebar-{owner-nav,hidden-nav-items}.test.tsx.
+ */
+describe("OrgTeamPageView · the tab half of the staff visibility system", () => {
+  it("a seat, not the primary role, is what shows the tabs", async () => {
+    sessionUser.value = {
+      id: "user-1",
+      role: "CREATOR",
+      teamMemberships: [
+        { brandId: "community-1", role: "OWNER", orgType: "COMMUNITY" },
+      ],
+    };
+    render(<OrgTeamPageView orgKind="community" />);
+
+    for (const label of ["Roster", "Editors", "VAs"]) {
+      expect(screen.getByRole("tab", { name: label })).toBeInTheDocument();
+    }
+  });
+
+  it("another role's key leaves the owner's own tabs alone", async () => {
+    mockSettings([
+      "staff:editor:editors",
+      "staff:va:vas",
+      "staff:editor:team",
+      "staff:va:team",
+    ]);
+    render(<OrgTeamPageView orgKind="brand" />);
+
+    await waitFor(() => expect(global.fetch).toHaveBeenCalled());
+    for (const label of ["Roster", "Editors", "VAs"]) {
+      expect(screen.getByRole("tab", { name: label })).toBeInTheDocument();
+    }
+  });
+
+  /**
+   * DEPLOY SAFETY, the tab half. Bare `editors` / `vas` keys were written while
+   * the owner was exempt and only ever meant "hide from staff". Honouring them
+   * for the owner-and-manager group would strip tabs from every existing owner
+   * the moment this ships.
+   */
+  it.each([
+    ["an OWNER (role BRAND)", { id: "owner-1", role: "BRAND", teamMemberships: [] }],
+    [
+      "a MANAGER seat",
+      {
+        id: "mgr-1",
+        role: "CREATOR",
+        teamMemberships: [{ brandId: "org", role: "MANAGER", orgType: "BRAND" }],
+      },
+    ],
+  ])("a legacy unprefixed key never reaches %s", async (_who, user) => {
+    mockSettings(["team", "editors", "vas"]);
+    sessionUser.value = user as Record<string, unknown>;
+    render(<OrgTeamPageView orgKind="brand" />);
+
+    await waitFor(() => expect(global.fetch).toHaveBeenCalled());
+    for (const label of ["Roster", "Editors", "VAs"]) {
+      expect(screen.getByRole("tab", { name: label })).toBeInTheDocument();
+    }
+  });
+
+  it("an EDITOR seat loses its OWN tab on its own prefixed key", async () => {
+    mockSettings(["staff:editor:editors"]);
+    sessionUser.value = {
+      id: "ed-1",
+      role: "CREATOR",
+      teamMemberships: [{ brandId: "org", role: "EDITOR", orgType: "BRAND" }],
+    };
+    render(<OrgTeamPageView orgKind="brand" />);
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("tab", { name: "Editors" }),
+      ).not.toBeInTheDocument(),
+    );
+    // Only that tab — staff chrome is not removed wholesale.
+    expect(screen.getByRole("tab", { name: "VAs" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Roster" })).toBeInTheDocument();
+  });
+
+  it("ignores an unrecognised key and hides no tab (stale-key safety)", async () => {
+    mockSettings(["some-retired-item-key"]);
+    render(<OrgTeamPageView orgKind="brand" />);
+
+    await waitFor(() => expect(global.fetch).toHaveBeenCalled());
+    for (const label of ["Roster", "Editors", "VAs"]) {
+      expect(screen.getByRole("tab", { name: label })).toBeInTheDocument();
+    }
+  });
+
+  it("shows every tab while the settings read is still in flight (no flash-hide)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise(() => {})),
+    );
+    render(<OrgTeamPageView orgKind="brand" />);
+
+    for (const label of ["Roster", "Editors", "VAs"]) {
+      expect(screen.getByRole("tab", { name: label })).toBeInTheDocument();
+    }
   });
 });
 
