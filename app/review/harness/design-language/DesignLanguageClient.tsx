@@ -272,8 +272,9 @@ const CSS = `
 /* -- reduced motion: everything decorative stops dead -------------- */
 @media (prefers-reduced-motion: reduce) {
   .dl-root .dl-echo { animation: none !important; }
-  .dl-root .dl-btn, .dl-root .dl-card-hover, .dl-root .dl-switch::after,
-  .dl-root .dl-table tbody tr, .dl-root .dl-input, .dl-root .dl-select { transition: none !important; }
+  .dl-root .dl-btn, .dl-root .dl-card-hover, .dl-root .dl-switch, .dl-root .dl-switch::after,
+  .dl-root .dl-checkbox, .dl-root .dl-table tbody tr, .dl-root .dl-input,
+  .dl-root .dl-select { transition: none !important; }
   .dl-root .dl-btn:active { transform: none; }
 }
 `;
