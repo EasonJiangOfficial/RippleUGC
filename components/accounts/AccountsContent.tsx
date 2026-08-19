@@ -144,6 +144,10 @@ interface ConnectedAccount {
   username: string;
   platformUserId: string;
   provider: "META_DIRECT" | "TIKTOK_DIRECT" | "YOUTUBE_DIRECT" | "POST_FOR_ME";
+  /** Server-computed: this connection is stored against the retired provider
+   *  and must be reconnected (lib/accounts/provider-cutover.ts). Optional so
+   *  a stale cached response just reads as "nothing to do". */
+  needsProviderReconnect?: boolean;
   tokenExpiresAt: string | null;
   createdAt: string;
   tokenExpired: boolean;
@@ -182,9 +186,15 @@ interface ConnectedAccount {
  * exclusion is removed — any flagged platform now gets the button.
  */
 export function shouldShowReconnectButton(
-  account: Pick<ConnectedAccount, "tokenExpired">,
+  account: Pick<ConnectedAccount, "tokenExpired" | "needsProviderReconnect">,
 ): boolean {
-  return account.tokenExpired;
+  // Two independent reasons to reconnect, one button. `tokenExpired` is the
+  // per-account credential failure this button has always covered;
+  // `needsProviderReconnect` is the Post for Me -> Outstand cutover, where the
+  // credential may be perfectly healthy but points at a provider we no longer
+  // publish through (lib/accounts/provider-cutover.ts). Both are false before
+  // the cutover, so nothing changes until the provider flips.
+  return account.tokenExpired || account.needsProviderReconnect === true;
 }
 
 export interface AccountsContentProps {
