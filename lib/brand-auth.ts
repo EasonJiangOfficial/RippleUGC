@@ -256,8 +256,10 @@ export async function requireBrandOwner(): Promise<BrandSessionResult> {
  *
  * This resolver grants NOTHING on its own — it only names the org a staff seat
  * belongs to. The single caller is `requireOrgLeader` (lib/community/auth.ts),
- * which serves the org CONTENT surfaces (Resources, Courses / Recorded calls,
- * Roadmap). Owner directive 2026-08-19: a VA or editor is org staff, not a
+ * and ONLY when that guard is called with `{ allowStaff: true }` — which only
+ * the routes under `STAFF_ORG_CONTENT_API_PREFIXES` do: Resources and
+ * Courses / Recorded calls. Roadmap and editor-productivity share the guard
+ * but keep the default and deny staff. Owner directive 2026-08-19: a VA or editor is org staff, not a
  * creator, and must be able to add resources and call recordings for the org
  * that employs them. Money, roster and team management stay closed — those
  * guards (`requireOrgManager`, `requireBrandOwner`, `canManageTeamInvites`)

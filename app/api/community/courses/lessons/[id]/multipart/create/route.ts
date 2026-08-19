@@ -86,7 +86,7 @@ async function postHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { userId, orgId, error } = await requireOrgLeader();
+  const { userId, orgId, error } = await requireOrgLeader({ allowStaff: true });
   if (error) return error;
   const { id } = await params;
 

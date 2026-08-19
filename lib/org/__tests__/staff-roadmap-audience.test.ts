@@ -114,9 +114,10 @@ describe("an explicit Team-members choice is still honoured", () => {
 /**
  * The guard had ZERO production callers until this branch — its docstring
  * promised a 404 that never happened, and the only real gate was the layout's
- * client redirect, which fails OPEN on a settings-read error. `requireOrgLeader`
- * admits VA and EDITOR seats, so an ungated leader roadmap route is reachable
- * by a seat the owner hid it from. This walks the tree instead of naming files,
+ * client redirect, which fails OPEN on a settings-read error. An ungated
+ * leader roadmap route is reachable by a MANAGER seat the owner hid it from
+ * (confined staff seats are refused by `requireOrgLeader` outright — roadmap
+ * does not opt into `allowStaff`). This walks the tree instead of naming files,
  * so a NEW roadmap route cannot quietly ship without the guard.
  */
 describe("every leader roadmap route is actually wired to the guard", () => {
