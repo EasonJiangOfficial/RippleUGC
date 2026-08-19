@@ -119,6 +119,37 @@ const creatorCoreNavigation: CreatorNavItem[] = [
   { name: "Finances", href: "/finances", icon: DollarSign },
 ];
 
+/**
+ * The /editing row — the ONE creator nav item that DEFAULTS HIDDEN.
+ *
+ * ⚠️ This INVERTS this sidebar's usual convention. Everything else here
+ * defaults to SHOWING and only disappears once a fetch proves it should
+ * (see `brandOrgFlags` / `communityOrgFlags`, both seeded with
+ * DEFAULT_ORG_FEATURE_FLAGS precisely so the nav never flash-hides a row).
+ * That convention is deliberately reversed for this row, because the owner's
+ * rule is exclusion, not lock-out: *"allow people that have an assigned
+ * editor to see that page. If they don't then they should not see that page
+ * in their nav bar"*. Most creators have no assigned editor, so a
+ * show-then-remove default would flash a destination they may never use at
+ * nearly everyone. It stays out until `/api/user/plan` answers, and a slow
+ * or failed fetch keeps it out — fail CLOSED.
+ *
+ * The gate itself is `canSeeAutoEditingUi(hasAssignedEditor,
+ * autoEditingEnabled)` (lib/editor/send-clips-copy.ts), evaluated server-side
+ * in GET /api/user/plan and delivered as the single `autoEditingUi` boolean.
+ * NOT `proOnly` — that is the plan gate the owner rejected, and it would show
+ * this row to Pro creators with no editor to send anything to.
+ *
+ * Not in `creatorNavigation` (the impersonation list) on purpose: the
+ * "View as" plan payload is a fixed MAX grant with no editor context, so the
+ * row stays hidden there too rather than being guessed at.
+ */
+const editingNavItem: CreatorNavItem = {
+  name: "Editing",
+  href: "/editing",
+  icon: Film,
+};
+
 // Referrals lives in the account dropdown (bottom of the sidebar), not the
 // nav list — owner directive: "move the referrals item from the nav bar into
 // this modal". Feature-flagged exactly as it was as a nav item; null when
@@ -289,6 +320,10 @@ function stripStaffNavForCreators(
 
 interface PlanData {
   plan: string;
+  /** `canSeeAutoEditingUi(hasAssignedEditor, autoEditingEnabled)`, resolved by
+   *  GET /api/user/plan. Optional and checked with `=== true` — absent means
+   *  hidden, which is the fail-closed default this row wants. */
+  autoEditingUi?: boolean;
   planExpiresAt?: string | null;
   trialUser?: boolean;
   trial?: {
@@ -550,7 +585,14 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // Onboarding-locked items STAY in the nav (owner directive: grey out +
   // explain, never remove) — only the `proOnly` plan gate still filters
   // items out entirely (unchanged, out of scope for the onboarding-lock work).
-  const creatorCoreItems: CreatorNavItem[] = creatorCoreNavigation
+  const creatorCoreItems: CreatorNavItem[] = [
+    ...creatorCoreNavigation,
+    // Appended, not filtered out: this row starts ABSENT and only ever gets
+    // added once the plan payload says the creator has an assigned editor and
+    // has left auto-editing on. See editingNavItem for why the default is
+    // inverted relative to every other row here.
+    ...(planData.autoEditingUi === true ? [editingNavItem] : []),
+  ]
     .filter((item) => !item.proOnly || hasProAccess)
     .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps));
 
