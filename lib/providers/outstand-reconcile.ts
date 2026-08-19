@@ -265,6 +265,53 @@ export async function applyOutstandTokenExpired(
 }
 
 /**
+ * Outstand's API base, INCLUDING the version segment.
+ *
+ * `OUTSTAND_API_BASE` is set in production to `https://api.outstand.so/v1`, and
+ * lib/providers/outstand.ts reads it the same way. Treating it as host-only
+ * here (and appending `/v1` ourselves) produced `.../v1/v1/posts/...`, and the
+ * hardcoded fallback pointed at `api.outstand.com` — the wrong TLD. Both bugs
+ * only ever surfaced as a failed read inside the reconciler's catch, which
+ * logs and leaves the target PUBLISHING, so the safety net was silently dead.
+ */
+function outstandApiBase(): string {
+  return (process.env.OUTSTAND_API_BASE ?? "https://api.outstand.so/v1").replace(/\/+$/, "");
+}
+
+/**
+ * An Outstand read that the API ANSWERED and refused, as opposed to a network
+ * failure. The status matters because {@link reconcileOutstandPosts} may only
+ * give up on a post the API actually responded about.
+ */
+export class OutstandReadError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "OutstandReadError";
+  }
+}
+
+/**
+ * How long a PUBLISHING target may keep failing its Outstand lookup before the
+ * reconciler stops asking and fails it.
+ *
+ * Outstand answers an UNKNOWN post id with 500, NOT 404 (verified live), so a
+ * providerPostId Outstand does not recognise is indistinguishable from a
+ * server-side blip on any single read. With no ceiling such a target is re-read
+ * on every tick forever; worse, the sweep is ordered oldest-first with a page
+ * size of 50, so a handful of permanently-500 posts crowd newer targets out of
+ * the scan entirely and the safety net stops covering live posts.
+ *
+ * 24h is far longer than any real publish and longer than any outage we would
+ * leave unattended, so a target whose read has failed continuously for a day is
+ * genuinely lost rather than in flight. A network-level failure never counts
+ * toward giving up — only a real HTTP answer does.
+ */
+export const OUTSTAND_ABANDON_MS = 24 * 60 * 60 * 1000;
+
+/**
  * `GET /v1/posts/{postId}`. Same response shape as the webhook payload, so it
  * feeds the exact same applier.
  *
@@ -277,11 +324,15 @@ export async function fetchOutstandPost(
 ): Promise<OutstandPostEventData | null> {
   const key = process.env.OUTSTAND_API_KEY;
   if (!key) return null;
-  const base = (process.env.OUTSTAND_API_BASE ?? "https://api.outstand.com").replace(/\/+$/, "");
-  const res = await fetch(`${base}/v1/posts/${encodeURIComponent(postId)}`, {
+  const res = await fetch(`${outstandApiBase()}/posts/${encodeURIComponent(postId)}`, {
     headers: { Authorization: `Bearer ${key}`, Accept: "application/json" },
   });
-  if (!res.ok) throw new Error(`Outstand GET /v1/posts/${postId} → ${res.status}`);
+  if (!res.ok) {
+    throw new OutstandReadError(
+      res.status,
+      `Outstand GET /posts/${postId} answered ${res.status}`,
+    );
+  }
   const body = (await res.json()) as { data?: OutstandPostEventData } & OutstandPostEventData;
   // Outstand wraps the webhook payload in `data`; the REST read may or may
   // not. Accept both rather than guessing.
@@ -301,7 +352,7 @@ export async function fetchOutstandPost(
  */
 export async function reconcileOutstandPosts(
   now: number = Date.now(),
-): Promise<{ scanned: number; applied: number }> {
+): Promise<{ scanned: number; applied: number; abandoned: number }> {
   const stuck = await prisma.postTarget.findMany({
     where: {
       status: "PUBLISHING",
@@ -309,28 +360,106 @@ export async function reconcileOutstandPosts(
       updatedAt: { lt: new Date(now - OUTSTAND_QUIET_MS) },
       connectedAccount: { provider: OUTSTAND_PROVIDER },
     },
-    select: { providerPostId: true },
+    select: { providerPostId: true, updatedAt: true },
     orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
     take: 50,
   });
 
-  // N targets of one post share one providerPostId — ask once per post.
-  const postIds = [...new Set(stuck.map((t) => t.providerPostId!).filter(Boolean))];
+  // N targets of one post share one providerPostId — ask once per post, and
+  // remember the OLDEST target on each so the give-up clock below measures how
+  // long the post has really been unsettled.
+  const oldestByPost = new Map<string, number>();
+  for (const t of stuck) {
+    if (!t.providerPostId) continue;
+    const seen = oldestByPost.get(t.providerPostId);
+    const at = t.updatedAt.getTime();
+    if (seen === undefined || at < seen) oldestByPost.set(t.providerPostId, at);
+  }
+
   let applied = 0;
-  for (const postId of postIds) {
+  let abandoned = 0;
+  for (const [postId, oldestAt] of oldestByPost) {
     try {
       const payload = await fetchOutstandPost(postId);
       if (!payload) continue;
       const tally = await applyOutstandPostEvent(payload);
       applied += tally.applied;
     } catch (e) {
-      // A provider outage must not mass-fail in-flight targets — leave them
-      // PUBLISHING and try again next tick.
+      // A provider OUTAGE must not mass-fail in-flight targets, so the default
+      // is always to leave them PUBLISHING and retry next tick.
+      //
+      // The one exception is a post Outstand has been answering about, and
+      // refusing, for longer than OUTSTAND_ABANDON_MS. Because an unknown id
+      // comes back 500 rather than 404, that is the only signal we get that a
+      // providerPostId is bad, and without it the target retries forever and
+      // squeezes live posts out of this capped scan.
+      const httpAnswered = e instanceof OutstandReadError;
+      if (httpAnswered && now - oldestAt >= OUTSTAND_ABANDON_MS) {
+        abandoned += await abandonOutstandPost(postId, (e as OutstandReadError).message);
+        continue;
+      }
       console.error(
         `[outstand-reconcile] lookup failed for post ${postId}:`,
         e instanceof Error ? e.message : e,
       );
     }
   }
-  return { scanned: postIds.length, applied };
+  return { scanned: oldestByPost.size, applied, abandoned };
+}
+
+/**
+ * Stop asking about a post Outstand will not acknowledge, and tell the creator.
+ *
+ * Same atomic-claim discipline as the rest of this module: each target is
+ * failed only while it is still PUBLISHING, so a webhook that lands in the same
+ * moment wins and this writes nothing. The parent ScheduledPost is recomputed
+ * once per post through the shared ladder, exactly as the success path does.
+ */
+async function abandonOutstandPost(postId: string, reason: string): Promise<number> {
+  const targets = await prisma.postTarget.findMany({
+    where: {
+      providerPostId: postId,
+      status: "PUBLISHING",
+      connectedAccount: { provider: OUTSTAND_PROVIDER },
+    },
+    select: { id: true, scheduledPostId: true },
+  });
+
+  let failed = 0;
+  const touched = new Set<string>();
+  for (const target of targets) {
+    const claim = await prisma.postTarget.updateMany({
+      where: { id: target.id, status: "PUBLISHING" },
+      data: { status: "FAILED" },
+    });
+    if (claim.count === 0) continue;
+    failed++;
+    touched.add(target.scheduledPostId);
+    await prisma.postLog
+      .create({
+        data: {
+          scheduledPostId: target.scheduledPostId,
+          level: "ERROR",
+          message:
+            "We could not confirm this post with Outstand after 24 hours, so we stopped waiting. " +
+            "Check the account on the platform to see whether it went out before you post again.",
+        },
+      })
+      .catch(() => {});
+  }
+
+  if (failed > 0) {
+    console.warn(
+      `[outstand-reconcile] gave up on post ${postId} after ${OUTSTAND_ABANDON_MS}ms (${reason}); failed ${failed} target(s)`,
+    );
+  }
+  for (const scheduledPostId of touched) {
+    await recomputeScheduledPostStatusAfterRecovery(scheduledPostId).catch((e) =>
+      console.error(
+        `[outstand-reconcile] recompute failed for post ${scheduledPostId}:`,
+        e instanceof Error ? e.message : e,
+      ),
+    );
+  }
+  return failed;
 }
