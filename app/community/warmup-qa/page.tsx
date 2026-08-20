@@ -22,6 +22,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
+import { formatHandle } from "@/lib/platform-display";
 
 type WarmupStatus = "DONE" | "QA_PASSED" | "QA_FAILED";
 
@@ -197,7 +198,7 @@ export default function WarmupQaPage() {
                       {t.account.platform}
                     </span>
                     <span className="truncate">
-                      @{t.account.username ?? "account"}
+                      {formatHandle(t.account.username ?? "account")}
                     </span>
                   </div>
                   <p className="mt-0.5 text-xs text-[var(--muted-foreground)]">

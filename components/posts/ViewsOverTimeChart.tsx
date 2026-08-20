@@ -28,6 +28,7 @@ import {
 import { format, subDays } from "date-fns";
 import { Card } from "@/components/shadcn/card";
 import { TrendingUp } from "lucide-react";
+import { formatHandle } from "@/lib/platform-display";
 
 export interface ViewHistoryPoint {
   readonly capturedAt: string;
@@ -231,7 +232,7 @@ export function ViewsOverTimeChart({ series, isLoading }: ViewsOverTimeChartProp
                 data={s.chartPoints}
                 type="monotone"
                 dataKey="views"
-                name={series.length > 1 ? `${s.platform} · @${s.username}` : "views"}
+                name={series.length > 1 ? `${s.platform} · ${formatHandle(s.username)}` : "views"}
                 stroke={seriesColor(s.platform, i)}
                 strokeWidth={2}
                 dot={false}
@@ -251,7 +252,7 @@ export function ViewsOverTimeChart({ series, isLoading }: ViewsOverTimeChartProp
                 style={{ backgroundColor: seriesColor(s.platform, i) }}
               />
               <span className="text-xs text-themed-muted">
-                {s.platform} · @{s.username}
+                {s.platform} · {formatHandle(s.username)}
               </span>
             </div>
           ))}

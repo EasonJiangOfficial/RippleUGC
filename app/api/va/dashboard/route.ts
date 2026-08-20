@@ -6,6 +6,7 @@ import type {
   VaDashboardResponse,
   WorkspaceQueueBar,
 } from "@/components/workspace/dashboard/types";
+import { formatHandle } from "@/lib/platform-display";
 
 function toResponse(dashboard: VaDashboard): VaDashboardResponse {
   const done = Math.max(
@@ -53,7 +54,7 @@ function toResponse(dashboard: VaDashboard): VaDashboardResponse {
       id: activity.id,
       message: `${activity.creatorName ?? "Creator"} completed ${
         activity.platform
-      } warmup for @${activity.username}`,
+      } warmup for ${formatHandle(activity.username)}`,
       timestamp: activity.completedAt.toISOString(),
     })),
   };

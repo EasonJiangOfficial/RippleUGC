@@ -47,6 +47,7 @@ import {
 import { useImpersonation } from "@/components/ImpersonationBanner";
 import { ManualMatchPanel } from "@/components/campaigns/ManualMatchPanel";
 import { brandMatchPanelEndpoints } from "@/components/brand/BrandVideoMatchingSection";
+import { formatHandle } from "@/lib/platform-display";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -782,7 +783,7 @@ export function PaymentsCreatorRoster({
                                         platform={acc.platform}
                                       />
                                       <span className="truncate">
-                                        @{acc.username ?? "unknown"}
+                                        {formatHandle(acc.username ?? "unknown")}
                                       </span>
                                     </span>
                                   ))

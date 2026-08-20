@@ -22,6 +22,7 @@
 import { useCallback, useState } from "react";
 import { Check, Hand } from "lucide-react";
 import { InstagramIcon, TikTokIcon } from "@/components/ui/PlatformIcon";
+import { formatHandle } from "@/lib/platform-display";
 
 // ─── Shared warmup-task DTO (mirrors the VA warmup API routes) ───────────────
 
@@ -135,7 +136,7 @@ export function WarmupTaskRow({
       <div className="flex items-center gap-2">
         <PlatformGlyph platform={task.account.platform} />
         <span className="truncate text-sm text-themed">
-          @{task.account.username}
+          {formatHandle(task.account.username)}
         </span>
         {typeof task.account.followersCount === "number" && (
           <span className="text-xs text-[var(--glass-text-dim)]">

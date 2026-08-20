@@ -81,6 +81,7 @@ import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
+import { formatHandle } from "@/lib/platform-display";
 
 // ─── Demo data ────────────────────────────────────────────────────────────
 
@@ -1339,7 +1340,7 @@ function BrandCreatorDetailView() {
                 {creator.name}
               </h1>
               <p className="mt-1 text-sm text-themed-muted">
-                @{creator.username}
+                {formatHandle(creator.username)}
                 <span className="mx-2 text-themed-dim">•</span>
                 Joined {creator.joinedAt}
               </p>

@@ -28,6 +28,7 @@ import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { matchQueue } from "@/lib/queue";
 import { isSameUtcDay } from "@/lib/date-utc";
 import { claimDailyRefresh } from "@/lib/refresh-cap";
+import { formatHandle } from "@/lib/platform-display";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -178,7 +179,7 @@ export async function POST(_req: NextRequest, { params }: Params) {
   // accounts, so the campaign's "Refresh Views" never backfilled or updated
   // their history. syncPostsForAccount routes by account.provider.
   for (const account of campaign.connectedAccounts) {
-    const label = `${platformLabel(account.platform)} @${account.username}`;
+    const label = `${platformLabel(account.platform)} ${formatHandle(account.username)}`;
 
     // POST_FOR_ME accounts auto-refresh through PFM — tokenExpiresAt is
     // null there. Direct-provider tokens are refreshed when stale (YouTube

@@ -36,6 +36,7 @@ import {
   PLATFORM_LABELS,
   missingRequiredPlatforms,
 } from "@/lib/campaign/required-platforms";
+import { formatHandle } from "@/lib/platform-display";
 
 type WizardPlatform = "instagram" | "tiktok";
 
@@ -420,7 +421,7 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
             {linked.map((a) => (
               <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed flex items-center gap-2">
                 <div className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                <span className="text-sm text-themed-muted">@{a.username}</span>
+                <span className="text-sm text-themed-muted">{formatHandle(a.username)}</span>
               </div>
             ))}
             {linked.length === 0 && !busy && !boundHere && (

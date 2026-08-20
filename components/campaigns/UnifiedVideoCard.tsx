@@ -7,6 +7,7 @@ import {
   YouTubeIcon,
 } from "@/components/ui/PlatformIcon";
 import { timeAgo } from "@/lib/relative-time";
+import { formatHandle } from "@/lib/platform-display";
 
 function formatCount(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -99,7 +100,7 @@ export function UnifiedVideoCard({
             <div
               key={p.linkId}
               className="bg-black/60 backdrop-blur-sm rounded-full p-1.5"
-              title={`@${p.username} on ${p.platform}`}
+              title={`${formatHandle(p.username)} on ${p.platform}`}
             >
               <PlatformBadgeIcon platform={p.platform} className="w-3.5 h-3.5" />
             </div>
@@ -151,7 +152,7 @@ export function UnifiedVideoCard({
                 className="flex items-center gap-2 text-[11px] text-themed/50"
               >
                 <PlatformBadgeIcon platform={p.platform} className="w-3 h-3 shrink-0" />
-                <span className="truncate">@{p.username}</span>
+                <span className="truncate">{formatHandle(p.username)}</span>
                 <span className="ml-auto shrink-0">
                   {formatCount(p.viewCount)} views
                 </span>

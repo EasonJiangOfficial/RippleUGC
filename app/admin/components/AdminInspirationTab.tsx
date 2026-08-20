@@ -41,6 +41,7 @@ import {
 } from "@/lib/inspiration/example-video-status";
 import type { TrendingFormatView } from "@/lib/inspiration/trending-formats";
 import { hasManuallySetNiche } from "@/lib/inspiration/niche-provenance";
+import { formatHandle } from "@/lib/platform-display";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -714,7 +715,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
       );
     } catch (err) {
       toast.error(
-        `Couldn't set the niche for @${creator.username}: ${describeAdminApiError(err)}`,
+        `Couldn't set the niche for ${formatHandle(creator.username)}: ${describeAdminApiError(err)}`,
       );
     } finally {
       setBusyId(null);
@@ -773,14 +774,14 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
       );
       toast.success(
         override === "PROMOTE"
-          ? `@${creator.username} is now a Popular Creator.`
+          ? `${formatHandle(creator.username)} is now a Popular Creator.`
           : override === "DEMOTE"
-            ? `@${creator.username} is no longer popular. It stays in the library — promote it again any time.`
-            : `@${creator.username} removed. It won't be suggested for review again.`,
+            ? `${formatHandle(creator.username)} is no longer popular. It stays in the library — promote it again any time.`
+            : `${formatHandle(creator.username)} removed. It won't be suggested for review again.`,
       );
     } catch (err) {
       toast.error(
-        `Couldn't update @${creator.username}: ${describeAdminApiError(err)}`,
+        `Couldn't update ${formatHandle(creator.username)}: ${describeAdminApiError(err)}`,
       );
     } finally {
       setBusyId(null);
@@ -874,19 +875,19 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
       );
       if (!nextCampaignId) {
         toast.success(
-          `@${creator.username} unassigned from campaign — still popular under their niche.`,
+          `${formatHandle(creator.username)} unassigned from campaign — still popular under their niche.`,
         );
         return;
       }
       const camp = campaigns.find((x) => x.id === nextCampaignId);
       toast.success(
-        `@${creator.username} now inspires ${camp?.name ?? "the campaign"}${
+        `${formatHandle(creator.username)} now inspires ${camp?.name ?? "the campaign"}${
           camp?.nicheName ? ` (niche: ${camp.nicheName})` : ""
         }. Its members will see them automatically.`,
       );
     } catch (err) {
       toast.error(
-        `Couldn't ${nextCampaignId ? "assign" : "unassign"} @${creator.username}: ${describeAdminApiError(err)}`,
+        `Couldn't ${nextCampaignId ? "assign" : "unassign"} ${formatHandle(creator.username)}: ${describeAdminApiError(err)}`,
       );
     } finally {
       setBusyId(null);
@@ -920,7 +921,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
           );
           assigned++;
         } catch (err) {
-          failed.push(`@${creator.username} (${describeAdminApiError(err)})`);
+          failed.push(`${formatHandle(creator.username)} (${describeAdminApiError(err)})`);
         }
       }
     } finally {
@@ -963,7 +964,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
   const removeFromInspiration = async (creator: AdminCreator) => {
     if (
       !confirm(
-        `Remove @${creator.username}?\n\nThey come off the Inspiration page AND stop being suggested for review — permanently, until you promote them by hand.\n\nIf you only want them off the page for now, use Demote instead.`,
+        `Remove ${formatHandle(creator.username)}?\n\nThey come off the Inspiration page AND stop being suggested for review — permanently, until you promote them by hand.\n\nIf you only want them off the page for now, use Demote instead.`,
       )
     ) {
       return false;
@@ -997,12 +998,12 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
         ),
       );
       toast.success(
-        `Removed @${creator.username}. They won't be suggested for review again.`,
+        `Removed ${formatHandle(creator.username)}. They won't be suggested for review again.`,
       );
       return true;
     } catch (err) {
       toast.error(
-        `Couldn't remove @${creator.username}: ${describeAdminApiError(err)}`,
+        `Couldn't remove ${formatHandle(creator.username)}: ${describeAdminApiError(err)}`,
       );
       return false;
     } finally {
@@ -1027,11 +1028,11 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
       });
       await readAdminApiResponse<{ queued?: boolean; creatorId?: string }>(res);
       toast.info(
-        `Sync queued for @${creator.username}. Refresh the list in a couple of minutes to see the result.`,
+        `Sync queued for ${formatHandle(creator.username)}. Refresh the list in a couple of minutes to see the result.`,
       );
     } catch (err) {
       toast.error(
-        `Sync failed for @${creator.username}: ${describeAdminApiError(err)}`,
+        `Sync failed for ${formatHandle(creator.username)}: ${describeAdminApiError(err)}`,
       );
     } finally {
       setRescrapingId(null);
@@ -1264,7 +1265,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
               <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                 <div className="flex-1 min-w-0 basis-full sm:basis-auto">
                   <span className="text-sm font-medium text-themed">
-                    @{c.username}
+                    {formatHandle(c.username)}
                   </span>
                   {c.source === "PLATFORM" && (
                     <span
@@ -1580,12 +1581,12 @@ function PopularReviewQueueView({
       });
       toast.success(
         approve
-          ? `@${c.username} is now a Popular Creator.`
-          : `@${c.username} rejected. They won't be suggested again.`,
+          ? `${formatHandle(c.username)} is now a Popular Creator.`
+          : `${formatHandle(c.username)} rejected. They won't be suggested again.`,
       );
     } catch (err) {
       toast.error(
-        `Couldn't ${approve ? "approve" : "reject"} @${c.username}: ${describeAdminApiError(err)}`,
+        `Couldn't ${approve ? "approve" : "reject"} ${formatHandle(c.username)}: ${describeAdminApiError(err)}`,
       );
     } finally {
       setBusyId(null);
@@ -1684,12 +1685,12 @@ function PopularReviewQueueView({
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 text-sm font-medium text-blue-400 hover:text-blue-300 hover:underline"
                     >
-                      @{c.username}
+                      {formatHandle(c.username)}
                       <ExternalLink className="h-3 w-3" />
                     </a>
                   ) : (
                     <span className="text-sm font-medium text-themed">
-                      @{c.username}
+                      {formatHandle(c.username)}
                     </span>
                   )}
                   {c.displayName && (

@@ -48,7 +48,7 @@ import type {
 } from "@/lib/community/dashboard-types";
 import { CreatorMemberOpsCard } from "@/components/community/CreatorMemberOpsCard";
 import { ViewProfileButton } from "@/components/marketplace/ViewProfileButton";
-import { getPlatformProfileUrl } from "@/lib/platform-display";
+import { getPlatformProfileUrl, formatHandle } from "@/lib/platform-display";
 import { useToast } from "@/lib/toast-context";
 import { useImpersonation } from "@/components/ImpersonationBanner";
 import { ProgressLogTimeline } from "@/components/org/ProgressLogTimeline";
@@ -321,7 +321,7 @@ export default function CommunityCreatorDetailPage({
                 {creator.name ?? creator.username ?? "Unknown Member"}
               </h1>
               <p className="mt-1 text-sm text-themed-muted">
-                {creator.username ? `@${creator.username}` : "No connected handle"}
+                {creator.username ? `${formatHandle(creator.username)}` : "No connected handle"}
                 <span className="mx-2 text-themed-dim">•</span>
                 Joined {formatDate(creator.joinedAt)}
               </p>
@@ -353,7 +353,7 @@ export default function CommunityCreatorDetailPage({
               const body = (
                 <>
                   <PlatformGlyph platform={a.platform} className="h-3.5 w-3.5" />
-                  <span className="truncate">@{a.username}</span>
+                  <span className="truncate">{formatHandle(a.username)}</span>
                 </>
               );
               return href ? (
@@ -363,7 +363,7 @@ export default function CommunityCreatorDetailPage({
                   target="_blank"
                   rel="noopener noreferrer"
                   className={`${cls} transition hover:underline hover:opacity-80`}
-                  aria-label={`Open @${a.username} on ${a.platform}`}
+                  aria-label={`Open ${formatHandle(a.username)} on ${a.platform}`}
                 >
                   {body}
                 </a>

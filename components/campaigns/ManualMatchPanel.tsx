@@ -14,7 +14,7 @@ import {
   X,
   Plus,
 } from "lucide-react";
-import { getPlatformVideoUrl } from "@/lib/platform-display";
+import { getPlatformVideoUrl, formatHandle } from "@/lib/platform-display";
 import {
   FacebookIcon,
   TikTokIcon,
@@ -1582,7 +1582,7 @@ function MatchedPostCard({
         <div className="flex items-center gap-1">
           <PlatformIcon platform={post.platform} />
           <span className="text-xs font-medium text-themed truncate">
-            @{post.username}
+            {formatHandle(post.username)}
           </span>
           {irrelevant && (
             <IrrelevantBadge
@@ -1779,7 +1779,7 @@ function PlaceholderSlot({
                   <div className="min-w-0 flex-1">
                     <span className="flex items-center gap-1 min-w-0">
                       <span className="text-[11px] font-medium text-themed truncate">
-                        @{opt.username}
+                        {formatHandle(opt.username)}
                       </span>
                       {irrelevant && <IrrelevantBadge />}
                       {offCampaign && <OffCampaignBadge />}
@@ -1911,7 +1911,7 @@ function UnmatchedTab({
                       )}
                       {post && <PlatformIcon platform={post.platform} />}
                       <span className="text-themed truncate max-w-[80px]">
-                        @{post?.username ?? "?"}
+                        {formatHandle(post?.username ?? "?")}
                       </span>
                     </span>
                   );
@@ -1954,7 +1954,7 @@ function UnmatchedTab({
                   )}
                   <PlatformIcon platform={pl} />
                   <span className="text-themed truncate max-w-[80px]">
-                    @{post?.username ?? "?"}
+                    {formatHandle(post?.username ?? "?")}
                   </span>
                   <button
                     type="button"
@@ -2377,7 +2377,7 @@ function PostCard({
           >
             <div className="flex items-center gap-1.5 mb-0.5">
               <PlatformIcon platform={post.platform} />
-              <span className="text-xs font-medium text-themed truncate">@{post.username}</span>
+              <span className="text-xs font-medium text-themed truncate">{formatHandle(post.username)}</span>
               {irrelevant && (
                 <IrrelevantBadge
                   by={

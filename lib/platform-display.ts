@@ -24,6 +24,23 @@ function cleanUsername(username: string): string {
 }
 
 /**
+ * The ONE way to render a handle to a user. Strips any leading "@"s and
+ * surrounding whitespace, then puts exactly one "@" back.
+ *
+ * YouTube's own handle format INCLUDES the "@", so some ConnectedAccount rows
+ * store "@name" while every other platform stores "name". Prepending "@" in
+ * the UI turned those into "@@name". Display-only: never normalize the stored
+ * column, which `lib/accounts/retire-superseded.ts` matches on.
+ *
+ * Empty / null / "@" alone yield "" so a caller renders nothing rather than a
+ * lone "@".
+ */
+export function formatHandle(username: string | null | undefined): string {
+  const bare = (username ?? "").trim().replace(/^@+/, "").trim();
+  return bare ? `@${bare}` : "";
+}
+
+/**
  * True when an Instagram media id can be turned into a working
  * `instagram.com/reel/{id}/` URL — i.e. it LOOKS like a shortcode
  * (alphanumeric/`-`/`_`, with at least one letter). The Graph API's NUMERIC

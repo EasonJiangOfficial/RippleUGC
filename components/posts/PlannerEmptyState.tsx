@@ -26,6 +26,7 @@ import { ArrowRight, Check, Circle, Sparkles } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
+import { formatHandle } from "@/lib/platform-display";
 
 // ─── First-run checklist ────────────────────────────────────────────────────
 
@@ -209,7 +210,7 @@ export function TrendingInspirationStrip() {
                 )}
               </div>
               <div className="truncate px-2 py-1.5 text-left text-[11px] text-themed-muted">
-                {item.creatorHandle ? `@${item.creatorHandle}` : "Trending"}
+                {item.creatorHandle ? `${formatHandle(item.creatorHandle)}` : "Trending"}
               </div>
             </Link>
             );
