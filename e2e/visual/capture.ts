@@ -769,6 +769,13 @@ const SURFACES: Surface[] = [
     slug: "phase-pills",
     path: "/review/harness/phase-pills",
   },
+  // Posting maintenance mode, client half. Paused vs live, side by side: the
+  // gated publish control must read as unavailable and stay READABLE, and the
+  // planning controls beside it must look untouched.
+  {
+    slug: "posting-paused-gate",
+    path: "/review/harness/posting-paused-gate",
+  },
   // Task #129 — targetless-row planner display (real PostPlannerTable).
   {
     slug: "planner-targetless-status",

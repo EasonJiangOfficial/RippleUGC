@@ -22,6 +22,11 @@ export default function HarnessIndex() {
         "Settings → What people see — Creators + Team members tabs, loaded vs load-FAILED (Save locked)",
     },
     {
+      href: "/review/harness/posting-paused-gate",
+      label:
+        "Posting paused — the client gate: publish controls disabled with a visible reason, planning controls untouched (paused vs live, side by side)",
+    },
+    {
       href: "/review/harness/phase-pills",
       label:
         "Planner phase pills — all six states on card + page, both themes (contrast)",
