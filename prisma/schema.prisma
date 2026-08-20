@@ -547,7 +547,7 @@ model User {
   /// to completion and is paid — flipping the setting must never strand an
   /// in-flight job or an editor's earnings. Pinned by
   /// lib/editor/__tests__/exclusivity.test.ts.
-  editorsExclusive Boolean     @default(false)
+  editorsExclusive Boolean @default(false)
 
   // ─── Creator Marketplace (auto-listing) ─────────────────────────────────────
   // Every CREATOR-role user appears in the public marketplace by default; their
@@ -1654,6 +1654,10 @@ model ScheduledPost {
   editTask           EditTask?
   // ULTRA Inc 8: durable Pause/Resume break log for this post's editing. Additive.
   editBreaks         EditBreak[]
+  /// THE MULTI-FILE HAND-OFF. Every raw clip, still and sound file the creator
+  /// sends their editor for THIS post. Additive relation field only: no column
+  /// on this table changes, and a post with no assets simply has none.
+  editAssets         PostEditAsset[]
   // Durable revision-iteration ledger (owner directive 2026-07-10): one row per
   // revision request against this post, regardless of source. Additive.
   revisionEvents     PostRevisionEvent[]
@@ -7737,4 +7741,66 @@ model EscrowKillSwitch {
   engagedAt DateTime?
 
   updatedAt DateTime @updatedAt
+}
+
+/// PostEditAsset — ONE file a creator handed their editor for one post.
+///
+/// ── Why this exists ────────────────────────────────────────────────────────
+/// The hand-off used to attach exactly ONE video: `ScheduledPost.videoId`, set
+/// by `SendClipsToEditorButton`'s `videoIdToAttach`. Real editing briefs are a
+/// handful of clips plus stills and a sound bed, so the single slot made the
+/// feature unusable for the job it names. The V2 branch modelled this correctly
+/// as `EditRequestAsset`; that model was removed from main along with the whole
+/// duplicate `EditRequest*` family. This is the same SHAPE rebuilt on the
+/// substrate main kept — the post — rather than a resurrected EditRequest.
+///
+/// STRICTLY ADDITIVE. `ScheduledPost.videoId` is untouched and still holds the
+/// creator's own footage / the file the publish path posts; `editedVideoId`
+/// still holds the editor's delivered cut. This table is the MATERIAL that goes
+/// the other way.
+///
+/// MONEY-FREE and METRIC-FREE by construction: there is no pay, earnings, view,
+/// like or comment column here, and nothing that writes these rows touches one.
+model PostEditAsset {
+  id              String    @id @default(cuid())
+  scheduledPostId String
+  /// IMAGE | VIDEO | AUDIO. A plain String, matching the `editorState` /
+  /// `reviewDecidedVia` precedent on ScheduledPost rather than minting a new
+  /// Postgres enum for three values the app already validates. The authority is
+  /// `editAssetKindFromMime` in lib/editing/edit-assets.ts, which derives the
+  /// kind from an ALLOWLISTED MIME type — no caller picks a kind by hand.
+  kind            String
+  /// The S3 key. Server-derived (`{userId}/edit-assets/{id}.{ext}`), never a
+  /// client string: `filename` below is display only.
+  storagePath     String
+  /// The creator's own filename, sanitized by `sanitizeEditAssetFilename`, so
+  /// the editor sees "b-roll-kitchen-2.mov" rather than an opaque id.
+  filename        String
+  /// The allowlisted MIME type, parameters stripped and lowercased.
+  contentType     String
+  /// Size in BYTES. Written at presign time from the size the client declared,
+  /// which S3 then BINDS INTO THE PRESIGNED SIGNATURE and enforces on the PUT —
+  /// so a row can never claim less than the object really is. Re-read from the
+  /// object's real `ContentLength` at confirm time (`headObject`) as
+  /// defence-in-depth. This column is what the per-post 1 GB total cap sums
+  /// over, which is why the cap is real here and was dead code on V2.
+  ///
+  /// `Int`, not `BigInt`: the per-file ceiling is 500 MB and the per-post
+  /// ceiling is 1 GB, both an order of magnitude inside Int32.
+  sizeBytes       Int
+  /// Display order in the editor's list, so a creator can say which clip comes
+  /// first. Defaulted, appended monotonically at presign time.
+  sortOrder       Int       @default(0)
+  /// Null until the object is confirmed present in storage (`headObject`
+  /// succeeded). A row created by presign that the client abandoned stays NULL,
+  /// is shown as "did not finish", and is NOT offered to the editor. It DOES
+  /// still count against the caps, deliberately: otherwise a client could mint
+  /// unlimited presigns and race the ceiling.
+  uploadedAt      DateTime?
+  createdAt       DateTime  @default(now())
+
+  post ScheduledPost @relation(fields: [scheduledPostId], references: [id], onDelete: Cascade)
+
+  /// The only read path: every asset on one post, in display order.
+  @@index([scheduledPostId, sortOrder])
 }

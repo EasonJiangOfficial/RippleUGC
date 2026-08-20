@@ -21,13 +21,33 @@
  */
 import type { ReactNode } from "react";
 import { Scissors } from "lucide-react";
+import { ClipsHandoffPanel } from "@/components/posts/ClipsHandoffPanel";
 import {
   RAW_CLIPS_AREA_TITLE,
   rawClipsAreaHint,
 } from "@/lib/editor/send-clips-copy";
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
 
-export function RawClipsArea({ children }: { readonly children: ReactNode }) {
+export function RawClipsArea({
+  children,
+  postId,
+  ensurePostId,
+}: {
+  readonly children: ReactNode;
+  /**
+   * The post the files hang off. When given, this area renders the FULL
+   * multi-file hand-off (drag and drop, mixed types, the per-post send toggle)
+   * with `children` as the send control inside it.
+   *
+   * Optional so the surfaces that have not been given a post id yet keep
+   * rendering exactly what they render today: the heading plus the control.
+   * Owner 2026-08-19: *"theres not even an option to drag files to upload to
+   * send to editor"* — a caller that omits this still has that gap, so pass it.
+   */
+  readonly postId?: string | null;
+  /** Creates the post on demand for a draft that does not exist yet. */
+  readonly ensurePostId?: () => Promise<string | null>;
+}) {
   const access = useSendClipsAccess();
   if (access.status !== "ready") return null;
   if (!access.autoEditingEnabled) return null;
@@ -43,7 +63,13 @@ export function RawClipsArea({ children }: { readonly children: ReactNode }) {
       <p className="mt-0.5 mb-2 text-xs text-themed-dim">
         {rawClipsAreaHint(access.editorName)}
       </p>
-      {children}
+      {postId === undefined ? (
+        children
+      ) : (
+        <ClipsHandoffPanel postId={postId} ensurePostId={ensurePostId}>
+          {children}
+        </ClipsHandoffPanel>
+      )}
     </section>
   );
 }
