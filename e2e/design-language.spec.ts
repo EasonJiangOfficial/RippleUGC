@@ -99,6 +99,10 @@ test.describe('design-language harness page', () => {
   test('the planner table really scrolls sideways inside its own frame on a phone', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto(PAGE);
+    // Same settle as the sibling tests above: dev-server streaming can leave a
+    // second, hidden copy of the tree mid-hydration, which makes .dl-tablewrap
+    // resolve to two elements — one of them not yet visible.
+    await page.waitForLoadState('networkidle');
 
     const frame = page.locator('.dl-tablewrap');
     await expect(frame).toBeVisible();
@@ -314,4 +318,96 @@ test.describe('design-language harness page — the motion the page promises rea
     }, running.name);
     expect(frames).toBeGreaterThanOrEqual(2);
   });
+});
+
+/**
+ * Section 06 prints "Row 3 is selected: Klein at 8% with a 2px Klein edge —
+ * the only color spent on 147 rows."
+ *
+ * `design-language-selected-row.test.tsx` holds the markup to that sentence:
+ * exactly one row carries `.dl-row-sel`, and it is the row the caption names.
+ * What jsdom cannot answer is whether that class PAINTS. The two rules that
+ * implement it live in the injected sheet:
+ *
+ *   .dl-table tbody tr.dl-row-sel { background: var(--dl-sel); box-shadow: inset 2px 0 0 var(--dl-accent); }
+ *   .dl-root.dark .dl-table tbody tr.dl-row-sel { box-shadow: inset 2px 0 0 var(--dl-link); }
+ *
+ * and every way they can fail is a cascade question. `--dl-sel` unset resolves
+ * to nothing and the row paints like its neighbours. A `background` on
+ * `.dl-table tbody tr` written later wins on source order at equal
+ * specificity. In the dark, the Day rule's `--dl-accent` (#002FA7) on the
+ * night-raised ground is a 2px edge nobody can see — which is exactly why the
+ * second rule exists, and exactly the sort of rule a refactor drops. All three
+ * leave the class, the markup and the sheet text intact, so every jsdom guard
+ * on this page stays green over a timetable with no selection visible on it.
+ *
+ * So ask the browser: is the marked row the ONE row that looks different.
+ */
+test.describe('design-language harness page — the selection is visible, not just classed', () => {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`${theme}: the marked planner row is the only row that paints differently`, async ({ page }) => {
+      await page.goto(`${PAGE}?theme=${theme}`);
+      await page.waitForLoadState('networkidle');
+
+      const rows = page.locator('table.dl-table tbody tr');
+      await expect(rows.first()).toBeVisible();
+
+      const painted = await rows.evaluateAll((els) =>
+        els.map((el, i) => {
+          const s = getComputedStyle(el);
+          return {
+            row: i + 1,
+            marked: el.classList.contains('dl-row-sel'),
+            background: s.backgroundColor,
+            shadow: s.boxShadow,
+          };
+        }),
+      );
+
+      // Precondition: the table is really laid out, and exactly one row is marked.
+      expect(painted.length).toBeGreaterThanOrEqual(8);
+      const marked = painted.filter((r) => r.marked);
+      expect(marked).toHaveLength(1);
+
+      const others = painted.filter((r) => !r.marked);
+
+      // 1. The selection fill is real — a transparent `--dl-sel` would leave
+      //    the row reading exactly like the nine rows around it.
+      expect(marked[0].background).not.toBe(others[0].background);
+      // 2. ...and no unmarked row shares it, which is "the only color spent".
+      expect(others.map((r) => r.background).filter((b) => b === marked[0].background)).toEqual([]);
+
+      // 3. The 2px edge the caption promises, as an INSET shadow (section 10
+      //    kills offset plates), and painted in a colour — not `none`.
+      expect(marked[0].shadow).toMatch(/inset/);
+      expect(marked[0].shadow).toMatch(/2px/);
+      expect(others.map((r) => r.shadow).filter((s) => s !== 'none')).toEqual([]);
+
+      // 4. That edge has to be SEEABLE on the ground it sits on: WCAG 1.4.11
+      //    non-text contrast, which is the whole reason the dark theme
+      //    re-points it away from the Day fill.
+      const rgb = (v: string) => {
+        const m = /rgba?\(([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/.exec(v);
+        if (!m) throw new Error(`unreadable colour: ${v}`);
+        return [Number(m[1]), Number(m[2]), Number(m[3])];
+      };
+      const luminance = (c: number[]) =>
+        [0.2126, 0.7152, 0.0722].reduce((acc, k, i) => {
+          const s = c[i] / 255;
+          return acc + k * (s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4));
+        }, 0);
+
+      const ground = await page
+        .locator('table.dl-table')
+        .evaluate((el) => getComputedStyle(el.closest('.dl-tablewrap') ?? el).backgroundColor);
+      const la = luminance(rgb(marked[0].shadow));
+      const lb = luminance(rgb(ground));
+      const ratio = (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+      expect({ theme, visible: ratio >= 3, ratio: Number(ratio.toFixed(2)) }).toEqual({
+        theme,
+        visible: true,
+        ratio: Number(ratio.toFixed(2)),
+      });
+    });
+  }
 });
