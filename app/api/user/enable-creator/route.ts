@@ -31,7 +31,7 @@
  * handled everywhere like admin-override) and trialDecisionMade=true, so
  * effectivePlan resolves to MAX and NEVER demotes at trial-end. A REAL Stripe
  * payer keeps their billing untouched; an already operator-provisioned row
- * (a sentinel sub, or ULTRA/ADMIN) is left as-is so a grant is never clobbered
+ * (a sentinel sub, or ADMIN) is left as-is so a grant is never clobbered
  * or downgraded (see decideCreatorPlacement). The write is a WHERE-guarded
  * optimistic-lock `updateMany` so a concurrent Stripe webhook that installs a
  * real subscription between our read and this write can never be overwritten;

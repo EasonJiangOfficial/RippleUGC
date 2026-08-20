@@ -1,16 +1,14 @@
 /**
- * VA approval queue — the read model for `/va/approvals` (Ultra Inc 4, plan §3
- * Phase 1). Lists every held post (PENDING_APPROVAL) of the creators assigned to
- * the acting VA.
+ * VA approval queue — the read model for `/va/approvals`. Lists every held post
+ * (PENDING_APPROVAL) of the creators assigned to the acting VA, on ANY plan.
  *
- * PRODUCT MODEL (owner): the Ultra tier is Ripple's own creator offer, unrelated
- * to brands — the VA approves an assigned creator's posts whether or not they're
- * brand-sponsored (the creator only films; the VA + editors handle the rest). So
- * the queue is scoped by ROSTER, not by brand shape: any held, editor-finished
- * cut of an assigned creator appears. Each row carries `isBrandSponsored` so the
- * card can render the brand affordances (send-to-brand, brand chip, contact note)
- * ONLY for genuine brand-sponsored posts and drop them for the creator's own /
- * community posts.
+ * PRODUCT MODEL (owner): the VA approves an assigned creator's posts whether or
+ * not they're brand-sponsored (the creator films; the VA + editors handle the
+ * rest). So the queue is scoped by ROSTER, not by brand shape and not by plan:
+ * any held, editor-finished cut of an assigned creator appears. Each row carries
+ * `isBrandSponsored` so the card can render the brand affordances (send-to-brand,
+ * brand chip, contact note) ONLY for genuine brand-sponsored posts and drop them
+ * for the creator's own / community posts.
  *
  * SECURITY / IDOR: the query is scoped to `userId ∈ creatorIds` (the exact
  * assignment set from requireVa). An empty scope returns [] without touching
@@ -23,7 +21,6 @@
 import { prisma } from "@/lib/prisma";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
-import { ULTRA_MANAGED_PLAN } from "@/lib/ultra/managed";
 
 /** Signed-URL TTL for the preview + the shareable "send to brand" link (10 min). */
 const PREVIEW_TTL_SECONDS = 600;
@@ -105,18 +102,11 @@ export async function getVaApprovalQueue(
       // DONE is an editorState value).
       creativePhase: "FEEDBACK",
       editorState: "DONE",
-      // ROSTER-scoped only. The Ultra tier is Ripple's own creator offer, so the
-      // VA sees EVERY held post of their assigned creators — brand-sponsored or
-      // not (the old `campaign: { brandId, brand.orgType }` brand filter is
-      // retired; `isBrandSponsored` per row drives the card's brand affordances).
+      // ROSTER-scoped only: the VA sees EVERY held post of their assigned
+      // creators — brand-sponsored or not. `isBrandSponsored` per row drives the
+      // card's brand affordances. There is NO plan fence: the queue admits any
+      // creator on the VA's roster, on any plan.
       userId: { in: [...creatorIds] },
-      // DEFENSE-IN-DEPTH plan fence: the queue is a Ripple/Ultra surface, so a
-      // creator who has since dropped off the ULTRA plan disappears here even if
-      // a stale VaAssignment persists. Safe (never hides a legitimate post):
-      // VaAssignment creation already rejects a non-ULTRA creator
-      // (app/api/admin/ultra/va-assignments/route.ts), so every assigned creator
-      // in scope is ULTRA at assignment time; this only drops a LATER downgrade.
-      user: { plan: ULTRA_MANAGED_PLAN },
     },
     orderBy: { scheduledAt: "asc" },
     take: MAX_ROWS,

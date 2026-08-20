@@ -74,9 +74,6 @@ export async function POST(
   }
 
   try {
-    // B1: the ULTRA self-serve-plan-checkout guard (assertSelfServePlanCheckoutAllowed)
-    // is deliberately NOT applied here — this is a one-time $50 Portfolio Maker
-    // charge, a different product/buyer that an Ultra creator is allowed to buy.
     const session = await getStripe().checkout.sessions.create({
       mode: "payment",
       allow_promotion_codes: true,

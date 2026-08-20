@@ -389,49 +389,4 @@ describe("getPlanStatus", () => {
     expect(status!.uploads.today).toBe(4);
   });
 
-  // ── isUltra — drives the Drive READY-folder field (DriveReadyFolderField) ──
-  // Regression coverage for the seam that produces the value: nothing
-  // previously asserted on this field, so a future edit could silently drop
-  // or mis-derive it (component tests only inject isUltra as a prop and can't
-  // catch that).
-  describe("isUltra", () => {
-    it("is true when the effective (and stored) plan is ULTRA", async () => {
-      mockUserFindUnique.mockResolvedValue(userRow({ plan: "ULTRA" }));
-
-      const status = await getPlanStatus("u1");
-
-      expect(status!.plan).toBe("ULTRA");
-      expect(status!.isUltra).toBe(true);
-    });
-
-    it.each(["FREE", "PRO", "MAX", "ADMIN"] as const)(
-      "is false for every non-ULTRA effective plan (%s)",
-      async (plan) => {
-        mockUserFindUnique.mockResolvedValue(userRow({ plan }));
-
-        const status = await getPlanStatus("u1");
-
-        expect(status!.plan).toBe(plan);
-        expect(status!.isUltra).toBe(false);
-      },
-    );
-
-    it("follows the EFFECTIVE plan, not the stored plan: an active-trial FREE user (effective MAX) is not Ultra", async () => {
-      // Stored plan is FREE; an active trial upgrades the EFFECTIVE plan to
-      // MAX (isPro/isMax become true). isUltra must NOT piggyback on that
-      // upgrade — trials never grant Ultra, so isUltra stays false even
-      // though isPro/isMax flip true from the very same `plan` variable.
-      mockUserFindUnique.mockResolvedValue(
-        userRow({ trialEndsAt: new Date("2026-06-09T12:00:00.000Z") }),
-      );
-
-      const status = await getPlanStatus("u1");
-
-      expect(status!.storedPlan).toBe("FREE");
-      expect(status!.plan).toBe("MAX");
-      expect(status!.isPro).toBe(true);
-      expect(status!.isMax).toBe(true);
-      expect(status!.isUltra).toBe(false);
-    });
-  });
 });

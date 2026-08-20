@@ -5,7 +5,7 @@
  *
  * ORG-STAFF PARITY (#179): Editor/VA team seats are authorized by
  * `BrandTeamMember` rows (see lib/editor/session.ts, lib/va/session.ts) —
- * never by `User.plan === ULTRA`. Coaching accounts provisioned for staff
+ * never by creator plan tier. Coaching accounts provisioned for staff
  * (`User.isCoachingAccount`) stay on FREE with no trial gate; their org role
  * grants workspace access independently of creator plan tiers.
  */
@@ -26,7 +26,7 @@ import { requireSession } from "@/lib/session";
 import { planForPriceId, stripe } from "@/lib/stripe";
 import { needsTrialDecision } from "@/lib/trial-gate";
 
-export type Plan = "FREE" | "PRO" | "MAX" | "ULTRA" | "ADMIN";
+export type Plan = "FREE" | "PRO" | "MAX" | "ADMIN";
 
 /**
  * Sentinel `stripeSubscriptionId` written by the admin PATCH route when an
@@ -80,7 +80,6 @@ export const PLAN_LIMITS = {
   FREE: MARKETED_PLAN_LIMITS.free,
   PRO: MARKETED_PLAN_LIMITS.pro,
   MAX: MARKETED_PLAN_LIMITS.max,
-  ULTRA: MARKETED_PLAN_LIMITS.ultra,
   ADMIN: ADMIN_LIMIT,
 } as const satisfies Record<Plan, PlanLimit>;
 
@@ -112,9 +111,8 @@ export const EFFECTIVE_PLAN_SELECT = {
 } as const;
 
 export function effectivePlan(user: EffectivePlanUser): Plan {
-  // ADMIN + ULTRA are operator-granted tiers, never trial-downgraded — pass them
-  // through as-is (ULTRA is apply-approved, not a Stripe self-serve plan).
-  if (user.plan === "ADMIN" || user.plan === "ULTRA") return user.plan;
+  // ADMIN is an operator-granted tier, never trial-downgraded — pass it through.
+  if (user.plan === "ADMIN") return user.plan;
   // Registration sets plan="MAX" and it is NEVER auto-downgraded, so without
   // this an expired trial would fall through to `user.plan` (= "MAX") and keep
   // free MAX access everywhere (every gate keys off effectivePlan). A user who
@@ -127,12 +125,12 @@ export function effectivePlan(user: EffectivePlanUser): Plan {
 
 /**
  * The tiers that unlock a marketed MAX-level feature. ADMIN counts as allowed
- * (unlimited operator tier); ULTRA is above MAX. Single source of truth for the
+ * (unlimited operator tier). Single source of truth for the
  * "MAX or better" membership test used by session-based (requireMaxUser) and
  * sessionless (e.g. the shared-feedback poster) gates alike, so the set can
  * never drift between call sites.
  */
-export const MAX_TIER_PLANS: readonly Plan[] = ["MAX", "ULTRA", "ADMIN"];
+export const MAX_TIER_PLANS: readonly Plan[] = ["MAX", "ADMIN"];
 
 /** True when an already-resolved effective plan may use a MAX-tier feature. */
 export function isMaxTierPlan(plan: Plan): boolean {
@@ -146,7 +144,7 @@ export function isMaxTierPlan(plan: Plan): boolean {
  * every tick) tests membership against the same list the creation-time route
  * guard uses, and the two can never drift out of sync.
  */
-export const PRO_TIER_PLANS: readonly Plan[] = ["PRO", "MAX", "ULTRA", "ADMIN"];
+export const PRO_TIER_PLANS: readonly Plan[] = ["PRO", "MAX", "ADMIN"];
 
 /** True when an already-resolved effective plan may use a Pro-tier feature. */
 export function isProTierPlan(plan: Plan): boolean {
@@ -398,10 +396,6 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
   const expectedPlan = user.plan;
 
   if (user.plan === "ADMIN") return { success: true };
-  // ULTRA mirrors the webhook policy: operator-granted, Stripe state never
-  // drives it. An Ultra creator holding a legacy real PRO/MAX sub must not be
-  // clobbered back by this sync (agent-flagged residual of the webhook fix).
-  if (user.plan === "ULTRA") return { success: true };
   // A FREE user with NO Stripe customer record has genuinely nothing to sync.
   // But a FREE user WITH a stripeCustomerId may have a real active subscription
   // we missed (dropped/delayed checkout webhook) — fall through to the active-sub
@@ -670,7 +664,7 @@ export async function requireMaxUser(): Promise<{
   userId: string | null;
   error: NextResponse | null;
 }> {
-  return requirePlanAccess(["MAX", "ULTRA", "ADMIN"], "Max");
+  return requirePlanAccess(["MAX", "ADMIN"], "Max");
 }
 
 async function redirectIfMissingAccess(allowedPlans: readonly Plan[]): Promise<void> {
@@ -702,11 +696,11 @@ async function redirectIfMissingAccess(allowedPlans: readonly Plan[]): Promise<v
 }
 
 export async function redirectIfNotPro(): Promise<void> {
-  await redirectIfMissingAccess(["PRO", "MAX", "ULTRA", "ADMIN"]);
+  await redirectIfMissingAccess(["PRO", "MAX", "ADMIN"]);
 }
 
 export async function redirectIfNotMax(): Promise<void> {
-  await redirectIfMissingAccess(["MAX", "ULTRA", "ADMIN"]);
+  await redirectIfMissingAccess(["MAX", "ADMIN"]);
 }
 
 /** Returns the user's current plan status — used by the frontend. */
@@ -741,10 +735,8 @@ export async function getPlanStatus(userId: string) {
     trialDecisionMade: user.trialDecisionMade,
   });
   const isAdmin = plan === "ADMIN";
-  const isUltra = plan === "ULTRA";
-  // ULTRA sits above MAX, so it unlocks every Pro + Max gate.
-  const isPro = plan === "PRO" || plan === "MAX" || isUltra || isAdmin;
-  const isMax = plan === "MAX" || isUltra || isAdmin;
+  const isPro = plan === "PRO" || plan === "MAX" || isAdmin;
+  const isMax = plan === "MAX" || isAdmin;
   const trialUser = isTrialing && !user.stripeSubscriptionId;
   const limits = PLAN_LIMITS[plan];
   const postsToday = await countPostsCreatedToday(userId);
@@ -791,7 +783,6 @@ export async function getPlanStatus(userId: string) {
     planExpiresAt: user.planExpiresAt,
     isPro,
     isMax,
-    isUltra,
     isAdmin,
     trialUser,
     trialDecisionMade: user.trialDecisionMade,
@@ -854,16 +845,6 @@ export function impersonationViewPlanStatus() {
     planExpiresAt: null,
     isPro: true,
     isMax: true,
-    // A leader "viewing as" a creator is never an Ultra creator themselves —
-    // the view is read-only (middleware blocks non-GET), so failing closed to
-    // the non-Ultra rendering path (e.g. hiding the Drive READY-folder field)
-    // is correct. Explicit `false` rather than omitted: an absent field here
-    // reads as `undefined`, which happens to coerce the same way today, but a
-    // future strict consumer (`data.isUltra === true` instead of truthy-check)
-    // would silently misbehave on an omitted key. See isUltraCreator()
-    // (lib/drive/va-working-hours.ts) for the source-of-truth comparison this
-    // mirrors (`plan === "ULTRA"`).
-    isUltra: false,
     isAdmin: false,
     // Not a real trial — a leader viewing-as is not on a creator trial. Leaving
     // these false avoids the Sidebar rendering trial countdown CTAs over the

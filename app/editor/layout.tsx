@@ -26,7 +26,6 @@ import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import {
   LayoutDashboard,
-  ListChecks,
   UserCog,
   FolderOpen,
   Video,
@@ -50,7 +49,6 @@ const EDITOR_HOME = "/editor/dashboard";
 
 const EDITOR_NAV = [
   { name: "Dashboard", href: EDITOR_HOME, icon: LayoutDashboard },
-  { name: "Queue", href: "/editor/queue", icon: ListChecks },
   // Org content the editor maintains for the org that employs them (owner
   // directive 2026-08-19) — the SAME library and builder the leader uses.
   { name: "Resources", href: "/editor/resources", icon: FolderOpen },

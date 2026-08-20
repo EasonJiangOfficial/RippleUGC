@@ -15,7 +15,7 @@
  *     one-line "here's today's video for {brand}" message and stamps
  *     vaSentToBrandAt (shows the per-campaign brand-contact note + a
  *     "Sent ✓ / Waiting Nh" chip).
- * For an ULTRA creator's OWN / community post (no brand) those affordances are
+ * For a creator's OWN / community post (no brand) those affordances are
  * hidden — the Ultra tier is Ripple's own creator offer, so the VA simply
  * approves or requests changes without any brand hand-off.
  *
@@ -201,7 +201,7 @@ export function VaBrandApprovalCard({
           )}
         </p>
 
-        {/* Send-to-brand affordance — brand-sponsored posts only. An ULTRA
+        {/* Send-to-brand affordance — brand-sponsored posts only. A
             creator's own / community post has no brand to hand off to, so the
             VA simply approves or requests changes below. */}
         {post.isBrandSponsored && (

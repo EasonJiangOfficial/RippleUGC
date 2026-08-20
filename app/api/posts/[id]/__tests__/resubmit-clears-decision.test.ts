@@ -71,7 +71,6 @@ vi.mock("@/lib/queue", () => ({
   enqueuePostReminder: vi.fn(),
 }));
 vi.mock("@/lib/va/warmup-reminder", () => ({
-  cancelVaWarmupReminderJobs: vi.fn(),
   scheduleVaWarmupRemindersForUltraPost: vi.fn(),
 }));
 vi.mock("@/lib/redis-pubsub", () => ({ publishPostEvent: vi.fn() }));

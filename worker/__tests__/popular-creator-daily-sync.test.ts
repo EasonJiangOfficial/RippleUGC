@@ -396,7 +396,7 @@ describe("syncCreator", () => {
   it("accepts a creator linked to an ACTIVE campaign regardless of the campaign owner's plan (guard is plan-agnostic by design — see ELIGIBLE_CAMPAIGN_LINK_WHERE's doc comment)", async () => {
     // The fixture/mock can't itself evaluate a real `user.plan` filter (there
     // isn't one in ELIGIBLE_CAMPAIGN_LINK_WHERE) — this test documents the
-    // INTENT: a non-Ultra (e.g. FREE-plan-owned) active campaign link must
+    // INTENT: a FREE-plan-owned active campaign link must
     // still count, unlike a stricter script-drop-mirror predicate would.
     prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
       creator({

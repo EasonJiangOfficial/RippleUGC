@@ -36,11 +36,6 @@ export interface PortfolioOwnerPlan {
  */
 export function isFreePortfolioPlan(owner: PortfolioOwnerPlan): boolean {
   if (owner.adminRole === "ADMIN" || owner.plan === "ADMIN") return true;
-  // ULTRA is strictly above MAX and always operator-granted (apply-only,
-  // often carrying the admin-override sentinel instead of a real sub id) —
-  // free portfolio, no real-sub requirement (that check only exists to
-  // exclude the self-serve MAX trial).
-  if (owner.plan === "ULTRA") return true;
   return (
     owner.plan === "MAX" &&
     isRealStripeSubscriptionId(owner.stripeSubscriptionId)

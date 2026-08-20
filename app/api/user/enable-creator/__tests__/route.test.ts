@@ -16,7 +16,7 @@
  *  - An allowed enable on a non-payer row writes plan=MAX + the dual-account
  *    sentinel + trialDecisionMade via a WHERE-guarded updateMany (never demotes).
  *  - A REAL sub_ payer is enabled but billing is left untouched (no plan write).
- *  - An operator-provisioned row (sentinel / ULTRA / ADMIN) is enabled without a
+ *  - An operator-provisioned row (sentinel / ADMIN) is enabled without a
  *    plan rewrite (never downgraded).
  *  - The optimistic-lock fallback (updateMany matched 0 rows) re-reads and still
  *    lands on the correct outcome — never a bare enable with no uplift.
@@ -306,13 +306,6 @@ describe("POST — operator-provisioned row: enabled without a plan rewrite (nev
     const call = mockUserUpdate.mock.calls[0][0] as { data: Record<string, unknown> };
     expect(Object.keys(call.data)).toEqual(["isCreatorEnabled"]);
   }
-
-  it("ULTRA (no sub) → flag only, plan NOT rewritten to MAX", async () => {
-    mockUserFindUnique.mockResolvedValue(
-      dbUser({ plan: "ULTRA", role: "BRAND", stripeSubscriptionId: null }),
-    );
-    await expectFlagOnlyMaxGranted();
-  });
 
   it("ADMIN (no sub) → flag only", async () => {
     mockUserFindUnique.mockResolvedValue(
@@ -639,7 +632,7 @@ describe("POST — 500 on DB failure (explicit, not a throw)", () => {
 describe("cross-tenant / privilege — caller can only ever touch their OWN row", () => {
   it("reads (user + memberships) and writes are keyed to the SESSION id, never a body id", async () => {
     mockUserFindUnique.mockResolvedValue(
-      dbUser({ plan: "ULTRA", role: "BRAND" }),
+      dbUser({ plan: "ADMIN", role: "BRAND" }),
     );
     await POST();
     const readCall = mockUserFindUnique.mock.calls[0][0] as { where: { id: string } };
@@ -659,7 +652,7 @@ describe("cross-tenant / privilege — caller can only ever touch their OWN row"
       userId: "acted-as-3",
       error: null,
     });
-    mockUserFindUnique.mockResolvedValue(dbUser({ plan: "ULTRA", role: "BRAND" }));
+    mockUserFindUnique.mockResolvedValue(dbUser({ plan: "ADMIN", role: "BRAND" }));
     await POST();
     expect(mockUserFindUnique).toHaveBeenCalledWith({
       where: { id: "acted-as-3" },

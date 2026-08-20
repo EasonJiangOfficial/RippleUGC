@@ -1,31 +1,36 @@
 /**
- * lib/ultra/va-profile-contract.ts — the SHARED admin-payload contract for the
- * ULTRA VaProfile shift editor (Inc 5, plan §2.4).
+ * lib/va/shift-profile.ts — the VaProfile shift contract shared by the two
+ * writers/readers of `VaProfile.workingHours`:
  *
- * WHY THIS LIVES IN `lib/` (not a component): the admin editor MUST write EXACTLY
- * the `workingHours` JSON shape that dispatch parses, or dispatch THROWS. The
- * source of truth for the parse is `workingHoursSchema` + `buildShiftProfile` in
- * `lib/ultra/schedule-context.ts`. This module mirrors that object schema and
- * ADDS the hard-constraint refinements the parser deliberately lacks (the parser
- * relies on `mergeBreaks` to clamp malformed breaks silently; the admin write
- * must REJECT them up front so a human sees the error).
+ *   - GET  /api/va/profile                     (the VA's own read-only hours card)
+ *   - PUT  /api/brand/team/vas/[vaId]/shift    (the brand-manager shift editor)
  *
- * Contract enforced here (all times are "HH:MM" 24h STRINGS, never minutes):
- *   { start, end, breaks: [{ start, end }], prePostScrollMin?, postPostScrollMin? }
- *   - start < end                                   (same as the parser)
- *   - each break start < end                        (parser does NOT enforce)
- *   - each break within [start, end]                (parser does NOT enforce)
- *   - breaks non-overlapping                         (parser silently merges)
- *   - prePostScrollMin/postPostScrollMin: positive int, or omitted (never 0/null)
- *   - timezone: a valid IANA zone (separate top-level column, NOT in workingHours)
+ * Two schemas on purpose:
+ *   - {@link adminWorkingHoursSchema} is the WRITE contract. It adds the
+ *     hard refinements a human editor must be told about up front (break inside
+ *     the shift, breaks non-overlapping) rather than having them silently
+ *     clamped.
+ *   - the internal lenient parser behind {@link buildShiftProfile} is the READ
+ *     contract. `workingHours: null` is the ONLY legal fallback (default
+ *     09:00–17:00). A PRESENT-but-MALFORMED value THROWS rather than falling
+ *     back, so a misconfiguration surfaces instead of being scheduled around.
  *
- * `workingHours: null` is the ONLY legal fallback (default 09:00–17:00). The
- * editor writes either a fully-valid object OR explicit null — never {} or a
- * partial.
+ * All times are "HH:MM" 24h STRINGS on the wire, minutes-from-midnight in the
+ * resolved profile. `timezone` is a separate column, never inside workingHours.
  */
 import { z } from "zod";
+import {
+  VA_MIN_GAP,
+  WARMUP_PRE,
+  WARMUP_POST,
+  type VaShiftProfile,
+} from "@/lib/va/schedule";
 
-/** HH:MM (24h), 00:00–23:59 — identical regex to the dispatch parser. */
+const DEFAULT_TIMEZONE = "America/Los_Angeles";
+const DEFAULT_SHIFT_START_MIN = 9 * 60; // 09:00
+const DEFAULT_SHIFT_END_MIN = 17 * 60; // 17:00
+
+/** HH:MM (24h), 00:00–23:59. */
 const HHMM = z
   .string()
   .regex(/^([01]\d|2[0-3]):([0-5]\d)$/, "expected HH:MM (24h)");
@@ -50,10 +55,7 @@ const breakSchema = z
     message: "break start must precede its end",
   });
 
-/**
- * The admin working-hours object schema: the dispatch parser's shape PLUS the
- * per-break refinements the parser omits. Emits `breaks: []` when omitted.
- */
+/** The WRITE contract: shape + the refinements the lenient reader omits. */
 export const adminWorkingHoursSchema = z
   .object({
     start: HHMM,
@@ -124,13 +126,11 @@ export function isValidIanaTimezone(tz: string): boolean {
 }
 
 /**
- * The shift body WITHOUT a `vaUserId` — the shape a per-VA route where the
- * target is already fixed by the URL path accepts (e.g. the brand-manager
- * editor `PUT /api/brand/team/vas/[vaId]/shift`). Keeping the target OUT of the
- * body is deliberate: the route resolves the VA from the authenticated,
- * server-scoped path segment, so a client can never smuggle a different
- * `vaUserId` past the seat/org fence. Same `timezone` + `workingHours` contract
- * as the admin writer, so both surfaces persist an identical dispatch-safe shape.
+ * The shift body for a route whose target VA is already fixed by the URL path
+ * (`PUT /api/brand/team/vas/[vaId]/shift`). Keeping the target OUT of the body
+ * is deliberate: the route resolves the VA from the authenticated, server-scoped
+ * path segment, so a client can never smuggle a different `vaUserId` past the
+ * seat/org fence.
  */
 export const vaShiftBodySchema = z.object({
   timezone: z
@@ -143,22 +143,9 @@ export const vaShiftBodySchema = z.object({
 export type VaShiftBody = z.infer<typeof vaShiftBodySchema>;
 
 /**
- * The full admin PUT payload for the VaProfile writer. `workingHours: null`
- * means "use the default 09:00–17:00 shift" (the only legal fallback). Extends
- * {@link vaShiftBodySchema} with the `vaUserId` the admin route carries in its
- * body (the admin editor is not path-scoped to one VA), so the two writers share
- * ONE validation source and can never drift.
- */
-export const vaProfilePayloadSchema = vaShiftBodySchema.extend({
-  vaUserId: z.string().min(1),
-});
-
-export type VaProfilePayload = z.infer<typeof vaProfilePayloadSchema>;
-
-/**
- * Map a validated admin working-hours object to the EXACT JSON persisted into
+ * Map a validated working-hours object to the EXACT JSON persisted into
  * `VaProfile.workingHours`. Omits `undefined` scroll overrides entirely (never
- * writes `0`/`null` — the parser requires positive ints or absence). Returns
+ * writes `0`/`null` — the reader requires positive ints or absence). Returns
  * `null` for the default-hours choice (caller writes `Prisma.DbNull`).
  */
 export function toWorkingHoursJson(
@@ -177,4 +164,72 @@ export function toWorkingHoursJson(
     out.postPostScrollMin = wh.postPostScrollMin;
   }
   return out;
+}
+
+/** The READ contract — lenient about break placement, strict about shape. */
+const workingHoursSchema = z
+  .object({
+    start: HHMM,
+    end: HHMM,
+    breaks: z
+      .array(z.object({ start: HHMM, end: HHMM }))
+      .optional()
+      .default([]),
+    prePostScrollMin: z.number().int().positive().optional(),
+    postPostScrollMin: z.number().int().positive().optional(),
+  })
+  .refine((d) => hhmmToMinutes(d.start) < hhmmToMinutes(d.end), {
+    message: "shift start must precede shift end",
+  });
+
+/**
+ * Build the VaShiftProfile from a PRESENT VaProfile row.
+ *
+ * `workingHours: null` is the ONLY allowed fallback: a configured VA that
+ * intentionally uses the global/default 09:00–17:00 shift (warmup PRE 10 /
+ * POST 5). A PRESENT-but-MALFORMED `workingHours` JSON (bad shape, start >= end,
+ * or an out-of-range HH:MM like "25:00") is a real misconfiguration and THROWS
+ * rather than falling back.
+ */
+export function buildShiftProfile(row: {
+  timezone: string;
+  workingHours: unknown;
+}): VaShiftProfile {
+  const timezone = row.timezone ?? DEFAULT_TIMEZONE;
+
+  // Only null → default hours. Do NOT default on a malformed value.
+  if (row.workingHours == null) {
+    return {
+      timezone,
+      shiftStartMin: DEFAULT_SHIFT_START_MIN,
+      shiftEndMin: DEFAULT_SHIFT_END_MIN,
+      breaks: [],
+      vaMinGapMin: VA_MIN_GAP,
+      warmupPreMin: WARMUP_PRE,
+      warmupPostMin: WARMUP_POST,
+    };
+  }
+
+  const parsed = workingHoursSchema.safeParse(row.workingHours);
+  if (!parsed.success) {
+    throw new Error(
+      `malformed VaProfile.workingHours: ${parsed.error.issues
+        .map((i) => i.message)
+        .join("; ")}`,
+    );
+  }
+
+  const wh = parsed.data;
+  return {
+    timezone,
+    shiftStartMin: hhmmToMinutes(wh.start),
+    shiftEndMin: hhmmToMinutes(wh.end),
+    breaks: wh.breaks.map((b) => ({
+      startMin: hhmmToMinutes(b.start),
+      endMin: hhmmToMinutes(b.end),
+    })),
+    vaMinGapMin: VA_MIN_GAP,
+    warmupPreMin: wh.prePostScrollMin ?? WARMUP_PRE,
+    warmupPostMin: wh.postPostScrollMin ?? WARMUP_POST,
+  };
 }

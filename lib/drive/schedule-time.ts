@@ -1,5 +1,4 @@
 import { buildEvenSpreadCustomTimes } from "./custom-times";
-import type { VaWorkingHours } from "./va-working-hours";
 
 /**
  * Schedule-time computation for the Google Drive auto-poster.
@@ -234,6 +233,14 @@ export { zonedWallTimeToUtc };
  * @param occupiedSlotKeys Epoch-minute keys (see {@link slotKey}) of posts
  *   that already reserve a slot for this campaign. Custom mode only.
  */
+/** Parse "HH:MM" with a real range check. Returns null for any invalid value. */
+function parseHm(time: string): { hour: number; minute: number } | null {
+  const [h, m] = time.split(":").map(Number);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
+  if (h < 0 || h > 23 || m < 0 || m > 59) return null;
+  return { hour: h, minute: m };
+}
+
 export function getNextScheduleTime(
   customTimes: string | null,
   scheduleInterval: number | null,
@@ -403,134 +410,4 @@ export function getNextScheduleTime(
   }
   // Otherwise: 30 minutes from the last scheduled post.
   return new Date(lastMs + 30 * 60 * 1000);
-}
-
-// ─── VA schedule (ULTRA managed tier) ───────────────────────────────────────
-
-const WEEKDAY_SHORT_TO_ISO: Record<string, number> = {
-  Mon: 1,
-  Tue: 2,
-  Wed: 3,
-  Thu: 4,
-  Fri: 5,
-  Sat: 6,
-  Sun: 7,
-};
-
-/** ISO weekday (1=Mon … 7=Sun) for a calendar date in an IANA timezone. */
-function isoWeekdayInZone(cal: CalendarDate, timeZone: string): number {
-  const noon = zonedWallTimeToUtc(cal, 12, 0, timeZone);
-  const short = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    weekday: "short",
-  }).format(noon);
-  return WEEKDAY_SHORT_TO_ISO[short] ?? 1;
-}
-
-function parseHm(time: string): { hour: number; minute: number } | null {
-  const [h, m] = time.split(":").map(Number);
-  if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
-  if (h < 0 || h > 23 || m < 0 || m > 59) return null;
-  return { hour: h, minute: m };
-}
-
-/**
- * Evenly spaced wall-clock slots between VA working-hours start and end.
- * First slot at start, last at end (inclusive) when dailyVideos > 1.
- */
-export function buildVaSlotTimes(
-  dailyVideos: number,
-  workingHours: Pick<VaWorkingHours, "start" | "end">,
-): Array<{ hour: number; minute: number }> {
-  if (dailyVideos <= 0) return [];
-  const start = parseHm(workingHours.start);
-  const end = parseHm(workingHours.end);
-  if (!start || !end) return [];
-  const startMin = start.hour * 60 + start.minute;
-  const endMin = end.hour * 60 + end.minute;
-  const windowMin = endMin - startMin;
-  if (windowMin <= 0) return [];
-
-  if (dailyVideos === 1) return [start];
-
-  const slots: Array<{ hour: number; minute: number }> = [];
-  for (let i = 0; i < dailyVideos; i++) {
-    const min = startMin + Math.round((windowMin * i) / (dailyVideos - 1));
-    slots.push({ hour: Math.floor(min / 60), minute: min % 60 });
-  }
-  return slots;
-}
-
-export interface GetNextScheduleTimeForVAArgs {
-  timezone: string;
-  workingHours: VaWorkingHours;
-  dailyVideos: number;
-  now: Date;
-  /**
-   * ALL of the VA's reserved instants across every managed creator/campaign.
-   * Used ONLY for the VA-wide guard that never double-books the VA at one
-   * minute across campaigns (Inc 5b cap-starvation split, plan gotcha C.7).
-   */
-  vaGlobalScheduled: readonly Date[];
-  /**
-   * ONLY this campaign's reserved instants (a subset of vaGlobalScheduled).
-   * Used ONLY for the per-campaign daily cap so a busy VA (posts from OTHER
-   * creators/campaigns) can never starve THIS campaign's remaining quota.
-   */
-  campaignOccupied: readonly Date[];
-}
-
-/**
- * Next open slot for a ULTRA drive import — evenly spaced across the VA's
- * working window in their IANA timezone. Skips non-working days, past times
- * (5-min publish buffer), and minute-level conflicts with existing posts.
- *
- * Inc 5b split (plan gotcha C.7): the per-campaign daily cap counts ONLY this
- * campaign's posts (`campaignOccupied`), while the minute-level double-booking
- * guard is VA-wide (`vaGlobalScheduled`). Merging them (the pre-Inc-5b bug) let
- * another campaign's post on a shared slot minute trip THIS campaign's cap with
- * zero of its own posts placed. The two sets are NEVER re-merged.
- */
-export function getNextScheduleTimeForVA(
-  args: GetNextScheduleTimeForVAArgs,
-): Date | null {
-  const { timezone, workingHours, dailyVideos, now, vaGlobalScheduled, campaignOccupied } =
-    args;
-  const perDayCap = Math.max(1, dailyVideos);
-  const slots = buildVaSlotTimes(dailyVideos, workingHours);
-  if (slots.length === 0) return null;
-
-  const workingDays = new Set(workingHours.days);
-  // Per-campaign cap set (THIS campaign only) vs VA-wide double-book set.
-  const campOcc = new Set(campaignOccupied.map(slotKey));
-  const vaOcc = new Set(vaGlobalScheduled.map(slotKey));
-  const minTimeMs = now.getTime() + 5 * 60 * 1000;
-  const startCal = calendarDate(now, timezone);
-
-  for (let dayOffset = 0; dayOffset < 366; dayOffset++) {
-    const cal = addDays(startCal, dayOffset);
-    if (!workingDays.has(isoWeekdayInZone(cal, timezone))) continue;
-
-    let filledToday = 0;
-    let firstOpen: Date | null = null;
-    for (const slot of slots) {
-      const candidate = zonedWallTimeToUtc(
-        cal,
-        slot.hour,
-        slot.minute,
-        timezone,
-      );
-      const key = slotKey(candidate);
-      // Per-campaign cap: ONLY this campaign's posts count toward the cap.
-      if (campOcc.has(key)) filledToday++;
-      // VA-wide: never place a second post at the same minute for this VA.
-      if (vaOcc.has(key)) continue;
-      if (firstOpen === null && candidate.getTime() >= minTimeMs) {
-        firstOpen = candidate;
-      }
-    }
-    if (filledToday >= perDayCap) continue;
-    if (firstOpen) return firstOpen;
-  }
-  return null;
 }

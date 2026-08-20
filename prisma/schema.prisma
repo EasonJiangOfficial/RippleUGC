@@ -20,10 +20,6 @@ enum Plan {
   FREE
   PRO
   MAX
-  // ULTRA = managed / done-for-you tier above MAX (apply-approved, not on public
-  // self-serve checkout). Operator-granted; effectivePlan passes it through and
-  // the Stripe webhook/reconciler never downgrade it.
-  ULTRA
   ADMIN
 }
 
@@ -724,10 +720,8 @@ model User {
   assignedBrand User?   @relation("UltraCreatorBrand", fields: [brandId], references: [id], onDelete: SetNull)
   ultraCreators User[]  @relation("UltraCreatorBrand")
 
-  ultraApplication      UltraApplication?
   vaAssignments         VaAssignment[]    @relation("VaAssignments")
   managedByVa           VaAssignment?     @relation("ManagedByVa")
-  vaInvites             VaInvite[]        @relation("VaInvites")
   // VA shift/timezone profile (one per VA human — see model VaProfile). The
   // grid scheduler anchors every warmup slot to this profile's shift.
   vaProfile             VaProfile?
@@ -749,8 +743,6 @@ model User {
   editorAssignmentOrg EditorAssignment[] @relation("EditorAssignmentOrg")
   // ULTRA shared editor POOL (Inc 6b): as a creator, the pool edit tasks minted
   // from your Ultra script rows; as an editor, the tasks you claimed. Additive.
-  editTasksAsCreator  EditTask[]         @relation("EditTaskCreator")
-  editTasksAsEditor   EditTask[]         @relation("EditTaskEditor")
   // ULTRA Inc 8: editing breaks this user took as the acting editor. Additive.
   editBreaks          EditBreak[]        @relation("EditBreakEditor")
   preferredEditorFor  BrandMembership[]  @relation("PreferredEditorMembership")
@@ -1098,7 +1090,6 @@ model Campaign {
   paymentOverrides      CreatorPaymentOverride[]
   niche                 Niche?                   @relation(fields: [nicheId], references: [id], onDelete: SetNull)
   sponsoredClicks       SponsoredCampaignClick[]
-  editTasks             EditTask[]
   campaignTrendAlerts   CampaignTrendAlert[]
   // Popular Creators admin shortcut — PublicCreator rows assigned to this
   // campaign via "Assign to campaign…" (lib/inspiration/popular-creators.ts).
@@ -1651,7 +1642,6 @@ model ScheduledPost {
   vaWarmupTasks      VaWarmupTask[]
   // ULTRA shared editor POOL (Inc 6b): the 1:1 claimable pool task minted from
   // this Ultra script row. Additive; null on every non-Ultra / pre-mint row.
-  editTask           EditTask?
   // ULTRA Inc 8: durable Pause/Resume break log for this post's editing. Additive.
   editBreaks         EditBreak[]
   /// THE MULTI-FILE HAND-OFF. Every raw clip, still and sound file the creator
@@ -6297,30 +6287,6 @@ model WeeklyGoal {
 
 // ─── ULTRA managed tier ───────────────────────────────────────────────────────
 
-enum UltraApplicationStatus {
-  PENDING
-  APPROVED
-  REJECTED
-  WAITLISTED
-}
-
-/// A creator's application to the ULTRA managed tier (one per user). Admin
-/// approves -> plan=ULTRA; capacity-bound waitlist ordered by appliedAt.
-model UltraApplication {
-  id                String                 @id @default(cuid())
-  userId            String                 @unique
-  status            UltraApplicationStatus @default(PENDING)
-  /// Applicant pitch / admin decision notes.
-  notes             String?                @db.Text
-  appliedAt         DateTime               @default(now())
-  reviewedAt        DateTime?
-  reviewedByAdminId String?
-
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([status, appliedAt])
-}
-
 /// ULTRA: a VA account managing a creator. A creator holds at most ONE VA
 /// (creatorUserId unique); a VA manages at most 3 creators — the 3-cap is
 /// enforced in the assignment route's serializable tx, not the schema.
@@ -6490,26 +6456,6 @@ model WarmupEntitlement {
   @@index([active])
 }
 
-/// ULTRA: magic-link invite for a creator's dedicated VA account.
-/// Raw tokens are NEVER stored (Inc 9 hardening): `tokenHash` is the SHA-256
-/// hex of the raw emailed token and is the ONLY lookup key; the legacy
-/// `token` column holds the same digest (kept NOT NULL @unique additively —
-/// backfilled by 20260708150000_ultra_inc9_va_invite_token_hash).
-model VaInvite {
-  id            String    @id @default(cuid())
-  token         String    @unique
-  tokenHash     String?   @unique
-  vaEmail       String
-  creatorUserId String
-  expiresAt     DateTime
-  acceptedAt    DateTime?
-  createdAt     DateTime  @default(now())
-
-  creator User @relation("VaInvites", fields: [creatorUserId], references: [id], onDelete: Cascade)
-
-  @@index([creatorUserId])
-}
-
 /// Links a team-staff EDITOR (a BrandTeamMember with role="EDITOR") to a
 /// specific STUDENT (a creator who is a BrandMembership of the SAME org). The
 /// relationship is many↔many within the org: a student may have several
@@ -6553,53 +6499,6 @@ model EditorAssignment {
 /// MONEY-FREE: only workflow state + accountability stamps — never any pay field.
 /// RLS-locked (deny-all to anon/authenticated; the service-role Prisma client
 /// bypasses RLS), matching the v4 RLS pattern.
-model EditTask {
-  id                String    @id @default(cuid())
-  /// The Ultra script ScheduledPost this task edits — the RAW→edit unit. Unique
-  /// so a re-poll of the same row can never mint a duplicate pool task.
-  scheduledPostId   String    @unique
-  creatorUserId     String
-  campaignId        String?
-  /// Denormalized org id (Campaign.brandId) captured at mint — powers the
-  /// org-wide pool read without a join. Null only if the campaign has no brand.
-  brandId           String?
-  /// AVAILABLE | CLAIMED | SUBMITTED | DONE — String (matches the codebase
-  /// convention for VaWarmupTask.status / ScheduledPost.editorState).
-  status            String    @default("AVAILABLE")
-  /// Null until an editor Uber-accepts; the atomic claim sets it with CLAIMED.
-  editorUserId      String?
-  claimedAt         DateTime?
-  submittedAt       DateTime?
-  /// First instant the creator's RAW footage was detected in Drive (metadata-only
-  /// RAW poll, worker drive-watch). Set ONCE (null→now) while the task is
-  /// AVAILABLE or CLAIMED; a re-poll never overwrites it, and DONE/SUBMITTED/VOID
-  /// tasks are never stamped. Powers the "footage ready" editor-queue badge +
-  /// footage-first sort. Null = footage not yet detected for this task's creator.
-  footageReadyAt    DateTime?
-  /// The VA's "Needs changes" note, persisted on re-open so the editor sees WHY.
-  revisionNote      String?   @db.Text
-  /// Mirrors ScheduledPost.editRevisionCount at re-open time.
-  editRevisionCount Int       @default(0)
-  /// Last stale-nudge instant — the sweep uses it as a cooldown so a claimed-
-  /// but-unfinished task isn't re-nudged every tick.
-  lastNudgedAt      DateTime?
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
-
-  scheduledPost ScheduledPost @relation(fields: [scheduledPostId], references: [id], onDelete: Cascade)
-  creator       User          @relation("EditTaskCreator", fields: [creatorUserId], references: [id], onDelete: Cascade)
-  editor        User?         @relation("EditTaskEditor", fields: [editorUserId], references: [id], onDelete: SetNull)
-  campaign      Campaign?     @relation(fields: [campaignId], references: [id], onDelete: SetNull)
-
-  // Pool read (org-wide "available to claim"): brandId + status.
-  @@index([brandId, status])
-  // Editor queue ("my claimed"): editorUserId + status.
-  @@index([editorUserId, status])
-  // Bare status scan (system sweeps) + stale-claim sweep (CLAIMED + claimedAt).
-  @@index([status])
-  @@index([status, claimedAt])
-}
-
 /// Durable editor "break" tracking (Ultra Inc 8 — Pause/Resume editing).
 ///
 /// A NEW additive table — it does NOT add an `editorState` value nor touch the
@@ -6657,7 +6556,7 @@ model PostRevisionEvent {
   /// no code path writes this value yet) | "CREATOR" (the creator's own footage
   /// REQUEST_REVISION via PATCH /api/posts/[id]). Free-form string — matches
   /// the codebase convention for source/role discriminators (e.g.
-  /// BrandTeamMember.role, EditTask.status).
+  /// BrandTeamMember.role).
   source            String
   /// The requester's note (VA's "Needs changes" text, or null for a
   /// CREATOR self-revision, which carries no note field today).
@@ -6667,7 +6566,7 @@ model PostRevisionEvent {
   /// the row must survive the actor's account being deleted.
   requestedByUserId String?
   /// Denormalized Campaign.brandId at write time (Campaign.brandId, not a
-  /// relation — mirrors the EditTask.brandId denormalization pattern so the
+  /// relation — a denormalized org id so the
   /// admin rollup never has to join through Campaign). Null for a non-brand
   /// post (e.g. an Ultra creator's own-content post with no sponsoring brand).
   /// The "by brand" admin rollup excludes null; the "by creator" rollup
@@ -6682,36 +6581,6 @@ model PostRevisionEvent {
   @@index([brandId, createdAt])
   // Per-post history + "latest note for this post" lookup.
   @@index([scheduledPostId, createdAt])
-}
-
-/// Ultra application lead — captured from the "Apply for Ultra" modal on the
-/// pricing surfaces. `qualified` is computed at submit time (revenue>5000 AND
-/// videos/day>=5 AND >=1 deal). `userId` set when the applicant is logged in.
-model UltraLead {
-  id             String   @id @default(cuid())
-  email          String
-  monthlyRevenue Int
-  deals          Int
-  videosPerDay   Int
-  qualified      Boolean
-  userId         String?
-  createdAt      DateTime @default(now())
-
-  @@index([createdAt])
-  @@index([qualified])
-}
-
-// Ultra WAITLIST — qualified "Apply for Ultra" applicants join a waitlist
-// instead of being bounced to a Calendly booking link (owner will re-wire
-// Calendly in a few weeks). Deduped by email; userId stamped when known.
-model UltraWaitlist {
-  id        String   @id @default(cuid())
-  email     String   @unique
-  userId    String?
-  createdAt DateTime @default(now())
-
-  @@index([userId])
-  @@index([createdAt])
 }
 
 // ─── Creator referral program (native — no Rewardful) ───────────────────────

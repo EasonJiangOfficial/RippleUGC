@@ -47,17 +47,6 @@ describe("evaluateDriveWatchPlan — allowed tiers (PRO+)", () => {
     });
   });
 
-  it("allows an ULTRA owner (operator-granted, never trial-downgraded)", () => {
-    // ULTRA passes through effectivePlan as-is even with an expired trial date.
-    const ultra: EffectivePlanUser = {
-      plan: "ULTRA",
-      trialEndsAt: past(),
-      stripeSubscriptionId: null,
-      trialDecisionMade: false,
-    };
-    expect(evaluateDriveWatchPlan(ultra)).toEqual({ allowed: true, plan: "ULTRA" });
-  });
-
   it("allows an ADMIN owner (operator-granted)", () => {
     const admin: EffectivePlanUser = {
       plan: "ADMIN",

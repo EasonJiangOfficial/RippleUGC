@@ -30,7 +30,6 @@ export const ALERT_SOURCES = {
   ENGAGEMENT: "worker/engagement",
   WARMUP: "worker/warmup",
   POST_REMINDER: "worker/post-reminder",
-  VA_WARMUP_REMINDER: "worker/va-warmup-reminder",
   DRIVE_WATCH: "worker/drive-watch",
   STRIPE_CONNECT_PAYOUTS: "worker/stripe-connect-payouts",
   WISE_BATCH_PAYOUTS: "worker/wise-batch-payouts",
@@ -73,11 +72,7 @@ export const ALERT_SOURCES = {
   CRON_SAPIENT_POLL_SWEEP: "cron/sapient-poll-sweep",
   CRON_STRIPE_CONNECT_PAYOUTS: "cron/stripe-connect-payouts",
   CRON_WISE_BATCH_PAYOUTS: "cron/wise-batch-payouts",
-  // ULTRA editor pool stale sweep (Inc 6b) — unclaimed >2h admin alerts.
-  CRON_EDITOR_POOL_STALE_SWEEP: "cron/editor-pool-stale-sweep",
-  // ULTRA late-rollover sweep (Inc 5b) — marks unfilmed script rows LATE past
   // their VA-tz day end and alerts admin per creator when the backlog builds.
-  CRON_ULTRA_LATE_BACKLOG: "cron/ultra-late-backlog",
   // Overdue-SCHEDULED recovery sweep (worker/index.ts, every 60s;
   // lib/posts/recover-scheduled.ts) — surfaces posts stranded past the
   // auto-publish window + genuinely-abandoned videoless shells.
@@ -135,9 +130,7 @@ export const ALERT_SOURCES = {
   API_TRANSCRIBE: "api/transcribe",
   API_ADMIN_INSPIRATION_DISCOVER_FORMATS: "api/admin/inspiration/discover-formats",
   API_ADMIN_INSPIRATION_SYNC_POPULAR_CREATORS: "api/admin/inspiration/sync-popular-creators",
-  // ULTRA admin ops (Inc 9) — the Ultra-approve route cancels the creator's
   // legacy PRO/MAX Stripe subscription; cancel failures are alerted here.
-  API_ADMIN_ULTRA_APPROVE: "api/admin/ultra/applications/[id] (PATCH)",
   API_RESEND_WEBHOOK: "api/resend/webhook",
   // Escrow epic (U6) — the admin break-glass manual ledger adjustment tool
   // (POST /api/admin/escrow/[brandId]/adjust). Every successful adjustment
@@ -587,26 +580,7 @@ export const ALERT_CODES = {
   EMAIL_PRIMARY_PROVIDER_DEGRADED: "EMAIL_PRIMARY_PROVIDER_DEGRADED",
   // Capacity early-warning (system-health/capacity feature)
   CAPACITY_NEAR_LIMIT: "CAPACITY_NEAR_LIMIT",
-  // ULTRA editor pool (Inc 6b): a task sat AVAILABLE past the unclaimed SLA
-  // (~2h) — admin visibility that the pool is not being drained.
-  EDITOR_POOL_TASK_UNCLAIMED: "EDITOR_POOL_TASK_UNCLAIMED",
-  // ULTRA late-rollover backlog (Inc 5b): a creator has ≥3 unfilmed Ultra script
-  // rows whose VA-tz film day has ended (isLate=true, videoId=null). Entity-scoped
-  // per creator so it dedupes across 5-min sweep ticks; `context` carries count +
-  // oldest age. WARN (backlog, not an outage).
-  ULTRA_LATE_BACKLOG: "ULTRA_LATE_BACKLOG",
-  // ULTRA admin approve (Inc 9): the legacy PRO/MAX Stripe subscription could
-  // not be canceled. The plan already flipped to ULTRA (approval is never
-  // blocked by Stripe) — an operator must cancel the subscription manually to
-  // stop double-billing.
-  ULTRA_LEGACY_SUB_CANCEL_FAILED: "ULTRA_LEGACY_SUB_CANCEL_FAILED",
-  // ULTRA Drive READY import (Inc 8): a READY file was imported as a Video but
-  // could NOT be code-matched to a script row (no/ambiguous RUGC code, wrong
-  // campaign, row already filled, attach race, no publishable targets) — held
-  // unattached, needs manual resolution. Entity-scoped per video; `context`
-  // carries the specific reason.
-  DRIVE_READY_UNMATCHED_IMPORT: "DRIVE_READY_UNMATCHED_IMPORT",
-  // ULTRA Drive watch (Inc 8, fail-closed): an ULTRA folder has NO READY
+  // Drive watch (fail-closed): a folder with a RAW inbox has NO READY
   // folder configured — the poll SKIPS it entirely (never falls back to the
   // legacy single folder, which may be RAW) until admin sets readyFolderId.
   DRIVE_READY_FOLDER_MISSING: "DRIVE_READY_FOLDER_MISSING",
@@ -628,7 +602,7 @@ export const ALERT_CODES = {
   // removed — so the sweep leaves it untouched rather than guessing. WARN.
   DRIVE_TARGETLESS_IDENTITY_UNKNOWN: "DRIVE_TARGETLESS_IDENTITY_UNKNOWN",
   // The row carries an ACTIVE_PRODUCTION_MARKERS signal (campaign, script,
-  // reference video, Ultra provenance, or a creativePhase past NOT_STARTED)
+  // reference video, or a creativePhase past NOT_STARTED)
   // and therefore must NOT be deleted, but it also isn't a rebuildable
   // crash-orphan — surfaced for manual triage instead of being silently
   // destroyed (the original codex-711 F2 finding: this branch had ZERO
@@ -695,26 +669,6 @@ export const ALERT_CODES = {
   // occurrenceCount across nightly runs rather than opening a new incident
   // every 24 h.
   TOKEN_REFRESH_CONFIG_FAILED: "TOKEN_REFRESH_CONFIG_FAILED",
-  // ULTRA RAW-arrival footage signal: the metadata-only RAW poll saw NEW footage
-  // for an Ultra creator who has ZERO open script rows AND zero live pool tasks
-  // (nothing to attach the footage to). Non-ERROR (WARN) — footage arrived early
-  // / a script row was cancelled, not a runtime failure. Entity-scoped per creator
-  // so it dedupes across poll ticks; `context` carries the new-file count.
-  ULTRA_RAW_WITHOUT_OPEN_ROW: "ULTRA_RAW_WITHOUT_OPEN_ROW",
-  // ULTRA slot serialization (Inc 9): a managed row hit the partial slot-unique
-  // index — two occupying rows on the same (campaignId, scheduledAt) instant that
-  // the per-VA advisory lock missed. BENIGN by design (the create/dispatch paths
-  // re-snap; script-drop skips the slot and moves on), so this is a WARN, NEVER a
-  // WORKER_UNHANDLED_ERROR — it must stay visible for triage without paging.
-  ULTRA_SLOT_CONFLICT: "ULTRA_SLOT_CONFLICT",
-  // ULTRA anti-recycle exemption (owner directive 2026-07-10): a comped ULTRA
-  // creator connected a social account previously fingerprinted to a non-paying
-  // user. The automatic trial-recycle guard would have dropped them to FREE, but
-  // ULTRA may be downgraded ONLY from the admin side — so the drop is SUPPRESSED
-  // and their trial is left intact. Alert-first (no auto-action) so an operator
-  // can review whether the comp is being abused. Entity-scoped per user so it
-  // dedupes across repeated reconnect attempts.
-  ULTRA_TRIAL_RECYCLE_BLOCKED: "ULTRA_TRIAL_RECYCLE_BLOCKED",
   // Overdue-SCHEDULED recovery sweep (lib/posts/recover-scheduled.ts). Both are
   // aggregate-per-sweep WARN backlogs (operator-attention, not a runtime
   // failure), deduped on the (source, code) fingerprint so a persistent backlog
@@ -724,7 +678,7 @@ export const ALERT_CODES = {
   // decision (publish late or cancel).
   SCHEDULED_POSTS_STRANDED: "SCHEDULED_POSTS_STRANDED",
   // ABANDONED: videoless/targetless SCHEDULED shells with NO campaign, script,
-  // reference video, or Ultra provenance — genuine partial-create/abandoned
+  // or reference video — genuine partial-create/abandoned
   // rows. (Rows that DO carry those signals are awaiting footage, not junk, and
   // are INFO-logged, not alerted.)
   SCHEDULED_SHELLS_ABANDONED: "SCHEDULED_SHELLS_ABANDONED",
