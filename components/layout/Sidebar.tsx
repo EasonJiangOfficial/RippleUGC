@@ -119,6 +119,23 @@ const creatorCoreNavigation: CreatorNavItem[] = [
   { name: "Finances", href: "/finances", icon: DollarSign },
 ];
 
+/**
+ * The `/editing` row. NOT in `creatorCoreNavigation` because it is the only
+ * creator row whose visibility depends on a SERVER answer (does this creator
+ * have an assigned editor, and is their auto-editing switch on) rather than on
+ * the session or a plan tier.
+ *
+ * ⚠️ The row appearing is VISIBILITY, never authorization. `/editing` itself
+ * re-decides the same rule server-side in app/editing/require-assigned-editor.ts,
+ * so a creator who types the URL with no editor is redirected either way. Both
+ * sides read `canSeeAutoEditingUi`, so a dead row is impossible.
+ */
+const editingNavItem: CreatorNavItem = {
+  name: "Editing",
+  href: "/editing",
+  icon: Film,
+};
+
 // Referrals lives in the account dropdown (bottom of the sidebar), not the
 // nav list — owner directive: "move the referrals item from the nav bar into
 // this modal". Feature-flagged exactly as it was as a nav item; null when
@@ -379,6 +396,19 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
       .catch(() => { });
   }, []);
 
+  // Does this session see the Editing row? One cheap read of the SAME endpoint
+  // the page itself uses, so the row and the page can never disagree. BRAND
+  // sessions with no creator account never ask (the route 403s them), and a
+  // failed/pending fetch leaves the row hidden — never a row that 404s on click.
+  const [showEditingNav, setShowEditingNav] = useState(false);
+  useEffect(() => {
+    if (sessionRole === "BRAND") return;
+    fetch("/api/creator/editing-queue")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => { if (data?.visible === true) setShowEditingNav(true); })
+      .catch(() => { });
+  }, [sessionRole]);
+
   const userRole =
     actingTarget?.role ??
     (session?.user as { role?: string })?.role ??
@@ -550,7 +580,13 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // Onboarding-locked items STAY in the nav (owner directive: grey out +
   // explain, never remove) — only the `proOnly` plan gate still filters
   // items out entirely (unchanged, out of scope for the onboarding-lock work).
-  const creatorCoreItems: CreatorNavItem[] = creatorCoreNavigation
+  const creatorCoreItems: CreatorNavItem[] = [
+    ...creatorCoreNavigation,
+    // Appended, not spliced into the module-level array: the array identity of
+    // `creatorNavigation`/`creatorCoreNavigation` is compared elsewhere, and a
+    // per-session item must not mutate a module-level constant.
+    ...(showEditingNav ? [editingNavItem] : []),
+  ]
     .filter((item) => !item.proOnly || hasProAccess)
     .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps));
 

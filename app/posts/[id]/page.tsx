@@ -16,6 +16,7 @@ import { PostCommentThread } from "@/components/posts/PostCommentThread";
 import { PostTranscriptCard } from "@/components/posts/PostTranscriptCard";
 import { ReviewOutcomePanel } from "@/components/posts/ReviewOutcomePanel";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
+import { EditorDeliveryCard } from "@/components/posts/EditorDeliveryCard";
 import { AccountReconnectBanner } from "@/components/posts/AccountReconnectBanner";
 import { isReconnectNoticeMootForPostStatus } from "@/lib/posts/session-invalidated";
 import { ViewsOverTimeChart, type ViewHistorySeriesInput } from "@/components/posts/ViewsOverTimeChart";
@@ -199,6 +200,14 @@ interface PostData {
     readonly total: number;
   } | null;
   readonly videoUrl: string | null;
+  /**
+   * The editor's DELIVERED cut (`ScheduledPost.editedVideoId`) and its URL.
+   * GET /api/posts/[id] already returns both; this page just never read them,
+   * which is why `lib/posts/editor-hold.ts` told creators to "Open the post and
+   * press 'Use this video'" on a page that had no such button.
+   */
+  readonly editedVideo?: { readonly id: string; readonly filename: string } | null;
+  readonly editedVideoUrl?: string | null;
   // ASR transcript of the post's own video (POST /api/posts/[id]/
   // transcribe). Optional so synced-fallback payloads (which omit the
   // ScheduledPost columns) still typecheck.
@@ -1039,25 +1048,53 @@ export default function PostDetailPage() {
               Lite creator WITH an assigned editor is allowed here exactly as
               they are everywhere else. No provider is needed — the hook
               fetches for itself when there is none (see SendClipsAccess). */}
-          {post.video && (
-            <div className="px-3 pb-3">
-              <SendClipsToEditorButton
-                postId={post.id}
-                creativePhase={post.creativePhase}
-                hasVideo
-                size="panel"
-                onUpdated={(patch) =>
-                  setPost((prev) =>
-                    prev ? { ...prev, creativePhase: patch.creativePhase } : prev,
-                  )
-                }
-              />
-            </div>
-          )}
+          {/* NOT gated on `post.video` any more. A row created by the Plan path
+              has no video by design, so that gate blanked this page for exactly
+              the posts the Plan flow makes. The shared control renders disabled
+              with a visible reason instead. */}
+          <div className="px-3 pb-3">
+            <SendClipsToEditorButton
+              postId={post.id}
+              creativePhase={post.creativePhase}
+              hasVideo={Boolean(post.video)}
+              brandId={post.campaign?.brandId ?? null}
+              size="panel"
+              onUpdated={(patch) =>
+                setPost((prev) =>
+                  prev ? { ...prev, creativePhase: patch.creativePhase } : prev,
+                )
+              }
+            />
+          </div>
         </Card>
+
 
         {/* Post info */}
         <div className="md:col-span-2 space-y-4">
+        {/* What the editor sent back. `lib/posts/editor-hold.ts` names THIS
+            page in the held-post sentence ("Open the post and press 'Use this
+            video'"), and until now the card lived only in the planner
+            slide-out, so the instruction pointed at a control that was not
+            here. Same component, same copy, so the sentence is true on both. */}
+          <EditorDeliveryCard
+            postId={post.id}
+            editedVideo={post.editedVideo}
+            editedVideoUrl={post.editedVideoUrl}
+            currentVideoId={post.video?.id ?? post.videoId ?? null}
+            onUsed={(videoId) =>
+              setPost((prev) => (prev ? { ...prev, videoId } : prev))
+            }
+            onDismissed={() =>
+              setPost((prev) =>
+                prev ? { ...prev, editedVideo: null, editedVideoUrl: null } : prev,
+              )
+            }
+            onRevisionRequested={() =>
+              setPost((prev) =>
+                prev ? { ...prev, creativePhase: "EDITING" } : prev,
+              )
+            }
+          />
           {/* Caption & Script */}
           <Card className="p-5">
             <div className="space-y-3">

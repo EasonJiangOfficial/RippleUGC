@@ -2608,6 +2608,13 @@ export function PlannerSlideout({
           editedVideo={existingPost.editedVideo}
           editedVideoUrl={existingPost.editedVideoUrl}
           currentVideoId={existingPost.video?.id ?? existingPost.videoId ?? null}
+          onRevisionRequested={() =>
+            setExistingPost((prev) =>
+              prev
+                ? { ...prev, creativePhase: "EDITING", editorState: "NOT_STARTED" }
+                : prev,
+            )
+          }
           onUsed={(videoId) =>
             setExistingPost((prev) =>
               prev ? { ...prev, videoId } : prev,
@@ -2626,6 +2633,7 @@ export function PlannerSlideout({
             postId={existingPost.id}
             creativePhase={existingPost.creativePhase}
             hasVideo={Boolean(existingPost.video)}
+            brandId={existingPost.campaign?.brandId ?? null}
             size="panel"
             onUpdated={(patch) => {
               setExistingPost((prev) =>
@@ -4323,12 +4331,49 @@ export function PlannerSlideout({
               and pressing it PATCHed HAND_OFF against a draft with no video.
               What changed is only that the refusal is now VISIBLE instead of
               blank — the control no longer vanishes while there is no video. */}
+          {/* The other end of the hand-off, on THIS branch too. A planner row
+              with no targets yet renders the create form (isBlankDraftMode),
+              not renderExistingPost — so a row whose editor had already
+              delivered showed the hand-off control and NO way to accept the
+              cut. Same component, same copy, so the surfaces cannot drift. */}
+          {existingPost && (
+            <EditorDeliveryCard
+              postId={existingPost.id}
+              editedVideo={existingPost.editedVideo}
+              editedVideoUrl={existingPost.editedVideoUrl}
+              currentVideoId={
+                existingPost.video?.id ?? existingPost.videoId ?? null
+              }
+              onUsed={(videoId) =>
+                setExistingPost((prev) => (prev ? { ...prev, videoId } : prev))
+              }
+              onDismissed={() =>
+                setExistingPost((prev) =>
+                  prev
+                    ? { ...prev, editedVideo: null, editedVideoUrl: null }
+                    : prev,
+                )
+              }
+              onRevisionRequested={() =>
+                setExistingPost((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        creativePhase: "EDITING",
+                        editorState: "NOT_STARTED",
+                      }
+                    : prev,
+                )
+              }
+            />
+          )}
           <RawClipsArea>
             <SendClipsToEditorButton
               postId={existingPost?.id ?? existingPostId ?? null}
               videoIdToAttach={persistedVideoId}
               creativePhase={existingPost?.creativePhase ?? "NOT_STARTED"}
               hasVideo={Boolean(persistedVideoId)}
+              brandId={existingPost?.campaign?.brandId ?? null}
               size="panel"
             />
           </RawClipsArea>
