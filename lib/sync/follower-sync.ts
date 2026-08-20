@@ -63,6 +63,13 @@ export interface FollowerSyncAccount {
   id: string;
   platform: Platform | string;
   username: string | null;
+  /**
+   * Set = the account is disconnected or was retired by a reconnect, and
+   * {@link syncFollowerCount} skips it. Optional so a caller that genuinely
+   * has already filtered live rows can pass a narrowed select unchanged; a
+   * caller that passes a whole row gets the guard for free.
+   */
+  disconnectedAt?: Date | null;
 }
 
 /**
@@ -254,6 +261,11 @@ export async function syncFollowerCount(
   account: FollowerSyncAccount,
   options: { tier?: Looter2Tier } = {},
 ): Promise<number | null> {
+  // Never spend a RapidAPI call on a retired/disconnected account — it is not
+  // publishing, its card is gone from every surface, and writing a fresh
+  // followersCount onto it is pure waste. Mirrors the same guard on
+  // syncPostsForAccount (lib/providers/index.ts).
+  if (account.disconnectedAt) return null;
   const tier = options.tier ?? "interactive";
   try {
     let count: number | null = null;

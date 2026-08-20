@@ -15,7 +15,13 @@
  *   platformUserId    ← network_unique_id  (the platform's own user id)
  *   providerAccountId ← account_id         (the provider's handle, for publish)
  * The `@@unique([userId, platform, platformUserId])` key makes a reconnect an
- * UPDATE of the same row, never a duplicate.
+ * UPDATE of the same row, never a duplicate — but ONLY within one provider.
+ * Post for Me and Outstand return different `network_unique_id`s for the SAME
+ * social account, so a creator moving off Post for Me lands on a second row no
+ * matter what. `retireSupersededAccounts` (lib/accounts/retire-superseded.ts)
+ * closes that: it soft-retires the old provider's row for the same handle and
+ * moves its still-unpublished targets onto this one. Read that module for the
+ * matching rule and what it deliberately does not catch.
  */
 import type { NextRequest } from "next/server";
 import { requireSession } from "@/lib/session";
@@ -32,6 +38,7 @@ import {
   verifyOutstandState,
 } from "@/lib/oauth-outstand";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
+import { retireSupersededAccounts } from "@/lib/accounts/retire-superseded";
 
 export async function GET(req: NextRequest) {
   const { userId, error } = await requireSession();
@@ -123,7 +130,7 @@ export async function GET(req: NextRequest) {
     // it does for PFM: our expiry would be a lie.
     const placeholderToken = encrypt(`outstand:${providerAccountId}`);
 
-    await prisma.connectedAccount.upsert({
+    const saved = await prisma.connectedAccount.upsert({
       where: {
         userId_platform_platformUserId: {
           userId: userId!,
@@ -156,6 +163,28 @@ export async function GET(req: NextRequest) {
         ...(campaignId ? { campaignId } : {}),
       },
     });
+
+    // Retire the Post-for-Me row this connect replaced, and move its still-
+    // unpublished targets here. Best-effort: a failure leaves the creator with
+    // the duplicate they already had, never with a failed reconnect.
+    try {
+      const retired = await retireSupersededAccounts(saved);
+      if (retired.retiredAccountIds.length) {
+        console.log("[outstand/callback] retired superseded account(s)", {
+          userId,
+          platform,
+          survivorId: saved.id,
+          retired: retired.retiredAccountIds.length,
+          repointed: retired.repointedTargetIds.length,
+          duplicates: retired.duplicateTargetIds.length,
+        });
+      }
+    } catch (err) {
+      console.warn(
+        "[outstand/callback] retire superseded failed:",
+        err instanceof Error ? err.message : err,
+      );
+    }
 
     const successUrl = campaignId
       ? `${origin}/campaigns/${campaignId}?success=${platformSlug}`
