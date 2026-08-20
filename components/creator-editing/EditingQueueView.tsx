@@ -52,12 +52,16 @@ import { useToast } from "@/lib/toast-context";
 import type { EditingQueueRow } from "@/app/api/creator/editing-queue/route";
 import {
   CREATOR_EDITING_STATE_META,
+  EDITING_TABS,
+  EDITING_TAB_LABEL,
   WITHDRAW_DONE,
   WITHDRAW_LABEL,
   canWithdraw,
+  editingTab,
   rowLabel,
   stateNote,
   type CreatorEditingState,
+  type EditingTab,
 } from "@/components/creator-editing/editing-queue-format";
 import { useImpersonationStatus } from "@/lib/community/use-impersonation";
 
@@ -78,7 +82,13 @@ const EMPTY: QueuePayload = {
   rows: [],
 };
 
-/** The three headings, and which states file under each. */
+/**
+ * The headings, and which states file under each.
+ *
+ * No section carries a tab of its own. Which tab a block appears under is
+ * derived from the state ON THE ROW by `editingTab`, so a section cannot end up
+ * under a tab its own rows disagree with.
+ */
 const SECTIONS: ReadonlyArray<{
   readonly key: string;
   readonly heading: (n: number) => string;
@@ -116,6 +126,47 @@ const SECTIONS: ReadonlyArray<{
     states: ["IN_USE"],
   },
 ];
+
+function TabBar({
+  active,
+  counts,
+  onPick,
+}: {
+  active: EditingTab;
+  counts: Record<EditingTab, number>;
+  onPick: (tab: EditingTab) => void;
+}) {
+  return (
+    <div
+      role="tablist"
+      aria-label="Editing jobs"
+      data-testid="editing-tabs"
+      className="mt-8 inline-flex rounded-xl border border-themed p-1"
+    >
+      {EDITING_TABS.map((tab) => {
+        const on = tab === active;
+        return (
+          <button
+            key={tab}
+            type="button"
+            role="tab"
+            aria-selected={on}
+            data-testid={`editing-tab-${tab}`}
+            onClick={() => onPick(tab)}
+            className={[
+              "rounded-lg px-3 py-1.5 text-sm font-medium transition-colors",
+              on
+                ? "bg-[var(--surface-secondary)] text-themed"
+                : "text-themed-muted hover:text-themed",
+            ].join(" ")}
+          >
+            {EDITING_TAB_LABEL[tab]} ({counts[tab]})
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 /**
  * The status marker, ported from V2 unchanged in form: a 7px square in the
@@ -560,6 +611,8 @@ export function EditingQueueView() {
   const { impersonating } = useImpersonationStatus();
   const [data, setData] = useState<QueuePayload>(EMPTY);
   const [loaded, setLoaded] = useState(false);
+  /** `null` until the creator picks one, so the default can follow the counts. */
+  const [tab, setTab] = useState<EditingTab | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -584,6 +637,13 @@ export function EditingQueueView() {
 
   const { rows, editorName } = data;
   const who = editorName ?? "your editor";
+  const counts: Record<EditingTab, number> = { IN_PROGRESS: 0, DONE: 0 };
+  for (const row of rows) counts[editingTab(row.state)] += 1;
+  // The landing tab follows the work, not a constant: a creator whose jobs are
+  // all finished would otherwise open an empty "In progress" tab and read it as
+  // "my page is broken" while the rows sit one click away.
+  const activeTab: EditingTab =
+    tab ?? (counts.IN_PROGRESS === 0 && counts.DONE > 0 ? "DONE" : "IN_PROGRESS");
 
   return (
     <SendClipsAccessProvider>
@@ -631,8 +691,31 @@ export function EditingQueueView() {
           </section>
         ) : null}
 
+        {rows.length > 0 ? (
+          <TabBar active={activeTab} counts={counts} onPick={setTab} />
+        ) : null}
+
+        {rows.length > 0 && counts[activeTab] === 0 ? (
+          <p
+            data-testid="editing-tab-empty"
+            className="mt-6 rounded-2xl border border-themed bg-[var(--surface-secondary)] p-6 text-sm text-themed-muted"
+          >
+            {activeTab === "DONE"
+              ? "No finished jobs yet. A job lands here once you use the cut your editor sent back."
+              : "Nothing is in progress. Everything you sent has come back and is on its post."}
+          </p>
+        ) : null}
+
         {SECTIONS.map((section) => {
-          const items = rows.filter((r) => section.states.includes(r.state));
+          // Filtered per ROW, not per section: the tab is derived from the
+          // state on the row itself, so a section can never show up under a tab
+          // its rows do not belong to, and adding a state to a section cannot
+          // silently drag it across the boundary.
+          const items = rows.filter(
+            (r) =>
+              section.states.includes(r.state) &&
+              editingTab(r.state) === activeTab,
+          );
           if (items.length === 0) return null;
           return (
             <section
