@@ -30,11 +30,22 @@ import {
 import type { ViewerPlannerPost } from "@/lib/planner/viewer-post";
 import type { ViewerEditorState } from "@/lib/planner/viewer-post";
 import { formatEditTimeLabel, readTiming } from "@/components/posts/viewerPostTiming";
+import { EditorClipAssets } from "@/components/editor/EditorClipAssets";
 
 export interface ReadOnlyPostDetailProps {
   readonly post: ViewerPlannerPost | null;
   readonly open: boolean;
   readonly onClose: () => void;
+  /**
+   * When set, the detail also lists EVERY file the creator handed over for this
+   * post, each with a download. Built as `/api/editor/posts/{id}/edit-assets`.
+   *
+   * A FUNCTION of the post id, not a flag, because this component is also used
+   * by leader surfaces that are not editors and would get a 403 from that
+   * endpoint. Passing it is an explicit statement that the viewer is an editor
+   * with an assignment; the endpoint re-checks that anyway and is the authority.
+   */
+  readonly assetsEndpoint?: (postId: string) => string;
 }
 
 const STATE_LABEL: Record<ViewerEditorState, { label: string; className: string }> = {
@@ -68,7 +79,12 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function ReadOnlyPostDetail({ post, open, onClose }: ReadOnlyPostDetailProps) {
+export function ReadOnlyPostDetail({
+  post,
+  open,
+  onClose,
+  assetsEndpoint,
+}: ReadOnlyPostDetailProps) {
   const snapshot = useMemo(
     () => (post ? decodeSnapshot(post.referenceVideoSnapshot) : null),
     [post],
@@ -116,6 +132,17 @@ export function ReadOnlyPostDetail({ post, open, onClose }: ReadOnlyPostDetailPr
             )}
           </div>
         </div>
+
+        {/* ── Everything else the creator handed over ────────────────────
+            The post's ONE video above is no longer the whole job: a brief is
+            several clips plus stills and a sound bed. Without this list an
+            editor opens a multi-file hand-off and sees one file. */}
+        {assetsEndpoint ? (
+          <div>
+            <SectionLabel>Clips, photos and sounds from the creator</SectionLabel>
+            <EditorClipAssets endpoint={assetsEndpoint(post.id)} />
+          </div>
+        ) : null}
 
         {/* Status + schedule + edit time. */}
         <div className="flex flex-wrap items-center gap-2">

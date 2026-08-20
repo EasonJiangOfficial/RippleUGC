@@ -793,6 +793,14 @@ export function PlannerViewerBoard({
         post={selected}
         open={selected !== null}
         onClose={() => setSelected(null)}
+        // EDITORS only. The endpoint fences on `requireEditor().creatorUserIds`
+        // and is the authority; this just avoids asking for a 403 on the leader
+        // surfaces, which are not editors of anybody.
+        assetsEndpoint={
+          viewerRole === "EDITOR"
+            ? (postId) => `/api/editor/posts/${encodeURIComponent(postId)}/edit-assets`
+            : undefined
+        }
       />
     </div>
   );

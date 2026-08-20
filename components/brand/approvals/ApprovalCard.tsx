@@ -22,6 +22,7 @@ import {
   X,
   Film,
 } from "lucide-react";
+import { PostingPausedNote } from "@/components/PostingPausedGate";
 import { Button } from "@/components/ui/Button";
 import {
   TikTokIcon,
@@ -151,13 +152,19 @@ export function ApprovalCard({ post, onApprove, onReject }: ApprovalCardProps) {
 
         {/* Actions */}
         {!rejecting ? (
-          <div className="flex items-center gap-2 mt-auto pt-1">
+          <div className="flex flex-col gap-2 mt-auto pt-1">
+          <div className="flex items-center gap-2">
+            {/* Approve is a PUBLISH action: handleApprovalDecision flips
+                PENDING_APPROVAL to SCHEDULED and mints the publish job, and it
+                refuses while POSTING_PAUSED is on. Reject is unaffected and
+                stays enabled, so a brand can still clear its queue. */}
             <Button
               variant="primary"
               size="sm"
               onClick={handleApprove}
               isLoading={busy === "approve"}
               disabled={busy !== null}
+              requiresPosting
             >
               <Check className="w-4 h-4 mr-1.5" />
               Approve
@@ -171,6 +178,8 @@ export function ApprovalCard({ post, onApprove, onReject }: ApprovalCardProps) {
               <X className="w-4 h-4 mr-1.5" />
               Reject
             </Button>
+          </div>
+          <PostingPausedNote className="justify-start text-left" />
           </div>
         ) : (
           <div className="mt-auto pt-1 flex flex-col gap-2">
