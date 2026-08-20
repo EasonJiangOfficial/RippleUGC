@@ -116,6 +116,7 @@ type LoadState =
   | { kind: "EXPIRED" }
   | { kind: "REVOKED" }
   | { kind: "NOT_ENABLED" }
+  | { kind: "NOT_READY" }
   | { kind: "READY"; review: PublicReviewView };
 
 /** Shared shell so every terminal screen has identical framing. */
@@ -241,7 +242,12 @@ export default function PublicReviewPage({
           };
           // A link that died between load and submit re-renders as that state
           // rather than showing an inline error over a stale page.
-          if (err.state === "EXPIRED" || err.state === "REVOKED" || err.state === "NOT_ENABLED") {
+          if (
+            err.state === "EXPIRED" ||
+            err.state === "REVOKED" ||
+            err.state === "NOT_ENABLED" ||
+            err.state === "NOT_READY"
+          ) {
             setState({ kind: err.state });
             return;
           }
@@ -312,6 +318,27 @@ export default function PublicReviewPage({
           icon={<Ban className="h-7 w-7" />}
           title="This review link has been turned off"
           body="The link was switched off by the team that shared it. If you still need to review this video, ask them for a new link."
+        />
+      </Centered>
+    );
+  }
+
+  // No FINISHED cut exists yet, so there is nothing an org reviewer may see.
+  // The deliberate omission here is the raw clips: this screen never offers
+  // them, never links to them, and never hints at their existence. An org
+  // reviews the final video or nothing (owner, 2026-08-19).
+  //
+  // The copy promises the SAME link keeps working because it genuinely does —
+  // the eligibility gate is re-run on every request, so the moment the creator
+  // accepts the delivered cut this page renders the video instead.
+  if (state.kind === "NOT_READY") {
+    return (
+      <Centered>
+        <MessageCard
+          tone="neutral"
+          icon={<Clock className="h-7 w-7" />}
+          title="The final video isn't ready yet"
+          body="This post is still being edited, so there's no finished cut to review. Keep this link. It will show the video as soon as the final version is chosen."
         />
       </Centered>
     );

@@ -35,7 +35,7 @@ type Tab = StudentNavTabId;
 const ALL_TABS: { id: Tab; label: string; Icon: typeof GraduationCap }[] = [
   { id: "dashboard", label: "Dashboard", Icon: LayoutDashboard },
   { id: "course", label: "Course", Icon: GraduationCap },
-  { id: "recorded-calls", label: "Recorded calls", Icon: Video },
+  { id: "recorded-calls", label: "Group calls", Icon: Video },
   { id: "roadmap", label: "Roadmap", Icon: MapIcon },
   { id: "opportunities", label: "Opportunities", Icon: Handshake },
   { id: "todos", label: "To-Dos", Icon: ListChecks },

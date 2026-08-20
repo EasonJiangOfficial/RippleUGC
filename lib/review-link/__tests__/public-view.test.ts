@@ -53,6 +53,10 @@ function row(overrides: Partial<PublicReviewRow> = {}): PublicReviewRow {
     status: "PENDING_APPROVAL",
     description: "Morning routine w/ the new serum ☀️ #ad",
     videoId: "vid-1",
+    // Decision-only columns (never serialized). A finished video by default:
+    // no editor phase, no unaccepted delivery.
+    creativePhase: "NOT_STARTED",
+    editedVideoId: null,
     // Genuinely in flight by default: future-dated AND enqueued. The stalled
     // case (past-due with no job) is the NEW honesty bug and every test for it
     // overrides both fields explicitly rather than leaning on this default.

@@ -56,7 +56,7 @@ const VA_NAV = [
   // Org content the VA maintains for the org that employs them (owner
   // directive 2026-08-19) — the SAME library and builder the leader uses.
   { name: "Resources", href: "/va/resources", icon: FolderOpen },
-  { name: "Recorded calls", href: "/va/recorded-calls", icon: Video },
+  { name: "Group calls", href: "/va/recorded-calls", icon: Video },
 ] as const;
 
 export default function VaLayout({ children }: { children: React.ReactNode }) {
