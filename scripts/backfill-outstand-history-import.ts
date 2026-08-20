@@ -42,13 +42,15 @@ import {
 
 const TAG = "[backfill-outstand-history-import]";
 
-interface Args {
+/** Exported for tests — a mis-parsed `--limit` silently changes the blast
+ *  radius of a real crawl. */
+export interface Args {
   apply: boolean;
   limit?: number;
   accountId?: string;
 }
 
-function parseArgs(argv: string[] = process.argv.slice(2)): Args {
+export function parseArgs(argv: string[] = process.argv.slice(2)): Args {
   const get = (name: string): string | undefined =>
     argv.find((a) => a.startsWith(`--${name}=`))?.split("=").slice(1).join("=");
   const rawLimit = get("limit");

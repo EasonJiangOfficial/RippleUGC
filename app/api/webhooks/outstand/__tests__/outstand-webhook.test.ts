@@ -358,4 +358,43 @@ describe("POST /api/webhooks/outstand", () => {
     expect(mockApplyImportEvent).not.toHaveBeenCalled();
     expect(db.targets[0].status).toBe("PUBLISHING");
   });
+  // ── The import ingest is now reachable from a public endpoint ──────────────
+  // Before this branch, import.* was a bare acknowledgement that touched
+  // nothing. It now fans out API calls and writes PlatformPost rows, so the
+  // signature gate is the only thing standing in front of it.
+
+  it("rejects a FORGED import.completed 401 and never reaches the ingest", async () => {
+    const { POST } = await import("../route");
+    const evt = { event: "import.completed", timestamp: "t", data: { import_id: "RP8Hd", imported: 999 } };
+    const res = await POST(signed(evt, { secret: "attacker-guess" }));
+    expect(res.status).toBe(401);
+    expect(mockApplyImportEvent).not.toHaveBeenCalled();
+  });
+
+  it("fails CLOSED on import.completed when the secret is unset", async () => {
+    delete process.env.OUTSTAND_WEBHOOK_SECRET;
+    const { POST } = await import("../route");
+    const res = await POST(
+      signed({ event: "import.completed", timestamp: "t", data: { import_id: "RP8Hd" } }),
+    );
+    expect(res.status).toBe(503);
+    expect(mockApplyImportEvent).not.toHaveBeenCalled();
+  });
+
+  it("acks 200 when the ingest throws — a 500 would buy five identical crawls", async () => {
+    mockApplyImportEvent.mockRejectedValueOnce(new Error("Outstand 500 mid-sync"));
+    const { POST } = await import("../route");
+    const res = await POST(
+      signed({ event: "import.completed", timestamp: "t", data: { import_id: "RP8Hd", imported: 4 } }),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, handlerError: true });
+  });
+
+  it("passes an absent data block through as {} rather than crashing", async () => {
+    const { POST } = await import("../route");
+    const res = await POST(signed({ event: "import.completed", timestamp: "t" }));
+    expect(res.status).toBe(200);
+    expect(mockApplyImportEvent).toHaveBeenCalledWith("import.completed", {});
+  });
 });
