@@ -175,6 +175,13 @@ vi.mock("@/lib/messaging", () => ({
   notifyApprovalRequest: (...args: unknown[]) => notifyApprovalRequestMock(...args),
 }));
 
+// The adoption hold notifies the ORG on-site — the only signal a held row gets
+// when approvalMode is not DISCORD/SLACK (nothing sweeps stale PENDING_APPROVAL).
+const createNotificationMock = vi.fn();
+vi.mock("@/lib/notification-service", () => ({
+  createNotification: (...args: unknown[]) => createNotificationMock(...args),
+}));
+
 const cancelWarmupJobsMock = vi.fn();
 const cancelPostReminderJobMock = vi.fn();
 const enqueuePostReminderMock = vi.fn();
@@ -353,6 +360,7 @@ beforeEach(() => {
   // normally. Individual F2 tests flip this on.
   postNeedsApprovalMock.mockReturnValue(false);
   notifyApprovalRequestMock.mockResolvedValue({ sent: [], skipped: [], failed: [] });
+  createNotificationMock.mockResolvedValue({ ok: true });
 });
 
 // ─── PATCH — auth + ownership ──────────────────────────────────────────────
@@ -1929,6 +1937,15 @@ describe("PATCH /api/posts/[id] — adopting the editor's cut re-holds for the o
       where: { scheduledPostId: "post-cut" },
       data: { status: "PENDING_APPROVAL" },
     });
+    // The org is TOLD. Nothing sweeps stale PENDING_APPROVAL rows and
+    // /brand/approvals is in no sidebar, so this notification is the only
+    // thing that carries a reviewer to the queue.
+    expect(createNotificationMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: "brand-1",
+        linkUrl: "/brand/approvals",
+      }),
+    );
   });
 
   it("COMMUNITY-org campaign: also held (the case isBrandSponsoredCampaign would have missed)", async () => {
@@ -1947,6 +1964,14 @@ describe("PATCH /api/posts/[id] — adopting the editor's cut re-holds for the o
     expect(res.status).toBe(200);
     expect(statusWrites()).toContain("PENDING_APPROVAL");
     expect(postQueueAddMock).not.toHaveBeenCalled();
+    // A community leader is BOUNCED out of /brand/* by the layout, so the link
+    // must point at the community mirror or the queue is unreachable for them.
+    expect(createNotificationMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: "org-community",
+        linkUrl: "/community/approvals",
+      }),
+    );
   });
 
   it("does NOT write creatorRequireApproval — the ORG's approve is the only exit, not a creator self-approve door", async () => {
@@ -1981,6 +2006,7 @@ describe("PATCH /api/posts/[id] — adopting the editor's cut re-holds for the o
       where: { scheduledPostId: "post-solo" },
       data: { status: "PENDING_APPROVAL" },
     });
+    expect(createNotificationMock).not.toHaveBeenCalled();
   });
 
   it("campaign with NO org (brandId null): not held — there is no org to review it", async () => {

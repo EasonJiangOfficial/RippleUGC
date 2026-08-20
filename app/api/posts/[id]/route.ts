@@ -73,6 +73,8 @@ import { resubmitGateFor } from "@/lib/review-link/resubmit-gate";
 import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 import { editorHoldReason } from "@/lib/posts/editor-hold";
 import { notifyApprovalRequest } from "@/lib/messaging";
+import { createNotification } from "@/lib/notification-service";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import {
   notifyEditorsRevisionRequested,
   notifyEditorsVideoHandedOff,
@@ -3155,9 +3157,59 @@ async function patchHandler(req: NextRequest, { params }: Params) {
       const heldCampaign = updated.campaignId
         ? await prisma.campaign.findUnique({
             where: { id: updated.campaignId },
-            select: { id: true, name: true, approvalMode: true },
+            // brandId + orgType are for the adoption notify below. They ride on
+            // the query that already runs here, so this costs nothing extra.
+            select: {
+              id: true,
+              name: true,
+              approvalMode: true,
+              brandId: true,
+              brand: { select: { orgType: true } },
+            },
           })
         : null;
+      // ─── TELLING THE ORG A CUT IS WAITING ────────────────────────────────
+      //
+      // Without this the adoption hold is a SILENT one. Nothing sweeps stale
+      // PENDING_APPROVAL rows — not the overdue re-enqueue
+      // (lib/posts/recover-scheduled.ts scopes to `status: SCHEDULED` and says
+      // so), not the worker (worker/index.ts logs "holding (not publishing)"
+      // and returns), and nothing expires or auto-approves one. The only send
+      // that exists, `notifyApprovalRequest`, fires ONLY for
+      // `approvalMode` DISCORD / SLACK, so an ON_SITE / NONE / unset org — which
+      // is every community org and most brands — got no signal at all. And
+      // `/brand/approvals` is in nobody's sidebar, so "check the queue" is not
+      // a thing a reviewer would ever do unprompted.
+      //
+      // So the notification IS the anti-stranding measure: it is the only thing
+      // that carries the org to the queue. Deliberately scoped to the adoption
+      // hold — the other hold paths have the same silence, but widening it here
+      // would change the behaviour of every existing gate in a change nobody
+      // asked for. Reported instead.
+      //
+      // Best-effort: a notification hiccup must never fail the accept, and the
+      // post stays held either way.
+      //
+      // ponytail: notifies the ORG ACCOUNT only. An org run purely by OWNER /
+      // MANAGER team members would rely on that account being watched; fan out
+      // over BrandTeamMember if that turns out to be the common shape.
+      if (adoptionForcesHold && heldCampaign?.brandId) {
+        const isCommunity =
+          heldCampaign.brand?.orgType === COMMUNITY_ORG_TYPE;
+        createNotification({
+          userId: heldCampaign.brandId,
+          type: "BRAND_APPROVAL_NEEDED",
+          title: "An edited video is waiting for your approval",
+          body: `A creator accepted their editor's cut on a post in ${heldCampaign.name}. It will not publish until you approve it.`,
+          linkUrl: isCommunity ? "/community/approvals" : "/brand/approvals",
+          dedupeKey: `approval-needed:${updated.id}:${updated.videoId ?? ""}`,
+        }).catch((err) => {
+          console.error(
+            "[posts] adoption-hold approval notify failed (post still held):",
+            err,
+          );
+        });
+      }
       if (
         heldCampaign &&
         (heldCampaign.approvalMode === "DISCORD" ||
