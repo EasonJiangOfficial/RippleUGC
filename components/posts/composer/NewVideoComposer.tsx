@@ -94,6 +94,7 @@ import {
 } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
+import { ClipsHandoffPanel } from "@/components/posts/ClipsHandoffPanel";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
 import {
@@ -859,27 +860,22 @@ export function NewVideoComposer({
               title={RAW_CLIPS_AREA_TITLE}
               hint={rawClipsAreaHint(clipsAccess.editorName)}
             >
-              <VideoStep
-                videoId={videoId}
-                videoName={videoName}
-                uploading={uploading}
-                uploadPct={uploadPct}
-                fileInputRef={fileInputRef}
-                onPick={(f) => void handleFile(f)}
-                onCancel={() => uploadAbortRef.current?.abort()}
-                onClear={() => {
-                  setVideoId(null);
-                  setVideoName("");
-                }}
-              />
-              <SendClipsToEditorButton
-                postId={postId}
-                videoIdToAttach={videoId}
-                ensurePostId={ensureDraft}
-                creativePhase="NOT_STARTED"
-                hasVideo={Boolean(videoId)}
-                size="panel"
-              />
+              {/* MANY files, mixed types — not the one-video picker this step
+                  used to render. Owner, 2026-08-19: *"for editing people are
+                  going to upload multiple clips, videos, images, sounds, etc"*
+                  and *"theres not even an option to drag files to upload to
+                  send to editor"*. The single-video attach prop went with
+                  it: the assets ARE the hand-off now, so there is no one video
+                  id to pin onto the post first. */}
+              <ClipsHandoffPanel postId={postId} ensurePostId={ensureDraft}>
+                <SendClipsToEditorButton
+                  postId={postId}
+                  ensurePostId={ensureDraft}
+                  creativePhase="NOT_STARTED"
+                  hasVideo={false}
+                  size="panel"
+                />
+              </ClipsHandoffPanel>
             </UploadArea>
           )}
 

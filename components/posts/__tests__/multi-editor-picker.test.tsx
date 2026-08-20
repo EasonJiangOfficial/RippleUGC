@@ -1,0 +1,173 @@
+// @vitest-environment jsdom
+/**
+ * "Which editor gets these clips?"
+ *
+ * Owner, 2026-08-19: *"creators can have eidtors in more than one org at once
+ * and in that case all editors that theyre assigend should show up in all
+ * surfaces where the creator sends raw clips to editors to edit, the creator
+ * should be able to choose which editor its sending it to"*.
+ *
+ * Three shapes, and they are NOT symmetric:
+ *   0 editors → unchanged: the disabled control with its visible reason.
+ *   1 editor  → unchanged: no picker. A menu with one item is friction, and
+ *               the button already carries that editor's name.
+ *   2+        → the picker, defaulting to the post's own org, and the send
+ *               names the picked editor in the PATCH body.
+ *
+ * Both `size` variants are covered because the four surfaces split across
+ * them: `row` is the planner table, `panel` is the slide-out, the Plan flow's
+ * clips step and /posts/[id].
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
+import { SEND_CLIPS_NO_EDITOR_REASON } from "@/lib/editor/send-clips-copy";
+import { ToastProvider } from "@/lib/toast-context";
+
+vi.mock("@/components/ImpersonationBanner", () => ({
+  useImpersonation: () => ({ readOnly: false }),
+}));
+
+interface Editor {
+  userId: string;
+  name: string | null;
+  brandId: string;
+}
+
+const SAM: Editor = { userId: "ed-sam", name: "Sam", brandId: "brand-a" };
+const RILEY: Editor = { userId: "ed-riley", name: "Riley", brandId: "brand-b" };
+
+const patches: unknown[] = [];
+
+/** What GET /api/creator/editors answers, and what PATCH records. */
+function stubServer(editors: Editor[], defaultEditorUserId: string | null) {
+  patches.length = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url).includes("/api/creator/editors")) {
+        return {
+          ok: true,
+          json: async () => ({
+            orgs: [],
+            sendClips: {
+              allowed: editors.length > 0,
+              hasAssignedEditor: editors.length > 0,
+              editorName: editors[0]?.name ?? null,
+              label: editors[0]?.name
+                ? `Send clips to ${editors[0].name}`
+                : "Upload clips to your editor",
+              editors,
+              defaultEditorUserId,
+            },
+          }),
+        };
+      }
+      patches.push(JSON.parse(String(init?.body ?? "{}")));
+      return { ok: true, json: async () => ({ creativePhase: "EDITING" }) };
+    }),
+  );
+}
+
+function mount(ui: ReactNode) {
+  return render(<ToastProvider>{ui}</ToastProvider>);
+}
+
+function panel() {
+  return (
+    <SendClipsToEditorButton
+      postId="p1"
+      creativePhase="FILMING"
+      hasVideo
+      size="panel"
+      brandId="brand-a"
+    />
+  );
+}
+
+beforeEach(() => vi.clearAllMocks());
+afterEach(() => vi.unstubAllGlobals());
+
+describe("two orgs, two editors", () => {
+  it("offers BOTH editors, not only the post's own org", async () => {
+    stubServer([SAM, RILEY], SAM.userId);
+    mount(panel());
+    const picker = (await screen.findByTestId(
+      "send-clips-editor-picker",
+    )) as HTMLSelectElement;
+    expect([...picker.options].map((o) => o.textContent)).toEqual([
+      "Sam",
+      "Riley",
+    ]);
+  });
+
+  it("defaults to the editor the server pre-selected", async () => {
+    stubServer([RILEY, SAM], SAM.userId);
+    mount(panel());
+    const picker = (await screen.findByTestId(
+      "send-clips-editor-picker",
+    )) as HTMLSelectElement;
+    expect(picker.value).toBe(SAM.userId);
+    expect(await screen.findByText("Send clips to Sam")).toBeTruthy();
+  });
+
+  it("picking the second editor renames the button and SENDS to that editor", async () => {
+    stubServer([SAM, RILEY], SAM.userId);
+    mount(panel());
+    const picker = await screen.findByTestId("send-clips-editor-picker");
+    fireEvent.change(picker, { target: { value: RILEY.userId } });
+
+    expect(await screen.findByText("Send clips to Riley")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("send-clips-to-editor"));
+    await waitFor(() => expect(patches.length).toBe(1));
+    expect(patches[0]).toEqual({
+      footageAction: "HAND_OFF",
+      handOffEditorUserId: RILEY.userId,
+    });
+  });
+
+  it("the planner ROW gets the same choice", async () => {
+    stubServer([SAM, RILEY], SAM.userId);
+    mount(
+      <SendClipsToEditorButton postId="p1" creativePhase="FILMING" hasVideo />,
+    );
+    expect(await screen.findByTestId("send-clips-editor-picker")).toBeTruthy();
+  });
+});
+
+describe("one editor — no choice to make", () => {
+  it("renders NO picker and keeps the editor's name on the button", async () => {
+    stubServer([SAM], SAM.userId);
+    mount(panel());
+    expect(await screen.findByText("Send clips to Sam")).toBeTruthy();
+    expect(screen.queryByTestId("send-clips-editor-picker")).toBeNull();
+  });
+
+  it("sends to that one editor without the creator choosing", async () => {
+    stubServer([SAM], SAM.userId);
+    mount(panel());
+    fireEvent.click(await screen.findByTestId("send-clips-to-editor"));
+    await waitFor(() => expect(patches.length).toBe(1));
+    expect(patches[0]).toEqual({
+      footageAction: "HAND_OFF",
+      handOffEditorUserId: SAM.userId,
+    });
+  });
+});
+
+describe("no editor — unchanged", () => {
+  it("keeps the disabled control and its visible reason, with no picker", async () => {
+    stubServer([], null);
+    mount(panel());
+    const button = (await screen.findByTestId(
+      "send-clips-to-editor",
+    )) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(screen.getByTestId("send-clips-refusal-reason").textContent).toBe(
+      SEND_CLIPS_NO_EDITOR_REASON,
+    );
+    expect(screen.queryByTestId("send-clips-editor-picker")).toBeNull();
+  });
+});

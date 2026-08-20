@@ -546,9 +546,26 @@ export async function notifyEditorsVideoHandedOff(params: {
   creatorUserId: string;
   postId: string;
   videoLabel: string;
+  /**
+   * The editor the creator CHOSE for this hand-off.
+   *
+   * A creator can hold assignments in several orgs at once, so "tell every
+   * editor assigned to this creator" told Community B's editor about Brand A
+   * footage. When the send names an editor, only that editor is told. Omitted
+   * (an older client, or a post with no choice made) keeps the previous
+   * every-assigned-editor behaviour rather than notifying nobody.
+   *
+   * The caller has ALREADY verified the assignment row exists
+   * (`isEditorAssignedToCreator`); the `creatorUserId` term below keeps that
+   * true here too, so an unassigned id notifies no one.
+   */
+  editorUserId?: string | null;
 }): Promise<void> {
   const assignments = await prisma.editorAssignment.findMany({
-    where: { creatorUserId: params.creatorUserId },
+    where: {
+      creatorUserId: params.creatorUserId,
+      ...(params.editorUserId ? { editorUserId: params.editorUserId } : {}),
+    },
     select: { editorUserId: true },
   });
   if (assignments.length === 0) return;
