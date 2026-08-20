@@ -191,3 +191,7 @@ RippleUGC/
 
 # user-local WIP script — must never be committed
 scripts/scrape-viral-reel-playbook.ts
+
+# Playwright run artifacts
+test-results/
+playwright-report/

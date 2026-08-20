@@ -54,6 +54,9 @@ vi.mock("@/lib/providers/outstand", () => ({
 // awaited, which is the only way a test can observe work the platform would
 // otherwise do after the redirect is already on the wire.
 const afterTasks: (() => unknown)[] = [];
+/** Set to make the next `after()` CALL itself throw, as the real one does
+ *  when there is no request scope to attach the work to. */
+let afterThrows: Error | null = null;
 vi.mock("next/server", async (importOriginal) => {
   const actual = await importOriginal<typeof import("next/server")>();
   return {
@@ -61,6 +64,7 @@ vi.mock("next/server", async (importOriginal) => {
     // Stored, NOT started. `after()` work must not have run by the time the
     // response is returned — that is the property under test.
     after: (fn: () => unknown) => {
+      if (afterThrows) throw afterThrows;
       afterTasks.push(fn);
     },
   };
@@ -131,6 +135,7 @@ beforeEach(() => {
   mockRequestImport.mockResolvedValue({ queued: true });
   mockSyncPosts.mockResolvedValue({ synced: 3, errors: 0 });
   afterTasks.length = 0;
+  afterThrows = null;
 });
 
 describe("outstand callback queues the back-catalogue import", () => {
@@ -207,6 +212,23 @@ describe("outstand callback — connect-time sync", () => {
     expect(await destinationOf(res)).toContain("success=instagram");
   });
 
+  it("returns the redirect WITHOUT waiting for the sync", async () => {
+    // A 191-post catalogue at ~1.2s per analytics call is roughly four
+    // minutes. Awaited inline, the creator stares at a hanging OAuth redirect
+    // for it; returned as a bare unawaited promise, the platform kills the
+    // work the moment the redirect is sent and the sync is truncated
+    // mid-loop — the exact failure already documented on the YouTube callback.
+    // `after()` is the only shape that is both fast and complete, so the
+    // response must be decided with the sync still unstarted.
+    const res = await callbackGET(callbackReq(SUCCESS_QUERY, goodState()));
+
+    expect(await destinationOf(res)).toContain("success=instagram");
+    expect(mockSyncPosts).not.toHaveBeenCalled();
+
+    await flushAfter();
+    expect(mockSyncPosts).toHaveBeenCalledTimes(1);
+  });
+
   it("syncs AFTER queueing the import, never instead of it", async () => {
     await callbackGET(callbackReq(SUCCESS_QUERY, goodState()));
     await flushAfter();
@@ -230,6 +252,26 @@ describe("outstand callback — connect-time sync", () => {
 
     expect(dest).toContain("success=instagram");
     expect(dest).not.toContain("error=");
+  });
+
+  it("a connect survives after() itself refusing to schedule the sync", async () => {
+    // `after()` does not just reject later — it THROWS on the spot when there
+    // is no request scope, and this call sits before the response is built.
+    // Unguarded, a deferred convenience turns a saved account into the "we
+    // could not save that account" error page.
+    afterThrows = new Error("`after` was called outside a request scope.");
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await callbackGET(callbackReq(SUCCESS_QUERY, goodState()));
+    const dest = await destinationOf(res);
+
+    expect(dest).toContain("success=instagram");
+    expect(dest).not.toContain("error=");
+    expect(errorSpy).toHaveBeenCalledWith(
+      expect.stringContaining("could not SCHEDULE the connect-time sync"),
+      expect.anything(),
+    );
+    errorSpy.mockRestore();
   });
 
   it("does not sync when the connect itself failed", async () => {

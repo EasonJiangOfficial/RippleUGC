@@ -1,5 +1,5 @@
 /**
- * Backfill: queue a 30-day historical import for Outstand accounts that
+ * Backfill: queue a FULL-history import for Outstand accounts that
  * connected BEFORE the connect-time import shipped.
  *
  * Those accounts have no back catalogue in Ripple at all — `GET /posts` only
@@ -22,12 +22,12 @@
  *
  *   Options:
  *     --apply          actually do the work (default: dry run)
-    --sync           INGEST what Outstand already holds, instead of queueing.
-                     This is the REPAIR mode: an account whose import already
-                     completed does NOT need another crawl, it needs a sync —
-                     and `--apply` alone will refuse to re-queue it ("recently-
-                     imported"), which is why queueing alone never fixed the
-                     accounts stuck on "0 posts".
+ *     --sync           INGEST what Outstand already holds, instead of queueing.
+ *                      This is the REPAIR mode: an account whose import already
+ *                      completed does NOT need another crawl, it needs a sync —
+ *                      and `--apply` alone will refuse to re-queue it ("recently-
+ *                      imported"), which is why queueing alone never fixed the
+ *                      accounts stuck on "0 posts".
  *     --limit=N        process at most N accounts
  *     --account=<id>   only this ConnectedAccount id
  *
@@ -46,14 +46,14 @@ import { syncOutstandPosts } from "@/lib/providers/outstand";
 
 const TAG = "[backfill-outstand-history-import]";
 
-interface Args {
+export interface Args {
   apply: boolean;
   sync: boolean;
   limit?: number;
   accountId?: string;
 }
 
-function parseArgs(argv: string[] = process.argv.slice(2)): Args {
+export function parseArgs(argv: string[] = process.argv.slice(2)): Args {
   const get = (name: string): string | undefined =>
     argv.find((a) => a.startsWith(`--${name}=`))?.split("=").slice(1).join("=");
   const rawLimit = get("limit");

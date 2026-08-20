@@ -260,24 +260,39 @@ export async function GET(req: NextRequest) {
     // leaves real rows behind and the import webhook plus the hourly refresh
     // converge on the rest. Set `export const maxDuration = 300` here (and on
     // the webhook route) if partial first paints turn out to matter.
-    after(async () => {
-      try {
-        const { synced } = await syncOutstandPosts(saved, {
-          recentDays: null,
-        });
-        console.log(
-          `[outstand/callback] connect-time sync account=${saved.id} ` +
-            `synced=${synced} PlatformPost row(s)`,
-        );
-      } catch (err) {
-        console.error(
-          `[outstand/callback] connect-time sync FAILED for account ${saved.id} ` +
-            `— the connect itself succeeded. The import webhook and the hourly ` +
-            `refresh both still cover this account. Cause:`,
-          err instanceof Error ? err.message : err,
-        );
-      }
-    });
+    // The SCHEDULING call is guarded too, not just the sync inside it.
+    // `after()` throws outright when there is no request scope to attach to,
+    // and this sits BEFORE the response is built — so an unguarded call does
+    // not defer the sync, it drops the creator on the "we could not save that
+    // account" error page with the account already saved. A background nicety
+    // must never be able to fail the connect it is a nicety for.
+    try {
+      after(async () => {
+        try {
+          const { synced } = await syncOutstandPosts(saved, {
+            recentDays: null,
+          });
+          console.log(
+            `[outstand/callback] connect-time sync account=${saved.id} ` +
+              `synced=${synced} PlatformPost row(s)`,
+          );
+        } catch (err) {
+          console.error(
+            `[outstand/callback] connect-time sync FAILED for account ${saved.id} ` +
+              `— the connect itself succeeded. The import webhook and the hourly ` +
+              `refresh both still cover this account. Cause:`,
+            err instanceof Error ? err.message : err,
+          );
+        }
+      });
+    } catch (err) {
+      console.error(
+        `[outstand/callback] could not SCHEDULE the connect-time sync for ` +
+          `account ${saved.id} — the connect itself succeeded and the import ` +
+          `webhook plus the hourly refresh still cover it. Cause:`,
+        err instanceof Error ? err.message : err,
+      );
+    }
 
     const successUrl = campaignId
       ? `${origin}/campaigns/${campaignId}?success=${platformSlug}`
