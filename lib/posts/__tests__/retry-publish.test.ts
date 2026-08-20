@@ -926,3 +926,75 @@ describe("retryPublishTarget — terminal precheck when needsReauthAt is already
     expect(mockPublishForAccount).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * The PostLog LABEL LAYER stays on the RAW handle — deliberately NOT
+ * normalized through `formatHandle`.
+ *
+ * `accountLabel` here is a Prisma `contains` filter read against ERROR rows
+ * that lib/posting/batch-publish.ts and worker/index.ts wrote EARLIER, using
+ * the same raw `${platform} @${username}` concatenation. YouTube handles are
+ * stored WITH the "@", so those historic rows literally contain
+ * "YOUTUBE @@writingwitheason". Normalizing the READ side to one "@" makes the
+ * needle "YOUTUBE @writingwitheason", which is not a substring of the stored
+ * message — the account-scoped attribution filter silently matches nothing and
+ * every affected account falls back to the generic reconnect copy.
+ *
+ * This is the "report a comparison that would break, don't change it" case
+ * from the one-@ sweep: the display fix is display-only. Both sides of this
+ * comparison must move together or not at all.
+ */
+describe("retryPublishTarget — account label matches historic PostLog rows", () => {
+  const HISTORIC_ERROR =
+    "Retry failed for YOUTUBE @@writingwitheason: Error validating access token: The session has been invalidated";
+
+  beforeEach(() => {
+    store.account = {
+      id: "acc_1",
+      platform: "YOUTUBE",
+      // YouTube's own handle format — stored WITH the "@".
+      username: "@writingwitheason",
+      provider: "POST_FOR_ME",
+      disconnectedAt: null,
+      needsReauthAt: new Date("2026-08-01T00:00:00.000Z"),
+    };
+  });
+
+  it("classifies the failure from a historic doubled-@ log row", async () => {
+    store.priorErrorLogs = [{ message: HISTORIC_ERROR }];
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    expect(r.ok).toBe(false);
+    // The SPECIFIC class — proof the `contains` filter actually matched the
+    // historic row. A normalized needle returns zero rows and this degrades to
+    // the generic "needs to be reconnected" fallback.
+    expect((r as { error: string }).error).toMatch(/session was invalidated/);
+    expect(mockPublishForAccount).not.toHaveBeenCalled();
+  });
+
+  it("still renders the handle itself with exactly one @ in the user-facing copy", async () => {
+    store.priorErrorLogs = [{ message: HISTORIC_ERROR }];
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    const error = (r as { error: string }).error;
+    expect(error).toContain("@writingwitheason");
+    expect(error).not.toMatch(/@@/);
+  });
+
+  it("does not pick up a SIBLING account's failure on the same post", async () => {
+    // Same post, different account — its label cannot match this one's needle.
+    store.priorErrorLogs = [
+      {
+        message:
+          "Retry failed for TIKTOK @someoneelse: Error validating access token: The session has been invalidated",
+      },
+    ];
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    expect(r.ok).toBe(false);
+    expect((r as { error: string }).error).toMatch(/needs to be reconnected/);
+  });
+});

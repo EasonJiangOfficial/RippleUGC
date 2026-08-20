@@ -275,3 +275,71 @@ describe("reauthActionMessage", () => {
     expect(msg).toContain("@nik1creates");
   });
 });
+
+/**
+ * YouTube's own handle format INCLUDES the "@", so a YOUTUBE ConnectedAccount
+ * row can store "@name" while every other platform stores "name". These
+ * messages are read by a creator on the post page, so every branch must render
+ * exactly ONE "@" — the pre-fix `@${username}` concatenation produced
+ * "@@writingwitheason" for the 5 affected accounts.
+ *
+ * The stored column is NOT normalized (lib/accounts/retire-superseded.ts
+ * matches on it), so BOTH shapes reach this function forever.
+ */
+describe("reauthActionMessage — stored YouTube handles already carry the @", () => {
+  /** Every "@" run in the message must be exactly one character long. */
+  function assertNoDoubledAt(msg: string): void {
+    expect(msg).not.toMatch(/@@/);
+    expect(msg.match(/@+/g) ?? []).toEqual(
+      (msg.match(/@+/g) ?? []).map(() => "@"),
+    );
+  }
+
+  it("does not double the @ on the generic fallback branch", () => {
+    const msg = reauthActionMessage("YOUTUBE", "@writingwitheason", null);
+    expect(msg).toContain("@writingwitheason");
+    assertNoDoubledAt(msg);
+  });
+
+  it("does not double the @ on the never-granted-Page-permission branch", () => {
+    const msg = reauthActionMessage(
+      "FACEBOOK",
+      "@tradingwifniki",
+      "Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)",
+    );
+    expect(msg).toContain("@tradingwifniki");
+    assertNoDoubledAt(msg);
+  });
+
+  it("does not double the @ on the TikTok dead-refresh-token branch", () => {
+    const msg = reauthActionMessage(
+      "TIKTOK",
+      "@spc_T328PgqXW49u",
+      "Refresh token is invalid or expired.",
+    );
+    expect(msg).toContain("@spc_T328PgqXW49u's access expired");
+    assertNoDoubledAt(msg);
+  });
+
+  it("does not double the @ on the session-invalidated branch", () => {
+    const msg = reauthActionMessage(
+      "INSTAGRAM",
+      "@reviewer_ig",
+      "Error validating access token: The session has been invalidated",
+    );
+    expect(msg).toContain("@reviewer_ig's session was invalidated");
+    assertNoDoubledAt(msg);
+  });
+
+  it("collapses a legacy already-doubled handle rather than tripling it", () => {
+    const msg = reauthActionMessage("YOUTUBE", "@@writingwitheason", null);
+    expect(msg).toContain("@writingwitheason");
+    assertNoDoubledAt(msg);
+  });
+
+  it("renders no lone @ when the account has no stored handle", () => {
+    const msg = reauthActionMessage("YOUTUBE", "", null);
+    expect(msg).toMatch(/^Reconnect YouTube/);
+    expect(msg).not.toContain("@");
+  });
+});

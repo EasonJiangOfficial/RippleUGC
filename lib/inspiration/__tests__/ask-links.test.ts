@@ -541,3 +541,37 @@ describe("buildLinkNote", () => {
     );
   });
 });
+
+/**
+ * A pasted YouTube link resolves to a TrendVideo whose `creatorHandle` is
+ * stored WITH the "@" (YouTube's own handle format), so `@${creatorHandle}`
+ * wrote "creator=@@writingwitheason" into the Ask prompt.
+ */
+describe("formatUserVideoBlock — handles that already carry the @", () => {
+  const base: UserVideoItem = {
+    url: URL,
+    platform: "YOUTUBE",
+    postUrl: URL,
+    creatorHandle: "@writingwitheason",
+    caption: "a caption",
+    transcript: "the transcript text",
+    viewCount: 1234,
+    likeCount: 56,
+    cached: false,
+  };
+
+  it("renders a stored YouTube handle with one @", () => {
+    const block = formatUserVideoBlock(base, 1);
+    expect(block).toContain("creator=@writingwitheason");
+    expect(block).not.toMatch(/@@/);
+  });
+
+  it("collapses a legacy already-doubled handle", () => {
+    const block = formatUserVideoBlock(
+      { ...base, creatorHandle: "@@writingwitheason" },
+      1,
+    );
+    expect(block).toContain("creator=@writingwitheason");
+    expect(block).not.toMatch(/@@/);
+  });
+});

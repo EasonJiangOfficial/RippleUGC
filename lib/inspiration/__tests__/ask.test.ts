@@ -1043,3 +1043,46 @@ describe("ASK_EMPTY_CORPUS_NOTE (2026-07-24 security-fix follow-up, verifier M1)
     expect(ASK_EMPTY_CORPUS_NOTE).toMatch(/do not cite corpus items/i);
   });
 });
+
+/**
+ * Handles reach the Ask prompt straight out of PublicCreator/PublicCreatorVideo
+ * rows. A YOUTUBE row stores its handle WITH the "@" (YouTube's own format),
+ * so `creator=@${handle}` wrote "creator=@@writingwitheason" into the model's
+ * context — a handle the model then quotes back verbatim in the answer, and
+ * which does not resolve on youtube.com.
+ */
+describe("Ask prompt blocks — handles that already carry the @", () => {
+  it("formatVideoBlock renders a stored YouTube handle with one @", () => {
+    const block = formatVideoBlock(
+      { ...sampleVideo, platform: "YOUTUBE", creatorHandle: "@writingwitheason" },
+      1,
+    );
+    expect(block).toContain("creator=@writingwitheason");
+    expect(block).not.toMatch(/@@/);
+  });
+
+  it("formatCreatorBlock renders a stored YouTube handle with one @ on BOTH lines", () => {
+    const cite: AskCreatorCitation = {
+      kind: "creator",
+      index: 4,
+      creatorId: "c1",
+      platform: "YOUTUBE",
+      username: "@writingwitheason",
+      // displayName null makes the `name:` line fall back to the handle, so
+      // a doubled "@" would land twice in one block.
+      displayName: null,
+      profilePicUrl: null,
+      followerCount: 1_200_000,
+      videoCount: 142,
+      nicheName: "Study",
+    };
+    const block = formatCreatorBlock(cite);
+    expect(block).toContain("[4] Creator @writingwitheason");
+    expect(block).toContain("name: @writingwitheason");
+    expect(block).not.toMatch(/@@/);
+  });
+
+  it("still adds the @ for the bare handles every other platform stores", () => {
+    expect(formatVideoBlock(sampleVideo, 1)).toContain("creator=@alice");
+  });
+});

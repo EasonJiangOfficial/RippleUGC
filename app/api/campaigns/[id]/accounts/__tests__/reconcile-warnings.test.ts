@@ -218,3 +218,55 @@ describe("DELETE /api/campaigns/[id]/accounts/[accountId] (detach)", () => {
     expect(json).toEqual({ success: true });
   });
 });
+
+/**
+ * The 409 "already has a … account (@handle)" conflict names the OCCUPYING
+ * account by handle. YouTube stores its handle WITH the "@" (YouTube's own
+ * format), so the pre-fix `(@${username})` concatenation rendered
+ * "(@@writingwitheason)" — in an error the creator has to act on, naming an
+ * account they then have to find in their own list.
+ */
+describe("POST /api/campaigns/[id]/accounts — the same-platform conflict names one @", () => {
+  function seedConflict(occupyingUsername: string) {
+    mocks.prisma.campaign.findFirst.mockResolvedValue({
+      id: "camp-new",
+      userId: "u1",
+      brandId: null,
+      masterCampaignId: null,
+    });
+    mocks.prisma.connectedAccount.findFirst
+      // 1st: the account being moved (belongs to the caller).
+      .mockResolvedValueOnce({
+        id: "acct-1",
+        userId: "u1",
+        platform: "YOUTUBE",
+        username: "@easonshorts",
+        campaignId: "camp-old",
+      })
+      // 2nd: the same-platform account already on the target campaign.
+      .mockResolvedValueOnce({ username: occupyingUsername });
+  }
+
+  it("renders a stored YouTube handle with one @", async () => {
+    seedConflict("@writingwitheason");
+
+    const res = await movePost();
+    const json = await res.json();
+
+    expect(res.status).toBe(409);
+    expect(json.error).toContain("(@writingwitheason)");
+    expect(json.error).not.toMatch(/@@/);
+    // The move is refused, not silently applied.
+    expect(mocks.prisma.connectedAccount.update).not.toHaveBeenCalled();
+  });
+
+  it("still adds the @ to a handle stored bare", async () => {
+    seedConflict("jakeeats");
+
+    const res = await movePost();
+    const json = await res.json();
+
+    expect(res.status).toBe(409);
+    expect(json.error).toContain("(@jakeeats)");
+  });
+});

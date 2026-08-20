@@ -162,3 +162,51 @@ describe("buildWarmupIcs", () => {
     expect(ics).not.toContain("BEGIN:VEVENT");
   });
 });
+
+/**
+ * The DESCRIPTION line tells the VA which tabs to scroll, by handle. Handles
+ * come from ConnectedAccount rows verbatim, and a row whose handle already
+ * carries the "@" (YouTube's own format, and legacy rows on any platform)
+ * turned `IG @${handle}` into "IG @@jake.eats" in a subscribed calendar —
+ * where it is cached by the client and hard to correct.
+ *
+ * Note the fold: DESCRIPTION is folded at 75 octets with CRLF + a leading
+ * space, so the assertion unfolds before matching rather than hunting for a
+ * handle that may straddle two physical lines.
+ */
+describe("buildWarmupIcs — handles that already carry the @", () => {
+  /** Reverse the RFC 5545 fold so a handle split across lines still matches. */
+  function unfold(ics: string): string {
+    return ics.replace(/\r\n /g, "");
+  }
+
+  async function icsFor(
+    platformHandles: RunsheetRow["platformHandles"],
+  ): Promise<string> {
+    mockResolve.mockResolvedValue({ brandId: "b1", creatorIds: ["c-1"] });
+    mockEvents.mockResolvedValue([row({ platformHandles })]);
+    const ics = await buildWarmupIcs({ vaUserId: "va-1" });
+    expect(ics).not.toBeNull();
+    return unfold(ics as string);
+  }
+
+  it("renders a handle stored with its @ exactly once", async () => {
+    const ics = await icsFor([{ platform: "INSTAGRAM", handle: "@jake.eats" }]);
+    expect(ics).toContain("IG @jake.eats");
+    expect(ics).not.toMatch(/@@/);
+  });
+
+  it("still adds the @ to a bare handle", async () => {
+    const ics = await icsFor([{ platform: "INSTAGRAM", handle: "jake.eats" }]);
+    expect(ics).toContain("IG @jake.eats");
+  });
+
+  it("normalizes every handle when a post spans two platforms", async () => {
+    const ics = await icsFor([
+      { platform: "INSTAGRAM", handle: "@jake.eats" },
+      { platform: "TIKTOK", handle: "jakeeats" },
+    ]);
+    expect(ics).toContain("IG @jake.eats + TikTok @jakeeats");
+    expect(ics).not.toMatch(/@@/);
+  });
+});

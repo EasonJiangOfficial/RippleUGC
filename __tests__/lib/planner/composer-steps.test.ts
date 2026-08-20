@@ -331,3 +331,55 @@ describe("navigation", () => {
     expect(stepIndex("post", "campaign", ONE)).toBe(-1);
   });
 });
+
+/**
+ * The YouTube branches of `platformGapMessage` are the ones the double-"@" bug
+ * actually hit: a YOUTUBE ConnectedAccount stores its handle WITH the "@"
+ * (YouTube's own format), so `YouTube @${username}` rendered
+ * "YouTube @@writingwitheason" in the composer's blocking hint and its toast.
+ *
+ * The stored column is deliberately never normalized (retire-superseded.ts
+ * matches on it), so both "name" and "@name" reach this function forever and
+ * every reason must render exactly one "@".
+ */
+describe("platformGapMessage — handles that already carry the @", () => {
+  const REASONS = [
+    "tiktok-privacy",
+    "tiktok-capabilities",
+    "youtube-title",
+    "youtube-kids",
+  ] as const satisfies ReadonlyArray<
+    ComposerState["settingsGaps"][number]["reason"]
+  >;
+
+  it("renders exactly one @ for a stored YouTube handle", () => {
+    for (const reason of REASONS) {
+      const message = platformGapMessage({
+        reason,
+        username: "@writingwitheason",
+      });
+      expect(message).toContain("@writingwitheason");
+      expect(message).not.toMatch(/@@/);
+    }
+  });
+
+  it("collapses a legacy already-doubled handle instead of tripling it", () => {
+    for (const reason of REASONS) {
+      const message = platformGapMessage({
+        reason,
+        username: "@@writingwitheason",
+      });
+      expect(message).toContain("@writingwitheason");
+      expect(message).not.toMatch(/@@/);
+    }
+  });
+
+  it("never renders a lone @ when the handle is blank", () => {
+    for (const reason of REASONS) {
+      const message = platformGapMessage({ reason, username: "  " });
+      expect(message).not.toContain("@");
+      // The actionable half of the copy survives the missing handle.
+      expect(message).toContain("Advanced settings");
+    }
+  });
+});
