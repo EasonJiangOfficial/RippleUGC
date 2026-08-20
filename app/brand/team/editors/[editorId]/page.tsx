@@ -12,7 +12,7 @@ export default function BrandEditorDetailPage() {
     <LeaderEditorDetailView
       editorId={editorId}
       detailEndpoint={`/api/brand/team/editors/${editorId}`}
-      overviewHref="/brand/team/editors"
+      overviewHref="/brand/team?tab=editors"
     />
   );
 }

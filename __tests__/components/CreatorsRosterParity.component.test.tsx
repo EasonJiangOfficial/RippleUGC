@@ -331,15 +331,31 @@ describe("Creator-roster parity · ONE roster component, rendered by both pages"
     expect(src).not.toMatch(/function\s+RankBadge\s*\(/);
   });
 
+  // The two team pages no longer import OrgTeamCard themselves: the Editors and
+  // VAs pages merged into tabs on /{org}/team, so both pages now delegate their
+  // WHOLE body to the one shared components/team/OrgTeamPageView, which renders
+  // OrgTeamCard on its Roster tab. The property this guard exists for is
+  // unchanged and still fully pinned — ONE roster component reached by both org
+  // sides, and never the retired CommunityLeadersCard fork. It is now asserted
+  // one file deeper, through the delegate, rather than being dropped: a check
+  // that only read the page source would pass vacuously now that the page is
+  // four lines long.
   it.each(["app/brand/team/page.tsx", "app/community/team/page.tsx"])(
-    "%s renders the shared org team card",
+    "%s delegates to the shared team view, and never to a per-side fork",
     (rel) => {
       const src = pageSource(rel);
-      expect(src).toContain("@/components/org/OrgTeamCard");
-      expect(src).toContain("<OrgTeamCard");
+      expect(src).toContain("@/components/team/OrgTeamPageView");
+      expect(src).toContain("<OrgTeamPageView");
       expect(src).not.toContain("components/community/CommunityLeadersCard");
     },
   );
+
+  it("that shared team view is what renders the ONE org team card", () => {
+    const src = pageSource("components/team/OrgTeamPageView.tsx");
+    expect(src).toContain("@/components/org/OrgTeamCard");
+    expect(src).toContain("<OrgTeamCard");
+    expect(src).not.toContain("components/community/CommunityLeadersCard");
+  });
 });
 
 /* -------------------------------------------------------------------------- */
