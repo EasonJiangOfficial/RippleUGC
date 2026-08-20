@@ -117,6 +117,7 @@ import {
   type ReferenceVideoTabFilter,
   type ReferenceVideoType,
 } from "@/lib/planner/reference-video";
+import { formatHandle } from "@/lib/platform-display";
 import {
   normaliseCampaignVideos,
   isCampaignSourceScraping,
@@ -1863,7 +1864,7 @@ function CampaignCard({ card, submitting, onClick }: CampaignCardProps) {
           {card.caption?.trim() || "Untitled"}
         </div>
         <div className="text-[10px] text-themed-dim flex items-center gap-1 truncate">
-          <span className="truncate">@{card.sourceUsername}</span>
+          <span className="truncate">{formatHandle(card.sourceUsername)}</span>
           {date && (
             <>
               <span>·</span>

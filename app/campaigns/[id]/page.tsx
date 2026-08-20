@@ -101,6 +101,7 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import { format, isBefore, isSameDay, startOfDay, startOfMonth, subDays } from "date-fns";
+import { formatHandle } from "@/lib/platform-display";
 
 type SortOption = "recent" | "upcoming" | "oldest";
 type PlatformFilter = "ALL" | "instagram" | "tiktok";
@@ -2201,7 +2202,7 @@ export default function CampaignDetailPage() {
                 return (
                   <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
                     <div className="flex items-center justify-between">
-                      <AccountStatusIndicator expired={expired} provider={a.provider} usernameLabel={`@${a.username}`} />
+                      <AccountStatusIndicator expired={expired} provider={a.provider} usernameLabel={`${formatHandle(a.username)}`} />
                       {expired ? (
                         <button
                           onClick={() => startConnect(a.platform.toLowerCase() as "instagram" | "tiktok")}
@@ -2274,7 +2275,7 @@ export default function CampaignDetailPage() {
                 return (
                   <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
                     <div className="flex items-center justify-between">
-                      <AccountStatusIndicator expired={expired} provider={a.provider} usernameLabel={`@${a.username}`} />
+                      <AccountStatusIndicator expired={expired} provider={a.provider} usernameLabel={`${formatHandle(a.username)}`} />
                       {expired ? (
                         <button
                           onClick={() => startConnect(a.platform.toLowerCase() as "instagram" | "tiktok")}

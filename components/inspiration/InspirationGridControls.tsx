@@ -4,6 +4,7 @@ import {
   INSPIRATION_VIDEO_SORTS,
   type InspirationVideoSort,
 } from "@/lib/inspiration/video-sort";
+import { formatHandle } from "@/lib/platform-display";
 
 export interface InspirationGridSourceOption {
   readonly id: string;
@@ -45,7 +46,7 @@ export function InspirationGridControls({
         {campaignNicheId ? <option value="niche">Same niche</option> : null}
         {sources.map((s) => (
           <option key={s.id} value={s.username}>
-            @{s.username} ({s.videoCount})
+            {formatHandle(s.username)} ({s.videoCount})
           </option>
         ))}
       </select>

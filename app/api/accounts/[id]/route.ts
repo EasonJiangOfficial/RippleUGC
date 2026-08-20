@@ -13,6 +13,7 @@ import {
   emitRecomputedPostStatus,
   type RecomputeOutcome,
 } from "@/lib/posts/recompute-status";
+import { formatHandle } from "@/lib/platform-display";
 
 const patchSchema = z.object({
   campaignId: z.string().optional(),
@@ -71,7 +72,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     });
     if (existingSamePlatform) {
       return NextResponse.json(
-        { error: `This campaign already has a ${account.platform.toLowerCase()} account (@${existingSamePlatform.username}). Remove it first.` },
+        { error: `This campaign already has a ${account.platform.toLowerCase()} account (${formatHandle(existingSamePlatform.username)}). Remove it first.` },
         { status: 409 }
       );
     }

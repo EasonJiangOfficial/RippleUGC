@@ -22,7 +22,7 @@ import { isReconnectNoticeMootForPostStatus } from "@/lib/posts/session-invalida
 import { ViewsOverTimeChart, type ViewHistorySeriesInput } from "@/components/posts/ViewsOverTimeChart";
 import { format } from "date-fns";
 import { timeAgo } from "@/lib/relative-time";
-import { getPlatformPostUrl } from "@/lib/platform-display";
+import { getPlatformPostUrl, formatHandle } from "@/lib/platform-display";
 import {
   isTargetlessIncomplete,
   targetlessIncompleteReason,
@@ -1537,12 +1537,12 @@ export default function PostDetailPage() {
                               rel="noopener noreferrer"
                               className="text-sm font-medium text-themed hover:text-blue-500 transition-colors inline-flex items-center gap-1 min-w-0 max-w-full"
                             >
-                              <span className="truncate">@{target.connectedAccount.username}</span>
+                              <span className="truncate">{formatHandle(target.connectedAccount.username)}</span>
                               <ExternalLink className="w-3 h-3 opacity-70 shrink-0" />
                             </a>
                           ) : (
                             <p className="text-sm font-medium text-themed truncate">
-                              @{target.connectedAccount.username}
+                              {formatHandle(target.connectedAccount.username)}
                             </p>
                           )}
                           <p className="text-[10px] text-themed-dim capitalize truncate">
@@ -1656,7 +1656,7 @@ export default function PostDetailPage() {
               <div key={session.id} className="rounded-lg border border-themed overflow-hidden">
                 <div className="flex items-center gap-2 px-3 py-2 bg-black/5 dark:bg-white/5">
                   <span className="text-xs text-themed-muted">
-                    @{session.connectedAccount.username}
+                    {formatHandle(session.connectedAccount.username)}
                   </span>
                   <Badge variant="default" className="text-[10px]">
                     {session.sessionType === "pre-post" ? "Pre-post" : "Post-post"}

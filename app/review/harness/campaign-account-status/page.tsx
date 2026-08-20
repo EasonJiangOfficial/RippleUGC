@@ -3,6 +3,7 @@ import { ShieldAlert } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { AccountStatusIndicator } from "@/components/campaigns/AccountStatusIndicator";
 import { reconnectBadgeLabel } from "@/lib/posts/needs-reauth";
+import { formatHandle } from "@/lib/platform-display";
 
 /**
  * Visual-verification harness — the campaign detail page's connected-account
@@ -98,7 +99,7 @@ export default function CampaignAccountStatusHarness() {
                       usernameLabel={
                         row.username.includes(" ")
                           ? row.username
-                          : `@${row.username}`
+                          : `${formatHandle(row.username)}`
                       }
                     />
                   </div>

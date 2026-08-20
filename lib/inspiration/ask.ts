@@ -40,6 +40,7 @@ export {
   isCorpusAnswerableAsk,
   isPopularityRankedAsk,
 } from "./ask-intent";
+import { formatHandle } from "@/lib/platform-display";
 
 /** Top-K entities retrieved as grounding context. */
 export const RETRIEVAL_K = 8;
@@ -621,7 +622,7 @@ export function formatVideoBlock(
 ): string {
   const stats = `${v.viewCount.toLocaleString()} views, ${v.likeCount.toLocaleString()} likes`;
   return [
-    `[${index}] Video — platform=${v.platform} creator=@${v.creatorHandle}`,
+    `[${index}] Video — platform=${v.platform} creator=${formatHandle(v.creatorHandle)}`,
     `    format: ${v.format ?? "unknown"}`,
     `    hook: ${v.hook ?? "(none)"}`,
     `    caption: ${(v.caption ?? "(none)").slice(0, 300)}`,
@@ -631,7 +632,7 @@ export function formatVideoBlock(
 
 /** Format one retrieved creator as a numbered context block for the prompt. */
 export function formatCreatorBlock(c: AskCreatorCitation): string {
-  const handle = `@${c.username}`;
+  const handle = `${formatHandle(c.username)}`;
   const followers =
     c.followerCount != null
       ? `${c.followerCount.toLocaleString()} followers`

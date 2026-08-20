@@ -114,6 +114,7 @@ import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnbo
 // Page-level analytics range (owner: "add a selector for time frame … then
 // when you switch it toggles all the analytics"): pure range/window/URL
 // helpers + the shared pill/picker UI extracted from the Top-videos card.
+import { formatHandle } from "@/lib/platform-display";
 import {
   DASHBOARD_RANGE_TABS,
   type DashboardRangeKey,
@@ -297,7 +298,7 @@ function InstagramInsightsWidget() {
           <h2 className="text-sm font-semibold text-themed">
             Instagram (last 30 days)
           </h2>
-          <span className="text-xs text-themed-dim ml-auto">@{data.account.username}</span>
+          <span className="text-xs text-themed-dim ml-auto">{formatHandle(data.account.username)}</span>
         </div>
         <div className="py-4 text-center">
           <AlertOctagon className="h-5 w-5 text-amber-400 mx-auto mb-2" />
@@ -322,7 +323,7 @@ function InstagramInsightsWidget() {
         <h2 className="text-sm font-semibold text-themed">
           Instagram (last 30 days)
         </h2>
-        <span className="text-xs text-themed-dim ml-auto">@{data.account.username}</span>
+        <span className="text-xs text-themed-dim ml-auto">{formatHandle(data.account.username)}</span>
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

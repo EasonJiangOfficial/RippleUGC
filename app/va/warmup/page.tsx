@@ -23,6 +23,7 @@ import {
   InstagramIcon,
   TikTokIcon,
 } from "@/components/ui/PlatformIcon";
+import { formatHandle } from "@/lib/platform-display";
 
 // ─── API response shape (mirrors app/api/va/warmup/route.ts) ─────────────────
 
@@ -233,7 +234,7 @@ function TaskRow({
     <li className="rounded-lg bg-[var(--surface-secondary)] px-3 py-2.5">
       <div className="flex items-center gap-2">
         <PlatformGlyph platform={task.account.platform} />
-        <span className="truncate text-sm text-themed">@{task.account.username}</span>
+        <span className="truncate text-sm text-themed">{formatHandle(task.account.username)}</span>
         {typeof task.account.followersCount === "number" && (
           <span className="text-xs text-[var(--glass-text-dim)]">
             {task.account.followersCount.toLocaleString()} followers

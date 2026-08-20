@@ -13,6 +13,7 @@
 
 import { Lock, Globe, Users, UserCheck } from "lucide-react";
 import type { TikTokSettings, TikTokPrivacyLevel } from "./TikTokPostSettings";
+import { formatHandle } from "@/lib/platform-display";
 
 interface AccountPreview {
   accountId: string;
@@ -140,7 +141,7 @@ export function TikTokPreviewCard({ accounts, caption, videoThumbnailUrl }: Prop
           return (
             <div key={acc.accountId} className="text-xs text-themed-dim">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-themed font-medium">@{acc.username}</span>
+                <span className="text-themed font-medium">{formatHandle(acc.username)}</span>
                 <span aria-hidden>•</span>
                 <span className="inline-flex items-center gap-1">
                   <PrivacyIcon level={acc.settings.privacyLevel} />

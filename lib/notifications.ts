@@ -33,6 +33,7 @@ import {
 } from "@/lib/email/brand";
 import { signRetryToken } from "@/lib/posts/retry-token";
 import { appUrl } from "@/lib/email/app-url";
+import { formatHandle } from "@/lib/platform-display";
 
 // ─── Suppression helper ─────────────────────────────────────────────────────
 
@@ -128,7 +129,7 @@ function renderTokenExpiryHtml(accounts: ExpiringAccount[]): string {
       (a) =>
         `<tr>
           <td style="padding:10px 12px;border-bottom:1px solid ${EMAIL_BRAND.border};color:${EMAIL_BRAND.ink};">${a.platform}</td>
-          <td style="padding:10px 12px;border-bottom:1px solid ${EMAIL_BRAND.border};color:${EMAIL_BRAND.body};">@${a.username}</td>
+          <td style="padding:10px 12px;border-bottom:1px solid ${EMAIL_BRAND.border};color:${EMAIL_BRAND.body};">${formatHandle(a.username)}</td>
           <td style="padding:10px 12px;border-bottom:1px solid ${EMAIL_BRAND.border};color:${a.daysUntilExpiry <= 1 ? EMAIL_BRAND.danger : EMAIL_BRAND.warning};font-weight:600;">${a.daysUntilExpiry <= 0 ? "Expired" : `${a.daysUntilExpiry} day(s)`}</td>
         </tr>`,
     )
@@ -361,8 +362,8 @@ function renderTargetRow(t: TargetSummary, retryPostId?: string): string {
   const link = buildPostDeepLink(t);
   const status = statusVisual(t.status);
   const usernameCell = link
-    ? `<a href="${esc(link)}" style="color:${EMAIL_BRAND.accent};text-decoration:none;font-weight:500;">@${esc(t.username)}</a>`
-    : `<span style="color:${EMAIL_BRAND.body};">@${esc(t.username)}</span>`;
+    ? `<a href="${esc(link)}" style="color:${EMAIL_BRAND.accent};text-decoration:none;font-weight:500;">${esc(formatHandle(t.username))}</a>`
+    : `<span style="color:${EMAIL_BRAND.body};">${esc(formatHandle(t.username))}</span>`;
   const retryUrl = retryPostId ? buildRetryLink(retryPostId, t) : null;
   const retryHtml = retryUrl ? `<div>${retryPill(retryUrl)}</div>` : "";
   return `
@@ -488,7 +489,7 @@ function renderWarmupAccountsList(accounts: ReminderAccount[]): string {
         <span style="display:inline-flex;align-items:center;gap:8px;color:${EMAIL_BRAND.faint};">
           ${platformGlyph(a.platform)}
           <span style="color:${EMAIL_BRAND.ink};font-weight:500;">${platformLabel(a.platform)}</span>
-          <span style="color:${EMAIL_BRAND.body};">@${esc(a.username)}</span>
+          <span style="color:${EMAIL_BRAND.body};">${esc(formatHandle(a.username))}</span>
         </span>
       </td></tr>`,
     )

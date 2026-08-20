@@ -63,6 +63,7 @@ import {
 import { transcribeFromMedia } from "@/lib/transcription";
 import { hasAsrKey, transcribeFromUrlWithOutcome } from "@/lib/inspiration/transcribe";
 import { reserveDailyAsrBudget, NOMINAL_ASR_SEC } from "@/lib/inspiration/asr-budget";
+import { formatHandle } from "@/lib/platform-display";
 
 /** Max video links processed per Ask question — extra links are only noted. */
 export const MAX_ASK_VIDEO_LINKS = 5;
@@ -372,7 +373,7 @@ async function resolveTrendVideoItem(
 /** Format one user-provided video as a prompt block, cited by URL (not [n]). */
 export function formatUserVideoBlock(v: UserVideoItem, index: number): string {
   const stats = `${v.viewCount.toLocaleString()} views, ${v.likeCount.toLocaleString()} likes`;
-  const handle = v.creatorHandle ? `@${v.creatorHandle}` : "unknown creator";
+  const handle = v.creatorHandle ? `${formatHandle(v.creatorHandle)}` : "unknown creator";
   const transcript =
     v.transcript.length > MAX_TRANSCRIPT_PROMPT_CHARS
       ? `${v.transcript.slice(0, MAX_TRANSCRIPT_PROMPT_CHARS)}… [transcript truncated]`
