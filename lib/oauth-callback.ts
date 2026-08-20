@@ -186,6 +186,7 @@ export function popupCloseOrRedirect(
   let errorReason: string | null = null;
   let notice: string | null = null;
   let detail: string | null = null;
+  let message: string | null = null;
   try {
     const parsed = new URL(fallbackUrl).searchParams;
     errorReason = parsed.get("error");
@@ -199,8 +200,15 @@ export function popupCloseOrRedirect(
     // (lib/oauth-pfm-return.ts's mapPfmFailureDetail). Never raw upstream
     // text; extracted exactly like notice/errorReason.
     detail = parsed.get("detail");
+    // The WRITTEN failure sentence. The Outstand callback (and any future
+    // callback) puts a real, human sentence on the redirect URL as `message`;
+    // without extracting it here the popup bridge drops it on the floor and the
+    // opener has nothing to show but the raw `outstand_failed` slug. Only
+    // Outstand emits it today, so the conditional spreads below keep every
+    // other provider's payload byte-identical.
+    message = parsed.get("message");
   } catch {
-    // fallbackUrl is malformed — leave errorReason / notice / detail null
+    // fallbackUrl is malformed — leave errorReason / notice / detail / message null
   }
   const be =
     boundElsewhere && boundElsewhere.length > 0
@@ -246,6 +254,7 @@ export function popupCloseOrRedirect(
       // Conditional spread keeps every non-PFM-failure payload byte-identical
       // (only the PFM callback's failure redirects ever carry a detail param).
       ...(detail ? { detail } : {}),
+      ...(message ? { message } : {}),
     }),
   );
   // safeFallback/safeOrigin carry only URLs/origins (campaign name is
@@ -268,6 +277,7 @@ export function popupCloseOrRedirect(
       ...(be.length > 0 ? { boundElsewhere: be } : {}),
       ...(notice ? { notice } : {}),
       ...(detail ? { detail } : {}),
+      ...(message ? { message } : {}),
     }),
   );
   // The noscript anchor must HTML-attribute-encode the URL — encodeURI does

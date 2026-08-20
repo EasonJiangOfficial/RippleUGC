@@ -347,6 +347,11 @@ export function AccountsContent({
     const error = searchParams.get("error");
     const detail = searchParams.get("detail");
     const success = searchParams.get("success");
+    // The written failure sentence, put on the URL by the callback that failed
+    // (see app/api/oauth/outstand/callback/route.ts#fail). It is ALWAYS
+    // preferred over anything we could compose here: the callback knew which
+    // step broke, we do not. Read before the replaceState below strips it.
+    const message = searchParams.get("message");
 
     // Independent of the success/error chain below: the connect succeeded but the
     // account was recycled from a previous (non-paying) RippleUGC account, so the
@@ -392,6 +397,18 @@ export function AccountsContent({
       toast.success("YouTube connected successfully!");
     } else if (success === "facebook") {
       toast.success("Facebook connected successfully!");
+    } else if (error) {
+      // Catch-all. Every branch above is a code this file happens to know; the
+      // chain used to simply END here, so ANY other `?error=` (every Outstand
+      // one: outstand_failed, outstand_state_invalid, outstand_unavailable)
+      // produced no toast at all, and the replaceState below then deleted the
+      // evidence from the URL. A creator on mobile saw a byte-identical page
+      // and tapped Reconnect again. Show the callback's own sentence when it
+      // wrote one, and a legible fallback when it did not — never the raw slug.
+      toast.error(
+        message ??
+          "We could not finish connecting that account. Please try again.",
+      );
     }
 
     // Mobile redirect return: the connect completed via a full-page redirect
@@ -448,6 +465,10 @@ export function AccountsContent({
       success?: boolean;
       errorReason?: string | null;
       detail?: string | null;
+      /** The callback's own written failure sentence, threaded through the
+       *  popup bridge by lib/oauth-callback.ts. Preferred over every mapping
+       *  below when present. */
+      message?: string | null;
       ts?: number;
     }) {
       if (payload?.type !== "oauth_complete") return;
@@ -480,13 +501,27 @@ export function AccountsContent({
       } else {
         const reason = typeof payload.errorReason === "string" ? payload.errorReason : null;
         const detail = typeof payload.detail === "string" ? payload.detail : null;
-        const explanation =
-          reason === "post_for_me_failed"
-            ? pfmFailureCopy(payload.platform ?? null, detail)
-            : reason
-              ? (reasonText[reason] ?? reason)
-              : "unknown error";
-        toast.error(`${label} connection failed: ${explanation}`);
+        const written =
+          typeof payload.message === "string" && payload.message.trim()
+            ? payload.message.trim()
+            : null;
+        if (written) {
+          // The callback wrote a full sentence for this exact failure. Show it
+          // verbatim rather than gluing it onto a prefix that would repeat what
+          // the sentence already says.
+          toast.error(written);
+        } else {
+          const explanation =
+            reason === "post_for_me_failed"
+              ? pfmFailureCopy(payload.platform ?? null, detail)
+              : reason
+                ? (reasonText[reason] ??
+                  // NEVER `?? reason` — that printed the raw slug at the
+                  // creator ("TikTok connection failed: outstand_failed").
+                  "something went wrong on the way back, please try again")
+                : "unknown error";
+          toast.error(`${label} connection failed: ${explanation}`);
+        }
         // Failure path: clear the connecting spinner the click set, since
         // no account will arrive. Watchdogs are now obsolete.
         setConnectingPlatform(null);

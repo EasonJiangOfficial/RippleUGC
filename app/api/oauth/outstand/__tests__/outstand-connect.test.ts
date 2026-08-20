@@ -391,3 +391,97 @@ describe("outstand callback — the ?error= branch is legible", () => {
     );
   });
 });
+
+describe("outstand callback — the written message reaches the creator", () => {
+  it("puts a real sentence on the redirect AND on the popup completion signal", async () => {
+    const res = await callbackGET(
+      callbackReq("?error=access_denied", goodState()),
+    );
+    const body = await res.text();
+    // Popup bridge: the sentence must ride the postMessage/localStorage
+    // payload. Without it the opener has only `outstand_failed` to show.
+    expect(body).toContain('"message"');
+    expect(body.toLowerCase()).toContain("cancelled the connection");
+  });
+
+  it("carries campaignId through a campaign-scoped connect", async () => {
+    mockCampaignFindFirst.mockResolvedValue({ id: "camp_9" });
+    const res = await callbackGET(callbackReq(SUCCESS_QUERY, goodState("camp_9")));
+    expect(mockAccountUpsert.mock.calls[0][0].create.campaignId).toBe("camp_9");
+    expect(await destinationOf(res)).toContain("/campaigns/camp_9");
+  });
+});
+
+describe("outstand start notice — the wording matches what a reconnect does", () => {
+  const noticeReq = () =>
+    new NextRequest(
+      "https://app.example.com/api/oauth/outstand/start?network=instagram",
+    );
+
+  it("calls an account on the CURRENT provider refreshed", async () => {
+    vi.stubEnv("NON_ADMIN_PROVIDER", "OUTSTAND");
+    mockAccountFindMany.mockResolvedValue([
+      { username: "brand", provider: "OUTSTAND" },
+    ]);
+    const html = await (await startGET(noticeReq())).text();
+    expect(html).toContain("@brand");
+    expect(html).toContain("only refreshes it");
+    expect(html).not.toContain("replaces it");
+  });
+
+  it("calls an account on the OLD provider replaced, not refreshed", async () => {
+    // ReconnectAccountsBanner, one screen earlier, tells this same creator the
+    // old connection cannot post any more. The notice must not contradict it.
+    vi.stubEnv("NON_ADMIN_PROVIDER", "OUTSTAND");
+    mockAccountFindMany.mockResolvedValue([
+      { username: "legacy", provider: "POST_FOR_ME" },
+    ]);
+    const html = await (await startGET(noticeReq())).text();
+    expect(html).toContain("@legacy");
+    expect(html).toContain("cannot post any more");
+    expect(html).toContain("replaces it");
+    expect(html).not.toContain("only refreshes it");
+  });
+
+  it("describes each one correctly when the creator has both", async () => {
+    vi.stubEnv("NON_ADMIN_PROVIDER", "OUTSTAND");
+    mockAccountFindMany.mockResolvedValue([
+      { username: "fresh", provider: "OUTSTAND" },
+      { username: "legacy", provider: "POST_FOR_ME" },
+    ]);
+    const html = await (await startGET(noticeReq())).text();
+    expect(html).toContain("only refreshes it");
+    expect(html).toContain("replaces it");
+    // The refreshed sentence names only the current-provider handle.
+    const refreshed = html.slice(0, html.indexOf("only refreshes it"));
+    expect(refreshed).toContain("@fresh");
+    expect(refreshed).not.toContain("@legacy");
+  });
+
+  it("is still script-free and mints nothing", async () => {
+    vi.stubEnv("NON_ADMIN_PROVIDER", "OUTSTAND");
+    mockAccountFindMany.mockResolvedValue([
+      { username: "legacy", provider: "POST_FOR_ME" },
+    ]);
+    const res = await startGET(noticeReq());
+    expect(res.status).toBe(200);
+    expect((await res.text()).toLowerCase()).not.toContain("<script");
+    expect(res.cookies.get(OUTSTAND_STATE_COOKIE)).toBeUndefined();
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps campaignId on the Continue link", async () => {
+    vi.stubEnv("NON_ADMIN_PROVIDER", "OUTSTAND");
+    mockCampaignFindFirst.mockResolvedValue({ id: "camp_1" });
+    mockAccountFindMany.mockResolvedValue([]);
+    const html = await (
+      await startGET(
+        new NextRequest(
+          "https://app.example.com/api/oauth/outstand/start?network=instagram&campaignId=camp_1",
+        ),
+      )
+    ).text();
+    expect(html).toContain("campaignId=camp_1");
+    expect(html).toContain("go=1");
+  });
+});
