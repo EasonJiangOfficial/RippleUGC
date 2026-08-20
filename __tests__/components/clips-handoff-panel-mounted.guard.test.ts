@@ -50,12 +50,14 @@ describe("the multi-asset hand-off panel is actually mounted", () => {
     expect(postStep).not.toContain("SendClipsToEditorButton");
   });
 
-  it("the hand-off control counts ASSETS, not videoId, when a panel is above it", () => {
-    // Mounting the panel made `hasVideo` the wrong question: the files it
+  it("the hand-off control counts ASSETS as well as videoId", () => {
+    // Mounting the panel made `hasVideo` alone the wrong question: the files it
     // uploads are EditAssets, not ScheduledPost.videoId, so a creator who
-    // dropped six clips would still be told to attach their clips first.
+    // dropped six clips would still be told to attach their clips first. It has
+    // to WIDEN, not replace: a legacy post whose footage IS the attached video
+    // must still hand off.
     const s = src("components/posts/SendClipsToEditorButton.tsx");
     expect(s).toContain("useHasEditAssets");
-    expect(s).toContain("panelHasAssets ?? hasVideo");
+    expect(s).toContain("hasVideo || panelHasAssets === true");
   });
 });

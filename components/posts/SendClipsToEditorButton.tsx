@@ -52,9 +52,11 @@ export function SendClipsToEditorButton({
   }) => void;
 }) {
   const access = useSendClipsAccess(brandId);
-  // Inside a ClipsHandoffPanel the FILES are the footage, not `videoId`. The
-  // panel is the authority when there is one; `hasVideo` still is when there
-  // is not (the planner row, the post page).
+  // Inside a ClipsHandoffPanel the FILES are footage too, not just `videoId`.
+  // EITHER counts: a legacy post whose raw footage is the attached video hands
+  // off exactly as it did, and a post whose footage is six dropped files hands
+  // off as well. Overriding `hasVideo` instead of widening it would break the
+  // first case, which is the whole planner slide-out.
   const panelHasAssets = useHasEditAssets();
   const toast = useToast();
   const [pending, setPending] = useState(false);
@@ -199,7 +201,7 @@ export function SendClipsToEditorButton({
       access.hasAssignedEditor,
       access.autoEditingEnabled,
     ),
-    hasVideo: panelHasAssets ?? hasVideo,
+    hasVideo: hasVideo || panelHasAssets === true,
   });
   const disabled = pending || reason !== null;
   const label = pending

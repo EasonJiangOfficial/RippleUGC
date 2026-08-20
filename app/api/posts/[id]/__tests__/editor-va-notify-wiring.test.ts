@@ -133,6 +133,9 @@ describe("PATCH /api/posts/[id] — editor/VA notification wiring", () => {
     expect(notifyEditorsMock).toHaveBeenCalledWith({
       creatorUserId: USER_ID,
       postId: POST_ID,
+      // No editor named by this PATCH, so every assigned editor is told — the
+      // pre-picker behaviour, kept for an older client.
+      editorUserId: null,
       videoLabel: "Summer haul recap",
     });
     expect(notifyVaMock).not.toHaveBeenCalled();
