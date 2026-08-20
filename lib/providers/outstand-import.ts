@@ -368,7 +368,7 @@ export interface ImportEventResult {
  *     same rows instead of duplicating them;
  *   - the pay snapshot, milestone seeding and view-history heartbeat;
  *   - and THE METRICS GUARD — `buildMetricsUpdate` / `hasWritableMetrics` from
- *     lib/apify/metrics-update.ts, which writes a metric column ONLY for a
+ *     lib/metrics/metrics-update.ts, which writes a metric column ONLY for a
  *     usable POSITIVE number and re-asserts `viewsFrozen: false`,
  *     `excludeFromEarnings: false`, `markedIrrelevantAt: null` at write time.
  *     Imported posts carry view counts and 263 live campaigns pay on views;
