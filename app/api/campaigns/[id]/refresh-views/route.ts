@@ -93,9 +93,12 @@ export async function POST(_req: NextRequest, { params }: Params) {
   // Include full ConnectedAccount rows — syncPostsForAccount routes by
   // account.provider / providerAccountId so we need the whole shape, not a
   // narrowed select.
+  // `disconnectedAt: null` mirrors every other campaign account read (see
+  // app/api/campaigns/[id]/route.ts) — a retired row must not be swept, and
+  // this include was the one campaign query that still picked them up.
   const campaign = await prisma.campaign.findFirst({
     where: { id, userId: userId! },
-    include: { connectedAccounts: true },
+    include: { connectedAccounts: { where: { disconnectedAt: null } } },
   });
 
   if (!campaign) {

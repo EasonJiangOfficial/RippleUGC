@@ -1,0 +1,163 @@
+/**
+ * ONE-OFF REPAIR — retire the duplicate rows the cross-provider reconnect bug
+ * already created in production.
+ *
+ * WHAT WENT WRONG: app/api/oauth/outstand/callback/route.ts upserts on
+ * `@@unique([userId, platform, platformUserId])`. `platformUserId` is
+ * PROVIDER-SPECIFIC — Post for Me and Outstand return different ids for the
+ * same social account — so a reconnect never matched and always inserted a
+ * SECOND live row. Creators see one handle twice: one card green, one card
+ * "Needs Reconnect". The dead row kept every scheduled PostTarget, and Post
+ * for Me's subscription has since lapsed (401 Invalid or expired token), so
+ * those posts cannot publish.
+ *
+ * The callback now calls `retireSupersededAccounts` on every connect, so NEW
+ * reconnects self-heal. This script is for the rows that already exist.
+ *
+ * It applies exactly the same rule and the same writes as the live path
+ * (lib/accounts/retire-superseded.ts) — one implementation, so a repaired row
+ * is indistinguishable from one a reconnect fixed. Read that module's header
+ * for the matching rule and the two cases it deliberately does not catch
+ * (a renamed handle, a recycled handle).
+ *
+ * NOTHING IS DELETED. The old row is soft-retired with `disconnectedAt`, which
+ * every read in the app already filters on. Its published history, its
+ * PlatformPosts and its earnings attribution stay attached to it.
+ *
+ * ── DRY RUN IS THE DEFAULT AND IS GENUINELY READ-ONLY ─────────────────────
+ * Without `--apply` this process issues SELECTs only — no UPDATE, no external
+ * call. Read the printed counts, then re-run with `--apply`.
+ *
+ *   Dry run (default, zero writes):
+ *     npx tsx scripts/repair-superseded-accounts.ts
+ *
+ *   Apply:
+ *     npx tsx scripts/repair-superseded-accounts.ts --apply
+ *
+ *   Options:
+ *     --user=<id>   Repair one creator only. Default: every creator.
+ *
+ * Reads DATABASE_URL from the environment like every other script here.
+ */
+import { prisma } from "@/lib/prisma";
+import {
+  findSupersededAccounts,
+  retireSupersededAccounts,
+  normalizeHandle,
+  type SurvivingAccount,
+} from "@/lib/accounts/retire-superseded";
+
+const APPLY = process.argv.includes("--apply");
+const USER_ARG = process.argv
+  .find((a) => a.startsWith("--user="))
+  ?.slice("--user=".length);
+
+async function main() {
+  console.log(
+    APPLY
+      ? "MODE: APPLY — this will write."
+      : "MODE: DRY RUN — SELECTs only, nothing is written. Re-run with --apply.",
+  );
+
+  const live = await prisma.connectedAccount.findMany({
+    where: { disconnectedAt: null, ...(USER_ARG ? { userId: USER_ARG } : {}) },
+    select: {
+      id: true,
+      userId: true,
+      platform: true,
+      username: true,
+      provider: true,
+      platformUserId: true,
+      campaignId: true,
+      createdAt: true,
+    },
+    orderBy: { createdAt: "asc" },
+  });
+
+  // Group by creator + platform + handle. A group with rows from more than one
+  // provider is a duplicate; the NEWEST row is the survivor, which is the same
+  // row the creator just reconnected and sees working.
+  const groups = new Map<string, typeof live>();
+  for (const a of live) {
+    const handle = normalizeHandle(a.username);
+    if (!handle || handle === normalizeHandle(a.platformUserId)) continue;
+    const key = `${a.userId}|${a.platform}|${handle}`;
+    const g = groups.get(key);
+    if (g) g.push(a);
+    else groups.set(key, [a]);
+  }
+
+  let duplicateGroups = 0;
+  let wouldRetire = 0;
+  let wouldRepoint = 0;
+  let wouldSkipDuplicateTarget = 0;
+  const creators = new Set<string>();
+
+  for (const rows of groups.values()) {
+    if (rows.length < 2) continue;
+    if (new Set(rows.map((r) => r.provider)).size < 2) continue;
+
+    // orderBy createdAt asc above, so the last row is the newest.
+    const survivor = rows[rows.length - 1] as SurvivingAccount & {
+      createdAt: Date;
+    };
+    const superseded = await findSupersededAccounts(survivor);
+    if (superseded.length === 0) continue;
+
+    duplicateGroups++;
+    wouldRetire += superseded.length;
+    creators.add(survivor.userId);
+
+    const movable = await prisma.postTarget.findMany({
+      where: {
+        connectedAccountId: { in: superseded.map((s) => s.id) },
+        status: "SCHEDULED",
+        publishedAt: null,
+        platformPostId: null,
+        scheduledPost: { status: "SCHEDULED" },
+      },
+      select: { id: true, scheduledPostId: true },
+    });
+    const clash = await prisma.postTarget.count({
+      where: {
+        connectedAccountId: survivor.id,
+        scheduledPostId: { in: movable.map((t) => t.scheduledPostId) },
+      },
+    });
+    wouldRepoint += movable.length - clash;
+    wouldSkipDuplicateTarget += clash;
+
+    console.log(
+      `  ${survivor.platform} @${survivor.username} (user ${survivor.userId}) — ` +
+        `keep ${survivor.id} [${survivor.provider}], retire ` +
+        superseded.map((s) => `${s.id} [${s.provider}]`).join(", ") +
+        ` — ${movable.length} pending target(s)`,
+    );
+
+    if (APPLY) {
+      const result = await prisma.$transaction((tx) =>
+        retireSupersededAccounts(survivor, tx),
+      );
+      console.log(
+        `    applied: retired ${result.retiredAccountIds.length}, ` +
+          `re-pointed ${result.repointedTargetIds.length}, ` +
+          `left ${result.duplicateTargetIds.length} duplicate target(s)`,
+      );
+    }
+  }
+
+  console.log("");
+  console.log(`duplicate groups          : ${duplicateGroups}`);
+  console.log(`creators affected         : ${creators.size}`);
+  console.log(`accounts to retire        : ${wouldRetire}`);
+  console.log(`pending targets to move   : ${wouldRepoint}`);
+  console.log(`targets left (dup on new) : ${wouldSkipDuplicateTarget}`);
+  if (!APPLY) console.log("\nNothing was written. Re-run with --apply.");
+}
+
+main()
+  .catch((err) => {
+    console.error(err);
+    process.exitCode = 1;
+  })
+  .finally(() => prisma.$disconnect());
