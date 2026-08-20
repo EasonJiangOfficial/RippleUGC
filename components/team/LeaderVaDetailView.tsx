@@ -39,7 +39,10 @@ function formatRate(done: number, total: number): string {
 export interface LeaderVaDetailViewProps {
   vaId: string;
   detailEndpoint: string;
-  overviewHref: "/brand/team/va" | "/community/team/va";
+  /** The VAs tab of the org's Team page. Was the retired /{org}/team/va
+   *  overview page, which is now a redirect — pointing at it would cost the
+   *  reader an extra hop on every "back" click. */
+  overviewHref: "/brand/team?tab=vas" | "/community/team?tab=vas";
 }
 
 export function LeaderVaDetailView({
@@ -130,7 +133,7 @@ export function LeaderVaDetailView({
             className="inline-flex items-center gap-1 text-xs text-[var(--glass-text-muted)] hover:underline"
           >
             <ChevronLeft className="h-3.5 w-3.5" />
-            VA overview
+            Team / VAs
           </Link>
           <h1 className="mt-1 text-2xl font-bold text-themed">{label}</h1>
           {va?.name && (

@@ -25,8 +25,6 @@ import {
   AlertTriangle,
   Users,
   UserCog,
-  Film,
-  Flame,
   Handshake,
   Trophy,
   Brain,
@@ -169,9 +167,14 @@ export const brandNavigation = [
   { name: "Roadmap", href: "/brand/roadmap", icon: Map, key: "roadmap" },
   { name: "Alerts", href: "/brand/alerts", icon: AlertCircle, key: "alerts" },
   { name: "Creator Payments", href: "/brand/payments", icon: DollarSign, key: "payments" },
+  // ONE Team row. The separate "Editors" and "VAs" rows are gone — both pages
+  // folded into tabs on /brand/team, and three rows pointing at one page is
+  // nonsense. The `editors` and `vas` KEYS are deliberately still live in
+  // HIDEABLE_NAV_KEYS / GATEABLE_NAV_FEATURE_KEYS: they gate the org's editor
+  // and VA APIs and the per-person detail routes, and OrgTeamPageView omits the
+  // matching TAB when one is hidden. Deleting them would un-hide a surface a
+  // leader deliberately hid.
   { name: "Team", href: "/brand/team", icon: UserCog, key: "team" },
-  { name: "Editors", href: "/brand/team/editors", icon: Film, key: "editors" },
-  { name: "VAs", href: "/brand/team/va", icon: Flame, key: "vas" },
   // Unified settings (feature #71): the ONE canonical /settings page composes the
   // brand facet group for a brand owner. The legacy /brand/settings redirects here.
   { name: "Settings", href: "/settings", icon: Settings, key: "settings" },
@@ -193,8 +196,6 @@ export const communityNavigation = [
   { name: "Alerts", href: "/community/alerts", icon: AlertCircle, key: "alerts" },
   { name: "Leaderboard", href: "/community/leaderboard", icon: Trophy, key: "leaderboard" },
   { name: "Team", href: "/community/team", icon: UserCog, key: "team" },
-  { name: "Editors", href: "/community/team/editors", icon: Film, key: "editors" },
-  { name: "VAs", href: "/community/team/va", icon: Flame, key: "vas" },
   // Settings USED to be profile-menu-only here while brandNavigation carried a
   // row — so a community owner had no Settings entry in their nav at all and
   // had to know the avatar menu ("if im both sutdent and owner, I should see

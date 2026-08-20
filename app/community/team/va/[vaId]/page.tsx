@@ -12,7 +12,7 @@ export default function CommunityVaDetailPage() {
     <LeaderVaDetailView
       vaId={vaId}
       detailEndpoint={`/api/community/team/vas/${vaId}`}
-      overviewHref="/community/team/va"
+      overviewHref="/community/team?tab=vas"
     />
   );
 }
