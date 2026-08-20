@@ -116,9 +116,8 @@ export function parseWorkerRoles(env: string | undefined): Set<WorkerRole> {
  * that `index.ts` boots — the unit test asserts no orphan and no duplicate.
  */
 export const ROLE_QUEUES: Record<WorkerRole, readonly string[]> = {
-  // Direct workers in index.ts: publish-post (:415), match-videos (:2216),
-  // post-reminder (:3484), va-warmup-reminder (:3570).
-  publish: ["publish-post", "match-videos", "post-reminder", "va-warmup-reminder"],
+  // Direct workers in index.ts: publish-post, match-videos, post-reminder.
+  publish: ["publish-post", "match-videos", "post-reminder"],
   // The engagement-session worker was removed in the Tier B warmup-strip
   // cleanup (owner decision 2026-07-12: VAs do warmups, not a bot) — its only
   // producer route was already dead. The `warmup` role now owns zero queues;

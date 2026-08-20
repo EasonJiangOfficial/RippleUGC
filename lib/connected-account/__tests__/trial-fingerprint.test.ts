@@ -21,7 +21,7 @@ interface FpTestFolder {
 const { prismaMock, folderStore } = vi.hoisted(() => {
   const store = { rows: [] as FpTestFolder[] };
   const userUpdate = vi.fn();
-  // The recycle path now runs the plan write + the ULTRA drive-folder backfill
+  // The recycle path runs the plan write
   // in one interactive transaction. tx.user.update IS the same spy as
   // prismaMock.user.update, so existing assertions on the FREE write are
   // unchanged; the folder store is where-HONORING so a backfill is real.
@@ -83,7 +83,6 @@ vi.mock("@/lib/plan", () => ({
     typeof id === "string" && id.startsWith("sub_"),
 }));
 
-// The ULTRA exemption raises an operator alert instead of dropping the creator.
 // Mock recordAlert so we can assert it fires without the real alert machinery
 // (prisma raw SQL, throttle/redact) running in a unit test.
 const mockRecordAlert = vi.fn();
@@ -178,51 +177,6 @@ describe("recordFingerprintAndEnforce", () => {
     expect(prismaMock.socialAccountFingerprint.findUnique).not.toHaveBeenCalled();
   });
 
-  it("REGRESSION: an ULTRA connecting user is NOT recycled — no write, alert raised, recycled=false", async () => {
-    // Recycle candidate (different user, original not paying) BUT the connecting
-    // account is a managed ULTRA comp. Owner directive 2026-07-10: ULTRA may be
-    // downgraded ONLY from the admin side. Before the fix this dropped the
-    // creator to FREE (revoking their trial) purely for connecting a social
-    // account. After: the drop is suppressed, an operator alert preserves the
-    // abuse signal, and the plan is left untouched.
-    prismaMock.socialAccountFingerprint.findUnique.mockResolvedValue({
-      firstUserId: "u-old",
-    });
-    prismaMock.user.findUnique
-      .mockResolvedValueOnce({ stripeSubscriptionId: null }) // original owner
-      .mockResolvedValueOnce({ plan: "ULTRA" }); // connecting user's plan
-    folderStore.rows = [
-      {
-        id: "f-legacy",
-        userId: "u-new",
-        isActive: true,
-        folderId: "raw-inbox",
-        rawFolderId: null,
-        readyFolderId: null,
-      },
-    ];
-
-    const res = await recordFingerprintAndEnforce(args);
-
-    // Truthful "no recycle" so the OAuth caller treats the connect as a clean
-    // success (no trial_recycled notice, no trial revoked, no half-state).
-    expect(res.recycled).toBe(false);
-    // NOTHING mutated: no plan write, no folder backfill.
-    expect(prismaMock.user.update).not.toHaveBeenCalled();
-    expect(folderStore.rows[0].rawFolderId).toBeNull();
-    // The abuse signal is preserved as an operator-facing alert, entity-scoped
-    // to the creator so repeat reconnects dedupe.
-    expect(mockRecordAlert).toHaveBeenCalledTimes(1);
-    expect(mockRecordAlert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        source: ALERT_SOURCES.INTERNAL_TRIAL_RECYCLE,
-        code: ALERT_CODES.ULTRA_TRIAL_RECYCLE_BLOCKED,
-        entityType: "User",
-        entityId: "u-new",
-      }),
-    );
-  });
-
   it("STATE HYGIENE: the demotion CLEARS a non-real grant sentinel in the same write", async () => {
     // A permanently-placed dual account (plan MAX + 'dual-account-max') that
     // later trips the rail must not be left as {FREE + sentinel} — that dead-end
@@ -284,11 +238,10 @@ describe("recordFingerprintAndEnforce", () => {
   });
 
   it.each(["FREE", "PRO", "MAX"] as const)(
-    "a %s connecting user is STILL recycled to FREE (non-ULTRA is unaffected), no alert",
+    "a %s connecting user is recycled to FREE, no alert",
     async (connectingPlan) => {
-      // Non-regression: the ULTRA exemption must not leak to ordinary tiers — a
-      // FREE/PRO/MAX connecting account recycling a non-paying original is still
-      // dropped to FREE exactly as before, with no ULTRA alert raised.
+      // A FREE/PRO/MAX connecting account recycling a non-paying original is
+      // dropped to FREE, with no alert raised.
       prismaMock.socialAccountFingerprint.findUnique.mockResolvedValue({
         firstUserId: "u-old",
       });

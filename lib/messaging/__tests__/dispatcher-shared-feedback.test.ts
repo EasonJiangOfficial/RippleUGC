@@ -153,7 +153,6 @@ function seedHeldPost(id: string, extra: Partial<Record<string, unknown>> = {}) 
  */
 const PLAN_USER = {
   MAX: { plan: "MAX", trialEndsAt: null, stripeSubscriptionId: "sub_max", trialDecisionMade: true },
-  ULTRA: { plan: "ULTRA", trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true },
   ADMIN: { plan: "ADMIN", trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true },
   FREE: { plan: "FREE", trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true },
   PRO: { plan: "PRO", trialEndsAt: null, stripeSubscriptionId: "sub_pro", trialDecisionMade: true },
@@ -507,13 +506,6 @@ describe("shared feedback channel — MAX+ plan gate (send-time)", () => {
     seedHeldPost("post-max");
     seedDiscordIntegration({ campaign: { user: { ...PLAN_USER.MAX } } });
     await reject("post-max");
-    expect(discordFeedbackSend).toHaveBeenCalledTimes(1);
-  });
-
-  it("an ULTRA owning brand sends exactly once", async () => {
-    seedHeldPost("post-ultra");
-    seedDiscordIntegration({ campaign: { user: { ...PLAN_USER.ULTRA } } });
-    await reject("post-ultra");
     expect(discordFeedbackSend).toHaveBeenCalledTimes(1);
   });
 

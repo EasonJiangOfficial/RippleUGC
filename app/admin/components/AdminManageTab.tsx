@@ -10,7 +10,6 @@ import { Users, Building2, Users2, Trash2, LogIn, RotateCcw } from "lucide-react
 import type { AdminStats } from "./AdminUI";
 import CreateOrgCard from "./CreateOrgCard";
 import { AdminInHouseStaffCard } from "./AdminInHouseStaffCard";
-import { AdminStaffAssignmentsCard } from "./AdminStaffAssignmentsCard";
 import type { CreateOrgForm } from "./createOrgForm";
 
 // ─── Props ──────────────────────────────────────────────────────────────────
@@ -96,7 +95,6 @@ export default function AdminManageTab({
           editor with the Ultra creators they manage. Brand-CAMPAIGN assignment
           for normal brand staff is intentionally deferred — a platform-seated
           staffer can't hold a second confined brand seat (lib/team/seat-conflict.ts). */}
-      <AdminStaffAssignmentsCard />
 
       {/* ── Brand / Community Lists ───────────────────────────── */}
       {stats && stats.brands.brandList.length > 0 && (() => {

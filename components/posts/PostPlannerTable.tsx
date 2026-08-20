@@ -52,7 +52,6 @@ import {
   X,
   GripVertical,
   HardDriveDownload,
-  Clapperboard,
   Sparkles,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
@@ -159,10 +158,6 @@ import {
   FILLED_FROM_DRIVE_LABEL,
   isFilledFromDrive,
 } from "@/lib/planner/drive-fill";
-import {
-  SCRIPT_TO_FILM_LABEL,
-  isUltraScriptDropped,
-} from "@/lib/planner/ultra-script";
 import { formatContextFor } from "@/lib/planner/format-context";
 import { VideoThumbnail } from "./VideoThumbnail";
 import { ReviewLinkShare } from "./ReviewLinkShare";
@@ -263,8 +258,6 @@ interface ApiPost {
    * "Filled from Drive" marker.
    */
   filledFromDriveAt?: string | null;
-  /** Ultra script-drop provenance marker. */
-  ultraScriptDroppedAt?: string | null;
   /**
    * Ultra viral-script P1 provenance — set when this row's script-drop pick
    * matched a currently-published TrendingFormat. P3's format-context marker
@@ -2943,7 +2936,6 @@ function Row({
   // "Drive fills your plan" row states. Placeholders are synthetic (not
   // ScheduledPost rows) so they never show the chip/marker.
   const filledFromDrive = !isPlaceholder && isFilledFromDrive(post);
-  const ultraScriptDropped = !isPlaceholder && isUltraScriptDropped(post);
   // Owner 2026-08-03 (raised twice): "there shouldn't be this incomplete
   // thing... on the rows". Task #129's "Incomplete" pill (a targetless
   // SCHEDULED row can never publish) used to render here; it does not
@@ -2954,7 +2946,7 @@ function Row({
   // components/posts/PostCalendar.tsx for the calendar view's matching
   // removal. NOTE: today nothing on the planner surface shows this state to
   // the creator anymore; PlannerSlideout does not surface it either.
-  // Ultra viral-script P3 — "why this works" format context. Null (renders
+  // "Why this works" format context. Null (renders
   // nothing) for every row with no trendingFormatId, matching today exactly.
   const formatContext = !isPlaceholder ? formatContextFor(post) : null;
   // Brand review link. Placeholder rows are synthetic (no ScheduledPost, so no
@@ -3116,16 +3108,6 @@ function Row({
           >
             <HardDriveDownload className="w-3 h-3" aria-hidden="true" />
             {FILLED_FROM_DRIVE_LABEL}
-          </span>
-        )}
-        {ultraScriptDropped && (
-          <span
-            className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-blue-600 dark:text-blue-400"
-            title="Today's script from your brand inspiration — film this and attach your video"
-            data-testid="ultra-script-marker"
-          >
-            <Clapperboard className="w-3 h-3" aria-hidden="true" />
-            {SCRIPT_TO_FILM_LABEL}
           </span>
         )}
         {formatContext && (

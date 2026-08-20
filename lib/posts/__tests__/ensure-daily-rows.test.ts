@@ -241,19 +241,6 @@ describe("ensureDailyRows", () => {
     expect(new Set(hours).size).toBe(2);
   });
 
-  it("skips ULTRA creators — script-drop cron owns their daily rows", async () => {
-    mocks.prisma.user.findUnique.mockResolvedValue({ plan: "ULTRA" });
-
-    const res = await ensureDailyRows({
-      userId: "u-ultra",
-      today: "2026-06-18",
-      tzOffsetMinutes: 0,
-    });
-
-    expect(res.created).toBe(0);
-    expect(mocks.prisma.campaign.findMany).not.toHaveBeenCalled();
-  });
-
   it("creates the deficit (N − today's count) for a campaign", async () => {
     mocks.prisma.campaign.findMany.mockResolvedValue([
       {

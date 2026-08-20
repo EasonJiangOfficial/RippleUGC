@@ -23,7 +23,7 @@
  * the WYSIWYG posting-target filter (a hard-deleted ConnectedAccount used to
  * lock the user out of their own folder settings), the TikTok/YouTube
  * compliance blocks, the legacy-timezone auto-heal, and the READY-subfolder
- * fail-closed for Ultra.
+ * fail-closed when a RAW inbox is configured.
  */
 
 import { useState, useEffect, useCallback, useRef } from "react";
@@ -128,8 +128,8 @@ interface DriveWatchConfig {
   campaignId: string;
   folderId: string;
   folderName: string;
-  // ULTRA two-folder flow: RAW = creator uploads, READY = VA-edited; the
-  // watcher imports Ultra videos ONLY from READY (?? folderId fallback).
+  // Two-folder flow: RAW = creator uploads, READY = edited output; the
+  // watcher imports ONLY from READY when RAW is set (?? folderId fallback).
   rawFolderId: string | null;
   rawFolderName: string | null;
   readyFolderId: string | null;
@@ -385,10 +385,6 @@ export function DriveAutoPostSettings({
   const toast = useToast();
 
   const [isPro, setIsPro] = useState(false);
-  // Drives the READY-subfolder field's fail-closed state: an Ultra folder with
-  // no READY subfolder has its imports PAUSED (lib/drive/va-working-hours.ts),
-  // so the field is forced open with a warning instead of hidden.
-  const [isUltra, setIsUltra] = useState(false);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
 
   useEffect(() => {
@@ -396,7 +392,6 @@ export function DriveAutoPostSettings({
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         setIsPro(data?.isPro || data?.trial?.isTrialing || false);
-        setIsUltra(data?.isUltra ?? false);
       })
       .catch(() => {});
   }, []);
@@ -436,7 +431,7 @@ export function DriveAutoPostSettings({
   const [selectedFolderId, setSelectedFolderId] = useState("");
   const [selectedFolderName, setSelectedFolderName] = useState("");
   const [folderLinkInput, setFolderLinkInput] = useState("");
-  // ULTRA two-folder flow (optional inputs — link or bare id, blank = unset)
+  // Two-folder flow (optional inputs — link or bare id, blank = unset)
   const [readyFolderInput, setReadyFolderInput] = useState("");
   const [scheduleMode, setScheduleMode] = useState<"interval" | "custom">("interval");
   const [scheduleInterval, setScheduleInterval] = useState(3);
@@ -467,7 +462,7 @@ export function DriveAutoPostSettings({
   // lands wherever the race does — and the loser's failure toast then blames
   // the user's own second click.
   const [driveToggling, setDriveToggling] = useState(false);
-  // In-flight guard for the non-Ultra "Clear READY subfolder" escape hatch.
+  // In-flight guard for the legacy "Clear READY subfolder" escape hatch.
   const [clearingReady, setClearingReady] = useState(false);
   const [showInstructions, setShowInstructions] = useState(false);
   // Resolved client-side (in an effect) to avoid an SSR/client hydration
@@ -1035,9 +1030,9 @@ export function DriveAutoPostSettings({
     }
   };
 
-  // Clear a legacy READY subfolder for a non-Ultra folder. A stale READY
+  // Clear a legacy READY subfolder on a folder with no RAW inbox. A stale READY
   // silently narrows imports (resolveDriveImportFolderId returns
-  // `readyFolderId ?? folderId` for non-Ultra), so this is the escape hatch:
+  // `readyFolderId ?? folderId` when RAW is unset), so this is the escape hatch:
   // persist an explicit null and drop the editable buffer so a later save
   // cannot re-add it. The PATCH loop writes `readyFolderId: null` because it
   // includes every field that is not `undefined`.
@@ -1272,16 +1267,16 @@ export function DriveAutoPostSettings({
                         </div>
                       )}
 
-                      {/* READY subfolder is offered to Ultra only (no non-Ultra
-                          use case). Ultra: collapsed summary + Change when set,
-                          or a forced input + paused-imports warning when unset
-                          (fail-closed). Non-Ultra: nothing, unless a legacy
-                          value exists, in which case a read-only line + Clear
-                          escape hatch. Keyed by campaign so the reveal resets
-                          when switching folders. */}
+                      {/* READY subfolder. With a RAW inbox set: collapsed
+                          summary + Change when READY is set, or a forced input +
+                          paused-imports warning when unset (fail-closed).
+                          Without one: nothing, unless a legacy value exists, in
+                          which case a read-only line + Clear escape hatch. Keyed
+                          by campaign so the reveal resets when switching
+                          folders. */}
                       <DriveReadyFolderField
                         key={driveCampaignId}
-                        isUltra={isUltra}
+                        hasRawInbox={(driveWatch?.rawFolderId ?? null) !== null}
                         readyFolderId={driveWatch?.readyFolderId ?? null}
                         readyFolderName={driveWatch?.readyFolderName ?? null}
                         value={readyFolderInput}

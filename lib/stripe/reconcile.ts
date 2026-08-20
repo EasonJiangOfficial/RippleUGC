@@ -48,7 +48,7 @@ export interface ReconciliationReport {
 export function expectedPlanFromStatus(
   status: Stripe.Subscription.Status,
   priceId?: string | null,
-): "PRO" | "MAX" | "ULTRA" | "FREE" | null {
+): "PRO" | "MAX" | "FREE" | null {
   switch (status) {
     case "active":
     case "trialing":
@@ -122,13 +122,6 @@ export async function runStripeReconciliation(): Promise<ReconciliationReport> {
     // Double-check the sentinel filter at the application layer — defends
     // against future sentinels added without a DB filter update.
     if (!isStripeSubscriptionId(user.stripeSubscriptionId)) {
-      continue;
-    }
-    // ULTRA is operator-granted (apply-approved), never a self-serve Stripe
-    // tier — an Ultra user with a legacy PRO/MAX sub would otherwise flag a
-    // "divergence" every day. The webhook preserves ULTRA on renewals; the
-    // reconciler mirrors that policy and skips.
-    if (String(user.plan) === "ULTRA") {
       continue;
     }
     report.scanned += 1;

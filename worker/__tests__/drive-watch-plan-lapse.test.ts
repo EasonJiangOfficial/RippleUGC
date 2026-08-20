@@ -100,12 +100,6 @@ const activeTrial: DriveWatchPlanOwner = {
   stripeSubscriptionId: null,
   trialDecisionMade: false,
 };
-const ultra: DriveWatchPlanOwner = {
-  plan: "ULTRA",
-  trialEndsAt: null,
-  stripeSubscriptionId: null,
-  trialDecisionMade: false,
-};
 
 describe("drive-watch poller — survives plan lapse (#78 seam)", () => {
   it("skips a LAPSED owner's folder while importing a VALID owner's in the SAME tick", () => {
@@ -145,7 +139,7 @@ describe("drive-watch poller — survives plan lapse (#78 seam)", () => {
     expect(logged).toContain("[reason: plan-lapsed]");
   });
 
-  it("imports for an ACTIVE-trial owner and an ULTRA owner (both effective PRO+)", () => {
+  it("imports for an ACTIVE-trial owner (effective PRO+)", () => {
     const folders: FolderRow[] = [
       {
         id: "f-trial",
@@ -154,19 +148,12 @@ describe("drive-watch poller — survives plan lapse (#78 seam)", () => {
         folderId: "drive-trial",
         user: activeTrial,
       },
-      {
-        id: "f-ultra",
-        userId: "u-ultra",
-        folderName: "Ultra Managed",
-        folderId: "drive-ultra",
-        user: ultra,
-      },
     ];
     const warn = vi.fn();
     const onImport = vi.fn();
     const result = runPollTick(folders, warn, onImport);
 
-    expect(result.imported).toEqual(["f-trial", "f-ultra"]);
+    expect(result.imported).toEqual(["f-trial"]);
     expect(result.skipped).toEqual([]);
     expect(warn).not.toHaveBeenCalled();
   });

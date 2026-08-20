@@ -158,7 +158,7 @@ function wireFetch(config: ReturnType<typeof watchConfig>) {
     const url = String(input);
     const method = (init?.method ?? "GET").toUpperCase();
     if (url === "/api/user/plan") {
-      return jsonRes(200, { isPro: true, isUltra: false, trial: { isTrialing: false } });
+      return jsonRes(200, { isPro: true, trial: { isTrialing: false } });
     }
     if (url === "/api/campaigns") return jsonRes(200, CAMPAIGNS);
     if (url.endsWith("/drive-watch") && method === "GET") {

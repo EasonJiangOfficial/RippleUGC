@@ -29,7 +29,6 @@ describe("canUseEditing", () => {
   it("allows Pro and Max without an assignment", () => {
     expect(canUseEditing("PRO", false)).toBe(true);
     expect(canUseEditing("MAX", false)).toBe(true);
-    expect(canUseEditing("ULTRA", false)).toBe(true);
     expect(canUseEditing("ADMIN", false)).toBe(true);
   });
 

@@ -18,7 +18,7 @@
  *   from a cached JWT claim), per the audit's DB-authoritative directive.
  *
  * WHAT IT DELIBERATELY DOES NOT GRANT
- *   - `AccountRole.VA` (a dedicated ULTRA VA account — global role "VA"): NOT
+ *   - `AccountRole.VA` (a dedicated VA account — global role "VA"): NOT
  *     creator-capable. A VA gains NOTHING from this predicate.
  *   - A `role === "BRAND"` owner WITHOUT `isCreatorEnabled`: still blocked
  *     (byte-identical to today's `role !== "CREATOR"` 403).

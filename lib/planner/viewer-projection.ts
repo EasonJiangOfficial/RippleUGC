@@ -40,7 +40,7 @@ export const VIEWER_POST_SELECT = {
   campaignId: true,
   sortOrder: true,
   editorState: true,
-  // Editor timing (Ultra Inc 8, req F/H) — MONEY-FREE net ms + break count.
+  // Editor timing — MONEY-FREE net ms + break count.
   editNetMs: true,
   editBreakCount: true,
   referenceVideoType: true,

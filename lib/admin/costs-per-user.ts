@@ -260,7 +260,7 @@ async function candidatePayingUsers(): Promise<
       role: "CREATOR",
       adminRole: { not: "ADMIN" },
       OR: [
-        { plan: { in: ["PRO", "MAX", "ULTRA", "ADMIN"] } },
+        { plan: { in: ["PRO", "MAX", "ADMIN"] } },
         { stripeSubscriptionId: { not: null } },
       ],
     },
@@ -570,7 +570,7 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
         )
       : 0;
     // Label the tier when it is shown but NOT backed by real money.
-    const paidTierShown = tier === "PRO" || tier === "MAX" || tier === "ULTRA" || tier === "ADMIN";
+    const paidTierShown = tier === "PRO" || tier === "MAX" || tier === "ADMIN";
     let mrrBasis: MrrBasis;
     if (isRevenueSubscriber) mrrBasis = "subscription";
     // Any active trial is a "trial", INCLUDING a Stripe-native trial (its

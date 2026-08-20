@@ -24,7 +24,7 @@ import type { Plan } from "@/lib/plan";
 
 // Main's Plan enum. There is NO `LITE` here — that tier is V2-only and must
 // never cross onto main (see CLAUDE.md / the V2 epic).
-const PLANS: ReadonlyArray<Plan> = ["FREE", "PRO", "MAX", "ULTRA", "ADMIN"];
+const PLANS: ReadonlyArray<Plan> = ["FREE", "PRO", "MAX", "ADMIN"];
 
 describe("canSeeAutoEditingUi — the assigned-editor rule", () => {
   it("is true exactly when an editor is assigned, and never reads a plan", () => {
@@ -49,7 +49,7 @@ describe("the UI rule is STRICTLY NARROWER than the server rule", () => {
   it("a Pro-tier creator with NO assigned editor is the gap between them", () => {
     // This pair IS the owner's change: the server still allows it, the UI no
     // longer offers it, because there is no editor to send the clips to.
-    for (const plan of ["PRO", "MAX", "ULTRA", "ADMIN"] as const) {
+    for (const plan of ["PRO", "MAX", "ADMIN"] as const) {
       expect(canUseEditing(plan, false)).toBe(true);
       expect(canSeeAutoEditingUi(false)).toBe(false);
     }

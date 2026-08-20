@@ -10,7 +10,7 @@ export type CreatorOnboardingStepId =
   | "plan"
   | "publish";
 
-export type CreatorPlan = "FREE" | "PRO" | "MAX" | "ULTRA" | "ADMIN";
+export type CreatorPlan = "FREE" | "PRO" | "MAX" | "ADMIN";
 
 export interface CreatorOnboardingStep {
   id: CreatorOnboardingStepId;
@@ -48,7 +48,6 @@ export function requiresDriveForPlan(plan: CreatorPlan, isTrialing: boolean): bo
   return (
     plan === "PRO" ||
     plan === "MAX" ||
-    plan === "ULTRA" ||
     plan === "ADMIN" ||
     isTrialing
   );

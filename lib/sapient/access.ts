@@ -1,5 +1,5 @@
 /**
- * Gating + budget for Video Feedback. MAX-plan and above (ULTRA/ADMIN) only,
+ * Gating + budget for Video Feedback. MAX-plan and above (ADMIN) only,
  * with a per-user monthly scan cap so COGS stays bounded (10 × $0.50 = $5/mo
  * per heavy Max user at $49/mo). The feature flag is the global kill-switch.
  */
@@ -59,9 +59,9 @@ export async function requireSapientAccess(): Promise<SapientAccess> {
   const plan = effectivePlan(user as EffectivePlanUser);
   const isAdmin = user.adminRole === "ADMIN";
 
-  // MAX and above: ULTRA (operator-granted, above MAX) gets everything MAX
+  // MAX and above:
   // gets — only tiers below Max are denied.
-  if (!isAdmin && !["MAX", "ULTRA"].includes(plan)) {
+  if (!isAdmin && plan !== "MAX") {
     return deny(403, "Video Feedback is a Max-plan feature.", { upgrade: true });
   }
   return { userId, plan, isAdmin, error: null };

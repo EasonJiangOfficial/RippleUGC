@@ -60,10 +60,6 @@ const mockNotifyEditors = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/notification-service", () => ({
   notifyEditorsRevisionRequested: (...a: unknown[]) => mockNotifyEditors(...a),
 }));
-const mockCancelWarmup = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/va/warmup-reminder", () => ({
-  cancelVaWarmupReminderJobs: (...a: unknown[]) => mockCancelWarmup(...a),
-}));
 const mockCancelReminder = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/queue", () => ({
   cancelPostReminderJob: (...a: unknown[]) => mockCancelReminder(...a),
@@ -132,7 +128,6 @@ beforeEach(() => {
   mockPrisma.user.findUnique.mockResolvedValue({ name: "Val the VA", email: "val@org.com" });
   mockHandleApprovalDecision.mockResolvedValue({ success: true });
   mockNotifyEditors.mockResolvedValue(undefined);
-  mockCancelWarmup.mockResolvedValue(undefined);
   mockCancelReminder.mockResolvedValue(undefined);
   // Default: the held post is non-Ultra → no pool task → re-open is a no-op that
   // commits with the revision. The tx runs its callback against the same client.
@@ -427,7 +422,6 @@ describe("brand-decision — NEEDS_CHANGES routes to the editor, never schedules
     expect(mockNotifyEditors).toHaveBeenCalledWith(
       expect.objectContaining({ creatorUserId: "cA", postId: POST_ID }),
     );
-    expect(mockCancelWarmup).toHaveBeenCalledWith(POST_ID);
     expect(mockCancelReminder).toHaveBeenCalledWith(POST_ID);
   });
 
@@ -487,7 +481,6 @@ describe("brand-decision — NEEDS_CHANGES routes to the editor, never schedules
 
   it("best-effort side-effect failure does NOT fail the decision (still 200 ok)", async () => {
     mockNotifyEditors.mockRejectedValue(new Error("editor pool offline"));
-    mockCancelWarmup.mockRejectedValue(new Error("redis down"));
     mockCancelReminder.mockRejectedValue(new Error("redis down"));
 
     const res = await call(POST_ID, { action: "NEEDS_CHANGES" });
@@ -517,29 +510,6 @@ describe("brand-decision — NEEDS_CHANGES routes to the editor, never schedules
     expect(mockNotifyEditors).toHaveBeenCalledWith(
       expect.objectContaining({ creatorUserId: "cA", postId: POST_ID, note: undefined }),
     );
-  });
-
-  // ── Inc 8 fix #2: the revision video-clear is SCOPED to Ultra script rows ──
-  // The clear lets the editor's re-exported READY file re-fill the row. A
-  // non-Ultra / non-script post has NO READY re-import path, so clearing its
-  // videoId on a revision would strand the video forever — it must stay attached.
-  it("INC8 FIX 2: an ULTRA script row (ultraScriptDroppedAt set) CLEARS videoId + filledFromDriveAt", async () => {
-    mockPrisma.scheduledPost.findFirst.mockResolvedValue(
-      heldPost({ ultraScriptDroppedAt: new Date("2026-07-07T09:00:00.000Z") }),
-    );
-
-    const res = await call(POST_ID, { action: "NEEDS_CHANGES", note: "re-cut the intro" });
-    expect(res.status).toBe(200);
-
-    const patch = updateManyCallWith("creativePhase");
-    expect(patch).toBeTruthy();
-    // Both the video FK and its provenance stamp are dropped so the RUGC-code
-    // re-import doesn't fail closed on the "already-filled" hold.
-    expect(patch.data).toMatchObject({ videoId: null, filledFromDriveAt: null });
-    expect(Object.prototype.hasOwnProperty.call(patch.data, "videoId")).toBe(true);
-    expect(Object.prototype.hasOwnProperty.call(patch.data, "filledFromDriveAt")).toBe(true);
-    // The footage reset still applies alongside the clear.
-    expect(patch.data).toMatchObject({ creativePhase: "EDITING", editorState: "NOT_STARTED" });
   });
 
   it("INC8 FIX 2: a NON-Ultra post (ultraScriptDroppedAt null) KEEPS its video through the revision", async () => {

@@ -192,7 +192,7 @@ const fetchMock = vi.fn((url: RequestInfo | URL) => {
   if (u.includes("/api/user/plan")) {
     return Promise.resolve({
       ok: true,
-      json: () => Promise.resolve({ uploads: null, isPro: true, isUltra: false }),
+      json: () => Promise.resolve({ uploads: null, isPro: true }),
     });
   }
   if (u.includes("/api/campaigns")) {

@@ -4,7 +4,7 @@
  * middleware blanket + `requireVa`.
  *
  * READ-ONLY: there is NO VA-side write path for the shift (admin is the single
- * writer — see app/api/admin/ultra/va-profile). To request a change the VA uses
+ * writer — the brand-manager shift editor). To request a change the VA uses
  * POST /api/va/profile/request-change, which only NOTIFIES admins.
  *
  * MONEY-FREE: returns hours only — no pay/token/earnings fields.
@@ -12,8 +12,8 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireVa } from "@/lib/va/auth";
-import { buildShiftProfile } from "@/lib/ultra/schedule-context";
-import { minutesToHhmm } from "@/lib/ultra/va-profile-contract";
+import { buildShiftProfile } from "@/lib/va/shift-profile";
+import { minutesToHhmm } from "@/lib/va/shift-profile";
 
 const DEFAULT_TIMEZONE = "America/Los_Angeles";
 
