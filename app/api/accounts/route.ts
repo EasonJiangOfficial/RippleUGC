@@ -8,6 +8,10 @@ import { resolveActingUserId } from "@/lib/community";
 import { connectedAccountScopeWhere } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { addHours, differenceInDays, isBefore } from "date-fns";
+import {
+  accountNeedsProviderReconnect,
+  isProviderCutoverActive,
+} from "@/lib/accounts/provider-cutover";
 
 export async function GET(req: NextRequest) {
   const { userId: sessionUserId, error } = await requireSession();
@@ -74,6 +78,9 @@ export async function GET(req: NextRequest) {
     orderBy: { createdAt: "desc" },
   });
 
+  // Read the env ONCE for the whole list rather than per row.
+  const cutoverActive = isProviderCutoverActive();
+
   return NextResponse.json(
     accounts.map((a) => {
       // Strip the encrypted proxyUrl and the raw needsReauthAt timestamp
@@ -108,6 +115,15 @@ export async function GET(req: NextRequest) {
             : a.tokenExpiresAt
               ? differenceInDays(a.tokenExpiresAt, new Date())
               : null,
+        // Post for Me -> Outstand cutover: this row is stored against the
+        // OLD provider while new connections go elsewhere, so it cannot
+        // publish until its owner reconnects it. Per-account, not global —
+        // see lib/accounts/provider-cutover.ts. Always false before the
+        // cutover.
+        needsProviderReconnect: accountNeedsProviderReconnect(
+          a.provider,
+          cutoverActive,
+        ),
         cookieLinked: !!a.cookieLinkedAt,
         cookieExpired: a.cookieExpiresAt
           ? isBefore(a.cookieExpiresAt, new Date())
