@@ -108,6 +108,8 @@ function renderNotice(
   connectedHandles: readonly string[],
 ): NextResponse {
   const name = NETWORK_LABEL[network];
+  // "an Instagram account", "a TikTok account". Correct for all four labels.
+  const article = /^[AEIOU]/.test(name) ? "an" : "a";
   const already =
     connectedHandles.length > 0
       ? `<p class="note">Already connected: ${connectedHandles
@@ -120,9 +122,10 @@ function renderNotice(
 <title>RippleUGC</title><meta name="robots" content="noindex, nofollow">
 <style>
 :root { color-scheme: light; }
-body { margin: 0; background: #f6f6f7; color: #18181b;
+body { margin: 0; background: #f6f6f7; color: #18181b; min-height: 100vh;
+  display: flex; align-items: center; justify-content: center;
   font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
-main { max-width: 26rem; margin: 0 auto; padding: 2rem 1.25rem 3rem; }
+main { width: 100%; max-width: 26rem; margin: 0 auto; padding: 2rem 1.25rem; }
 h1 { font-size: 1.375rem; line-height: 1.25; margin: 0 0 1rem; }
 p { margin: 0 0 1rem; }
 .note { background: #fff; border: 1px solid #e4e4e7; border-radius: 12px; padding: 0.875rem 1rem; }
@@ -132,7 +135,7 @@ a.cta { display: block; text-align: center; background: #18181b; color: #fff;
   text-decoration: none; font-weight: 600; border-radius: 12px; padding: 0.875rem 1rem; }
 a.cta:hover { background: #3f3f46; }
 </style></head><body><main>
-<h1>Connect a ${esc(name)} account</h1>
+<h1>Connect ${article} ${esc(name)} account</h1>
 ${already}
 <p>${esc(name)} connects whichever account is already signed in to this browser. It does not always ask you to choose.</p>
 <p>To connect a different account, do one of these first:</p>
