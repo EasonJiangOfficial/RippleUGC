@@ -338,8 +338,18 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // Tell the CREATOR their cut is back. Best-effort and money-free, exactly
   // like the creator -> editor notify on the hand-off side: a notification
   // failure must never fail the editor's Finish.
+  //
+  // AWAITED, not fire-and-forget. This used to be `void notify(...).catch()`,
+  // which starts the work and returns the response without it. On Vercel the
+  // function is frozen once the response is flushed, so the inbox row AND its
+  // EmailOutbox row (lib/notification-service.ts -> lib/email/outbox.ts) were
+  // only written when the container happened to stay warm long enough — the
+  // creator's "your edited video is back" email went missing at random with
+  // nothing logged. The `.catch` still swallows every failure, so awaiting
+  // cannot fail the editor's Finish; it only costs the editor the few DB
+  // round-trips the enqueue takes.
   if (finishOutcome.delivered) {
-    void notifyCreatorEditDelivered({
+    await notifyCreatorEditDelivered({
       creatorUserId: post.userId,
       editorUserId: userId!,
       postId: id,

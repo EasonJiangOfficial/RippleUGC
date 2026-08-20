@@ -119,6 +119,32 @@ describe("PATCH /api/editor/videos/[id] FINISH", () => {
     expect(notifyMock).not.toHaveBeenCalled();
   });
 
+  /**
+   * The regression that made the email go missing in production.
+   *
+   * The notify used to be `void notify(...).catch()`: the work STARTS before
+   * the response but is not part of it, so on Vercel the function can be
+   * frozen the moment the response is flushed and the inbox + EmailOutbox
+   * writes never land. `toHaveBeenCalled()` cannot see that bug (the call is
+   * made either way) - only "has it FINISHED by the time PATCH resolves"
+   * distinguishes them.
+   */
+  it("waits for the notify to FINISH before returning the response", async () => {
+    let finished = false;
+    notifyMock.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      finished = true;
+    });
+    await call({ action: "FINISH", deliveredVideoId: "cut-1" });
+    expect(finished).toBe(true);
+  });
+
+  it("still succeeds when the notify throws (Finish must never fail on it)", async () => {
+    notifyMock.mockRejectedValue(new Error("outbox down"));
+    const res = await call({ action: "FINISH", deliveredVideoId: "cut-1" });
+    expect(res.status).toBe(200);
+  });
+
   it("never notifies on a plain START", async () => {
     await call({ action: "START" });
     expect(notifyMock).not.toHaveBeenCalled();

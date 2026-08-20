@@ -657,10 +657,19 @@ export async function notifyEditorsRevisionRequested(params: {
  * to publish (the delivery HOLDS the row — lib/posts/editor-hold.ts).
  *
  * Same shape as its sibling: one `createNotification` per recipient, so it
- * inherits the identical inbox + email side-channel and the same per-type
- * opt-out handling. Dedupe is folded on `revisionCount` so a SECOND delivery
- * after a revision round reaches the creator instead of being suppressed as a
- * duplicate of the first.
+ * inherits the identical inbox + email side-channel. Dedupe is folded on
+ * `revisionCount` so a SECOND delivery after a revision round reaches the
+ * creator instead of being suppressed as a duplicate of the first.
+ *
+ * NO per-type opt-out exists, and an earlier version of this comment wrongly
+ * claimed one. `maybeEnqueueNotificationEmail` checks only `user.email`; the
+ * `User.emailOn*` flags are read by individual callers (e.g.
+ * lib/posts/publish-outcome-effects.ts), never by this service. The only
+ * suppression is at drain time, on `User.emailDeliveryStatus`
+ * (lib/email/outbox.ts). A real opt-out needs a new `User.emailOn*` column,
+ * i.e. a schema change, so it is an owner decision.
+ * ponytail: no EDITOR_DELIVERY_READY opt-out; add the column if creators ask
+ * to mute this one.
  */
 export async function notifyCreatorEditDelivered(params: {
   creatorUserId: string;
