@@ -36,6 +36,7 @@ import {
   type InspirationVideoSort,
 } from "@/lib/inspiration/video-sort";
 import { InspirationGridControls } from "@/components/inspiration/InspirationGridControls";
+import { formatHandle } from "@/lib/platform-display";
 
 interface InspirationVideo {
   id: string;
@@ -117,7 +118,7 @@ function renderSourceChip(
       ) : (
         <TikTokIcon className="w-3.5 h-3.5 text-themed" />
       )}
-      <span className="text-sm text-themed">@{source.username}</span>
+      <span className="text-sm text-themed">{formatHandle(source.username)}</span>
       {scrapingSourceIds.has(source.id) ? (
         <span className="flex items-center gap-1 text-[10px] text-blue-400">
           <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} />

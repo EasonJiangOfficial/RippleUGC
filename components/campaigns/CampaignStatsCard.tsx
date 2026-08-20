@@ -28,6 +28,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { formatHandle } from "@/lib/platform-display";
 
 type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
 
@@ -156,7 +157,7 @@ function AccountRow({ account }: { account: ConnectedAccountSummary }) {
         {account.profilePictureUrl ? (
           <Image
             src={account.profilePictureUrl}
-            alt={`@${account.username}`}
+            alt={`${formatHandle(account.username)}`}
             fill
             sizes="40px"
             className="object-cover"
@@ -169,7 +170,7 @@ function AccountRow({ account }: { account: ConnectedAccountSummary }) {
 
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5 text-sm text-themed truncate">
-          <span className="font-medium truncate">@{account.username}</span>
+          <span className="font-medium truncate">{formatHandle(account.username)}</span>
           <span className="text-themed-dim shrink-0">·</span>
           <PlatformGlyph platform={account.platform} className="w-3.5 h-3.5 shrink-0" />
           <span className="text-themed-muted truncate">

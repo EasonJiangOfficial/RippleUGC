@@ -36,6 +36,7 @@ import {
   isTikTokRefreshTokenDeadMessage,
   isSessionInvalidatedMessage,
 } from "@/lib/posts/session-invalidated";
+import { formatHandle } from "@/lib/platform-display";
 
 /**
  * Stamp `needsReauthAt = now()` on `connectedAccountId` when `failureText`
@@ -132,14 +133,14 @@ export function reauthActionMessage(
   const label = REAUTH_PLATFORM_LABELS[platform.toUpperCase()] ?? platform;
   if (recentFailureText) {
     if (isNeverGrantedPagePermissionMessage(recentFailureText)) {
-      return `Reconnect ${label} — Ripple needs a Page permission @${username} didn't grant last time. Reconnect and approve every requested permission.`;
+      return `Reconnect ${label} — Ripple needs a Page permission ${formatHandle(username)} didn't grant last time. Reconnect and approve every requested permission.`;
     }
     if (isTikTokRefreshTokenDeadMessage(recentFailureText)) {
-      return `Reconnect TikTok — @${username}'s access expired and can't auto-refresh. Reconnect the account to keep posting.`;
+      return `Reconnect TikTok — ${formatHandle(username)}'s access expired and can't auto-refresh. Reconnect the account to keep posting.`;
     }
     if (isSessionInvalidatedMessage(recentFailureText)) {
-      return `Reconnect ${label} — @${username}'s session was invalidated. Reconnect the account to keep posting.`;
+      return `Reconnect ${label} — ${formatHandle(username)}'s session was invalidated. Reconnect the account to keep posting.`;
     }
   }
-  return `Reconnect ${label} — @${username} needs to be reconnected before Ripple can publish to it again.`;
+  return `Reconnect ${label} — ${formatHandle(username)} needs to be reconnected before Ripple can publish to it again.`;
 }

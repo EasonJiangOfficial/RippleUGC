@@ -18,7 +18,7 @@ import {
 } from "@/components/ui/PlatformIcon";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
-import { getPlatformProfileUrl } from "@/lib/platform-display";
+import { getPlatformProfileUrl, formatHandle } from "@/lib/platform-display";
 import { CreatorCadenceSection } from "@/components/charts/CreatorCadenceSection";
 import { CreatorDetailChartBand } from "@/components/charts/CreatorDetailChartBand";
 import {
@@ -324,7 +324,7 @@ export default function BrandCreatorDetailPage({
               </h1>
               <p className="mt-1 text-sm text-themed-muted">
                 {creator.username
-                  ? `@${creator.username}`
+                  ? `${formatHandle(creator.username)}`
                   : creator.email}
                 <span className="mx-2 text-themed-dim">•</span>
                 Joined {formatDate(creator.joinedAt)}
@@ -364,7 +364,7 @@ export default function BrandCreatorDetailPage({
               const body = (
                 <>
                   <PlatformGlyph platform={a.platform} className="h-3.5 w-3.5" />
-                  <span className="truncate">@{a.username}</span>
+                  <span className="truncate">{formatHandle(a.username)}</span>
                 </>
               );
               return href ? (
@@ -374,7 +374,7 @@ export default function BrandCreatorDetailPage({
                   target="_blank"
                   rel="noopener noreferrer"
                   className={`${cls} transition hover:underline hover:opacity-80`}
-                  aria-label={`Open @${a.username} on ${a.platform}`}
+                  aria-label={`Open ${formatHandle(a.username)} on ${a.platform}`}
                 >
                   {body}
                 </a>

@@ -15,6 +15,7 @@ import {
   syncGroupInspirationForCreator,
 } from "@/lib/brand-inspiration";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { formatHandle } from "@/lib/platform-display";
 
 const schema = z.object({
   accountId: z.string().min(1),
@@ -67,7 +68,7 @@ async function postHandler(req: NextRequest, { params }: Params) {
   });
   if (existingSamePlatform) {
     return NextResponse.json(
-      { error: `This campaign already has a ${account.platform.toLowerCase()} account (@${existingSamePlatform.username}). Remove it first.` },
+      { error: `This campaign already has a ${account.platform.toLowerCase()} account (${formatHandle(existingSamePlatform.username)}). Remove it first.` },
       { status: 409 }
     );
   }

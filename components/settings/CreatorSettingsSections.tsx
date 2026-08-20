@@ -56,6 +56,7 @@ import {
   Pencil,
 } from "lucide-react";
 import { format } from "date-fns";
+import { formatHandle } from "@/lib/platform-display";
 
 interface UserProfile {
   id: string;
@@ -803,7 +804,7 @@ export function CreatorSettingsSections() {
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium text-themed">
-                    @{account.username || account.platformUserId}
+                    {formatHandle(account.username || account.platformUserId)}
                   </p>
                   <p className="truncate text-xs text-themed-dim">
                     {account.platform.charAt(0) +

@@ -80,6 +80,7 @@ import { recordAlert } from "@/lib/alerts/record";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import { formatHandle } from "@/lib/platform-display";
 
 const patchSchema = z.object({
   // Caption is optional and may be cleared to empty — a post can have no
@@ -2488,7 +2489,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
       if (!s) {
         return NextResponse.json(
           {
-            error: `TikTok account @${a.username} requires privacy + interaction settings. Please review the TikTok section in the planner.`,
+            error: `TikTok account ${formatHandle(a.username)} requires privacy + interaction settings. Please review the TikTok section in the planner.`,
           },
           { status: 400 },
         );
@@ -2496,7 +2497,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
       if (s.isBrandedContent && s.privacyLevel === "SELF_ONLY") {
         return NextResponse.json(
           {
-            error: `TikTok @${a.username}: branded content cannot use the private (Only Me) privacy level.`,
+            error: `TikTok ${formatHandle(a.username)}: branded content cannot use the private (Only Me) privacy level.`,
           },
           { status: 400 },
         );
@@ -2504,7 +2505,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
       if (s.disclosureEnabled && !s.isBrandOrganic && !s.isBrandedContent) {
         return NextResponse.json(
           {
-            error: `TikTok @${a.username}: indicate whether your content promotes yourself ("Your brand"), a third party ("Branded content"), or both before posting.`,
+            error: `TikTok ${formatHandle(a.username)}: indicate whether your content promotes yourself ("Your brand"), a third party ("Branded content"), or both before posting.`,
           },
           { status: 400 },
         );
@@ -2804,7 +2805,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
         if (tt.isBrandedContent && tt.privacyLevel === "SELF_ONLY") {
           return NextResponse.json(
             {
-              error: `TikTok @${t.connectedAccount.username}: branded content cannot use the private (Only Me) privacy level.`,
+              error: `TikTok ${formatHandle(t.connectedAccount.username)}: branded content cannot use the private (Only Me) privacy level.`,
             },
             { status: 400 },
           );

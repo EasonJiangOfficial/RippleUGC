@@ -7,6 +7,7 @@ import {
   PORTFOLIO_VIDEO_CATEGORIES,
   type PortfolioVideoCategory,
 } from "@/lib/portfolio/schema";
+import { formatHandle } from "@/lib/platform-display";
 
 /**
  * "Use my connected accounts" — the live Example-UGC affordance.
@@ -224,7 +225,7 @@ export function ConnectedAccountsPicker({
               )}
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-medium">
-                  @{account.username}
+                  {formatHandle(account.username)}
                 </span>
                 <span className="block truncate text-xs text-[var(--glass-text-muted)]">
                   {account.postCount} posts

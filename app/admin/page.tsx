@@ -40,6 +40,7 @@ import {
   readAdminApiResponse,
   describeAdminApiError,
 } from "@/lib/admin/api-fetch";
+import { formatHandle } from "@/lib/platform-display";
 
 // ─── Page ────────────────────────────────────────────────────────────────────
 
@@ -328,8 +329,8 @@ export default function AdminPage() {
       const note = data?.note ? ` Note: ${data.note}` : "";
       setRefreshResult(
         data?.queued
-          ? `Queued scrape for @${handle} (${platform}). Videos will appear in a couple of minutes.${note}`
-          : `Saved @${handle} (${platform}).${note}`,
+          ? `Queued scrape for ${formatHandle(handle)} (${platform}). Videos will appear in a couple of minutes.${note}`
+          : `Saved ${formatHandle(handle)} (${platform}).${note}`,
       );
       setAddCreatorUsername("");
       loadInspirationStats();

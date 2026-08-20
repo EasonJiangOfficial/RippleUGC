@@ -4,6 +4,7 @@ import {
   HARNESS_CARDS_AFTER,
   HARNESS_CARDS_BEFORE,
 } from "@/e2e/visual/fixtures/creator-identity-cards";
+import { formatHandle } from "@/lib/platform-display";
 
 /**
  * Visual-verification harness — creator-card identity (displayName) states.
@@ -26,7 +27,7 @@ export default function CreatorIdentityCardsHarness() {
           </h1>
           <p className="mt-1 text-xs text-themed/50">
             PopularCreatorCard renders{" "}
-            <code>displayName || `@${"{username}"}`</code> as the primary line
+            <code>displayName || `${formatHandle("{username}")}`</code> as the primary line
             and <code>@username</code> as the secondary. Before the 2026-07-26
             fix, displayName was NULL on 630/630 rows, so BOTH lines rendered
             the same handle.

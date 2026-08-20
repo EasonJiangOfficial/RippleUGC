@@ -55,6 +55,7 @@ import {
   stampNeedsReauthIfHardFailure,
   clearNeedsReauth,
 } from "@/lib/posts/needs-reauth";
+import { formatHandle } from "@/lib/platform-display";
 
 /**
  * How long a PUBLISHING target may keep getting a non-answer out of PFM
@@ -232,7 +233,7 @@ export async function recoverStuckPublishingTarget(
             scheduledPostId: t.scheduledPostId,
             level: "ERROR",
             message:
-              `Gave up recovering ${t.platform} @${t.username} — it sat PUBLISHING for ${hours}h and the ` +
+              `Gave up recovering ${t.platform} ${formatHandle(t.username)} — it sat PUBLISHING for ${hours}h and the ` +
               `provider never reported an outcome for it. Marked FAILED so it can be retried. ` +
               `Check the account on-platform first: the post was never confirmed either way, so a retry ` +
               `could duplicate it.`,
@@ -263,7 +264,7 @@ export async function recoverStuckPublishingTarget(
         data: {
           scheduledPostId: t.scheduledPostId,
           level: "INFO",
-          message: `Recovered stuck ${t.platform} @${t.username} — post is live on platform (${result.platformPostId})`,
+          message: `Recovered stuck ${t.platform} ${formatHandle(t.username)} — post is live on platform (${result.platformPostId})`,
         },
       });
 
@@ -294,7 +295,7 @@ export async function recoverStuckPublishingTarget(
       data: {
         scheduledPostId: t.scheduledPostId,
         level: "ERROR",
-        message: `Recovered stuck ${t.platform} @${t.username} — PFM reports failure: ${result.error}`,
+        message: `Recovered stuck ${t.platform} ${formatHandle(t.username)} — PFM reports failure: ${result.error}`,
       },
     });
 
@@ -420,7 +421,7 @@ export async function recoverStuckPublishingTargetsWithoutProviderId(
         data: {
           scheduledPostId: t.scheduledPostId,
           level: "ERROR",
-          message: `Recovered stuck ${platform} @${username} — was PUBLISHING with no provider post id (worker likely crashed before posting). Marked FAILED so it can be retried.`,
+          message: `Recovered stuck ${platform} ${formatHandle(username)} — was PUBLISHING with no provider post id (worker likely crashed before posting). Marked FAILED so it can be retried.`,
         },
       })
       .catch(() => {});
@@ -555,9 +556,9 @@ export async function recoverScheduledTargetsUnderSettledParent(
           scheduledPostId: t.scheduledPostId,
           level: "ERROR",
           message: abandoned
-            ? `Cleared ${platform} @${username} — it was still queued while the post itself was ${parentStatus}, ` +
+            ? `Cleared ${platform} ${formatHandle(username)} — it was still queued while the post itself was ${parentStatus}, ` +
               `so it was never going to publish. Marked CANCELLED (it is not retryable: the post was ${parentStatus.toLowerCase()}).`
-            : `Cleared ${platform} @${username} — it was still queued while the post had already finished ` +
+            : `Cleared ${platform} ${formatHandle(username)} — it was still queued while the post had already finished ` +
               `publishing (${parentStatus}), so nothing was ever going to pick it up. Marked FAILED so it can be retried.`,
         },
       })

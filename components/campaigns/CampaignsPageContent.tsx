@@ -43,6 +43,7 @@ import {
 import { format, isSameDay, subDays } from "date-fns";
 import { useToast } from "@/lib/toast-context";
 import { categorizeCampaigns } from "@/lib/campaign-categories";
+import { formatHandle } from "@/lib/platform-display";
 
 type TimeRange = "7d" | "30d" | "90d";
 type ChartPlatform = "ALL" | "instagram" | "tiktok";
@@ -284,7 +285,7 @@ function CampaignCard({
                     ) : (
                       <TikTokIcon className="w-3 h-3 text-themed" />
                     )}
-                    @{account.username}
+                    {formatHandle(account.username)}
                   </div>
                 );
               })}
@@ -706,7 +707,7 @@ export function CampaignsPageContent({
                       <div className="mt-3 p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-left">
                         <p className="text-xs text-amber-700 dark:text-amber-300 font-medium mb-1">Connected accounts will be unlinked:</p>
                         {campaignToDelete.connectedAccounts.map((a) => (
-                          <p key={a.id} className="text-xs text-amber-700/80 dark:text-amber-300/80">• @{a.username} ({a.platform})</p>
+                          <p key={a.id} className="text-xs text-amber-700/80 dark:text-amber-300/80">• {formatHandle(a.username)} ({a.platform})</p>
                         ))}
                       </div>
                     )}

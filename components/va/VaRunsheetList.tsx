@@ -12,6 +12,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { InstagramIcon, TikTokIcon } from "@/components/ui/PlatformIcon";
 import { RunsheetTaskRow } from "@/components/va/RunsheetTaskRow";
 import type { RunsheetRow, VaRunsheet } from "@/lib/va/runsheet";
+import { formatHandle } from "@/lib/platform-display";
 
 interface PostGroup {
   postId: string;
@@ -138,7 +139,7 @@ export function VaRunsheetList({
                 )}
                 {g.head.platformHandles.map((h) => (
                   <span key={`${h.platform}:${h.handle}`} className="inline-flex items-center gap-1">
-                    <HandleGlyph platform={h.platform} />@{h.handle}
+                    <HandleGlyph platform={h.platform} />{formatHandle(h.handle)}
                   </span>
                 ))}
               </div>

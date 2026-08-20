@@ -24,6 +24,7 @@ import {
   selfHealingThumbUrl,
   loadedTerminalThumbPixel,
 } from "@/lib/inspiration/thumbnail-proxy";
+import { formatHandle } from "@/lib/platform-display";
 
 const TikTokIcon = ({ className }: { className?: string }) => (
   <svg className={className} viewBox="0 0 448 512" fill="currentColor">
@@ -309,7 +310,7 @@ export default function VideoDetailPage() {
                     />
                   </div>
                   <div>
-                    <p className="text-sm font-medium text-themed">@{post.username}</p>
+                    <p className="text-sm font-medium text-themed">{formatHandle(post.username)}</p>
                     <p className="text-[10px] text-themed-dim capitalize">
                       {post.platform.toLowerCase()}
                     </p>

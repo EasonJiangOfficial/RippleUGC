@@ -66,6 +66,7 @@ import {
   isNeverGrantedPagePermissionMessage,
 } from "@/lib/posts/session-invalidated";
 import { isPublishSummaryMessage } from "@/lib/posts/publish-summary";
+import { formatHandle } from "@/lib/platform-display";
 
 /** Direct providers publish through OUR platform apps — reviewer-only. */
 const DIRECT_PROVIDERS = ["META_DIRECT", "TIKTOK_DIRECT", "YOUTUBE_DIRECT"];
@@ -179,11 +180,11 @@ export async function retryPublishTarget(params: {
     // change: every writer of this failure class (worker/index.ts's
     // per-target publish loop, lib/posting/batch-publish.ts, and this
     // module's own retry failures below) embeds the SAME
-    // `${platform} @${username}` label verbatim in the ERROR message — a
+    // `${platform} ${formatHandle(username)}` label verbatim in the ERROR message — a
     // deterministic write-side convention, not a guess about wording. Filter
     // at the query level on THIS account's own label so a sibling target's
     // failure on the same post can never be picked up here.
-    const accountLabel = `${account.platform} @${account.username}`;
+    const accountLabel = `${account.platform} ${formatHandle(account.username)}`;
     const recentErrors = await prisma.postLog
       .findMany({
         where: {
@@ -387,7 +388,7 @@ export async function retryPublishTarget(params: {
       data: {
         scheduledPostId: postId,
         level: "WARN",
-        message: `Retry cancelled for ${account.platform} @${account.username}: campaign was deleted mid-flight (${outcome.reason})`,
+        message: `Retry cancelled for ${account.platform} ${formatHandle(account.username)}: campaign was deleted mid-flight (${outcome.reason})`,
       },
     });
     return {
@@ -413,7 +414,7 @@ export async function retryPublishTarget(params: {
     data: {
       scheduledPostId: postId,
       level: "INFO",
-      message: `Retrying ${account.platform} @${account.username}...`,
+      message: `Retrying ${account.platform} ${formatHandle(account.username)}...`,
     },
   });
 
@@ -609,7 +610,7 @@ export async function retryPublishTarget(params: {
       data: {
         scheduledPostId: postId,
         level: "INFO",
-        message: `Retry succeeded for ${account.platform} @${account.username}. Post ID: ${platformPostId}`,
+        message: `Retry succeeded for ${account.platform} ${formatHandle(account.username)}. Post ID: ${platformPostId}`,
       },
     });
 
@@ -674,7 +675,7 @@ export async function retryPublishTarget(params: {
           data: {
             scheduledPostId: postId,
             level: "WARN",
-            message: `Retry left ${account.platform} @${account.username} PUBLISHING for reconciliation — Post for Me accepted the post but polling didn't confirm it | providerPostId=${savedProviderPostId}`,
+            message: `Retry left ${account.platform} ${formatHandle(account.username)} PUBLISHING for reconciliation — Post for Me accepted the post but polling didn't confirm it | providerPostId=${savedProviderPostId}`,
           },
         })
         .catch(() => {});
@@ -702,7 +703,7 @@ export async function retryPublishTarget(params: {
       data: { status: "FAILED" },
     });
 
-    const fullMessage = `Retry failed for ${account.platform} @${account.username}: ${message}${httpStatus ? ` | HTTP ${httpStatus}` : ""}${apiDetail ? ` | API: ${apiDetail}` : ""}`;
+    const fullMessage = `Retry failed for ${account.platform} ${formatHandle(account.username)}: ${message}${httpStatus ? ` | HTTP ${httpStatus}` : ""}${apiDetail ? ` | API: ${apiDetail}` : ""}`;
 
     await prisma.postLog.create({
       data: {
@@ -746,7 +747,7 @@ export async function retryPublishTarget(params: {
           data: {
             scheduledPostId: postId,
             level: "INFO",
-            message: `TikTok is still over its daily posting limit for @${account.username} — we'll retry automatically after it resets (~24h). No need to keep retrying.`,
+            message: `TikTok is still over its daily posting limit for ${formatHandle(account.username)} — we'll retry automatically after it resets (~24h). No need to keep retrying.`,
           },
         });
       }
@@ -788,7 +789,7 @@ export async function retryPublishTarget(params: {
             data: {
               scheduledPostId: postId,
               level: "INFO",
-              message: `That looked like a temporary provider outage for ${account.platform} @${account.username} — we'll retry automatically in ~${mins} min. No need to keep retrying.`,
+              message: `That looked like a temporary provider outage for ${account.platform} ${formatHandle(account.username)} — we'll retry automatically in ~${mins} min. No need to keep retrying.`,
             },
           })
           .catch(() => {});
@@ -802,7 +803,7 @@ export async function retryPublishTarget(params: {
           userId: post.userId,
           postId,
           targetId,
-          label: `${account.platform} @${account.username}`,
+          label: `${account.platform} ${formatHandle(account.username)}`,
         });
       }
     }
