@@ -16,6 +16,8 @@ const mockAxiosPost = vi.fn();
 const mockAxiosGet = vi.fn();
 const mockAxiosDelete = vi.fn();
 const mockPlatformPostUpsert = vi.fn();
+const mockPlatformPostUpdateMany = vi.fn();
+const mockAppendViewSnapshot = vi.fn();
 
 vi.mock("axios", async () => {
   const actual = await vi.importActual<typeof import("axios")>("axios");
@@ -31,10 +33,15 @@ vi.mock("axios", async () => {
   };
 });
 
+vi.mock("@/lib/analytics/view-snapshots", () => ({
+  appendViewSnapshot: (...args: unknown[]) => mockAppendViewSnapshot(...args),
+}));
+
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     platformPost: {
       upsert: (...args: unknown[]) => mockPlatformPostUpsert(...args),
+      updateMany: (...args: unknown[]) => mockPlatformPostUpdateMany(...args),
     },
     connectedAccount: { findUnique: async () => ({ campaign: null }) },
   },
@@ -52,6 +59,9 @@ import {
   unwrapPostList,
   MAX_SCHEDULE_DAYS,
   publishOutstandPost,
+  getOutstandPostAnalytics,
+  mapOutstandAnalytics,
+  MAX_ANALYTICS_CALLS_PER_SYNC,
 } from "../outstand";
 import { resolveNonAdminProvider, getProvider } from "../registry";
 import { isProviderName } from "../types";
@@ -482,8 +492,9 @@ describe("syncPosts", () => {
     expect(arg.create.caption).toBe("first caption");
     expect(arg.create.mediaType).toBe("REEL");
     expect(arg.create.postedAt).toEqual(new Date("2026-08-01T10:00:00Z"));
-    // Outstand exposes no per-post metrics — never claim a fresh view sync,
-    // and never write a zero over a count another ingest path produced.
+    // The identity upsert never carries metric columns — those go through the
+    // guarded updateMany — so it can never claim a fresh view sync nor write a
+    // zero over a count another ingest path produced.
     expect(arg.create.viewsSyncedAt).toBeUndefined();
     expect(arg.update).not.toHaveProperty("viewCount");
     expect(arg.update).not.toHaveProperty("viewsSyncedAt");
@@ -554,5 +565,341 @@ describe("buildAuthRedirectUrl", () => {
         returnUrl: "/accounts",
       }),
     ).rejects.toThrow(/not implemented in the provider module/);
+  });
+});
+
+// ─── Per-post analytics ──────────────────────────────────────────────────────
+//
+// THE PROPERTY UNDER TEST, and the only one that really matters: a metric
+// column is written ONLY when Outstand actually returned a usable positive
+// number for it. PlatformPost.viewCount is `Int @default(0)` with no null
+// state and lib/campaign-earnings.ts sums it, so a fabricated 0 silently
+// prices a view-paid creator's video at $0. A stale real number is
+// recoverable; a fabricated zero is not.
+//
+// ⚠ The live 200 body is UNOBSERVED (zero posts exist for this org), so the
+// payloads below are modelled on the ONE Outstand metrics response we did
+// observe — GET /social-accounts/{id}/metrics, which nests the counters under
+// `data.engagement` as { views, likes, comments, shares, saves, reach, ... }.
+// Both that nested shape and a flat one are exercised.
+
+describe("mapOutstandAnalytics", () => {
+  it("reads the nested data.engagement shape the live account route uses", () => {
+    expect(
+      mapOutstandAnalytics({
+        success: true,
+        data: {
+          engagement: { views: 331965, likes: 12170, comments: 541, shares: 15109 },
+        },
+      }),
+    ).toEqual({
+      candidateIds: [],
+      viewCount: 331965,
+      likeCount: 12170,
+      commentCount: 541,
+      shareCount: 15109,
+    });
+  });
+
+  it("reads a flat shape too", () => {
+    const m = mapOutstandAnalytics({ views: 10, likes: 2, comments: 1, shares: 3 });
+    expect(m.viewCount).toBe(10);
+    expect(m.shareCount).toBe(3);
+  });
+
+  it("maps viewCount from `views`, NOT from reach or impressions", () => {
+    // On the live account `views` (331965) and `reach` (206148) are distinct
+    // fields. Our writers store PLAYS semantics (IG Graph `views`, TikTok
+    // `playCount`), so `reach`/`impressions` must never stand in for views —
+    // they would redefine what 263 view-priced campaigns pay per view.
+    const m = mapOutstandAnalytics({
+      data: { engagement: { views: 100, reach: 80, impressions: 500, plays: 999 } },
+    });
+    expect(m.viewCount).toBe(100);
+  });
+
+  it("leaves viewCount UNKNOWN when only reach/impressions are present", () => {
+    const m = mapOutstandAnalytics({ data: { engagement: { reach: 80, impressions: 500 } } });
+    expect(m.viewCount).toBeUndefined();
+  });
+
+  it("treats null, NaN, negative and non-numeric readings as unknown", () => {
+    const m = mapOutstandAnalytics({
+      data: { engagement: { views: null, likes: NaN, comments: -5, shares: "12" } },
+    });
+    expect(m.viewCount).toBeUndefined();
+    expect(m.likeCount).toBeUndefined();
+    expect(m.commentCount).toBeUndefined();
+    expect(m.shareCount).toBeUndefined();
+  });
+
+  it("refuses the whole payload when it carries a metrics_error", () => {
+    expect(
+      mapOutstandAnalytics({
+        data: { metrics_error: "METRICS_UNAVAILABLE", engagement: { views: 0, likes: 0 } },
+      }),
+    ).toEqual({ candidateIds: [] });
+  });
+
+  it("refuses an error envelope", () => {
+    expect(
+      mapOutstandAnalytics({ success: false, error: "Post not found" }),
+    ).toEqual({ candidateIds: [] });
+  });
+
+  it("keeps a partial payload partial", () => {
+    const m = mapOutstandAnalytics({ data: { engagement: { views: 500 } } });
+    expect(m.viewCount).toBe(500);
+    expect(m.likeCount).toBeUndefined();
+    expect(m.commentCount).toBeUndefined();
+  });
+});
+
+describe("getOutstandPostAnalytics", () => {
+  it("calls /posts/{id}/analytics on the /v1 base without double-appending v1", async () => {
+    mockAxiosGet.mockResolvedValue({ data: { success: true, data: { views: 5 } } });
+    await getOutstandPostAnalytics("post_a");
+    expect(mockAxiosGet.mock.calls[0][0]).toBe(
+      "https://api.outstand.so/v1/posts/post_a/analytics",
+    );
+    expect(mockAxiosGet.mock.calls[0][0]).not.toContain("/v1/v1/");
+  });
+
+  it("returns null on the live 404 'Post not found' rather than throwing", async () => {
+    // Verified live 2026-08-19: a well-formed unknown id answers 404 JSON
+    // {"success":false,"error":"Post not found"}.
+    mockAxiosGet.mockRejectedValue(
+      axiosErr(404, { success: false, error: "Post not found" }),
+    );
+    expect(await getOutstandPostAnalytics("aaaaa")).toBeNull();
+  });
+
+  it("throws on a 500 so the caller can treat it as transient, not as 'no data'", async () => {
+    mockAxiosGet.mockRejectedValue(
+      axiosErr(500, { success: false, error: "Internal server error" }),
+    );
+    await expect(getOutstandPostAnalytics("fake123")).rejects.toThrow(/500/);
+  });
+});
+
+describe("syncPosts — metric writes", () => {
+  /** Route GETs: the post list, then per-post analytics. */
+  function mockFeed(posts: unknown[], analyticsByPostId: Record<string, unknown>) {
+    mockAxiosGet.mockImplementation(
+      async (url: string, cfg?: { params?: { limit?: number; offset?: number } }) => {
+        const m = /\/posts\/([^/]+)\/analytics$/.exec(url);
+        if (m) {
+          const entry = analyticsByPostId[m[1]];
+          if (entry instanceof Error) throw entry;
+          return { data: entry };
+        }
+        // Honour limit/offset so the paged walker terminates like the real API.
+        const limit = cfg?.params?.limit ?? 100;
+        const offset = cfg?.params?.offset ?? 0;
+        const page = posts.slice(offset, offset + limit);
+        return {
+          data: { success: true, posts: page, pagination: { total: posts.length } },
+        };
+      },
+    );
+  }
+
+  /** Distinct post ids the analytics route was asked about (pfmRequest retries). */
+  function analyticsPostIds(): string[] {
+    const ids = new Set<string>();
+    for (const c of mockAxiosGet.mock.calls) {
+      const m = /\/posts\/([^/]+)\/analytics$/.exec(String(c[0]));
+      if (m) ids.add(m[1]);
+    }
+    return [...ids];
+  }
+  const publishedPost = (id: string, platformPostId: string) => ({
+    id,
+    content: `caption ${id}`,
+    socialAccounts: [
+      {
+        id: "sa_outstand_1",
+        status: "published",
+        platformPostId,
+        publishedAt: "2026-08-01T10:00:00Z",
+      },
+    ],
+  });
+
+  beforeEach(() => {
+    mockPlatformPostUpsert.mockResolvedValue({ id: "pp_1" });
+    mockPlatformPostUpdateMany.mockResolvedValue({ count: 1 });
+  });
+
+  it("writes real counts through the guarded updateMany", async () => {
+    mockFeed(
+      [publishedPost("post_a", "ig_100")],
+      { post_a: { success: true, data: { engagement: { views: 4200, likes: 310, comments: 12 } } } },
+    );
+
+    const r = await outstandProvider.syncPosts(makeAccount());
+
+    expect(r).toEqual({ synced: 1, errors: 0 });
+    expect(mockPlatformPostUpdateMany).toHaveBeenCalledTimes(1);
+    const call = mockPlatformPostUpdateMany.mock.calls[0][0];
+    expect(call.data).toMatchObject({ viewCount: 4200, likeCount: 310, commentCount: 12 });
+    expect(call.data.viewsSyncedAt).toBeInstanceOf(Date);
+    // The pay-relevant guards are re-asserted at WRITE time, so a concurrent
+    // freeze / earnings-exclude / mark-irrelevant wins the race.
+    expect(call.where).toEqual({
+      id: "pp_1",
+      viewsFrozen: false,
+      excludeFromEarnings: false,
+      markedIrrelevantAt: null,
+    });
+    expect(mockAppendViewSnapshot).toHaveBeenCalledWith("pp_1", {
+      views: 4200,
+      likes: 310,
+      comments: 12,
+    });
+  });
+
+  it("a NULL metric writes nothing at all", async () => {
+    mockFeed(
+      [publishedPost("post_a", "ig_100")],
+      { post_a: { success: true, data: { engagement: { views: null, likes: null, comments: null } } } },
+    );
+    const r = await outstandProvider.syncPosts(makeAccount());
+    expect(r).toEqual({ synced: 1, errors: 0 });
+    expect(mockPlatformPostUpdateMany).not.toHaveBeenCalled();
+    expect(mockAppendViewSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("a metrics_error writes nothing, even when numbers sit beside it", async () => {
+    mockFeed(
+      [publishedPost("post_a", "ig_100")],
+      {
+        post_a: {
+          success: true,
+          data: { metrics_error: "METRICS_UNAVAILABLE", engagement: { views: 0, likes: 0, comments: 0 } },
+        },
+      },
+    );
+    await outstandProvider.syncPosts(makeAccount());
+    expect(mockPlatformPostUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("a ZERO from the API never reaches a metric column", async () => {
+    mockFeed(
+      [publishedPost("post_a", "ig_100")],
+      { post_a: { success: true, data: { engagement: { views: 0, likes: 0, comments: 0, shares: 0 } } } },
+    );
+    await outstandProvider.syncPosts(makeAccount());
+    expect(mockPlatformPostUpdateMany).not.toHaveBeenCalled();
+    // And the identity upsert must not smuggle one in either.
+    const created = mockPlatformPostUpsert.mock.calls[0][0].create;
+    expect(created).not.toHaveProperty("viewCount");
+    expect(created).not.toHaveProperty("viewsSyncedAt");
+  });
+
+  it("a PARTIAL response writes only the fields that really arrived", async () => {
+    mockFeed(
+      [publishedPost("post_a", "ig_100")],
+      { post_a: { success: true, data: { engagement: { views: 900, likes: 0, comments: null } } } },
+    );
+    await outstandProvider.syncPosts(makeAccount());
+    const data = mockPlatformPostUpdateMany.mock.calls[0][0].data;
+    expect(data.viewCount).toBe(900);
+    expect(data).not.toHaveProperty("likeCount");
+    expect(data).not.toHaveProperty("commentCount");
+    expect(data).not.toHaveProperty("shareCount");
+  });
+
+  it("does not stamp viewsSyncedAt when only likes arrived", async () => {
+    mockFeed(
+      [publishedPost("post_a", "ig_100")],
+      { post_a: { success: true, data: { engagement: { likes: 7 } } } },
+    );
+    await outstandProvider.syncPosts(makeAccount());
+    const data = mockPlatformPostUpdateMany.mock.calls[0][0].data;
+    expect(data.likeCount).toBe(7);
+    expect(data).not.toHaveProperty("viewsSyncedAt");
+    expect(mockAppendViewSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("a 404 'Post not found' leaves stored metrics alone and still syncs the row", async () => {
+    mockFeed(
+      [publishedPost("post_a", "ig_100")],
+      { post_a: axiosErr(404, { success: false, error: "Post not found" }) },
+    );
+    const r = await outstandProvider.syncPosts(makeAccount());
+    expect(r).toEqual({ synced: 1, errors: 0 });
+    expect(mockPlatformPostUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("a 500 does NOT mass-fail the run — every row still syncs, no metric is written", async () => {
+    const posts = Array.from({ length: 12 }, (_, i) => publishedPost(`post_${i}`, `ig_${i}`));
+    const analytics: Record<string, unknown> = {};
+    for (const p of posts) {
+      analytics[p.id] = axiosErr(500, { success: false, error: "Internal server error" });
+    }
+    mockFeed(posts, analytics);
+
+    const r = await outstandProvider.syncPosts(makeAccount());
+
+    // Every row settled; a provider outage is not a sync failure.
+    expect(r).toEqual({ synced: 12, errors: 0 });
+    expect(mockPlatformPostUpsert).toHaveBeenCalledTimes(12);
+    expect(mockPlatformPostUpdateMany).not.toHaveBeenCalled();
+    // Outage breaker: after 5 consecutive thrown reads we stop asking about the
+    // remaining posts instead of hammering a sick API for all 12. (Counted as
+    // DISTINCT post ids — pfmRequest retries each read internally.)
+    expect(analyticsPostIds().length).toBe(5);
+  });
+
+  it("bounds the analytics fan-out and logs what it skipped", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const n = MAX_ANALYTICS_CALLS_PER_SYNC + 3;
+    const posts = Array.from({ length: n }, (_, i) => ({
+      ...publishedPost(`post_${i}`, `ig_${i}`),
+      socialAccounts: [
+        {
+          id: "sa_outstand_1",
+          status: "published",
+          platformPostId: `ig_${i}`,
+          // Ascending time, so post_0 is the OLDEST and must be the one dropped.
+          publishedAt: new Date(Date.UTC(2026, 0, 1) + i * 86_400_000).toISOString(),
+        },
+      ],
+    }));
+    mockFeed(posts, {});
+
+    const r = await outstandProvider.syncPosts(makeAccount());
+
+    // Every post still syncs; only the analytics calls are capped.
+    expect(r.synced).toBe(n);
+    const asked = analyticsPostIds();
+    expect(asked.length).toBe(MAX_ANALYTICS_CALLS_PER_SYNC);
+    // Newest first: the newest post got a call, the oldest did not.
+    expect(asked).toContain(`post_${n - 1}`);
+    expect(asked).not.toContain("post_0");
+    expect(log.mock.calls.flat().join(" ")).toMatch(/analytics capped at/);
+    log.mockRestore();
+  });
+
+  it("skips the metric write entirely when a row is frozen or excluded (count 0)", async () => {
+    mockFeed(
+      [publishedPost("post_a", "ig_100")],
+      { post_a: { success: true, data: { engagement: { views: 4200 } } } },
+    );
+    mockPlatformPostUpdateMany.mockResolvedValue({ count: 0 });
+    await outstandProvider.syncPosts(makeAccount());
+    // The guarded WHERE matched nothing, so no view-history heartbeat either.
+    expect(mockAppendViewSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("seeds milestoneEmailedViews at the tier the post is already at", async () => {
+    mockFeed(
+      [publishedPost("post_a", "ig_100")],
+      { post_a: { success: true, data: { engagement: { views: 250_000 } } } },
+    );
+    await outstandProvider.syncPosts(makeAccount());
+    const created = mockPlatformPostUpsert.mock.calls[0][0].create;
+    expect(created.milestoneEmailedViews).toBeGreaterThan(0);
   });
 });
