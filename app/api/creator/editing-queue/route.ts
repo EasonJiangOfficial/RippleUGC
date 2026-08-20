@@ -3,11 +3,13 @@
  * and everything the editor has sent back that still needs a decision.
  *
  * ⚠️ READ-ONLY, AND IT OWNS NO STATE. There is no second editing data model
- * behind this route. Every row is a `ScheduledPost` read once, split by the two
- * predicates in `lib/posts/editor-hold.ts` — the SAME functions the publish path
- * uses to decide whether a row is held. That is deliberate: if this page and the
- * publish worker could disagree about "is this held", the page would be lying.
- * `isOutAtEditor` / `hasUnacceptedEdit` are imported, never restated.
+ * behind this route. Every row is a `ScheduledPost` read once, and its state comes
+ * from `resolveEditingState` — the SAME pure function the page renders from, so
+ * a row cannot be filed here under one name and drawn under another. Its two
+ * live branches are `isOutAtEditor`'s and `hasUnacceptedEdit`'s conditions
+ * (lib/posts/editor-hold.ts); the test beside this file pins them against those
+ * REAL predicates, so if the publish path's idea of "held" ever moves and this
+ * one does not, the suite fails rather than the page quietly lying.
  *
  * The accept / reject actions do NOT live here. They are the ordinary
  * `PATCH /api/posts/[id]` (`{ videoId }` to accept, `{ editedVideoId: null }` to
@@ -19,12 +21,12 @@ import { prisma } from "@/lib/prisma";
 import { resolveActingUserId } from "@/lib/community/acting-user";
 import { isCreatorCapable } from "@/lib/creator/capability";
 import { resolveSendClipsAccess } from "@/lib/editor/editing-access";
-import { canSeeAutoEditingUi } from "@/lib/editor/send-clips-copy";
+import { resolveEditingPageAccess } from "@/lib/editor/editing-page-access";
+import { EDITOR_HOLD_PHASE } from "@/lib/posts/editor-hold";
 import {
-  EDITOR_HOLD_PHASE,
-  hasUnacceptedEdit,
-  isOutAtEditor,
-} from "@/lib/posts/editor-hold";
+  resolveEditingState,
+  type CreatorEditingState,
+} from "@/components/creator-editing/editing-queue-format";
 import { getPublicUrlSafe } from "@/lib/media/safe-url";
 
 /** A cap, not a page. A creator with 200 rows out at an editor has a different
@@ -39,6 +41,16 @@ export interface EditingQueueRow {
   readonly editorName: string | null;
   /** "IN_PROGRESS" once the editor started; the block reads it as "started". */
   readonly editorState: string;
+  /** How many times the creator has sent the cut back. 0 on a first pass. */
+  readonly editRevisionCount: number;
+  /** Clips/images/sounds attached for the editor (PostEditAsset rows). */
+  readonly editAssetCount: number;
+  /**
+   * The ONE state vocabulary, derived by
+   * `resolveEditingState` — the same pure function the page renders from, so a
+   * row can never be filed here under one name and drawn under another.
+   */
+  readonly state: CreatorEditingState;
   readonly editStartedAt: string | null;
   readonly editorDeliveredAt: string | null;
   readonly videoId: string | null;
@@ -71,15 +83,23 @@ export async function GET() {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const access = await resolveSendClipsAccess(userId!);
-  // The SAME visibility rule the planner's hand-off control obeys. A creator
-  // with no assigned editor gets `visible: false` and an empty queue rather
-  // than a 403 — the nav row and the page both read this one flag, so they
-  // can never disagree about whether this surface exists for them.
-  const visible = canSeeAutoEditingUi(
-    access.hasAssignedEditor,
-    user.autoEditingEnabled !== false,
-  );
+  // TWO access reads, because they answer two different questions and merging
+  // them is the defect this route was corrected for.
+  //
+  //   `resolveEditingPageAccess` — MAY THEY OPEN THIS PAGE. Any creator in an
+  //       org that employs an editor, assigned or not (owner, 2026-08-19).
+  //       `visible` drives BOTH the page guard and the sidebar row, which reads
+  //       this exact field, so the row and the page cannot disagree.
+  //
+  //   `resolveSendClipsAccess` — MAY THEY HAND A POST OFF. Unchanged, and
+  //       still narrow: it is what the hand-off route enforces, so reporting it
+  //       separately is what lets the page offer the ask to an unassigned
+  //       creator instead of a button the server would refuse.
+  const [pageAccess, access] = await Promise.all([
+    resolveEditingPageAccess(userId!),
+    resolveSendClipsAccess(userId!),
+  ]);
+  const visible = pageAccess.visible && user.autoEditingEnabled !== false;
 
   // Prefilter is a strict SUPERSET of the two hold predicates: reason 1 is
   // `creativePhase === EDITING`, reason 2 always needs a non-null
@@ -90,6 +110,10 @@ export async function GET() {
       OR: [
         { creativePhase: EDITOR_HOLD_PHASE },
         { editedVideoId: { not: null } },
+        // Clips staged on a post that has not been sent yet. Without this arm
+        // the material a creator drops in on this page is invisible until they
+        // press send, and a withdrawn post disappears off the page.
+        { editAssets: { some: {} } },
       ],
     },
     orderBy: { scheduledAt: "asc" },
@@ -102,10 +126,12 @@ export async function GET() {
       videoId: true,
       editedVideoId: true,
       editorState: true,
+      editRevisionCount: true,
       editStartedAt: true,
       editorDeliveredAt: true,
       editedByUserId: true,
       campaign: { select: { name: true } },
+      _count: { select: { editAssets: true } },
       editedVideo: { select: { id: true, filename: true, storagePath: true } },
     },
   });
@@ -127,8 +153,12 @@ export async function GET() {
         ).map((u) => [u.id, u.name?.trim() || null] as const),
   );
 
-  const toRow = (p: (typeof posts)[number]): EditingQueueRow => ({
+  const toRow = (
+    p: (typeof posts)[number],
+    state: CreatorEditingState,
+  ): EditingQueueRow => ({
     id: p.id,
+    state,
     description: p.description,
     scheduledAt: p.scheduledAt.toISOString(),
     campaignName: p.campaign?.name ?? null,
@@ -136,6 +166,8 @@ export async function GET() {
       (p.editedByUserId ? editorNames.get(p.editedByUserId) : null) ??
       access.editorName,
     editorState: p.editorState,
+    editRevisionCount: p.editRevisionCount,
+    editAssetCount: p._count.editAssets,
     editStartedAt: p.editStartedAt?.toISOString() ?? null,
     editorDeliveredAt: p.editorDeliveredAt?.toISOString() ?? null,
     videoId: p.videoId,
@@ -145,18 +177,28 @@ export async function GET() {
     editedVideoUrl: getPublicUrlSafe(p.editedVideo?.storagePath),
   });
 
-  // A delivered-but-unaccepted row is the URGENT one — it is HELD and will not
-  // publish until the creator picks. It goes in `deliveries` even if the phase
-  // still reads EDITING, so it can never be filed as "just waiting".
-  const deliveries = posts.filter(hasUnacceptedEdit).map(toRow);
-  const inFlight = posts
-    .filter((p) => isOutAtEditor(p) && !hasUnacceptedEdit(p))
-    .map(toRow);
+  // ONE list, each row carrying its own state. The split into sections is the
+  // page's job, not a second server vocabulary: `deliveries`/`inFlight` used to
+  // be two arrays derived from two predicates here AND two headings there, and
+  // an ACCEPTED cut fell between them and was silently dropped, so the creator
+  // never saw the finished job on the page named after it.
+  //
+  // `resolveEditingState` restates nothing from lib/posts/editor-hold.ts that
+  // matters: its DELIVERED branch is `hasUnacceptedEdit`'s exact condition and
+  // its EDITING branch is `isOutAtEditor`'s, which the test at
+  // __tests__/route.test.ts pins against the real hold predicates.
+  const rows: EditingQueueRow[] = [];
+  for (const p of posts) {
+    const state = resolveEditingState({ ...p, editAssetCount: p._count.editAssets });
+    if (state) rows.push(toRow(p, state));
+  }
 
   return NextResponse.json({
     visible,
     editorName: access.editorName,
-    inFlight,
-    deliveries,
+    // What the page needs to know to offer the ASK instead of the hand-off.
+    hasAssignedEditor: access.hasAssignedEditor,
+    orgs: pageAccess.orgs,
+    rows,
   });
 }
