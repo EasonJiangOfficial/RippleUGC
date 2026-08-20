@@ -259,6 +259,14 @@ export function AccountsContent({
     "instagram" | "tiktok" | "youtube" | "facebook" | null
   >(null);
   const pollingActiveRef = useRef(false);
+  // Campaign to bind the NEXT connect to. Set by a per-account Reconnect
+  // click (the account's own campaign) and cleared by the platform dropdown's
+  // account-level connects, which have no campaign. A ref, not state: it is
+  // read inside `runConnect` in the same gesture the modal confirms, so a
+  // re-render is neither needed nor wanted. Without it the Reconnect button
+  // rebound the account to nothing — the creator reconnected and their
+  // campaign lost the account anyway.
+  const connectCampaignIdRef = useRef<string | null>(null);
   // True while an OAuth popup is in-flight. Lets the popup-closed watchdog
   // + the hard-cap timeout know a connect is still pending so they only
   // act when no completion signal has arrived yet.
@@ -613,7 +621,12 @@ export function AccountsContent({
       platform.toUpperCase() as "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK",
     );
 
-    const launch = launchOAuthWithPopupFallback(`/api/oauth/${platform}`);
+    const campaignId = connectCampaignIdRef.current;
+    const launch = launchOAuthWithPopupFallback(
+      campaignId
+        ? `/api/oauth/${platform}?campaignId=${encodeURIComponent(campaignId)}`
+        : `/api/oauth/${platform}`,
+    );
 
     // Mobile path — OR a desktop popup the browser BLOCKED (window.open →
     // null), which launchOAuthWithPopupFallback converts into the same same-tab
@@ -1020,7 +1033,10 @@ export function AccountsContent({
               <DropdownMenuItem
                 data-tutorial="connect-instagram"
                 className="gap-2"
-                onSelect={() => startConnect("instagram")}
+                onSelect={() => {
+                  connectCampaignIdRef.current = null;
+                  startConnect("instagram");
+                }}
               >
                 <Instagram className="h-4 w-4 text-instagram" />
                 Instagram
@@ -1028,7 +1044,10 @@ export function AccountsContent({
               <DropdownMenuItem
                 data-tutorial="connect-tiktok"
                 className="gap-2"
-                onSelect={() => startConnect("tiktok")}
+                onSelect={() => {
+                  connectCampaignIdRef.current = null;
+                  startConnect("tiktok");
+                }}
               >
                 <TikTokIcon className="h-4 w-4" />
                 TikTok
@@ -1036,7 +1055,10 @@ export function AccountsContent({
               <DropdownMenuItem
                 data-tutorial="connect-youtube"
                 className="gap-2"
-                onSelect={() => startConnect("youtube")}
+                onSelect={() => {
+                  connectCampaignIdRef.current = null;
+                  startConnect("youtube");
+                }}
               >
                 <YouTubeIcon className="h-4 w-4" />
                 YouTube
@@ -1044,7 +1066,10 @@ export function AccountsContent({
               <DropdownMenuItem
                 data-tutorial="connect-facebook"
                 className="gap-2"
-                onSelect={() => startConnect("facebook")}
+                onSelect={() => {
+                  connectCampaignIdRef.current = null;
+                  startConnect("facebook");
+                }}
               >
                 <FacebookIcon className="h-4 w-4" />
                 Facebook
@@ -1394,15 +1419,18 @@ export function AccountsContent({
                     <Button
                       size="sm"
                       className="h-8 px-3 shrink-0 w-full sm:w-auto"
-                      onClick={() =>
+                      onClick={() => {
+                        // Carry the account's OWN campaign, so the reconnected
+                        // row lands back on it instead of orphaned.
+                        connectCampaignIdRef.current = account.campaignId;
                         startConnect(
                           account.platform.toLowerCase() as
                             | "instagram"
                             | "tiktok"
                             | "youtube"
                             | "facebook",
-                        )
-                      }
+                        );
+                      }}
                     >
                       <RefreshCw className="w-4 h-4 mr-1.5" />
                       Reconnect

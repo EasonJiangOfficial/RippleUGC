@@ -17,12 +17,14 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ShieldAlert, X } from "lucide-react";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
+import { InlineReconnectButton } from "@/components/accounts/InlineReconnectButton";
 
 interface AccountSummary {
   id: string;
   platform: string;
   username: string;
   tokenExpired?: boolean;
+  campaignId?: string | null;
 }
 
 const STORAGE_KEY = "dashboard.expiredTokens.dismissedKey";
@@ -114,6 +116,17 @@ export function ExpiredTokenBanner() {
             Reconnect now →
           </Link>
         </p>
+        {/* Exactly one expired account → also do it right here, carrying its
+            campaign. With several there is no single target, so only the link
+            above, which lands where each row has its own button. */}
+        {expired.length === 1 && (
+          <div className="mt-2">
+            <InlineReconnectButton
+              platform={expired[0].platform}
+              campaignId={expired[0].campaignId}
+            />
+          </div>
+        )}
       </div>
       <button
         onClick={handleDismiss}

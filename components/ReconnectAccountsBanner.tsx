@@ -41,11 +41,13 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { PlugZap, X } from "lucide-react";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
+import { InlineReconnectButton } from "@/components/accounts/InlineReconnectButton";
 
 interface AccountSummary {
   id: string;
   platform: string;
   needsProviderReconnect?: boolean;
+  campaignId?: string | null;
 }
 
 /**
@@ -141,6 +143,18 @@ export function ReconnectAccountsBanner({ cutover }: { cutover: boolean }) {
           >
             Reconnect now
           </Link>
+          {/* One stale account → also reconnect from the banner itself,
+              carrying its campaign, so the creator never has to leave the page
+              they are on. Several → only the link, which lands on the accounts
+              surface where each row has its own button. */}
+          {stale.length === 1 && (
+            <span className="mt-2 flex">
+              <InlineReconnectButton
+                platform={stale[0].platform}
+                campaignId={stale[0].campaignId}
+              />
+            </span>
+          )}
         </p>
         <button
           type="button"

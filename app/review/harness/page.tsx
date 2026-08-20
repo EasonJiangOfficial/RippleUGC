@@ -56,6 +56,10 @@ export default function HarnessIndex() {
       label: "InlineVideoPlayer — preparing / failed / unsupported shells",
     },
     {
+      href: "/review/harness/inline-reconnect",
+      label: "Inline Reconnect — composer panel + post-detail notice",
+    },
+    {
       href: "/review/harness/account-reconnect-banner",
       label:
         "AccountReconnectBanner — identity checkpoint vs. reconnect classes",
