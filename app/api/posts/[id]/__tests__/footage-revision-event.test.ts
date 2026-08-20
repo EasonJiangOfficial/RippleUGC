@@ -68,7 +68,10 @@ vi.mock("@/lib/editor/editing-access", () => ({
     hasAssignedEditor: true,
     editorName: "Sam",
     label: "Send clips to Sam",
+    editors: [],
+    defaultEditorUserId: null,
   }),
+  isEditorAssignedToCreator: vi.fn().mockResolvedValue(true),
 }));
 vi.mock("@/lib/notification-service", () => ({
   notifyEditorsVideoHandedOff: vi.fn().mockResolvedValue(undefined),
@@ -77,7 +80,11 @@ vi.mock("@/lib/notification-service", () => ({
 }));
 
 import { PATCH } from "@/app/api/posts/[id]/route";
-import { resolveSendClipsAccess } from "@/lib/editor/editing-access";
+import {
+  isEditorAssignedToCreator,
+  resolveSendClipsAccess,
+} from "@/lib/editor/editing-access";
+import { notifyEditorsVideoHandedOff } from "@/lib/notification-service";
 
 const USER_ID = "creator-1";
 const POST_ID = "post-1";
@@ -235,6 +242,8 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
       hasAssignedEditor: false,
       editorName: null,
       label: "Upload clips to your editor",
+      editors: [],
+      defaultEditorUserId: null,
     });
     prismaMock.scheduledPost.findFirst.mockResolvedValue(
       feedbackPost({ creativePhase: "FILMING", editorState: "NOT_STARTED" }),
@@ -287,5 +296,83 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
     expect(res.status).toBe(200);
     expect(prismaMock.$transaction).not.toHaveBeenCalled();
     expect(prismaMock.postRevisionEvent.create).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * ── Handing off to a CHOSEN editor ────────────────────────────────────────
+ *
+ * A creator can hold assignments in several orgs at once and now picks which
+ * editor receives the clips. The client offers all of them, so the server had
+ * to widen the same way — and it widens on the SAME fact the client does: an
+ * EditorAssignment ROW for this creator and this editor. A seat or team-role
+ * flag is never what opens the door (PR #777).
+ */
+describe("PATCH /api/posts/[id] — HAND_OFF names the editor", () => {
+  function filmingPost() {
+    return feedbackPost({
+      creativePhase: "FILMING",
+      editorState: "NOT_STARTED",
+      editRevisionCount: 0,
+    });
+  }
+
+  beforeEach(() => {
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(filmingPost());
+    prismaMock.scheduledPost.findUnique.mockResolvedValue({
+      id: POST_ID,
+      userId: USER_ID,
+      status: "SCHEDULED",
+      description: "Nike spring cut",
+      script: null,
+      creativePhase: "EDITING",
+      editorState: "NOT_STARTED",
+      editRevisionCount: 0,
+      scheduledAt: null,
+      sortOrder: 0,
+    });
+  });
+
+  it("accepts an editor assigned in ANOTHER org, and notifies ONLY that editor", async () => {
+    vi.mocked(isEditorAssignedToCreator).mockResolvedValueOnce(true);
+
+    const res = await PATCH(
+      makeReq({ footageAction: "HAND_OFF", handOffEditorUserId: "ed-riley" }),
+      { params },
+    );
+
+    expect(res.status).toBe(200);
+    // Fenced on the ASSIGNMENT ROW, keyed by the SESSION creator id.
+    expect(isEditorAssignedToCreator).toHaveBeenCalledWith(USER_ID, "ed-riley");
+    expect(notifyEditorsVideoHandedOff).toHaveBeenCalledWith(
+      expect.objectContaining({
+        creatorUserId: USER_ID,
+        postId: POST_ID,
+        editorUserId: "ed-riley",
+      }),
+    );
+  });
+
+  it("REFUSES an editor this creator is not assigned to, and tells nobody", async () => {
+    vi.mocked(isEditorAssignedToCreator).mockResolvedValueOnce(false);
+
+    const res = await PATCH(
+      makeReq({ footageAction: "HAND_OFF", handOffEditorUserId: "ed-stranger" }),
+      { params },
+    );
+
+    expect(res.status).toBe(403);
+    expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
+    expect(notifyEditorsVideoHandedOff).not.toHaveBeenCalled();
+  });
+
+  it("an older client that names no editor still works (every assigned editor told)", async () => {
+    const res = await PATCH(makeReq({ footageAction: "HAND_OFF" }), { params });
+
+    expect(res.status).toBe(200);
+    expect(isEditorAssignedToCreator).not.toHaveBeenCalled();
+    expect(notifyEditorsVideoHandedOff).toHaveBeenCalledWith(
+      expect.objectContaining({ editorUserId: null }),
+    );
   });
 });

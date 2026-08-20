@@ -13,9 +13,12 @@ function src(rel: string): string {
  * rolls its own plan check is the defect this file exists to stop.
  */
 const SURFACES: ReadonlyArray<readonly [string, string]> = [
-  // Batch: the planner table, one control per row.
-  ["planner table rows", "components/posts/FootageWorkflowActions.tsx"],
-  // Single, plan flow: the New video composer's video step (post AND plan paths).
+  // ⚠️ The planner TABLE ROW is deliberately NOT on this list any more.
+  // Owner, 2026-08-19: *"remove this from post planner rows"*. A cell has no
+  // room for the drop zone, the editor picker or the refusal sentence that
+  // make the control usable, so the row links into the slide-out instead.
+  // `clips-handoff-panel-mounted.guard.test.ts` pins that absence.
+  // Single, plan flow: the New video composer's clips step (PLAN path only).
   ["New video composer upload step", "components/posts/composer/NewVideoComposer.tsx"],
   // Single: the post planner slideout (existing post AND blank-draft create form).
   ["post slideout", "components/posts/PlannerSlideout.tsx"],

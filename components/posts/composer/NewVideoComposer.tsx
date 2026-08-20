@@ -94,6 +94,8 @@ import {
 } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
+import { Toggle } from "@/components/ui/Toggle";
+import { ClipsHandoffPanel } from "@/components/posts/ClipsHandoffPanel";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
 import {
@@ -186,6 +188,25 @@ export function NewVideoComposer({
   const clipsAccess = useSendClipsAccess();
 
   const [path, setPath] = useState<ComposerPath | null>(null);
+  /**
+   * "Require approval before publishing", ON by default.
+   *
+   * Owner, 2026-08-19: *"this option should be on by defualt, make it opt out
+   * instead of opt in"*, and asked where: *"It should only appear in the post
+   * flow not the planning flow because the post flow requires you to upload
+   * the final video. Just put it in the step that requires you to upload the
+   * final video"*. So it renders on the `video` step, which only the POST path
+   * has, and it is only SENT on that path — the Plan flow never shows it, so
+   * it must not silently arm it either.
+   *
+   * ⚠️ This is a NEW-POST default in the CLIENT, and it must stay one.
+   * `ScheduledPost.creatorRequireApproval` is deliberately nullable with NO
+   * schema default (prisma/schema.prisma, "the `creatorRequireApproval` trap"):
+   * a column default would backfill every existing row and retro-arm approval
+   * on posts nobody ever made that decision for, silently stopping them from
+   * publishing. Nothing here touches an existing row.
+   */
+  const [requireApproval, setRequireApproval] = useState(true);
   const [step, setStep] = useState<ComposerStepId>("campaign");
 
   // ─── Collected values ─────────────────────────────────────────────────────
@@ -616,6 +637,9 @@ export function NewVideoComposer({
         scheduledAt: when.toISOString(),
       };
       if (campaignId) body.campaignId = campaignId;
+      // POST path only. The Plan flow never renders the toggle, so sending its
+      // default from there would arm a hold the creator was never asked about.
+      if (path === "post") body.creatorRequireApproval = requireApproval;
       if (videoId) body.videoId = videoId;
       if (tiktokSelected.length > 0) {
         body.tiktokSettings = Object.fromEntries(
@@ -835,6 +859,24 @@ export function NewVideoComposer({
                 />
               </UploadArea>
 
+              {/* ── Require approval, ON by default ──────────────────────
+                  It sits on THIS step because this is the step that produces
+                  the file the hold would hold. Only the POST path has it. */}
+              <Toggle
+                checked={requireApproval}
+                onChange={setRequireApproval}
+                tone="blue"
+                size="sm"
+                className="rounded-xl border border-themed px-3 py-2.5 !mx-0"
+                testId="composer-require-approval"
+                label="Require approval before publishing"
+                description={
+                  requireApproval
+                    ? "On: Ripple holds this post at Pending approval. It publishes once you approve it here, or someone approves it through this post's review link."
+                    : "Off: Ripple publishes this post at its scheduled time without waiting for anyone."
+                }
+              />
+
               {/* NO raw-clips area here. The `video` step is POST-ONLY
                   (POST_TAIL has "video", PLAN_TAIL has "reference" + "clips"
                   in its place — lib/planner/composer-steps.ts), so anything
@@ -859,27 +901,22 @@ export function NewVideoComposer({
               title={RAW_CLIPS_AREA_TITLE}
               hint={rawClipsAreaHint(clipsAccess.editorName)}
             >
-              <VideoStep
-                videoId={videoId}
-                videoName={videoName}
-                uploading={uploading}
-                uploadPct={uploadPct}
-                fileInputRef={fileInputRef}
-                onPick={(f) => void handleFile(f)}
-                onCancel={() => uploadAbortRef.current?.abort()}
-                onClear={() => {
-                  setVideoId(null);
-                  setVideoName("");
-                }}
-              />
-              <SendClipsToEditorButton
-                postId={postId}
-                videoIdToAttach={videoId}
-                ensurePostId={ensureDraft}
-                creativePhase="NOT_STARTED"
-                hasVideo={Boolean(videoId)}
-                size="panel"
-              />
+              {/* MANY files, mixed types — not the one-video picker this step
+                  used to render. Owner, 2026-08-19: *"for editing people are
+                  going to upload multiple clips, videos, images, sounds, etc"*
+                  and *"theres not even an option to drag files to upload to
+                  send to editor"*. The single-video attach prop went with
+                  it: the assets ARE the hand-off now, so there is no one video
+                  id to pin onto the post first. */}
+              <ClipsHandoffPanel postId={postId} ensurePostId={ensureDraft}>
+                <SendClipsToEditorButton
+                  postId={postId}
+                  ensurePostId={ensureDraft}
+                  creativePhase="NOT_STARTED"
+                  hasVideo={false}
+                  size="panel"
+                />
+              </ClipsHandoffPanel>
             </UploadArea>
           )}
 
