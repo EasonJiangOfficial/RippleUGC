@@ -1438,11 +1438,25 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   /** The editor a HAND_OFF named, once verified. Only this one is notified. */
   let handOffEditorChoice: string | null = null;
   if (footageAction) {
+    // "Has footage to hand over" is a VIDEO **or** staged clips. The clips
+    // tray (PostEditAsset, #1368) is the whole point of the multi-file
+    // hand-off: a creator drops five raw clips and no finished video, which is
+    // exactly the Plan-flow case. `SendClipsToEditorButton` already enables on
+    // `hasVideo || panelHasAssets`, so reading only `post.videoId` here made a
+    // clips-only hand-off an enabled button that 409s — the enabled-then-error
+    // shape this repo has now shipped three times. Counted only when there is
+    // no video, so the common path costs no extra query.
+    const hasStagedClips = post.videoId
+      ? true
+      : (await prisma.postEditAsset.count({
+          where: { scheduledPostId: post.id },
+          take: 1,
+        })) > 0;
     const footagePlan = planFootageTransition(
       {
         creativePhase: post.creativePhase as string,
         editorState: post.editorState,
-        hasVideo: Boolean(post.videoId),
+        hasVideo: hasStagedClips,
         footageApprovedAt: post.footageApprovedAt,
         editRevisionCount: post.editRevisionCount,
       },
