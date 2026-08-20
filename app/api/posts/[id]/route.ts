@@ -1883,6 +1883,35 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     post.status === "PENDING_APPROVAL" &&
     nextCampaignId === null &&
     post.campaignId !== null;
+  // ─── ACCEPTING THE EDITOR'S CUT ON AN ORG CAMPAIGN — the fifth hold ───────
+  //
+  // Owner 2026-08-19: "when I say brand I mean whenever the creator sends it to
+  // a campaign brand sponsored or not". Accepting a delivered cut is a plain
+  // `PATCH { videoId: editedVideoId }` from EditorDeliveryCard. It repointed the
+  // column and changed NOTHING else — the row stayed SCHEDULED and published at
+  // its slot. Approval, where it happened at all, happened at post CREATION on
+  // the RAW clips, so the org approved an idea and a different file went out.
+  //
+  // This is the candidate half. It deliberately knows nothing about the
+  // campaign's ORG — `post.campaignId` is on the row, `brandId` is not — so it
+  // only gets the gate block to RUN; the org test is applied inside it below.
+  //
+  // Shape, and every clause carries weight:
+  //   - `videoId === post.editedVideoId` — adopting THIS post's delivered cut.
+  //     Accepting any other video is an ordinary swap and is untouched.
+  //   - `videoId !== post.videoId` — an actual adoption. Re-sending a cut the
+  //     row already carries is a no-op and must not re-hold.
+  //   - `campaignId != null` — a post with NO campaign is the creator's own and
+  //     there is nobody to approve it. Never held. That is the regression that
+  //     would otherwise break every solo creator.
+  //   - `status === "SCHEDULED"` — the only status where a hold is meaningful
+  //     and safe, exactly as the four triggers above reason.
+  const isEditedCutAdoption =
+    videoId != null &&
+    videoId === post.editedVideoId &&
+    videoId !== post.videoId &&
+    post.campaignId != null &&
+    post.status === "SCHEDULED";
   let reHoldForApproval = false;
   // ─── THE EXIT COLUMN, for the two FORCED holds ────────────────────────────
   //
@@ -1905,7 +1934,10 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   // HOLD decision and the wrong one for deciding who may RELEASE, and the two
   // predicates must agree or a row lands where neither door opens.
   let forcedCreatorHold = false;
+  /** The adoption trigger fired AND the final campaign belongs to an org. */
+  let adoptionForcesHold = false;
   if (
+    isEditedCutAdoption ||
     isRequeueToScheduled ||
     isCampaignMoveWhileHoldable ||
     isCampaignDetachOffHeld ||
@@ -1945,6 +1977,32 @@ async function patchHandler(req: NextRequest, { params }: Params) {
         finalCampaign?.brandId != null &&
         finalCampaign.requireApproval === true &&
         finalCampaign.approvalMode !== "NONE";
+      // ─── The adoption hold, decided here because it needs `brandId` ───────
+      //
+      // UNCONDITIONAL, like the two forced holds below and for the same reason:
+      // `postNeedsApproval` answers "does this campaign's POLICY require a
+      // hold", which is a different question from the one the owner asked. A
+      // file no one at the org has seen needs a human to look at it whatever
+      // `requireApproval` says — and for a COMMUNITY campaign the gate returns
+      // false by DESIGN (see lib/approval/gate.ts), so routing this through it
+      // would miss exactly the case the owner named.
+      //
+      // `brandId != null` — NOT `isBrandSponsoredCampaign`, which excludes
+      // `orgType === "COMMUNITY"` and is the predicate this must not reuse. A
+      // campaign with NO org (`brandId == null`) is the creator's own bucket:
+      // holding it would strand the post behind a reviewer who does not exist,
+      // so it stays out, the same as a post with no campaign at all.
+      //
+      // `brandOwnsGate = true` suppresses `forcedCreatorHold`, which would
+      // otherwise write `creatorRequireApproval: true` and hand the creator a
+      // /self-approve door onto their own edited cut — a door that defeats the
+      // whole point. The org's POST /api/posts/[id]/approve is the exit, and it
+      // matches on `campaign.brandId` alone, so every org campaign has one.
+      if (isEditedCutAdoption && finalCampaign?.brandId != null) {
+        reHoldForApproval = true;
+        adoptionForcesHold = true;
+        brandOwnsGate = true;
+      }
     } else {
       // No campaign at all (never had one, or an explicit detach). The brand
       // branch cannot apply; the creator self-hold still can.
@@ -2106,7 +2164,11 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   // re-hold block below then demotes existing targets and clears any live
   // publish job under the parent lock — the step that must not be skipped for
   // the swap case, since the approved post still has a job queued.
-  if (forcesReviewHold) {
+  // `adoptionForcesHold` joins them: the row is SCHEDULED today and no branch
+  // above would move it, so without this pin the status write never happens and
+  // the locked re-hold block below would demote targets under a still-SCHEDULED
+  // parent that keeps its live publish job.
+  if (forcesReviewHold || adoptionForcesHold) {
     resolvedStatusUpdate = "PENDING_APPROVAL";
   }
   // Codex F5 (release gap): the held-post RELEASE deliberately does NOT flip the

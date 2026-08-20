@@ -1853,3 +1853,187 @@ describe("alignRevenueWithAggregate — pass-throughs and exclusions", () => {
     expect(out).toBe(perPost);
   });
 });
+
+// ─── Accepting the editor's cut re-holds a CAMPAIGN post for the org ────────
+//
+// The last gap in the editing loop. Accepting a delivery was a plain
+// `PATCH { videoId: editedVideoId }` that repointed the column and changed
+// nothing else: status stayed SCHEDULED and the cut published at its slot,
+// while the only approval that had ever happened was at post CREATION, on the
+// RAW clips. So the org approved an idea and a different file went out.
+//
+// Owner 2026-08-19: "when I say brand I mean whenever the creator sends it to a
+// campaign brand sponsored or not" — so a COMMUNITY campaign holds too, which
+// `postNeedsApproval` returns false for BY DESIGN. That is why these tests keep
+// `postNeedsApprovalMock` returning false throughout: the hold must come from
+// the adoption trigger itself, not from the campaign's approval policy.
+describe("PATCH /api/posts/[id] — adopting the editor's cut re-holds for the org", () => {
+  /** A SCHEDULED post carrying a delivered-but-not-yet-accepted cut. */
+  function deliveredPost(over: Record<string, unknown> = {}) {
+    return {
+      ...SCHEDULED_POST,
+      id: "post-cut",
+      status: "SCHEDULED",
+      videoId: "vid-raw",
+      editedVideoId: "vid-cut",
+      campaignId: "cmp-1",
+      publishJobId: "post-cut-1690000000000",
+      ...over,
+    };
+  }
+
+  function armPost(post: Record<string, unknown>) {
+    capturedPostRead = post;
+    scheduledPostFindFirstMock.mockResolvedValue(post);
+    scheduledPostUpdateMock.mockImplementation(({ where, data }: MockWriteArg) =>
+      Promise.resolve({ ...post, ...data, id: where.id }),
+    );
+    // The campaign's own policy is OFF for every test in this block.
+    postNeedsApprovalMock.mockReturnValue(false);
+  }
+
+  const statusWrites = () =>
+    scheduledPostUpdateManyMock.mock.calls
+      .map((c) => (c[0] as MockWriteArg).data?.status)
+      .filter(Boolean);
+
+  it("BRAND-org campaign: accepting the cut holds the post at PENDING_APPROVAL and cancels its publish job", async () => {
+    armPost(deliveredPost());
+    campaignFindUniqueMock.mockResolvedValue({
+      id: "cmp-1",
+      brandId: "brand-1",
+      requireApproval: false, // policy OFF — the hold must not depend on it
+      approvalMode: "NONE",
+      brand: { orgType: "BRAND" },
+    });
+    postTargetCountMock.mockResolvedValue(1);
+    const removeMock = vi.fn().mockResolvedValue(undefined);
+    postQueueGetJobMock.mockResolvedValue({ remove: removeMock });
+
+    const res = await PATCH(makePatch("post-cut", { videoId: "vid-cut" }), {
+      params: Promise.resolve({ id: "post-cut" }),
+    });
+    expect(res.status).toBe(200);
+
+    expect(statusWrites()).toContain("PENDING_APPROVAL");
+    expect(statusWrites()).not.toContain("SCHEDULED");
+    // The accepted cut is still written — the hold does not swallow the swap.
+    const videoWrites = scheduledPostUpdateManyMock.mock.calls.map(
+      (c) => (c[0] as MockWriteArg).data?.videoId,
+    );
+    expect(videoWrites).toContain("vid-cut");
+    // No new job, the live one cancelled, targets pinned.
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+    expect(removeMock).toHaveBeenCalled();
+    expect(postTargetUpdateManyMock).toHaveBeenCalledWith({
+      where: { scheduledPostId: "post-cut" },
+      data: { status: "PENDING_APPROVAL" },
+    });
+  });
+
+  it("COMMUNITY-org campaign: also held (the case isBrandSponsoredCampaign would have missed)", async () => {
+    armPost(deliveredPost({ id: "post-comm", publishJobId: null }));
+    campaignFindUniqueMock.mockResolvedValue({
+      id: "cmp-1",
+      brandId: "org-community",
+      requireApproval: false,
+      approvalMode: "NONE",
+      brand: { orgType: "COMMUNITY" },
+    });
+
+    const res = await PATCH(makePatch("post-comm", { videoId: "vid-cut" }), {
+      params: Promise.resolve({ id: "post-comm" }),
+    });
+    expect(res.status).toBe(200);
+    expect(statusWrites()).toContain("PENDING_APPROVAL");
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+  });
+
+  it("does NOT write creatorRequireApproval — the ORG's approve is the only exit, not a creator self-approve door", async () => {
+    armPost(deliveredPost({ id: "post-door", publishJobId: null }));
+    campaignFindUniqueMock.mockResolvedValue({
+      id: "cmp-1",
+      brandId: "org-community",
+      requireApproval: false,
+      approvalMode: "NONE",
+      brand: { orgType: "COMMUNITY" },
+    });
+
+    await PATCH(makePatch("post-door", { videoId: "vid-cut" }), {
+      params: Promise.resolve({ id: "post-door" }),
+    });
+    const flagWrites = scheduledPostUpdateManyMock.mock.calls.map(
+      (c) => (c[0] as MockWriteArg).data?.creatorRequireApproval,
+    );
+    expect(flagWrites).not.toContain(true);
+  });
+
+  it("NO campaign: the solo creator's own post is NEVER held (the regression guard)", async () => {
+    armPost(deliveredPost({ id: "post-solo", campaignId: null, publishJobId: null }));
+    campaignFindUniqueMock.mockResolvedValue(null);
+
+    const res = await PATCH(makePatch("post-solo", { videoId: "vid-cut" }), {
+      params: Promise.resolve({ id: "post-solo" }),
+    });
+    expect(res.status).toBe(200);
+    expect(statusWrites()).not.toContain("PENDING_APPROVAL");
+    expect(postTargetUpdateManyMock).not.toHaveBeenCalledWith({
+      where: { scheduledPostId: "post-solo" },
+      data: { status: "PENDING_APPROVAL" },
+    });
+  });
+
+  it("campaign with NO org (brandId null): not held — there is no org to review it", async () => {
+    armPost(deliveredPost({ id: "post-noorg", publishJobId: null }));
+    campaignFindUniqueMock.mockResolvedValue({
+      id: "cmp-1",
+      brandId: null,
+      requireApproval: false,
+      approvalMode: "NONE",
+      brand: null,
+    });
+
+    const res = await PATCH(makePatch("post-noorg", { videoId: "vid-cut" }), {
+      params: Promise.resolve({ id: "post-noorg" }),
+    });
+    expect(res.status).toBe(200);
+    expect(statusWrites()).not.toContain("PENDING_APPROVAL");
+  });
+
+  it("a video that is NOT the delivered cut behaves exactly as before (no hold)", async () => {
+    armPost(deliveredPost({ id: "post-other", publishJobId: null }));
+    videoFindFirstMock.mockResolvedValue({ id: "vid-other", userId: "user-1" });
+    campaignFindUniqueMock.mockResolvedValue({
+      id: "cmp-1",
+      brandId: "brand-1",
+      requireApproval: false,
+      approvalMode: "NONE",
+      brand: { orgType: "BRAND" },
+    });
+
+    const res = await PATCH(makePatch("post-other", { videoId: "vid-other" }), {
+      params: Promise.resolve({ id: "post-other" }),
+    });
+    expect(res.status).toBe(200);
+    expect(statusWrites()).not.toContain("PENDING_APPROVAL");
+  });
+
+  it("re-sending the cut the row ALREADY carries is a no-op, not a second hold", async () => {
+    armPost(
+      deliveredPost({ id: "post-noop", videoId: "vid-cut", publishJobId: null }),
+    );
+    campaignFindUniqueMock.mockResolvedValue({
+      id: "cmp-1",
+      brandId: "brand-1",
+      requireApproval: false,
+      approvalMode: "NONE",
+      brand: { orgType: "BRAND" },
+    });
+
+    const res = await PATCH(makePatch("post-noop", { videoId: "vid-cut" }), {
+      params: Promise.resolve({ id: "post-noop" }),
+    });
+    expect(res.status).toBe(200);
+    expect(statusWrites()).not.toContain("PENDING_APPROVAL");
+  });
+});
