@@ -124,13 +124,13 @@ const creatorCoreNavigation: CreatorNavItem[] = [
 /**
  * The `/editing` row. NOT in `creatorCoreNavigation` because it is the only
  * creator row whose visibility depends on a SERVER answer (does this creator
- * have an assigned editor, and is their auto-editing switch on) rather than on
- * the session or a plan tier.
+ * belong to an org that employs editors, and is their auto-editing switch on)
+ * rather than on the session or a plan tier.
  *
  * ⚠️ The row appearing is VISIBILITY, never authorization. `/editing` itself
- * re-decides the same rule server-side in app/editing/require-assigned-editor.ts,
+ * re-decides the same rule server-side in app/editing/require-editing-access.ts,
  * so a creator who types the URL with no editor is redirected either way. Both
- * sides read `canSeeAutoEditingUi`, so a dead row is impossible.
+ * sides read `resolveEditingPageAccess`, so a dead row is impossible.
  */
 const editingNavItem: CreatorNavItem = {
   name: "Editing",

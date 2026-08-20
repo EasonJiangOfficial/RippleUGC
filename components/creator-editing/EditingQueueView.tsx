@@ -1,63 +1,197 @@
 "use client";
 
 /**
- * The `/editing` queue — out at the editor, and back from the editor.
+ * `/editing` — the creator's editing surface. A PORT of V2's edit-request
+ * panel onto main's post-centric substrate, including the way IN.
  *
- * ═══ IT IS A VIEW. THERE IS NOTHING TO SYNC. ═══════════════════════════════
- * Every block is one `ScheduledPost` from the one fetch this component makes
- * (`GET /api/creator/editing-queue`). The planner and this page cannot
- * disagree about a job, because they are two renderings of the same row rather
- * than two stores. That is the whole reason V2's separate `EditRequest` model
- * did not come across with the design.
+ * ═══ WHAT CAME ACROSS FROM V2, AND WHAT DID NOT ════════════════════════════
+ * ACROSS: the send form (V2's "drag in your videos like ingredients"), the
+ * state vocabulary with its typographic status marker, the per-state sentence,
+ * withdraw, the delivery note, the ask-for-changes round trip, and the empty
+ * state.
  *
- * ═══ DELIVERIES COME FIRST ═════════════════════════════════════════════════
- * A delivered cut the creator has not chosen HOLDS the post: it will not
- * publish until they press one of the two buttons (lib/posts/editor-hold.ts).
- * Until this page existed there was no list anywhere telling them that, so the
- * urgent section is the top of the page and the waiting section is below it.
+ * NOT ACROSS: `EditRequest` and its three sibling models, `credits`, the
+ * `Coins` icon, "short on credits", "Buy top-up credits", the balance line,
+ * the plan gate, and both "Refunded:" timeout labels. Credits are off main by
+ * standing rule, and the two timeout states have nothing on main that writes
+ * them — see the mapping in `editing-queue-format.ts` for why they are omitted
+ * rather than reworded.
  *
- * ═══ NO SECOND WAY TO ACCEPT ═══════════════════════════════════════════════
- * "Use this video" and "Keep my original" render through the SAME
- * `EditorDeliveryCard` the planner slideout and the post page use, which sends
- * the same `PATCH /api/posts/[id]`. No second action path was written for this
- * page, so the two surfaces can never behave differently.
+ * ═══ NO SECOND SEND PATH, NO SECOND ACCEPT PATH ════════════════════════════
+ * The send affordance is `RawClipsArea` + `ClipsHandoffPanel` (the multi-file
+ * uploader) wrapping `SendClipsToEditorButton`, imported exactly as the planner
+ * and New video mount them. So a file uploaded here goes through the SAME
+ * presign/confirm route, and pressing send is the SAME
+ * `PATCH /api/posts/[id] { footageAction: "HAND_OFF" }`. Accept / keep / ask
+ * for changes render through the SAME `EditorDeliveryCard`. This page adds
+ * exactly ONE endpoint of its own, and only because nothing on main had it:
+ * `POST /api/creator/editing-queue/[id]/withdraw`.
+ *
+ * ⚠️ MULTI-EDITOR SEAM. A creator can hold assignments in several orgs, and the
+ * choice of WHICH editor receives a submission belongs on
+ * `SendClipsToEditorButton` (in flight on `prod/multi-editor-picker`, not
+ * landed as of this change). Because this page renders that component rather
+ * than a copy of it, the picker arrives here for free the moment it lands.
+ * Nothing on this page needs rewiring, and nothing here must grow a second
+ * picker.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
-import { Clock, Scissors } from "lucide-react";
+import { Scissors, Trash2, UploadCloud } from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import {
+  isUploadCancelled,
+  uploadVideoFile,
+} from "@/lib/upload/video-upload";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { EditorDeliveryCard } from "@/components/posts/EditorDeliveryCard";
+import { RawClipsArea } from "@/components/posts/RawClipsArea";
+import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
+import { SendClipsAccessProvider } from "@/components/posts/SendClipsAccess";
+import { useToast } from "@/lib/toast-context";
 import type { EditingQueueRow } from "@/app/api/creator/editing-queue/route";
 import {
-  elapsedLabel,
-  inFlightStatus,
+  CREATOR_EDITING_STATE_META,
+  WITHDRAW_DONE,
+  WITHDRAW_LABEL,
+  canWithdraw,
   rowLabel,
+  stateNote,
+  type CreatorEditingState,
 } from "@/components/creator-editing/editing-queue-format";
 import { useImpersonationStatus } from "@/lib/community/use-impersonation";
 
 interface QueuePayload {
   readonly visible: boolean;
   readonly editorName: string | null;
-  readonly inFlight: readonly EditingQueueRow[];
-  readonly deliveries: readonly EditingQueueRow[];
+  /** FALSE until the org assigns someone. Decides send vs ask, never the page. */
+  readonly hasAssignedEditor: boolean;
+  readonly orgs: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+  readonly rows: readonly EditingQueueRow[];
 }
 
 const EMPTY: QueuePayload = {
   visible: true,
   editorName: null,
-  inFlight: [],
-  deliveries: [],
+  hasAssignedEditor: false,
+  orgs: [],
+  rows: [],
 };
 
-/** The shared block chrome. One place, so the two sections cannot drift. */
+/** The three headings, and which states file under each. */
+const SECTIONS: ReadonlyArray<{
+  readonly key: string;
+  readonly heading: (n: number) => string;
+  readonly blurb: string;
+  readonly states: readonly CreatorEditingState[];
+  readonly attention?: boolean;
+}> = [
+  {
+    key: "waiting-on-you",
+    heading: (n) => `Waiting on you (${n})`,
+    blurb:
+      "These posts will not publish until you pick a video. Use the edited cut, ask for changes, or keep the one you filmed.",
+    states: ["DELIVERED"],
+    attention: true,
+  },
+  {
+    key: "ready-to-send",
+    heading: (n) => `Ready to send (${n})`,
+    blurb:
+      "Your clips are attached and nothing has left yet. Send them when you are happy with what is in there.",
+    states: ["READY_TO_SEND"],
+    attention: true,
+  },
+  {
+    key: "with-your-editor",
+    heading: (n) => `With your editor (${n})`,
+    blurb:
+      "Ripple holds these posts until the finished video is back, so your raw clips never publish by accident.",
+    states: ["AWAITING_EDITOR", "EDITOR_WORKING", "REVISING"],
+  },
+  {
+    key: "finished",
+    heading: (n) => `Finished (${n})`,
+    blurb: "The editor's cut is on the post and will publish at its slot.",
+    states: ["IN_USE"],
+  },
+];
+
+/**
+ * The status marker, ported from V2 unchanged in form: a 7px square in the
+ * state's tone plus a micro-caps mono label. No filled pill. Colour is a token
+ * so it survives both themes, and the label carries the meaning on its own so
+ * nothing is said by colour alone.
+ */
+function StateMarker({ state }: { state: CreatorEditingState }) {
+  const meta = CREATOR_EDITING_STATE_META[state];
+  return (
+    <div className="flex items-center gap-2" data-testid="editing-state">
+      <div className={`h-[7px] w-[7px] shrink-0 bg-current ${meta.tone}`} />
+      <span
+        className={`font-mono text-[11px] uppercase tracking-wide ${meta.tone}`}
+      >
+        {meta.label}
+      </span>
+    </div>
+  );
+}
+
+function WithdrawButton({
+  postId,
+  onDone,
+}: {
+  postId: string;
+  onDone: () => void;
+}) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+
+  const run = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/creator/editing-queue/${postId}/withdraw`, {
+        method: "POST",
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        toast.error(body.error ?? "Couldn't pull this back.");
+        return;
+      }
+      toast.success(WITHDRAW_DONE);
+      onDone();
+    } catch {
+      toast.error("Network error. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={() => void run()}
+      disabled={busy}
+      data-testid="editing-withdraw"
+      className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-themed-dim transition-colors hover:text-[var(--color-danger)] disabled:opacity-50"
+    >
+      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+      {WITHDRAW_LABEL}
+    </button>
+  );
+}
+
 function Block({
   row,
-  children,
   attention,
+  impersonating,
+  onChanged,
 }: {
   row: EditingQueueRow;
-  children: React.ReactNode;
   attention?: boolean;
+  impersonating: boolean;
+  onChanged: () => void;
 }) {
   const meta = [row.campaignName, row.editorName]
     .filter((v): v is string => Boolean(v))
@@ -67,6 +201,7 @@ function Block({
     <li
       data-testid="editing-block"
       data-post-id={row.id}
+      data-state={row.state}
       className={[
         "rounded-2xl border border-themed bg-[var(--surface-secondary)] p-4",
         // The attention edge restates the "Waiting on you" heading above it, so
@@ -75,9 +210,7 @@ function Block({
       ].join(" ")}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <p className="min-w-0 flex-1 text-sm font-medium text-themed">
-          {rowLabel(row)}
-        </p>
+        <StateMarker state={row.state} />
         <Link
           href={`/posts/${row.id}`}
           data-testid="editing-block-post-link"
@@ -86,11 +219,332 @@ function Block({
           Open the post
         </Link>
       </div>
+
+      <p className="mt-2 text-sm font-medium text-themed">{rowLabel(row)}</p>
+      <p className="mt-1 text-sm leading-relaxed text-themed-muted">
+        {stateNote(row.state, row)}
+      </p>
       {meta ? (
         <p className="mt-1 font-mono text-[11px] text-themed-dim">{meta}</p>
       ) : null}
-      {children}
+
+      {impersonating ? (
+        <p
+          className="mt-3 text-xs text-themed-dim"
+          data-testid="editing-impersonation-notice"
+        >
+          You are viewing this account read only, so the choice has to be made
+          by the creator.
+        </p>
+      ) : (
+        <>
+          {row.state === "DELIVERED" ? (
+            <EditorDeliveryCard
+              postId={row.id}
+              editedVideo={row.editedVideo}
+              editedVideoUrl={row.editedVideoUrl}
+              currentVideoId={row.videoId}
+              onUsed={onChanged}
+              onDismissed={onChanged}
+              onRevisionRequested={onChanged}
+            />
+          ) : null}
+          {row.state === "READY_TO_SEND" ? (
+            <div className="mt-1">
+              <SendClipsToEditorButton
+                postId={row.id}
+                creativePhase="FILMING"
+                hasVideo={Boolean(row.videoId)}
+                size="panel"
+                onUpdated={onChanged}
+              />
+            </div>
+          ) : null}
+          {canWithdraw(row) ? (
+            <WithdrawButton postId={row.id} onDone={onChanged} />
+          ) : null}
+        </>
+      )}
     </li>
+  );
+}
+
+/**
+ * "Your org has not given you an editor yet."
+ *
+ * The honest state the widened gate creates. Owner, 2026-08-19: *"actual dont
+ * implament editor choosing, only allow the org to assign it to them"* — so
+ * there is no editor picker here and never will be. There is one button, it
+ * tells the people who can make an assignment that this creator is waiting,
+ * and it hits `POST /api/creator/editing-queue/request-editor`, a route that
+ * really does accept this creator in this state.
+ *
+ * ⚠️ NO DISABLED HAND-OFF IS RENDERED HERE. A hand-off with no assignment is
+ * refused by `PATCH /api/posts/[id]` and, worse, notifies nobody even if it
+ * were not. Showing the control greyed would teach the feature at the cost of
+ * dangling a button that cannot ever be pressed from this state; showing the
+ * ask teaches the same feature with a control that works.
+ */
+function AskForEditorCard({ orgs }: { orgs: QueuePayload["orgs"] }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const [asked, setAsked] = useState(false);
+  const names = orgs.map((o) => o.name).join(", ");
+
+  const ask = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/creator/editing-queue/request-editor", {
+        method: "POST",
+      });
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        toast.error(body.error ?? "Couldn't send the request.");
+        return;
+      }
+      setAsked(true);
+      toast.success("Your org has been told you are waiting for an editor.");
+    } catch {
+      toast.error("Network error. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section
+      data-testid="editing-no-editor"
+      className="mt-6 rounded-2xl border border-themed bg-[var(--surface-secondary)] p-5"
+    >
+      <h2 className="text-sm font-semibold text-themed">
+        You do not have an editor yet
+      </h2>
+      <p className="mt-1.5 text-sm leading-relaxed text-themed-muted">
+        {names
+          ? `${names} has editors. Your org assigns one to you, so ask and they will pair you up. Once you have an editor you can send clips from right here.`
+          : "Your org assigns editors, so ask and they will pair you up. Once you have an editor you can send clips from right here."}
+      </p>
+      {asked ? (
+        <p
+          data-testid="editing-no-editor-asked"
+          className="mt-3 text-sm text-[var(--color-success)]"
+        >
+          Asked. You will see the send controls here as soon as someone is
+          assigned to you.
+        </p>
+      ) : (
+        <Button
+          type="button"
+          size="sm"
+          isLoading={busy}
+          disabled={busy}
+          onClick={() => void ask()}
+          data-testid="editing-request-editor"
+        >
+          Ask for an editor
+        </Button>
+      )}
+    </section>
+  );
+}
+
+/**
+ * The way IN — V2's "Send this to an editor" entry point, over main's uploader.
+ *
+ * Collapsed to one dashed button until pressed, exactly as V2's panel was: an
+ * open drop zone at the top of a queue page is a large empty rectangle every
+ * creator scrolls past, and the queue is what they came for.
+ *
+ * ═══ WHY THERE IS A MAIN VIDEO AS WELL AS THE CLIP TRAY ═══════════════════
+ * The hand-off gate is `hasVideo: Boolean(post.videoId)` (lib/footage/workflow.ts
+ * via PATCH /api/posts/[id]). `PostEditAsset` rows are EXTRA material and
+ * deliberately do not touch `videoId`, so a post carrying nothing but a clip
+ * tray is refused with "Upload your clips before sending them to your editor."
+ * The Plan flow's clips step pairs the two for exactly this reason, and so does
+ * this panel: one video through the shared `uploadVideoFile`, then as many
+ * extra clips, photos and sounds as the creator wants through `RawClipsArea`.
+ *
+ * The draft is minted LAZILY by `ensureDraft`, on the first file and never
+ * before: opening the form must not litter the planner with empty rows. That is
+ * the same `POST /api/posts/draft` the planner's "+ Add" uses, and the send is
+ * the same `SendClipsToEditorButton` every other surface mounts.
+ */
+function SubmitPanel({
+  editorName,
+  onSent,
+}: {
+  editorName: string | null;
+  onSent: () => void;
+}) {
+  const toast = useToast();
+  const inputId = useId();
+  const [open, setOpen] = useState(false);
+  const [postId, setPostId] = useState<string | null>(null);
+  const [videoId, setVideoId] = useState<string | null>(null);
+  const [videoName, setVideoName] = useState("");
+  const [pct, setPct] = useState<number | null>(null);
+  const drafting = useRef(false);
+
+  const ensureDraft = useCallback(async (): Promise<string | null> => {
+    if (postId) return postId;
+    if (drafting.current) return null;
+    drafting.current = true;
+    try {
+      const res = await fetch("/api/posts/draft", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        id?: string;
+        error?: string;
+      };
+      if (!res.ok || !body.id) {
+        toast.error(body.error ?? "Couldn't start a post to send.");
+        return null;
+      }
+      setPostId(body.id);
+      return body.id;
+    } catch {
+      toast.error("Network error starting a post.");
+      return null;
+    } finally {
+      drafting.current = false;
+    }
+  }, [postId, toast]);
+
+  const pickVideo = async (file: File) => {
+    setPct(0);
+    try {
+      // The draft is minted alongside the upload so the clip tray below has a
+      // post to hang files off the moment the video lands.
+      const [{ videoId: id }] = await Promise.all([
+        uploadVideoFile(file, { onProgress: setPct }),
+        ensureDraft(),
+      ]);
+      setVideoId(id);
+      setVideoName(file.name);
+    } catch (err) {
+      if (!isUploadCancelled(err)) toast.error("Couldn't upload that video.");
+    } finally {
+      setPct(null);
+    }
+  };
+
+  const reset = () => {
+    setPostId(null);
+    setVideoId(null);
+    setVideoName("");
+    setOpen(false);
+  };
+
+  if (!open) {
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        data-testid="editing-submit-open"
+        className="mt-6 flex w-full items-center gap-2 rounded-2xl border border-dashed border-themed bg-[var(--surface-secondary)] p-3 text-sm text-themed-muted transition-colors hover:border-[var(--color-primary)] hover:text-themed"
+      >
+        <Scissors className="h-4 w-4 shrink-0" aria-hidden="true" />
+        {editorName
+          ? `Send a new video to ${editorName}`
+          : "Send a new video to your editor"}
+      </button>
+    );
+  }
+
+  return (
+    <section className="mt-6" data-testid="editing-submit">
+      <div className="rounded-2xl border border-themed p-4">
+        <h3 className="flex items-center gap-2 text-sm font-semibold text-themed">
+          <UploadCloud
+            className="h-4 w-4 text-blue-500 dark:text-blue-400"
+            aria-hidden="true"
+          />
+          The video to edit
+        </h3>
+        <p className="mt-0.5 text-xs text-themed-dim">
+          The main file your editor cuts. Add extra clips, photos and sounds
+          below.
+        </p>
+
+        {videoId ? (
+          <p className="mt-3 flex flex-wrap items-center gap-2 text-xs text-themed">
+            <span
+              data-testid="editing-submit-video-name"
+              className="truncate font-medium"
+            >
+              {videoName}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setVideoId(null);
+                setVideoName("");
+              }}
+              className="text-themed-dim hover:text-[var(--color-danger)]"
+            >
+              Remove
+            </button>
+          </p>
+        ) : (
+          <label
+            htmlFor={inputId}
+            className="mt-3 inline-flex min-h-9 cursor-pointer items-center rounded-lg border border-themed px-3 text-xs font-medium text-themed hover:bg-[var(--surface-secondary)]"
+          >
+            Choose a video
+          </label>
+        )}
+        <input
+          id={inputId}
+          type="file"
+          accept="video/*"
+          className="sr-only"
+          data-testid="editing-submit-video-input"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (file) void pickVideo(file);
+          }}
+        />
+        {pct !== null ? (
+          <p
+            className="mt-2 text-xs text-themed-dim"
+            data-testid="editing-submit-progress"
+          >
+            {`Uploading ${pct}%`}
+          </p>
+        ) : null}
+      </div>
+
+      <RawClipsArea postId={postId} ensurePostId={ensureDraft}>
+        <SendClipsToEditorButton
+          postId={postId}
+          videoIdToAttach={videoId}
+          ensurePostId={ensureDraft}
+          creativePhase="NOT_STARTED"
+          hasVideo={Boolean(videoId)}
+          size="panel"
+          onUpdated={() => {
+            // The draft has left for the editor, so the next send needs a NEW
+            // draft. Forgetting this is how a second submission would pile more
+            // clips onto the post already out at the editor.
+            reset();
+            onSent();
+          }}
+        />
+      </RawClipsArea>
+
+      <button
+        type="button"
+        onClick={() => setOpen(false)}
+        className="mt-2 text-xs text-themed-dim hover:text-themed"
+      >
+        Cancel
+      </button>
+    </section>
   );
 }
 
@@ -120,112 +574,83 @@ export function EditingQueueView() {
     );
   }
 
-  const { deliveries, inFlight, editorName } = data;
-  const nothingInFlight = deliveries.length === 0 && inFlight.length === 0;
+  const { rows, editorName } = data;
+  const who = editorName ?? "your editor";
 
   return (
-    <div className="mx-auto max-w-3xl px-4 py-8" data-testid="editing-page">
-      <h1 className="text-2xl font-semibold text-themed">Editing</h1>
-      <p className="mt-1 text-sm text-themed-muted">
-        {editorName
-          ? `Every post you have sent to ${editorName}: what they are working on, what has come back, and what needs you.`
-          : "Every post you have sent to your editor: what they are working on, what has come back, and what needs you."}
-      </p>
+    <SendClipsAccessProvider>
+      <div className="mx-auto max-w-3xl px-4 py-8" data-testid="editing-page">
+        <h1 className="text-2xl font-semibold text-themed">Editing</h1>
+        <p className="mt-1 text-sm text-themed-muted">
+          {data.hasAssignedEditor
+            ? `Send clips to ${who}, and follow every job here: who has it, what they are doing with it, and the finished cut the moment it comes back.`
+            : "Send clips for editing and follow every job here: who has it, what they are doing with it, and the finished cut the moment it comes back."}
+        </p>
 
-      {nothingInFlight ? (
-        <section
-          data-testid="editing-empty"
-          className="mt-8 rounded-2xl border border-themed bg-[var(--surface-secondary)] p-8 text-center"
-        >
-          <Scissors
-            className="mx-auto h-6 w-6 text-themed-dim"
-            aria-hidden="true"
-          />
-          <h2 className="mt-3 text-sm font-semibold text-themed">
-            Nothing is with your editor right now
-          </h2>
-          <p className="mx-auto mt-2 max-w-md text-sm text-themed-muted">
-            {editorName
-              ? `Send raw clips to ${editorName} from a post and it appears here. You will see who has it, how long they have had it, and the finished cut the moment it comes back.`
-              : "Send raw clips to your editor from a post and it appears here. You will see who has it, how long they have had it, and the finished cut the moment it comes back."}
-          </p>
-          <Link
-            href="/posts/create"
-            data-testid="editing-empty-cta"
-            className="mt-4 inline-block text-sm font-medium text-[var(--link)] hover:underline"
+        {/* The way in sits ABOVE the queue on purpose. The owner asked for a
+            page a creator can submit from, and a send control under three
+            sections of history is a control nobody finds on a full account. */}
+        {impersonating ? null : data.hasAssignedEditor ? (
+          <SubmitPanel editorName={editorName} onSent={() => void load()} />
+        ) : (
+          <AskForEditorCard orgs={data.orgs} />
+        )}
+
+        {rows.length === 0 ? (
+          <section
+            data-testid="editing-empty"
+            className="mt-8 rounded-2xl border border-themed bg-[var(--surface-secondary)] p-8 text-center"
           >
-            Go to your planner
-          </Link>
-        </section>
-      ) : null}
+            <Scissors
+              className="mx-auto h-6 w-6 text-themed-dim"
+              aria-hidden="true"
+            />
+            <h2 className="mt-3 text-sm font-semibold text-themed">
+              Nothing is with your editor right now
+            </h2>
+            <p className="mx-auto mt-2 max-w-md text-sm text-themed-muted">
+              {data.hasAssignedEditor
+                ? `Drop your clips in above and send them to ${who}. You will see who has it, how long they have had it, and the finished cut the moment it comes back.`
+                : "Once your org assigns you an editor, send your clips from here and follow every job on this page."}
+            </p>
+            <Link
+              href="/posts/create"
+              data-testid="editing-empty-cta"
+              className="mt-4 inline-block text-sm font-medium text-[var(--link)] hover:underline"
+            >
+              Go to your planner
+            </Link>
+          </section>
+        ) : null}
 
-      {deliveries.length > 0 ? (
-        <section className="mt-8" data-testid="editing-deliveries">
-          <h2 className="text-sm font-semibold text-themed">
-            {`Waiting on you (${deliveries.length})`}
-          </h2>
-          <p className="mt-1 text-sm text-themed-muted">
-            These posts will not publish until you pick a video. Use the
-            edited cut, or keep the one you filmed.
-          </p>
-          <ul className="mt-4 space-y-4">
-            {deliveries.map((row) => (
-              <Block key={row.id} row={row} attention>
-                {row.editorDeliveredAt ? (
-                  <p className="mt-2 flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wide text-[var(--color-warning)]">
-                    <Clock className="h-3 w-3" aria-hidden="true" />
-                    {`Delivered ${elapsedLabel(row.editorDeliveredAt)}`}
-                  </p>
-                ) : null}
-                {impersonating ? (
-                  <p
-                    className="mt-3 text-xs text-themed-dim"
-                    data-testid="editing-impersonation-notice"
-                  >
-                    You are viewing this account read only, so the choice has to
-                    be made by the creator.
-                  </p>
-                ) : (
-                  <EditorDeliveryCard
-                    postId={row.id}
-                    editedVideo={row.editedVideo}
-                    editedVideoUrl={row.editedVideoUrl}
-                    currentVideoId={row.videoId}
-                    onUsed={() => void load()}
-                    onDismissed={() => void load()}
+        {SECTIONS.map((section) => {
+          const items = rows.filter((r) => section.states.includes(r.state));
+          if (items.length === 0) return null;
+          return (
+            <section
+              key={section.key}
+              className="mt-8"
+              data-testid={`editing-${section.key}`}
+            >
+              <h2 className="text-sm font-semibold text-themed">
+                {section.heading(items.length)}
+              </h2>
+              <p className="mt-1 text-sm text-themed-muted">{section.blurb}</p>
+              <ul className="mt-4 space-y-4">
+                {items.map((row) => (
+                  <Block
+                    key={row.id}
+                    row={row}
+                    attention={section.attention}
+                    impersonating={impersonating}
+                    onChanged={() => void load()}
                   />
-                )}
-              </Block>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-
-      {inFlight.length > 0 ? (
-        <section className="mt-8" data-testid="editing-in-flight">
-          <h2 className="text-sm font-semibold text-themed">
-            {`Out at your editor (${inFlight.length})`}
-          </h2>
-          <p className="mt-1 text-sm text-themed-muted">
-            Ripple holds these posts until the finished video is back, so your
-            raw clips never publish by accident.
-          </p>
-          <ul className="mt-4 space-y-4">
-            {inFlight.map((row) => (
-              <Block key={row.id} row={row}>
-                <p className="mt-2 font-mono text-[11px] text-themed-muted">
-                  {inFlightStatus(row)}
-                </p>
-                {row.editStartedAt || row.editorDeliveredAt ? null : (
-                  <p className="mt-1 font-mono text-[11px] text-themed-dim">
-                    {`Scheduled for ${new Date(row.scheduledAt).toLocaleDateString()}`}
-                  </p>
-                )}
-              </Block>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-    </div>
+                ))}
+              </ul>
+            </section>
+          );
+        })}
+      </div>
+    </SendClipsAccessProvider>
   );
 }
