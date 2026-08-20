@@ -109,7 +109,6 @@ vi.mock("@/lib/notification-service", () => ({
   notifyEditorsRevisionRequested: (...a: unknown[]) => h.notify(...a),
 }));
 vi.mock("@/lib/va/warmup-reminder", () => ({
-  cancelVaWarmupReminderJobs: (...a: unknown[]) => h.cancelWarmup(...a),
 }));
 vi.mock("@/lib/queue", () => ({
   cancelPostReminderJob: (...a: unknown[]) => h.cancelReminder(...a),

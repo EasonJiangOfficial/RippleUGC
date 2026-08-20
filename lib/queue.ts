@@ -237,52 +237,6 @@ export async function enqueuePostReminder(
 }
 
 
-// ─── VA warmup reminder queue ─────────────────────────────────────────────
-// Delayed jobs notify the assigned VA to warm a creator's accounts before/after
-// each scheduled post. DISTINCT from the creator-facing post-reminder queue.
-
-export const vaWarmupReminderQueue = new Queue("va-warmup-reminder", {
-  connection: getRedisConnection(),
-  defaultJobOptions: {
-    attempts: 2,
-    backoff: { type: "fixed", delay: 30_000 },
-    removeOnComplete: { count: 500 },
-    removeOnFail: { count: 500 },
-  },
-});
-
-export type VaWarmupReminderKind = "pre" | "post";
-
-export interface VaWarmupReminderJobData {
-  scheduledPostId: string;
-  kind: VaWarmupReminderKind;
-}
-
-/**
- * Deterministic jobId — one pre + one post reminder per post.
- *
- * SEPARATOR IS `-`, NOT `:`, AND THAT IS LOAD-BEARING. BullMQ 5.58.7 added
- * custom-jobId validation (`classes/job.js`): an id may contain ZERO colons,
- * or EXACTLY TWO (a carve-out for legacy repeatable ids). Anything else
- * throws `Custom Id cannot contain :`. This helper used to return
- * `ultra-va-warmup-<kind>:<postId>` — one colon — so every enqueue in
- * lib/va/warmup-reminder.ts threw from the moment the 5.34 → 5.81 bump
- * landed, and VA warmup reminders silently stopped scheduling. The unit
- * suite mocks bullmq wholesale, so nothing caught it; a real-Redis test did
- * (integration/bullmq-jobid-validation.redis.test.ts).
- *
- * `cancelVaWarmupReminders` looks jobs up through this SAME helper, so both
- * sides move together. No migration was needed: the enqueue had been
- * throwing, so no jobs exist under the old id.
- *
- * Do not reintroduce a colon here.
- */
-export function vaWarmupReminderJobId(
-  postId: string,
-  kind: VaWarmupReminderKind,
-): string {
-  return `ultra-va-warmup-${kind}-${postId}`;
-}
 // ─── Stripe Connect payout queue ────────────────────────────────────────────
 
 export type StripeConnectPayoutJobData =

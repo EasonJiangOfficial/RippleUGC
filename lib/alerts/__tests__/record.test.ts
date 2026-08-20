@@ -108,14 +108,14 @@ describe("computeFingerprint", () => {
   // ── Inc 9 (Codex MED) — Ultra legacy-sub cancel failures must be per-user ──
   it("Ultra legacy-sub cancel failures for different creators do NOT collide", () => {
     const userA = computeFingerprint(
-      ALERT_SOURCES.API_ADMIN_ULTRA_APPROVE,
-      ALERT_CODES.ULTRA_LEGACY_SUB_CANCEL_FAILED,
+      ALERT_SOURCES.API_STRIPE_WEBHOOK,
+      ALERT_CODES.STRIPE_WEBHOOK_HANDLER_FAILED,
       "user",
       "creator-A",
     );
     const userB = computeFingerprint(
-      ALERT_SOURCES.API_ADMIN_ULTRA_APPROVE,
-      ALERT_CODES.ULTRA_LEGACY_SUB_CANCEL_FAILED,
+      ALERT_SOURCES.API_STRIPE_WEBHOOK,
+      ALERT_CODES.STRIPE_WEBHOOK_HANDLER_FAILED,
       "user",
       "creator-B",
     );
@@ -125,13 +125,13 @@ describe("computeFingerprint", () => {
     // Without the entity refs they WOULD collapse onto one source:code row —
     // proving the entityType/entityId scoping is what prevents the overwrite.
     const legacyShared = computeFingerprint(
-      ALERT_SOURCES.API_ADMIN_ULTRA_APPROVE,
-      ALERT_CODES.ULTRA_LEGACY_SUB_CANCEL_FAILED,
+      ALERT_SOURCES.API_STRIPE_WEBHOOK,
+      ALERT_CODES.STRIPE_WEBHOOK_HANDLER_FAILED,
     );
     expect(
       computeFingerprint(
-        ALERT_SOURCES.API_ADMIN_ULTRA_APPROVE,
-        ALERT_CODES.ULTRA_LEGACY_SUB_CANCEL_FAILED,
+        ALERT_SOURCES.API_STRIPE_WEBHOOK,
+        ALERT_CODES.STRIPE_WEBHOOK_HANDLER_FAILED,
         undefined,
         undefined,
       ),

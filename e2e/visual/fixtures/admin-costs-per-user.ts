@@ -147,7 +147,7 @@ export const COSTS_PER_USER_FIXTURE_ROWS: FixtureRow[] = [
     userId: "u-07",
     name: "Gwen Ashby",
     email: "gwen@example.com",
-    currentTier: "ULTRA",
+    currentTier: "MAX",
     communities: ["Creator Collective"],
     brands: ["Northside Studio"],
     mrrBasis: "granted",

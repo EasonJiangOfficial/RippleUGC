@@ -145,7 +145,6 @@ describe("coverage invariant — every worker/ BullMQ queue is owned exactly onc
     "wise-batch-payouts",
     "drive-watch",
     "post-reminder",
-    "va-warmup-reminder",
     // scrape.ts
     "scrape-creator",
     "transcribe-video",

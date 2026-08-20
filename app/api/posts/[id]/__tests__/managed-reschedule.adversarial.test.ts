@@ -94,7 +94,6 @@ vi.mock("@/lib/storage", () => ({
 }));
 vi.mock("@/lib/plan", () => ({ canCreatePost: vi.fn(), EFFECTIVE_PLAN_SELECT: {} }));
 vi.mock("@/lib/va/warmup-reminder", () => ({
-  cancelVaWarmupReminderJobs: vi.fn(async () => {}),
   scheduleVaWarmupRemindersForUltraPost: vi.fn(async () => {}),
 }));
 

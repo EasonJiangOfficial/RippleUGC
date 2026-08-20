@@ -62,7 +62,6 @@ vi.mock("@/lib/notification-service", () => ({
 }));
 const mockCancelWarmup = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/va/warmup-reminder", () => ({
-  cancelVaWarmupReminderJobs: (...a: unknown[]) => mockCancelWarmup(...a),
 }));
 const mockCancelReminder = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/queue", () => ({

@@ -185,7 +185,6 @@ const POSTS = [
 
 const PLAN_UNLIMITED = {
   isPro: true,
-  isUltra: false,
   trial: { isTrialing: false },
   uploads: { used: 3, limit: null, unlimited: true },
 };
