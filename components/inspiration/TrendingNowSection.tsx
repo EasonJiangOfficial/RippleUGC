@@ -29,6 +29,7 @@ import { formatCompact } from "./format";
 // Leaf module — see its header: this indirection is what breaks the
 // TrendingNowSection ⇄ AddToPlannerSlideout import cycle (TDZ crash).
 import { trendingThumbType, type TrendingItem } from "./trending-item";
+import { formatHandle } from "@/lib/platform-display";
 
 const PAGE_SIZE = 10;
 
@@ -287,7 +288,7 @@ function TrendingVideoCard({
         type="button"
         onClick={() => onSelect(item)}
         className="relative block w-full aspect-[9/16] surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
-        aria-label={`Preview ${item.hook ?? item.caption ?? "trending video"} by @${item.creatorHandle}`}
+        aria-label={`Preview ${item.hook ?? item.caption ?? "trending video"} by ${formatHandle(item.creatorHandle)}`}
       >
         {proxied && !broken ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -339,7 +340,7 @@ function TrendingVideoCard({
       <div className="flex flex-col gap-1.5 p-2.5">
         <div className="flex items-baseline justify-between gap-2">
           <p className="truncate text-xs font-medium text-themed">
-            @{item.creatorHandle}
+            {formatHandle(item.creatorHandle)}
           </p>
           {/* Posted date, not scrape date — omitted entirely when unknown
               rather than showing a misleading or epoch-derived age. */}

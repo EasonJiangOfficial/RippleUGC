@@ -1,3 +1,4 @@
+import { formatHandle } from "@/lib/platform-display";
 /**
  * The New-video composer's step machine — pure, so the ORDER and the
  * can-I-advance rules are unit-testable without a DOM.
@@ -200,13 +201,13 @@ export interface PlatformSettingsGap {
 export function platformGapMessage(gap: PlatformSettingsGap): string {
   switch (gap.reason) {
     case "tiktok-privacy":
-      return `TikTok @${gap.username}: pick who can view this post under Advanced settings.`;
+      return `TikTok ${formatHandle(gap.username)}: pick who can view this post under Advanced settings.`;
     case "tiktok-capabilities":
-      return `TikTok @${gap.username}: still loading this account's TikTok options — open Advanced settings, or deselect the account.`;
+      return `TikTok ${formatHandle(gap.username)}: still loading this account's TikTok options — open Advanced settings, or deselect the account.`;
     case "youtube-title":
-      return `YouTube @${gap.username}: add a title under Advanced settings.`;
+      return `YouTube ${formatHandle(gap.username)}: add a title under Advanced settings.`;
     case "youtube-kids":
-      return `YouTube @${gap.username}: pick "Made for kids?" under Advanced settings. Required by COPPA.`;
+      return `YouTube ${formatHandle(gap.username)}: pick "Made for kids?" under Advanced settings. Required by COPPA.`;
   }
 }
 

@@ -22,6 +22,7 @@
 
 import { Instagram } from "lucide-react";
 import { Toggle } from "@/components/ui/Toggle";
+import { formatHandle } from "@/lib/platform-display";
 
 /**
  * Graduation strategy for a Trial Reel. Matches PFM's `trial_reel_type` enum
@@ -108,7 +109,7 @@ export function InstagramPostSettings({
         </div>
         <div className="flex-1 min-w-0">
           <div className="text-sm font-medium text-themed truncate">
-            Posting to <span className="font-semibold">@{username}</span>
+            Posting to <span className="font-semibold">{formatHandle(username)}</span>
           </div>
           <div className="text-xs text-themed-dim">Instagram Reel</div>
         </div>

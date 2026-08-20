@@ -17,7 +17,7 @@ import { EmptyState } from "./EmptyState";
 import { SkeletonGrid } from "./SkeletonGrid";
 import { ErrorRetry } from "./ErrorRetry";
 import { AffiliationTag } from "@/components/ui/AffiliationTag";
-import { platformShortLabel } from "@/lib/platform-display";
+import { platformShortLabel, formatHandle } from "@/lib/platform-display";
 import { timeAgo } from "@/lib/relative-time";
 import {
   CREATOR_GROUP_DESCRIPTION,
@@ -199,7 +199,7 @@ export function AllCreatorsSection() {
     if (
       warning &&
       !confirm(
-        `Promote @${creator.username} anyway?\n\n${warning}\n\nYou can demote them again at any time from Popular Creators.`,
+        `Promote ${formatHandle(creator.username)} anyway?\n\n${warning}\n\nYou can demote them again at any time from Popular Creators.`,
       )
     ) {
       return;
@@ -232,8 +232,8 @@ export function AllCreatorsSection() {
       );
       setNotice(
         promoted
-          ? `@${creator.username} is now a Popular Creator.`
-          : `@${creator.username} is marked popular, but its connected account is disconnected, so it stays off the page until it reconnects.`,
+          ? `${formatHandle(creator.username)} is now a Popular Creator.`
+          : `${formatHandle(creator.username)} is marked popular, but its connected account is disconnected, so it stays off the page until it reconnects.`,
       );
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "Promote failed");
@@ -246,7 +246,7 @@ export function AllCreatorsSection() {
     async (creator: CreatorHubRow) => {
       if (
         !confirm(
-          `Delete @${creator.username} (${creator.platform})? This will remove all their videos and inspiration links.`,
+          `Delete ${formatHandle(creator.username)} (${creator.platform})? This will remove all their videos and inspiration links.`,
         )
       ) {
         return;
@@ -532,7 +532,7 @@ function CreatorRow({
           stay in their own fixed lanes — a variable number of tags must not
           shove the numbers to a different x on every row. */}
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="truncate text-sm text-themed">@{creator.username}</span>
+        <span className="truncate text-sm text-themed">{formatHandle(creator.username)}</span>
         {/* Derived tags — same chip as the Manage tab's affiliation pills. */}
         {tags.map((tag) => (
           <AffiliationTag key={tag.key} tone={tag.tone} title={tag.title}>
@@ -584,7 +584,7 @@ function CreatorRow({
           title={
             emptyCardWarning
               ? `${emptyCardWarning} You'll be asked to confirm.`
-              : `Show @${creator.username} on the Inspiration page's Popular Creators section.`
+              : `Show ${formatHandle(creator.username)} on the Inspiration page's Popular Creators section.`
           }
         >
           {busy ? (
@@ -603,10 +603,10 @@ function CreatorRow({
         className="shrink-0 rounded p-1 text-themed-muted transition-colors hover:bg-[var(--surface-secondary)] hover:text-blue-400 disabled:opacity-50"
         title={
           refreshable
-            ? `Refresh @${creator.username}`
+            ? `Refresh ${formatHandle(creator.username)}`
             : `No ${platformShortLabel(creator.platform)} scraper yet — this creator can't be refreshed`
         }
-        aria-label={`Refresh @${creator.username}`}
+        aria-label={`Refresh ${formatHandle(creator.username)}`}
       >
         {busy ? (
           <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
@@ -620,8 +620,8 @@ function CreatorRow({
         onClick={() => onDelete(creator)}
         disabled={busy}
         className="shrink-0 rounded p-1 text-themed-muted transition-colors hover:bg-[var(--surface-secondary)] hover:text-red-400 disabled:opacity-50"
-        title={`Delete @${creator.username}`}
-        aria-label={`Delete @${creator.username}`}
+        title={`Delete ${formatHandle(creator.username)}`}
+        aria-label={`Delete ${formatHandle(creator.username)}`}
       >
         <Trash2 className="h-3.5 w-3.5" />
       </button>

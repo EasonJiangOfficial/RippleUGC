@@ -93,6 +93,7 @@ import {
   describeApiFailure,
   type ApiFailure,
 } from "@/lib/api/failure-reason";
+import { formatHandle } from "@/lib/platform-display";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -1482,7 +1483,7 @@ export function DriveAutoPostSettings({
                               </div>
                               <div className="flex-1 min-w-0">
                                 <p className="text-sm font-medium text-themed truncate">
-                                  @{acc.username}
+                                  {formatHandle(acc.username)}
                                 </p>
                                 <p className="text-xs text-themed-dim capitalize">
                                   {acc.platform}

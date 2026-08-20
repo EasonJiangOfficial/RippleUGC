@@ -24,6 +24,7 @@ import type {
   MarketplaceAccount,
   MarketplaceVideo,
 } from "@/lib/marketplace/types";
+import { formatHandle } from "@/lib/platform-display";
 
 function initials(name: string): string {
   return name
@@ -110,7 +111,7 @@ function AccountCard({ account }: { account: MarketplaceAccount }) {
         <div className="flex items-center gap-1.5">
           <PlatformGlyph platform={account.platform} className="h-3.5 w-3.5 text-themed-muted" />
           <span className="truncate text-sm font-semibold text-themed">
-            @{account.username}
+            {formatHandle(account.username)}
           </span>
         </div>
         <span className="text-xs font-medium tabular-nums text-themed-muted">

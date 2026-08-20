@@ -82,6 +82,7 @@ import {
   type AutoPopularityInputs,
 } from "@/lib/inspiration/popular-view-threshold";
 import { feedDisplayNameFill } from "@/lib/inspiration/creator-display-name";
+import { formatHandle } from "@/lib/platform-display";
 
 /**
  * SHARED eligibility predicate — the single source of truth for "is this
@@ -229,10 +230,10 @@ async function scrapeInstagramForSync(
   if (!process.env.RAPIDAPI_KEY) {
     console.warn(
       "[popular-creator-sync] bail=no-rapidapi-key — RAPIDAPI_KEY not set; " +
-        `cannot scrape @${username} (no fallback strategy remains)`,
+        `cannot scrape ${formatHandle(username)} (no fallback strategy remains)`,
     );
     throw new Error(
-      `Could not scrape @${username}. RapidAPI: skipped (no RAPIDAPI_KEY configured)`,
+      `Could not scrape ${formatHandle(username)}. RapidAPI: skipped (no RAPIDAPI_KEY configured)`,
     );
   }
 
@@ -248,7 +249,7 @@ async function scrapeInstagramForSync(
     "bulk",
   );
   if (!hasResults(scraped)) {
-    throw new Error(`Could not scrape @${username}. RapidAPI: returned 0 videos`);
+    throw new Error(`Could not scrape ${formatHandle(username)}. RapidAPI: returned 0 videos`);
   }
 
   return scraped;

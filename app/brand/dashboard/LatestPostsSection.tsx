@@ -50,7 +50,7 @@ import type {
 import { timeAgo } from "@/lib/relative-time";
 import { ChartCard, fmtCompact } from "@/app/community/dashboard/charts/chart-kit";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
-import { getPlatformVideoUrl } from "@/lib/platform-display";
+import { getPlatformVideoUrl, formatHandle } from "@/lib/platform-display";
 
 /**
  * Fetch one page of latest posts. Injectable so tests (and future callers)
@@ -331,7 +331,7 @@ function PlatformHandle({
 }) {
   const cls = "h-3 w-3 shrink-0";
   const text = username
-    ? `@${username}`
+    ? `${formatHandle(username)}`
     : platform === "TIKTOK"
       ? "TikTok"
       : platform === "INSTAGRAM"

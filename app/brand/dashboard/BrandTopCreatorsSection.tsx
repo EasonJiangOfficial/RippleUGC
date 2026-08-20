@@ -34,7 +34,7 @@ import {
   CustomRangePicker,
   SegmentedTabs,
 } from "@/components/dashboard/RangeControls";
-import { getPlatformProfileUrl } from "@/lib/platform-display";
+import { getPlatformProfileUrl, formatHandle } from "@/lib/platform-display";
 import type {
   TopCreator,
   TopCreatorAccount,
@@ -367,7 +367,7 @@ function AccountHandle({ account }: { account: TopCreatorAccount }) {
   const inner = (
     <>
       <Icon className="h-3 w-3 shrink-0" />
-      <span className="truncate">@{account.username}</span>
+      <span className="truncate">{formatHandle(account.username)}</span>
     </>
   );
   if (!profileUrl) {
@@ -384,7 +384,7 @@ function AccountHandle({ account }: { account: TopCreatorAccount }) {
       href={profileUrl}
       target="_blank"
       rel="noopener noreferrer"
-      aria-label={`Open @${account.username} on ${
+      aria-label={`Open ${formatHandle(account.username)} on ${
         PLATFORM_LABELS[account.platform] ?? account.platform
       }`}
       className={`inline-flex min-w-0 items-center gap-1 rounded text-[11px] font-medium transition-opacity hover:opacity-80 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] ${tint}`}

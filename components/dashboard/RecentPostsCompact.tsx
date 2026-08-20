@@ -26,6 +26,7 @@ import {
 import { VideoThumbnail } from "@/components/posts/VideoThumbnail";
 import { timeAgo } from "@/lib/relative-time";
 import type { PostCardProps, PostCardTarget } from "@/components/posts/PostCard";
+import { formatHandle } from "@/lib/platform-display";
 
 /** Row visible-count before the module scrolls in place (plan §1). */
 const VISIBLE_ROWS = 4;
@@ -50,7 +51,7 @@ function PlatformHandle({ target }: { target: PostCardTarget }) {
     return (
       <span className="inline-flex min-w-0 items-center gap-1 font-medium text-themed-muted">
         <TikTokIcon className={cls} />
-        <span className="truncate">@{username}</span>
+        <span className="truncate">{formatHandle(username)}</span>
       </span>
     );
   }
@@ -58,7 +59,7 @@ function PlatformHandle({ target }: { target: PostCardTarget }) {
     return (
       <span className="inline-flex min-w-0 items-center gap-1 font-medium text-instagram">
         <InstagramIcon className={cls} />
-        <span className="truncate">@{username}</span>
+        <span className="truncate">{formatHandle(username)}</span>
       </span>
     );
   }
@@ -66,11 +67,11 @@ function PlatformHandle({ target }: { target: PostCardTarget }) {
     return (
       <span className="inline-flex min-w-0 items-center gap-1 font-medium text-red-600 dark:text-red-400">
         <YouTubeIcon className={cls} />
-        <span className="truncate">@{username}</span>
+        <span className="truncate">{formatHandle(username)}</span>
       </span>
     );
   }
-  return <span className="truncate font-medium">@{username}</span>;
+  return <span className="truncate font-medium">{formatHandle(username)}</span>;
 }
 
 function RecentPostRow({ post }: { post: PostCardProps }) {

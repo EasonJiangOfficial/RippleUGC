@@ -72,6 +72,7 @@ import {
   startOfWeek,
   startOfYear,
 } from "date-fns";
+import { formatHandle } from "@/lib/platform-display";
 
 type TimePeriod = "day" | "week" | "month" | "year" | "all" | "custom";
 type SortBy = "date" | "earnings" | "views";
@@ -1402,7 +1403,7 @@ export default function FinancesPage() {
                               rel="noopener noreferrer"
                               onClick={(ev) => ev.stopPropagation()}
                               className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs surface-secondary hover:bg-black/10 dark:hover:bg-white/10 transition-colors text-themed-muted hover:text-themed"
-                              title={`${t.platform} @${t.username} (${fmtViews(t.viewCount ?? 0)} views)`}
+                              title={`${t.platform} ${formatHandle(t.username)} (${fmtViews(t.viewCount ?? 0)} views)`}
                             >
                               {t.platform === "INSTAGRAM" ? (
                                 <Instagram className="w-3 h-3" />

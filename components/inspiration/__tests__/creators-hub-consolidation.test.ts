@@ -82,8 +82,11 @@ describe("creators hub — platform badge", () => {
   });
 
   it("imports the shared helper from lib/platform-display", () => {
+    // Named-import list, not the exact one-symbol line: the hub also pulls
+    // `formatHandle` from the same module, and this guard is about WHERE
+    // platformShortLabel comes from, not about it being imported alone.
     expect(hub).toMatch(
-      /import \{ platformShortLabel \} from "@\/lib\/platform-display"/,
+      /import \{[^}]*\bplatformShortLabel\b[^}]*\} from "@\/lib\/platform-display"/,
     );
   });
 
