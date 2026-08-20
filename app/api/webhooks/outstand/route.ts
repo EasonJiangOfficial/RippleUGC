@@ -39,6 +39,10 @@ import {
   type OutstandPostEventData,
   type OutstandTokenExpiredData,
 } from "@/lib/providers/outstand-reconcile";
+import {
+  applyOutstandImportEvent,
+  type OutstandImportEventData,
+} from "@/lib/providers/outstand-import";
 
 /**
  * Constant-time compare of `sha256=<hex>` against our own HMAC of the raw
@@ -95,9 +99,21 @@ export async function POST(req: NextRequest) {
         const stamped = await applyOutstandTokenExpired(data as OutstandTokenExpiredData);
         return NextResponse.json({ ok: true, event, stamped });
       }
+      case "import.completed":
+      case "import.failed": {
+        // The back-catalogue leg of connecting. Ingest goes through the SAME
+        // `outstandProvider.syncPosts` the regular sync uses, so the upsert
+        // dedupe and the no-fake-zero metrics guard apply unchanged — see
+        // lib/providers/outstand-import.ts. Safe under Outstand's 5x retries
+        // for the same reason every other write here is: the sync upserts.
+        const result = await applyOutstandImportEvent(
+          event,
+          data as OutstandImportEventData,
+        );
+        return NextResponse.json({ ok: true, event, ...result });
+      }
       default:
-        // import.completed / import.failed and anything new: acknowledged so
-        // Outstand stops retrying. Nothing in Ripple keys off them yet.
+        // Anything new: acknowledged so Outstand stops retrying.
         return NextResponse.json({ ok: true, ignored: event });
     }
   } catch (err) {

@@ -40,6 +40,13 @@ interface FakeTarget {
 
 const db: { targets: FakeTarget[]; logs: unknown[] } = { targets: [], logs: [] };
 
+/** The import ingest is mocked here — this suite proves the ROUTING, not the
+ *  ingest (lib/providers/__tests__/outstand-import.test.ts covers that). */
+const mockApplyImportEvent = vi.fn(async () => ({ synced: 3 }));
+vi.mock("@/lib/providers/outstand-import", () => ({
+  applyOutstandImportEvent: (...args: unknown[]) => mockApplyImportEvent(...args),
+}));
+
 function matchesStatus(status: string, filter: unknown): boolean {
   if (filter === undefined) return true;
   if (typeof filter === "string") return status === filter;
@@ -323,13 +330,32 @@ describe("POST /api/webhooks/outstand", () => {
     expect(db.targets[0].status).toBe("PUBLISHED");
   });
 
-  it("acknowledges import.* events without touching anything", async () => {
+  // The back-catalogue leg — routed to the import ingest, not ignored. The
+  // handler itself is covered in lib/providers/__tests__/outstand-import.test.ts;
+  // what is locked HERE is that the route reaches it and passes the raw `data`
+  // through, and that a post-event redelivery is unaffected.
+  it.each(["import.completed", "import.failed"])(
+    "routes %s to the import ingest",
+    async (event) => {
+      const { POST } = await import("../route");
+      const data = { import_id: "RP8Hd", status: "completed", imported: 42 };
+      const res = await POST(signed({ event, timestamp: "t", data }));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ event, synced: 3 });
+      expect(mockApplyImportEvent).toHaveBeenCalledWith(event, data);
+      // Publishing state is untouched by an import event.
+      expect(db.targets[0].status).toBe("PUBLISHING");
+    },
+  );
+
+  it("still acknowledges an unknown event without touching anything", async () => {
     const { POST } = await import("../route");
     const res = await POST(
-      signed({ event: "import.completed", timestamp: "t", data: { orgId: "org_abc" } }),
+      signed({ event: "something.new", timestamp: "t", data: {} }),
     );
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ ignored: "import.completed" });
+    expect(await res.json()).toMatchObject({ ignored: "something.new" });
+    expect(mockApplyImportEvent).not.toHaveBeenCalled();
     expect(db.targets[0].status).toBe("PUBLISHING");
   });
 });

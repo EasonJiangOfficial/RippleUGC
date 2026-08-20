@@ -106,7 +106,7 @@ const DEFAULT_BASE = "https://api.outstand.so/v1";
 export const MAX_SCHEDULE_DAYS = 30;
 const MAX_SCHEDULE_MS = MAX_SCHEDULE_DAYS * 24 * 60 * 60 * 1000;
 
-function getApiBase(): string {
+export function getApiBase(): string {
   return (process.env.OUTSTAND_API_BASE ?? DEFAULT_BASE).replace(/\/+$/, "");
 }
 
@@ -120,7 +120,7 @@ function getApiKey(): string {
   return k;
 }
 
-function outstandHeaders(): Record<string, string> {
+export function outstandHeaders(): Record<string, string> {
   return {
     Authorization: `Bearer ${getApiKey()}`,
     "Content-Type": "application/json",
