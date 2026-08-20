@@ -8,10 +8,11 @@
  * planner shows — so the queue and the planner cannot drift apart.
  *
  * ACCESS IS DECIDED HERE, server-side, before a byte of the page is sent. Read
- * `require-assigned-editor.ts` for why a hidden nav row is not enough.
+ * `require-editing-access.ts` for the rule and for why a hidden nav row is not
+ * enough on its own.
  */
 import type { Metadata } from "next";
-import { requireAssignedEditor } from "@/app/editing/require-assigned-editor";
+import { requireEditingAccess } from "@/app/editing/require-editing-access";
 import { EditingQueueView } from "@/components/creator-editing/EditingQueueView";
 
 export const metadata: Metadata = {
@@ -20,6 +21,6 @@ export const metadata: Metadata = {
 };
 
 export default async function EditingPage() {
-  await requireAssignedEditor();
+  await requireEditingAccess();
   return <EditingQueueView />;
 }
