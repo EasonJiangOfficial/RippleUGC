@@ -242,8 +242,25 @@ export interface DiscoverOptions {
   maxRows?: number;
 }
 
+/**
+ * Measured tuplestore cost of ONE `v` row in the neighbour-search pair query.
+ *
+ * NOT the 6,152 bytes `pg_column_size(subvector(embedding, 1, 1536))` reports.
+ * The `v` CTE is consumed by TWO CTE Scan nodes (`v a` and `v b`), so its
+ * tuplestore is held with multiple read pointers and costs ~2x the bare datum.
+ * Measured against production, read-only, by finding the spill point:
+ *
+ *   n=1,200 @ work_mem 8MB  -> 7.5 MB written  => tuplestore 15.5 MB => 12.9 KB/row
+ *   n=2,400 @ work_mem 16MB -> 14.9 MB written => tuplestore 30.9 MB => 12.9 KB/row
+ *
+ * Two independent points, same slope. Keep this honest: `EXPECTED_ROW_BYTES`
+ * is what sizes `NEIGHBOUR_SEARCH_WORK_MEM`, and getting it wrong is not a
+ * rounding error — see the cliff note there.
+ */
+const NEIGHBOUR_ROW_TUPLESTORE_BYTES = 12_900;
+
 /** Hard ceiling on maxRows — enforced regardless of caller input. */
-const MAX_DISCOVER_ROWS_CEILING = 10_000;
+const MAX_DISCOVER_ROWS_CEILING = 8_000;
 /** Default maxRows when caller does not provide one. */
 const DEFAULT_DISCOVER_ROWS = 5_000;
 
@@ -273,13 +290,32 @@ const PG_COSINE_EPSILON = 1e-3;
  * `work_mem` for the neighbour-search transaction (SET LOCAL, so it reverts on
  * commit and can never leak through the connection pooler).
  *
- * The pair query materialises the selected vectors into a tuplestore that the
- * nested loop rescans; at the 5,000-row ceiling that is ~30 MB. Production
- * `work_mem` is 2,184 kB, so without this the tuplestore spills to a temp file
- * and then gets re-read once per outer row — the exact disk-IO pattern this
- * whole change exists to delete.
+ * THE CLIFF. The pair query materialises the selected vectors into a tuplestore
+ * that the nested loop rescans ONCE PER OUTER ROW. If that tuplestore fits in
+ * `work_mem` the rescans are free; if it overflows by even a few hundred KB,
+ * EVERY overflow byte is re-read n times. The amplification factor is exactly
+ * n — measured against production, read-only:
+ *
+ *   n=1,200 @ 8MB  -> 7.5 MB spilled ->  8,948 MB temp READ  (x1,193)
+ *   n=2,400 @ 16MB -> 14.9 MB spilled -> 35,787 MB temp READ (x2,402)
+ *   n=5,000 @ 64MB -> 0 spilled       ->      0 MB temp READ
+ *
+ * This constant was 64MB, sized against a comment claiming the tuplestore was
+ * "~30 MB" at 5,000 rows. That estimate was 2x too low (see
+ * NEIGHBOUR_ROW_TUPLESTORE_BYTES): the real figure is 5,000 * 12.9 KB =
+ * ~64.5 MB, i.e. the query sat 0.8% OVER its own budget and tipped over the
+ * cliff whenever the row mix ran slightly wide. Production paid 91 GB of temp
+ * reads across 23 calls (~4 GB/call) for that 0.8%.
+ *
+ * `MAX_DISCOVER_ROWS_CEILING * NEIGHBOUR_ROW_TUPLESTORE_BYTES` must stay
+ * comfortably under this value. `format-discovery-work-mem-guard.test.ts`
+ * asserts exactly that, so the cliff cannot silently come back.
+ *
+ * Sized, not guessed: 8,000 * 12.9 KB = 103 MB, and 128MB leaves ~24% headroom.
+ * Kept deliberately modest because production is a small instance (224 MB
+ * shared_buffers) and this runs in ONE transaction, ~2x/day.
  */
-const NEIGHBOUR_SEARCH_WORK_MEM = "64MB";
+const NEIGHBOUR_SEARCH_WORK_MEM = "128MB";
 /** Interactive-transaction budget for the neighbour search (~35 s measured). */
 const NEIGHBOUR_SEARCH_TIMEOUT_MS = 300_000;
 /** How long to wait for a pooled connection before giving up. */
