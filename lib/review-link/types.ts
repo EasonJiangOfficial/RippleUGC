@@ -23,6 +23,19 @@ export interface ReviewLinkEligibilityInput {
   readonly autoFeedbackOverride: boolean | null;
   /** ACCOUNT-WIDE kill switch (`User.reviewLinksDisabled` on the post owner). */
   readonly ownerLinksDisabled: boolean;
+  /**
+   * `ScheduledPost.creativePhase`. "EDITING" means the row is out at an editor
+   * and `videoId` is the creator's RAW CLIPS, not a finished cut. Required, not
+   * optional: a caller that cannot supply it would silently re-open the defect
+   * this field exists to close (see `lib/posts/editor-hold.ts`).
+   */
+  readonly creativePhase: string | null;
+  /**
+   * `ScheduledPost.editedVideoId` — the editor's delivered cut. Set and NOT
+   * equal to `videoId` means the delivery has not been accepted yet, so
+   * `videoId` is still the raw footage.
+   */
+  readonly editedVideoId: string | null;
 }
 
 /**

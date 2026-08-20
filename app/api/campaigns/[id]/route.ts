@@ -372,6 +372,8 @@ export async function GET(_req: NextRequest, { params }: Params) {
         videoId: post.videoId,
         autoFeedbackOverride: post.autoFeedbackOverride,
         ownerLinksDisabled: post.user?.reviewLinksDisabled ?? false,
+        creativePhase: post.creativePhase,
+        editedVideoId: post.editedVideoId,
         reviewPublicId: post.reviewPublicId,
         reviewLinkExpiresAt: post.reviewLinkExpiresAt,
         reviewLinkRevokedAt: post.reviewLinkRevokedAt,
