@@ -49,6 +49,11 @@
  * wall this redesign exists to remove.
  */
 
+import {
+  PostingPausedNote,
+  postingPausedControlProps,
+  usePostingPaused,
+} from "@/components/PostingPausedGate";
 import { resolveYouTubeTitle } from "@/lib/planner/youtube-title";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -186,6 +191,9 @@ export function NewVideoComposer({
    *  Plan-path fallback note. One fetch (a provider is mounted above on
    *  /posts/create; the hook fetches for itself anywhere else). */
   const clipsAccess = useSendClipsAccess();
+  /** POSTING_PAUSED, from the shell provider. Closes the Post path and the
+   * final "Schedule it" submit; the Plan path stays open. */
+  const postingPausedNow = usePostingPaused();
 
   const [path, setPath] = useState<ComposerPath | null>(null);
   /**
@@ -743,11 +751,15 @@ export function NewVideoComposer({
           Pick one — you can change everything later.
         </p>
         <div className="mt-6 grid gap-3 sm:mt-8 sm:grid-cols-2 sm:gap-4">
+          {/* The Post path ends in a publish, so maintenance mode closes it.
+              The Plan path stays open on purpose: planning is the thing the
+              pause is designed to preserve. */}
           <PathCard
             icon={<UploadCloud className="h-6 w-6" />}
             title="Post"
             subtitle="I have the video"
             onClick={() => startPath("post")}
+            disabled={postingPausedNow}
           />
           <PathCard
             icon={<Clapperboard className="h-6 w-6" />}
@@ -756,6 +768,7 @@ export function NewVideoComposer({
             onClick={() => startPath("plan")}
           />
         </div>
+        <PostingPausedNote className="mt-3 text-center" />
       </div>
     );
   }
@@ -1035,10 +1048,15 @@ export function NewVideoComposer({
           {blocked && (
             <span className="mr-auto text-xs text-themed-dim">{blocked}</span>
           )}
+          {isLastStep && <PostingPausedNote className="mr-auto" />}
           <Button
             type="button"
             variant="primary"
             onClick={goNext}
+            // Only the LAST step publishes ("Schedule it"). Gating every step
+            // would strand a creator mid-flow, and walking the flow is exactly
+            // what maintenance mode keeps open.
+            requiresPosting={isLastStep}
             disabled={!canAdvance(step, state) || submitting || uploading}
           >
             {submitting ? (
@@ -1124,17 +1142,22 @@ function PathCard({
   title,
   subtitle,
   onClick,
+  disabled = false,
 }: {
   readonly icon: React.ReactNode;
   readonly title: string;
   readonly subtitle: string;
   readonly onClick: () => void;
+  /** POSTING_PAUSED closes the Post path. The Plan path stays open — planning
+   * is exactly what maintenance mode preserves. */
+  readonly disabled?: boolean;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="group flex flex-col items-center gap-2 rounded-2xl border border-themed bg-white px-6 py-8 text-center transition-all hover:-translate-y-0.5 hover:border-[var(--color-primary)] hover:shadow-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 dark:bg-white/[0.04] dark:hover:bg-white/[0.07]"
+      {...postingPausedControlProps(disabled)}
+      className="group flex flex-col items-center gap-2 rounded-2xl border border-themed bg-white px-6 py-8 text-center transition-all hover:-translate-y-0.5 hover:border-[var(--color-primary)] hover:shadow-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 disabled:cursor-not-allowed disabled:opacity-100 disabled:hover:translate-y-0 disabled:hover:border-themed disabled:hover:shadow-none disabled:!bg-neutral-100 disabled:!text-neutral-500 dark:bg-white/[0.04] dark:hover:bg-white/[0.07] dark:disabled:!bg-neutral-900 dark:disabled:!text-neutral-500 dark:disabled:!border-neutral-800"
     >
       <span className="text-themed-muted transition-colors group-hover:text-[var(--color-primary)]">
         {icon}
