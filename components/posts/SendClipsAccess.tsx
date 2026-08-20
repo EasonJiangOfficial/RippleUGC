@@ -18,8 +18,11 @@
  */
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
+  useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -44,7 +47,13 @@ export type SendClipsAccessState = SendClipsAccess & {
   autoEditingEnabled: boolean;
 };
 
-const SendClipsAccessContext = createContext<SendClipsAccessState | null>(null);
+interface SharedAccess {
+  readonly states: Record<string, SendClipsAccessState>;
+  /** Idempotently ensure this org's answer is fetched. */
+  readonly request: (key: string) => void;
+}
+
+const SendClipsAccessContext = createContext<SharedAccess | null>(null);
 
 const LOADING: SendClipsAccessState = {
   status: "loading",
@@ -98,10 +107,29 @@ function parseSendClips(data: unknown): SendClipsAccess {
 }
 
 /**
+ * ── Why access is keyed by org ────────────────────────────────────────────
+ *
+ * `resolveSendClipsAccess` counts an EditorAssignment only in the org it asks
+ * about, and the server HAND_OFF asks about the POST's org. One whole-account
+ * answer therefore cannot be right for a planner holding rows from several
+ * brands: a creator with an editor in Community B saw an ENABLED button on a
+ * Brand A post and got a server refusal on press. So the answer is cached PER
+ * `brandId`, and `""` is the unscoped whole-account question a campaign-less
+ * post asks.
+ */
+function accessUrl(key: string): string {
+  const scoped = key ? `&brandId=${encodeURIComponent(key)}` : "";
+  return `/api/creator/editors?period=30d${scoped}`;
+}
+
+/**
  * The one fetch. `enabled` is false when a provider above us already did it,
  * so the hook order stays identical either way (no conditional hooks).
  */
-function useFetchedSendClipsAccess(enabled: boolean): SendClipsAccessState {
+function useFetchedSendClipsAccess(
+  enabled: boolean,
+  key: string,
+): SendClipsAccessState {
   const [value, setValue] = useState<SendClipsAccessState>(LOADING);
 
   useEffect(() => {
@@ -109,7 +137,7 @@ function useFetchedSendClipsAccess(enabled: boolean): SendClipsAccessState {
     let cancelled = false;
     void (async () => {
       try {
-        const res = await fetch("/api/creator/editors?period=30d");
+        const res = await fetch(accessUrl(key));
         const data: unknown = res.ok ? await res.json() : null;
         if (cancelled) return;
         setValue({
@@ -130,7 +158,7 @@ function useFetchedSendClipsAccess(enabled: boolean): SendClipsAccessState {
     return () => {
       cancelled = true;
     };
-  }, [enabled]);
+  }, [enabled, key]);
 
   return value;
 }
@@ -140,7 +168,37 @@ export function SendClipsAccessProvider({
 }: {
   readonly children: ReactNode;
 }) {
-  const value = useFetchedSendClipsAccess(true);
+  const [states, setStates] = useState<Record<string, SendClipsAccessState>>({});
+  // Keys already fetched (or in flight). A ref, not state — asking twice for
+  // the same org must not re-render, and N planner rows in one brand must cost
+  // ONE request, not N.
+  const asked = useRef<Set<string>>(new Set());
+
+  const request = useCallback((key: string) => {
+    if (asked.current.has(key)) return;
+    asked.current.add(key);
+    void (async () => {
+      let next: SendClipsAccessState;
+      try {
+        const res = await fetch(accessUrl(key));
+        const data: unknown = res.ok ? await res.json() : null;
+        next = {
+          status: "ready",
+          ...parseSendClips(data),
+          autoEditingEnabled: parseAutoEditing(data),
+        };
+      } catch {
+        next = {
+          status: "ready",
+          ...parseSendClips(null),
+          autoEditingEnabled: true,
+        };
+      }
+      setStates((prev) => ({ ...prev, [key]: next }));
+    })();
+  }, []);
+
+  const value = useMemo(() => ({ states, request }), [states, request]);
 
   return (
     <SendClipsAccessContext.Provider value={value}>
@@ -149,8 +207,21 @@ export function SendClipsAccessProvider({
   );
 }
 
-export function useSendClipsAccess(): SendClipsAccessState {
+/**
+ * `brandId` is the post's `campaign.brandId`. Omit it for a campaign-less post
+ * (it has no org, so the whole-account answer IS the server's answer).
+ */
+export function useSendClipsAccess(
+  brandId?: string | null,
+): SendClipsAccessState {
   const shared = useContext(SendClipsAccessContext);
-  const own = useFetchedSendClipsAccess(shared === null);
-  return shared ?? own;
+  const key = brandId ?? "";
+  const sharedRequest = shared?.request;
+  useEffect(() => {
+    sharedRequest?.(key);
+  }, [sharedRequest, key]);
+  // No provider mounted (the post detail page) — fetch for ourselves rather
+  // than sitting on the loading state forever and rendering nothing.
+  const own = useFetchedSendClipsAccess(shared === null, key);
+  return shared ? (shared.states[key] ?? LOADING) : own;
 }

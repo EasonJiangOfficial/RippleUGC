@@ -230,6 +230,19 @@ interface ApiPost {
   editorState?: string;
   /** Creator approved the edit while still in FEEDBACK. */
   footageApprovedAt?: string | null;
+  /**
+   * Raw `ScheduledPost.videoId` — what the row would actually PUBLISH. The
+   * joined `video` below can be absent while the column is set, so the
+   * unaccepted-delivery test reads this.
+   */
+  videoId?: string | null;
+  /**
+   * The editor's DELIVERED cut (`ScheduledPost.editedVideoId`). GET /api/posts
+   * fetches with `include:` (the FULL row), so this already rides the wire —
+   * the row simply never read it, which is how a green "Approve video" could
+   * sit on a post whose raw clips were about to publish.
+   */
+  editedVideoId?: string | null;
   description: string | null;
   scheduledAt: string;
   campaignId: string | null;
@@ -780,6 +793,19 @@ export function PostPlannerTable({
     (campaignId: string | null | undefined): string | null => {
       if (!campaignId) return null;
       return campaigns.find((c) => c.id === campaignId)?.name ?? null;
+    },
+    [campaigns],
+  );
+
+  /**
+   * Campaign ORG for a row. Scopes the send-clips gate to the same org the
+   * server HAND_OFF scopes it to, so an editor assigned in another community
+   * can no longer light the button up on this brand's row and then 403.
+   */
+  const campaignBrandIdFor = useCallback(
+    (campaignId: string | null | undefined): string | null => {
+      if (!campaignId) return null;
+      return campaigns.find((c) => c.id === campaignId)?.brandId ?? null;
     },
     [campaigns],
   );
@@ -2266,6 +2292,7 @@ export function PostPlannerTable({
                   }
                   brandColor={campaignColorFor(post.campaignId)}
                   campaignName={campaignNameFor(post.campaignId)}
+                  brandId={campaignBrandIdFor(post.campaignId)}
                   isPlaceholder={isPlaceholderRow(post.id)}
                   onDeleteRequest={() =>
                     handleRowDeleteRequest(post as ApiPost)
@@ -2382,6 +2409,7 @@ export function PostPlannerTable({
                     pendingPhase={pendingPhase}
                     onDeleteRequest={handleRowDeleteRequest}
                     campaignNameFor={campaignNameFor}
+                    campaignBrandIdFor={campaignBrandIdFor}
                     isShowAll={isShowAll(phaseGroup.phase, brand.key, showAllSet)}
                     onToggleShowAll={() =>
                       handleToggleShowAll(phaseGroup.phase, brand.key)
@@ -2620,6 +2648,8 @@ interface BrandTableProps {
   /** Same campaign-name lookup the flat view uses — a brand can hold several
    *  campaigns, so the group header's `brand.label` alone doesn't say which. */
   campaignNameFor: (campaignId: string | null | undefined) => string | null;
+  /** Campaign org lookup — scopes the row's send-clips gate. */
+  campaignBrandIdFor: (campaignId: string | null | undefined) => string | null;
   pendingPhase: ReadonlyMap<string, CreativePhase>;
   /** FIX 2 — row-level X icon → request delete (placeholder/dialog/optimistic). */
   onDeleteRequest: (post: ApiPost) => void;
@@ -2640,6 +2670,7 @@ function BrandTable({
   onScheduleChange,
   onFootageUpdate,
   campaignNameFor,
+  campaignBrandIdFor,
   pendingPhase,
   onDeleteRequest,
   isShowAll: isShowAllProp,
@@ -2735,6 +2766,7 @@ function BrandTable({
                     onFootageUpdate={(patch) => onFootageUpdate(post.id, patch)}
                     brandColor={brand.color}
                     campaignName={campaignNameFor(post.campaignId)}
+                    brandId={campaignBrandIdFor(post.campaignId)}
                     isPlaceholder={isPlaceholderRow(post.id)}
                     onDeleteRequest={() => onDeleteRequest(post as ApiPost)}
                   />
@@ -2805,6 +2837,8 @@ interface RowProps {
    * identity). Null for a placeholder / campaign-less row — renders nothing.
    */
   readonly campaignName: string | null;
+  /** The post's campaign org — scopes the row's send-clips gate. */
+  readonly brandId?: string | null;
   /**
    * Synthetic placeholder row generated from a campaign's dailyVideos
    * quota — not a real ScheduledPost. Renders with a muted, dashed-border
@@ -2892,6 +2926,7 @@ function Row({
   onFootageUpdate,
   brandColor,
   campaignName,
+  brandId,
   isPlaceholder,
   onDeleteRequest,
   dragAttrs,
@@ -3171,7 +3206,11 @@ function Row({
               creativePhase={phase}
               editorState={post.editorState ?? "NOT_STARTED"}
               hasVideo={Boolean(post.video?.id)}
+              videoId={post.video?.id ?? post.videoId ?? null}
+              editedVideoId={post.editedVideoId}
+              brandId={brandId}
               footageApprovedAt={post.footageApprovedAt}
+              onReviewDelivery={onClick}
               onUpdated={(patch) => onFootageUpdate(patch)}
             />
             {post.footageApprovedAt && phase === "FEEDBACK" ? (
