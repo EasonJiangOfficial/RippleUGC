@@ -314,3 +314,136 @@ describe("retireSupersededAccounts", () => {
     expect(accounts[1].campaignId).toBe("camp_chosen");
   });
 });
+
+/**
+ * Cases the first pass left open. Each one is reachable in production:
+ * a creator who moved through BOTH old providers, a handle stored with the
+ * @ and the original casing the platform showed, a callback that sent an
+ * empty username, and the write ORDER the module's own header says matters.
+ */
+describe("retireSupersededAccounts — the rest of the surface", () => {
+  it("retires EVERY superseded provider row, not just the first", async () => {
+    // A creator who went META_DIRECT → POST_FOR_ME → OUTSTAND has two dead
+    // rows. Retiring one of them leaves the card duplicated all the same.
+    const accounts: Account[] = [
+      { ...OLD_PFM, id: "ca_meta", provider: "META_DIRECT", platformUserId: "1" },
+      { ...OLD_PFM, id: "ca_pfm", platformUserId: "2" },
+      { ...NEW_OUTSTAND },
+    ];
+    const targets: Target[] = [
+      {
+        id: "t_meta",
+        scheduledPostId: "sp_1",
+        connectedAccountId: "ca_meta",
+        status: "SCHEDULED",
+        publishedAt: null,
+        platformPostId: null,
+      },
+      {
+        id: "t_pfm",
+        scheduledPostId: "sp_2",
+        connectedAccountId: "ca_pfm",
+        status: "SCHEDULED",
+        publishedAt: null,
+        platformPostId: null,
+      },
+    ];
+    const db = makeDb(accounts, targets, [
+      { id: "sp_1", status: "SCHEDULED" },
+      { id: "sp_2", status: "SCHEDULED" },
+    ]);
+
+    const result = await retireSupersededAccounts(survivorOf(accounts[2]), db);
+
+    expect(result.retiredAccountIds.sort()).toEqual(["ca_meta", "ca_pfm"]);
+    expect(result.repointedTargetIds.sort()).toEqual(["t_meta", "t_pfm"]);
+    expect(accounts.filter((a) => a.disconnectedAt === null).map((a) => a.id)).toEqual(
+      ["ca_new"],
+    );
+    expect(targets.every((t) => t.connectedAccountId === "ca_new")).toBe(true);
+  });
+
+  it("matches a stored handle that differs only by @, case and whitespace", async () => {
+    // Post for Me stored the handle as the platform rendered it; Outstand
+    // sends it back bare and lowercased. A raw string compare misses this.
+    const accounts = [
+      { ...OLD_PFM, username: " @FTC.Develops " },
+      { ...NEW_OUTSTAND, username: "ftc.develops" },
+    ];
+    const db = makeDb(accounts, [], []);
+
+    const result = await retireSupersededAccounts(survivorOf(accounts[1]), db);
+
+    expect(result.retiredAccountIds).toEqual(["ca_old"]);
+  });
+
+  it("makes no match when the callback sent an empty handle", async () => {
+    const accounts = [
+      { ...OLD_PFM, username: "" },
+      { ...NEW_OUTSTAND, username: "" },
+    ];
+    const db = makeDb(accounts, [], []);
+
+    const result = await retireSupersededAccounts(survivorOf(accounts[1]), db);
+
+    expect(result.retiredAccountIds).toEqual([]);
+    expect(accounts[0].disconnectedAt).toBeNull();
+  });
+
+  it("re-points the targets BEFORE stamping the old row", async () => {
+    // The module header promises this order: a publish worker reading
+    // mid-transaction must never see a retired account still holding
+    // scheduled work, which would cancel a post that had somewhere to go.
+    const accounts = [{ ...OLD_PFM }, { ...NEW_OUTSTAND }];
+    const targets: Target[] = [
+      {
+        id: "t_pending",
+        scheduledPostId: "sp_1",
+        connectedAccountId: "ca_old",
+        status: "SCHEDULED",
+        publishedAt: null,
+        platformPostId: null,
+      },
+    ];
+    const base = makeDb(accounts, targets, [{ id: "sp_1", status: "SCHEDULED" }]);
+    const order: string[] = [];
+    const db = {
+      ...base,
+      connectedAccount: {
+        ...base.connectedAccount,
+        updateMany: async (args: any) => {
+          order.push("retire");
+          return base.connectedAccount.updateMany(args);
+        },
+      },
+      postTarget: {
+        ...base.postTarget,
+        updateMany: async (args: any) => {
+          order.push("repoint");
+          return base.postTarget.updateMany(args);
+        },
+      },
+    } as any;
+
+    await retireSupersededAccounts(survivorOf(accounts[1]), db);
+
+    expect(order).toEqual(["repoint", "retire"]);
+  });
+
+  it("frees the retired row's campaign slot even when the survivor kept its own", async () => {
+    // One campaign holds one account per platform (the 409 in
+    // app/api/accounts/[id]/route.ts PATCH). A retired row that still holds
+    // a campaignId occupies a slot nothing can see or release.
+    const accounts = [
+      { ...OLD_PFM, campaignId: "camp_old" },
+      { ...NEW_OUTSTAND, campaignId: "camp_chosen" },
+    ];
+    const db = makeDb(accounts, [], []);
+
+    const result = await retireSupersededAccounts(survivorOf(accounts[1]), db);
+
+    expect(accounts[0].campaignId).toBeNull();
+    // The survivor adopted nothing, so the caller is told nothing was adopted.
+    expect(result.adoptedCampaignId).toBeNull();
+  });
+});

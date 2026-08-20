@@ -47,12 +47,56 @@ import {
   type SurvivingAccount,
 } from "@/lib/accounts/retire-superseded";
 
-const APPLY = process.argv.includes("--apply");
-const USER_ARG = process.argv
-  .find((a) => a.startsWith("--user="))
-  ?.slice("--user=".length);
+/** A live row as this script reads it. */
+export type CandidateRow = SurvivingAccount & { createdAt: Date };
+
+/**
+ * Group live rows by creator + platform + normalized handle, and keep only the
+ * groups that are genuinely a cross-provider duplicate.
+ *
+ * Same rule as the live path (`findSupersededAccounts`), applied to a whole
+ * snapshot instead of one reconnect:
+ *   - a row with no usable handle, or whose "handle" is really the provider's
+ *     own id (the callback's `username || platformUserId` fallback), is not
+ *     comparable to anything and is dropped;
+ *   - a group of rows that all share ONE provider is two genuinely different
+ *     accounts, never a duplicate — that is the safety rail;
+ *   - the survivor is the NEWEST row, i.e. the one the creator just
+ *     reconnected and can see working.
+ *
+ * Pure: rows must already be ordered `createdAt` ascending.
+ */
+export function groupDuplicateCandidates(
+  rows: readonly CandidateRow[],
+): Array<{ survivor: CandidateRow; rows: CandidateRow[] }> {
+  const groups = new Map<string, CandidateRow[]>();
+  for (const a of rows) {
+    const handle = normalizeHandle(a.username);
+    if (!handle || handle === normalizeHandle(a.platformUserId)) continue;
+    const key = `${a.userId}|${a.platform}|${handle}`;
+    const g = groups.get(key);
+    if (g) g.push(a);
+    else groups.set(key, [a]);
+  }
+
+  const out: Array<{ survivor: CandidateRow; rows: CandidateRow[] }> = [];
+  for (const g of groups.values()) {
+    if (g.length < 2) continue;
+    if (new Set(g.map((r) => r.provider)).size < 2) continue;
+    out.push({ survivor: g[g.length - 1], rows: g });
+  }
+  return out;
+}
 
 async function main() {
+  // Parsed inside main() rather than at module scope so the flags are part of
+  // the call, not of the import — which is what makes `--apply` (a write) and
+  // the default dry run testable at all.
+  const APPLY = process.argv.includes("--apply");
+  const USER_ARG = process.argv
+    .find((a) => a.startsWith("--user="))
+    ?.slice("--user=".length);
+
   console.log(
     APPLY
       ? "MODE: APPLY — this will write."
@@ -74,33 +118,13 @@ async function main() {
     orderBy: { createdAt: "asc" },
   });
 
-  // Group by creator + platform + handle. A group with rows from more than one
-  // provider is a duplicate; the NEWEST row is the survivor, which is the same
-  // row the creator just reconnected and sees working.
-  const groups = new Map<string, typeof live>();
-  for (const a of live) {
-    const handle = normalizeHandle(a.username);
-    if (!handle || handle === normalizeHandle(a.platformUserId)) continue;
-    const key = `${a.userId}|${a.platform}|${handle}`;
-    const g = groups.get(key);
-    if (g) g.push(a);
-    else groups.set(key, [a]);
-  }
-
   let duplicateGroups = 0;
   let wouldRetire = 0;
   let wouldRepoint = 0;
   let wouldSkipDuplicateTarget = 0;
   const creators = new Set<string>();
 
-  for (const rows of groups.values()) {
-    if (rows.length < 2) continue;
-    if (new Set(rows.map((r) => r.provider)).size < 2) continue;
-
-    // orderBy createdAt asc above, so the last row is the newest.
-    const survivor = rows[rows.length - 1] as SurvivingAccount & {
-      createdAt: Date;
-    };
+  for (const { survivor } of groupDuplicateCandidates(live)) {
     const superseded = await findSupersededAccounts(survivor);
     if (superseded.length === 0) continue;
 
@@ -155,9 +179,16 @@ async function main() {
   if (!APPLY) console.log("\nNothing was written. Re-run with --apply.");
 }
 
-main()
-  .catch((err) => {
-    console.error(err);
-    process.exitCode = 1;
-  })
-  .finally(() => prisma.$disconnect());
+// Guarded so importing this module (e.g. from a test, to exercise the
+// grouping rule above) never triggers a live run against DATABASE_URL —
+// the same guard scripts/cleanup-abandoned-shells.ts uses.
+if (require.main === module) {
+  main()
+    .catch((err) => {
+      console.error(err);
+      process.exitCode = 1;
+    })
+    .finally(() => prisma.$disconnect());
+}
+
+export { main };
