@@ -289,7 +289,9 @@ export function TikTokPostSettings({
           TikTok settings unavailable for {formatHandle(username)}
         </div>
         <p className="text-themed-dim text-xs">
-          {error ?? "Unknown error"}. Reconnect this TikTok account to continue.
+          {error ?? "Unknown error"}. Try reconnecting this account. If the
+          error stays, the problem is on our side and reconnecting will not fix
+          it.
         </p>
       </div>
     );
