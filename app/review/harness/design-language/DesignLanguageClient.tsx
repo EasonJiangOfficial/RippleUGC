@@ -143,7 +143,11 @@ const CSS = `
     repeating-linear-gradient(90deg, var(--dl-gridline) 0 1px, transparent 1px 28px);
 }
 .dl-shield { background: var(--dl-bg); }
-.dl-scope { position: relative; background: var(--dl-loud); color: var(--dl-loud-text); --dl-gridline: rgba(230, 232, 238, 0.09); }
+/* The display panel is near-black in BOTH themes, so it re-points what the
+ * page ground gets wrong on it: the graticule, and the focus ring. Day's
+ * --dl-focus is Klein #002FA7 — 1.71:1 here, an invisible ring on the one
+ * control this panel exists for. The lifted Klein reads at 6.69:1. */
+.dl-scope { position: relative; background: var(--dl-loud); color: var(--dl-loud-text); --dl-gridline: rgba(230, 232, 238, 0.09); --dl-focus: #7C96FF; }
 .dl-scope .dl-shield { background: var(--dl-loud); }
 
 /* -- buttons: hard-edged, one pigment ------------------------------ */
