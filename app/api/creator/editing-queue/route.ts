@@ -16,7 +16,7 @@
  */
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { resolveActingUserId } from "@/lib/community/acting-user";
 import { isCreatorCapable } from "@/lib/creator/capability";
 import { resolveSendClipsAccess } from "@/lib/editor/editing-access";
 import { canSeeAutoEditingUi } from "@/lib/editor/send-clips-copy";
@@ -47,8 +47,18 @@ export interface EditingQueueRow {
 }
 
 export async function GET() {
-  const { userId, error } = await requireSession();
+  // The ACTING creator, not the session user — the SAME read-swap
+  // `/api/creator/onboarding-roadmap` uses, and the same one the page guard
+  // (app/editing/require-assigned-editor.ts) uses. Off-impersonation the two
+  // are byte-identical. Under a live read-only "View as" a leader would
+  // otherwise be shown their OWN (empty) queue on a creator's page, which is a
+  // lie about whether that creator has anything waiting. Read-only by
+  // construction: the middleware 403s every non-GET while view-as is live, and
+  // the accept/reject controls hide themselves in that mode.
+  // Classified `scoped-by-relation` in impersonation-route-classes.ts.
+  const { actingUserId, error } = await resolveActingUserId();
   if (error) return error;
+  const userId = actingUserId;
 
   const user = await prisma.user.findUnique({
     where: { id: userId! },

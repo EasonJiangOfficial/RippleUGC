@@ -6,11 +6,16 @@
  * `inFlight`. The route must not restate `lib/posts/editor-hold.ts` to decide
  * that — it imports it, so this test uses the REAL predicates (they are not
  * mocked) and fails if anyone forks the logic.
+ *
+ * The route reads the ACTING creator (view-as aware), not the raw session, so
+ * the page and its data agree about whose queue is on screen.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const mockRequireSession = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/session", () => ({ requireSession: () => mockRequireSession() }));
+const mockActingUser = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/community/acting-user", () => ({
+  resolveActingUserId: () => mockActingUser(),
+}));
 
 const mockUserFindUnique = vi.hoisted(() => vi.fn());
 const mockUserFindMany = vi.hoisted(() => vi.fn());
@@ -54,7 +59,7 @@ const post = (over: Record<string, unknown>) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockRequireSession.mockResolvedValue({ userId: "c1", error: null });
+  mockActingUser.mockResolvedValue({ actingUserId: "c1", error: null });
   mockUserFindUnique.mockResolvedValue({
     role: "CREATOR",
     isCreatorEnabled: false,
