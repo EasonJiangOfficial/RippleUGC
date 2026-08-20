@@ -835,28 +835,14 @@ export function NewVideoComposer({
                 />
               </UploadArea>
 
-              {/* Gated on the creator's OWN switch only, NOT on
-                  `autoEditingAvailable`. A creator with no assigned editor
-                  must still see this area: the control inside renders
-                  disabled with SEND_CLIPS_NO_EDITOR_REASON beside it, and
-                  hiding the heading would hide the explanation with it.
-                  Only the toggle takes the whole thing away. */}
-              {clipsAccess.autoEditingEnabled && (
-                <UploadArea
-                  testId="composer-raw-clips-area"
-                  title={RAW_CLIPS_AREA_TITLE}
-                  hint={rawClipsAreaHint(clipsAccess.editorName)}
-                >
-                  <SendClipsToEditorButton
-                    postId={postId}
-                    videoIdToAttach={videoId}
-                    ensurePostId={ensureDraft}
-                    creativePhase="NOT_STARTED"
-                    hasVideo={Boolean(videoId)}
-                    size="panel"
-                  />
-                </UploadArea>
-              )}
+              {/* NO raw-clips area here. The `video` step is POST-ONLY
+                  (POST_TAIL has "video", PLAN_TAIL has "reference" + "clips"
+                  in its place — lib/planner/composer-steps.ts), so anything
+                  rendered here appears ONLY in the Post flow. Owner,
+                  2026-08-19: *"the clips should only be in plan flow not post
+                  flow, post flow is only final post upload"*. Handing clips to
+                  an editor lives on the Plan path's dedicated `clips` step
+                  below, which is the whole reason that step exists. */}
             </div>
           )}
 

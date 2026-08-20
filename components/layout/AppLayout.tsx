@@ -297,7 +297,13 @@ export const AppLayout = ({
         {status === "authenticated" && <AdminImpersonationBanner />}
         {status === "authenticated" && <PreviewRoleBanner />}
         {status === "authenticated" && <StudentViewBanner />}
-        <PostingPausedBanner paused={postingPaused} />
+        {/* Signed-in ONLY, exactly like the three banners above. An anonymous
+            visitor on the marketing site has nothing scheduled, so the notice
+            is meaningless to them, and the landing page's own fixed header
+            renders on top of it (the logo and nav collide with the text). */}
+        {status === "authenticated" && (
+          <PostingPausedBanner paused={postingPaused} />
+        )}
         <main className="min-h-screen w-full relative z-10">{children}</main>
       </ToastProvider>
     );
