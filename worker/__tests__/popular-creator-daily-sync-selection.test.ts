@@ -11,11 +11,8 @@
  * campaign-inspiration surfaces kept drawing on them.
  *
  * The active-campaign predicate (ELIGIBLE_CAMPAIGN_LINK_WHERE in
- * lib/popular-creator-sync.ts) is DELIBERATELY PLAN-AGNOSTIC: it does NOT
- * mirror lib/ultra/script-drop.ts's own (stricter) campaign filter, because
- * there are zero ULTRA-plan campaigns in prod as of this PR (Ultra is
- * pre-launch) — requiring that filter here would select zero creators. It
- * only excludes a campaign that's soft-archived or a master/template.
+ * lib/popular-creator-sync.ts) is DELIBERATELY PLAN-AGNOSTIC. It only
+ * excludes a campaign that's soft-archived or a master/template.
  *
  * Unlike popular-creator-daily-sync.test.ts's in-test "driver" (which
  * replicates the outer loop and therefore can't catch a regression in the

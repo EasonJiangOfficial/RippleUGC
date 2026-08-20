@@ -14,7 +14,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type { TeamMemberSummary } from "@/lib/team/provision";
-import { detachEditorFromOrg } from "@/lib/editor/task-detach";
 import {
   findCrossOrgConfinedSeat,
   isConfinedStaffRole,
@@ -233,11 +232,10 @@ export async function changeTeamRole(
     }
   }
 
-  const detaching = isEditorRole(member.role) && !isEditorRole(role);
   // NO REMINDER CLEANUP ON DEMOTION — REMOVED 2026-08-09, DELIBERATELY.
   //
   // Demoting OWNER/MANAGER → a staff role used to delete every CreatorReminder
-  // that user had written for this org, mirroring `detaching` above. The
+  // that user had written for this org. The
   // justification was that reminders were PRIVATE TO THEIR AUTHOR, so after the
   // demotion the rows were unreachable by them and had never been reachable by
   // anyone else — invisible, undeletable notes about named students.
@@ -247,15 +245,7 @@ export async function changeTeamRole(
   // a demoted manager's reminders stay on every remaining manager's dashboard,
   // still attributed to them, and the work still gets done. Deleting them would
   // now be silent loss of the ORG's data because one person's role changed.
-  // detachEditorFromOrg is NOT the same case: an unclaimed task must return to
-  // the pool or nobody can pick it up.
-  const updated = detaching
-    ? await prisma.$transaction(async (tx) => {
-        const u = await applyRoleUpdate(tx, orgId, memberId, role);
-        await detachEditorFromOrg(tx, member.userId, orgId);
-        return u;
-      })
-    : await applyRoleUpdate(prisma, orgId, memberId, role);
+  const updated = await applyRoleUpdate(prisma, orgId, memberId, role);
 
   return {
     status: "updated",
@@ -361,12 +351,8 @@ export async function removeTeamMember(
     return { status: "self" };
   }
 
-  const isEditorSeat = member.role === "EDITOR" || member.role === "HEAD_EDITOR";
   await prisma.$transaction(async (tx) => {
     await tx.brandTeamMember.delete({ where: { id: memberId } });
-    if (isEditorSeat) {
-      await detachEditorFromOrg(tx, member.userId, orgId);
-    }
     // NO REMINDER CLEANUP — see the matching note in changeTeamRole. A
     // per-creator reminder is the ORG's since 2026-08-09, not its author's, so a
     // departing team member leaves it behind exactly as they leave behind a

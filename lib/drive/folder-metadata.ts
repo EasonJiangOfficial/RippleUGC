@@ -1,7 +1,7 @@
 /**
  * Read-only Google Drive folder-metadata helper.
  *
- * WHY THIS EXISTS: the drive-watch config's ULTRA rawFolderId/readyFolderId
+ * WHY THIS EXISTS: the drive-watch config's rawFolderId/readyFolderId
  * were persisted verbatim, so a typo'd id (or a *file* id pasted where a folder
  * id belongs) only surfaced later — at poll time in the worker — with no
  * feedback to whoever saved it (#712 LOW). The drive-watch write route uses this

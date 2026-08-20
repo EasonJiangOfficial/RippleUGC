@@ -1,10 +1,9 @@
 /**
  * lib/platform-org.ts — the single "Ripple" platform org.
  *
- * ULTRA is a done-for-you tier Ripple operates directly (high-ticket managed
- * clients). Its in-house staff (editors + VAs) and the creators they manage all
+ * Ripple's own in-house staff (editors + VAs) and the creators they manage
  * belong to Ripple itself, NOT to some external brand org — so admin flows that
- * used to require picking a brand instead resolve THIS org.
+ * would otherwise require picking a brand instead resolve THIS org.
  *
  * The org rows live in the "User" table (role=BRAND, orgType=BRAND). Exactly
  * ONE row may carry `isPlatformOrg = true` — enforced by a partial unique index

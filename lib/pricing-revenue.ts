@@ -21,8 +21,8 @@ import { PLANS } from "./stripe";
  * Real monthly revenue (whole dollars) a user's current subscription
  * represents — matches the Stripe price id when one is set (so an annual
  * plan is correctly normalized to its per-month figure), else falls back to
- * the plan tier's list monthly price. $0 for FREE/ULTRA/ADMIN (ULTRA/ADMIN
- * are operator-granted, not self-serve billed).
+ * the plan tier's list monthly price. $0 for FREE/ADMIN (ADMIN is
+ * operator-granted, not self-serve billed).
  *
  * Single source of truth — originally lived in app/api/admin/route.ts (the
  * Stats-tab leaderboard), then lib/pricing-display.ts; moved here so the

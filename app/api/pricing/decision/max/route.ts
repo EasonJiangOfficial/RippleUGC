@@ -12,7 +12,6 @@ import { requireSession } from "@/lib/session";
 import { PLANS, stripe } from "@/lib/stripe";
 import { getOrCreateStripeCustomer } from "@/lib/stripe-customer";
 import { applyReferralDiscountToCheckoutSessionParams } from "@/lib/referral/checkout-discount";
-import { assertSelfServePlanCheckoutAllowed } from "@/lib/stripe/checkout-guard";
 
 const schema = z.object({
   interval: z.enum(["monthly", "yearly"]),
@@ -38,12 +37,6 @@ export async function POST(req: NextRequest) {
   if (!user) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
-
-  // ULTRA is a managed plan — approval NULLS stripeSubscriptionId, so the
-  // `sub_`-prefix "already subscribed" check below would let an Ultra user open
-  // a MAX checkout and double-bill on top of Ultra. Block them first (B1).
-  const ultraBlocked = assertSelfServePlanCheckoutAllowed(user);
-  if (ultraBlocked) return ultraBlocked;
 
   if (user.plan === "MAX" && user.stripeSubscriptionId?.startsWith("sub_")) {
     if (!user.trialDecisionMade) {

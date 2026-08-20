@@ -20,8 +20,6 @@ import {
 } from "@/lib/posting/maintenance";
 import type { PublishJobData } from "@/lib/queue";
 import { canCreatePost, incrementPostUsage, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
-import { createManagedUltraPost, isVaGridManaged } from "@/lib/ultra/snap-schedule";
-import { mintWarmupTasks } from "@/lib/ultra/dispatch-effects";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getPublicUrlSafe } from "@/lib/media/safe-url";
 import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
@@ -31,7 +29,6 @@ import { TERMINAL_PHASES } from "@/lib/planner/creative-phase";
 import { comparePlannerWireOrder } from "@/lib/planner/wire-order";
 import { PLANNER_ROW_CAP, PLANNER_HIDDEN_HEADER } from "@/lib/planner/window";
 import { shouldScheduleWarmupAtCreation } from "@/lib/posts/warmup-gate";
-import { scheduleVaWarmupRemindersForUltraPost } from "@/lib/va/warmup-reminder";
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { notifyApprovalRequest } from "@/lib/messaging";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
@@ -279,13 +276,6 @@ export async function POST(req: NextRequest) {
   // R2: held posts start at PENDING_APPROVAL; everything else starts SCHEDULED.
   const initialStatus = needsApproval ? "PENDING_APPROVAL" : "SCHEDULED";
 
-  // Inc 5b/9 — an ULTRA creator's post into a VA-managed brand campaign is
-  // SNAPPED to the VA grid (its time is not client-chosen). The snap + the row
-  // create run as ONE advisory-locked transaction below so two concurrent
-  // creates can't pick the same slot. Strictly gated: FREE/PRO/MAX (and ULTRA
-  // own/community) rows keep the raw client time, byte-for-byte.
-  const isManaged = isVaGridManaged(planUser as EffectivePlanUser | null, postCampaign);
-
   // Buffer logic — needs 5 min only when something has to happen BEFORE the
   // scheduled time:
   //   - Pre-post warmup (any selected account with autoWarmup + cookies on a
@@ -293,7 +283,7 @@ export async function POST(req: NextRequest) {
   //   - Approval: a held post that's later approved publishes via a 5-min
   //     buffer, so reserve the lead time up front and ignore postNow.
   // Otherwise 30 sec is enough for BullMQ to pick up the publish job.
-  const willRunWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts, planUser ?? undefined);
+  const willRunWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts);
   const needsLeadTime = willRunWarmup || needsApproval;
   // postNow opts into the absolute minimum buffer (10 sec) — barely
   // enough for BullMQ to pick up the job. Only honored when there's
@@ -321,12 +311,7 @@ export async function POST(req: NextRequest) {
     scheduledDate = new Date(Date.now() + minBufferMs);
   }
 
-  // Buffer check applies to the NON-managed (client-time) path only. A managed
-  // row's time is assigned by the VA-grid snap inside the locked create tx below
-  // (`onBrandApproval` already guarantees slot − now ≥ 5-min buffer + warmup
-  // lead), so a soon client time must NOT be rejected here — the snap pushes it
-  // to the next qualifying grid slot.
-  if (!isManaged && scheduledDate.getTime() - Date.now() < minBufferMs) {
+  if (scheduledDate.getTime() - Date.now() < minBufferMs) {
     return NextResponse.json(
       { error: `Posts must be scheduled at least ${minBufferLabel} in the future` },
       { status: 400 }
@@ -423,10 +408,6 @@ export async function POST(req: NextRequest) {
       // being written false — NULL and false behave identically to the gate,
       // but NULL records "this composer never asked".
       ...(creatorRequireApproval !== undefined ? { creatorRequireApproval } : {}),
-      // Inc 9: only a VA-grid-managed row occupies a VA slot, so ONLY it is
-      // constrained by the (narrowed) partial slot-unique index. Non-managed
-      // rows stay unflagged (default false) → free to share an instant.
-      ...(isManaged ? { vaGridManaged: true } : {}),
       targets: {
         create: accounts.map((a) => {
           const tiktok =
@@ -479,50 +460,7 @@ export async function POST(req: NextRequest) {
     scheduledAt: Date,
   ) => db.scheduledPost.create({ data: buildCreateData(scheduledAt), include: createInclude });
 
-  // VA-managed rows: snap + create as ONE advisory-locked unit (Inc 9). The
-  // returned vaUserId/warmup mins feed the non-approval warmup-task mint below.
-  let post: Awaited<ReturnType<typeof createScheduledPost>>;
-  let warmupMintVaUserId: string | null = null;
-  let warmupPreMin: number | null = null;
-  let warmupPostMin: number | null = null;
-  if (isManaged) {
-    const managed = await createManagedUltraPost({
-      campaignId: postCampaign!.id,
-      creatorUserId: userId!,
-      requestedAt: scheduledDate,
-      createPost: (tx, slot) => createScheduledPost(tx, slot),
-    });
-    if ("conflict" in managed) {
-      return NextResponse.json(
-        {
-          error: "No available VA posting slot for this campaign — capacity/backlog.",
-          reason: "no-slot",
-        },
-        { status: 409 },
-      );
-    }
-    if ("paused" in managed) {
-      // Campaign paused (dailyVideos = 0) — no VA grid to snap onto (E3). Hold the
-      // post with an actionable 409; nothing was persisted or enqueued (the snap
-      // returned before the row create), and no admin capacity alert is raised.
-      return NextResponse.json(
-        {
-          error: "Campaign is paused — resume it to schedule this post.",
-          reason: "campaign-paused",
-        },
-        { status: 409 },
-      );
-    }
-    post = managed.post;
-    // Side effects below (enqueue delay, reminders, warmup mint) use the SNAPPED
-    // slot, not the raw client time.
-    scheduledDate = managed.slot;
-    warmupMintVaUserId = managed.vaUserId;
-    warmupPreMin = managed.warmupPreMin;
-    warmupPostMin = managed.warmupPostMin;
-  } else {
-    post = await createScheduledPost(prisma, scheduledDate);
-  }
+  const post = await createScheduledPost(prisma, scheduledDate);
 
   await incrementPostUsage(userId!);
 
@@ -581,21 +519,7 @@ export async function POST(req: NextRequest) {
       // Warm-up reminder ~5 min before go-live (no-ops if the post is sooner
       // than that). Tells the user to warm up the accounts this post targets.
       await enqueuePostReminder(post.id, scheduledDate);
-      await scheduleVaWarmupRemindersForUltraPost(post.id, scheduledDate, userId!);
 
-      // Inc 9 (S.gap0): a VA-grid-managed NON-approval post occupies a VA grid
-      // slot but — unlike a brand-APPROVED post (minted later by
-      // dispatchUltraPost) — produced NO VaWarmupTask rows, so it was invisible
-      // to the VA runsheet AND the MISSED sweep. Mint the PRE/POST rows here
-      // (idempotent upsert on [scheduledPostId, kind]) so the structured warmup
-      // accountability covers it too. `warmupMintVaUserId` is set only for a
-      // managed row whose snap resolved a real VA context.
-      if (warmupMintVaUserId && warmupPreMin != null && warmupPostMin != null) {
-        await mintWarmupTasks(post.id, warmupMintVaUserId, scheduledDate, {
-          warmupPreMin,
-          warmupPostMin,
-        });
-      }
     }
 
     // Warmup is enqueued by the publish worker (the SINGLE authoritative
@@ -611,7 +535,7 @@ export async function POST(req: NextRequest) {
     // false (no warmup anywhere), and the "Cancel warmup" button / cancel
     // paths clear it (so the worker skips warmup too). It also drives the
     // "Cancel warmup" button visibility in the planner slideout.
-    const willScheduleWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts, planUser ?? undefined);
+    const willScheduleWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts);
 
     if (willScheduleWarmup) {
       await prisma.scheduledPost.update({

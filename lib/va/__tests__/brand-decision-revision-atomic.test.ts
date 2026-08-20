@@ -134,7 +134,6 @@ function scopedPost(over: Partial<ScopedApprovalPost> = {}): ScopedApprovalPost 
     description: "Nike cut",
     script: "hook/body/cta",
     scheduledAt: new Date("2026-07-10T15:00:00.000Z"),
-    ultraScriptDroppedAt: null,
     // Denormalized Campaign.brandId (owner directive 2026-07-10 — revision
     // iterations per brand). Defaults to a brand-sponsored post.
     campaignBrandId: "brand-1",

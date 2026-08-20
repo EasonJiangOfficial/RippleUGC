@@ -237,7 +237,7 @@ export async function enqueuePostReminder(
 }
 
 
-// ─── VA warmup reminder queue (ULTRA managed tier) ────────────────────────
+// ─── VA warmup reminder queue ─────────────────────────────────────────────
 // Delayed jobs notify the assigned VA to warm a creator's accounts before/after
 // each scheduled post. DISTINCT from the creator-facing post-reminder queue.
 

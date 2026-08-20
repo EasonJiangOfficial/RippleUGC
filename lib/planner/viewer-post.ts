@@ -76,7 +76,7 @@ export interface ViewerPlannerPost {
   readonly referenceVideoType: "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO" | null;
   readonly referenceVideoId: string | null;
   readonly referenceVideoSnapshot: unknown;
-  // ─── Editor timing (Ultra Inc 8, req F/H) — MONEY-FREE, all optional ──────
+  // ─── Editor timing — MONEY-FREE, all optional ────────────────────────────
   // ACCUMULATED net editing ms across every revision round + the accumulated
   // closed-break count (both stored on ScheduledPost, emitted by the editor
   // planner projection). `openBreak` is the currently OPEN break if the post is
@@ -87,9 +87,8 @@ export interface ViewerPlannerPost {
   readonly editBreakCount?: number | null;
   readonly openBreak?: { readonly id: string; readonly startedAt: string } | null;
   // ─── Durable revision note (owner directive 2026-07-10) — MONEY-FREE ─────
-  // The most recent PostRevisionEvent.note for this post (any source), so a
-  // non-Ultra direct-assigned editor sees WHY a cut was sent back, mirroring
-  // EditTask.revisionNote for the Ultra shared pool. Attached per-post by the
+  // The most recent PostRevisionEvent.note for this post (any source), so an
+  // assigned editor sees WHY a cut was sent back. Attached per-post by the
   // editor planner only (lib/editor/planner.ts), never by the pure
   // projection — undefined on the VA / creator boards.
   readonly latestRevisionNote?: string | null;

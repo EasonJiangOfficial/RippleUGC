@@ -124,13 +124,6 @@ describe("decideCreatorTrialGrant — NO-OP when already MAX-or-better / active 
     expect(d.reason).toBe("effective-plan-MAX");
   });
 
-  it("ULTRA user → no-op", () => {
-    const d = decideCreatorTrialGrant(user({ plan: "ULTRA" }), NOW);
-    expect(d.grant).toBe(false);
-    if (d.grant) throw new Error("expected no grant");
-    expect(d.reason).toBe("effective-plan-ULTRA");
-  });
-
   it("ADMIN user → no-op", () => {
     const d = decideCreatorTrialGrant(user({ plan: "ADMIN" }), NOW);
     expect(d.grant).toBe(false);

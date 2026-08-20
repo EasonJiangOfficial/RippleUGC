@@ -14,7 +14,6 @@ import { isRealStripeSubscriptionId } from "@/lib/plan";
 import { recordAlert } from "@/lib/alerts/record";
 import { applyReferralDiscountToCheckoutSessionParams } from "@/lib/referral/checkout-discount";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
-import { assertSelfServePlanCheckoutAllowed } from "@/lib/stripe/checkout-guard";
 
 const schema = z.object({
   tier: z.enum(["PRO", "MAX"]).default("PRO"),
@@ -56,13 +55,6 @@ export async function POST(req: NextRequest) {
     );
   }
   if (!user) return NextResponse.json({ error: "User not found" }, { status: 404 });
-
-  // ULTRA is operator-granted (apply-approved, above MAX) and never self-serve.
-  // Like ADMIN, an Ultra user must not reach checkout — a new PRO/MAX sub (or
-  // an in-place upgrade of a legacy sub below) would tangle their managed
-  // billing. Shared block (B1) so pricing/decision/* enforce it identically.
-  const ultraBlocked = assertSelfServePlanCheckoutAllowed(user);
-  if (ultraBlocked) return ultraBlocked;
 
   // Already at or above the requested paid tier. PRO can still upgrade to MAX.
   if (

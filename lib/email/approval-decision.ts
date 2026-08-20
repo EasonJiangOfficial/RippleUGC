@@ -77,7 +77,7 @@ export interface ApprovalDecisionEmailContent {
   readonly automatic: boolean;
   /**
    * True only when the post is genuinely brand-sponsored. Drives the reviewer
-   * footnote: a brand-sponsored post was reviewed by "a brand"; an ULTRA
+   * footnote: a brand-sponsored post was reviewed by "a brand"; a
    * creator's own / community post was reviewed by "your Ripple team" (the VA).
    */
   readonly hasBrand: boolean;
@@ -115,7 +115,7 @@ function detailsBlock(content: ApprovalDecisionEmailContent): string {
 /**
  * The reviewer's reason, in a quoted block — or the explicit "No reason
  * provided". The heading matches WHO reviewed: a brand-sponsored post shows
- * "Brand feedback"; an ULTRA creator's own / community post shows "Ripple team
+ * "Brand feedback"; a creator's own / community post shows "Ripple team
  * feedback" (the VA reviewed it, not a brand) — kept in lockstep with the
  * reviewer footnote.
  */

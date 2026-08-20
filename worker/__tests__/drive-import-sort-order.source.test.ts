@@ -15,8 +15,7 @@
  * WHY A SOURCE ASSERTION. worker/index.ts registers BullMQ Workers and cron
  * schedules at module top level, so it cannot be imported into a test process
  * — the repo's worker suites either MIRROR its blocks or pin the shipped file
- * with regex guards (destructive-sweep-and-retry-log.source.test.ts,
- * app/api/admin/ultra/*\/__tests__/lock-order.source.test.ts). A mirror would
+ * with regex guards (destructive-sweep-and-retry-log.source.test.ts). A mirror would
  * prove nothing here: the defect IS a missing key in the shipped literal.
  *
  * The app-side Drive batch importer that used to be the twin of this

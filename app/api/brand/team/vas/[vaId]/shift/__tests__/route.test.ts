@@ -53,7 +53,7 @@ vi.mock("@/lib/org/nav-feature-guard", () => ({
 }));
 
 import { GET, PUT } from "../route";
-import { buildShiftProfile } from "@/lib/ultra/schedule-context";
+import { buildShiftProfile } from "@/lib/va/shift-profile";
 
 const BRAND_ID = "brand-1";
 const BRAND2_ID = "brand-2";

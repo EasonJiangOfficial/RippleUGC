@@ -221,13 +221,9 @@ async function runDailySync(
   // inspiration source (PublicCreator → refreshTargets → RefreshTarget →
   // campaignLinks → CampaignRefreshLink → campaign; "active" = not
   // soft-archived, not a master/template campaign). This predicate is
-  // DELIBERATELY PLAN-AGNOSTIC, not a mirror of
-  // lib/ultra/script-drop.ts::runUltraScriptDrop's own (stricter) campaign
-  // filter — see ELIGIBLE_CAMPAIGN_LINK_WHERE's doc comment in
-  // lib/popular-creator-sync.ts for why (short version: there are zero
-  // ULTRA-plan campaigns in prod today, so mirroring script-drop's filter
-  // exactly would select zero creators and make this a no-op; today's
-  // campaign-linked creators serve brand-tier inspiration surfaces). A
+  // DELIBERATELY PLAN-AGNOSTIC — see ELIGIBLE_CAMPAIGN_LINK_WHERE's doc
+  // comment in lib/popular-creator-sync.ts for why (today's campaign-linked
+  // creators serve brand-tier inspiration surfaces). A
   // soft-archived/master campaign keeps its CampaignRefreshLink row alive
   // (only a hard delete cascades), so a naive "linked to ANY campaign" check
   // would daily-scrape creators whose only link is dead weight. See

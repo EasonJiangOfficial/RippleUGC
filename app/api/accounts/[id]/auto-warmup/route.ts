@@ -14,7 +14,6 @@ import {
   type EffectivePlanUser,
   type Plan,
 } from "@/lib/plan";
-import { isBotWarmupAllowed } from "@/lib/posts/warmup-gate";
 import { WARMUP_FEATURE_ENABLED } from "@/lib/feature-flags";
 
 const schema = z.object({
@@ -70,18 +69,6 @@ export async function PATCH(
       });
       if (!user) {
         return NextResponse.json({ error: "User not found" }, { status: 404 });
-      }
-
-      if (!isBotWarmupAllowed(user as EffectivePlanUser)) {
-        return NextResponse.json(
-          {
-            error:
-              user.plan === "ULTRA"
-                ? "Auto warmup on Ultra is handled by your dedicated account manager."
-                : "Auto warmup is available on Pro and Max plans.",
-          },
-          { status: 403 },
-        );
       }
 
       const plan = effectivePlan(user as EffectivePlanUser);

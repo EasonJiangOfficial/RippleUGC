@@ -68,7 +68,6 @@ const PUBLISH_TARGET_SPACING_MS = (() => {
 })();
 import {
   getNextScheduleTime,
-  getNextScheduleTimeForVA,
   parseCustomTimes,
   startOfDayInstant,
   slotKey,
@@ -76,23 +75,12 @@ import {
 import {
   driveImportSkipAlertMessage,
   driveWatchFolderLabel,
-  isUltraCreator,
   resolveDriveImportFolderId,
-  resolveRawPollFolderId,
-  resolveVaWorkingHours,
-  type VaWorkingHours,
 } from "@/lib/drive/va-working-hours";
 import {
   evaluateDriveWatchPlan,
   driveWatchPlanSkipMessage,
 } from "@/lib/drive/plan-gate";
-import {
-  signalRawFootageArrived,
-  restampFootageReadyForCreator,
-  filterNewRawFiles,
-  nextRawCursor,
-  type RawDriveFileMeta,
-} from "@/lib/editor/raw-footage-signal";
 import {
   claimMatchingOpenSlot,
   resolveFillHashtags,
@@ -107,8 +95,6 @@ import {
   stripDriveFilenameExtension,
 } from "@/lib/drive/auto-caption";
 import { isDriveFileDedupeViolation } from "@/lib/drive/ready-import";
-import { importUltraReadyFile, type UltraReadyImportResult } from "@/lib/drive/ready-attach";
-import { recoverFromReadyImportThrow } from "@/lib/ultra/ready-import-recovery";
 import {
   buildDriveTargetSeeds,
   type DriveTargetSeed,
@@ -150,7 +136,6 @@ import type {
   PublishJobData,
   MatchJobData,
   PostReminderJobData,
-  VaWarmupReminderJobData,
 } from "@/lib/queue";
 import {
   postQueue,
@@ -245,15 +230,6 @@ import { runCreatorReminderEmails } from "./creator-reminder-emails";
 import { runDailyDiscordDigest } from "./daily-discord-digest";
 import { generateDailyWarmupTasks } from "@/lib/va/warmup-queue";
 import { markMissedWarmupTasks } from "@/lib/va/warmup-missed-sweep";
-import { mintPoolTasksForOpenUltraRows } from "@/lib/editor/pool-mint";
-import { sweepStalePoolTasks } from "@/lib/editor/stale-nudge";
-import {
-  processVaWarmupReminderJob,
-  enqueueVaPostWarmupReminderAfterPublish,
-  scheduleVaWarmupRemindersForUltraPost,
-} from "@/lib/va/warmup-reminder";
-import { runUltraScriptDrop } from "./ultra-script-drop";
-import { runUltraLateRollover } from "@/lib/ultra/late-rollover";
 import { runBackfillMirrorThumbnails } from "@/scripts/backfill-mirror-thumbnails";
 
 import {
@@ -763,8 +739,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
 
     // Auto-warmup bot removed (owner decision 2026-07-12: VAs do warmups, not a
     // bot). The publish worker no longer enqueues pre-post warmup sessions or
-    // blocks on them; ULTRA VA warmup reminders are handled below via
-    // scheduleVaWarmupRemindersForUltraPost / the va-warmup-reminder queue.
+    // blocks on them.
 
     // Atomic claim (architecture P0-1 / scenarios P0-1): flip the post to
     // PUBLISHING only from a not-yet-finished state, gated on publishJobId.
@@ -1536,19 +1511,8 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
     //    Notification.dedupeKey) and never throws.
     await runPublishOutcomeEffects(scheduledPostId, finalStatus);
 
-    // ULTRA: notify the assigned VA to warm accounts after publish.
-    try {
-      await enqueueVaPostWarmupReminderAfterPublish(
-        scheduledPostId,
-        post.userId,
-      );
-    } catch (e) {
-      console.error("[worker] Failed to enqueue VA post-warmup reminder:", e);
-    }
-
     // Post-post auto-warmup bot removed (owner decision 2026-07-12: VAs do
-    // warmups). The ULTRA VA post-warmup reminder is enqueued above via
-    // enqueueVaPostWarmupReminderAfterPublish.
+    // warmups).
   },
   ),
   // stalledInterval bumped from 5min → 10min (effective stalled threshold is
@@ -1902,52 +1866,6 @@ if (roles.has("warmup")) cron.schedule("* * * * *", () => {
   });
 });
 if (roles.has("warmup")) console.log("[va-warmup-missed-sweep] cron registered (every 60s)");
-
-// ─── ULTRA editor POOL: mint sweep + stale nudge (Inc 6b) ────────────────────
-//
-// mint: the RAW-arrival hook — mints an AVAILABLE EditTask per open Ultra script
-// row (idempotent, P2002-safe) and alerts the org's pool editors. The canonical
-// trigger is a metadata-only Drive RAW poll (Inc-8 plumbing); until then it
-// opens tasks for open Ultra rows (the editor pairs clip↔row on their board).
-// stale: claimed >6h → editor reminder; unclaimed >2h → admin alert. Both are
-// GLOBAL system sweeps riding EditTask indexes; run every 5 minutes.
-if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
-  void safeWithCronLock("editor-pool-mint", 5 * 60 * 1000, async () => {
-    const summary = await mintPoolTasksForOpenUltraRows();
-    if (summary.minted > 0) {
-      console.log(`[cron] editor-pool-mint: ${summary.minted} task(s) minted`);
-    }
-  });
-});
-if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
-  void safeWithCronLock("editor-pool-stale-sweep", 5 * 60 * 1000, async () => {
-    const summary = await sweepStalePoolTasks();
-    if (summary.nudged > 0 || summary.unclaimedStale > 0) {
-      console.log(
-        `[cron] editor-pool-stale-sweep: ${summary.nudged} nudged, ${summary.unclaimedStale} unclaimed>2h`,
-      );
-    }
-  });
-});
-if (roles.has("housekeeping")) console.log("[editor-pool] mint + stale-sweep crons registered (every 5m)");
-
-// ─── ULTRA LATE rollover + admin backlog alert (Inc 5b) ──────────────────────
-//
-// Marks unfilmed Ultra script rows LATE once their VA-tz film day has ended (so
-// yesterday's misses never consume today's script-drop quota — the deficit count
-// excludes isLate rows) and fires a per-creator admin alert at ≥3 LATE-unfilmed
-// rows. Prisma-only lib logic (never worker imports); run every 5 minutes.
-if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
-  void safeWithCronLock("ultra-late-backlog-sweep", 5 * 60 * 1000, async () => {
-    const summary = await runUltraLateRollover();
-    if (summary.markedLate > 0 || summary.alertsFired > 0) {
-      console.log(
-        `[cron] ultra-late-backlog-sweep: ${summary.markedLate} marked LATE, ${summary.alertsFired} backlog alert(s)`,
-      );
-    }
-  });
-});
-if (roles.has("housekeeping")) console.log("[ultra-late-backlog] sweep cron registered (every 5m)");
 
 // ─── Dead-thumbnail confirmation backfill (2026-07-24) ──────────────────────
 //
@@ -2502,31 +2420,6 @@ if (roles.has("warmup")) cron.schedule("15 8 * * *", () => {
       );
     } catch (err) {
       console.error("[cron] va-warmup-queue error:", err);
-    }
-  });
-});
-
-// ─── Ultra daily script-drop — runs daily at 07:00 UTC ───────────────────────
-// Drops real transcript/caption scripts into the planner for ULTRA creators.
-// Idempotent via ScheduledPost.ultraScriptDroppedAt + day-keyed email outbox.
-if (roles.has("housekeeping")) cron.schedule("0 7 * * *", () => {
-  void safeWithCronLock("ultra-script-drop", 10 * 60 * 1000, async () => {
-    try {
-      const summary = await runUltraScriptDrop();
-      console.log(
-        `[cron] ultra-script-drop: ${summary.rowsCreated} row(s) for ${summary.creators} creator(s) ` +
-          `(${summary.campaigns} campaign(s), ${summary.emailsEnqueued} email(s), ` +
-          `${summary.skippedNoInspiration} skipped-no-inspiration)`,
-      );
-    } catch (err) {
-      console.error("[cron] ultra-script-drop error:", err);
-      await recordAlert({
-        severity: "ERROR",
-        source: ALERT_SOURCES.WORKER_PROCESS,
-        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
-        message: err instanceof Error ? err.message : String(err),
-        error: err,
-      });
     }
   });
 });
@@ -3854,19 +3747,6 @@ const driveWatchWorker = roles.has("scrape") ? new Worker(
           authFailedFolders++;
         }
       }
-      // RAW-arrival footage signal (Ultra) — rides THIS same folder iteration
-      // (no sibling repeatable job → no duplicate token handling). Kept in its
-      // OWN try/catch and AFTER the READY import so a RAW-poll failure can never
-      // break the import path, and it still runs when READY import fail-closes
-      // (e.g. no readyFolderId): footage in RAW must ping editors regardless.
-      try {
-        await pollRawFolderForFootage(folder);
-      } catch (err) {
-        const message = err instanceof Error ? err.message : "Unknown error";
-        console.error(
-          `[drive-watch] RAW footage-signal error for folder "${folder.folderName}" (${folder.id}): ${message}`
-        );
-      }
     }
 
     // Always state the outcome in the SAME line an operator already greps for,
@@ -3993,20 +3873,6 @@ const postReminderWorker = roles.has("publish") ? new Worker<PostReminderJobData
 
 if (postReminderWorker) attachWorkerEventAlerts(postReminderWorker, ALERT_SOURCES.POST_REMINDER);
 
-// ─── VA warmup reminder worker (ULTRA managed tier) ─────────────────────────
-const vaWarmupReminderWorker = roles.has("publish") ? new Worker<VaWarmupReminderJobData, void>(
-  "va-warmup-reminder",
-  withWorkerAlerts<VaWarmupReminderJobData, void>(
-    { source: ALERT_SOURCES.VA_WARMUP_REMINDER },
-    async (job) => {
-      const { scheduledPostId, kind } = job.data;
-      await processVaWarmupReminderJob(scheduledPostId, kind);
-    },
-  ),
-  { connection: getRedisConnection(), concurrency: 5 },
-) : null;
-if (vaWarmupReminderWorker) attachWorkerEventAlerts(vaWarmupReminderWorker, ALERT_SOURCES.VA_WARMUP_REMINDER);
-
 
 type DriveWatchFolderWithRelations = Awaited<
   ReturnType<typeof prisma.driveWatchFolder.findMany>
@@ -4027,94 +3893,13 @@ type DriveWatchFolderWithRelations = Awaited<
   };
 };
 
-interface VaDriveScheduleContext {
-  timezone: string;
-  workingHours: VaWorkingHours;
-  /**
-   * ALL the VA's reserved instants (every managed creator/campaign). Used for
-   * the VA-wide minute double-book guard. Mutable — grows as this poll tick
-   * schedules more posts.
-   */
-  vaGlobalScheduled: Date[];
-  /**
-   * ONLY this campaign's reserved instants (a subset of vaGlobalScheduled).
-   * Used for the per-campaign daily cap (Inc 5b cap-starvation split). Mutable.
-   */
-  campaignOccupied: Date[];
-}
-
-async function loadVaDriveScheduleContext(
-  creatorUserId: string,
-  campaignId: string,
-  now: Date,
-): Promise<VaDriveScheduleContext> {
-  const assignment = await prisma.vaAssignment.findUnique({
-    where: { creatorUserId },
-    select: { vaUserId: true },
-  });
-  const { timezone, workingHours } = resolveVaWorkingHours(null);
-
-  const managedCreatorIds = assignment
-    ? (
-        await prisma.vaAssignment.findMany({
-          where: { vaUserId: assignment.vaUserId },
-          select: { creatorUserId: true },
-        })
-      ).map((row) => row.creatorUserId)
-    : [creatorUserId];
-
-  const vaTodayStart = startOfDayInstant(now, timezone);
-  const occupyingStatuses = ["SCHEDULED", "PENDING_APPROVAL", "PUBLISHING"] as const;
-
-  // VA-GLOBAL: every managed creator/campaign — the VA-wide double-book set.
-  const vaGlobalRows = await prisma.scheduledPost.findMany({
-    where: {
-      userId: { in: managedCreatorIds },
-      status: { in: [...occupyingStatuses] },
-      scheduledAt: { gte: vaTodayStart },
-    },
-    select: { scheduledAt: true },
-  });
-
-  // CAMPAIGN-SCOPED: the SAME query narrowed to THIS campaign — the per-campaign
-  // cap set. Never derived from the VA-global set (Inc 5b: no merged set).
-  const campaignRows = await prisma.scheduledPost.findMany({
-    where: {
-      userId: { in: managedCreatorIds },
-      campaignId,
-      status: { in: [...occupyingStatuses] },
-      scheduledAt: { gte: vaTodayStart },
-    },
-    select: { scheduledAt: true },
-  });
-
-  return {
-    timezone,
-    workingHours,
-    vaGlobalScheduled: vaGlobalRows.map((row) => row.scheduledAt),
-    campaignOccupied: campaignRows.map((row) => row.scheduledAt),
-  };
-}
-
 function resolveDriveNextScheduleTime(args: {
   folder: DriveWatchFolderWithRelations;
-  isUltra: boolean;
-  vaContext: VaDriveScheduleContext | null;
   lastScheduledAt: Date;
   scheduledTodayCount: number;
   occupiedSlotKeys: ReadonlySet<number>;
   now: Date;
 }): Date | null {
-  if (args.isUltra && args.vaContext) {
-    return getNextScheduleTimeForVA({
-      timezone: args.vaContext.timezone,
-      workingHours: args.vaContext.workingHours,
-      dailyVideos: args.folder.campaign.dailyVideos,
-      now: args.now,
-      vaGlobalScheduled: args.vaContext.vaGlobalScheduled,
-      campaignOccupied: args.vaContext.campaignOccupied,
-    });
-  }
   return getNextScheduleTime(
     args.folder.customTimes,
     args.folder.scheduleInterval,
@@ -4129,8 +3914,6 @@ function resolveDriveNextScheduleTime(args: {
 }
 
 function trackDriveScheduledTime(args: {
-  isUltra: boolean;
-  vaContext: VaDriveScheduleContext | null;
   scheduleTime: Date;
   tz: string | null;
   todayStart: Date;
@@ -4141,15 +3924,6 @@ function trackDriveScheduledTime(args: {
   const nextLast = new Date(
     Math.max(args.lastScheduledAt.getTime(), args.scheduleTime.getTime()),
   );
-  if (args.isUltra && args.vaContext) {
-    // The just-scheduled row belongs to BOTH the VA (global) and THIS campaign.
-    args.vaContext.vaGlobalScheduled.push(args.scheduleTime);
-    args.vaContext.campaignOccupied.push(args.scheduleTime);
-    return {
-      lastScheduledAt: nextLast,
-      scheduledTodayCount: args.scheduledTodayCount,
-    };
-  }
   args.occupiedSlotKeys.add(slotKey(args.scheduleTime));
   let scheduledTodayCount = args.scheduledTodayCount;
   if (
@@ -4159,112 +3933,6 @@ function trackDriveScheduledTime(args: {
     scheduledTodayCount++;
   }
   return { lastScheduledAt: nextLast, scheduledTodayCount };
-}
-
-/**
- * The ULTRA RAW-arrival footage signal — a METADATA-ONLY poll of the creator's
- * Drive RAW inbox that auto-populates the editor pool when raw footage lands.
- * NEVER downloads, imports, or creates a Video row from a RAW file (the
- * never-import-raw invariant): it lists file metadata only, and on NEW files
- * hands off to lib/editor/raw-footage-signal (mint → stamp footageReadyAt →
- * notify the creator's editors → orphan alert).
- *
- * Guards (all fail-soft, all skip silently — a mis-configured/idle folder must
- * not error): non-Ultra creator, no/blank rawFolderId, or a rawFolderId that
- * aliases the main or READY folder → skip (resolveRawPollFolderId). Missing
- * Drive tokens → skip. New-file detection keys off DriveWatchFolder.rawCursorAt:
- * files with createdTime > cursor are new; the cursor advances to the listing's
- * high-water mark AFTER a successful signal (so a signal failure re-processes
- * next tick — safe, the downstream is idempotent).
- *
- * LATE-MINT backstop (Inc F1): the cursor gate above can go permanently empty
- * (every file already seen) while a script row dropped AFTER footage arrived
- * still needs the signal — its task is minted footageReadyAt=null by the
- * periodic sweep, and the newFiles-gated path below would never fire again for
- * it. So EVERY tick whose listing is non-empty (regardless of newFiles/cursor)
- * also runs {@link restampFootageReadyForCreator}, which stamps+notifies only
- * this creator's still-null live tasks (idempotent: null-guard + notify-dedupe,
- * same as the first-arrival path) — no mint, no orphan alert. An empty listing
- * short-circuits above this, so a tick with zero live files stamps nothing.
- */
-async function pollRawFolderForFootage(
-  folder: DriveWatchFolderWithRelations,
-): Promise<void> {
-  const isUltra = isUltraCreator(folder.user.plan);
-  const rawFolderId = resolveRawPollFolderId(folder, isUltra);
-  if (!rawFolderId) return; // not Ultra, or RAW unset/aliases main/READY
-
-  if (!folder.driveAccessToken || !folder.driveRefreshToken) return;
-
-  const label = `[drive-watch] [${driveWatchFolderLabel(folder)}] [raw]`;
-  const accessToken = await getValidDriveAccessToken(folder.id);
-
-  // Metadata-only listing of the RAW inbox — mirrors the READY listing shape
-  // (same fields/paging) but NEVER downloads. Video files only (mime OR ext).
-  const collected: DriveFile[] = [];
-  let pageToken: string | undefined;
-  let pages = 0;
-  do {
-    const params = new URLSearchParams({
-      q: `'${rawFolderId}' in parents and trashed = false`,
-      fields: "nextPageToken,files(id,name,mimeType,size,createdTime,webContentLink)",
-      orderBy: "createdTime",
-      pageSize: "1000",
-      includeItemsFromAllDrives: "true",
-      supportsAllDrives: "true",
-    });
-    if (pageToken) params.set("pageToken", pageToken);
-
-    const driveRes = await fetch(
-      `https://www.googleapis.com/drive/v3/files?${params.toString()}`,
-      { headers: { Authorization: `Bearer ${accessToken}` } },
-    );
-    if (!driveRes.ok) {
-      const errBody = await driveRes.text();
-      throw new Error(`Drive RAW API error ${driveRes.status}: ${errBody}`);
-    }
-    const driveData = await driveRes.json();
-    for (const f of (driveData.files ?? []) as DriveFile[]) collected.push(f);
-    pageToken = driveData.nextPageToken;
-    pages += 1;
-  } while (pageToken && pages < 20);
-
-  const rawFiles: RawDriveFileMeta[] = collected
-    .filter((f) => isVideoFile(f.name, f.mimeType))
-    .map((f) => ({ id: f.id, createdTime: f.createdTime }));
-
-  if (rawFiles.length === 0) return; // empty inbox → nothing to signal, stamp, or advance
-
-  // Re-stamp sweep — ground truth is the CURRENT (non-empty) listing, not the
-  // cursor. Runs on EVERY tick reaching this point, independent of newFiles
-  // below, so a late-minted task (row dropped after the cursor already passed
-  // every file) still gets stamped+notified. See the function doc: no mint, no
-  // orphan alert, and re-running it once everything is stamped is a no-op.
-  await restampFootageReadyForCreator({ creatorUserId: folder.userId });
-
-  const cursor = folder.rawCursorAt ? new Date(folder.rawCursorAt) : null;
-  const newFiles = filterNewRawFiles(rawFiles, cursor);
-  if (newFiles.length === 0) return; // all already seen → cursor unchanged, nothing else to do
-
-  console.log(
-    `${label} ${rawFiles.length} raw video(s), ${newFiles.length} new since cursor — signalling footage-ready`,
-  );
-
-  // Hand off to the (idempotent) mint/stamp/notify/orphan logic, THEN advance the
-  // cursor. Ordering matters: if the signal throws, the cursor is NOT advanced, so
-  // the files are re-processed next tick (all downstream writes are idempotent).
-  await signalRawFootageArrived({
-    creatorUserId: folder.userId,
-    newFileCount: newFiles.length,
-    driveWatchFolderId: folder.id,
-    campaignId: folder.campaignId,
-  });
-
-  const advanced = nextRawCursor(rawFiles, cursor);
-  await prisma.driveWatchFolder.update({
-    where: { id: folder.id },
-    data: { rawCursorAt: advanced },
-  });
 }
 
 async function processDriveWatchFolder(
@@ -4280,28 +3948,23 @@ async function processDriveWatchFolder(
   // imports stopped. The watch row is left completely intact (no delete, no
   // column mutation), so a re-upgrade resumes imports on the next tick with no
   // reprovisioning. Placed FIRST so a lapsed owner never reaches Drive I/O.
-  // ULTRA/ADMIN pass through effectivePlan as-is, so the Ultra path is
-  // unaffected (and demoteUltraDriveFolders still handles its raw-footage case).
   const planDecision = evaluateDriveWatchPlan(folder.user);
   if (!planDecision.allowed) {
     console.warn(`${label} ${driveWatchPlanSkipMessage(folder, planDecision)}`);
     return;
   }
 
-  const isUltra = isUltraCreator(folder.user.plan);
-  const importFolderId = resolveDriveImportFolderId(folder, isUltra);
+  const importFolderId = resolveDriveImportFolderId(folder);
 
-  // FAIL-CLOSED (Inc 8 + raw-guard): never import from a folder KNOWN to be the
-  // RAW inbox, the one folder the importer must never touch. resolveDriveImport
-  // returns null when the config is unsafe — no READY folder, or a READY folder
-  // that aliases the RAW/main folder — for ULTRA *and* for a downgraded creator
-  // whose config still knows about a RAW inbox (Path 2: a routine admin plan
-  // change flips User.plan off ULTRA while folderId still points at raw
-  // footage). Alert admin (deduped per folder) with a message that names WHICH
+  // FAIL-CLOSED (raw-guard): never import from a folder KNOWN to be the RAW
+  // inbox, the one folder the importer must never touch. resolveDriveImport
+  // returns null when the config is unsafe — a config that knows about a RAW
+  // inbox but has no READY folder, or a READY folder that aliases the RAW one.
+  // Alert admin (deduped per folder) with a message that names WHICH
   // misconfiguration it is, and skip until it is fixed.
   if (!importFolderId) {
     const message =
-      driveImportSkipAlertMessage(folder, isUltra) ??
+      driveImportSkipAlertMessage(folder) ??
       `drive-watch folder "${driveWatchFolderLabel(folder)}" — auto-import paused (fail-closed).`;
     console.warn(`${label} ${message}`);
     await recordAlert({
@@ -4435,17 +4098,13 @@ async function processDriveWatchFolder(
   // + client auto-heal populate it for existing folders.
   const now = new Date();
   const tz = folder.timezone;
-  const vaContext = isUltra
-    ? await loadVaDriveScheduleContext(folder.userId, folder.campaignId, now)
-    : null;
   const slots = parseCustomTimes(folder.customTimes);
-  const isCustomMode = !isUltra && slots.length > 0;
+  const isCustomMode = slots.length > 0;
   // Interval mode: no custom times, an interval configured. It now consults
   // occupiedSlotKeys like custom mode (owner decision 2026-07-16) so an
   // occupied interval slot advances to the next free one and cross-poll
   // continuation re-reads today's rows and continues the sequence.
   const isIntervalMode =
-    !isUltra &&
     slots.length === 0 &&
     !!folder.scheduleInterval &&
     folder.scheduleInterval > 0;
@@ -4520,14 +4179,7 @@ async function processDriveWatchFolder(
         folder.youtubeMadeForKids !== null &&
         folder.youtubeMadeForKids !== undefined),
   );
-  // NON-Ultra ONLY bails here (the spend guardrail). ULTRA folders MUST NOT skip
-  // on publishability (Inc 8 fix): an Ultra READY file has to be downloaded +
-  // imported (dedupe marker set) and run through the RUGC match→attach/hold path
-  // regardless — Ultra rows are held at PENDING_APPROVAL and only receive real
-  // posting targets when the VA approves (dispatchUltraPost), so publishability
-  // at import time is irrelevant. Skipping would make the READY file invisible:
-  // never imported/deduped, never held/alerted.
-  if (shouldSkipPollForNoPublishableTargets({ anyPublishable, isUltra })) {
+  if (shouldSkipPollForNoPublishableTargets({ anyPublishable })) {
     console.warn(
       `${label} ${files.length} new file(s) found but NO selected account is publishable with the folder's current settings — skipping download until TikTok privacy / YouTube made-for-kids defaults are configured.`,
     );
@@ -4666,79 +4318,6 @@ async function processDriveWatchFolder(
         label,
       );
 
-      // ── ULTRA READY import: RUGC code match FIRST (Inc 8) ──────────────
-      // An Ultra READY export is matched to its script row by the anchored
-      // RUGC-<code> filename prefix and attached in ONE guarded transaction:
-      // videoId + PENDING_APPROVAL + FEEDBACK/DONE (the exact state the VA
-      // approval queue expects) + the idempotent EditTask SUBMITTED flip.
-      // NEVER scheduled and NEVER a publish job here (rail B9 — dispatch
-      // happens only at VA approval via dispatchUltraPost). Any fail-closed
-      // hold keeps the imported Video (dedupe marker) but attaches nothing
-      // and alerts admin + the assigned VA. Ultra files never fall through
-      // to the legacy caption fill / new-row paths below; non-Ultra folders
-      // keep byte-identical legacy behavior.
-      if (isUltra) {
-        const ultraSeeds = buildDriveTargetSeeds(
-          folder,
-          postToAccounts,
-          "PENDING_APPROVAL",
-          youtubeTitle,
-          label,
-        );
-        let readyResult: UltraReadyImportResult;
-        try {
-          readyResult = await importUltraReadyFile({
-            videoId: video.id,
-            fileName: file.name,
-            folderId: folder.id,
-            creatorUserId: folder.userId,
-            campaignId: folder.campaignId,
-            campaignDefaultHashtags: folder.campaign.defaultHashtags,
-            captionMode: folder.captionMode,
-            customCaption: folder.customCaption,
-            targetSeeds: ultraSeeds,
-            now,
-          });
-        } catch (err) {
-          // importUltraReadyFile records + returns every fail-closed hold, so a
-          // THROW is a genuine runtime error. The one we can auto-recover is a
-          // Postgres DEADLOCK: the attach locks ScheduledPost→EditTask while the
-          // editor pool-submit locks EditTask→ScheduledPost, so a concurrent run
-          // on the SAME (post, task) can deadlock and Postgres aborts this side
-          // (P2034 / 40P01). If we merely logged, the Video + (userId,driveFileId)
-          // dedupe marker created above would survive → every future poll skips
-          // the file → the delivery strands silently with no hold/alert.
-          // recoverFromReadyImportThrow handles ONLY the transient conflict: it
-          // records a WARN alert and deletes the Video (freeing the marker) so the
-          // next poll re-imports and re-attaches cleanly. Any other error rethrows
-          // to the per-file catch (Video + marker kept; file stays held).
-          const recovery = await recoverFromReadyImportThrow({
-            error: err,
-            videoId: video.id,
-            storagePath,
-            fileName: file.name,
-            folderId: folder.id,
-            campaignId: folder.campaignId,
-            creatorUserId: folder.userId,
-          });
-          if (recovery.kind === "rethrow") throw err;
-          console.warn(
-            `${label} DEADLOCK while attaching "${file.name}" — recorded a hold and cleaned up video ${video.id}; the next poll will re-import and re-attach`,
-          );
-          continue;
-        }
-        if (readyResult.outcome === "attached") {
-          console.log(
-            `${label} Attached "${file.name}" to script row ${readyResult.postId} → VA approval queue (PENDING_APPROVAL)`,
-          );
-        } else {
-          console.warn(
-            `${label} HELD "${file.name}" (${readyResult.reason}) — video ${video.id} imported but NOT attached; see the DRIVE_READY_UNMATCHED_IMPORT alert`,
-          );
-        }
-        continue;
-      }
-
       // ── Drive fills your plan ──────────────────────────────────────────
       // BEFORE creating a new row, try to attach this video to the OPEN
       // planned slot whose caption MATCHES this file's title — a real
@@ -4748,8 +4327,6 @@ async function processDriveWatchFolder(
       // because nothing is publishable.
       const filled = await fillPlannedSlot({
         folder,
-        isUltra,
-        vaContext,
         videoId: video.id,
         storagePath,
         fileName: file.name,
@@ -4774,8 +4351,6 @@ async function processDriveWatchFolder(
         // can land before rows allocated later in the chain, and rewinding
         // would re-issue their slots.
         ({ lastScheduledAt, scheduledTodayCount } = trackDriveScheduledTime({
-          isUltra,
-          vaContext,
           scheduleTime: filled.scheduledAt,
           tz,
           todayStart,
@@ -4803,8 +4378,6 @@ async function processDriveWatchFolder(
       // Calculate schedule time
       const scheduleTime = resolveDriveNextScheduleTime({
         folder,
-        isUltra,
-        vaContext,
         lastScheduledAt,
         scheduledTodayCount,
         occupiedSlotKeys,
@@ -5022,8 +4595,6 @@ async function processDriveWatchFolder(
 
       // Track for the next file in this batch.
       ({ lastScheduledAt, scheduledTodayCount } = trackDriveScheduledTime({
-        isUltra,
-        vaContext,
         scheduleTime,
         tz,
         todayStart,
@@ -5097,8 +4668,6 @@ const driveSlotFillStore: SlotFillStore = {
  */
 async function fillPlannedSlot(args: {
   folder: DriveWatchFolderWithRelations;
-  isUltra: boolean;
-  vaContext: VaDriveScheduleContext | null;
   videoId: string;
   /** Storage path of the just-uploaded video (freed if the fill rolls back). */
   storagePath: string;
@@ -5170,8 +4739,6 @@ async function fillPlannedSlot(args: {
     if (resolveFillSchedule(claimed.scheduledAt, args.now) === "move") {
       const next = resolveDriveNextScheduleTime({
         folder,
-        isUltra: args.isUltra,
-        vaContext: args.vaContext,
         lastScheduledAt: args.lastScheduledAt,
         scheduledTodayCount: args.scheduledTodayCount,
         occupiedSlotKeys: args.occupiedSlotKeys,
@@ -5429,11 +4996,6 @@ async function dispatchDriveImportedPost(args: {
     // the ~5-min-before warm-up reminder so Drive auto-scheduled posts get
     // the same nudge instead of silently skipping it.
     await enqueuePostReminder(post.id, scheduleTime);
-    await scheduleVaWarmupRemindersForUltraPost(
-      post.id,
-      scheduleTime,
-      post.userId,
-    );
   }
 }
 
