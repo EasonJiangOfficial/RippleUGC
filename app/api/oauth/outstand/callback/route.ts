@@ -23,8 +23,9 @@
  * moves its still-unpublished targets onto this one. Read that module for the
  * matching rule and what it deliberately does not catch.
  */
-import type { NextRequest } from "next/server";
+import { after, type NextRequest } from "next/server";
 import { requestOutstandHistoryImport } from "@/lib/providers/outstand-import";
+import { syncOutstandPosts } from "@/lib/providers/outstand";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
@@ -223,6 +224,60 @@ export async function GET(req: NextRequest) {
         err instanceof Error ? err.message : err,
       );
     }
+
+    // ── DELIVER THE POSTS NOW ───────────────────────────────────────────────
+    // Queueing the import above is not ingest. Outstand crawls server-side over
+    // minutes and then fires `import.completed`; until something calls
+    // `syncPosts`, the accounts page reads "0 posts". Two independent things
+    // were leaving it there: the hourly refresh rotates a fleet-sized budget so
+    // a brand-new account waits its turn, and an `import.completed` that cannot
+    // be attributed ingests nothing at all.
+    //
+    // ORDERING — why a sync HERE, after the queue, and not instead of it:
+    // this sync collects everything Outstand ALREADY holds for the account. On
+    // a first-ever connect that is little or nothing, and the webhook does the
+    // real work minutes later. But on a RECONNECT — the case the owner actually
+    // reported — the catalogue is already sitting there from a previous import
+    // and this delivers all of it immediately. Account i5zVB is exactly that:
+    // import RP8Hd completed with 191 posts and Ripple held 0 of them.
+    //
+    // `recentDays: null` because this is the full back catalogue, not the
+    // 14-day recurring refresh.
+    //
+    // `after()`, not `await` and not a bare promise:
+    //   - a 191-post sync measured ~1.2s per analytics call, so it runs for
+    //     minutes; no creator waits on that for their redirect;
+    //   - a fire-and-forget promise is killed the moment the redirect is
+    //     returned, truncating the sync mid-loop. That exact failure mode is
+    //     already documented in the YouTube callback, where it left freshly
+    //     connected channels reading "0 posts".
+    // It can never fail the connect: the response is already decided below.
+    // ponytail: no `maxDuration` set — the repo sets none anywhere, including
+    // the YouTube callback that already does a full-history sync in `after()`,
+    // so this inherits the platform default. A 191-post account needs ~4 min at
+    // ~1.2s per analytics call and WILL be cut short. That is safe rather than
+    // lossy: every post is upserted as it is processed, so a truncated run
+    // leaves real rows behind and the import webhook plus the hourly refresh
+    // converge on the rest. Set `export const maxDuration = 300` here (and on
+    // the webhook route) if partial first paints turn out to matter.
+    after(async () => {
+      try {
+        const { synced } = await syncOutstandPosts(saved, {
+          recentDays: null,
+        });
+        console.log(
+          `[outstand/callback] connect-time sync account=${saved.id} ` +
+            `synced=${synced} PlatformPost row(s)`,
+        );
+      } catch (err) {
+        console.error(
+          `[outstand/callback] connect-time sync FAILED for account ${saved.id} ` +
+            `— the connect itself succeeded. The import webhook and the hourly ` +
+            `refresh both still cover this account. Cause:`,
+          err instanceof Error ? err.message : err,
+        );
+      }
+    });
 
     const successUrl = campaignId
       ? `${origin}/campaigns/${campaignId}?success=${platformSlug}`

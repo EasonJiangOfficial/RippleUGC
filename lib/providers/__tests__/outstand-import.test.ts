@@ -59,9 +59,6 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 import {
-  IMPORT_WINDOW_DAYS,
-  IMPORT_MAX_POSTS,
-  buildImportWindow,
   queueOutstandHistoryImport,
   requestOutstandHistoryImport,
   applyOutstandImportEvent,
@@ -134,23 +131,10 @@ afterEach(() => {
   delete process.env.OUTSTAND_API_BASE;
 });
 
-// ─── The 30-day window ───────────────────────────────────────────────────────
-
-describe("buildImportWindow", () => {
-  it("is exactly 30 days wide and ISO-8601 on both bounds", () => {
-    const { since, until } = buildImportWindow(NOW);
-    expect(until).toBe("2026-08-20T12:00:00.000Z");
-    expect(since).toBe("2026-07-21T12:00:00.000Z");
-    expect(Date.parse(until) - Date.parse(since)).toBe(
-      IMPORT_WINDOW_DAYS * 24 * 60 * 60 * 1000,
-    );
-  });
-});
-
 // ─── Queue on connect ────────────────────────────────────────────────────────
 
 describe("queueOutstandHistoryImport", () => {
-  it("queues an import scoped to the last 30 days", async () => {
+  it("asks for the FULL back catalogue — an EMPTY body, no since/until/limit", async () => {
     routeGet({ imports: () => ({ data: { success: true, data: [], count: 0 } }) });
     mockAxiosPost.mockResolvedValue({
       data: {
@@ -158,9 +142,9 @@ describe("queueOutstandHistoryImport", () => {
           id: IMPORT_ID,
           socialAccountId: ACCOUNT_ID,
           status: "queued",
-          since: "2026-07-21T12:00:00.000Z",
-          until: "2026-08-20T12:00:00.000Z",
-          limit: IMPORT_MAX_POSTS,
+          since: null,
+          until: null,
+          limit: null,
         },
       },
     });
@@ -173,26 +157,35 @@ describe("queueOutstandHistoryImport", () => {
     expect(url).toBe(
       `https://api.outstand.test/v1/social-accounts/${ACCOUNT_ID}/imports`,
     );
-    // The DOCUMENTED field names. A wrong name is ignored by Outstand and
-    // silently imports the entire back catalogue — this is the assertion that
-    // catches that.
-    expect(body).toEqual({
-      since: "2026-07-21T12:00:00.000Z",
-      until: "2026-08-20T12:00:00.000Z",
-      limit: IMPORT_MAX_POSTS,
-    });
+    // Owner, 2026-08-20: "sync all posts ever" / "ignore the 30 day thing I
+    // said". EVERY field Outstand accepts here narrows the crawl, so the
+    // request that asks for everything is the one that sends nothing. Proven
+    // live: this exact empty body imported 191 posts for account i5zVB, while
+    // a {since, until, limit} body imported 0 for 9VO6Q.
+    expect(body).toEqual({});
+    expect(console.error).not.toHaveBeenCalled();
   });
 
-  it("logs LOUDLY when the queued job comes back unscoped", async () => {
+  it("logs LOUDLY when Outstand SCOPES a job we asked to be unbounded", async () => {
     routeGet({ imports: () => ({ data: { data: [] } }) });
     mockAxiosPost.mockResolvedValue({
-      data: { data: { id: IMPORT_ID, status: "queued", since: null, until: null } },
+      data: {
+        data: {
+          id: IMPORT_ID,
+          status: "queued",
+          since: "2026-07-21T22:30:09.104Z",
+          until: "2026-08-20T22:30:09.104Z",
+          limit: 1000,
+        },
+      },
     });
 
     await queueOutstandHistoryImport(ACCOUNT_ID, NOW);
 
+    // This is account 9VO6Q's real job: scoped, and it imported 0 posts while
+    // the creator's history sat just outside the window.
     expect(console.error).toHaveBeenCalledWith(
-      expect.stringContaining("queued UNSCOPED"),
+      expect.stringContaining("queued SCOPED"),
     );
   });
 
@@ -417,11 +410,34 @@ describe("applyOutstandImportEvent", () => {
     expect(first[0].where).toEqual(second[0].where);
   });
 
-  it("skips the whole scan when nothing was imported", async () => {
+  // THE REGRESSION THIS FEATURE EXISTS FOR. A completed import that reports
+  // `imported: 0` is NOT "nothing to do": `imported` counts what THIS crawl
+  // added, so a re-import of an account Outstand already holds reports 0 while
+  // `GET /posts` still returns a catalogue we have never ingested. The old
+  // early return declined to even look, which is one of the two ways an account
+  // stayed on "0 posts" forever.
+  it("import.completed STILL ingests when it reports imported: 0", async () => {
+    routeGet({
+      importJob: () => ({ data: { data: { id: IMPORT_ID } } }),
+      posts: () => IMPORTED_FEED,
+      analytics: () => ({ data: { data: { views: 12 } } }),
+    });
+
+    const result = await applyOutstandImportEvent("import.completed", {
+      import_id: IMPORT_ID,
+      imported: 0,
+    });
+
+    expect(result.synced).toBe(1);
+    expect(mockPlatformPostUpsert).toHaveBeenCalledTimes(1);
+  });
+
+  it("a TOTAL import.failure does not buy a sync", async () => {
     await expect(
-      applyOutstandImportEvent("import.completed", {
+      applyOutstandImportEvent("import.failed", {
         import_id: IMPORT_ID,
         imported: 0,
+        error: "dead",
       }),
     ).resolves.toEqual({ synced: 0 });
     expect(mockConnectedAccountFindMany).not.toHaveBeenCalled();
@@ -467,5 +483,12 @@ describe("applyOutstandImportEvent", () => {
 
     expect(result).toEqual({ synced: 0, unmatched: true });
     expect(mockPlatformPostUpsert).not.toHaveBeenCalled();
+    // LOUD, not a quiet warn. An unattributable import is a creator whose whole
+    // back catalogue will never arrive on its own — `resolveImportAccount`
+    // matches nothing durable, so if the live probe cannot place the id now,
+    // nothing later can either.
+    expect(console.error).toHaveBeenCalledWith(
+      expect.stringContaining("UNATTRIBUTED"),
+    );
   });
 });

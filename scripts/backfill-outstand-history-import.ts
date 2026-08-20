@@ -21,7 +21,13 @@
  *     npx tsx scripts/backfill-outstand-history-import.ts --apply
  *
  *   Options:
- *     --apply          actually POST the imports (default: dry run)
+ *     --apply          actually do the work (default: dry run)
+    --sync           INGEST what Outstand already holds, instead of queueing.
+                     This is the REPAIR mode: an account whose import already
+                     completed does NOT need another crawl, it needs a sync —
+                     and `--apply` alone will refuse to re-queue it ("recently-
+                     imported"), which is why queueing alone never fixed the
+                     accounts stuck on "0 posts".
  *     --limit=N        process at most N accounts
  *     --account=<id>   only this ConnectedAccount id
  *
@@ -35,15 +41,14 @@
  * through the one guarded ingest path.
  */
 import { prisma } from "@/lib/prisma";
-import {
-  IMPORT_WINDOW_DAYS,
-  queueOutstandHistoryImport,
-} from "@/lib/providers/outstand-import";
+import { queueOutstandHistoryImport } from "@/lib/providers/outstand-import";
+import { syncOutstandPosts } from "@/lib/providers/outstand";
 
 const TAG = "[backfill-outstand-history-import]";
 
 interface Args {
   apply: boolean;
+  sync: boolean;
   limit?: number;
   accountId?: string;
 }
@@ -55,6 +60,7 @@ function parseArgs(argv: string[] = process.argv.slice(2)): Args {
   const limit = rawLimit ? Number.parseInt(rawLimit, 10) : undefined;
   return {
     apply: argv.includes("--apply"),
+    sync: argv.includes("--sync"),
     limit: Number.isFinite(limit) && (limit as number) > 0 ? limit : undefined,
     accountId: get("account"),
   };
@@ -65,6 +71,8 @@ export interface BackfillSummary {
   queued: number;
   skipped: number;
   failed: number;
+  /** PlatformPost rows settled by `--sync`. */
+  synced: number;
 }
 
 export async function runOutstandHistoryImportBackfill(
@@ -92,20 +100,36 @@ export async function runOutstandHistoryImportBackfill(
     queued: 0,
     skipped: 0,
     failed: 0,
+    synced: 0,
   };
   console.log(
     `${TAG} ${accounts.length} active Outstand account(s) eligible for a ` +
-      `${IMPORT_WINDOW_DAYS}-day import` +
-      (args.apply ? "" : " — DRY RUN, nothing will be queued (pass --apply)"),
+      `FULL-history ${args.sync ? "sync" : "import"}` +
+      (args.apply ? "" : " — DRY RUN, nothing will happen (pass --apply)"),
   );
 
   for (const account of accounts) {
     const label = `${account.platform} @${account.username} (${account.id})`;
     if (!args.apply) {
-      console.log(`${TAG} would queue: ${label}`);
+      console.log(`${TAG} would ${args.sync ? "sync" : "queue"}: ${label}`);
       continue;
     }
     try {
+      if (args.sync) {
+        // THE ONE guarded ingest path — upsert dedupe, pay snapshot, milestone
+        // seeding and the positive-only metrics guard. `recentDays: null` for
+        // the full back catalogue; this is a repair, not the 14-day refresh.
+        const { synced, errors } = await syncOutstandPosts(
+          await prisma.connectedAccount.findUniqueOrThrow({
+            where: { id: account.id },
+          }),
+          { recentDays: null },
+        );
+        summary.synced += synced;
+        if (errors > 0) summary.failed++;
+        console.log(`${TAG} synced ${synced} row(s) for ${label}`);
+        continue;
+      }
       const result = await queueOutstandHistoryImport(account.providerAccountId!);
       if (result.queued) {
         summary.queued++;
@@ -125,7 +149,7 @@ export async function runOutstandHistoryImportBackfill(
 
   console.log(
     `${TAG} done — eligible=${summary.eligible} queued=${summary.queued} ` +
-      `skipped=${summary.skipped} failed=${summary.failed}`,
+      `synced=${summary.synced} skipped=${summary.skipped} failed=${summary.failed}`,
   );
   return summary;
 }

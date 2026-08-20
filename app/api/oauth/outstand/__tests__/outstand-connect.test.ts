@@ -30,6 +30,18 @@ vi.mock("@/lib/encrypt", () => ({
   encrypt: (v: string) => `enc(${v})`,
 }));
 
+const syncPostsMock = vi.fn().mockResolvedValue({ synced: 0, errors: 0 });
+vi.mock("@/lib/providers/outstand", () => ({
+  syncOutstandPosts: (...a: unknown[]) => syncPostsMock(...a),
+}));
+
+// The connect-time full-history sync runs in `after()`; this file is about the
+// redirect and the row, so the deferred work is dropped.
+vi.mock("next/server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("next/server")>();
+  return { ...actual, after: () => {} };
+});
+
 vi.stubEnv("NEXTAUTH_URL", "https://app.example.com");
 vi.stubEnv("NEXTAUTH_SECRET", "test-secret-for-state-signing");
 vi.stubEnv("OUTSTAND_API_KEY", "ost_test");

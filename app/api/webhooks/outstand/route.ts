@@ -30,7 +30,7 @@
  * Post for Me's webhook (app/api/webhooks/post-for-me/route.ts) is untouched —
  * both providers coexist behind NON_ADMIN_PROVIDER.
  */
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { createHmac, timingSafeEqual } from "crypto";
 import {
   applyOutstandPostEvent,
@@ -101,16 +101,39 @@ export async function POST(req: NextRequest) {
       }
       case "import.completed":
       case "import.failed": {
-        // The back-catalogue leg of connecting. Ingest goes through the SAME
-        // `outstandProvider.syncPosts` the regular sync uses, so the upsert
-        // dedupe and the no-fake-zero metrics guard apply unchanged — see
-        // lib/providers/outstand-import.ts. Safe under Outstand's 5x retries
-        // for the same reason every other write here is: the sync upserts.
-        const result = await applyOutstandImportEvent(
-          event,
-          data as OutstandImportEventData,
-        );
-        return NextResponse.json({ ok: true, event, ...result });
+        // DEFERRED, and it has to be. Ingest goes through the SAME
+        // `outstandProvider.syncPosts` the regular sync uses — upsert dedupe,
+        // pay snapshot, milestones and the no-fake-zero metrics guard all come
+        // with it — but that sync is SLOW: `GET /posts/{id}/analytics` measured
+        // ~1.2s against the live API, so the 191-post account this feature
+        // exists for needs roughly 4 MINUTES. Outstand's request timeout is 30s
+        // and it redelivers 5x on anything else, so running the ingest inline
+        // would guarantee a timeout, five redeliveries, and five overlapping
+        // full syncs of the same account.
+        //
+        // `after()` returns the 200 first and keeps the function alive for the
+        // work, which is also what closes the ceiling the previous `ponytail:`
+        // note in lib/providers/outstand-import.ts warned about — now
+        // unavoidable, because the connect import is no longer capped at a
+        // 30-day window and pulls the whole back catalogue.
+        after(async () => {
+          try {
+            const result = await applyOutstandImportEvent(
+              event,
+              data as OutstandImportEventData,
+            );
+            console.log(
+              `[outstand-webhook] ${event} ingest finished:`,
+              JSON.stringify(result),
+            );
+          } catch (err) {
+            console.error(
+              `[outstand-webhook] deferred ${event} ingest failed:`,
+              err instanceof Error ? err.message : String(err),
+            );
+          }
+        });
+        return NextResponse.json({ ok: true, event, deferred: true });
       }
       default:
         // Anything new: acknowledged so Outstand stops retrying.

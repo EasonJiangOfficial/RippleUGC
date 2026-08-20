@@ -17,6 +17,26 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
+
+// `after()` runs post-response. Captured here so a test can drain it and see
+// the ingest the real platform would run after the 200 is already on the wire.
+const afterTasks: (() => unknown)[] = [];
+vi.mock("next/server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("next/server")>();
+  return {
+    ...actual,
+    // Stored, NOT started. `after()` work must not have run by the time the
+    // response is returned — that is the property under test.
+    after: (fn: () => unknown) => {
+      afterTasks.push(fn);
+    },
+  };
+});
+
+/** Drain everything `after()` queued. */
+async function flushAfter(): Promise<void> {
+  await Promise.all(afterTasks.splice(0).map((fn) => fn()));
+}
 import { createHmac } from "crypto";
 
 interface FakeTarget {
@@ -340,8 +360,17 @@ describe("POST /api/webhooks/outstand", () => {
       const { POST } = await import("../route");
       const data = { import_id: "RP8Hd", status: "completed", imported: 42 };
       const res = await POST(signed({ event, timestamp: "t", data }));
+
+      // ACKNOWLEDGED FIRST, ingested after. A full-history sync of the account
+      // this feature exists for (191 posts × ~1.2s per analytics call) runs for
+      // MINUTES; Outstand's request timeout is 30s and it redelivers 5x on
+      // anything else, so an inline ingest would guarantee a timeout and five
+      // overlapping syncs of the same account.
       expect(res.status).toBe(200);
-      expect(await res.json()).toMatchObject({ event, synced: 3 });
+      expect(await res.json()).toMatchObject({ event, deferred: true });
+      expect(mockApplyImportEvent).not.toHaveBeenCalled();
+
+      await flushAfter();
       expect(mockApplyImportEvent).toHaveBeenCalledWith(event, data);
       // Publishing state is untouched by an import event.
       expect(db.targets[0].status).toBe("PUBLISHING");

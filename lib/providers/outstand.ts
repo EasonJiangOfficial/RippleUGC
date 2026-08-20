@@ -486,6 +486,41 @@ export async function listOutstandPostsForAccount(
 export const MAX_ANALYTICS_CALLS_PER_SYNC = 200;
 
 /**
+ * How far back the RECURRING refresh re-fetches.
+ *
+ * Owner, 2026-08-20: "on connecting an account with outstand ... sync all posts
+ * ever, then for refreshing views and stuff it would just do in the last 14
+ * days". So the two jobs have deliberately different scopes:
+ *
+ *   CONNECT / import ingest → `recentDays: null` → the WHOLE back catalogue.
+ *   Recurring refresh       → this 14-day bound (the default).
+ *
+ * THIS BOUNDS WHAT IS RE-FETCHED, NOT WHAT EXISTS. Every write below is an
+ * upsert on `connectedAccountId_platformPostId` and nothing here reconciles by
+ * absence, so a post older than the window keeps its row and its last real
+ * view count — it simply stops being re-polled. That is the point: a three-
+ * month-old post's counts have stopped moving, and spending an analytics call
+ * on it is what pushed a 191-post account past the request ceiling.
+ */
+export const REFRESH_WINDOW_DAYS = 14;
+
+/**
+ * `SyncOptions` plus the Outstand-only history bound.
+ *
+ * `recentDays` is deliberately tri-state:
+ *   undefined → the {@link REFRESH_WINDOW_DAYS} default (the recurring cron,
+ *               which reaches this method through the generic
+ *               `syncAccountPosts` seam and cannot pass a provider-specific
+ *               option);
+ *   a number  → that many days;
+ *   null      → UNBOUNDED, the full back catalogue. Only the two connect-time
+ *               paths pass this (the OAuth callback and the import webhook).
+ */
+export interface OutstandSyncOptions extends SyncOptions {
+  recentDays?: number | null;
+}
+
+/**
  * `GET /v1/posts/{id}/analytics` — Outstand's per-post metrics read.
  *
  * ── Observed against the LIVE API on 2026-08-19 ──
@@ -786,10 +821,32 @@ export const outstandProvider: PostingProvider = {
    * never fails the row and never mass-fails the run — identity fields still
    * settle and the metric columns simply keep their last real values.
    */
+  /**
+   * Interface-facing sync. The `PostingProvider` seam only knows `SyncOptions`,
+   * so the recurring refresh (which reaches us through `syncAccountPosts` in
+   * lib/providers/index.ts) lands here and gets the 14-day default. The two
+   * full-history callers — the OAuth callback and the import webhook — call
+   * {@link syncOutstandPosts} directly so they can pass `recentDays: null`.
+   */
   async syncPosts(
     account: ConnectedAccount,
-    _options: SyncOptions = {},
+    options: SyncOptions = {},
   ): Promise<SyncResult> {
+    return syncOutstandPosts(account, options);
+  },
+};
+
+
+/**
+ * The real Outstand sync. Exported so the connect-time and import-webhook
+ * paths can ask for the FULL back catalogue (`recentDays: null`) — something the
+ * provider-agnostic `SyncOptions` seam cannot express. There is still exactly
+ * ONE ingest path into `PlatformPost`: this function.
+ */
+export async function syncOutstandPosts(
+  account: ConnectedAccount,
+  options: OutstandSyncOptions = {},
+): Promise<SyncResult> {
     const providerAccountId = account.providerAccountId;
     if (!providerAccountId) {
       console.warn(
@@ -831,15 +888,37 @@ export const outstandProvider: PostingProvider = {
       .filter((r): r is NonNullable<typeof r> => r !== null)
       .sort((a, b) => b.postedAt.getTime() - a.postedAt.getTime());
 
+    // THE 14-DAY REFRESH BOUND. Drops nothing from the database — it only
+    // decides which posts are re-fetched this run. Rows outside the window are
+    // left exactly as they are (no upsert, so no write, so no chance of a
+    // fabricated zero landing on a post whose counts we did not read).
+    const recentDays =
+      options.recentDays === undefined ? REFRESH_WINDOW_DAYS : options.recentDays;
+    const cutoff =
+      recentDays == null
+        ? null
+        : new Date(Date.now() - recentDays * 24 * 60 * 60 * 1000);
+    const selected = cutoff
+      ? publishable.filter((r) => r.postedAt.getTime() >= cutoff.getTime())
+      : publishable;
+    if (cutoff && selected.length < publishable.length) {
+      console.log(
+        `[OUTSTAND sync] account=${account.id} refreshing the ` +
+          `${selected.length} post(s) published in the last ${recentDays}d; ` +
+          `${publishable.length - selected.length} older post(s) keep their ` +
+          `stored rows and metrics untouched (bounded re-fetch, not a delete)`,
+      );
+    }
+
     const analyticsBudget = Math.min(
-      publishable.length,
+      selected.length,
       MAX_ANALYTICS_CALLS_PER_SYNC,
     );
-    if (publishable.length > analyticsBudget) {
+    if (selected.length > analyticsBudget) {
       console.log(
         `[OUTSTAND sync] account=${account.id} analytics capped at ` +
-          `${analyticsBudget}/${publishable.length} posts — the ` +
-          `${publishable.length - analyticsBudget} oldest keep their stored ` +
+          `${analyticsBudget}/${selected.length} posts — the ` +
+          `${selected.length - analyticsBudget} oldest keep their stored ` +
           `metrics this tick (no write, never zeroed)`,
       );
     }
@@ -858,8 +937,8 @@ export const outstandProvider: PostingProvider = {
     const ANALYTICS_OUTAGE_STREAK = 5;
     let analyticsDisabled = false;
 
-    for (let i = 0; i < publishable.length; i++) {
-      const { post, platformPostId, postedAt } = publishable[i];
+    for (let i = 0; i < selected.length; i++) {
+      const { post, platformPostId, postedAt } = selected[i];
       try {
         // ── Metrics read ──────────────────────────────────────────────────
         // Isolated from the row write on purpose: an analytics failure must
@@ -965,5 +1044,4 @@ export const outstandProvider: PostingProvider = {
         `errors=${errors}`,
     );
     return { synced, errors };
-  },
-};
+  }
