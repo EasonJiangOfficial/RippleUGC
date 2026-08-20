@@ -171,3 +171,54 @@ describe("no editor — unchanged", () => {
     expect(screen.queryByTestId("send-clips-editor-picker")).toBeNull();
   });
 });
+
+/**
+ * The heading, the per-post toggle and the picker must not name DIFFERENT
+ * editors. They did: the heading and the toggle read the server's default
+ * while the button read the creator's pick, so the slide-out said "Hand the
+ * footage to Priya Raman" directly above a picker set to Sam Okafor.
+ */
+describe("no surface names one editor while another is selected", () => {
+  it("with several editors the heading and toggle stay generic", async () => {
+    stubServer([SAM, RILEY], SAM.userId);
+    const { RawClipsArea } = await import("@/components/posts/RawClipsArea");
+    mount(
+      <RawClipsArea postId="p1">
+        <SendClipsToEditorButton
+          postId="p1"
+          creativePhase="FILMING"
+          hasVideo
+          size="panel"
+          brandId="brand-a"
+        />
+      </RawClipsArea>,
+    );
+    expect(await screen.findByTestId("clips-dropzone")).toBeTruthy();
+    expect(
+      await screen.findByText(/Hand the footage to your editor/),
+    ).toBeTruthy();
+    expect(await screen.findByText("Send these to my editor")).toBeTruthy();
+    // The choice, and the button, DO name someone. Awaited, not read straight
+    // after the heading: the area and the control each fetch access for
+    // themselves here (no provider), so they can settle a tick apart.
+    expect(await screen.findByText("Send clips to Sam")).toBeTruthy();
+  });
+
+  it("with ONE editor everything names them", async () => {
+    stubServer([SAM], SAM.userId);
+    const { RawClipsArea } = await import("@/components/posts/RawClipsArea");
+    mount(
+      <RawClipsArea postId="p1">
+        <SendClipsToEditorButton
+          postId="p1"
+          creativePhase="FILMING"
+          hasVideo
+          size="panel"
+        />
+      </RawClipsArea>,
+    );
+    expect(await screen.findByText(/Hand the footage to Sam/)).toBeTruthy();
+    expect(await screen.findByText("Send these to Sam")).toBeTruthy();
+    expect(await screen.findByText("Send clips to Sam")).toBeTruthy();
+  });
+});

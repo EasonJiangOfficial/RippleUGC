@@ -61,3 +61,130 @@ describe("the multi-asset hand-off panel is actually mounted", () => {
     expect(s).toContain("hasVideo || panelHasAssets === true");
   });
 });
+
+/**
+ * Owner, 2026-08-19: *"the raw clips section to editor section should be above
+ * the final vid section"*. Source ORDER is the only thing that decides this and
+ * nothing else in the suite reads it, so a later edit that moves either block
+ * would otherwise land silently.
+ */
+describe("raw clips sit ABOVE the final video in both slide-out branches", () => {
+  const s = () => src("components/posts/PlannerSlideout.tsx");
+
+  it("existing-post branch: the clips area precedes the video preview", () => {
+    const t = s();
+    expect(t.indexOf("<RawClipsArea postId={existingPost.id}>")).toBeLessThan(
+      t.indexOf("{/* Video preview */}"),
+    );
+  });
+
+  it("create-form branch: the clips area precedes the final-video upload", () => {
+    const t = s();
+    const clips = t.indexOf(
+      "<RawClipsArea postId={existingPost?.id ?? existingPostId ?? null}>",
+    );
+    expect(clips).toBeGreaterThan(-1);
+    expect(clips).toBeLessThan(t.indexOf("{/* Video upload */}"));
+  });
+});
+
+/**
+ * Owner, 2026-08-19: *"when the editor returns it back in that same post
+ * planner row it should just attach it as final vid"*, then, on whether the
+ * creator still decides: *"Yeah attach it as the final video but then have the
+ * creator either accept it or deny it and send feedback"*.
+ *
+ * ⚠️ THE TRAP. "Attach as the final video" must stay a RENDERING position, not
+ * a write to `videoId`. `lib/posts/editor-hold.ts` holds the row exactly while
+ * `videoId !== editedVideoId`, so repointing the column on delivery would
+ * release the hold and publish an unreviewed cut on schedule. A prior agent
+ * released this hold by accident and raw clips reached the publish path.
+ */
+describe("the delivered cut fills the final-video slot without releasing the hold", () => {
+  it("the delivery card renders at the TOP of the final-video slot", () => {
+    const t = src("components/posts/PlannerSlideout.tsx");
+    const card = t.indexOf("<EditorDeliveryCard");
+    expect(card).toBeGreaterThan(-1);
+    expect(card).toBeLessThan(t.indexOf("{/* Video preview */}"));
+  });
+
+  it("acceptance is still a PRESS: nothing writes videoId from editedVideoId", () => {
+    for (const f of [
+      "components/posts/PlannerSlideout.tsx",
+      "components/posts/EditorDeliveryCard.tsx",
+    ]) {
+      const t = src(f);
+      expect(t).not.toMatch(/videoId:\s*\w*[eE]ditedVideoId/);
+      expect(t).not.toMatch(/videoId:\s*existingPost\??\.editedVideo/);
+    }
+    // The one write that exists is the creator's own button, and it sends the
+    // delivered video's id because they pressed it.
+    expect(src("components/posts/EditorDeliveryCard.tsx")).toContain(
+      "{ videoId: editedVideo.id }",
+    );
+  });
+
+  it("the hold predicate itself is untouched", () => {
+    const t = src("lib/posts/editor-hold.ts");
+    expect(t).toContain(
+      "return Boolean(row.editedVideoId) && row.videoId !== row.editedVideoId;",
+    );
+    expect(t).toContain('return row.creativePhase === EDITOR_HOLD_PHASE;');
+  });
+
+  it("accepting surfaces the review link instead of leaving it to be hunted", () => {
+    // PR #1371 mints and rotates the link already; this only has to SHOW it.
+    const t = src("components/posts/PlannerSlideout.tsx");
+    expect(t).toContain("setJustAcceptedEdit(true)");
+    expect(t).toContain('data-testid="edit-accepted-share-note"');
+    expect(t).toContain("reviewLinkRef.current?.scrollIntoView");
+  });
+});
+
+/**
+ * Owner, 2026-08-19: *"this option should be on by defualt, make it opt out
+ * instead of opt in"*, and on placement: *"It should only appear in the post
+ * flow not the planning flow ... Just put it in the step that requires you to
+ * upload the final video"*.
+ *
+ * 🚨 THE `creatorRequireApproval` TRAP. The column is `Boolean?` with NO schema
+ * default, on purpose: a `@default(true)` backfills every existing row and
+ * retro-arms approval on live posts that nobody made that decision for, which
+ * silently stops them publishing. The default is therefore a CLIENT default for
+ * a post being created, and an existing row's stored value always wins.
+ */
+describe("require-approval defaults ON for NEW posts only", () => {
+  it("the Post flow's video step carries the toggle, defaulted on", () => {
+    const t = src("components/posts/composer/NewVideoComposer.tsx");
+    expect(t).toContain('testId="composer-require-approval"');
+    expect(t).toContain("const [requireApproval, setRequireApproval] = useState(true)");
+    const step = t.slice(
+      t.indexOf('testId="composer-final-video-area"'),
+      t.indexOf('testId="composer-clips-step-area"'),
+    );
+    expect(step).toContain('testId="composer-require-approval"');
+  });
+
+  it("the PLAN path never sends it, because it never asks", () => {
+    const t = src("components/posts/composer/NewVideoComposer.tsx");
+    expect(t).toContain('if (path === "post") body.creatorRequireApproval = requireApproval;');
+  });
+
+  it("an EXISTING row's stored value wins, so a NULL row is unaffected", () => {
+    // `=== true` is the only correct read: null and false both mean "no hold".
+    const t = src("components/posts/PlannerSlideout.tsx");
+    expect(t).toContain("? existingPost.creatorRequireApproval === true");
+    expect(t).toContain(
+      "const effectiveRequireApproval = persistedRequireApproval ?? requireApproval;",
+    );
+  });
+
+  it("and the schema still has NO default on the column", () => {
+    const schema = src("prisma/schema.prisma");
+    const line = schema
+      .split("\n")
+      .find((l) => l.trim().startsWith("creatorRequireApproval"));
+    expect(line).toBeTruthy();
+    expect(line).not.toContain("@default");
+  });
+});

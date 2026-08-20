@@ -1,10 +1,22 @@
 "use client";
 
 /**
- * Planner-row footage actions. HAND_OFF is SendClipsToEditorButton
- * (PATCH footageAction, names the editor). APPROVE stays local.
- * Callers: PostPlannerTable rows. Owner: planner must offer upload clips
- * to editor with named copy; Lite/FREE without assignment is disabled.
+ * Planner-row footage actions. APPROVE stays local; the row reviews a
+ * delivered cut by opening the slide-out.
+ * Callers: PostPlannerTable rows.
+ *
+ * ── WHY THE ROW NO LONGER OFFERS "Send clips to {editor}" ──────────────────
+ *
+ * Owner, 2026-08-19, on a screenshot of the pill inside a planner row:
+ * *"remove this from post planner rows"*.
+ *
+ * It stays on every OTHER surface: the planner slide-out, the Plan flow's
+ * clips step, and /posts/[id]. This is deliberately a PARTIAL reversal of
+ * PR #1364, which dropped a `hasVideo` gate so the control would stop
+ * vanishing on plan-created rows. That fix was right and is untouched where it
+ * mattered; the owner simply does not want the control in the row itself,
+ * where a table cell has no room for the drop zone, the editor picker or the
+ * refusal sentence that make it usable.
  *
  * ── WHY THE ROW NO LONGER OFFERS "Approve video" ON A DELIVERED CUT ────────
  *
@@ -31,7 +43,6 @@
 import { useCallback, useState } from "react";
 import { Check, Scissors } from "lucide-react";
 import type { CreativePhase } from "@/lib/planner/creative-phase";
-import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
 import { hasUnacceptedEdit } from "@/lib/posts/editor-hold";
 
 interface FootageWorkflowActionsProps {
@@ -101,21 +112,12 @@ export function FootageWorkflowActions({
     }
   }, [postId, creativePhase, editorState, footageApprovedAt, onUpdated]);
 
-  // NOT gated on `hasVideo` any more. A row created by the Plan path has no
-  // video by design (lib/planner/composer-steps.ts has no video step), so this
-  // gate hid the hand-off on exactly the rows the Plan flow produces. The
-  // shared control renders a DISABLED button with a visible reason instead —
-  // that is what it was rewritten to do (lib/editor/send-clips-copy.ts).
+  // FILMING / NOT_STARTED renders NOTHING here. The hand-off moved off the row
+  // (owner, 2026-08-19) and lives in the slide-out, the Plan flow's clips step
+  // and /posts/[id]. Opening the row is one click and gives the creator the
+  // drop zone, the editor picker and the reason line the cell cannot hold.
   if (creativePhase === "FILMING" || creativePhase === "NOT_STARTED") {
-    return (
-      <SendClipsToEditorButton
-        postId={postId}
-        creativePhase={creativePhase}
-        hasVideo={hasVideo}
-        brandId={brandId}
-        onUpdated={onUpdated}
-      />
-    );
+    return null;
   }
 
   // An undecided delivery outranks everything else on this row, and it is NOT

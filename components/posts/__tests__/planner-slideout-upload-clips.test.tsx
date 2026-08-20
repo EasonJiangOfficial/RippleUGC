@@ -335,53 +335,69 @@ describe("post planner slide-out — blank draft (the plan flow)", () => {
   });
 });
 
-describe("planner table rows — the batch surface", () => {
-  it("a row in FILMING with a video paints the control — enabled once an editor is assigned", async () => {
+/**
+ * ── THE ROW NO LONGER CARRIES THE HAND-OFF ────────────────────────────────
+ *
+ * Owner, 2026-08-19, on a screenshot of the pill inside a planner row:
+ * *"remove this from post planner rows"*. These tests used to assert the
+ * opposite. They are inverted deliberately, not deleted, because the row is
+ * exactly where the control kept reappearing and a silent absence is how it
+ * would come back.
+ *
+ * Every OTHER surface still carries it, and the tests above this line are the
+ * ones that prove that — the slide-out for a single post and for a blank
+ * draft. Nothing about `hasVideo` gating was re-introduced.
+ */
+describe("planner table rows — the hand-off is NOT here any more", () => {
+  it("a row in FILMING with a video renders nothing", async () => {
     stubFetch(makePost(), WITH_EDITOR);
-    render(
-      <FootageWorkflowActions
-        postId="post-1"
-        creativePhase="FILMING"
-        editorState="NOT_STARTED"
-        hasVideo
-        onUpdated={vi.fn()}
-      />,
-    );
-
-    const button = await control();
-    expect(button.disabled).toBe(false);
-    expect(button.textContent).toContain("Send clips to Priya");
-  });
-
-  it("the same row for a Pro creator with NO editor is painted but disabled", async () => {
-    stubFetch(makePost(), PAID_NO_EDITOR);
-    render(
-      <FootageWorkflowActions
-        postId="post-1"
-        creativePhase="FILMING"
-        editorState="NOT_STARTED"
-        hasVideo
-        onUpdated={vi.fn()}
-      />,
-    );
-
-    const button = await control();
-    expect(button.disabled).toBe(true);
-    expect(button.getAttribute("title")).toBe(SEND_CLIPS_NO_EDITOR_REASON);
-  });
-
-  it("a row with no video does not", async () => {
-    stubFetch(makePost(), PAID_NO_EDITOR);
     const { container } = render(
       <FootageWorkflowActions
         postId="post-1"
         creativePhase="FILMING"
+        editorState="NOT_STARTED"
+        hasVideo
+        onUpdated={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(container.textContent).toBe(""));
+    expect(screen.queryByTestId("send-clips-to-editor")).toBeNull();
+    expect(screen.queryByTestId("send-clips-editor-picker")).toBeNull();
+  });
+
+  it("a NOT_STARTED row renders nothing either", async () => {
+    stubFetch(makePost(), WITH_EDITOR);
+    const { container } = render(
+      <FootageWorkflowActions
+        postId="post-1"
+        creativePhase="NOT_STARTED"
         editorState="NOT_STARTED"
         hasVideo={false}
         onUpdated={vi.fn()}
       />,
     );
 
-    expect(container.textContent).toBe("");
+    await waitFor(() => expect(container.textContent).toBe(""));
+  });
+
+  it("but a DELIVERED cut still gets its way into the slide-out from the row", async () => {
+    // The row keeps the one control it must keep: the way to reach the accept
+    // / request-changes decision. Losing this with the hand-off would strand
+    // every held post.
+    stubFetch(makePost(), WITH_EDITOR);
+    render(
+      <FootageWorkflowActions
+        postId="post-1"
+        creativePhase="FEEDBACK"
+        editorState="DONE"
+        hasVideo
+        videoId="raw-1"
+        editedVideoId="cut-1"
+        onUpdated={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByTestId("review-editor-delivery")).toBeTruthy();
   });
 });

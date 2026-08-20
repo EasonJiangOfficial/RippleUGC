@@ -318,7 +318,11 @@ export function ClipsHandoffPanel({
   );
 
   const full = rows.length >= MAX_EDIT_ASSETS_PER_POST;
-  const editorName = access.editorName?.trim() || null;
+  // Null while SEVERAL editors are assigned: the picker inside the send
+  // control is where the choice is made, so this toggle must not name one of
+  // them and be contradicted a few pixels lower.
+  const editorName =
+    access.editors.length > 1 ? null : access.editorName?.trim() || null;
 
   // Only CONFIRMED files count — an in-flight upload is not yet something the
   // editor can open.

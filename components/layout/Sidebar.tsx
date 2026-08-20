@@ -17,9 +17,6 @@ import {
   // Zap, // (hidden: auto-warmup feature disabled in UI — Engagement nav removed)
   ChevronUp,
   Clapperboard,
-  // The Editing nav row's icon. It was dropped from this list while the item
-  // that uses it (line ~134) stayed, so origin/main did not type-check.
-  Film,
 
   Sun,
   Moon,
