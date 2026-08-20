@@ -1115,8 +1115,18 @@ export function AccountsContent({
                     );
                   })()}
 
+                  {/* ONE predicate for the badge AND the footer button.
+                      They used to disagree: the badge branched on
+                      `tokenExpired` alone while the button went through
+                      `shouldShowReconnectButton` (tokenExpired ||
+                      needsProviderReconnect), so a provider-cutover account —
+                      healthy credential, dead provider — rendered a green
+                      "Active" badge and a blue "Reconnect" button on the same
+                      card. Reported 2026-08-20. Any future reason to reconnect
+                      belongs in shouldShowReconnectButton, where both halves
+                      read it. */}
                   <div className="flex flex-col items-end gap-1">
-                    {account.tokenExpired && (
+                    {shouldShowReconnectButton(account) && (
                       <Badge variant="error" className="animate-pulse">
                         <ShieldAlert className="w-3 h-3 mr-1" />
                         {/* POST_FOR_ME accounts: PFM auto-refreshes the
@@ -1132,7 +1142,7 @@ export function AccountsContent({
                         {reconnectBadgeLabel(account.provider)}
                       </Badge>
                     )}
-                    {!account.tokenExpired &&
+                    {!shouldShowReconnectButton(account) &&
                       account.tokenExpiresInDays !== null &&
                       account.tokenExpiresInDays < 7 &&
                       // TikTok's 24h tokens always read as "expires in 0d" — only show
@@ -1142,7 +1152,7 @@ export function AccountsContent({
                           Expires in {account.tokenExpiresInDays}d
                         </Badge>
                       )}
-                    {!account.tokenExpired &&
+                    {!shouldShowReconnectButton(account) &&
                       (account.tokenExpiresInDays === null ||
                         account.tokenExpiresInDays >= 7 ||
                         account.platform.toUpperCase() === "TIKTOK") && (
