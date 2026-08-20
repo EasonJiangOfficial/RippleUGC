@@ -27,13 +27,13 @@
  * exactly ONE endpoint of its own, and only because nothing on main had it:
  * `POST /api/creator/editing-queue/[id]/withdraw`.
  *
- * ⚠️ MULTI-EDITOR SEAM. A creator can hold assignments in several orgs, and the
- * choice of WHICH editor receives a submission belongs on
- * `SendClipsToEditorButton` (in flight on `prod/multi-editor-picker`, not
- * landed as of this change). Because this page renders that component rather
- * than a copy of it, the picker arrives here for free the moment it lands.
- * Nothing on this page needs rewiring, and nothing here must grow a second
- * picker.
+ * ⚠️ MULTI-EDITOR. A creator can hold assignments in several orgs, and the
+ * choice of WHICH editor receives a submission lives on
+ * `SendClipsToEditorButton` (PR #1372). It arrived here for FREE, precisely
+ * because this page mounts that component rather than a copy of it. `brandId`
+ * is deliberately NOT passed: the draft this page mints has no campaign, so
+ * the unscoped whole-account answer is the right one and every assigned editor
+ * appears in the picker. Nothing here may grow a second picker.
  */
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
