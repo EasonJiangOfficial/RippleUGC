@@ -399,6 +399,7 @@ const DARK_SWATCHES: SwatchDef[] = [
   { hex: "#7C96FF", name: "klein-lift", role: "links · focus · active", fg: "#07090F", ratio: "7.26:1" },
   { hex: "#002FA7", name: "klein", role: "button fill (bordered)", fg: "#FFFFFF", ratio: "lbl 10.69:1" },
   { hex: "#3FCFA4", name: "ok", role: "posted · paid", fg: "#07090F", ratio: "10.12:1" },
+  { hex: "#E2C14B", name: "warn", role: "review · expiring", fg: "#07090F", ratio: "11.34:1" },
   { hex: "#F26D7E", name: "danger", role: "failed", fg: "#07090F", ratio: "6.89:1" },
 ];
 

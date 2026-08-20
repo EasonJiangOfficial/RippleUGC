@@ -172,11 +172,11 @@ describe.each(["light", "dark"] as const)(
       const { panels, leaves: found } = leaves(theme);
       // Day + Night, side by side, in either page theme.
       expect(panels).toBe(2);
-      // 19 swatches, each printing a name and a role caption, plus 2 headings.
+      // 20 swatches, each printing a name and a role caption, plus 2 headings.
       expect(found.length).toBeGreaterThanOrEqual(40);
       // The role captions are the leaves whose ink comes from a class, and
       // they are the whole point of the sweep.
-      expect(found.filter((l) => l.where.includes("dl-faint-t")).length).toBe(19);
+      expect(found.filter((l) => l.where.includes("dl-faint-t")).length).toBe(20);
     });
 
     it("every text leaf in a palette panel clears AA on the ground really under it", () => {
