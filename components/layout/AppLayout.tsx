@@ -304,7 +304,14 @@ export const AppLayout = ({
         {status === "authenticated" && <AdminImpersonationBanner />}
         {status === "authenticated" && <PreviewRoleBanner />}
         {status === "authenticated" && <StudentViewBanner />}
-        <PostingPausedBanner paused={postingPaused} />
+        {/* Both notices are signed-in ONLY, exactly like the three banners
+            above. An anonymous visitor on the marketing site has nothing
+            scheduled and no accounts to reconnect, so both are meaningless to
+            them, and the landing page's own fixed header renders on top of a
+            banner here (the logo and nav collided with the paused text). */}
+        {status === "authenticated" && (
+          <PostingPausedBanner paused={postingPaused} />
+        )}
         {status === "authenticated" && (
           <ReconnectAccountsBanner cutover={providerCutover} />
         )}
