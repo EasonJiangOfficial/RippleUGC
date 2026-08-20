@@ -42,7 +42,7 @@ const db: { targets: FakeTarget[]; logs: unknown[] } = { targets: [], logs: [] }
 
 /** The import ingest is mocked here — this suite proves the ROUTING, not the
  *  ingest (lib/providers/__tests__/outstand-import.test.ts covers that). */
-const mockApplyImportEvent = vi.fn(async () => ({ synced: 3 }));
+const mockApplyImportEvent = vi.fn(async (..._args: unknown[]) => ({ synced: 3 }));
 vi.mock("@/lib/providers/outstand-import", () => ({
   applyOutstandImportEvent: (...args: unknown[]) => mockApplyImportEvent(...args),
 }));
