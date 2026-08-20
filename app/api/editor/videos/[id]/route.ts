@@ -37,6 +37,7 @@ import {
   closeAndSummarizeSessionBreaks,
 } from "@/lib/editor/locked-post";
 import { Prisma } from "@prisma/client";
+import { notifyCreatorEditDelivered } from "@/lib/notification-service";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -96,6 +97,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       editNetMs: true,
       editBreakCount: true,
       editRevisionCount: true,
+      description: true,
+      script: true,
     },
   });
 
@@ -265,7 +268,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     // Re-check the guard against the committed, lock-held state — a concurrent
     // FINISH may have moved the row to DONE while we were deciding.
     if (!row || row.editorState !== "IN_PROGRESS" || row.creativePhase !== post.creativePhase) {
-      return { status: 200 as const };
+      return { status: 200 as const, delivered: false };
     }
 
     // S12: session ownership — only the editor who owns the active session may
@@ -273,7 +276,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     // unowned (allowed — the phase guard above already gated it); a DIFFERENT
     // owner is refused BEFORE any break-close or state flip → no write at all.
     if (row.editedByUserId != null && row.editedByUserId !== userId) {
-      return { status: 403 as const };
+      return { status: 403 as const, delivered: false };
     }
 
     // Close any OPEN break so the paused interval counts, then sum THIS session's
@@ -301,7 +304,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         sessionBreakCount: closedCount,
       },
     );
-    if (!plan.ok || plan.idempotent) return { status: 200 as const };
+    if (!plan.ok || plan.idempotent) return { status: 200 as const, delivered: false };
 
     // Compare-and-set: only lands while the row is STILL the exact state the
     // transition was planned from — a second concurrent FINISH writes nothing.
@@ -318,13 +321,32 @@ export async function PATCH(req: NextRequest, { params }: Params) {
               editorDeliveredAt: now,
             },
     });
-    return { status: 200 as const };
+    // Only a transition that ACTUALLY wrote a cut is news for the creator. An
+    // idempotent second FINISH, a lost race, and a Finish with no file all fall
+    // through with `delivered: false` so nobody is told twice (or at all when
+    // nothing arrived).
+    return { status: 200 as const, delivered: deliveredVideoId !== undefined };
   });
 
   if (finishOutcome.status === 403) {
     return NextResponse.json(
       { error: "Another editor owns this session" },
       { status: 403 },
+    );
+  }
+
+  // Tell the CREATOR their cut is back. Best-effort and money-free, exactly
+  // like the creator -> editor notify on the hand-off side: a notification
+  // failure must never fail the editor's Finish.
+  if (finishOutcome.delivered) {
+    void notifyCreatorEditDelivered({
+      creatorUserId: post.userId,
+      editorUserId: userId!,
+      postId: id,
+      videoLabel: (post.description?.trim() || post.script?.trim() || "") as string,
+      revisionCount: post.editRevisionCount,
+    }).catch((err) =>
+      console.warn(`[editor] delivery notify failed for ${id}:`, err),
     );
   }
 

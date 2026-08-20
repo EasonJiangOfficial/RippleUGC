@@ -33,9 +33,18 @@ export async function GET(req: Request) {
     new URL(req.url).searchParams.get("period"),
   );
 
+  // ── Scope the gate to the org the caller is asking about ────────────────
+  //
+  // This used to resolve access UNSCOPED while the server HAND_OFF scopes it to
+  // the post's own org (app/api/posts/[id]/route.ts). A creator with an editor
+  // assigned by Community B therefore saw an ENABLED "Send clips" button on a
+  // Brand A post and got a server refusal on press. `brandId` is the post's
+  // `campaign.brandId`; omitting it keeps the old whole-account answer, which
+  // is the right one for a campaign-less post (it has no org).
+  const brandId = new URL(req.url).searchParams.get("brandId");
   const [roster, sendClips] = await Promise.all([
     getCreatorEditorRoster(userId!, { since }),
-    resolveSendClipsAccess(userId!),
+    resolveSendClipsAccess(userId!, brandId || null),
   ]);
   // `autoEditing` is a SIBLING key, not part of `sendClips`. `sendClips` is
   // `resolveSendClipsAccess`'s verbatim payload (lib/editor/editing-access.ts)
