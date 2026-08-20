@@ -61,7 +61,13 @@ export function RawClipsArea({
         {RAW_CLIPS_AREA_TITLE}
       </h3>
       <p className="mt-0.5 mb-2 text-xs text-themed-dim">
-        {rawClipsAreaHint(access.editorName)}
+        {/* With SEVERAL editors assigned there is no single name to put here:
+            the choice is the picker below, and naming one editor in the
+            heading while the picker names another is the contradiction this
+            avoids. One editor still gets named. */}
+        {rawClipsAreaHint(
+          access.editors.length > 1 ? null : access.editorName,
+        )}
       </p>
       {postId === undefined ? (
         children
