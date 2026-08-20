@@ -379,6 +379,14 @@ export interface ImportEventResult {
  * `import.failed` still syncs: its documented `status: "partial"` means some
  * posts DID import, and abandoning them would lose real history. A total
  * failure simply syncs nothing new.
+ *
+ * ponytail: this runs INSIDE the 30s webhook request. The account scan plus a
+ * sync of today's largest Outstand account (60 posts) lands around 15s, so the
+ * ceiling is not hit — but `syncPosts` is capped at 200 analytics calls, and an
+ * account near that cap would exceed 30s and make Outstand redeliver. Nothing
+ * corrupts if it does (every write is an idempotent upsert; it just costs the
+ * API calls again). If an account ever grows past ~100 posts, move this behind
+ * `after()` from next/server so the 200 is returned before the sync starts.
  */
 export async function applyOutstandImportEvent(
   event: string,
