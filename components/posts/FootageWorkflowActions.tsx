@@ -5,18 +5,49 @@
  * (PATCH footageAction, names the editor). APPROVE stays local.
  * Callers: PostPlannerTable rows. Owner: planner must offer upload clips
  * to editor with named copy; Lite/FREE without assignment is disabled.
+ *
+ * ── WHY THE ROW NO LONGER OFFERS "Approve video" ON A DELIVERED CUT ────────
+ *
+ * It used to render a green, check-marked "Approve video" whenever the row was
+ * FEEDBACK + DONE, and that button PATCHes `{ footageAction: "APPROVE" }`,
+ * which stamps `footageApprovedAt` and NEVER touches `videoId`. `videoId` is
+ * what the publish path posts, so on a row with a delivered cut the creator
+ * pressed a green approve-shaped button, believed they had accepted the edit,
+ * and Ripple published their RAW CLIPS to real accounts. lib/posts/editor-hold.ts
+ * says it in as many words: "footageApprovedAt is deliberately NOT the signal".
+ *
+ * The real acceptance control is "Use this video" in EditorDeliveryCard, and
+ * two controls must not both look like acceptance. So the row asks the SAME
+ * question the publish hold asks — `hasUnacceptedEdit`, the very predicate that
+ * holds the post, so the button and the hold can never drift — and when there
+ * IS an unaccepted delivery it renders a neutral "Review the edit" that opens
+ * the slide-out where the real accept / request-changes / keep-original
+ * decision lives. Nothing on that path can stamp an approval.
+ *
+ * APPROVE survives for the case it was honest in: a FEEDBACK row with NO
+ * delivered cut (the editor sent the file out of band). There is no hold to
+ * release there, so "the edit looks good" is exactly what it says.
  */
 import { useCallback, useState } from "react";
-import { Check } from "lucide-react";
+import { Check, Scissors } from "lucide-react";
 import type { CreativePhase } from "@/lib/planner/creative-phase";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
+import { hasUnacceptedEdit } from "@/lib/posts/editor-hold";
 
 interface FootageWorkflowActionsProps {
   readonly postId: string;
   readonly creativePhase: CreativePhase;
   readonly editorState: string;
   readonly hasVideo: boolean;
+  /** The row's current `videoId` — what would publish today. */
+  readonly videoId?: string | null;
+  /** The editor's delivered cut (`ScheduledPost.editedVideoId`). */
+  readonly editedVideoId?: string | null;
+  /** The post's campaign org — scopes the send-clips gate to match the server. */
+  readonly brandId?: string | null;
   readonly footageApprovedAt?: string | null;
+  /** Opens this row's slide-out, where EditorDeliveryCard lives. */
+  readonly onReviewDelivery?: () => void;
   readonly onUpdated: (patch: {
     creativePhase: string;
     editorState?: string;
@@ -29,7 +60,11 @@ export function FootageWorkflowActions({
   creativePhase,
   editorState,
   hasVideo,
+  videoId,
+  editedVideoId,
+  brandId,
   footageApprovedAt,
+  onReviewDelivery,
   onUpdated,
 }: FootageWorkflowActionsProps) {
   const [pending, setPending] = useState<string | null>(null);
@@ -66,17 +101,40 @@ export function FootageWorkflowActions({
     }
   }, [postId, creativePhase, editorState, footageApprovedAt, onUpdated]);
 
-  if (
-    (creativePhase === "FILMING" || creativePhase === "NOT_STARTED") &&
-    hasVideo
-  ) {
+  // NOT gated on `hasVideo` any more. A row created by the Plan path has no
+  // video by design (lib/planner/composer-steps.ts has no video step), so this
+  // gate hid the hand-off on exactly the rows the Plan flow produces. The
+  // shared control renders a DISABLED button with a visible reason instead —
+  // that is what it was rewritten to do (lib/editor/send-clips-copy.ts).
+  if (creativePhase === "FILMING" || creativePhase === "NOT_STARTED") {
     return (
       <SendClipsToEditorButton
         postId={postId}
         creativePhase={creativePhase}
         hasVideo={hasVideo}
+        brandId={brandId}
         onUpdated={onUpdated}
       />
+    );
+  }
+
+  // An undecided delivery outranks everything else on this row, and it is NOT
+  // gated on `footageApprovedAt`: a creator who already pressed the old
+  // "Approve video" still has an unaccepted cut and still needs the way out.
+  if (hasUnacceptedEdit({ videoId, editedVideoId })) {
+    return (
+      <div className="flex flex-col gap-1" onClick={(e) => e.stopPropagation()}>
+        <button
+          type="button"
+          onClick={() => onReviewDelivery?.()}
+          data-testid="review-editor-delivery"
+          className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2 py-1 text-[11px] font-medium text-amber-700 ring-1 ring-inset ring-amber-500/30 hover:bg-amber-500/25 dark:text-amber-300"
+        >
+          <Scissors className="h-3 w-3" aria-hidden />
+          Review the edit
+        </button>
+        <span className="text-[10px] text-themed-dim">Not published yet</span>
+      </div>
     );
   }
 

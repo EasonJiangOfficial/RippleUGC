@@ -26,6 +26,7 @@ export function SendClipsToEditorButton({
   ensurePostId,
   creativePhase,
   hasVideo,
+  brandId,
   size = "row",
   onUpdated,
 }: {
@@ -34,6 +35,13 @@ export function SendClipsToEditorButton({
   readonly ensurePostId?: () => Promise<string | null>;
   readonly creativePhase?: string | null;
   readonly hasVideo: boolean;
+  /**
+   * The post's campaign org (`campaign.brandId`). Scopes the gate to the SAME
+   * org the server HAND_OFF scopes it to (app/api/posts/[id]/route.ts), so an
+   * editor assigned in another community can no longer light this button up
+   * and then be refused. Omit for a campaign-less post — it has no org.
+   */
+  readonly brandId?: string | null;
   readonly size?: "row" | "panel";
   readonly onUpdated?: (patch: {
     creativePhase: string;
@@ -41,7 +49,7 @@ export function SendClipsToEditorButton({
     footageApprovedAt?: string | null;
   }) => void;
 }) {
-  const access = useSendClipsAccess();
+  const access = useSendClipsAccess(brandId);
   const toast = useToast();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);

@@ -631,6 +631,44 @@ export async function notifyEditorsRevisionRequested(params: {
   }
 }
 
+/**
+ * The OTHER end of the hand-off: the editor delivered a cut, tell the CREATOR.
+ *
+ * `notifyEditorsVideoHandedOff` above fires creator -> editor. Nothing fired
+ * editor -> creator, so a creator learned their cut existed only by opening the
+ * planner slide-out on that exact row, or by noticing the post silently failed
+ * to publish (the delivery HOLDS the row — lib/posts/editor-hold.ts).
+ *
+ * Same shape as its sibling: one `createNotification` per recipient, so it
+ * inherits the identical inbox + email side-channel and the same per-type
+ * opt-out handling. Dedupe is folded on `revisionCount` so a SECOND delivery
+ * after a revision round reaches the creator instead of being suppressed as a
+ * duplicate of the first.
+ */
+export async function notifyCreatorEditDelivered(params: {
+  creatorUserId: string;
+  editorUserId: string;
+  postId: string;
+  videoLabel: string;
+  /** The post's editRevisionCount for this cycle — keeps re-deliveries distinct. */
+  revisionCount?: number;
+}): Promise<void> {
+  const editor = await prisma.user.findUnique({
+    where: { id: params.editorUserId },
+    select: { name: true },
+  });
+  const editorName = editor?.name?.trim() || "Your editor";
+  const label = normalizeVideoLabel(params.videoLabel);
+  await createNotification({
+    userId: params.creatorUserId,
+    type: "EDITOR_DELIVERY_READY",
+    title: "Your edited video is back",
+    body: `${editorName} sent back the finished cut of "${label}". Open the post and press "Use this video" to publish it, or keep the one you filmed.`,
+    linkUrl: `/posts/${params.postId}`,
+    dedupeKey: `editor-delivery:${params.postId}:${params.revisionCount ?? 0}`,
+  });
+}
+
 export async function notifyEditorThroughputStrong(params: {
   editorUserId: string;
   videosEdited7d: number;
