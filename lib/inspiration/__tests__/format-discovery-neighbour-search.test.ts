@@ -366,7 +366,11 @@ describe("discoverFormatCandidates — the corpus vectors stay in Postgres", () 
     // cannot leak through the connection pooler.
     const setConfig = db.queries.filter((q) => q.text.includes("set_config"));
     expect(setConfig).toHaveLength(1);
-    expect(setConfig[0].values).toEqual(["64MB"]);
+    // Assert the MECHANISM, not the number. The exact size is sized against
+    // the measured per-row tuplestore cost and is owned (with headroom floors)
+    // by format-discovery-work-mem-guard.test.ts — pinning the literal here
+    // just made a correct re-sizing look like a regression.
+    expect(setConfig[0].values).toEqual([expect.stringMatching(/^\d+MB$/)]);
     expect(setConfig[0].text).toContain("true"); // is_local => SET LOCAL
 
     expect(db.transactionOptions?.isolationLevel).toBe("RepeatableRead");

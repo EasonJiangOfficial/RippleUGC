@@ -3,7 +3,18 @@
  * Apify actors — the provider-independent replacement for per-post metrics.
  *
  * WHY THIS EXISTS: publishing is moving off Post for Me to Outstand, and
- * Outstand returns NO per-post metrics. The direct platform syncs
+ * Outstand's per-post metrics do NOT cover the whole library.
+ *
+ * ⚠ AMENDED 2026-08-19: the original wording here was "Outstand returns NO
+ * per-post metrics". That is false — `GET /v1/posts/{id}/analytics` exists and
+ * lib/providers/outstand.ts `syncPosts` now reads it. This path is still
+ * REQUIRED, for a narrower but permanent reason: Outstand's `GET /posts` lists
+ * only posts CREATED THROUGH OUTSTAND, so its analytics can never reach a
+ * creator's existing back catalogue or anything published by another provider.
+ * Outstand analytics covers posts Ripple published through Outstand; this
+ * covers everything else. They are complements, not substitutes.
+ *
+ * The direct platform syncs
  * (lib/sync/instagram-sync.ts, tiktok-sync.ts) cannot fill the gap either —
  * under Outstand we store a placeholder credential (`outstand:<id>`), not a
  * real platform access token, so a Graph/TikTok API call 401s. Apify scrapes
