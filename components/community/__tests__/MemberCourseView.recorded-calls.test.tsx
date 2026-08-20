@@ -85,11 +85,11 @@ describe("MemberCourseView — kind picks the collection", () => {
     );
   });
 
-  it("says 'recorded calls', not 'course', when the collection is empty", async () => {
+  it("says 'group calls', not 'course', when the collection is empty", async () => {
     stubFetch([]);
 
     render(<MemberCourseView communityId="community-1" kind="RECORDED_CALLS" />);
 
-    expect(await screen.findByText("No recorded calls yet.")).toBeTruthy();
+    expect(await screen.findByText("No group calls yet.")).toBeTruthy();
   });
 });

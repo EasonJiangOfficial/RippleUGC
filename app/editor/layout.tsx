@@ -54,7 +54,7 @@ const EDITOR_NAV = [
   // Org content the editor maintains for the org that employs them (owner
   // directive 2026-08-19) — the SAME library and builder the leader uses.
   { name: "Resources", href: "/editor/resources", icon: FolderOpen },
-  { name: "Recorded calls", href: "/editor/recorded-calls", icon: Video },
+  { name: "Group calls", href: "/editor/recorded-calls", icon: Video },
 ] as const;
 
 export default function EditorLayout({ children }: { children: React.ReactNode }) {
