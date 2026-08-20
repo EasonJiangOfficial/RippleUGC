@@ -24,6 +24,7 @@
  * matching rule and what it deliberately does not catch.
  */
 import type { NextRequest } from "next/server";
+import { requestOutstandHistoryImport } from "@/lib/providers/outstand-import";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
@@ -182,6 +183,43 @@ export async function GET(req: NextRequest) {
     } catch (err) {
       console.warn(
         "[outstand/callback] retire superseded failed:",
+        err instanceof Error ? err.message : err,
+      );
+    }
+
+    // Back-catalogue: queue Outstand's 30-day historical import for the account
+    // just connected. Owner, 2026-08-20: "when a person reconnects their
+    // accounts it should sync all their posts from before" / "within the last
+    // 30 days".
+    //
+    // This matters more than it looks. Post-for-Me was back-filling the whole
+    // catalogue — 17,970 of its 24,737 PlatformPost rows are posts Ripple never
+    // published, ~73%. Without this, a reconnected creator's analytics collapse
+    // to only what Ripple posts after the cutover.
+    //
+    // AWAITED, not `after()` and not a bare `void`. Three reasons, in order:
+    //   1. `requestOutstandHistoryImport` CANNOT throw — it catches internally
+    //      and logs, returning `{queued:false}`. So awaiting cannot cost the
+    //      creator their reconnect, which is the property that matters.
+    //   2. A floating promise can be frozen by the platform before it resolves,
+    //      which would silently drop the import.
+    //   3. `after()` runs outside the request, so nothing can observe it — the
+    //      wiring would be untestable, and this call shipping UNWIRED is the
+    //      exact defect this line fixes.
+    // It only queues (Outstand crawls server-side over minutes), so the cost is
+    // one API round trip on a flow that already does several.
+    try {
+      await requestOutstandHistoryImport(saved);
+    } catch (err) {
+      // `requestOutstandHistoryImport` catches internally and is documented as
+      // never throwing, so this should be unreachable. It is here anyway
+      // because the guarantee that matters — a reconnect NEVER fails over the
+      // back-catalogue — should be enforced HERE, at the call site, not
+      // inherited from a distant module that a later edit could change.
+      // A test pins it: mock the import to reject and the connect must still
+      // land on success.
+      console.warn(
+        "[outstand/callback] history import queue failed:",
         err instanceof Error ? err.message : err,
       );
     }
