@@ -304,15 +304,24 @@ export const AppLayout = ({
         {status === "authenticated" && <AdminImpersonationBanner />}
         {status === "authenticated" && <PreviewRoleBanner />}
         {status === "authenticated" && <StudentViewBanner />}
-        {/* Both notices are signed-in ONLY, exactly like the three banners
-            above. An anonymous visitor on the marketing site has nothing
-            scheduled and no accounts to reconnect, so both are meaningless to
-            them, and the landing page's own fixed header renders on top of a
-            banner here (the logo and nav collided with the paused text). */}
-        {status === "authenticated" && (
+        {/* ⚠️ Product announcements are IN-APP ONLY. Owner, twice: "announcments
+            should only be visible in the app not the landing page".
+
+            Gating these on `status === "authenticated"` was NOT enough and is
+            the bug that shipped: a SIGNED-IN owner browsing the marketing site
+            is still authenticated, so the notice rendered over the landing
+            page's own fixed header, on top of the logo and nav.
+
+            The honest predicate is the ROUTE, not the session. `isPublicPage`
+            covers the marketing and auth surfaces; the remaining shell-less
+            routes (onboarding, /pricing, /admin) are genuinely in-app, so they
+            keep both notices. The three banners above are deliberately NOT
+            route-gated: they report who you are acting as, which must stay
+            visible everywhere an act-as session can reach. */}
+        {status === "authenticated" && !isPublicPage && (
           <PostingPausedBanner paused={postingPaused} />
         )}
-        {status === "authenticated" && (
+        {status === "authenticated" && !isPublicPage && (
           <ReconnectAccountsBanner cutover={providerCutover} />
         )}
         <main className="min-h-screen w-full relative z-10">{children}</main>
