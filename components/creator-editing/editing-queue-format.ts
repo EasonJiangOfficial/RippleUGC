@@ -242,9 +242,14 @@ export function stateNote(
  * this page: main keeps no request object that could carry a terminal
  * "Withdrawn" state, and minting a column to fake one would be the start of a
  * second editing model — the exact thing V2's models were deleted to prevent.
+ *
+ * ⚠️ IT TAKES THE STATE, NOT THE ROW. The wire row carries `state` and NOT
+ * `creativePhase`, so a version of this that re-derived from the row returned
+ * false for every row on the page and the control never rendered at all. It
+ * type-checked, because every field of `EditingStateRow` is optional.
  */
-export function canWithdraw(row: EditingStateRow): boolean {
-  return resolveEditingState(row) === "AWAITING_EDITOR";
+export function canWithdraw(state: CreatorEditingState | null): boolean {
+  return state === "AWAITING_EDITOR";
 }
 
 /** V2's "Find another editor" is NOT here: only the org assigns an editor. */

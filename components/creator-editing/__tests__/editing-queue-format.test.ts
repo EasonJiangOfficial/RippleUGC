@@ -172,22 +172,21 @@ describe("stateNote", () => {
 
 describe("canWithdraw", () => {
   it("allows a pull-back only before the editor opens it", () => {
-    expect(
-      canWithdraw({ creativePhase: "EDITING", editorState: "NOT_STARTED" }),
-    ).toBe(true);
-    expect(
-      canWithdraw({ creativePhase: "EDITING", editorState: "IN_PROGRESS" }),
-    ).toBe(false);
-    expect(
-      canWithdraw({ creativePhase: "FEEDBACK", videoId: "a", editedVideoId: "b" }),
-    ).toBe(false);
-    // A revision round is someone's work in flight too.
-    expect(
-      canWithdraw({
-        creativePhase: "EDITING",
-        editorState: "NOT_STARTED",
-        editRevisionCount: 1,
-      }),
-    ).toBe(false);
+    expect(canWithdraw("AWAITING_EDITOR")).toBe(true);
+    for (const state of ["READY_TO_SEND", "EDITOR_WORKING", "REVISING", "DELIVERED", "IN_USE"] as const) {
+      expect(canWithdraw(state)).toBe(false);
+    }
+    expect(canWithdraw(null)).toBe(false);
+  });
+
+  it("is driven by the state on the wire, which is all a row carries", () => {
+    // The row the API returns has `state` and NO `creativePhase`, so a
+    // predicate that re-derived from the row silently answered false for every
+    // row and the control never rendered. Pin the shape it actually takes.
+    const state = resolveEditingState({
+      creativePhase: "EDITING",
+      editorState: "NOT_STARTED",
+    });
+    expect(canWithdraw(state)).toBe(true);
   });
 });

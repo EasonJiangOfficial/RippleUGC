@@ -260,7 +260,7 @@ function Block({
               />
             </div>
           ) : null}
-          {canWithdraw(row) ? (
+          {canWithdraw(row.state) ? (
             <WithdrawButton postId={row.id} onDone={onChanged} />
           ) : null}
         </>
@@ -289,7 +289,15 @@ function AskForEditorCard({ orgs }: { orgs: QueuePayload["orgs"] }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [asked, setAsked] = useState(false);
-  const names = orgs.map((o) => o.name).join(", ");
+  // "A, B has editors" is the plural bug a screenshot caught. One org keeps
+  // "has", several get "and" plus "have".
+  const names = orgs.map((o) => o.name);
+  const who =
+    names.length === 0
+      ? null
+      : names.length === 1
+        ? `${names[0]} has editors`
+        : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]} have editors`;
 
   const ask = async () => {
     if (busy) return;
@@ -321,8 +329,8 @@ function AskForEditorCard({ orgs }: { orgs: QueuePayload["orgs"] }) {
         You do not have an editor yet
       </h2>
       <p className="mt-1.5 text-sm leading-relaxed text-themed-muted">
-        {names
-          ? `${names} has editors. Your org assigns one to you, so ask and they will pair you up. Once you have an editor you can send clips from right here.`
+        {who
+          ? `${who}. Your org assigns one to you, so ask and they will pair you up. Once you have an editor you can send clips from right here.`
           : "Your org assigns editors, so ask and they will pair you up. Once you have an editor you can send clips from right here."}
       </p>
       {asked ? (
