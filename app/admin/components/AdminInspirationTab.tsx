@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import type { Dispatch, SetStateAction } from "react";
 import { motion } from "framer-motion";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import {
@@ -1520,7 +1521,7 @@ interface ReviewCandidate {
 function PopularReviewQueueView({
   onCountChange,
 }: {
-  onCountChange: (count: number) => void;
+  onCountChange: Dispatch<SetStateAction<number>>;
 }) {
   const toast = useToast();
   const [candidates, setCandidates] = useState<ReviewCandidate[]>([]);
@@ -1572,12 +1573,13 @@ function PopularReviewQueueView({
       });
       await readAdminApiResponse(res);
       // Either decision removes the row from the queue's predicate, so drop it
-      // locally instead of refetching the whole list mid-triage.
-      setCandidates((prev) => {
-        const next = prev.filter((x) => x.id !== c.id);
-        onCountChange(next.length);
-        return next;
-      });
+      // locally instead of refetching the whole list mid-triage. The badge is
+      // decremented OUTSIDE the updater: a setState updater must be pure, and
+      // parenting a setState of another component inside it made React drop
+      // the badge update ("Cannot update a component while rendering a
+      // different component") so the count stayed stale after an approval.
+      setCandidates((prev) => prev.filter((x) => x.id !== c.id));
+      onCountChange((n) => Math.max(0, n - 1));
       toast.success(
         approve
           ? `@${c.username} is now a Popular Creator.`
