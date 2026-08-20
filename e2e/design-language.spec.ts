@@ -78,6 +78,55 @@ test.describe('design-language harness page', () => {
     expect(scrollWidth).toBeLessThanOrEqual(clientWidth + 2);
     expect(errors).toEqual([]);
   });
+
+  /**
+   * The other half of the same printed sentence: "On a phone this table
+   * scrolls sideways inside its own frame; the page never does."
+   *
+   * Only the second clause is proven above, and the two halves fail in
+   * OPPOSITE directions — the way to make the page stop scrolling sideways is
+   * to let the table squash, which satisfies the check above and deletes the
+   * feature the sentence promises. Six columns crushed into 375px is exactly
+   * the outcome section 06 exists to argue against.
+   *
+   * jsdom cannot answer it. `design-language-planner-table.test.tsx` reads
+   * `overflow-x: auto` and `min-width: 720px` out of the sheet as text, which
+   * a `min-width: 100%` on an ancestor, a `flex` context that refuses to
+   * overflow, or an `overflow: hidden` further up all defeat while leaving
+   * both declarations exactly where the guard looks for them. Only a real
+   * browser lays it out — so scroll it, and require the last column to arrive.
+   */
+  test('the planner table really scrolls sideways inside its own frame on a phone', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto(PAGE);
+
+    const frame = page.locator('.dl-tablewrap');
+    await expect(frame).toBeVisible();
+    // Bring the timetable up the page first, so the only thing left keeping a
+    // column out of the viewport is the sideways travel this test is about.
+    await frame.scrollIntoViewIfNeeded();
+
+    // The frame itself fits the phone — it is the CONTENT that overflows.
+    const box = await frame.boundingBox();
+    expect(box!.width).toBeLessThanOrEqual(375);
+
+    const overflow = await frame.evaluate((el) => ({
+      travel: el.scrollWidth - el.clientWidth,
+      overflowX: getComputedStyle(el).overflowX,
+    }));
+    expect(overflow.overflowX).toMatch(/auto|scroll/);
+    expect(overflow.travel).toBeGreaterThan(100);
+
+    // The Status column is the far edge of the timetable. Out of reach at
+    // rest, reachable by scrolling the frame — that is the whole promise.
+    const status = page.getByRole('columnheader', { name: 'Status' });
+    await expect(status).not.toBeInViewport();
+    await frame.evaluate((el) => el.scrollTo({ left: el.scrollWidth }));
+    await expect(status).toBeInViewport();
+
+    // And scrolling it still did not move the page.
+    expect(await page.evaluate(() => window.scrollX)).toBe(0);
+  });
 });
 
 /**
