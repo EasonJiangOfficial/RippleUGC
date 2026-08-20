@@ -847,201 +847,201 @@ export async function syncOutstandPosts(
   account: ConnectedAccount,
   options: OutstandSyncOptions = {},
 ): Promise<SyncResult> {
-    const providerAccountId = account.providerAccountId;
-    if (!providerAccountId) {
-      console.warn(
-        `[OUTSTAND sync] account ${account.id} has no providerAccountId — skipping`,
-      );
-      return { synced: 0, errors: 0 };
-    }
-
-    let posts: OutstandPost[];
-    try {
-      posts = await listOutstandPostsForAccount(providerAccountId);
-    } catch (err) {
-      console.error(
-        `[OUTSTAND sync] account ${account.id} list failed:`,
-        err instanceof Error ? err.message : err,
-      );
-      return { synced: 0, errors: 1 };
-    }
-
-    const { campaignViewFreezeDays: _freeze, ...paySnapshot } =
-      (await loadCampaignPaySnapshot(account.id)) ?? {};
-    const mediaType =
-      account.platform === "INSTAGRAM" || account.platform === "FACEBOOK"
-        ? "REEL"
-        : "VIDEO";
-
-    // Published rows only, NEWEST FIRST — the analytics fan-out is capped, so
-    // the calls we do spend go to the posts whose counts are still moving.
-    const publishable = posts
-      .map((post) => {
-        const row = selectAccountResult(post, account);
-        if (!row || row.status !== "published" || !row.platformPostId) return null;
-        return {
-          post,
-          platformPostId: row.platformPostId,
-          postedAt: row.publishedAt ? new Date(row.publishedAt) : new Date(),
-        };
-      })
-      .filter((r): r is NonNullable<typeof r> => r !== null)
-      .sort((a, b) => b.postedAt.getTime() - a.postedAt.getTime());
-
-    // THE 14-DAY REFRESH BOUND. Drops nothing from the database — it only
-    // decides which posts are re-fetched this run. Rows outside the window are
-    // left exactly as they are (no upsert, so no write, so no chance of a
-    // fabricated zero landing on a post whose counts we did not read).
-    const recentDays =
-      options.recentDays === undefined ? REFRESH_WINDOW_DAYS : options.recentDays;
-    const cutoff =
-      recentDays == null
-        ? null
-        : new Date(Date.now() - recentDays * 24 * 60 * 60 * 1000);
-    const selected = cutoff
-      ? publishable.filter((r) => r.postedAt.getTime() >= cutoff.getTime())
-      : publishable;
-    if (cutoff && selected.length < publishable.length) {
-      console.log(
-        `[OUTSTAND sync] account=${account.id} refreshing the ` +
-          `${selected.length} post(s) published in the last ${recentDays}d; ` +
-          `${publishable.length - selected.length} older post(s) keep their ` +
-          `stored rows and metrics untouched (bounded re-fetch, not a delete)`,
-      );
-    }
-
-    const analyticsBudget = Math.min(
-      selected.length,
-      MAX_ANALYTICS_CALLS_PER_SYNC,
+  const providerAccountId = account.providerAccountId;
+  if (!providerAccountId) {
+    console.warn(
+      `[OUTSTAND sync] account ${account.id} has no providerAccountId — skipping`,
     );
-    if (selected.length > analyticsBudget) {
-      console.log(
-        `[OUTSTAND sync] account=${account.id} analytics capped at ` +
-          `${analyticsBudget}/${selected.length} posts — the ` +
-          `${selected.length - analyticsBudget} oldest keep their stored ` +
-          `metrics this tick (no write, never zeroed)`,
-      );
-    }
+    return { synced: 0, errors: 0 };
+  }
 
-    let synced = 0;
-    let errors = 0;
-    let metricsWritten = 0;
-    let analyticsFailures = 0;
-    // Outage breaker. A 404 is swallowed as `null` rather than thrown, so a run
-    // of THROWN reads is Outstand answering 500 over and over — either it is
-    // unwell or these ids are ones it chokes on. Both cases mean the remaining
-    // budget would be spent on doomed calls, so stop asking. Nothing is lost
-    // either way: a skipped read writes no metric, and identity fields still
-    // settle below for every post.
-    let consecutiveAnalyticsFailures = 0;
-    const ANALYTICS_OUTAGE_STREAK = 5;
-    let analyticsDisabled = false;
+  let posts: OutstandPost[];
+  try {
+    posts = await listOutstandPostsForAccount(providerAccountId);
+  } catch (err) {
+    console.error(
+      `[OUTSTAND sync] account ${account.id} list failed:`,
+      err instanceof Error ? err.message : err,
+    );
+    return { synced: 0, errors: 1 };
+  }
 
-    for (let i = 0; i < selected.length; i++) {
-      const { post, platformPostId, postedAt } = selected[i];
-      try {
-        // ── Metrics read ──────────────────────────────────────────────────
-        // Isolated from the row write on purpose: an analytics failure must
-        // degrade to "no metrics this tick", never to a failed row. That is
-        // what stops a provider-wide 500 from mass-failing the account.
-        let metrics: MappedPostMetrics = { candidateIds: [] };
-        if (i < analyticsBudget && !analyticsDisabled) {
-          try {
-            metrics = mapOutstandAnalytics(
-              await getOutstandPostAnalytics(post.id),
-            );
-            consecutiveAnalyticsFailures = 0;
-          } catch (err) {
-            analyticsFailures++;
-            consecutiveAnalyticsFailures++;
+  const { campaignViewFreezeDays: _freeze, ...paySnapshot } =
+    (await loadCampaignPaySnapshot(account.id)) ?? {};
+  const mediaType =
+    account.platform === "INSTAGRAM" || account.platform === "FACEBOOK"
+      ? "REEL"
+      : "VIDEO";
+
+  // Published rows only, NEWEST FIRST — the analytics fan-out is capped, so
+  // the calls we do spend go to the posts whose counts are still moving.
+  const publishable = posts
+    .map((post) => {
+      const row = selectAccountResult(post, account);
+      if (!row || row.status !== "published" || !row.platformPostId) return null;
+      return {
+        post,
+        platformPostId: row.platformPostId,
+        postedAt: row.publishedAt ? new Date(row.publishedAt) : new Date(),
+      };
+    })
+    .filter((r): r is NonNullable<typeof r> => r !== null)
+    .sort((a, b) => b.postedAt.getTime() - a.postedAt.getTime());
+
+  // THE 14-DAY REFRESH BOUND. Drops nothing from the database — it only
+  // decides which posts are re-fetched this run. Rows outside the window are
+  // left exactly as they are (no upsert, so no write, so no chance of a
+  // fabricated zero landing on a post whose counts we did not read).
+  const recentDays =
+    options.recentDays === undefined ? REFRESH_WINDOW_DAYS : options.recentDays;
+  const cutoff =
+    recentDays == null
+      ? null
+      : new Date(Date.now() - recentDays * 24 * 60 * 60 * 1000);
+  const selected = cutoff
+    ? publishable.filter((r) => r.postedAt.getTime() >= cutoff.getTime())
+    : publishable;
+  if (cutoff && selected.length < publishable.length) {
+    console.log(
+      `[OUTSTAND sync] account=${account.id} refreshing the ` +
+        `${selected.length} post(s) published in the last ${recentDays}d; ` +
+        `${publishable.length - selected.length} older post(s) keep their ` +
+        `stored rows and metrics untouched (bounded re-fetch, not a delete)`,
+    );
+  }
+
+  const analyticsBudget = Math.min(
+    selected.length,
+    MAX_ANALYTICS_CALLS_PER_SYNC,
+  );
+  if (selected.length > analyticsBudget) {
+    console.log(
+      `[OUTSTAND sync] account=${account.id} analytics capped at ` +
+        `${analyticsBudget}/${selected.length} posts — the ` +
+        `${selected.length - analyticsBudget} oldest keep their stored ` +
+        `metrics this tick (no write, never zeroed)`,
+    );
+  }
+
+  let synced = 0;
+  let errors = 0;
+  let metricsWritten = 0;
+  let analyticsFailures = 0;
+  // Outage breaker. A 404 is swallowed as `null` rather than thrown, so a run
+  // of THROWN reads is Outstand answering 500 over and over — either it is
+  // unwell or these ids are ones it chokes on. Both cases mean the remaining
+  // budget would be spent on doomed calls, so stop asking. Nothing is lost
+  // either way: a skipped read writes no metric, and identity fields still
+  // settle below for every post.
+  let consecutiveAnalyticsFailures = 0;
+  const ANALYTICS_OUTAGE_STREAK = 5;
+  let analyticsDisabled = false;
+
+  for (let i = 0; i < selected.length; i++) {
+    const { post, platformPostId, postedAt } = selected[i];
+    try {
+      // ── Metrics read ──────────────────────────────────────────────────
+      // Isolated from the row write on purpose: an analytics failure must
+      // degrade to "no metrics this tick", never to a failed row. That is
+      // what stops a provider-wide 500 from mass-failing the account.
+      let metrics: MappedPostMetrics = { candidateIds: [] };
+      if (i < analyticsBudget && !analyticsDisabled) {
+        try {
+          metrics = mapOutstandAnalytics(
+            await getOutstandPostAnalytics(post.id),
+          );
+          consecutiveAnalyticsFailures = 0;
+        } catch (err) {
+          analyticsFailures++;
+          consecutiveAnalyticsFailures++;
+          console.warn(
+            `[OUTSTAND sync] analytics read failed for post ${post.id}:`,
+            err instanceof Error ? err.message : err,
+          );
+          if (consecutiveAnalyticsFailures >= ANALYTICS_OUTAGE_STREAK) {
+            analyticsDisabled = true;
             console.warn(
-              `[OUTSTAND sync] analytics read failed for post ${post.id}:`,
-              err instanceof Error ? err.message : err,
+              `[OUTSTAND sync] account=${account.id} ${ANALYTICS_OUTAGE_STREAK} ` +
+                `consecutive analytics failures — treating as an Outstand ` +
+                `outage and skipping analytics for the rest of this run. No ` +
+                `metric column is written or cleared.`,
             );
-            if (consecutiveAnalyticsFailures >= ANALYTICS_OUTAGE_STREAK) {
-              analyticsDisabled = true;
-              console.warn(
-                `[OUTSTAND sync] account=${account.id} ${ANALYTICS_OUTAGE_STREAK} ` +
-                  `consecutive analytics failures — treating as an Outstand ` +
-                  `outage and skipping analytics for the rest of this run. No ` +
-                  `metric column is written or cleared.`,
-              );
-            }
           }
         }
-        // THE GUARD. Only positives survive; `{}` means nothing usable came
-        // back and no metric write happens at all.
-        const metricsUpdate = buildMetricsUpdate(metrics);
+      }
+      // THE GUARD. Only positives survive; `{}` means nothing usable came
+      // back and no metric write happens at all.
+      const metricsUpdate = buildMetricsUpdate(metrics);
 
-        const saved = await prisma.platformPost.upsert({
-          where: {
-            connectedAccountId_platformPostId: {
-              connectedAccountId: account.id,
-              platformPostId,
-            },
-          },
-          create: {
+      const saved = await prisma.platformPost.upsert({
+        where: {
+          connectedAccountId_platformPostId: {
             connectedAccountId: account.id,
             platformPostId,
-            platform: account.platform,
-            caption: post.content ?? null,
-            mediaType,
-            postedAt,
-            // Seed the milestone marker at the tier this post is ALREADY at, so
-            // the congrats cron emails future growth rather than re-announcing
-            // history. Falls back to 0 when no view count arrived — identical
-            // to the previous behaviour.
-            milestoneEmailedViews: highestTierReached(metricsUpdate.viewCount ?? 0),
-            ...paySnapshot,
           },
-          update: {
-            caption: post.content ?? null,
-            mediaType,
-            postedAt,
-          },
-        });
-        synced++;
+        },
+        create: {
+          connectedAccountId: account.id,
+          platformPostId,
+          platform: account.platform,
+          caption: post.content ?? null,
+          mediaType,
+          postedAt,
+          // Seed the milestone marker at the tier this post is ALREADY at, so
+          // the congrats cron emails future growth rather than re-announcing
+          // history. Falls back to 0 when no view count arrived — identical
+          // to the previous behaviour.
+          milestoneEmailedViews: highestTierReached(metricsUpdate.viewCount ?? 0),
+          ...paySnapshot,
+        },
+        update: {
+          caption: post.content ?? null,
+          mediaType,
+          postedAt,
+        },
+      });
+      synced++;
 
-        // Metric columns are written SEPARATELY from the upsert, through a
-        // guarded updateMany, matching worker/social-metrics-refresh.ts: the
-        // pay-relevant flags are re-asserted AT WRITE time so a concurrent
-        // freeze / earnings-exclude / mark-irrelevant wins the race. Skipped
-        // entirely when there is nothing usable to write, so an empty payload
-        // costs no DB round trip and can never touch a column.
-        if (hasWritableMetrics(metricsUpdate)) {
-          const written = await prisma.platformPost.updateMany({
-            where: {
-              id: saved.id,
-              viewsFrozen: false,
-              excludeFromEarnings: false,
-              markedIrrelevantAt: null,
-            },
-            data: metricsUpdate,
-          });
-          if (written.count === 1) {
-            metricsWritten++;
-            // View-history heartbeat, only when a REAL view count landed.
-            if (metricsUpdate.viewCount !== undefined) {
-              await appendViewSnapshot(saved.id, {
-                views: metricsUpdate.viewCount,
-                likes: metricsUpdate.likeCount,
-                comments: metricsUpdate.commentCount,
-              });
-            }
+      // Metric columns are written SEPARATELY from the upsert, through a
+      // guarded updateMany, matching worker/social-metrics-refresh.ts: the
+      // pay-relevant flags are re-asserted AT WRITE time so a concurrent
+      // freeze / earnings-exclude / mark-irrelevant wins the race. Skipped
+      // entirely when there is nothing usable to write, so an empty payload
+      // costs no DB round trip and can never touch a column.
+      if (hasWritableMetrics(metricsUpdate)) {
+        const written = await prisma.platformPost.updateMany({
+          where: {
+            id: saved.id,
+            viewsFrozen: false,
+            excludeFromEarnings: false,
+            markedIrrelevantAt: null,
+          },
+          data: metricsUpdate,
+        });
+        if (written.count === 1) {
+          metricsWritten++;
+          // View-history heartbeat, only when a REAL view count landed.
+          if (metricsUpdate.viewCount !== undefined) {
+            await appendViewSnapshot(saved.id, {
+              views: metricsUpdate.viewCount,
+              likes: metricsUpdate.likeCount,
+              comments: metricsUpdate.commentCount,
+            });
           }
         }
-      } catch (err) {
-        console.error(
-          `[OUTSTAND sync] error on post ${post.id}:`,
-          err instanceof Error ? err.message : err,
-        );
-        errors++;
       }
+    } catch (err) {
+      console.error(
+        `[OUTSTAND sync] error on post ${post.id}:`,
+        err instanceof Error ? err.message : err,
+      );
+      errors++;
     }
-    console.log(
-      `[OUTSTAND sync] account=${account.id} synced=${synced} ` +
-        `metricsWritten=${metricsWritten} analyticsFailures=${analyticsFailures} ` +
-        `errors=${errors}`,
-    );
-    return { synced, errors };
   }
+  console.log(
+    `[OUTSTAND sync] account=${account.id} synced=${synced} ` +
+      `metricsWritten=${metricsWritten} analyticsFailures=${analyticsFailures} ` +
+      `errors=${errors}`,
+  );
+  return { synced, errors };
+}
