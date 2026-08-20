@@ -23,13 +23,24 @@ const txMembershipUpsert = vi.hoisted(() => vi.fn());
 const txUserUpdate = vi.hoisted(() => vi.fn());
 const txEditorUpsert = vi.hoisted(() => vi.fn());
 const transactionMock = vi.hoisted(() => vi.fn());
+// Multi-seat exclusivity (lib/editor/exclusivity.ts) reads the editor's seats at
+// the ASSIGN door; `editorAssignmentFindUnique` is the "does this link already
+// exist?" probe that keeps in-flight assignments re-assertable after a flip.
+const editorAssignmentFindUnique = vi.hoisted(() => vi.fn());
+const btmFindMany = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    brandTeamMember: { findFirst: (...a: unknown[]) => btmFindFirst(...a) },
+    brandTeamMember: {
+      findFirst: (...a: unknown[]) => btmFindFirst(...a),
+      findMany: (...a: unknown[]) => btmFindMany(...a),
+    },
     brandMembership: { findFirst: (...a: unknown[]) => bmFindFirst(...a) },
     user: { findUnique: (...a: unknown[]) => userFindUnique(...a) },
-    editorAssignment: { upsert: (...a: unknown[]) => editorAssignmentUpsert(...a) },
+    editorAssignment: {
+      findUnique: (...a: unknown[]) => editorAssignmentFindUnique(...a),
+      upsert: (...a: unknown[]) => editorAssignmentUpsert(...a),
+    },
     $transaction: (...a: unknown[]) => transactionMock(...a),
   },
 }));
@@ -69,6 +80,10 @@ beforeEach(() => {
   editorAssignmentUpsert.mockResolvedValue({ id: "assign-normal" });
   // Default: the editor IS a staff seat.
   btmFindFirst.mockResolvedValue({ id: "editor-seat" });
+  // Default: no exclusive org seat -> the open behaviour every org has today.
+  // Exclusivity itself is covered by lib/editor/__tests__/exclusivity.test.ts.
+  btmFindMany.mockResolvedValue([]);
+  editorAssignmentFindUnique.mockResolvedValue(null);
 });
 
 describe("assignEditorToStudent — platform auto-attach", () => {

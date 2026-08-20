@@ -236,7 +236,10 @@ describe("editor + VA guards under a live admin act-as claim", () => {
       adminId: ADMIN,
       targetUserId: EDITOR_TARGET,
     });
-    mocks.prisma.brandTeamMember.findFirst.mockResolvedValue({ brandId: "brand-1" });
+    // requireEditor is MULTI-SEAT: it collects every editor seat with findMany.
+    mocks.prisma.brandTeamMember.findMany.mockResolvedValue([
+      { brandId: "brand-1", role: "EDITOR", brand: { isPlatformOrg: false } },
+    ]);
     mocks.prisma.editorAssignment.findMany.mockResolvedValue([
       { creatorUserId: "creator-1" },
     ]);
@@ -245,6 +248,7 @@ describe("editor + VA guards under a live admin act-as claim", () => {
     expect(result.error).toBeNull();
     expect(result.userId).toBe(EDITOR_TARGET);
     expect(result.brandId).toBe("brand-1");
+    expect(result.brandIds).toEqual(["brand-1"]);
     expect(result.creatorUserIds).toEqual(["creator-1"]);
   });
 

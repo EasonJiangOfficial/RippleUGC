@@ -138,13 +138,27 @@ export function SendClipsToEditorButton({
   if (!canHandOffPhase(creativePhase)) return null;
   if (access.status === "loading") return null;
 
+  // ⚠️ THE ONE CASE THAT IS ALLOWED TO RENDER NOTHING, and it is deliberate.
+  //
+  // Owner, 2026-08-18: *"have auto editing as a toggle thats on by defualt, if
+  // they turn it off uploading clips disapears"* — DISAPPEARS, not "greys out
+  // with a reason". The rule above ("never blank, always explain") exists for
+  // states the creator did not choose and cannot fix from here. This state IS
+  // their own choice, made on their own settings page, and telling someone why
+  // the thing they just switched off is off is noise. Every OTHER refusal
+  // still renders and explains itself.
+  if (!access.autoEditingEnabled) return null;
+
   // ⚠️ `canSeeAutoEditingUi` (assigned editor ONLY), NOT `access.allowed`
   // (`canUseEditing` — assigned editor OR Pro tier). Owner 2026-08-18: gate
   // the editing UI on the ASSIGNMENT, not the plan. The narrow rule strictly
   // implies the wide one, so this can never offer what the server refuses.
   // See lib/editor/editing-access.ts for how the two relate.
   const reason = sendClipsRefusalReason({
-    hasAssignedEditor: canSeeAutoEditingUi(access.hasAssignedEditor),
+    hasAssignedEditor: canSeeAutoEditingUi(
+      access.hasAssignedEditor,
+      access.autoEditingEnabled,
+    ),
     hasVideo,
   });
   const disabled = pending || reason !== null;

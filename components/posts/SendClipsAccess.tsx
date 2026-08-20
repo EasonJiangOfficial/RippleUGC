@@ -31,6 +31,17 @@ import type { SendClipsAccess } from "@/lib/editor/editing-access";
 
 export type SendClipsAccessState = SendClipsAccess & {
   status: "loading" | "ready";
+  /**
+   * The creator's OWN auto-editing switch (User.autoEditingEnabled).
+   *
+   * A sibling of `sendClips`, not a field inside it: `SendClipsAccess` is the
+   * server's authorization answer and is owned by lib/editor/editing-access.ts.
+   * This is a preference. They compose in `canSeeAutoEditingUi`.
+   *
+   * Defaults TRUE everywhere it cannot be read — a payload that predates the
+   * column, or a failed fetch, must not silently hide a working feature.
+   */
+  autoEditingEnabled: boolean;
 };
 
 const SendClipsAccessContext = createContext<SendClipsAccessState | null>(null);
@@ -41,7 +52,16 @@ const LOADING: SendClipsAccessState = {
   hasAssignedEditor: false,
   editorName: null,
   label: SEND_CLIPS_FALLBACK_LABEL,
+  autoEditingEnabled: true,
 };
+
+/** `autoEditing.enabled`, defaulting TRUE for anything unreadable. */
+function parseAutoEditing(data: unknown): boolean {
+  if (!data || typeof data !== "object") return true;
+  const raw = (data as { autoEditing?: unknown }).autoEditing;
+  if (!raw || typeof raw !== "object") return true;
+  return (raw as { enabled?: unknown }).enabled !== false;
+}
 
 function parseSendClips(data: unknown): SendClipsAccess {
   const raw =
@@ -92,9 +112,19 @@ function useFetchedSendClipsAccess(enabled: boolean): SendClipsAccessState {
         const res = await fetch("/api/creator/editors?period=30d");
         const data: unknown = res.ok ? await res.json() : null;
         if (cancelled) return;
-        setValue({ status: "ready", ...parseSendClips(data) });
+        setValue({
+          status: "ready",
+          ...parseSendClips(data),
+          autoEditingEnabled: parseAutoEditing(data),
+        });
       } catch {
-        if (!cancelled) setValue({ status: "ready", ...parseSendClips(null) });
+        if (!cancelled) {
+          setValue({
+            status: "ready",
+            ...parseSendClips(null),
+            autoEditingEnabled: true,
+          });
+        }
       }
     })();
     return () => {

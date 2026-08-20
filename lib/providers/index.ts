@@ -7,28 +7,23 @@
  */
 import type { ConnectedAccount } from "@prisma/client";
 import { getProvider } from "./registry";
-import type {
-  PostingProvider,
-  ProviderName,
-  PublishOptions,
-  PublishResult,
-  SyncOptions,
-  SyncResult,
+import {
+  isProviderName,
+  type PostingProvider,
+  type ProviderName,
+  type PublishOptions,
+  type PublishResult,
+  type SyncOptions,
+  type SyncResult,
 } from "./types";
 
 export type { PostingProvider, ProviderName, PublishOptions, PublishResult, SyncOptions, SyncResult };
 export { getProvider, resolveProviderForNewConnection } from "./registry";
 
 function castProviderName(account: ConnectedAccount): ProviderName {
-  const p = account.provider as ProviderName;
-  if (
-    p === "META_DIRECT" ||
-    p === "TIKTOK_DIRECT" ||
-    p === "YOUTUBE_DIRECT" ||
-    p === "POST_FOR_ME"
-  ) {
-    return p;
-  }
+  // isProviderName lives in ./types next to the ProviderName union so a new
+  // provider can never be accepted by the registry but rejected here.
+  if (isProviderName(account.provider)) return account.provider;
   // Fail CLOSED (architecture/cross-feature P1-1). An unknown/corrupt
   // provider value used to default to META_DIRECT — but this drives real
   // posting: for a non-reviewer that means publishing through an unapproved

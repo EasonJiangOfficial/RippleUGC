@@ -8,6 +8,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireCommunityMember } from "@/lib/community/member-access";
 import { getPublishedCoursesForMember } from "@/lib/community/courses";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 export async function GET(req: NextRequest) {
   const communityId = new URL(req.url).searchParams.get("communityId");
@@ -19,6 +20,13 @@ export async function GET(req: NextRequest) {
     block: "recorded-calls",
   });
   if (error) return error;
+
+  // Org-wide MASTER gate, keyed on "recorded-calls" — outranks the member block
+  // above, and is the exact mirror of what /member/course does with "course".
+  // It was missing here, so switching Recorded calls off left this route
+  // answering.
+  const disabled = await refuseHiddenNavFeature(communityId, memberId!, "recorded-calls");
+  if (disabled) return disabled;
 
   const courses = await getPublishedCoursesForMember(
     communityId,

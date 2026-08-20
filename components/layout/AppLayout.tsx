@@ -25,6 +25,8 @@ import { ImpersonationBanner } from "@/components/ImpersonationBanner";
 import { AdminImpersonationBanner } from "@/components/AdminImpersonationBanner";
 import { PreviewRoleBanner } from "@/components/PreviewRoleBanner";
 import { StudentViewBanner } from "@/components/StudentViewBanner";
+import { ReconnectAccountsBanner } from "@/components/ReconnectAccountsBanner";
+import { PostingPausedBanner } from "@/components/PostingPausedBanner";
 import { classifyRoute, isShellLessRoute } from "@/lib/route-classification";
 import { safeInternalPath } from "@/lib/safe-redirect";
 import { useSidebarCollapse } from "@/components/layout/useSidebarCollapse";
@@ -37,7 +39,21 @@ import {
 } from "@/lib/team/workspace";
 import { CREATOR_HOME } from "@/lib/onboarding/home";
 
-export const AppLayout = ({ children }: { children: React.ReactNode }) => {
+export const AppLayout = ({
+  children,
+  postingPaused = false,
+  providerCutover = false,
+}: {
+  children: React.ReactNode;
+  /** Server-read `POSTING_PAUSED` (app/layout.tsx). Drives the shell-wide
+   * maintenance notice; see components/PostingPausedBanner.tsx. */
+  postingPaused?: boolean;
+  /** Server-read `NON_ADMIN_PROVIDER` cutover state (app/layout.tsx, via
+   * lib/accounts/provider-cutover.ts). Drives the shell-wide "reconnect your
+   * accounts" notice; see components/ReconnectAccountsBanner.tsx. False in
+   * today's production state, so the notice neither renders nor fetches. */
+  providerCutover?: boolean;
+}) => {
   const { data: session, status } = useSession();
   const router = useRouter();
   const pathname = usePathname();
@@ -288,6 +304,10 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
         {status === "authenticated" && <AdminImpersonationBanner />}
         {status === "authenticated" && <PreviewRoleBanner />}
         {status === "authenticated" && <StudentViewBanner />}
+        <PostingPausedBanner paused={postingPaused} />
+        {status === "authenticated" && (
+          <ReconnectAccountsBanner cutover={providerCutover} />
+        )}
         <main className="min-h-screen w-full relative z-10">{children}</main>
       </ToastProvider>
     );
@@ -305,6 +325,14 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
       <StudentViewBanner />
       <ImpersonationBanner>
       <div className="flex h-screen overflow-hidden flex-col">
+        {/* In-flow, above the mobile top bar and OUTSIDE TrialGate — it must
+            never cover the nav nor sit behind a plan gate. */}
+        <PostingPausedBanner paused={postingPaused} />
+        {/* Post for Me -> Outstand cutover: stacks directly UNDER the
+            maintenance notice (both are in-flow, both reserve the bell's
+            width) and states a different thing from it, never that posting
+            is down. Inert until the provider flips. */}
+        <ReconnectAccountsBanner cutover={providerCutover} />
         {/* Global notification bell — see GlobalNotificationBell.tsx for the
             visibility gate (org showNotificationBell preference). */}
         <GlobalNotificationBell />

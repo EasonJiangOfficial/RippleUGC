@@ -59,15 +59,28 @@ describe("the two paths", () => {
     ]);
   });
 
-  it("Plan swaps the video step for a reference step, same length", () => {
+  it("Plan swaps the video step for a reference step, and adds clips", () => {
+    // `PLAN_STEPS` is the FULL plan shape. The `clips` step is data-dependent
+    // (owner 2026-08-18: *"for the plan flow I still dont see the page for
+    // uploading clips for auto editing"*) and `stepsForPath` drops it for a
+    // creator who cannot hand off — so the walked flow is still the old
+    // five-step one for everyone else. See composer-clips-step.test.ts.
     expect(PLAN_STEPS).toEqual([
+      "campaign",
+      "reference",
+      "clips",
+      "caption",
+      "platforms",
+      "schedule",
+    ]);
+    expect(stepsForPath("plan", MANY)).toEqual([
       "campaign",
       "reference",
       "caption",
       "platforms",
       "schedule",
     ]);
-    expect(PLAN_STEPS.length).toBe(POST_STEPS.length);
+    expect(stepsForPath("plan", MANY).length).toBe(POST_STEPS.length);
   });
 
   it("the CAMPAIGN is the first decision on BOTH paths", () => {

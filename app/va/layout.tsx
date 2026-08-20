@@ -24,7 +24,14 @@
 import { useEffect, useMemo } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { Flame, LayoutDashboard, LayoutGrid, CheckCircle } from "lucide-react";
+import {
+  Flame,
+  LayoutDashboard,
+  LayoutGrid,
+  CheckCircle,
+  FolderOpen,
+  Video,
+} from "lucide-react";
 import {
   AccessCheckFailedCard,
   VerifyingAccessScreen,
@@ -46,6 +53,10 @@ const VA_NAV = [
   { name: "Today", href: VA_HOME, icon: Flame },
   { name: "Dashboard", href: "/va/dashboard", icon: LayoutDashboard },
   { name: "Overall", href: "/va/overall", icon: LayoutGrid },
+  // Org content the VA maintains for the org that employs them (owner
+  // directive 2026-08-19) — the SAME library and builder the leader uses.
+  { name: "Resources", href: "/va/resources", icon: FolderOpen },
+  { name: "Recorded calls", href: "/va/recorded-calls", icon: Video },
 ] as const;
 
 export default function VaLayout({ children }: { children: React.ReactNode }) {

@@ -26,6 +26,7 @@ import { requireOrgLeader } from "@/lib/community/auth";
 import { findOwnedModule, reorderModuleLessons } from "@/lib/community/courses";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
+import { navFeatureKeyForCourseKind } from "@/lib/community/course-kind";
 
 const schema = z.object({
   moduleId: z.string().min(1),
@@ -33,10 +34,8 @@ const schema = z.object({
 });
 
 async function putHandler(req: NextRequest) {
-  const { orgId, userId, error } = await requireOrgLeader();
+  const { orgId, userId, error } = await requireOrgLeader({ allowStaff: true });
   if (error) return error;
-  const disabled = await refuseHiddenNavFeature(orgId!, userId!, "course");
-  if (disabled) return disabled;
 
   const parsed = schema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
@@ -48,9 +47,18 @@ async function putHandler(req: NextRequest) {
 
   // The SAME ownership guard every other lesson mutation uses — the module's
   // course must belong to the acting community.
-  if (!(await findOwnedModule(orgId!, parsed.data.moduleId))) {
+  const owned = await findOwnedModule(orgId!, parsed.data.moduleId);
+  if (!owned) {
     return NextResponse.json({ error: "Section not found" }, { status: 404 });
   }
+
+  // The nav key FOLLOWS THE ROW'S KIND, and so this guard has to run AFTER
+  // the ownership lookup that tells us the kind. Recorded calls is a Course
+  // twin with its own nav row and its own toggle: hard-coding "course" here
+  // both left Recorded calls open when it was switched off, and locked
+  // Recorded calls out when Course was switched off.
+  const disabled = await refuseHiddenNavFeature(orgId!, userId!, navFeatureKeyForCourseKind(owned.course.kind));
+  if (disabled) return disabled;
 
   const result = await reorderModuleLessons(parsed.data.moduleId, parsed.data.lessonIds);
   if (!result.ok) {

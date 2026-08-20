@@ -5,6 +5,8 @@ import { prisma } from "@/lib/prisma";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { resolveEffectiveSession } from "@/lib/admin/effective-user";
 import { applyPreviewRoleCap } from "@/lib/org/preview-role";
+import { CONFINED_STAFF_ROLES } from "@/lib/team/seat-conflict";
+import { STAFF_TEAM_ROLE } from "@/lib/org/staff-content-access";
 
 type TeamRole = "OWNER" | "MANAGER";
 
@@ -77,7 +79,7 @@ interface BrandSessionError {
   error: NextResponse;
 }
 
-type BrandSessionResult = BrandSessionSuccess | BrandSessionError;
+export type BrandSessionResult = BrandSessionSuccess | BrandSessionError;
 
 interface MembershipRow {
   brandId: string;
@@ -243,4 +245,67 @@ export async function requireBrandOwner(): Promise<BrandSessionResult> {
   }
 
   return result;
+}
+
+/**
+ * Resolve the acting org for a CONFINED STAFF seat (VA / EDITOR / HEAD_EDITOR).
+ *
+ * Deliberately SEPARATE from {@link requireOrgSession}, which must keep
+ * refusing staff seats (the C1 escalation above): resolving one there would
+ * hand a VA a MANAGER `teamRole` across ~80 money/roster routes.
+ *
+ * This resolver grants NOTHING on its own — it only names the org a staff seat
+ * belongs to. The single caller is `requireOrgLeader` (lib/community/auth.ts),
+ * and ONLY when that guard is called with `{ allowStaff: true }` — which only
+ * the routes under `STAFF_ORG_CONTENT_API_PREFIXES` do: Resources and
+ * Courses / Recorded calls. Roadmap and editor-productivity share the guard
+ * but keep the default and deny staff. Owner directive 2026-08-19: a VA or editor is org staff, not a
+ * creator, and must be able to add resources and call recordings for the org
+ * that employs them. Money, roster and team management stay closed — those
+ * guards (`requireOrgManager`, `requireBrandOwner`, `canManageTeamInvites`)
+ * re-read the RAW `BrandTeamMember.role` and still deny every staff seat.
+ *
+ * Deterministic for a multi-seat staffer (editors may hold several): oldest
+ * `invitedAt`, then id — never row order.
+ */
+export type OrgStaffSessionResult =
+  | {
+      userId: string;
+      brandId: string;
+      /** Content-only seat — never "OWNER"/"MANAGER", so every money gate denies it. */
+      teamRole: typeof STAFF_TEAM_ROLE;
+      error: null;
+    }
+  | BrandSessionError;
+
+export async function requireOrgStaffSession(): Promise<OrgStaffSessionResult> {
+  const realSession = await getServerSession(authOptions);
+  if (!realSession?.user) {
+    return sessionError(401, "Unauthorized");
+  }
+  const { session } = await resolveEffectiveSession(realSession);
+  const user = session.user as { id?: string; role?: string };
+  const userId = user.id;
+  if (!userId || user.role === "BRAND") {
+    return sessionError(403, "Forbidden");
+  }
+
+  const membership = await prisma.brandTeamMember
+    .findFirst({
+      where: { userId, role: { in: [...CONFINED_STAFF_ROLES] } },
+      select: { brandId: true },
+      orderBy: [{ invitedAt: "asc" }, { id: "asc" }],
+    })
+    .catch(() => null);
+
+  if (!membership) {
+    return sessionError(403, "Forbidden");
+  }
+
+  return {
+    userId,
+    brandId: membership.brandId,
+    teamRole: STAFF_TEAM_ROLE,
+    error: null,
+  };
 }

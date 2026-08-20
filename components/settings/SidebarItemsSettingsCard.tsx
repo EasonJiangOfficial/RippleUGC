@@ -261,6 +261,21 @@ export function SidebarItemsSettingsCard({
               label="Course"
               description="The Course tab on each creator's community sidebar."
             />
+            {/* Ordered right after Course on purpose — Recorded calls is the
+                Course twin (#1341) and the two read as a pair in the nav, so
+                they read as a pair here. Backed by the SAME member-block
+                mechanism as Course (`recorded-calls`), not by a kill key. */}
+            <Toggle
+              checked={!hiddenBlocks.has("recorded-calls")}
+              onChange={(next) => setBlockVisible("recorded-calls", next)}
+              disabled={disabled}
+              tone="blue"
+              size="sm"
+              className={toggleCell}
+              testId="creator-sidebar-recorded-calls-toggle"
+              label="Recorded calls"
+              description="The Recorded calls tab on each creator's community sidebar."
+            />
             <Toggle
               checked={roadmapEnabled}
               onChange={setRoadmapEnabled}

@@ -24,6 +24,7 @@ import {
   findExistingPfmPostByExternalId,
 } from "@/lib/providers/post-for-me";
 import { shouldLeavePublishing } from "@/lib/posts/publish-error";
+import { reconcileOutstandPosts } from "@/lib/providers/outstand-reconcile";
 import {
   buildFinalCaption,
   buildYouTubePublishDescription,
@@ -172,6 +173,7 @@ import {
   EARLY_REENQUEUE_BUFFER_MS,
 } from "@/lib/posts/recover-scheduled";
 import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
+import { editorHoldReason } from "@/lib/posts/editor-hold";
 import {
   isTransientPublishError,
   scheduleTransientRetryIfEligible,
@@ -202,6 +204,7 @@ import { publishPostEvent } from "@/lib/redis-pubsub";
 import { canUploadVideo } from "@/lib/plan";
 import { precondition } from "@/lib/guards";
 import { verifyTargetCampaignIntact } from "@/lib/publish-guard";
+import { isPostingPaused } from "@/lib/posting/maintenance";
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { generateHashes } from "@/lib/matching/hash";
 import { matchByHash } from "@/lib/matching/match";
@@ -228,6 +231,7 @@ import {
   runInspirationRotationTick,
 } from "./refresh-orchestrator-tick";
 import { runFacebookMetricsRefresh } from "./facebook-metrics-refresh";
+import { runSocialMetricsRefresh } from "./social-metrics-refresh";
 import { evaluateAllCreatorTrends } from "./creator-trend-alerts";
 import { evaluateAllEditorTrends } from "./editor-trend-alerts";
 import { evaluateAllVaTrends } from "./va-trend-alerts";
@@ -505,6 +509,28 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
     async (job: Job<PublishJobData>) => {
     const { scheduledPostId } = job.data;
 
+    // ── POSTING MAINTENANCE MODE (lib/posting/maintenance.ts) ──────────────
+    // FIRST statement in the processor, deliberately. Every publish this
+    // system performs — scheduled posts, Drive auto-import, batch planning,
+    // VA/agent flows, single-target retries — is delivered here as a
+    // `publish-post` job, so this one guard is the complete hard stop. The
+    // banner would be a lie without it: the worker runs on Railway on its own
+    // cron and does not consult the web process.
+    //
+    // We RETURN (job completes) rather than throw: a throw burns the 3
+    // BullMQ attempts and then trips withWorkerAlerts, and neither helps.
+    // Returning here happens BEFORE the atomic SCHEDULED → PUBLISHING claim
+    // further down, so the row is NOT touched: it stays SCHEDULED, never
+    // PUBLISHING, never FAILED, never CANCELLED. `recoverOverdueScheduledPosts`
+    // re-enqueues every overdue SCHEDULED row with a fresh job id once the
+    // switch is off, so nothing needs manual rescheduling.
+    if (isPostingPaused()) {
+      console.warn(
+        `[worker] POSTING_PAUSED — skipping publish for post ${scheduledPostId}. Row left SCHEDULED and re-enqueueable; nothing marked FAILED.`,
+      );
+      return;
+    }
+
     // SINGLE-TARGET RETRY job ("Post again" / email retry link). Runs the exact
     // same guarded engine as before, but here in the worker (no Vercel 300s cap)
     // instead of inline in the HTTP request — which was timing out and stranding
@@ -670,6 +696,31 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
     }
     if (post.status === "REJECTED") {
       console.log(`[worker] Post ${scheduledPostId} was rejected — skipping`);
+      return;
+    }
+
+    // EDITOR HOLD (regressions from #1349 and #1351 — see lib/posts/editor-hold.ts).
+    // TWO reasons, one predicate: the row is still out at the editor, OR the
+    // editor delivered a cut the creator has not chosen yet. In both cases
+    // `videoId` is the creator's RAW clips, so publishing here posts unedited
+    // footage to real accounts while the finished cut sits in `editedVideoId`.
+    // Hold instead: the row stays SCHEDULED, and the overdue-SCHEDULED
+    // recovery cron re-enqueues it, so it publishes on its own once the hold
+    // clears. This is the chokepoint EVERY enqueue path (compose, reschedule,
+    // approve, ultra dispatch, recovery cron) funnels through — the route-level
+    // check is defence in depth, not the fix.
+    const editorHold = editorHoldReason(post);
+    if (editorHold) {
+      await prisma.postLog.create({
+        data: {
+          scheduledPostId,
+          level: "WARN",
+          message: editorHold,
+        },
+      });
+      console.log(
+        `[worker] Post ${scheduledPostId} is held by the editor round trip (creativePhase=${post.creativePhase}, editedVideoId=${post.editedVideoId ?? "null"}) — not publishing`,
+      );
       return;
     }
 
@@ -1655,6 +1706,43 @@ if (publishActive) {
     });
   });
   console.log("[publish-recovery] stuck-PUBLISHING recovery cron registered (every 60s)");
+}
+
+// ─── Outstand reconciliation cron ────────────────────────────────────────────
+//
+// The Outstand webhook (app/api/webhooks/outstand/route.ts) is the fast path
+// for a publish outcome, but Outstand's docs allow an event to be dropped, and
+// a dropped post.published leaves a creator's target PUBLISHING forever. This
+// is the same safety net recoverStuckPublishingTargets() is for Post for Me:
+// poll GET /posts/{id} for anything still PUBLISHING and quiet, then settle it
+// through the SAME applier the webhook uses, whose atomic conditional claims
+// make the two paths safe to race.
+//
+// Registered unconditionally with the other publish crons rather than behind a
+// provider check: the scan is filtered on connectedAccount.provider = OUTSTAND,
+// so while POST_FOR_ME is still the active provider this is one cheap indexed
+// query per minute that matches nothing. That also means the safety net is
+// already running the moment the owner flips NON_ADMIN_PROVIDER, with no
+// second deploy.
+if (publishActive) {
+  // Boot sweep — settle anything already stuck from before this deploy.
+  void reconcileOutstandPosts().catch((e) =>
+    console.error(
+      "[outstand-reconcile] boot sweep failed:",
+      e instanceof Error ? e.message : e,
+    ),
+  );
+  cron.schedule("* * * * *", () => {
+    void safeWithCronLock("outstand-reconcile", 5 * 60 * 1000, async () => {
+      const { scanned, applied, abandoned } = await reconcileOutstandPosts();
+      if (scanned > 0) {
+        console.log(
+          `[outstand-reconcile] scanned=${scanned} applied=${applied} abandoned=${abandoned}`,
+        );
+      }
+    });
+  });
+  console.log("[outstand-reconcile] Outstand reconciliation cron registered (every 60s)");
 }
 
 // ─── Overdue-SCHEDULED recovery cron ─────────────────────────────────────────
@@ -3559,6 +3647,19 @@ if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
 if (roles.has("enrich")) cron.schedule("0 */6 * * *", () => {
   void safeWithCronLock("facebook-metrics-refresh", 55 * 60 * 1000, async () => {
     await runFacebookMetricsRefresh();
+  });
+});
+
+// --- Instagram + TikTok metrics refresh (Apify) -----------------------------
+// The provider-independent view-metrics path: Outstand returns no per-post
+// metrics and hands us no usable platform token, so views for IG/TikTok posts
+// come from a public-profile scrape instead. Offset 30 min from the Facebook
+// job so the two never share an actor-spend spike. DOUBLE-GATED and OFF BY
+// DEFAULT: the job self-skips unless APIFY_SOCIAL_METRICS_ENABLED === "true"
+// AND APIFY_TOKEN is set, so merging this changes nothing in production.
+if (roles.has("enrich")) cron.schedule("30 */6 * * *", () => {
+  void safeWithCronLock("social-metrics-refresh", 55 * 60 * 1000, async () => {
+    await runSocialMetricsRefresh();
   });
 });
 

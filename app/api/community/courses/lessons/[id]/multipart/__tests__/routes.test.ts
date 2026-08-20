@@ -114,7 +114,10 @@ const ENDPOINTS: { name: string; handler: typeof CREATE; body: unknown }[] = [
 beforeEach(() => {
   vi.clearAllMocks();
   requireOrgLeaderMock.mockResolvedValue({ userId: "user-1", orgId: ORG, error: null });
-  findOwnedLessonMock.mockResolvedValue({ id: LESSON });
+  findOwnedLessonMock.mockResolvedValue({
+    id: LESSON,
+    module: { course: { kind: "COURSE" } },
+  });
   checkRateLimitMock.mockResolvedValue({ allowed: true });
   createMultipartUploadMock.mockResolvedValue("upload-1");
   createSignedPartUploadUrlMock.mockImplementation(

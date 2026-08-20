@@ -65,7 +65,67 @@ export function sendClipsRefusalReason(opts: {
  * ⚠️ It decides ENABLED-vs-EXPLAINED, never RENDERED-vs-BLANK. See
  * `sendClipsRefusalReason` — a refused creator still sees the control and is
  * told why. Rendering nothing is the defect this area has shipped twice.
+ *
+ * ── … with ONE deliberate exception: the creator's own auto-editing switch ─
+ *
+ * Owner, 2026-08-18: *"have auto editing as a toggle thats on by defualt, if
+ * they turn it off uploading clips disapears"*. So `autoEditingEnabled` is the
+ * one input that DOES make the affordance vanish rather than explain itself —
+ * because the creator turned it off themselves, on their own settings page,
+ * and an explanation of a state you just chose is noise, not help.
+ *
+ * The two inputs COMPOSE as an AND and neither replaces the other:
+ *   - no assigned editor + toggle ON  → no clips (the disabled control with
+ *     `SEND_CLIPS_NO_EDITOR_REASON`, unchanged — someone else must act),
+ *   - assigned editor + toggle OFF    → no clips, nothing rendered,
+ *   - no assigned editor + toggle OFF → no clips, nothing rendered.
+ * Only an assigned editor AND the toggle on offers the hand-off.
+ *
+ * The parameter DEFAULTS to true so an unmigrated caller (or a payload that
+ * predates the column) keeps today's behaviour instead of silently hiding the
+ * feature — the column itself defaults true for the same reason.
+ *
+ * Still a VISIBILITY rule only. Server authorization is `canUseEditing` in
+ * lib/editor/editing-access.ts and is UNCHANGED: this predicate remains
+ * strictly narrower, so the UI can never offer what the server would refuse.
  */
-export function canSeeAutoEditingUi(hasAssignedEditor: boolean): boolean {
-  return hasAssignedEditor;
+export function canSeeAutoEditingUi(
+  hasAssignedEditor: boolean,
+  autoEditingEnabled: boolean = true,
+): boolean {
+  return hasAssignedEditor && autoEditingEnabled;
+}
+
+/**
+ * ── Two areas, not one control ────────────────────────────────────────────
+ *
+ * Owner, 2026-08-18: *"there should be an area for clips uplaod vs final video
+ * upload it should be differentiated"*. The screenshot showed one "Video /
+ * Click or drag to upload" box with "Send clips to {Name}" dangling under it,
+ * so raw footage headed for an editor and a finished cut headed for TikTok
+ * were the same control with the same label.
+ *
+ * The post still has ONE footage slot (`ScheduledPost.videoId`) and that is
+ * not a bug to paper over — the editor's cut comes back on a SEPARATE field
+ * (`ScheduledPost.editedVideoId`), so the slot genuinely holds "the creator's
+ * file" either way. What differs is INTENT, so the UI names the intent: two
+ * headed areas, each saying what happens to the file you put in it.
+ *
+ * The strings live here so the composer step, the planner slide-out and the
+ * post page cannot drift into three different names for the same two things.
+ */
+export const FINAL_VIDEO_AREA_TITLE = "Final video";
+
+export const FINAL_VIDEO_AREA_HINT =
+  "Already cut and ready to publish. Ripple posts this exact file for you.";
+
+export const RAW_CLIPS_AREA_TITLE = "Raw clips for your editor";
+
+/** What happens to raw footage, naming the editor when there is one. */
+export function rawClipsAreaHint(editorName: string | null | undefined): string {
+  const name = editorName?.trim();
+  if (name) {
+    return `Not cut yet. Hand the footage to ${name} and the finished video comes back onto this post.`;
+  }
+  return "Not cut yet. Hand the footage to your editor and the finished video comes back onto this post.";
 }

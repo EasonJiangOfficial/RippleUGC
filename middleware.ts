@@ -3,6 +3,7 @@ import { getToken } from "next-auth/jwt";
 import { assertNotImpersonatingMutation } from "@/lib/community/mutation-guard";
 import { sessionIsEditor } from "@/lib/editor/session";
 import { sessionIsVa } from "@/lib/va/session";
+import { isStaffOrgContentApi } from "@/lib/org/staff-content-access";
 import {
   isCreatorApiPath,
   isCreatorBootstrapApiPath,
@@ -141,6 +142,29 @@ export async function middleware(req: NextRequest) {
       /^\/api\/ultra\/va-invites\/[^/]+$/.test(pathname)) ||
     (req.method === "POST" &&
       /^\/api\/ultra\/va-invites\/[^/]+\/accept$/.test(pathname));
+
+  // TEAM-INVITE accept surface (multi-seat, 2026-08-18). Owner: "Editors should
+  // be able to have a platform pool seat and a brand seat and Community seat.
+  // It's not that any seat loses. They can co-exist."
+  //
+  // Without this, they cannot. An account that already holds an editor seat is
+  // confined to /editor by the gate below, and /team-invite/[token] is outside
+  // that surface — so an existing editor clicking a SECOND org's invite link was
+  // silently redirected to /editor and could never accept it. Multi-seat is
+  // unreachable in practice while that stands, and so is the join-time
+  // disclosure of an org's editorsExclusive setting, which lives on exactly this
+  // screen and must be read BEFORE acceptance.
+  //
+  // Scoped exactly like isVaInviteAcceptSurface (method + single token segment):
+  // the landing page, its metadata GET, and the accept POST. The invite-
+  // MANAGEMENT collection (/api/brand/team/invite-link etc) stays confined, and
+  // each route still enforces its own auth and token validity — tokens are
+  // hashed at rest and the granted role comes from the token, never the client.
+  const isTeamInviteAcceptSurface =
+    (req.method === "GET" && /^\/team-invite\/[^/]+$/.test(pathname)) ||
+    (req.method === "GET" && /^\/api\/team-invite\/[^/]+$/.test(pathname)) ||
+    (req.method === "POST" &&
+      /^\/api\/team-invite\/[^/]+\/accept$/.test(pathname));
 
   // ── Creator-surface detection (hoisted) ─────────────────────────────────────
   // The set of creator routes is computed ONCE up here so all three role gates
@@ -427,15 +451,24 @@ export async function middleware(req: NextRequest) {
       const editorCreatorExempt =
         isCreatorBootstrapApi ||
         ((isCreatorPage || isCreatorApi) && token?.isCreatorEnabled === true);
+      // Org-CONTENT APIs (Resources + Courses/Recorded calls). The editor's own
+      // /editor/resources + /editor/recorded-calls pages call these; the pages
+      // themselves are inside /editor so they need no exemption. Scoping to the
+      // editor's own org is done server-side by requireOrgLeader — this only
+      // opens the edge. See lib/org/staff-content-access.ts.
       // isVaInviteAcceptSurface: an EDITOR/HEAD_EDITOR invited as a VA must
       // reach the invite landing page + accept POST (same exemption as the VA
       // block below) instead of being bounced to /editor / 403'd.
+      // isTeamInviteAcceptSurface: an existing editor accepting a SECOND org's
+      // team invite (multi-seat) must reach the landing page + accept POST.
       if (
         !isEditorSurface &&
         !isAuthApi &&
         !adminActingAs &&
         !isVaInviteAcceptSurface &&
-        !editorCreatorExempt
+        !isTeamInviteAcceptSurface &&
+        !editorCreatorExempt &&
+        !isStaffOrgContentApi(pathname)
       ) {
         if (pathname.startsWith("/api/")) {
           return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -512,12 +545,15 @@ export async function middleware(req: NextRequest) {
       const vaCreatorExempt =
         isCreatorBootstrapApi ||
         ((isCreatorPage || isCreatorApi) && token?.isCreatorEnabled === true);
+      // Org-CONTENT APIs — same exemption as the editor block above; the VA's
+      // /va/resources + /va/recorded-calls pages live inside /va and call these.
       if (
         !isVaSurface &&
         !isAuthApi &&
         !adminActingAs &&
         !isVaInviteAcceptSurface &&
-        !vaCreatorExempt
+        !vaCreatorExempt &&
+        !isStaffOrgContentApi(pathname)
       ) {
         if (pathname.startsWith("/api/")) {
           return NextResponse.json({ error: "Forbidden" }, { status: 403 });

@@ -28,6 +28,11 @@ import { prisma } from "@/lib/prisma";
 import { getPublicUrl } from "@/lib/storage";
 import { publishForAccount } from "@/lib/providers";
 import {
+  isPostingPaused,
+  POSTING_PAUSED_MESSAGE,
+  POSTING_PAUSED_STATUS,
+} from "@/lib/posting/maintenance";
+import {
   isTikTokRateCapError,
   TIKTOK_RATE_CAP_MESSAGE,
   getPostForMePublishStatus,
@@ -85,6 +90,18 @@ export async function retryPublishTarget(params: {
   targetId: string;
 }): Promise<RetryPublishResult> {
   const { postId, targetId } = params;
+
+  // POSTING MAINTENANCE MODE: refuse before ANY read or write. The target
+  // stays exactly as it was (FAILED, with its autoRetryAt untouched), so a
+  // retry attempted during the pause costs nothing and can simply be
+  // repeated afterwards.
+  if (isPostingPaused()) {
+    return {
+      ok: false,
+      status: POSTING_PAUSED_STATUS,
+      error: POSTING_PAUSED_MESSAGE,
+    };
+  }
 
   // Load post + target + account. NOTE: no ownership filter here — the caller
   // authorized the target (session route scopes by userId; retry-link verifies

@@ -33,3 +33,43 @@ describe("shouldShowReconnectButton", () => {
     expect(shouldShowReconnectButton({ tokenExpired: false })).toBe(false);
   });
 });
+
+/**
+ * Post for Me -> Outstand cutover (lib/accounts/provider-cutover.ts). The
+ * server stamps `needsProviderReconnect` per account; the button is the SAME
+ * button, driven by a second independent reason. Before the cutover the field
+ * is always false/absent, so these all reduce to the tokenExpired behaviour
+ * asserted above.
+ */
+describe("shouldShowReconnectButton — provider cutover", () => {
+  it("shows for a healthy account stranded on the retired provider", () => {
+    expect(
+      shouldShowReconnectButton({
+        tokenExpired: false,
+        needsProviderReconnect: true,
+      }),
+    ).toBe(true);
+  });
+
+  it("stays hidden for an account the creator already reconnected", () => {
+    expect(
+      shouldShowReconnectButton({
+        tokenExpired: false,
+        needsProviderReconnect: false,
+      }),
+    ).toBe(false);
+  });
+
+  it("stays hidden before the cutover, when the field is absent entirely", () => {
+    expect(shouldShowReconnectButton({ tokenExpired: false })).toBe(false);
+  });
+
+  it("shows once when BOTH reasons apply (expired AND stranded)", () => {
+    expect(
+      shouldShowReconnectButton({
+        tokenExpired: true,
+        needsProviderReconnect: true,
+      }),
+    ).toBe(true);
+  });
+});

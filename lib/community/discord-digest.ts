@@ -372,7 +372,7 @@ export async function buildCreatorDigest({
       getMemberRoadmapProgressForLeader(brandId, creatorId, now),
       getCreatorWins(brandId, creatorId),
       getVideosDueTodayByBrand(creatorId, now, scopeBrandId),
-      projectCreatorIncome(creatorId, now),
+      projectCreatorIncome(creatorId, now, scopeBrandId),
     ]);
 
   const totalViews = allTime.byCreator.get(creatorId)?.totalViews ?? 0;

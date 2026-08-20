@@ -13,6 +13,11 @@ import {
 } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { postQueue, enqueuePostReminder } from "@/lib/queue";
+import {
+  isPostingPaused,
+  POSTING_PAUSED_STATUS,
+  postingPausedResponseBody,
+} from "@/lib/posting/maintenance";
 import type { PublishJobData } from "@/lib/queue";
 import { canCreatePost, incrementPostUsage, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
 import { createManagedUltraPost, isVaGridManaged } from "@/lib/ultra/snap-schedule";
@@ -550,6 +555,16 @@ export async function POST(req: NextRequest) {
           console.error("[posts] notifyApprovalRequest failed (post still held):", err);
         });
       }
+    } else if (isPostingPaused()) {
+      // POSTING MAINTENANCE MODE. Deliberately placed AFTER the row is
+      // created and BEFORE the publish job is minted: the creator keeps their
+      // work (the post exists, SCHEDULED, with its targets and caption) and
+      // gets a plain sentence instead of a silent no-op. `publishJobId` stays
+      // null, so once POSTING_PAUSED is removed the overdue-recovery sweep
+      // (lib/posts/recover-scheduled.ts) enqueues it and it publishes normally.
+      return NextResponse.json(postingPausedResponseBody(), {
+        status: POSTING_PAUSED_STATUS,
+      });
     } else {
       const jobId = `post-${post.id}-${Date.now()}`;
       await prisma.scheduledPost.update({

@@ -24,6 +24,7 @@
  * target is replayed by at most one tick.
  */
 import { prisma } from "@/lib/prisma";
+import { isPostingPaused } from "@/lib/posting/maintenance";
 import {
   retryPublishTarget,
   type RetryPublishResult,
@@ -60,6 +61,23 @@ export interface CapRetrySweepResult {
 export async function recoverCapDeferredTargets(
   now: number = Date.now(),
 ): Promise<CapRetrySweepResult> {
+  // POSTING MAINTENANCE MODE: bail BEFORE the claim loop, which clears
+  // `autoRetryAt` as its claim. Running while paused would consume every
+  // due target's retry slot for a publish that cannot happen. Returning the
+  // empty result leaves `autoRetryAt` set, so each target is simply picked up
+  // by a later tick once posting is back on.
+  if (isPostingPaused()) {
+    return {
+      attempted: 0,
+      republished: 0,
+      stillCapped: 0,
+      gaveUp: 0,
+      redeferredTransient: 0,
+      otherFailure: 0,
+      republishedTargetIds: [],
+    };
+  }
+
   const dueCutoff = new Date(now);
   const due = await prisma.postTarget.findMany({
     where: { status: "FAILED", autoRetryAt: { not: null, lte: dueCutoff } },

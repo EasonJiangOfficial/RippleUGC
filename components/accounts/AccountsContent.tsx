@@ -41,7 +41,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/shadcn/dropdown-menu";
-import { BatchLinkCookiesModal } from "@/components/engagement/BatchLinkCookiesModal";
 import { format } from "date-fns";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
@@ -145,6 +144,10 @@ interface ConnectedAccount {
   username: string;
   platformUserId: string;
   provider: "META_DIRECT" | "TIKTOK_DIRECT" | "YOUTUBE_DIRECT" | "POST_FOR_ME";
+  /** Server-computed: this connection is stored against the retired provider
+   *  and must be reconnected (lib/accounts/provider-cutover.ts). Optional so
+   *  a stale cached response just reads as "nothing to do". */
+  needsProviderReconnect?: boolean;
   tokenExpiresAt: string | null;
   createdAt: string;
   tokenExpired: boolean;
@@ -183,9 +186,15 @@ interface ConnectedAccount {
  * exclusion is removed — any flagged platform now gets the button.
  */
 export function shouldShowReconnectButton(
-  account: Pick<ConnectedAccount, "tokenExpired">,
+  account: Pick<ConnectedAccount, "tokenExpired" | "needsProviderReconnect">,
 ): boolean {
-  return account.tokenExpired;
+  // Two independent reasons to reconnect, one button. `tokenExpired` is the
+  // per-account credential failure this button has always covered;
+  // `needsProviderReconnect` is the Post for Me -> Outstand cutover, where the
+  // credential may be perfectly healthy but points at a provider we no longer
+  // publish through (lib/accounts/provider-cutover.ts). Both are false before
+  // the cutover, so nothing changes until the provider flips.
+  return account.tokenExpired || account.needsProviderReconnect === true;
 }
 
 export interface AccountsContentProps {
@@ -230,7 +239,6 @@ export function AccountsContent({
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isDeleting, setIsDeleting] = useState<string | null>(null);
-  const [showBatchLink, setShowBatchLink] = useState(false);
   // const [proxyAccount, setProxyAccount] = useState<ConnectedAccount | null>(null); // re-enable with proxy UI
   const [isPro, setIsPro] = useState(false);
 
@@ -957,10 +965,14 @@ export function AccountsContent({
           </div>
         )}
         <div className="flex flex-wrap gap-3">
-          {/* (hidden: auto-warmup feature disabled in UI — "Link Accounts to
-              Auto Warmup" CTA + its Pro-gate toast removed. The
-              BatchLinkCookiesModal stays mounted below but is now unreachable
-              since this was its only trigger.)
+          {/* (removed: the "Link Accounts to Auto Warmup" CTA, its Pro-gate
+              toast, and BatchLinkCookiesModal. The modal drove the Cookie
+              Bridge extension — clear the user's Instagram/TikTok cookies,
+              open a popup on the real platform login, poll for the resulting
+              `sessionid`, upload it here. Google Safe Browsing reads that, and
+              the extension download that fed it, as "installing unwanted
+              software" and "revealing personal information". Deleted rather
+              than hidden: see __tests__/no-installable-downloads.test.ts.)
 
           <Button
             variant="primary"
@@ -1403,22 +1415,6 @@ export function AccountsContent({
           ))
         )}
       </div>
-
-      {showBatchLink && (
-        <BatchLinkCookiesModal
-          accounts={accounts.map((a) => ({
-            id: a.id,
-            platform: a.platform,
-            platformUserId: a.platformUserId,
-            username: a.username,
-            cookieLinked: a.cookieLinked,
-            cookieExpired: a.cookieExpired,
-            cookieExpiresInDays: a.cookieExpiresInDays,
-          }))}
-          onClose={() => setShowBatchLink(false)}
-          onSuccess={() => fetchAccounts(abortControllerRef.current?.signal)}
-        />
-      )}
 
       {/* Warmed-up-account warning — shown before every IG/TikTok/YouTube
           connect-initiation (header buttons + per-card Reconnect). */}

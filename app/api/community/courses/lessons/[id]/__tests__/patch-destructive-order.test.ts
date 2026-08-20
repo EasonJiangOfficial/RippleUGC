@@ -88,6 +88,8 @@ function stored(over: Record<string, unknown> = {}) {
     pdfPath: null,
     textContent: null,
     _count: { orgResources: 0 },
+    // The course `kind` the route needs to pick its nav-feature key.
+    module: { course: { kind: "COURSE" } },
     ...over,
   };
 }

@@ -28,6 +28,10 @@
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
 import { postQueue, type PublishJobData } from "@/lib/queue";
+import {
+  isPostingPaused,
+  POSTING_PAUSED_MESSAGE,
+} from "@/lib/posting/maintenance";
 import { publishPostEvent } from "@/lib/redis-pubsub";
 import {
   EFFECTIVE_PLAN_SELECT,
@@ -555,6 +559,16 @@ export async function handleApprovalDecision(
       newScheduledAt = scheduledTimePassed
         ? new Date(Date.now() + APPROVAL_PUBLISH_BUFFER_MS)
         : null;
+    }
+
+    // POSTING MAINTENANCE MODE: refuse an APPROVE before the atomic
+    // PENDING_APPROVAL → SCHEDULED claim. The post stays PENDING_APPROVAL and
+    // fully decidable — nothing is cancelled, rejected or lost — so the brand
+    // simply approves again once posting is back on. Every caller surfaces
+    // `error` to the user (the approve routes map it to a 4xx `{error}`), so
+    // this is a legible refusal, not a silent no-op. REJECT is unaffected.
+    if (isPostingPaused()) {
+      return { success: false, error: POSTING_PAUSED_MESSAGE };
     }
 
     // Atomic claim: only the winner transitions PENDING_APPROVAL → SCHEDULED.

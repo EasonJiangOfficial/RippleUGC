@@ -20,13 +20,22 @@ const bmFindFirst = vi.hoisted(() => vi.fn());
 const userFindUnique = vi.hoisted(() => vi.fn());
 const eaUpsert = vi.hoisted(() => vi.fn());
 const eaDeleteMany = vi.hoisted(() => vi.fn());
+// Multi-seat exclusivity (lib/editor/exclusivity.ts) reads the editor's seats at
+// the ASSIGN door; `eaFindUnique` is the "does this link already exist?" probe
+// that keeps in-flight assignments re-assertable after an exclusivity flip.
+const eaFindUnique = vi.hoisted(() => vi.fn());
+const btmFindMany = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    brandTeamMember: { findFirst: (...a: unknown[]) => btmFindFirst(...a) },
+    brandTeamMember: {
+      findFirst: (...a: unknown[]) => btmFindFirst(...a),
+      findMany: (...a: unknown[]) => btmFindMany(...a),
+    },
     brandMembership: { findFirst: (...a: unknown[]) => bmFindFirst(...a) },
     user: { findUnique: (...a: unknown[]) => userFindUnique(...a) },
     editorAssignment: {
+      findUnique: (...a: unknown[]) => eaFindUnique(...a),
       upsert: (...a: unknown[]) => eaUpsert(...a),
       deleteMany: (...a: unknown[]) => eaDeleteMany(...a),
     },
@@ -46,6 +55,10 @@ beforeEach(() => {
   bmFindFirst.mockResolvedValue({ id: "student-membership" });
   userFindUnique.mockResolvedValue({ isPlatformOrg: false });
   eaUpsert.mockImplementation(async () => ({ id: "assign-1" }));
+  // No exclusive org seat -> the default, open behaviour (editors may work for
+  // anyone on Ripple). Exclusivity itself is covered by exclusivity.test.ts.
+  btmFindMany.mockResolvedValue([]);
+  eaFindUnique.mockResolvedValue(null);
   eaDeleteMany.mockResolvedValue({ count: 1 });
 });
 
