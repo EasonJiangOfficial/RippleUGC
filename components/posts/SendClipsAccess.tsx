@@ -30,7 +30,10 @@ import {
   SEND_CLIPS_FALLBACK_LABEL,
   sendClipsToEditorLabel,
 } from "@/lib/editor/send-clips-copy";
-import type { SendClipsAccess } from "@/lib/editor/editing-access";
+import type {
+  AssignedEditor,
+  SendClipsAccess,
+} from "@/lib/editor/editing-access";
 
 export type SendClipsAccessState = SendClipsAccess & {
   status: "loading" | "ready";
@@ -61,8 +64,28 @@ const LOADING: SendClipsAccessState = {
   hasAssignedEditor: false,
   editorName: null,
   label: SEND_CLIPS_FALLBACK_LABEL,
+  editors: [],
+  defaultEditorUserId: null,
   autoEditingEnabled: true,
 };
+
+/** Every assigned editor the payload names, in the server's order. */
+function parseEditors(raw: unknown): AssignedEditor[] {
+  if (!Array.isArray(raw)) return [];
+  const out: AssignedEditor[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as { userId?: unknown; name?: unknown; brandId?: unknown };
+    if (typeof row.userId !== "string" || !row.userId) continue;
+    out.push({
+      userId: row.userId,
+      name:
+        typeof row.name === "string" && row.name.trim() ? row.name.trim() : null,
+      brandId: typeof row.brandId === "string" ? row.brandId : "",
+    });
+  }
+  return out;
+}
 
 /** `autoEditing.enabled`, defaulting TRUE for anything unreadable. */
 function parseAutoEditing(data: unknown): boolean {
@@ -83,6 +106,8 @@ function parseSendClips(data: unknown): SendClipsAccess {
       hasAssignedEditor: false,
       editorName: null,
       label: SEND_CLIPS_FALLBACK_LABEL,
+      editors: [],
+      defaultEditorUserId: null,
     };
   }
   const row = raw as {
@@ -90,7 +115,10 @@ function parseSendClips(data: unknown): SendClipsAccess {
     hasAssignedEditor?: unknown;
     editorName?: unknown;
     label?: unknown;
+    editors?: unknown;
+    defaultEditorUserId?: unknown;
   };
+  const editors = parseEditors(row.editors);
   const editorName =
     typeof row.editorName === "string" && row.editorName.trim()
       ? row.editorName.trim()
@@ -103,6 +131,12 @@ function parseSendClips(data: unknown): SendClipsAccess {
       typeof row.label === "string" && row.label.trim()
         ? row.label
         : sendClipsToEditorLabel(editorName),
+    editors,
+    defaultEditorUserId:
+      typeof row.defaultEditorUserId === "string" &&
+      editors.some((e) => e.userId === row.defaultEditorUserId)
+        ? row.defaultEditorUserId
+        : (editors[0]?.userId ?? null),
   };
 }
 

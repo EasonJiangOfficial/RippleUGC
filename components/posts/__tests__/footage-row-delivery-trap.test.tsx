@@ -11,6 +11,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { FootageWorkflowActions } from "@/components/posts/FootageWorkflowActions";
+import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
 import { SendClipsAccessProvider } from "@/components/posts/SendClipsAccess";
 import { ToastProvider } from "@/lib/toast-context";
 
@@ -138,20 +139,28 @@ describe("planner row with NO delivered cut", () => {
   });
 });
 
-describe("the Plan flow's videoless row", () => {
+/**
+ * ── These three moved OFF the row, with the control ────────────────────────
+ *
+ * Owner, 2026-08-19: *"remove this from post planner rows"*. The properties
+ * they pin are unchanged and still matter, so they now render the SHARED
+ * control directly — the same component the slide-out, the Plan flow's clips
+ * step and /posts/[id] render. `FootageWorkflowActions` rendering nothing in
+ * these phases is pinned in planner-slideout-upload-clips.test.tsx.
+ */
+describe("the Plan flow's videoless post", () => {
   it("renders the hand-off control instead of nothing", async () => {
     render(
       wrap(
-        <FootageWorkflowActions
+        <SendClipsToEditorButton
           postId="p4"
           creativePhase="NOT_STARTED"
-          editorState="NOT_STARTED"
           hasVideo={false}
-          onUpdated={() => {}}
+          size="panel"
         />,
       ),
     );
-    // Pre-fix this branch required `hasVideo`, so a plan-created row rendered
+    // Pre-fix this branch required `hasVideo`, so a plan-created post rendered
     // NOTHING on the one surface the Plan flow fills.
     expect(await screen.findByTestId("send-clips-to-editor")).toBeTruthy();
   });
@@ -161,13 +170,12 @@ describe("the send-clips gate is asked per org", () => {
   it("carries the post's brandId to the server so the client answer matches HAND_OFF", async () => {
     render(
       wrap(
-        <FootageWorkflowActions
+        <SendClipsToEditorButton
           postId="p5"
           creativePhase="FILMING"
-          editorState="NOT_STARTED"
           hasVideo
           brandId="brand-a"
-          onUpdated={() => {}}
+          size="panel"
         />,
       ),
     );
@@ -176,15 +184,14 @@ describe("the send-clips gate is asked per org", () => {
     expect(urls.some((u) => u.includes("brandId=brand-a"))).toBe(true);
   });
 
-  it("asks the whole-account question for a campaign-less row", async () => {
+  it("asks the whole-account question for a campaign-less post", async () => {
     render(
       wrap(
-        <FootageWorkflowActions
+        <SendClipsToEditorButton
           postId="p6"
           creativePhase="FILMING"
-          editorState="NOT_STARTED"
           hasVideo
-          onUpdated={() => {}}
+          size="panel"
         />,
       ),
     );

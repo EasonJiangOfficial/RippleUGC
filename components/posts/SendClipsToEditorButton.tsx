@@ -12,8 +12,10 @@ import { useToast } from "@/lib/toast-context";
 import {
   canSeeAutoEditingUi,
   sendClipsRefusalReason,
+  sendClipsToEditorLabel,
 } from "@/lib/editor/send-clips-copy";
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
+import { useHasEditAssets } from "@/components/posts/ClipsHandoffPanel";
 
 function canHandOffPhase(phase: string | null | undefined): boolean {
   if (!phase) return true;
@@ -50,9 +52,35 @@ export function SendClipsToEditorButton({
   }) => void;
 }) {
   const access = useSendClipsAccess(brandId);
+  // Inside a ClipsHandoffPanel the FILES are footage too, not just `videoId`.
+  // EITHER counts: a legacy post whose raw footage is the attached video hands
+  // off exactly as it did, and a post whose footage is six dropped files hands
+  // off as well. Overriding `hasVideo` instead of widening it would break the
+  // first case, which is the whole planner slide-out.
+  const panelHasAssets = useHasEditAssets();
   const toast = useToast();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // ── WHICH editor gets these clips ─────────────────────────────────────────
+  //
+  // Owner, 2026-08-19: *"creators can have eidtors in more than one org at once
+  // ... all editors that theyre assigend should show up in all surfaces where
+  // the creator sends raw clips ... the creator should be able to choose which
+  // editor its sending it to"*. This control is the ONE the four surfaces share
+  // (planner row, slide-out, Plan clips step, /posts/[id]), so the choice lives
+  // here and every surface gets it for free.
+  //
+  // `null` means "whatever the server pre-selected" — derived, not copied into
+  // state, so a late-arriving access payload does not need a sync effect and
+  // cannot leave a stale id selected.
+  const [picked, setPicked] = useState<string | null>(null);
+  const selectedId =
+    picked && access.editors.some((e) => e.userId === picked)
+      ? picked
+      : access.defaultEditorUserId;
+  const selected =
+    access.editors.find((e) => e.userId === selectedId) ?? null;
 
   const run = useCallback(async () => {
     if (!access.allowed || !access.hasAssignedEditor || pending) return;
@@ -86,7 +114,12 @@ export function SendClipsToEditorButton({
       const res = await fetch(`/api/posts/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ footageAction: "HAND_OFF" }),
+        body: JSON.stringify({
+          footageAction: "HAND_OFF",
+          // The server re-checks this against the EditorAssignment row and
+          // notifies ONLY this editor. Omitted when nothing is assigned.
+          ...(selectedId ? { handOffEditorUserId: selectedId } : {}),
+        }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
@@ -105,10 +138,9 @@ export function SendClipsToEditorButton({
         editorState: data.editorState,
         footageApprovedAt: data.footageApprovedAt ?? null,
       });
+      const sentTo = selected?.name ?? access.editorName;
       toast.success(
-        access.editorName
-          ? `Clips sent to ${access.editorName}.`
-          : "Clips sent to your editor.",
+        sentTo ? `Clips sent to ${sentTo}.` : "Clips sent to your editor.",
       );
     } catch {
       setError("Network error. Try again.");
@@ -119,6 +151,8 @@ export function SendClipsToEditorButton({
     access.allowed,
     access.hasAssignedEditor,
     access.editorName,
+    selected,
+    selectedId,
     ensurePostId,
     onUpdated,
     pending,
@@ -167,14 +201,43 @@ export function SendClipsToEditorButton({
       access.hasAssignedEditor,
       access.autoEditingEnabled,
     ),
-    hasVideo,
+    hasVideo: hasVideo || panelHasAssets === true,
   });
   const disabled = pending || reason !== null;
-  const label = pending ? "Sending…" : access.label;
+  const label = pending
+    ? "Sending…"
+    : selected
+      ? sendClipsToEditorLabel(selected.name)
+      : access.label;
+
+  // ONE assigned editor is not a choice, it is friction: the button already
+  // carries their name. The picker appears only from two upwards. Zero is the
+  // untouched disabled control with its visible reason.
+  const picker =
+    access.editors.length > 1 ? (
+      <label className="flex flex-col gap-1">
+        <span className="sr-only">Choose the editor</span>
+        <select
+          value={selectedId ?? ""}
+          disabled={pending}
+          onChange={(e) => setPicked(e.target.value)}
+          onClick={(e) => e.stopPropagation()}
+          data-testid="send-clips-editor-picker"
+          className="min-h-8 rounded-md border border-themed bg-transparent px-2 py-1 text-xs text-themed disabled:opacity-50"
+        >
+          {access.editors.map((e) => (
+            <option key={e.userId} value={e.userId}>
+              {e.name ?? "Your editor"}
+            </option>
+          ))}
+        </select>
+      </label>
+    ) : null;
 
   if (size === "panel") {
     return (
       <div className="mt-3 flex flex-col gap-1">
+        {picker}
         <Button
           type="button"
           size="sm"
@@ -209,6 +272,7 @@ export function SendClipsToEditorButton({
   // room for a sentence, and the row's slide-out (size="panel") carries it.
   return (
     <div className="flex flex-col gap-1" onClick={(e) => e.stopPropagation()}>
+      {picker}
       <button
         type="button"
         disabled={disabled}

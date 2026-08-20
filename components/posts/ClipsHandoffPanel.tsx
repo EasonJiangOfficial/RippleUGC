@@ -41,7 +41,9 @@
  *   · No em dashes in anything a creator reads.
  */
 import {
+  createContext,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useState,
@@ -94,6 +96,21 @@ function iconFor(kind: string) {
 
 function labelFor(kind: string): string {
   return KIND_LABEL[kind as EditAssetKind] ?? "File";
+}
+
+/**
+ * Does the panel above us hold at least one STORED file?
+ *
+ * `null` means "there is no panel here", so the caller keeps whatever
+ * predicate it used before. This exists because the hand-off control was
+ * gated on `hasVideo` (`ScheduledPost.videoId`), and the assets this panel
+ * uploads are NOT that column: with the panel mounted, a creator who dropped
+ * six clips would still be told "Attach your clips to this post first".
+ */
+const EditAssetCountContext = createContext<boolean | null>(null);
+
+export function useHasEditAssets(): boolean | null {
+  return useContext(EditAssetCountContext);
 }
 
 /** A translucent fill that actually compiles on Tailwind 3.4.19. */
@@ -301,9 +318,18 @@ export function ClipsHandoffPanel({
   );
 
   const full = rows.length >= MAX_EDIT_ASSETS_PER_POST;
-  const editorName = access.editorName?.trim() || null;
+  // Null while SEVERAL editors are assigned: the picker inside the send
+  // control is where the choice is made, so this toggle must not name one of
+  // them and be contradicted a few pixels lower.
+  const editorName =
+    access.editors.length > 1 ? null : access.editorName?.trim() || null;
+
+  // Only CONFIRMED files count — an in-flight upload is not yet something the
+  // editor can open.
+  const hasStoredAssets = rows.some((r) => r.progress === null);
 
   return (
+    <EditAssetCountContext.Provider value={hasStoredAssets}>
     <div className="flex flex-col gap-3" data-testid="clips-handoff-panel">
       {/* ── The per-post send-to-editor switch ───────────────────────────── */}
       <Toggle
@@ -466,5 +492,6 @@ export function ClipsHandoffPanel({
         </p>
       )}
     </div>
+    </EditAssetCountContext.Provider>
   );
 }

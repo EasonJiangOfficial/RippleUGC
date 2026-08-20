@@ -538,6 +538,17 @@ export function PlannerSlideout({
   /** In-flight guard for "Resubmit for review" on a denied post. */
   const [isResubmitting, setIsResubmitting] = useState(false);
   const [isSavingRequireApproval, setIsSavingRequireApproval] = useState(false);
+  /**
+   * The creator just accepted the editor's cut, so the share link is the next
+   * thing they want and should not have to go looking for. Reset when the
+   * slide-out reopens, because it describes a moment, not a state of the post.
+   */
+  const [justAcceptedEdit, setJustAcceptedEdit] = useState(false);
+  const reviewLinkRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!justAcceptedEdit) return;
+    reviewLinkRef.current?.scrollIntoView({ block: "center" });
+  }, [justAcceptedEdit]);
   const [isEditingCaption, setIsEditingCaption] = useState(false);
   const [editCaption, setEditCaption] = useState("");
   const [editHashtags, setEditHashtags] = useState("");
@@ -2566,6 +2577,85 @@ export function PlannerSlideout({
           </div>
         )}
 
+        {/* ── Raw clips FIRST, the final video second ──────────────────
+            Owner, 2026-08-19: *"the raw clips section to editor section should
+            be above the final vid section"*. The order is the creator's order:
+            on a planner row the footage exists before the cut does, so the box
+            you fill first is the box you meet first. */}
+        <RawClipsArea postId={existingPost.id}>
+          <SendClipsToEditorButton
+            postId={existingPost.id}
+            creativePhase={existingPost.creativePhase}
+            hasVideo={Boolean(existingPost.video)}
+            brandId={existingPost.campaign?.brandId ?? null}
+            size="panel"
+            onUpdated={(patch) => {
+              setExistingPost((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      creativePhase: patch.creativePhase,
+                      editorState: patch.editorState ?? prev.editorState,
+                      footageApprovedAt:
+                        patch.footageApprovedAt ?? prev.footageApprovedAt,
+                    }
+                  : prev,
+              );
+            }}
+          />
+        </RawClipsArea>
+
+        {/* ── The editor's cut IS the final video ────────────────────────
+            Owner, 2026-08-19: *"when the editor returns it back in that same
+            post planner row it should just attach it as final vid"*, and,
+            asked whether the creator still reviews it first: *"Yeah attach it
+            as the final video but then have the creator either accept it or
+            deny it and send feedback"*.
+
+            So the delivered cut sits at the TOP of the final-video slot, where
+            the finished file belongs, with accept / request changes / keep
+            mine right on it. What it does NOT do is write `videoId`: that
+            column is what the publish path posts, and lib/posts/editor-hold.ts
+            holds the row precisely while `videoId !== editedVideoId`. Silently
+            repointing it would publish an unreviewed cut on schedule, which is
+            the opposite of what the owner asked for. Acceptance is the press,
+            and the press is what releases the hold. */}
+        <EditorDeliveryCard
+          postId={existingPost.id}
+          editedVideo={existingPost.editedVideo}
+          editedVideoUrl={existingPost.editedVideoUrl}
+          currentVideoId={existingPost.video?.id ?? existingPost.videoId ?? null}
+          onRevisionRequested={() =>
+            setExistingPost((prev) =>
+              prev
+                ? { ...prev, creativePhase: "EDITING", editorState: "NOT_STARTED" }
+                : prev,
+            )
+          }
+          onUsed={(videoId) => {
+            setExistingPost((prev) => (prev ? { ...prev, videoId } : prev));
+            // PR #1371 mints the public review link automatically and ROTATES
+            // the token whenever `videoId` changes, so accepting the cut has
+            // already produced the right link server-side. Refetch to read it,
+            // then surface it: owner, 2026-08-19, *"If the creator accepts it
+            // then the public link pops up and generates so then the creator
+            // can send this link to whatever brand that they're working
+            // with"*. Nothing is minted here.
+            setJustAcceptedEdit(true);
+            void (async () => {
+              const updated = await refetchExistingPost(existingPost.id);
+              if (updated) setExistingPost(updated);
+            })();
+          }}
+          onDismissed={() =>
+            setExistingPost((prev) =>
+              prev
+                ? { ...prev, editedVideo: null, editedVideoUrl: null }
+                : prev,
+            )
+          }
+        />
+
         {/* Video preview */}
         {existingPost.video && (
           <div className="rounded-xl overflow-hidden bg-black/20 dark:bg-white/5">
@@ -2600,56 +2690,6 @@ export function PlannerSlideout({
             creator who most needed it. It now renders disabled with a reason
             ("Attach your clips to this post first…") directly above the
             attach-video card that is the fix. */}
-        {/* The other end of the hand-off: what the editor sent back. Above the
-            clips area on purpose — a delivered cut is news; sending more clips
-            is not. */}
-        <EditorDeliveryCard
-          postId={existingPost.id}
-          editedVideo={existingPost.editedVideo}
-          editedVideoUrl={existingPost.editedVideoUrl}
-          currentVideoId={existingPost.video?.id ?? existingPost.videoId ?? null}
-          onRevisionRequested={() =>
-            setExistingPost((prev) =>
-              prev
-                ? { ...prev, creativePhase: "EDITING", editorState: "NOT_STARTED" }
-                : prev,
-            )
-          }
-          onUsed={(videoId) =>
-            setExistingPost((prev) =>
-              prev ? { ...prev, videoId } : prev,
-            )
-          }
-          onDismissed={() =>
-            setExistingPost((prev) =>
-              prev
-                ? { ...prev, editedVideo: null, editedVideoUrl: null }
-                : prev,
-            )
-          }
-        />
-        <RawClipsArea>
-        <SendClipsToEditorButton
-            postId={existingPost.id}
-            creativePhase={existingPost.creativePhase}
-            hasVideo={Boolean(existingPost.video)}
-            brandId={existingPost.campaign?.brandId ?? null}
-            size="panel"
-            onUpdated={(patch) => {
-              setExistingPost((prev) =>
-                prev
-                  ? {
-                      ...prev,
-                      creativePhase: patch.creativePhase,
-                      editorState: patch.editorState ?? prev.editorState,
-                      footageApprovedAt:
-                        patch.footageApprovedAt ?? prev.footageApprovedAt,
-                    }
-                  : prev,
-              );
-            }}
-          />
-        </RawClipsArea>
 
         {/* ── No video yet: the ATTACH affordance ─────────────────────────
             A SCHEDULED post that HAS targets but NO video renders through
@@ -2705,6 +2745,20 @@ export function PlannerSlideout({
             attach, so for a row with a video this is normally a live URL the
             creator can click to preview and copy — not an empty affordance. */}
         {existingPost.reviewLink && (
+          <div ref={reviewLinkRef}>
+          {justAcceptedEdit ? (
+            <p
+              data-testid="edit-accepted-share-note"
+              className="mb-2 rounded-xl px-3 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-300"
+              style={{
+                backgroundColor:
+                  "color-mix(in srgb, var(--color-success, #10b981) 12%, transparent)",
+              }}
+            >
+              The edit is now this post's video. Here is the link to send to
+              whoever needs to approve it.
+            </p>
+          ) : null}
           <ReviewLinkShare
             link={existingPost.reviewLink}
             variant="detail"
@@ -2715,6 +2769,7 @@ export function PlannerSlideout({
             // creator-scoped mint route applies.
             postId={existingPost.id}
           />
+          </div>
         )}
 
         {/* Video replace panel */}
@@ -4081,6 +4136,21 @@ export function PlannerSlideout({
           </div>
         )}
 
+        {/* ── Raw clips FIRST, the final video second ──────────────────
+            Owner, 2026-08-19: *"the raw clips section to editor section should
+            be above the final vid section"*. It also stops being NESTED inside
+            the final-video box, which is what made two different things read
+            as one upload in the first place. */}
+        <RawClipsArea postId={existingPost?.id ?? existingPostId ?? null}>
+          <SendClipsToEditorButton
+            postId={existingPost?.id ?? existingPostId ?? null}
+            creativePhase={existingPost?.creativePhase ?? "NOT_STARTED"}
+            hasVideo={Boolean(persistedVideoId)}
+            brandId={existingPost?.campaign?.brandId ?? null}
+            size="panel"
+          />
+        </RawClipsArea>
+
         {/* Video upload */}
         <div>
           {/* Named, not just "Video" — this box and the Raw clips area below
@@ -4367,16 +4437,6 @@ export function PlannerSlideout({
               }
             />
           )}
-          <RawClipsArea>
-            <SendClipsToEditorButton
-              postId={existingPost?.id ?? existingPostId ?? null}
-              videoIdToAttach={persistedVideoId}
-              creativePhase={existingPost?.creativePhase ?? "NOT_STARTED"}
-              hasVideo={Boolean(persistedVideoId)}
-              brandId={existingPost?.campaign?.brandId ?? null}
-              size="panel"
-            />
-          </RawClipsArea>
         </div>
 
         {/* Schedule date/time */}

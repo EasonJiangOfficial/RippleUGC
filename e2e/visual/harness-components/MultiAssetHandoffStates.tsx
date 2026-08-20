@@ -16,6 +16,10 @@
  *   ?state=toggle-off   — the same panel with sending switched off.
  *   ?state=editor       — what the EDITOR sees: every asset, each with a
  *                         download.
+ *   ?state=two-editors  — the SAME panel for a creator assigned in two orgs at
+ *                         once: the picker appears and the button follows it.
+ *   ?state=no-editor    — nothing assigned: no picker, the disabled control
+ *                         with its visible reason.
  *
  * REAL components, imported not copied (fidelity level 3, e2e/visual/README).
  * `window.fetch` is stubbed; nothing here reaches a database or S3.
@@ -34,14 +38,37 @@ type StateKey =
   | "uploading"
   | "refused"
   | "toggle-off"
-  | "editor";
+  | "editor"
+  | "two-editors"
+  | "no-editor";
 
 const POST_ID = "harness-post-multi-asset";
+const PRIYA = { userId: "ed-priya", name: "Priya Raman", brandId: "brand-a" };
+const MARCUS = { userId: "ed-marcus", name: "Marcus Hale", brandId: "brand-b" };
+
 const EDITOR_ACCESS = {
   allowed: true,
   hasAssignedEditor: true,
   editorName: "Priya Raman",
   label: "Send clips to Priya Raman",
+  editors: [PRIYA],
+  defaultEditorUserId: PRIYA.userId,
+};
+
+/** A creator assigned in TWO orgs at once — the picker case. */
+const TWO_ORG_ACCESS = {
+  ...EDITOR_ACCESS,
+  editors: [PRIYA, MARCUS],
+};
+
+/** Nothing assigned — the disabled control, unchanged by the picker work. */
+const NO_EDITOR_ACCESS = {
+  allowed: false,
+  hasAssignedEditor: false,
+  editorName: null,
+  label: "Upload clips to your editor",
+  editors: [],
+  defaultEditorUserId: null,
 };
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -60,7 +87,13 @@ function jsonResponse(body: unknown, status = 200): Response {
  * Playwright routing and produce genuine mid-upload and over-cap states rather
  * than a component pretending to be in them.
  */
-function installFetchStub() {
+function accessFor(key: StateKey) {
+  if (key === "two-editors") return TWO_ORG_ACCESS;
+  if (key === "no-editor") return NO_EDITOR_ACCESS;
+  return EDITOR_ACCESS;
+}
+
+function installFetchStub(key: StateKey) {
   if (typeof window === "undefined") return;
   const w = window as Window & { __maRealFetch?: typeof fetch };
   w.__maRealFetch ??= window.fetch.bind(window);
@@ -70,7 +103,7 @@ function installFetchStub() {
     if (url.includes("/api/creator/editors")) {
       return jsonResponse({
         orgs: [],
-        sendClips: EDITOR_ACCESS,
+        sendClips: accessFor(key),
         autoEditing: { enabled: true },
       });
     }
@@ -119,7 +152,7 @@ function driveState(key: StateKey) {
 export function MultiAssetHandoffStates() {
   const params = useSearchParams();
   const key = (params.get("state") ?? "empty") as StateKey;
-  installFetchStub();
+  installFetchStub(key);
   driveState(key);
 
   return (
@@ -140,7 +173,11 @@ export function MultiAssetHandoffStates() {
               label={
                 key === "refused"
                   ? `Creator — over the ${formatBytes(MAX_EDIT_ASSET_TOTAL_BYTES)} total`
-                  : "Creator — raw clips for the editor"
+                  : key === "two-editors"
+                    ? "Creator — assigned in two orgs, choosing who gets these"
+                    : key === "no-editor"
+                      ? "Creator — no editor assigned yet"
+                      : "Creator — raw clips for the editor"
               }
             >
               <RawClipsArea postId={POST_ID}>
