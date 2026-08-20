@@ -5,6 +5,8 @@ import { cn } from "@/lib/utils";
 import { motion, HTMLMotionProps } from "framer-motion";
 import { useImpersonation } from "@/components/ImpersonationBanner";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { usePostingPaused } from "@/components/PostingPausedGate";
+import { POSTING_PAUSED_MESSAGE } from "@/lib/posting/maintenance";
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: "primary" | "secondary" | "ghost" | "danger";
@@ -12,12 +14,27 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
   isLoading?: boolean;
   /** Opt out only for controls that are explicitly safe in read-only view. */
   allowDuringImpersonation?: boolean;
+  /**
+   * Opt IN for a control that commits a post to publication (schedule, post
+   * now, approve, retry a target). While `POSTING_PAUSED=true` the button is
+   * really disabled, carries `aria-disabled` and explains itself, instead of
+   * letting the creator click into a 503. Planning controls must NOT set it:
+   * the server still accepts every planning write while posting is paused.
+   * Pair it with `<PostingPausedNote />` so the reason is visible, not just a
+   * tooltip. See components/PostingPausedGate.tsx.
+   */
+  requiresPosting?: boolean;
 }
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant = "primary", size = "md", isLoading, children, disabled, allowDuringImpersonation = false, title, ...props }, ref) => {
+  ({ className, variant = "primary", size = "md", isLoading, children, disabled, allowDuringImpersonation = false, requiresPosting = false, title, ...props }, ref) => {
     const { readOnly } = useImpersonation();
     const readOnlyDisabled = readOnly && !allowDuringImpersonation;
+    // Posting maintenance mode. Fails OPEN: usePostingPaused() defaults to
+    // false outside the provider, so an unwrapped tree keeps working and the
+    // server 503 stays the real fence.
+    const postingPaused = usePostingPaused();
+    const postingDisabled = requiresPosting && postingPaused;
     const isPrimary = variant === "primary";
     const isSecondary = variant === "secondary";
     const isGhost = variant === "ghost";
@@ -50,12 +67,35 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     return (
       <button
         ref={ref}
-        className={cn(baseStyles, variants[variant], sizes[size], className)}
-        disabled={disabled || isLoading || readOnlyDisabled}
+        className={cn(
+          baseStyles,
+          variants[variant],
+          sizes[size],
+          // A disabled control nobody can read is a different bug, and
+          // fading is exactly how that happens: the primary variant is white
+          // on blue, so ANY opacity drop washes the label toward the page
+          // background. Verified unreadable at 70% in the visual harness.
+          // So do not fade at all. Swap in a flat neutral plate with a
+          // deliberately legible label, which reads as unavailable without
+          // going invisible, and holds up in both themes. `!` is needed
+          // because glass-button-primary sets its colours from a stylesheet
+          // rule that outranks a plain utility class.
+          postingDisabled &&
+            "!opacity-100 !bg-neutral-200 !text-neutral-600 !border-transparent !shadow-none dark:!bg-neutral-700 dark:!text-neutral-300",
+          className,
+        )}
+        disabled={disabled || isLoading || readOnlyDisabled || postingDisabled}
+        // Redundant with the native `disabled` for a mouse, but it is what
+        // carries the state to a screen reader consistently across the
+        // non-button elements this pattern also covers.
+        aria-disabled={postingDisabled ? true : undefined}
+        data-posting-paused={postingDisabled ? "true" : undefined}
         title={
           readOnlyDisabled
             ? "Disabled while viewing as a member"
-            : title
+            : postingDisabled
+              ? POSTING_PAUSED_MESSAGE
+              : title
         }
         {...props}
       >

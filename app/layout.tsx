@@ -4,6 +4,7 @@ import { Inter, Libre_Caslon_Display } from "next/font/google";
 import { AuthProvider } from "@/components/providers/AuthProvider";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { isPostingPaused } from "@/lib/posting/maintenance";
+import { PostingPausedProvider } from "@/components/PostingPausedGate";
 import { isProviderCutoverActive } from "@/lib/accounts/provider-cutover";
 import { ThemeProvider } from "@/lib/theme-context";
 import { Analytics } from "@vercel/analytics/next";
@@ -109,12 +110,18 @@ export default async function RootLayout({
         />
         <ThemeProvider>
           <AuthProvider>
-            <AppLayout
-              postingPaused={isPostingPaused()}
-              providerCutover={isProviderCutoverActive()}
-            >
-              {children}
-            </AppLayout>
+            {/* Same server-read flag the shell banner uses, wrapped around the
+                tree so any publish/schedule control can gate itself with
+                `<Button requiresPosting>` instead of round-tripping to an API.
+                See components/PostingPausedGate.tsx. */}
+            <PostingPausedProvider paused={isPostingPaused()}>
+              <AppLayout
+                postingPaused={isPostingPaused()}
+                providerCutover={isProviderCutoverActive()}
+              >
+                {children}
+              </AppLayout>
+            </PostingPausedProvider>
             <Analytics />
             <SpeedInsights />
           </AuthProvider>
