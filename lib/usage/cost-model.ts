@@ -245,6 +245,12 @@ export const RATE_TABLE: readonly RateEntry[] = [
   // cost is compute-unit-metered and varies by dataset size). This is a
   // conservative flat per-attempted-run placeholder, NOT a real Apify billing
   // figure — flagged in the build report CONCERNS.
+  //
+  // ⚠️ DO NOT DELETE even though the Apify integration itself is gone. This is
+  // a HISTORICAL rate, not live code: UsageEvent rows with provider "apify"
+  // are already persisted in production, and findRate() must still price them
+  // or past months stop reporting. No new "apify" rows can be created — nothing
+  // meters against this provider any more — so it is frozen, not dead.
   {
     provider: "apify",
     operation: "actor-run",

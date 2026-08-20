@@ -215,8 +215,6 @@ import {
   runAutoRefreshViewsTick,
   runInspirationRotationTick,
 } from "./refresh-orchestrator-tick";
-import { runFacebookMetricsRefresh } from "./facebook-metrics-refresh";
-import { runSocialMetricsRefresh } from "./social-metrics-refresh";
 import { evaluateAllCreatorTrends } from "./creator-trend-alerts";
 import { evaluateAllEditorTrends } from "./editor-trend-alerts";
 import { evaluateAllVaTrends } from "./va-trend-alerts";
@@ -3530,31 +3528,15 @@ if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
   void runAutoRefreshViewsTick();
 });
 
-// ─── Facebook metrics refresh (Apify facebook-posts-scraper) ────────────────
-// Every 6 hours, NOT hourly: Post for Me already refreshes FB views on the
-// hourly orchestrator, and each Apify actor run is billed per post-event — so
-// this supplemental source runs on a deliberately cheaper cadence. Feature-
-// flagged: the job self-skips with a warning when APIFY_TOKEN is unset, so a
-// worker without the token provisioned never crashes. 55-min lock TTL covers a
-// large FB fleet (ONE serial actor run per page, each near the 300s run-sync limit).
-if (roles.has("enrich")) cron.schedule("0 */6 * * *", () => {
-  void safeWithCronLock("facebook-metrics-refresh", 55 * 60 * 1000, async () => {
-    await runFacebookMetricsRefresh();
-  });
-});
-
-// --- Instagram + TikTok metrics refresh (Apify) -----------------------------
-// The provider-independent view-metrics path: Outstand returns no per-post
-// metrics and hands us no usable platform token, so views for IG/TikTok posts
-// come from a public-profile scrape instead. Offset 30 min from the Facebook
-// job so the two never share an actor-spend spike. DOUBLE-GATED and OFF BY
-// DEFAULT: the job self-skips unless APIFY_SOCIAL_METRICS_ENABLED === "true"
-// AND APIFY_TOKEN is set, so merging this changes nothing in production.
-if (roles.has("enrich")) cron.schedule("30 */6 * * *", () => {
-  void safeWithCronLock("social-metrics-refresh", 55 * 60 * 1000, async () => {
-    await runSocialMetricsRefresh();
-  });
-});
+// ─── Apify metrics refresh — REMOVED ────────────────────────────────────────
+// The Facebook ("facebook-metrics-refresh", "0 */6 * * *") and Instagram/TikTok
+// ("social-metrics-refresh", "30 */6 * * *") Apify scraper crons were deleted
+// with the whole Apify integration. Apify existed only as a provider-
+// independent way to read a creator's back catalogue, on the belief that
+// Outstand could not — that belief was wrong; Outstand's historical import API
+// works. The IG/TikTok job never ran in production (it was OFF by default
+// behind APIFY_SOCIAL_METRICS_ENABLED). The Facebook job DID run, so Facebook
+// view metrics now come from the Post for Me feed sync ALONE.
 
 // ─── Popular-creator metric refresh — daily at 06:00 UTC (post-mortem #4) ───
 // Tiered, capped refresh of PublicCreatorVideo view/like/comment counts.
