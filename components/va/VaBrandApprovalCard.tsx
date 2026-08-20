@@ -34,6 +34,7 @@ import {
   Send,
   Clock,
 } from "lucide-react";
+import { PostingPausedNote } from "@/components/PostingPausedGate";
 import { Button } from "@/components/ui/Button";
 import {
   TikTokIcon,
@@ -243,13 +244,18 @@ export function VaBrandApprovalCard({
 
         {/* Decision controls */}
         {!needsChanges ? (
-          <div className="flex items-center gap-2 mt-auto pt-1">
+          <div className="flex flex-col gap-2 mt-auto pt-1">
+          <div className="flex items-center gap-2">
+            {/* Approve routes through handleApprovalDecision, which mints the
+                publish job and refuses while POSTING_PAUSED is on. "Needs
+                changes" is an editing action and stays enabled. */}
             <Button
               variant="primary"
               size="sm"
               onClick={handleApprove}
               isLoading={busy === "approve"}
               disabled={busy !== null}
+              requiresPosting
             >
               <Check className="w-4 h-4 mr-1.5" />
               Approve
@@ -263,6 +269,8 @@ export function VaBrandApprovalCard({
               <RefreshCw className="w-4 h-4 mr-1.5" />
               Needs changes
             </Button>
+          </div>
+          <PostingPausedNote className="justify-start text-left" />
           </div>
         ) : (
           <div className="mt-auto pt-1 flex flex-col gap-2">
