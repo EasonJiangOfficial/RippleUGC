@@ -38,6 +38,10 @@ const base = {
   videoId: "vid-1",
   autoFeedbackOverride: null,
   ownerLinksDisabled: false,
+  // A post that never involved an editor: no phase, no delivered cut. So
+  // `videoId` IS the finished video, which is what makes `base` eligible.
+  creativePhase: "NOT_STARTED",
+  editedVideoId: null,
 } as const;
 
 describe("publicReviewLinkAllowed — a video is the only requirement", () => {
@@ -149,6 +153,8 @@ describe("publicReviewLinkAllowed — the two kill switches", () => {
         videoId: null,
         autoFeedbackOverride: false,
         ownerLinksDisabled: true,
+        creativePhase: "NOT_STARTED",
+        editedVideoId: null,
       }),
     ).toBe(false);
   });

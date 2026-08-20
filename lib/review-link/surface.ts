@@ -54,6 +54,13 @@ export interface ReviewLinkSurfaceInput {
   readonly videoId: string | null;
   readonly autoFeedbackOverride: boolean | null;
   readonly ownerLinksDisabled: boolean;
+  /**
+   * Gate inputs, REQUIRED rather than optional on purpose: making them optional
+   * would let a caller that forgets them keep advertising a copyable URL for a
+   * post whose only footage is raw clips. The compiler is the enforcement.
+   */
+  readonly creativePhase: string | null;
+  readonly editedVideoId: string | null;
   readonly reviewPublicId: string | null;
   readonly reviewLinkExpiresAt: Date | null;
   readonly reviewLinkRevokedAt: Date | null;
@@ -118,6 +125,8 @@ export function buildReviewLinkSurface(
     videoId: post.videoId,
     autoFeedbackOverride: post.autoFeedbackOverride,
     ownerLinksDisabled: post.ownerLinksDisabled,
+    creativePhase: post.creativePhase,
+    editedVideoId: post.editedVideoId,
   });
   if (!eligible) return null;
 

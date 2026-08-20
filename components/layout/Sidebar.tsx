@@ -38,6 +38,10 @@ import {
   Gift,
   Lock,
   Video,
+  // Used by the "Editing" nav entry below. Its absence made this module throw
+  // `ReferenceError: Film is not defined` at IMPORT time, which takes the whole
+  // app shell down, not just one nav row.
+  Film,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { fullLogout } from "@/lib/auth/logout";

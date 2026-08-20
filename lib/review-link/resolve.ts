@@ -20,7 +20,7 @@
  * endpoint cannot be asked "does post X exist?" at all.
  */
 import { prisma } from "@/lib/prisma";
-import { publicReviewLinkAllowed } from "./gate";
+import { publicReviewLinkAllowed, rawFootageOnly } from "./gate";
 import { PUBLIC_REVIEW_SELECT, type PublicReviewRow } from "./public-view";
 import {
   REVIEW_LINK_STATE,
@@ -104,12 +104,27 @@ export async function resolveReviewLink(
   // `lib/va/brand-decision.ts`, a slot-fill rollback in `worker/index.ts`), and
   // re-checking here is the only thing standing between that and a public URL
   // that resolves to a row with nothing to watch.
-  const allowed = publicReviewLinkAllowed({
+  const eligibility = {
     videoId: row.videoId,
     autoFeedbackOverride: row.autoFeedbackOverride,
     ownerLinksDisabled: row.user?.reviewLinksDisabled ?? false,
-  });
-  if (!allowed) {
+    creativePhase: row.creativePhase,
+    editedVideoId: row.editedVideoId,
+  };
+
+  // NOT_READY is checked BEFORE the general gate purely so the reviewer gets
+  // the true reason. Both branches refuse identically; splitting them only
+  // decides which sentence the page renders, and "the final cut isn't ready"
+  // must never be reported as "the link was switched off".
+  //
+  // THE ORDER IS ALSO THE RAW-CLIPS GUARANTEE. Nothing below this line can be
+  // reached while `videoId` holds raw footage, so `toPublicReviewView` — which
+  // serialises `row.video` — is unreachable for an unfinished post.
+  if (rawFootageOnly(eligibility)) {
+    return { kind: "UNAVAILABLE", state: REVIEW_LINK_STATE.NOT_READY };
+  }
+
+  if (!publicReviewLinkAllowed(eligibility)) {
     return { kind: "UNAVAILABLE", state: REVIEW_LINK_STATE.NOT_ENABLED };
   }
 

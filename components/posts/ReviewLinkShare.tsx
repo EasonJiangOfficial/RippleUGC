@@ -581,7 +581,7 @@ export function ReviewLinkShare({
                 it by design, so telling the creator to regenerate would be the
                 same dangling advice this repair removed everywhere else. */}
             {revoked
-              ? "This link was switched off and no longer opens. Only the brand can turn it back on."
+              ? "This link was switched off and no longer opens. Get a new one to share this video again."
               : "Links last 7 days. Get a new one to share this video again."}
           </p>
         )}
@@ -625,7 +625,11 @@ export function ReviewLinkShare({
       {!compact && (
         <div className="flex items-center gap-1.5 text-xs font-medium text-themed">
           <Link2 className="h-3.5 w-3.5 text-blue-500" aria-hidden="true" />
-          <span>Brand review link</span>
+          {/* NOT "Brand review link". Owner 2026-08-19: the link "is not tied
+              to the community or brand the editor is apart of it's on the
+              creator to send it to whoever". Naming it after the brand told
+              creators it was scoped to one, which it never was. */}
+          <span>Review link</span>
         </div>
       )}
 
@@ -729,8 +733,9 @@ export function ReviewLinkShare({
 
       {!compact && effective!.expiresAt && (
         <p className="text-xs text-themed-dim">
-          {expiryLabel(effective!.expiresAt!, Date.now())}. Anyone with this
-          link can watch the video and leave feedback.
+          {expiryLabel(effective!.expiresAt!, Date.now())}. Send it to
+          anyone. Whoever has this link can watch the video, approve it or
+          deny it, and leave you feedback.
         </p>
       )}
     </div>
