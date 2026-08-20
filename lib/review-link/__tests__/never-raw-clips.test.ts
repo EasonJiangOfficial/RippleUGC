@@ -220,14 +220,20 @@ describe("a FINISHED video gets a link automatically, and it is actionable", () 
     expect(resolved.kind).toBe("OK");
     if (resolved.kind !== "OK") throw new Error("unreachable");
 
-    // The org reviews the FINISHED cut...
-    const view = toPublicReviewView(resolved.row, NOW);
-    expect(view.videoUrl).toContain("cut.mp4");
+    // The org reviews the FINISHED cut. Asserted on the storage path the
+    // projection reads rather than the rendered CDN URL, which depends on
+    // storage env this unit test deliberately does not configure.
+    expect(resolved.row.videoId).toBe(CUT);
+    expect(resolved.row.video?.storagePath).toBe("cut.mp4");
 
-    // ...and can decide either way through the link.
-    const actions = availableActionsFor(resolved.row.status);
-    expect(actions).toContain("APPROVE");
-    expect(actions).toContain("DENY");
+    const view = toPublicReviewView(resolved.row, NOW);
+
+    // ...and can decide either way through the link. `availableActions` is
+    // what the page renders its two buttons from.
+    expect(view.status).toBe("PENDING");
+    expect(view.availableActions).toContain("APPROVE");
+    expect(view.availableActions).toContain("DENY");
+    expect(availableActionsFor(view.status)).toEqual(view.availableActions);
   });
 });
 
