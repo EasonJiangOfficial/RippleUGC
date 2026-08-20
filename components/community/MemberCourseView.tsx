@@ -152,7 +152,7 @@ export function MemberCourseView({
       <div className="flex min-h-[30vh] items-center justify-center">
         <Loader2
           className="h-6 w-6 animate-spin text-themed-dim"
-          aria-label={isRecordedCalls ? "Loading recorded calls" : "Loading course"}
+          aria-label={isRecordedCalls ? "Loading group calls" : "Loading course"}
         />
       </div>
     );
@@ -160,7 +160,7 @@ export function MemberCourseView({
   if (courses.length === 0 || allLessons.length === 0) {
     return (
       <p className="text-sm text-themed-muted">
-        {isRecordedCalls ? "No recorded calls yet." : "No course content yet."}
+        {isRecordedCalls ? "No group calls yet." : "No course content yet."}
       </p>
     );
   }

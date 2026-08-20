@@ -73,12 +73,12 @@ const BUILDER_COPY = {
       "Create your first one above, then fill it with sections and lessons your members can work through.",
   },
   RECORDED_CALLS: {
-    title: "Recorded calls",
+    title: "Group calls",
     description:
       "Upload videos with titles, text, and PDFs. Creators can open any item. Nothing has to be finished first.",
     placeholder: "New group title…",
     add: "Add group",
-    emptyTitle: "No recorded calls yet",
+    emptyTitle: "No group calls yet",
     emptyDescription:
       "Create a group above, then add videos, titles, text, and PDFs.",
   },
