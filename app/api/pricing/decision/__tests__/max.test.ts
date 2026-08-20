@@ -64,25 +64,6 @@ describe("POST /api/pricing/decision/max", () => {
     mockGetOrCreateCustomer.mockResolvedValue("cus_resolved");
   });
 
-  it("blocks an ULTRA user with 400 and never touches Stripe (B1)", async () => {
-    mockUserFindUnique.mockResolvedValue({
-      id: "u1",
-      email: "ultra@test.com",
-      name: "Ultra Creator",
-      plan: "ULTRA",
-      stripeCustomerId: "cus_ultra",
-      stripeSubscriptionId: null,
-      trialDecisionMade: true,
-    });
-
-    const res = await POST(makeReq({ interval: "monthly" }));
-
-    expect(res.status).toBe(400);
-    expect((await res.json()).error).toMatch(/managed plan|contact support/i);
-    expect(mockGetOrCreateCustomer).not.toHaveBeenCalled();
-    expect(mockCheckoutCreate).not.toHaveBeenCalled();
-    expect(mockUserUpdate).not.toHaveBeenCalled();
-  });
 
   it("creates a Max checkout session for an eligible (non-ULTRA) user", async () => {
     mockUserFindUnique.mockResolvedValue({

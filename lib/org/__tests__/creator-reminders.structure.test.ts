@@ -433,10 +433,6 @@ describe("reminders never reach the creator they are about", () => {
     expect(manage).not.toContain("reminder-seat-cleanup");
     // ...and no hand-rolled replacement snuck in either.
     expect(manage).not.toMatch(/creatorReminder\.delete/);
-    // The EDITOR-task detach is a different case and must still be there: an
-    // unclaimed task has to return to the pool or nobody can pick it up. If this
-    // line fails, the cleanup was removed by deleting too much.
-    expect(manage).toContain("detachEditorFromOrg");
   });
 
   it("*** nothing ANYWHERE bulk-deletes reminders on a seat change ***", () => {

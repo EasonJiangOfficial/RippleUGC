@@ -233,17 +233,14 @@ describe("assignEditorToStudent — the ASSIGN door", () => {
  * and an editor's pay, so this list is the fence.
  */
 const DELIVERY_MODULES = [
-  "lib/editor/pool-submit.ts", // submit / deliver
   "lib/editor/workflow.ts", // START/FINISH/PAUSE/RESUME transitions
-  "lib/editor/task-detach.ts", // editor departure -> release
   "lib/editor/breaks.ts", // net-time accounting (pay)
   "lib/editor/locked-post.ts", // the submit row lock
-  "app/api/editor/tasks/[id]/submit/route.ts",
   "app/api/editor/videos/[id]/route.ts",
 ];
 
-/** The ONLY two modules allowed to read the flag. */
-const CLAIM_DOORS = ["lib/editor/pool.ts", "lib/editor/assignments.ts"];
+/** The ONLY module allowed to read the flag (the assign door). */
+const CLAIM_DOORS = ["lib/editor/assignments.ts"];
 
 describe("STRUCTURE: the exclusivity check is CLAIM-ONLY", () => {
   const root = join(__dirname, "..", "..", "..");
@@ -268,13 +265,6 @@ describe("STRUCTURE: the exclusivity check is CLAIM-ONLY", () => {
 
   it.each(CLAIM_DOORS)("%s DOES read the flag (the check is live)", (rel) => {
     expect(read(rel)).toMatch(/from\s+["']@\/lib\/editor\/exclusivity["']/);
-  });
-
-  it("acceptEditTask reads it and submitEditTask does not — same barrel, opposite doors", () => {
-    expect(read("lib/editor/pool.ts")).toMatch(/findExclusiveEditorOrgs/);
-    expect(read("lib/editor/pool-submit.ts")).not.toMatch(
-      /findExclusiveEditorOrgs|findBlockingExclusiveOrg/,
-    );
   });
 
   it("no payout module reads the flag", () => {

@@ -57,7 +57,7 @@ vi.mock("@/components/layout/WorkspaceShell", () => ({
 import EditorLayout from "../layout";
 
 describe("EditorLayout", () => {
-  it("renders WorkspaceShell with clients section, Dashboard, and Queue", () => {
+  it("renders WorkspaceShell with clients section and Dashboard, no Queue", () => {
     render(
       <EditorLayout>
         <div>child</div>
@@ -73,10 +73,8 @@ describe("EditorLayout", () => {
       "href",
       "/editor/dashboard",
     );
-    expect(screen.getByRole("link", { name: "Queue" })).toHaveAttribute(
-      "href",
-      "/editor/queue",
-    );
+    // The pool Queue nav row was removed with the Ultra editor pool.
+    expect(screen.queryByRole("link", { name: "Queue" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Overall" })).toBeNull();
     expect(screen.getByText("child")).toBeInTheDocument();
   });
