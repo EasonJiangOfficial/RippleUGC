@@ -58,6 +58,10 @@ import {
 } from "@/lib/planner/drive-fill";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
 import { RawClipsArea } from "@/components/posts/RawClipsArea";
+import {
+  PostingPausedNote,
+  usePostingPaused,
+} from "@/components/PostingPausedGate";
 import { EditorDeliveryCard } from "@/components/posts/EditorDeliveryCard";
 import {
   FINAL_VIDEO_AREA_TITLE,
@@ -836,6 +840,9 @@ export function PlannerSlideout({
    * schedule copy and the Post Now lock-out must key off both.
    */
   const creatorHoldActive = effectiveRequireApproval && !brandApprovalManaged;
+  /** POSTING_PAUSED, read from the shell provider. Planning stays open; only
+   * the controls that actually publish are closed. */
+  const postingPausedNow = usePostingPaused();
   // (hidden: auto-warmup feature disabled in UI — Record Warmup confirm modal removed)
   // const [showRecordConfirm, setShowRecordConfirm] = useState(false);
 
@@ -3315,9 +3322,17 @@ export function PlannerSlideout({
                     {t.status === "FAILED" && (
                       <button
                         onClick={() => handleRetryTarget(t.id)}
-                        disabled={retryingTargetId === t.id}
-                        className="ml-1 p-1 rounded-md text-amber-500 dark:text-amber-400 hover:bg-amber-500/10 transition-colors disabled:opacity-50 shrink-0"
-                        title="Retry publishing"
+                        // Retry IS a publish (the route 503s while paused), so
+                        // it closes with everything else that goes out.
+                        disabled={
+                          retryingTargetId === t.id || postingPausedNow
+                        }
+                        className="ml-1 p-1 rounded-md text-amber-500 dark:text-amber-400 hover:bg-amber-500/10 transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
+                        title={
+                          postingPausedNow
+                            ? "Posting is paused for maintenance"
+                            : "Retry publishing"
+                        }
                       >
                         {retryingTargetId === t.id ? (
                           <RippleLoader variant="inline" hideLabel color="current" label="Retrying" size={14} />
@@ -4488,8 +4503,12 @@ export function PlannerSlideout({
               <span>Post now</span>
               <Toggle
                 id="post-now-switch"
-                disabled={creatorHoldActive}
-                checked={postNowMode && !creatorHoldActive}
+                // POSTING_PAUSED closes publishing, and "Post now" IS publishing
+                // (the server 503s it). Off while paused, same as Schedule Post.
+                disabled={creatorHoldActive || postingPausedNow}
+                checked={
+                  postNowMode && !creatorHoldActive && !postingPausedNow
+                }
                 onChange={(on) => {
                   if (on) {
                     // Round up to the next minute mark at least 15 s
@@ -4907,10 +4926,16 @@ export function PlannerSlideout({
             // stuck "after entering all their info" — especially because it
             // required a campaign, which the API treats as OPTIONAL.
             disabled={isUploading || isSubmitting}
+            // POSTING_PAUSED: scheduling is the one thing maintenance mode
+            // closes. The server already 503s this, so leaving the control live
+            // meant a creator filled the whole form and got an error at the very
+            // end. `requiresPosting` greys it with the reason beside it.
+            requiresPosting
           >
             Schedule Post
           </Button>
         )}
+        <PostingPausedNote />
       </form>
     );
   }
