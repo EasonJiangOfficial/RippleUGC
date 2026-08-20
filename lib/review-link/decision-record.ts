@@ -147,3 +147,63 @@ export function reviewerFeedbackFor(post: {
   if (post.status !== "REJECTED") return null;
   return post.rejectionReason?.trim() || null;
 }
+
+/**
+ * ─── THE APPROVAL TOGGLE LOCKS ONCE A REVIEWER HAS ACTED ─────────────────────
+ *
+ * Owner, 2026-08-20, verbatim: "I already scheduled the post and someone
+ * already approved the video so I shouldnt be able to turn this off after the
+ * fact, I should only be able to turn this off if someone hasnt reviewed the
+ * video yet".
+ *
+ * This is the other half of "the toggle owns the public review link". Opting
+ * out DELETES the link (lib/review-link/approval-toggle.ts). Without this lock,
+ * a creator could take a video a reviewer had already approved, switch approval
+ * off, and destroy both the link and the reviewer's route back to it. The lock
+ * and the deletion are one design.
+ *
+ * THE SIGNAL IS `reviewDecidedVideoId`, and deliberately not a second notion:
+ *
+ *  - It is stamped in the SAME atomic statement that records the decision
+ *    (`lib/review-link/actions.ts`), so a stamp that exists is a decision that
+ *    happened. `reviewDecidedVia` alone records only the CHANNEL.
+ *  - It is CLEARED when a video swap supersedes the decision (the
+ *    `supersedesPriorDecision` branch in `app/api/posts/[id]/route.ts`). So a
+ *    superseded decision UNLOCKS the toggle, which is the right answer: the
+ *    approval no longer describes the attached video, that route has already
+ *    re-held the post at PENDING_APPROVAL, and nobody has reviewed the cut that
+ *    is on the row now. `resubmitGateFor` reads the same null the same way.
+ *  - It is the anchor, so the lock cannot outlive what it protects.
+ *
+ * A BRAND-gated post is NOT this function's business and is deliberately left
+ * to the guard that already owns it: the PATCH route 403s a creator release on
+ * a post whose brand currently gates it, and `postNeedsApproval`'s brand branch
+ * wins over the creator branch regardless of this column.
+ *
+ * ONLY THE "OFF" DIRECTION IS LOCKED. Turning approval back ON is always
+ * allowed; it can only ever ADD a hold, never remove one.
+ */
+export const APPROVAL_TOGGLE_LOCKED_MESSAGE =
+  "A reviewer already decided on this video, so approval cannot be switched off. Replace the video if you want to start a new review.";
+
+export interface ApprovalToggleLockInput {
+  /** `ScheduledPost.reviewDecidedVideoId` — the video a decision was about. */
+  readonly reviewDecidedVideoId?: string | null;
+}
+
+/**
+ * May the creator switch "Require approval before publishing" OFF?
+ *
+ * Both the toggle's `disabled` prop and the PATCH route's refusal read THIS, so
+ * a greyed control and a 409 can never disagree. This repo has shipped that
+ * exact mismatch three times.
+ *
+ * @returns `null` when the toggle is free, or the sentence to show the creator.
+ */
+export function approvalToggleOffLockReason(
+  post: ApprovalToggleLockInput,
+): string | null {
+  return post.reviewDecidedVideoId != null
+    ? APPROVAL_TOGGLE_LOCKED_MESSAGE
+    : null;
+}
