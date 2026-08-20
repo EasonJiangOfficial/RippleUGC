@@ -10,7 +10,7 @@ import { motion } from "framer-motion";
 import { format } from "date-fns";
 import { UnlinkButton } from "@/components/campaigns/UnlinkButton";
 import { ViewsOverTimeChart, type ViewHistorySeriesInput } from "@/components/posts/ViewsOverTimeChart";
-import { getPlatformPostUrl, platformStyles } from "@/lib/platform-display";
+import { getPlatformPostUrl, platformStyles, formatHandle } from "@/lib/platform-display";
 import {
   selfHealingThumbUrl,
   loadedTerminalThumbPixel,
@@ -306,7 +306,7 @@ export default function PostedVideoDetailPage() {
                     </div>
                     <div>
                       <p className="text-sm font-medium text-themed">
-                        @{post.username}
+                        {formatHandle(post.username)}
                       </p>
                       <p className="text-[10px] text-themed-dim capitalize">
                         {post.platform.toLowerCase()}
@@ -380,7 +380,7 @@ export default function PostedVideoDetailPage() {
                     platform={post.platform}
                     className={`w-3.5 h-3.5 ${platformStyles(post.platform).iconClass}`}
                   />
-                  <span className="text-xs font-medium text-themed-muted">@{post.username}</span>
+                  <span className="text-xs font-medium text-themed-muted">{formatHandle(post.username)}</span>
                 </div>
                 <p className="text-sm text-themed-muted leading-relaxed">
                   {post.caption || <span className="text-themed-dim italic">No caption</span>}

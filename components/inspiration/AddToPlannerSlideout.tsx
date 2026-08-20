@@ -94,6 +94,7 @@ import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 // Leaf module, NOT "./TrendingNowSection" — importing the section back from
 // here is what created the TDZ import cycle. See ./trending-item.ts.
 import { trendingThumbType, type TrendingItem } from "./trending-item";
+import { formatHandle } from "@/lib/platform-display";
 
 // ─── Props ──────────────────────────────────────────────────────────────────
 
@@ -407,7 +408,7 @@ function AddToPlannerBody({
             <div className="text-sm font-medium text-themed">
               {snapshot.title?.trim() || "Untitled"}
             </div>
-            <div className="text-xs text-themed-dim">@{item.creatorHandle}</div>
+            <div className="text-xs text-themed-dim">{formatHandle(item.creatorHandle)}</div>
           </div>
 
           {/* Campaign picker + Add */}

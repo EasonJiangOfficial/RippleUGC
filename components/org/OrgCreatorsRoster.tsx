@@ -74,6 +74,7 @@ import {
 import { CreatorRankBadge } from "@/components/org/CreatorRankBadge";
 import { ProgressLogFreshnessChip } from "@/components/org/ProgressLogFreshnessChip";
 import type { OrgRosterAccount, OrgRosterCreator } from "@/lib/org/roster-row";
+import { formatHandle } from "@/lib/platform-display";
 
 /** Which org's roster this is — drives ONLY the detail href and the noun. */
 export type OrgRosterKind = "brand" | "community";
@@ -154,7 +155,7 @@ function creatorCpm(c: OrgRosterCreator): number | null {
 
 /** The identity subline: the connected handle, else whatever the lens gives. */
 function identitySubline(c: OrgRosterCreator): string | null {
-  if (c.username) return `@${c.username}`;
+  if (c.username) return `${formatHandle(c.username)}`;
   return c.email ?? null;
 }
 
@@ -535,7 +536,7 @@ function CreatorCard({
                       platform={a.platform as MarketplacePlatform}
                       className="h-3 w-3"
                     />
-                    <span className="max-w-[7rem] truncate">@{a.username}</span>
+                    <span className="max-w-[7rem] truncate">{formatHandle(a.username)}</span>
                   </>
                 );
                 return a.profileUrl ? (
@@ -545,7 +546,7 @@ function CreatorCard({
                     target="_blank"
                     rel="noopener noreferrer"
                     className="surface-secondary inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-themed-muted transition hover:text-themed hover:underline"
-                    aria-label={`Open @${a.username} on ${a.platform}`}
+                    aria-label={`Open ${formatHandle(a.username)} on ${a.platform}`}
                   >
                     {body}
                   </a>

@@ -9,7 +9,7 @@ import {
   type ReferenceVideoType,
   initialReferenceFromPost,
 } from "@/lib/planner/reference-video";
-import { getPlatformPostUrl } from "@/lib/platform-display";
+import { getPlatformPostUrl, formatHandle } from "@/lib/platform-display";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -1419,7 +1419,7 @@ export function PlannerSlideout({
           (x) => x.connectedAccount.id === accountId,
         );
         toast.error(
-          `Finish the TikTok settings for @${t?.connectedAccount.username ?? "account"}: pick who can view, and if disclosure is on choose at least one content type.`,
+          `Finish the TikTok settings for ${formatHandle(t?.connectedAccount.username ?? "account")}: pick who can view, and if disclosure is on choose at least one content type.`,
         );
         return;
       }
@@ -2167,14 +2167,14 @@ export function PlannerSlideout({
       const acc = validAccounts.find((a) => a.id === id);
       if (!s || !isTikTokSettingsValid(s)) {
         return toast.error(
-          `TikTok @${acc?.username ?? id}: please pick a privacy level for this account.`,
+          `TikTok ${formatHandle(acc?.username ?? id)}: please pick a privacy level for this account.`,
         );
       }
       // CSG Point 1: a video longer than the creator's
       // max_video_post_duration_sec can't be posted to that TikTok account.
       if (tiktokTooLongByAccount[id]) {
         return toast.error(
-          `TikTok @${acc?.username ?? id}: this video is longer than the account allows. Trim it or deselect this account.`,
+          `TikTok ${formatHandle(acc?.username ?? id)}: this video is longer than the account allows. Trim it or deselect this account.`,
         );
       }
       // Capabilities could not be read, so any privacyLevelOptions still on
@@ -2183,7 +2183,7 @@ export function PlannerSlideout({
       // remedy: this is a reconnect, not a privacy choice.
       if (tiktokCapabilityUnavailable[id]) {
         return toast.error(
-          `TikTok @${acc?.username ?? id}: couldn't load this account's settings. Reconnect it, or deselect it for now.`,
+          `TikTok ${formatHandle(acc?.username ?? id)}: couldn't load this account's settings. Reconnect it, or deselect it for now.`,
         );
       }
     }
@@ -2213,11 +2213,11 @@ export function PlannerSlideout({
       if (!isYouTubeSettingsValid(s)) {
         if (s.madeForKids === null) {
           return toast.error(
-            `YouTube @${acc?.username ?? id}: pick "Made for kids?" before scheduling. Required by COPPA.`,
+            `YouTube ${formatHandle(acc?.username ?? id)}: pick "Made for kids?" before scheduling. Required by COPPA.`,
           );
         }
         return toast.error(
-          `YouTube @${acc?.username ?? id}: please fill in title + visibility before scheduling.`,
+          `YouTube ${formatHandle(acc?.username ?? id)}: please fill in title + visibility before scheduling.`,
         );
       }
     }
@@ -3239,7 +3239,7 @@ export function PlannerSlideout({
                     <div className="w-7 h-7 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
                       <PlatformGlyph platform={a.platform} className="w-3.5 h-3.5" />
                     </div>
-                    <span className="text-sm font-medium text-themed truncate">@{a.username}</span>
+                    <span className="text-sm font-medium text-themed truncate">{formatHandle(a.username)}</span>
                   </label>
                 ))}
                 <div className="flex items-center gap-2 pt-1">
@@ -3291,12 +3291,12 @@ export function PlannerSlideout({
                             rel="noopener noreferrer"
                             className="inline-flex items-center gap-1 text-sm font-medium text-themed hover:text-blue-500 transition-colors truncate"
                           >
-                            @{t.connectedAccount.username}
+                            {formatHandle(t.connectedAccount.username)}
                             <ExternalLink className="w-3 h-3 opacity-70 shrink-0" />
                           </a>
                         ) : (
                           <p className="text-sm font-medium text-themed truncate">
-                            @{t.connectedAccount.username}
+                            {formatHandle(t.connectedAccount.username)}
                           </p>
                         );
                       })()}
@@ -3426,7 +3426,7 @@ export function PlannerSlideout({
                     >
                       <TikTokIcon className="w-3 h-3 shrink-0 text-themed-dim" />
                       <span className="truncate">
-                        @{t.connectedAccount.username}: {tiktokSummaryLine(t)}
+                        {formatHandle(t.connectedAccount.username)}: {tiktokSummaryLine(t)}
                       </span>
                     </div>
                   ))}
@@ -3525,7 +3525,7 @@ export function PlannerSlideout({
                     >
                       <Instagram className="w-3 h-3 shrink-0 text-themed-dim" />
                       <span className="truncate">
-                        @{t.connectedAccount.username}:{" "}
+                        {formatHandle(t.connectedAccount.username)}:{" "}
                         {instagramSummaryLine(t)}
                       </span>
                     </div>
@@ -4660,7 +4660,7 @@ export function PlannerSlideout({
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium text-themed truncate">
-                        @{acc.username}
+                        {formatHandle(acc.username)}
                       </p>
                       <p className="text-xs text-themed-dim capitalize">
                         {acc.platform}

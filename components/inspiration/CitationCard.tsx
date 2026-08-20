@@ -25,6 +25,7 @@ import type {
   AskCreatorCitation,
   AskFormatCitation,
 } from "@/lib/inspiration/ask";
+import { formatHandle } from "@/lib/platform-display";
 
 interface CitationCardProps {
   citation: AskCitation;
@@ -103,7 +104,7 @@ function VideoCitationCard({
       target="_blank"
       rel="noopener noreferrer"
       className={baseClasses + " w-40 shrink-0"}
-      aria-label={`Open video by @${citation.creatorHandle} on ${citation.platform}`}
+      aria-label={`Open video by ${formatHandle(citation.creatorHandle)} on ${citation.platform}`}
     >
       <div className="relative aspect-[9/16] overflow-hidden rounded-lg surface-card">
         {proxied && !broken ? (
@@ -163,7 +164,7 @@ function VideoCitationCard({
       </div>
       <div className="min-w-0">
         <p className="truncate text-xs font-medium text-themed">
-          @{citation.creatorHandle}
+          {formatHandle(citation.creatorHandle)}
         </p>
         {citation.hook && (
           <p className="line-clamp-2 text-[11px] leading-snug text-themed-muted">
@@ -193,7 +194,7 @@ function CreatorCitationCard({
       target="_blank"
       rel="noopener noreferrer"
       className={baseClasses + " w-56 shrink-0"}
-      aria-label={`Open @${citation.username} on ${citation.platform}`}
+      aria-label={`Open ${formatHandle(citation.username)} on ${citation.platform}`}
     >
       <div className="flex items-center gap-3">
         <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-full surface-card ring-1 ring-[var(--glass-border)]">
@@ -232,7 +233,7 @@ function CreatorCitationCard({
               className="h-3 w-3 shrink-0 text-themed-muted"
             />
             <p className="truncate text-xs font-semibold text-themed">
-              @{citation.username}
+              {formatHandle(citation.username)}
             </p>
             <ExternalLink className="h-3 w-3 shrink-0 text-themed-dim opacity-0 transition-opacity group-hover:opacity-60" />
           </div>

@@ -38,6 +38,7 @@ import {
 
 import { derivePostTitle } from "@/lib/planner/post-title";
 import { displayStatusLabel } from "@/lib/posts/targetless-status";
+import { formatHandle } from "@/lib/platform-display";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -763,7 +764,7 @@ export function PostCalendar() {
                                           colored
                                         />
                                         <span className="hidden sm:inline">
-                                          @{t.connectedAccount.username}
+                                          {formatHandle(t.connectedAccount.username)}
                                         </span>
                                       </div>
                                     ))}
@@ -971,7 +972,7 @@ export function PostCalendar() {
                                           platform={t.connectedAccount.platform}
                                           className="w-3 h-3"
                                         />
-                                        @{t.connectedAccount.username}
+                                        {formatHandle(t.connectedAccount.username)}
                                       </div>
                                     ))}
                                   </div>

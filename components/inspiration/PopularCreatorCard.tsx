@@ -13,7 +13,7 @@ import { InspirationThumb } from "./InspirationThumb";
 import { formatCompact } from "./format";
 import { canPlayInline } from "./InlineVideoPlayer";
 import type { VideoPreviewItem } from "./VideoPreviewSlideout";
-import { getPlatformProfileUrl } from "@/lib/platform-display";
+import { getPlatformProfileUrl, formatHandle } from "@/lib/platform-display";
 import { isPlaceholderHandle } from "@/lib/inspiration/placeholder-handle";
 
 export interface PopularCreatorCardData {
@@ -64,7 +64,7 @@ export function PopularCreatorCard({
   const isPlaceholder = isPlaceholderHandle(creator.username);
   const profileHref = getPlatformProfileUrl(creator.platform, creator.username);
   const nameLabel =
-    creator.displayName || (isPlaceholder ? "Unknown creator" : `@${creator.username}`);
+    creator.displayName || (isPlaceholder ? "Unknown creator" : `${formatHandle(creator.username)}`);
   return (
     <GlassCard className="flex flex-col gap-3.5 !p-4 transition-colors hover:bg-themed-hover">
       {/* Header */}
@@ -108,7 +108,7 @@ export function PopularCreatorCard({
           )}
           {!isPlaceholder && (
             <p className="truncate text-xs text-themed-dim">
-              @{creator.username}
+              {formatHandle(creator.username)}
             </p>
           )}
         </div>
@@ -253,7 +253,7 @@ function VideoThumb({
               // rather than surfacing the raw placeholder key.
               subtitle: isPlaceholderHandle(creator.username)
                 ? null
-                : `@${creator.username}`,
+                : `${formatHandle(creator.username)}`,
               postUrl: video.postUrl,
             })
           }
