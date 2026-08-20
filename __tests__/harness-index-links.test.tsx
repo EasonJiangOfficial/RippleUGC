@@ -9,7 +9,7 @@
  * thing they were asked to look at.
  *
  * This walks the REAL component's rendered anchors and resolves each one
- * against the filesystem. It also pins the four surfaces this branch added,
+ * against the filesystem. It also pins the five surfaces this branch added,
  * so dropping one from the index (while leaving the page on disk) is caught
  * as well — an unlisted harness page is an unfindable one.
  */
@@ -90,6 +90,7 @@ describe("harness index", () => {
     "/review/harness/design-language",
     "/review/harness/owner-nav",
     "/review/harness/settings-visibility-cards",
+    "/review/harness/posting-paused-gate",
     "/review/harness/admin-costs-sorting",
   ])("lists %s", (href) => {
     expect(hrefs()).toContain(href);
