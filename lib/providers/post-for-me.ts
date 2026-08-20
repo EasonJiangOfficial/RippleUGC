@@ -868,8 +868,10 @@ export const postForMeProvider: PostingProvider = {
                   // half-empty refresh can't clobber a stored positive with a
                   // zero, and viewsSyncedAt stamps only on a positive-view
                   // write. viewsFrozen un-freezing stays FB-gated to that same
-                  // positive-view condition (Apify facebook-metrics-refresh
-                  // dual writer); non-FB keeps the unconditional un-freeze.
+                  // positive-view condition (a legacy of the now-deleted Apify
+                  // facebook-metrics-refresh dual writer, kept as a safe no-op
+                  // — see buildPfmMetricsUpdate's docstring); non-FB keeps the
+                  // unconditional un-freeze.
                   ...buildPfmMetricsUpdate(account.platform, metrics, new Date()),
                 },
               });
@@ -953,10 +955,11 @@ export const postForMeProvider: PostingProvider = {
             // zero-guard: a sparse feed item (any platform) omits zero/absent
             // metrics and does NOT stamp viewsSyncedAt, so it can't clobber a
             // stored positive value nor look "freshly synced". viewsFrozen
-            // un-freezing stays FB-gated to a positive-view write (dual writer
-            // with the Apify facebook-metrics-refresh job — un-freezing on a
-            // sparse write would hide the row from its stale cohort); non-FB
-            // has no such dual writer and keeps the unconditional un-freeze.
+            // un-freezing stays FB-gated to a positive-view write (a legacy of
+            // the now-deleted Apify facebook-metrics-refresh dual writer, kept
+            // as a safe no-op — see buildPfmMetricsUpdate's docstring); non-FB
+            // never had such a dual writer and keeps the unconditional
+            // un-freeze.
             ...buildPfmMetricsUpdate(account.platform, metrics, new Date()),
           },
         });
@@ -1521,11 +1524,16 @@ function normalizeMetrics(
  * including legitimate zeros, exactly as it always has.
  *
  * `viewsFrozen` un-freezing (reset to `false`) stays FACEBOOK-ONLY, gated to
- * the same positive-view-write condition as `viewsSyncedAt`. That gate exists
- * because Facebook has a real DUAL WRITER: the Apify `facebook-metrics-
- * refresh` worker (worker/facebook-metrics-refresh.ts) writes these SAME
- * columns from a different source, and un-freezing on a sparse write would
- * hide the row from that worker's stale cohort. IG/TikTok/YouTube have NO
+ * the same positive-view-write condition as `viewsSyncedAt`. That gate was
+ * introduced because Facebook had a real DUAL WRITER: the Apify
+ * `facebook-metrics-refresh` worker wrote these SAME columns from a different
+ * source, and un-freezing on a sparse write would hide the row from that
+ * worker's stale cohort. THAT WORKER IS GONE — the whole Apify integration was
+ * deleted, so this feed sync is now the ONLY writer of Facebook view metrics.
+ * The gate is KEPT anyway and deliberately: it is a strictly-safer no-op in the
+ * single-writer world (it only declines to un-freeze on a sparse write, which
+ * can never fabricate a number), and dropping it would be an unrequested
+ * behavior change on the money rail. IG/TikTok/YouTube have NO
  * second writer of these columns for a POST_FOR_ME-routed row — direct-
  * provider syncs (lib/sync/instagram-sync.ts, tiktok-sync.ts, youtube-sync.ts)
  * run only for META_DIRECT/TIKTOK_DIRECT/YOUTUBE_DIRECT-routed accounts,
