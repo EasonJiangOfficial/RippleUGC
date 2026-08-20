@@ -360,7 +360,10 @@ function Swatch({ s }: { s: SwatchDef }) {
     <div>
       <div className="dl-swatch-chip" style={{ background: s.hex, color: s.fg }}>
         <span className="dl-micro" style={{ opacity: 0.9 }}>{s.hex}</span>
-        {s.ratio && <span className="dl-micro" style={{ opacity: 0.75, letterSpacing: "0.04em" }}>{s.ratio}</span>}
+        {/* Both labels sit at 0.9: at 0.75 the measured figure composited to
+            3.94:1 on ink-faint — the page printing "5.09:1" in text that did
+            not itself clear AA. Hierarchy is carried by the tracking. */}
+        {s.ratio && <span className="dl-micro" style={{ opacity: 0.9, letterSpacing: "0.04em" }}>{s.ratio}</span>}
       </div>
       <div style={{ marginTop: 8 }}>
         <div className="dl-micro">{s.name}</div>
