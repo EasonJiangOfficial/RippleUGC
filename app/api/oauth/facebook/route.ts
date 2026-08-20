@@ -21,7 +21,10 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
-import { getProvider } from "@/lib/providers/registry";
+import {
+  getProvider,
+  resolveNonAdminProvider,
+} from "@/lib/providers/registry";
 import {
   setPfmReturnCookie,
   safeWizardReturnUrl,
@@ -77,6 +80,22 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     userId,
   });
   await recordConnectStart(userId!, "FACEBOOK", { transport, campaignId });
+
+  // OUTSTAND owns its own hosted connect page and deliberately does not
+  // implement `buildAuthRedirectUrl`. This route hardcodes POST_FOR_ME because
+  // FACEBOOK_DIRECT is Phase 2 (see the docblock) — but with the non-admin
+  // provider switched to OUTSTAND, PFM is not the right destination either, so
+  // hand off to the Outstand start route the same way the other three do.
+  if (resolveNonAdminProvider() === "OUTSTAND") {
+    const outstandStart = new URL("/api/oauth/outstand/start", req.url);
+    outstandStart.searchParams.set("network", "facebook");
+    if (campaignId) outstandStart.searchParams.set("campaignId", campaignId);
+    const rawTransport = searchParams.get(OAUTH_TRANSPORT_PARAM);
+    if (rawTransport) {
+      outstandStart.searchParams.set(OAUTH_TRANSPORT_PARAM, rawTransport);
+    }
+    return NextResponse.redirect(outstandStart);
+  }
 
   try {
     const provider = await getProvider("POST_FOR_ME");
