@@ -22,6 +22,9 @@ vi.mock("@/lib/session", () => ({
 
 const mockBuildAuthRedirectUrl = vi.fn();
 vi.mock("@/lib/providers/registry", () => ({
+  // The route now reads this to decide between PFM and the Outstand
+  // hand-off. PFM keeps this file testing the PFM path it was written for.
+  resolveNonAdminProvider: () => "POST_FOR_ME",
   getProvider: vi.fn(async (name: string) => {
     if (name !== "POST_FOR_ME") {
       throw new Error(`unexpected provider requested: ${name}`);
