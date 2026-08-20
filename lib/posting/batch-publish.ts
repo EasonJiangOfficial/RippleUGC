@@ -29,7 +29,6 @@ import {
   stampNeedsReauthIfHardFailure,
   clearNeedsReauth,
 } from "@/lib/posts/needs-reauth";
-import { formatHandle } from "@/lib/platform-display";
 
 type LogFn = (
   level: "INFO" | "WARN" | "ERROR",
@@ -91,7 +90,7 @@ export async function publishBatchForPost(
     const account = target.connectedAccount;
     const position = i + 1;
     const total = targets.length;
-    const label = `${account.platform} ${formatHandle(account.username)}`;
+    const label = `${account.platform} @${account.username}`;
 
     if (target.status === "PUBLISHED") {
       publishedCount++;
