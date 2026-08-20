@@ -2,13 +2,13 @@
 /**
  * Route-level test for the brand team page.
  *
- * The page used to carry a 434-line INLINE fork of the community leadership
- * card; the member-row / preview-role assertions that used to live here now
- * live ONCE, parameterised over orgKind, in
- * components/org/__tests__/OrgTeamCard.test.tsx. What is still this page's own
- * responsibility — and what this file now pins — is the WIRING: it mounts the
- * shared card for the BRAND org, and the staff-assignment managers point at the
- * brand team API.
+ * Member-row / preview-role assertions live ONCE, parameterised over orgKind,
+ * in components/org/__tests__/OrgTeamCard.test.tsx; the tab structure and the
+ * visibility gating live in components/team/__tests__/OrgTeamPageView.test.tsx.
+ * What is still this ROUTE's own responsibility is that it mounts the merged
+ * view for the BRAND org, through a Suspense boundary (OrgTeamPageView reads
+ * `?tab=`, which bails the static prerender without one), and that the real
+ * OrgTeamCard underneath still talks to the brand team API.
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup } from "@testing-library/react";
@@ -16,8 +16,13 @@ import { ToastProvider } from "@/lib/toast-context";
 
 vi.mock("next-auth/react", () => ({
   useSession: () => ({
-    data: { user: { id: "owner-1", role: "BRAND" } },
+    data: { user: { id: "owner-1", role: "BRAND", teamMemberships: [] } },
   }),
+}));
+
+const searchParams = { value: new URLSearchParams() };
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => searchParams.value,
 }));
 
 vi.mock("@/components/team/ShareableInviteLink", () => ({
@@ -83,6 +88,7 @@ function mockFetch() {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  searchParams.value = new URLSearchParams();
 });
 
 describe("BrandTeamPage · renders the SHARED org team card", () => {
@@ -95,26 +101,30 @@ describe("BrandTeamPage · renders the SHARED org team card", () => {
     );
 
     expect(await screen.findByText("manager@example.com")).toBeInTheDocument();
-    expect(fetchMock.mock.calls[0]![0]).toBe("/api/brand/team");
+    expect(fetchMock.mock.calls.map((c) => c[0])).toContain("/api/brand/team");
     // Same card heading the community team page renders — one component.
     expect(screen.getByText("Leadership team")).toBeInTheDocument();
   });
 
-  it("points the editor/VA assignment managers at the brand team API", async () => {
-    mockFetch();
-    render(
-      <ToastProvider>
-        <BrandTeamPage />
-      </ToastProvider>,
-    );
+  it.each([
+    ["editors", "editor-manager"],
+    ["vas", "va-manager"],
+  ])(
+    "points the %s tab's assignment manager at the brand team API",
+    async (tab, testId) => {
+      searchParams.value = new URLSearchParams(`tab=${tab}`);
+      mockFetch();
+      render(
+        <ToastProvider>
+          <BrandTeamPage />
+        </ToastProvider>,
+      );
 
-    expect(screen.getByTestId("editor-manager").textContent).toBe(
-      "/api/brand/team",
-    );
-    expect(screen.getByTestId("va-manager").textContent).toBe(
-      "/api/brand/team",
-    );
-  });
+      expect((await screen.findByTestId(testId)).textContent).toBe(
+        "/api/brand/team",
+      );
+    },
+  );
 
   it("points creators at the Creators tab (both sides say so now)", async () => {
     mockFetch();

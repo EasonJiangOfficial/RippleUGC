@@ -143,6 +143,14 @@ export const HARNESS_REVIEW_STATES: Record<
     label: "Already live — no decision to make",
     response: { state: "OK", review: view("ALREADY_PUBLISHED") },
   },
+  // 2026-08-19: the reviewer's view while the FINAL CUT does not exist yet —
+  // the post is out at an editor, or a delivered cut has not been accepted.
+  // Captured next to `revoked` on purpose: those two used to be the SAME screen
+  // ("this link has been turned off"), which was simply false here.
+  "not-ready": {
+    label: "No finished cut yet — out at an editor (never shows raw clips)",
+    response: { state: "NOT_READY" },
+  },
   revoked: { label: "Revoked link", response: { state: "REVOKED" } },
   expired: { label: "Expired link", response: { state: "EXPIRED" } },
   invalid: { label: "Unknown token", response: { error: "Not found" }, status: 404 },

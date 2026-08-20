@@ -4,8 +4,8 @@
  * Leader-facing editor management: invite video-editor staff and assign org
  * students to them. Mirrors components/va/VaManager.tsx.
  *
- * Shared by the brand (/brand/team/editors) and community
- * (/community/team/editors) leader pages — only the invite endpoint differs
+ * Rendered on the Editors tab of the unified Team page for both org kinds
+ * (/brand/team and /community/team) — only the invite endpoint differs
  * (editor invites route through the org's own team-invite API, which
  * auto-provisions the coaching account). The editor↔student assignment API
  * (/api/brand/team/editor-assignments) is org-scoped server-side via
@@ -51,11 +51,17 @@ export function EditorManager({
   // the editor roster + student assignment UI stays intact. Defaults to false
   // so standalone callers are unchanged.
   hideInvite = false,
+  // True on the unified Team page's Editors tab, whose tab label and the
+  // overview above it already name the subject — this component's own <h1>
+  // would be the second one on the page. Drops the heading + blurb only; the
+  // roster and assignment UI are untouched. Defaults false for standalone use.
+  hideHeader = false,
   hidePreferences = false,
 }: {
   inviteEndpoint?: string;
   assignEndpoint?: string;
   hideInvite?: boolean;
+  hideHeader?: boolean;
   hidePreferences?: boolean;
 }) {
   const [data, setData] = useState<EditorData | null>(null);
@@ -163,14 +169,21 @@ export function EditorManager({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-themed">Video editors</h1>
-        <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
-          Invite an editor and assign the students whose editing videos they
-          work on. An editor only ever sees their assigned students&apos; videos
-          in the editing phase — never money.
-        </p>
-      </div>
+      {!hideHeader && (
+        <div>
+          <h1 className="text-2xl font-bold text-themed">Video editors</h1>
+          <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
+            Invite an editor and assign the students whose editing videos they
+            work on. An editor only ever sees their assigned students&apos;
+            videos in the editing phase, never money.
+          </p>
+        </div>
+      )}
+      {hideHeader && (
+        <h2 className="text-sm font-semibold text-themed">
+          Student assignments
+        </h2>
+      )}
 
       {error && (
         <div className="rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/5 px-4 py-2 text-sm text-[var(--color-danger)]">
@@ -247,7 +260,9 @@ export function EditorManager({
       {(data?.editors ?? []).length === 0 ? (
         <GlassCard className="py-8 text-center">
           <p className="text-sm text-[var(--glass-text-muted)]">
-            No editors yet. Invite one above to get started.
+            {hideInvite
+              ? "No editors yet. Invite one on the Roster tab to get started."
+              : "No editors yet. Invite one above to get started."}
           </p>
         </GlassCard>
       ) : (

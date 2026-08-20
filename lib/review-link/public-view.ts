@@ -63,6 +63,12 @@ export const PUBLIC_REVIEW_SELECT = {
   publishJobId: true,
   description: true,
   videoId: true,
+  // DECISION-ONLY (never serialized). These two answer "is `videoId` a finished
+  // cut or the creator's raw clips?" — see `rawFootageOnly` in ./gate.ts. They
+  // are read by `resolveReviewLink` to refuse the request outright, so they can
+  // never reach `toPublicReviewView` at all.
+  creativePhase: true,
+  editedVideoId: true,
   rejectionReason: true,
   // The reviewer's OWN note, whichever way they decided. Echoed back (gated on
   // PUBLIC_LINK provenance, exactly as `rejectionReason` already is) so a
@@ -110,6 +116,8 @@ export interface PublicReviewRow {
   publishJobId: string | null;
   description: string;
   videoId: string | null;
+  creativePhase: string | null;
+  editedVideoId: string | null;
   rejectionReason: string | null;
   reviewFeedback: string | null;
   reviewDecidedVia: string | null;

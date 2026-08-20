@@ -58,7 +58,7 @@
  * every re-attach would look like a replacement.
  */
 import { prisma } from "@/lib/prisma";
-import { publicReviewLinkAllowed } from "./gate";
+import { publicReviewLinkAllowed, rawFootageOnly } from "./gate";
 import { generateReviewToken } from "./token";
 import { REVIEW_LINK_TTL_MS } from "./constants";
 
@@ -71,6 +71,13 @@ export type ReviewLinkSyncOutcome =
   | "KEPT"
   /** The row has no video attached. The owner's rule requires one. */
   | "SKIPPED_NO_VIDEO"
+  /**
+   * The only footage on the row is RAW: the post is out at an editor, or a
+   * delivered cut has not been accepted yet. An org reviewer never sees raw
+   * clips, so no link is minted until there is a finished video to point at.
+   * The creator pressing "Use this video" re-triggers this sync and mints then.
+   */
+  | "SKIPPED_RAW_FOOTAGE"
   /** A kill switch is thrown (per-post or account-wide). */
   | "SKIPPED_SWITCHED_OFF"
   /** The link for THIS video was deliberately revoked; it stays dead. */
@@ -126,6 +133,10 @@ export async function syncReviewLinkForPost(
     where: { id: postId },
     select: {
       videoId: true,
+      // The gate needs these to tell a finished cut from raw clips — a post out
+      // at an editor, or holding an unaccepted delivery, must NOT mint a link.
+      creativePhase: true,
+      editedVideoId: true,
       autoFeedbackOverride: true,
       reviewPublicId: true,
       reviewLinkVideoId: true,
@@ -139,15 +150,21 @@ export async function syncReviewLinkForPost(
   const ownerLinksDisabled = post.user?.reviewLinksDisabled ?? false;
 
   // Eligibility is the gate's answer, never a local copy of it.
-  const eligible = publicReviewLinkAllowed({
+  const eligibility = {
     videoId: post.videoId,
     autoFeedbackOverride: post.autoFeedbackOverride,
     ownerLinksDisabled,
-  });
-  if (!eligible) {
-    return NO_LINK(
-      post.videoId == null ? "SKIPPED_NO_VIDEO" : "SKIPPED_SWITCHED_OFF",
-    );
+    creativePhase: post.creativePhase,
+    editedVideoId: post.editedVideoId,
+  };
+
+  if (!publicReviewLinkAllowed(eligibility)) {
+    if (post.videoId == null) return NO_LINK("SKIPPED_NO_VIDEO");
+    // Raw clips are reported separately from a kill switch so the backfill's
+    // outcome counts stay readable: "we deliberately skipped N unfinished
+    // rows" is a very different report from "N users switched links off".
+    if (rawFootageOnly(eligibility)) return NO_LINK("SKIPPED_RAW_FOOTAGE");
+    return NO_LINK("SKIPPED_SWITCHED_OFF");
   }
 
   // Identity, not mere presence. A null `reviewLinkVideoId` alongside a real

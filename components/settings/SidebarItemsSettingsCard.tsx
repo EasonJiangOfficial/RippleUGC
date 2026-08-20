@@ -273,8 +273,8 @@ export function SidebarItemsSettingsCard({
               size="sm"
               className={toggleCell}
               testId="creator-sidebar-recorded-calls-toggle"
-              label="Recorded calls"
-              description="The Recorded calls tab on each creator's community sidebar."
+              label="Group calls"
+              description="The Group calls tab on each creator's community sidebar."
             />
             <Toggle
               checked={roadmapEnabled}

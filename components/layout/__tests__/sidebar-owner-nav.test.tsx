@@ -123,10 +123,22 @@ function stubFetch(opts: { hiddenNavItems?: string[]; programs?: unknown[] } = {
   });
 }
 
+/**
+ * Staff chrome in the SIDEBAR is now a single Team row: the Editors and VAs
+ * pages merged into tabs on /{org}/team, so three rows pointing at one page
+ * went away. The `editors` / `vas` KEYS did not — they still gate the org's
+ * editor/VA APIs and the per-person detail routes, and they now remove the
+ * matching TAB. Every seat-governance property below is asserted here on the
+ * row that still exists, and on the tab surface in
+ * components/team/__tests__/OrgTeamPageView.test.tsx. Both halves are named in
+ * each test so neither can be dropped quietly.
+ *
+ * The `editors` / `vas` entries are deliberately NOT asserted absent here: the
+ * rows are gone unconditionally, so such an assertion would pass without
+ * testing anything.
+ */
 const staffLinks = () => ({
   team: !!screen.queryByRole("link", { name: /^team$/i }),
-  editors: !!screen.queryByRole("link", { name: /^editors$/i }),
-  vas: !!screen.queryByRole("link", { name: /^vas$/i }),
 });
 
 beforeEach(() => {
@@ -136,13 +148,16 @@ beforeEach(() => {
 });
 
 describe("BUG 1 · staff nav follows the SEAT, not the primary role", () => {
-  it("REPRO: a community OWNER whose role is CREATOR sees Team, Editors and VAs", async () => {
+  // The Editors/VAs half of this repro is the same seat reaching all three
+  // TABS: see "a seat, not the primary role, is what shows the tabs" in
+  // components/team/__tests__/OrgTeamPageView.test.tsx.
+  it("REPRO: a community OWNER whose role is CREATOR sees the Team chrome", async () => {
     stubSession({ role: "CREATOR", teamMemberships: [COMMUNITY_SEAT("OWNER")] });
     render(<SidebarContent />);
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     await waitFor(() => expect(staffLinks().team).toBe(true));
-    expect(staffLinks()).toEqual({ team: true, editors: true, vas: true });
+    expect(staffLinks()).toEqual({ team: true });
   });
 
   it("LOAD-BEARING NEGATIVE: a plain creator with no seat sees none of them", async () => {
@@ -150,7 +165,7 @@ describe("BUG 1 · staff nav follows the SEAT, not the primary role", () => {
     render(<SidebarContent />);
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    expect(staffLinks()).toEqual({ team: false, editors: false, vas: false });
+    expect(staffLinks()).toEqual({ team: false });
   });
 
   // INVERTED (was "an OWNER seat is UNGATED by the Team-members toggles").
@@ -164,7 +179,9 @@ describe("BUG 1 · staff nav follows the SEAT, not the primary role", () => {
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     await waitFor(() => expect(staffLinks().team).toBe(false));
-    expect(staffLinks()).toEqual({ team: false, editors: true, vas: true });
+    expect(staffLinks()).toEqual({ team: false });
+    // Scoped to the ONE key: an unrelated leader row is untouched.
+    expect(screen.queryByRole("link", { name: /^creators$/i })).toBeTruthy();
   });
 
   it("a MANAGER seat is governed by exactly the same key as the owner", async () => {
@@ -177,7 +194,8 @@ describe("BUG 1 · staff nav follows the SEAT, not the primary role", () => {
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     await waitFor(() => expect(staffLinks().team).toBe(false));
-    expect(staffLinks()).toEqual({ team: false, editors: true, vas: true });
+    expect(staffLinks()).toEqual({ team: false });
+    expect(screen.queryByRole("link", { name: /^creators$/i })).toBeTruthy();
   });
 
   it("an OWNER seat is untouched by the EDITOR and VA toggles", async () => {
@@ -193,7 +211,10 @@ describe("BUG 1 · staff nav follows the SEAT, not the primary role", () => {
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     await waitFor(() => expect(staffLinks().team).toBe(true));
-    expect(staffLinks()).toEqual({ team: true, editors: true, vas: true });
+    expect(staffLinks()).toEqual({ team: true });
+    // `staff:editor:editors` above must not reach the owner's Editors TAB
+    // either — asserted in OrgTeamPageView.test.tsx ("another role's key
+    // leaves the owner's own tabs alone").
   });
 
   it("an EDITOR seat sees staff chrome, but its own toggles still remove rows", async () => {
@@ -203,7 +224,9 @@ describe("BUG 1 · staff nav follows the SEAT, not the primary role", () => {
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     await waitFor(() => expect(staffLinks().team).toBe(false));
-    expect(staffLinks()).toEqual({ team: false, editors: true, vas: true });
+    expect(staffLinks()).toEqual({ team: false });
+    // Chrome is not gone wholesale — only the key'''s own row.
+    expect(screen.queryByRole("link", { name: /^creators$/i })).toBeTruthy();
   });
 });
 

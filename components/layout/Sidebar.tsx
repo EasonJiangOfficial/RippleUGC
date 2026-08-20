@@ -25,8 +25,6 @@ import {
   AlertTriangle,
   Users,
   UserCog,
-  Film,
-  Flame,
   Handshake,
   Trophy,
   Brain,
@@ -40,6 +38,10 @@ import {
   Gift,
   Lock,
   Video,
+  // Used by the "Editing" nav entry below. Its absence made this module throw
+  // `ReferenceError: Film is not defined` at IMPORT time, which takes the whole
+  // app shell down, not just one nav row.
+  Film,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { fullLogout } from "@/lib/auth/logout";
@@ -164,14 +166,19 @@ export const brandNavigation = [
   { name: "Dashboard", href: "/brand/dashboard", icon: LayoutDashboard, key: "dashboard" },
   { name: "Creators", href: "/brand/creators", icon: Users, key: "creators" },
   { name: "Course", href: "/brand/course", icon: GraduationCap, key: "course" },
-  { name: "Recorded calls", href: "/brand/recorded-calls", icon: Video, key: "recorded-calls" },
+  { name: "Group calls", href: "/brand/recorded-calls", icon: Video, key: "recorded-calls" },
   { name: "Resources", href: "/brand/resources", icon: FolderOpen, key: "resources" },
   { name: "Roadmap", href: "/brand/roadmap", icon: Map, key: "roadmap" },
   { name: "Alerts", href: "/brand/alerts", icon: AlertCircle, key: "alerts" },
   { name: "Creator Payments", href: "/brand/payments", icon: DollarSign, key: "payments" },
+  // ONE Team row. The separate "Editors" and "VAs" rows are gone — both pages
+  // folded into tabs on /brand/team, and three rows pointing at one page is
+  // nonsense. The `editors` and `vas` KEYS are deliberately still live in
+  // HIDEABLE_NAV_KEYS / GATEABLE_NAV_FEATURE_KEYS: they gate the org's editor
+  // and VA APIs and the per-person detail routes, and OrgTeamPageView omits the
+  // matching TAB when one is hidden. Deleting them would un-hide a surface a
+  // leader deliberately hid.
   { name: "Team", href: "/brand/team", icon: UserCog, key: "team" },
-  { name: "Editors", href: "/brand/team/editors", icon: Film, key: "editors" },
-  { name: "VAs", href: "/brand/team/va", icon: Flame, key: "vas" },
   // Unified settings (feature #71): the ONE canonical /settings page composes the
   // brand facet group for a brand owner. The legacy /brand/settings redirects here.
   { name: "Settings", href: "/settings", icon: Settings, key: "settings" },
@@ -187,14 +194,12 @@ export const communityNavigation = [
   // The Creators entry above is ALWAYS shown (Creator List is not flag-gated).
   { name: "Opportunities", href: "/community/opportunities", icon: Handshake, key: "opportunities" },
   { name: "Course", href: "/community/course", icon: GraduationCap, key: "course" },
-  { name: "Recorded calls", href: "/community/recorded-calls", icon: Video, key: "recorded-calls" },
+  { name: "Group calls", href: "/community/recorded-calls", icon: Video, key: "recorded-calls" },
   { name: "Resources", href: "/community/resources", icon: FolderOpen, key: "resources" },
   { name: "Roadmap", href: "/community/roadmap", icon: Map, key: "roadmap" },
   { name: "Alerts", href: "/community/alerts", icon: AlertCircle, key: "alerts" },
   { name: "Leaderboard", href: "/community/leaderboard", icon: Trophy, key: "leaderboard" },
   { name: "Team", href: "/community/team", icon: UserCog, key: "team" },
-  { name: "Editors", href: "/community/team/editors", icon: Film, key: "editors" },
-  { name: "VAs", href: "/community/team/va", icon: Flame, key: "vas" },
   // Settings USED to be profile-menu-only here while brandNavigation carried a
   // row — so a community owner had no Settings entry in their nav at all and
   // had to know the avatar menu ("if im both sutdent and owner, I should see

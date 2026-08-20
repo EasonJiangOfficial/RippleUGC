@@ -10,8 +10,13 @@
  *
  *   - DEFAULT SHOWING while the settings fetch is in flight (never flash the
  *     item then hide it a tick later) — matches the existing flags.
- *   - Once resolved, a HIDEABLE item (course/leaderboard/payments/team/
- *     editors/vas) whose key is in hiddenNavItems is removed from the nav.
+ *   - Once resolved, a HIDEABLE item (course/leaderboard/payments/team) whose
+ *     key is in hiddenNavItems is removed from the nav. `editors` and `vas`
+ *     are still hideable keys but no longer name a ROW — the two pages merged
+ *     into tabs on /{org}/team, so those keys now remove a TAB. Each property
+ *     below is pinned here on `team`, the staff row that remains, and on the
+ *     tab surface in components/team/__tests__/OrgTeamPageView.test.tsx.
+ *     Asserting editors/vas rows absent here would pass vacuously.
  *   - dashboard/creators/settings are NEVER removable, even if a malformed
  *     hiddenNavItems array names them (hard guard).
  *   - An unrecognized/stale key in hiddenNavItems is a no-op (never crashes,
@@ -141,8 +146,7 @@ describe("Sidebar · brand hidden nav items", () => {
     expect(screen.getByRole("link", { name: /course/i })).toBeTruthy();
     expect(screen.getByRole("link", { name: /creator payments/i })).toBeTruthy();
     expect(screen.getByRole("link", { name: /^team$/i })).toBeTruthy();
-    expect(screen.getByRole("link", { name: /editors/i })).toBeTruthy();
-    expect(screen.getByRole("link", { name: /vas/i })).toBeTruthy();
+    // Tab half: "shows every tab while the settings read is still in flight".
   });
 
   it("hides Course once /api/brand/settings resolves hiddenNavItems: ['course']", async () => {
@@ -158,7 +162,7 @@ describe("Sidebar · brand hidden nav items", () => {
     expect(screen.getByRole("link", { name: /creator payments/i })).toBeTruthy();
   });
 
-  it("hides creator-tab items for the leader, but Team / Editors / VAs stay", async () => {
+  it("hides creator-tab items for the leader, but staff chrome stays", async () => {
     stubSession("BRAND");
     stubFetch({
       settings: { hiddenNavItems: ["payments", "team", "editors", "vas"] },
@@ -169,9 +173,10 @@ describe("Sidebar · brand hidden nav items", () => {
       expect(screen.queryByRole("link", { name: /creator payments/i })).toBeNull(),
     );
     expect(screen.getByRole("link", { name: /^team$/i })).toBeTruthy();
-    expect(screen.getByRole("link", { name: /editors/i })).toBeTruthy();
-    expect(screen.getByRole("link", { name: /vas/i })).toBeTruthy();
     expect(screen.getByRole("link", { name: /course/i })).toBeTruthy();
+    // The bare `editors` / `vas` keys above are equally inert on the TABS —
+    // OrgTeamPageView.test.tsx, "a legacy unprefixed key never reaches the
+    // owner/manager group".
   });
 
   // ── The reported bug ──────────────────────────────────────────────────
@@ -180,26 +185,40 @@ describe("Sidebar · brand hidden nav items", () => {
   // now, so the group's own key removes the row from the OWNER'S OWN sidebar.
   it("the owner group's own key removes the row from the OWNER'S own sidebar", async () => {
     stubSession("BRAND");
-    stubFetch({ settings: { hiddenNavItems: ["staff:manager:vas"] } });
+    // Was `staff:manager:vas`. VAs is a TAB now, so that key no longer names a
+    // row and the assertion would pass without testing anything; `team` is the
+    // staff row that survives and carries the identical property. The VAs-tab
+    // half is OrgTeamPageView.test.tsx, "omits the vas tab when the org hid it
+    // for this seat".
+    stubFetch({ settings: { hiddenNavItems: ["staff:manager:team"] } });
     render(<SidebarContent />);
 
     await waitFor(() =>
-      expect(screen.queryByRole("link", { name: /vas/i })).toBeNull(),
+      expect(screen.queryByRole("link", { name: /^team$/i })).toBeNull(),
     );
     // Only that row. Nothing else moved.
-    expect(screen.getByRole("link", { name: /^team$/i })).toBeTruthy();
-    expect(screen.getByRole("link", { name: /editors/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /course/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /creator payments/i })).toBeTruthy();
   });
 
   it("an EDITOR-only or VA-only key leaves the owner's own sidebar alone", async () => {
     stubSession("BRAND");
     stubFetch({
-      settings: { hiddenNavItems: ["staff:editor:vas", "staff:va:vas"] },
+      settings: {
+        hiddenNavItems: [
+          "staff:editor:team",
+          "staff:va:team",
+          // Kept in the input: these must be inert for the owner on BOTH
+          // surfaces. The tab half is in OrgTeamPageView.test.tsx.
+          "staff:editor:editors",
+          "staff:va:vas",
+        ],
+      },
     });
     render(<SidebarContent />);
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    expect(screen.getByRole("link", { name: /vas/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /^team$/i })).toBeTruthy();
   });
 
   // DEPLOY SAFETY: bare team/editors/vas keys were written while the owner was
@@ -212,8 +231,8 @@ describe("Sidebar · brand hidden nav items", () => {
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(screen.getByRole("link", { name: /^team$/i })).toBeTruthy();
-    expect(screen.getByRole("link", { name: /editors/i })).toBeTruthy();
-    expect(screen.getByRole("link", { name: /vas/i })).toBeTruthy();
+    // Tab half: "a legacy unprefixed key never reaches the owner/manager
+    // group" in OrgTeamPageView.test.tsx, for editors AND vas.
   });
 
   it("⛔ the owner can ALWAYS reach Settings, even with staff:manager:settings stored", async () => {
@@ -256,9 +275,8 @@ describe("Sidebar · brand hidden nav items", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(screen.getByRole("link", { name: /course/i })).toBeTruthy();
     expect(screen.getByRole("link", { name: /^team$/i })).toBeTruthy();
-    expect(screen.getByRole("link", { name: /editors/i })).toBeTruthy();
-    expect(screen.getByRole("link", { name: /vas/i })).toBeTruthy();
     expect(screen.getByRole("link", { name: /creator payments/i })).toBeTruthy();
+    // Tab half: "ignores an unrecognised key and hides no tab".
   });
 
   it("keeps every item when a fetch failure occurs (fails OPEN on error, not hidden)", async () => {
@@ -365,7 +383,7 @@ describe("Sidebar · Team members toggles hide staff chrome for staff only", () 
   // with the owner and ungated by these toggles, so the coverage moved to a VA
   // seat — a role that is still governed. The manager case is asserted right
   // below, in the direction the owner asked for.
-  it("coach-only VA staff lose Team / Editors / VAs when those keys are hidden", async () => {
+  it("coach-only VA staff lose the Team row when those keys are hidden", async () => {
     stubCoachSession("COMMUNITY", "VA");
     stubFetch({
       settings: { hiddenNavItems: ["team", "editors", "vas"] },
@@ -375,8 +393,7 @@ describe("Sidebar · Team members toggles hide staff chrome for staff only", () 
     await waitFor(() =>
       expect(screen.queryByRole("link", { name: /^team$/i })).toBeNull(),
     );
-    expect(screen.queryByRole("link", { name: /editors/i })).toBeNull();
-    expect(screen.queryByRole("link", { name: /vas/i })).toBeNull();
+    // A governed seat keeps everything that is NOT staff chrome.
     expect(screen.getByRole("link", { name: /dashboard/i })).toBeTruthy();
   });
 
@@ -389,19 +406,20 @@ describe("Sidebar · Team members toggles hide staff chrome for staff only", () 
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(screen.getByRole("link", { name: /^team$/i })).toBeTruthy();
-    expect(screen.getByRole("link", { name: /editors/i })).toBeTruthy();
-    expect(screen.getByRole("link", { name: /vas/i })).toBeTruthy();
+    // Tab half (same legacy keys, MANAGER seat) in OrgTeamPageView.test.tsx.
   });
 
   it("a MANAGER seat loses the row when the Owners & Managers key is set", async () => {
     stubCoachSession("COMMUNITY", "MANAGER");
-    stubFetch({ settings: { hiddenNavItems: ["staff:manager:vas"] } });
+    // Was `staff:manager:vas`, which no longer names a row; `team` carries the
+    // same property against a surface that still exists.
+    stubFetch({ settings: { hiddenNavItems: ["staff:manager:team"] } });
     render(<SidebarContent />);
 
     await waitFor(() =>
-      expect(screen.queryByRole("link", { name: /vas/i })).toBeNull(),
+      expect(screen.queryByRole("link", { name: /^team$/i })).toBeNull(),
     );
-    expect(screen.getByRole("link", { name: /^team$/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /dashboard/i })).toBeTruthy();
   });
 
   // INVERTED (was "coach-only staff lose Roadmap when

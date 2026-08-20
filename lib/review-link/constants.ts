@@ -88,6 +88,20 @@ export const REVIEW_LINK_STATE = {
   EXPIRED: "EXPIRED",
   REVOKED: "REVOKED",
   NOT_ENABLED: "NOT_ENABLED",
+  /**
+   * There is no FINISHED video to review yet — the post is out at an editor, or
+   * a delivered cut is sitting unaccepted, so the only footage attached is the
+   * creator's raw clips.
+   *
+   * It is a SEPARATE state from NOT_ENABLED, and merging them would be a lie in
+   * the direction that matters. NOT_ENABLED's copy tells the reviewer the link
+   * "has been switched off" — nobody switched anything off here, and a reviewer
+   * told that would go and ask the creator to turn a setting back on that was
+   * never turned off. The honest sentence is "the final cut isn't ready yet,
+   * this same link will work once it is", which is exactly true: the gate is
+   * re-evaluated per request, so the link revives by itself.
+   */
+  NOT_READY: "NOT_READY",
 } as const;
 
 export type ReviewLinkState =

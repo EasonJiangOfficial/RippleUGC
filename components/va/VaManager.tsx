@@ -3,8 +3,9 @@
 /**
  * Leader-facing VA management: invite VA staff and assign org creators to them.
  *
- * Shared by the brand (/brand/team/va) and community (/community/team/va)
- * leader pages — only the invite endpoint differs (VA invites route through the
+ * Rendered on the VAs tab of the unified Team page for both org kinds
+ * (/brand/team and /community/team) — only the invite endpoint differs (VA
+ * invites route through the
  * org's own team-invite API, which auto-provisions the coaching account). The
  * VA↔creator assignment API (/api/brand/team/va-assignments) is org-scoped
  * server-side via requireBrandOwner and serves BOTH org kinds.
@@ -45,9 +46,15 @@ export function VaManager({
   // the VA roster + creator assignment UI stays intact. Defaults to false so
   // standalone callers are unchanged.
   hideInvite = false,
+  // True on the unified Team page's VAs tab, whose tab label and the
+  // overview above it already name the subject — this component's own <h1>
+  // would be the second one on the page. Drops the heading + blurb only; the
+  // roster and assignment UI are untouched. Defaults false for standalone use.
+  hideHeader = false,
 }: {
   inviteEndpoint: string;
   hideInvite?: boolean;
+  hideHeader?: boolean;
 }) {
   const [data, setData] = useState<VaData | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -158,14 +165,21 @@ export function VaManager({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-themed">Virtual assistants</h1>
-        <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
-          Invite a VA and assign the creators whose posting &amp; warmup
-          schedules they manage. A VA only ever sees their assigned creators —
-          never money.
-        </p>
-      </div>
+      {!hideHeader && (
+        <div>
+          <h1 className="text-2xl font-bold text-themed">Virtual assistants</h1>
+          <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
+            Invite a VA and assign the creators whose posting &amp; warmup
+            schedules they manage. A VA only ever sees their assigned creators,
+            never money.
+          </p>
+        </div>
+      )}
+      {hideHeader && (
+        <h2 className="text-sm font-semibold text-themed">
+          Creator assignments
+        </h2>
+      )}
 
       {error && (
         <div className="rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/5 px-4 py-2 text-sm text-[var(--color-danger)]">
@@ -210,7 +224,9 @@ export function VaManager({
       {(data?.vas ?? []).length === 0 ? (
         <GlassCard className="py-8 text-center">
           <p className="text-sm text-[var(--glass-text-muted)]">
-            No VAs yet. Invite one above to get started.
+            {hideInvite
+              ? "No VAs yet. Invite one on the Roster tab to get started."
+              : "No VAs yet. Invite one above to get started."}
           </p>
         </GlassCard>
       ) : (
