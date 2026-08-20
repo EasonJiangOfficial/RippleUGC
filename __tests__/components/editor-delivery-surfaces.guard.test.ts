@@ -19,10 +19,13 @@ describe("the held-post instruction is true wherever it points", () => {
     expect(src("app/posts/[id]/page.tsx")).toContain("EditorDeliveryCard");
   });
 
-  it("the planner slide-out still renders it too", () => {
-    expect(src("components/posts/PlannerSlideout.tsx")).toContain(
-      "EditorDeliveryCard",
-    );
+  it("the planner slide-out renders it on BOTH its branches", () => {
+    // A planner row with no targets yet renders `renderCreateForm`, not
+    // `renderExistingPost` (isBlankDraftMode). A row whose editor had already
+    // delivered therefore showed the hand-off control and no way to accept the
+    // cut. Two call sites plus the import = three occurrences.
+    const slideout = src("components/posts/PlannerSlideout.tsx");
+    expect(slideout.split("EditorDeliveryCard").length - 1).toBeGreaterThanOrEqual(3);
   });
 
   it("the acceptance control is the one that repoints videoId, nothing else", () => {

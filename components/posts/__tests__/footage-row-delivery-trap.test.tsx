@@ -156,3 +156,41 @@ describe("the Plan flow's videoless row", () => {
     expect(await screen.findByTestId("send-clips-to-editor")).toBeTruthy();
   });
 });
+
+describe("the send-clips gate is asked per org", () => {
+  it("carries the post's brandId to the server so the client answer matches HAND_OFF", async () => {
+    render(
+      wrap(
+        <FootageWorkflowActions
+          postId="p5"
+          creativePhase="FILMING"
+          editorState="NOT_STARTED"
+          hasVideo
+          brandId="brand-a"
+          onUpdated={() => {}}
+        />,
+      ),
+    );
+    await screen.findByTestId("send-clips-to-editor");
+    const urls = fetchMock.mock.calls.map(([u]) => String(u));
+    expect(urls.some((u) => u.includes("brandId=brand-a"))).toBe(true);
+  });
+
+  it("asks the whole-account question for a campaign-less row", async () => {
+    render(
+      wrap(
+        <FootageWorkflowActions
+          postId="p6"
+          creativePhase="FILMING"
+          editorState="NOT_STARTED"
+          hasVideo
+          onUpdated={() => {}}
+        />,
+      ),
+    );
+    await screen.findByTestId("send-clips-to-editor");
+    const urls = fetchMock.mock.calls.map(([u]) => String(u));
+    expect(urls.some((u) => u.includes("/api/creator/editors"))).toBe(true);
+    expect(urls.every((u) => !u.includes("brandId="))).toBe(true);
+  });
+});
