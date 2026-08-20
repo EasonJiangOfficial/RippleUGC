@@ -40,220 +40,26 @@
 import React from "react";
 import { describe, it, expect } from "vitest";
 import { render } from "@testing-library/react";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 
 import { DesignLanguageClient } from "@/app/review/harness/design-language/DesignLanguageClient";
-
-const SRC = readFileSync(
-  join(__dirname, "..", "..", "app", "review", "harness", "design-language", "DesignLanguageClient.tsx"),
-  "utf8",
-);
-const stripComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "");
-
-const AA = 4.5; // WCAG 1.4.3 — normal-size text
-const NON_TEXT = 3; // WCAG 1.4.11 — UI components and graphical objects
-
-/* ---------------- colour ------------------------------------------ */
+import {
+  AA,
+  AT_REST,
+  NON_TEXT,
+  RULES,
+  SRC,
+  STATEFUL,
+  TOKENS,
+  contrast,
+  describeEl,
+  groundOf,
+  inkOf,
+  over,
+  resolve,
+  stripComments,
+} from "./dl-colour";
 
 type RGB = readonly [number, number, number];
-type Paint = { rgb: RGB; a: number };
-
-function parseHex(hex: string): RGB | null {
-  const m = /^#([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex.trim());
-  return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : null;
-}
-
-function parseRgba(v: string): Paint | null {
-  const m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)\s*(?:[,/]\s*([\d.]+)\s*)?\)$/i.exec(v.trim());
-  if (!m) return null;
-  return { rgb: [Number(m[1]), Number(m[2]), Number(m[3])], a: m[4] === undefined ? 1 : Number(m[4]) };
-}
-
-function over(fg: RGB, a: number, bg: RGB): RGB {
-  return [0, 1, 2].map((i) => Math.round(a * fg[i] + (1 - a) * bg[i])) as unknown as RGB;
-}
-
-function luminance([r, g, b]: RGB): number {
-  const f = (c: number) => {
-    const s = c / 255;
-    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
-  };
-  return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
-}
-
-function contrast(a: RGB, b: RGB): number {
-  const la = luminance(a);
-  const lb = luminance(b);
-  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
-}
-
-/* ---------------- the shipped stylesheet --------------------------- */
-
-/** Custom properties declared by one rule of the scoped stylesheet. */
-function tokensOf(selector: string): Record<string, string> {
-  const src = stripComments(SRC);
-  const i = src.indexOf(`\n${selector} {`);
-  if (i < 0) throw new Error(`DesignLanguageClient: no CSS rule for "${selector}"`);
-  const end = src.indexOf("\n}", i);
-  if (end < 0) throw new Error(`DesignLanguageClient: unterminated rule "${selector}"`);
-  const out: Record<string, string> = {};
-  for (const m of src.slice(i, end).matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)) out[m[1]] = m[2].trim();
-  return out;
-}
-
-const DAY = tokensOf(".dl-root");
-// `.dl-root.dark` only overrides; the rest still cascades from `.dl-root` on
-// the same element. Resolve it the way the browser does.
-const NIGHT = { ...DAY, ...tokensOf(".dl-root.dark") };
-const TOKENS = { light: DAY, dark: NIGHT } as const;
-
-type Theme = keyof typeof TOKENS;
-
-/**
- * Resolve a CSS value — hex, rgb/rgba, or a `var(--x, fallback)` chain — to a
- * paint. `transparent` and anything unrecognised come back null so callers
- * keep walking rather than inventing a colour.
- */
-function resolve(value: string, theme: Theme, from?: Element | null, depth = 0): Paint | null {
-  const v = value.trim();
-  if (!v || v === "transparent" || v === "none" || v === "inherit" || v === "currentcolor") return null;
-  if (depth > 6) return null;
-
-  const varMatch = /^var\(\s*(--[a-z0-9-]+)\s*(?:,([\s\S]+))?\)$/i.exec(v);
-  if (varMatch) {
-    const declared = customProp(varMatch[1], theme, from);
-    if (declared !== undefined) return resolve(declared, theme, from, depth + 1);
-    return varMatch[2] ? resolve(varMatch[2], theme, from, depth + 1) : null;
-  }
-  const hex = parseHex(v);
-  if (hex) return { rgb: hex, a: 1 };
-  return parseRgba(v);
-}
-
-/**
- * A custom property resolved the way the cascade resolves it: the nearest
- * ancestor that re-points it wins, inline over stylesheet. This is not
- * pedantry — the palette panels re-point --dl-faint INLINE so each specimen
- * shows its own theme's captions, and `.dl-scope` re-points properties for
- * the display surface. Reading the page-level token there would measure a
- * colour that is never painted.
- */
-function customProp(name: string, theme: Theme, from?: Element | null): string | undefined {
-  for (let n: Element | null = from ?? null; n; n = n.parentElement) {
-    const inline = (n as HTMLElement).style?.getPropertyValue(name);
-    if (inline) return inline;
-    let fromSheet: string | undefined;
-    for (const r of AT_REST) {
-      const v = r.vars[name];
-      if (v !== undefined && n.matches(r.selector)) fromSheet = v;
-    }
-    if (fromSheet !== undefined) return fromSheet;
-  }
-  return TOKENS[theme][name];
-}
-
-/**
- * Every rule in the sheet, in source order, as a jsdom-queryable selector and
- * the `color` / `background` it declares. Media-query and keyframe bodies are
- * dropped: nothing here evaluates a viewport or an animation frame.
- */
-type Rule = { selector: string; color?: string; background?: string; vars: Record<string, string> };
-
-function rules(): Rule[] {
-  const css = stripComments(SRC);
-  const start = css.indexOf("const CSS = `");
-  if (start < 0) throw new Error("DesignLanguageClient: the CSS literal is gone");
-  const sheet = css.slice(start + "const CSS = `".length, css.indexOf("\n`;", start));
-  // Drop @media / @keyframes blocks whole — their bodies are nested braces
-  // and none of them repaint a colour that applies at rest.
-  const flat = sheet.replace(/@[a-z-]+[^{]*\{(?:[^{}]*\{[^{}]*\}\s*)*\}/gi, "");
-
-  const out: Rule[] = [];
-  for (const m of flat.matchAll(/(^|\n)([^{}\n][^{}]*)\{([^{}]*)\}/g)) {
-    const selector = m[2].trim();
-    if (!selector.startsWith(".dl-")) continue;
-    if (selector.includes("::")) continue; // pseudo-elements: handled by hand
-    const body = m[3];
-    const color = /(?:^|;)\s*color\s*:\s*([^;]+)/.exec(body)?.[1]?.trim();
-    const background = /(?:^|;)\s*background(?:-color)?\s*:\s*([^;]+)/.exec(body)?.[1]?.trim();
-    const vars: Record<string, string> = {};
-    for (const v of body.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+)/g)) vars[v[1]] = v[2].trim();
-    if (color || background || Object.keys(vars).length) out.push({ selector, color, background, vars });
-  }
-  return out;
-}
-
-const RULES = rules();
-
-/** Selectors carrying a state jsdom cannot resolve at rest (hover, active…). */
-const STATEFUL = /:(hover|active|focus|focus-visible|checked|disabled)\b/;
-const AT_REST = RULES.filter((r) => !STATEFUL.test(r.selector));
-
-/**
- * The last rule in source order whose selector matches — a deliberate
- * approximation of the cascade. This sheet is written so overrides come
- * later (`.dl-root.dark .dl-modal .dl-muted-t` after `.dl-muted-t`), which
- * is the same order a browser would land on for equal specificity and the
- * correct one where the override is heavier.
- */
-function ruleValue(el: Element, prop: "color" | "background"): string | undefined {
-  let found: string | undefined;
-  for (const r of AT_REST) {
-    if (r[prop] === undefined) continue;
-    if (el.matches(r.selector)) found = r[prop];
-  }
-  return found;
-}
-
-/** What this one element paints behind itself, inline style winning. */
-function paintOf(el: Element, theme: Theme): Paint | null {
-  const inline = (el as HTMLElement).style;
-  const declared = inline.background || inline.backgroundColor || ruleValue(el, "background");
-  return declared ? resolve(declared, theme, el) : null;
-}
-
-/**
- * The opaque colour really behind `el`, compositing every translucent layer
- * between it and the first opaque one (`.dl-row-sel` at 8% over the table
- * surface, `.dl-switch` as a hairline over the page ground).
- */
-function groundOf(el: Element | null, theme: Theme): RGB {
-  const layers: Paint[] = [];
-  for (let n: Element | null = el; n; n = n.parentElement) {
-    const paint = paintOf(n, theme);
-    if (!paint || paint.a === 0) continue;
-    layers.push(paint);
-    if (paint.a >= 1) break;
-  }
-  const base = layers[layers.length - 1];
-  if (!base || base.a < 1) {
-    throw new Error(`no opaque ground under <${el?.tagName.toLowerCase()} class="${el?.className}">`);
-  }
-  let c = base.rgb;
-  for (let i = layers.length - 2; i >= 0; i--) c = over(layers[i].rgb, layers[i].a, c);
-  return c;
-}
-
-/** The ink an element ends up with, and whether it came from an inline style. */
-function inkOf(el: Element, theme: Theme): { paint: Paint; inline: boolean } | null {
-  for (let n: Element | null = el; n; n = n.parentElement) {
-    const own = (n as HTMLElement).style.color;
-    if (own) {
-      const p = resolve(own, theme, n);
-      return p ? { paint: p, inline: true } : null;
-    }
-    const fromSheet = ruleValue(n, "color");
-    if (fromSheet) {
-      const p = resolve(fromSheet, theme, n);
-      return p ? { paint: p, inline: false } : null;
-    }
-  }
-  return null;
-}
-
-const describeEl = (el: Element) =>
-  `<${el.tagName.toLowerCase()}${el.className ? ` class="${el.className}"` : ""}>`;
 
 /* ------------------------------------------------------------------ */
 
