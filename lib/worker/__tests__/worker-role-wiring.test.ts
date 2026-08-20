@@ -165,7 +165,7 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     if (/cron\.schedule\(/.test(l)) cronLineIdxs.push(idx);
   });
 
-  it("registers exactly 44 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
+  it("registers exactly 42 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
     // 41 -> 42: escrow epic U7 added the "escrow-reconcile" daily cron
     // (worker/index.ts, "0 3 * * *", gated on roles.has("housekeeping")).
     // 42 -> 43: U7 round 2 scope addition added the "escrow-deposit-release"
@@ -201,7 +201,16 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // "ultra-late-backlog-sweep" and "ultra-script-drop". The same deletion
     // removed the "va-warmup-reminder" BullMQ Worker (7 -> 6 above), which was
     // hard-gated on plan ULTRA at both enqueue and fire time.
-    expect(cronLineIdxs.length).toBe(44);
+    // 44 -> 42: the entire Apify integration was removed, taking its two
+    // scraper crons with it — "facebook-metrics-refresh" ("0 */6 * * *") and
+    // "social-metrics-refresh" ("30 */6 * * *"), both gated on
+    // roles.has("enrich"). Apify only ever existed as a provider-independent
+    // way to read a creator's back catalogue, on the belief that Outstand
+    // could not; Outstand's historical import API works, so the reason to
+    // exist was gone. The IG/TikTok cron had never run in production (OFF by
+    // default behind APIFY_SOCIAL_METRICS_ENABLED); the Facebook one had, so
+    // Facebook view metrics now come from the Post for Me feed sync alone.
+    expect(cronLineIdxs.length).toBe(42);
   });
 
   it("every cron.schedule( site is role-gated — either inline on the same line (`if (roles.has(\"role\")) cron.schedule(`) or wrapped by an `if (publishActive) {` / `if (roles.has(\"role\")) {` block opener within the preceding 15 lines", () => {
