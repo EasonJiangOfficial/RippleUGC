@@ -1,10 +1,15 @@
 /**
  * Provider-independent metric mapping + the no-overwrite WRITE GUARD shared by
- * every Apify-sourced metrics job (Facebook, Instagram, TikTok).
+ * every metrics ingest path.
  *
- * Lifted verbatim out of lib/apify/facebook-posts.ts — the logic was never
- * Facebook-specific, only its name was. facebook-posts.ts re-exports the
- * Facebook-named aliases so its existing callers/tests are untouched.
+ * HISTORY — it used to live at lib/apify/metrics-update.ts, which made it look
+ * Apify-specific. It never was: it was lifted verbatim out of the Facebook
+ * scraper mapper precisely BECAUSE the logic was general. When the Apify
+ * integration was deleted this module was moved here (lib/metrics/) unchanged,
+ * because its only remaining consumer — the Outstand analytics ingest in
+ * lib/providers/outstand.ts — depends on exactly this guarantee. Do not inline
+ * it into a caller: a second, subtly different guard is how a fabricated 0
+ * reaches viewCount.
  *
  * NO DB, NO worker, NO Next.js imports — imported by BOTH the Railway worker
  * and unit tests, so it stays side-effect-free.
