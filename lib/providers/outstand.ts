@@ -81,7 +81,7 @@ import {
   hasWritableMetrics,
   toCount,
   type MappedPostMetrics,
-} from "@/lib/apify/metrics-update";
+} from "@/lib/metrics/metrics-update";
 import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
 import { isPfm429 } from "./pfm-backoff";
 import { PfmPublishPendingError } from "./pfm-errors";

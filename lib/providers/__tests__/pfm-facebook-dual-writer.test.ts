@@ -1,15 +1,19 @@
 /**
  * Sparse zero-guard tests for the PFM feed sync (lib/providers/post-for-me.ts).
  *
- * Facebook metrics are written by TWO independent jobs: this PFM feed sync AND
- * the Apify facebook-metrics-refresh worker. `normalizeMetrics` zero-fills
+ * Facebook metrics USED to be written by TWO independent jobs: this PFM feed
+ * sync AND the Apify facebook-metrics-refresh worker. The Apify integration has
+ * since been deleted, so this feed sync is now the ONLY writer — but every
+ * assertion below is about `buildPfmMetricsUpdate`, which survives unchanged,
+ * so the file keeps its full coverage. `normalizeMetrics` zero-fills
  * absent fields for EVERY platform, so a SPARSE feed item must never clobber a
  * stored positive counter with 0. Owner decision (2026-07-17): "extend it" —
  * the guard that was FB-only now applies to Instagram/TikTok/YouTube too:
  * every counter is omitted (not written) when zero/absent, and viewsSyncedAt
  * stamps only on a positive view write, on ALL platforms. viewsFrozen
  * un-freezing stays gated to that same positive-view condition FOR FACEBOOK
- * ONLY (the real Apify dual-writer hazard — see buildPfmMetricsUpdate's
+ * ONLY (originally the real Apify dual-writer hazard; the gate is retained as
+ * a safe no-op now that writer is gone — see buildPfmMetricsUpdate's
  * docstring); IG/TikTok/YouTube have no second writer of these columns for a
  * POST_FOR_ME-routed row, so their viewsFrozen reset stays the historical
  * UNCONDITIONAL `false` on every update, sparse or not — untouched by this
