@@ -70,6 +70,10 @@ import {
   entersEditorHoldWithoutHandOff,
   EDITOR_PHASE_IS_NOT_SELF_SERVE,
 } from "@/lib/posts/editor-hold";
+import {
+  revisionEventCreateData,
+  isDuplicateRevisionRound,
+} from "@/lib/editor/revisions";
 import { notifyApprovalRequest } from "@/lib/messaging";
 import {
   notifyEditorsRevisionRequested,
@@ -2436,30 +2440,63 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     // move or an account retarget in the same PATCH would commit the revision
     // without an event. Not reachable from any current UI, but the API
     // accepts the combination.
-    const cas =
-      footageAction === "REQUEST_REVISION"
-        ? await prisma.$transaction(async (tx) => {
-            const res = await tx.scheduledPost.updateMany({
-              where: { id, status: post.status, publishJobId: post.publishJobId },
-              data: casData,
-            });
-            if (res.count === 1) {
-              await tx.postRevisionEvent.create({
-                data: {
-                  scheduledPostId: id,
-                  source: "CREATOR",
-                  note: null,
-                  requestedByUserId: userId!,
-                  brandId: revisionEventBrandId,
-                },
-              });
-            }
-            return res;
-          })
-        : await prisma.scheduledPost.updateMany({
+    let cas: { count: number };
+    if (footageAction === "REQUEST_REVISION") {
+      try {
+        cas = await prisma.$transaction(async (tx) => {
+          const res = await tx.scheduledPost.updateMany({
             where: { id, status: post.status, publishJobId: post.publishJobId },
             data: casData,
           });
+          if (res.count === 1) {
+            // The ROUND NUMBER and the SUPERSEDED CUT come from
+            // `revisionEventCreateData` (lib/editor/revisions.ts) — the single
+            // authority this path shares with the VA's brand-decision writer —
+            // called INSIDE this transaction so the row can never carry a
+            // number the `casData` bump did not commit.
+            await tx.postRevisionEvent.create({
+              data: revisionEventCreateData({
+                scheduledPostId: id,
+                source: "CREATOR",
+                note: null,
+                requestedByUserId: userId!,
+                brandId: revisionEventBrandId,
+                // PRE-bump count, read at the top of the handler. The module
+                // derives the round (count + 1) so the `+1` lives in one place.
+                currentEditRevisionCount: post.editRevisionCount,
+                // The editor's delivered cut this round sends back. Without it
+                // the next FINISH overwrites `editedVideoId` and round N's cut
+                // becomes unidentifiable.
+                supersededVideoId: post.editedVideoId,
+              }),
+            });
+          }
+          return res;
+        });
+      } catch (err) {
+        // THE DOUBLE-SUBMIT, caught at the index: two revision requests that
+        // both read `editRevisionCount = n` both try to open round n + 1, and
+        // `@@unique([scheduledPostId, revisionNumber])` lets exactly one
+        // through. The loser is a conflict, not a crash — without this it left
+        // the route as an uncaught P2002 and the boundary turned it into a 500.
+        // Anything else still propagates: a real DB failure must stay loud.
+        if (isDuplicateRevisionRound(err)) {
+          return NextResponse.json(
+            {
+              error: "This revision was already sent.",
+              reason: "revision-already-sent",
+            },
+            { status: 409 },
+          );
+        }
+        throw err;
+      }
+    } else {
+      cas = await prisma.scheduledPost.updateMany({
+        where: { id, status: post.status, publishJobId: post.publishJobId },
+        data: casData,
+      });
+    }
     if (cas.count !== 1) return concurrentPublishConflictResponse();
     const row = await prisma.scheduledPost.findUnique({ where: { id } });
     if (!row) return NextResponse.json({ error: "Not found" }, { status: 404 });
