@@ -18,6 +18,7 @@ import type { AskCitation } from "@/lib/inspiration/ask";
 // of from each other. See ./ask-shared.tsx for why (TDZ import cycle).
 import {
   AnswerWithCitations,
+  AskEscalateButton,
   AskFailureNotice,
   AskSuggestionChip,
   AskWaitingBubble,
@@ -35,6 +36,12 @@ export type { ChatTurn, HistoryItem } from "./ask-shared";
 import { sanitizeAskCitations } from "@/lib/inspiration/ask-citations";
 // Client-safe constant only (no Prisma/server imports) — see its own doc.
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+// The intent router. PURE and client-safe on purpose (it deliberately does not
+// import lib/inspiration/ask-links, which would drag Prisma into the browser).
+import {
+  classifyRippleAgentRoute,
+  type RippleAgentAccess,
+} from "@/lib/agent/ripple-agent-route";
 
 
 
@@ -161,7 +168,39 @@ interface AskEntryResponse extends AskPollResponse {
  * Each item has a trash affordance that calls DELETE /api/inspiration/ask/[id]
  * with optimistic removal.
  */
-export function AskPanel() {
+export interface AskPanelProps {
+  /**
+   * Render ONLY the full-screen takeover, controlled by the caller, with no
+   * inline hero console. This is how the global Ripple trigger
+   * (components/help/HelpWidget.tsx) reuses this component: all of the
+   * conversation, polling, history and suggestion machinery lives here and is
+   * not worth a second copy, but the widget has no page to sit inside.
+   *
+   * Absent (the inspiration page) keeps the historical behaviour exactly:
+   * inline console that expands on composer focus.
+   */
+  takeover?: { open: boolean; onClose: () => void };
+  /**
+   * Which agent this creator gets. Defaults to "full" so every existing call
+   * site and both review harnesses render EXACTLY as they do today —
+   * `InspirationCreatorsPage` only mounts this behind its own `isMax` gate, so
+   * the default is already the truth there.
+   *
+   * ⚠️ PASSED IN, NEVER FETCHED HERE. Adding a `/api/user/plan` fetch to this
+   * component's mount would mean every AskPanel test's fetch mock (which throws
+   * on an unhandled URL, by design) needing a new branch, and it would make the
+   * plan a second source of truth alongside the caller's.
+   */
+  access?: RippleAgentAccess;
+  /** Opens the feedback form. See AskPanelFullPageProps.onOpenFeedback. */
+  onOpenFeedback?: () => void;
+}
+
+export function AskPanel({
+  takeover,
+  access = "full",
+  onOpenFeedback,
+}: AskPanelProps = {}) {
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -187,6 +226,22 @@ export function AskPanel() {
   /** Cancellation token for the live poll loop; flipped on unmount, on a new
    *  question, and when a different thread is loaded. */
   const pollTokenRef = useRef<PollToken | null>(null);
+  /**
+   * ⚠️ A REF, NOT `busy` — and that is the whole point.
+   *
+   * `busy` is React state, so it does not change until React re-renders. Two
+   * events in the SAME frame (a double click on send, Enter held down, a
+   * command that also focuses and submits) both read `busy === false` and both
+   * submit. That is two rows, two worker jobs, and two of the hourly Ask slots
+   * burned for one answer.
+   *
+   * A ref is checked and set SYNCHRONOUSLY, before any `await`, so the second
+   * event in the frame sees the claim the first one made. Claimed in the two
+   * LEAVES (`submitHelp` / `submitResearch`), not in `submit()`, because
+   * `submitResearch` is also reachable directly from the escalate button under
+   * a help answer.
+   */
+  const submittingRef = useRef(false);
 
   const cancelActivePoll = useCallback(() => {
     if (pollTokenRef.current) pollTokenRef.current.cancelled = true;
@@ -224,8 +279,28 @@ export function AskPanel() {
   // `activeThreadId` highlights the loaded thread in the full-page sidebar;
   // it tracks the same turns/history state the inline console already owns,
   // so collapsing back to inline restores everything exactly as it was.
-  const [expanded, setExpanded] = useState(false);
+  const [selfExpanded, setSelfExpanded] = useState(false);
+  // In takeover mode the CALLER owns open/closed; otherwise this component
+  // does. One expression so every downstream branch reads the same flag.
+  const expanded = takeover ? takeover.open : selfExpanded;
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+
+  /**
+   * A help answer is STREAMING from POST /api/help/chat.
+   *
+   * Deliberately NOT `loading`: that flag drives `AskWaitingBubble`, whose copy
+   * ("Deep research can take several minutes. You can leave this page") is true
+   * of the research path and a lie about a one-second help answer. The help
+   * answer instead appears as an assistant turn that fills in as it streams,
+   * which is what the old help popover did and what people expect from a chat.
+   * Both flags hold the send button, so a second call can never be fired down
+   * either path.
+   */
+  const [helpStreaming, setHelpStreaming] = useState(false);
+  const busy = loading || helpStreaming;
+
+  /** Research is a MAX-tier feature; the help path is on every plan. */
+  const canResearch = access !== "help";
 
   // Contextual suggestion chips — the creator's own campaigns + niches, fed
   // into the pure `buildAskSuggestions` builder (see ./ask-shared.tsx for the
@@ -309,6 +384,10 @@ export function AskPanel() {
    * its question is restored into the conversation and polling resumes.
    */
   useEffect(() => {
+    // A help-only account has no research history and the route would 403 —
+    // fetching it anyway would paint a red error in the sidebar for a creator
+    // who is not being refused anything they asked for.
+    if (!canResearch) return;
     let cancelled = false;
     (async () => {
       const items = await loadHistoryPage();
@@ -355,7 +434,8 @@ export function AskPanel() {
    *  first page of history (same guard as `openHistory`, including the
    *  pending-row refresh) so the sidebar isn't empty — or stale — on expand. */
   function expandToFullPage() {
-    setExpanded(true);
+    setSelfExpanded(true);
+    if (!canResearch) return;
     if (historyLoading) return;
     if (historyItems.length === 0 || historyItems.some((i) => i.status === "pending")) {
       void loadHistoryPage();
@@ -607,10 +687,158 @@ export function AskPanel() {
     }
   }
 
+  /**
+   * ═══ THE ROUTER. ONE BOT TO THE USER, TWO PATHS UNDERNEATH ════════════════
+   *
+   * Everything the creator types (and every chip and command) comes through
+   * here, and `classifyRippleAgentRoute` decides which engine answers: the fast
+   * help stream or the queued research job. See lib/agent/ripple-agent-route.ts
+   * for the rule and for why the ambiguous case resolves FAST.
+   *
+   * The two paths were never merged into one engine, and merging them would be
+   * the regression: the research path is a queued background job with an
+   * 18-minute budget and a per-hour slot limit, so sending "how do I connect
+   * TikTok?" down it would turn a one-second answer into a multi-minute one and
+   * burn a slot for it.
+   *
+   * A creator with no research entitlement is routed to help unconditionally —
+   * not refused. The help agent has always been available on every plan, and
+   * the tier plate plus the docked upgrade notice already say what a Max plan
+   * adds. Sending them into a 403 instead would be a dead end.
+   */
   async function submit(question: string) {
     const trimmed = question.trim();
-    if (!trimmed || loading) return;
+    if (!trimmed || busy) return;
+    if (!canResearch || classifyRippleAgentRoute(trimmed) === "help") {
+      await submitHelp(trimmed);
+      return;
+    }
+    await submitResearch(trimmed);
+  }
 
+  /**
+   * The FAST path: POST /api/help/chat, streamed straight into the last
+   * assistant turn. No queue, no polling, no citations — the help brain is a
+   * static product description (lib/help/system-prompt.ts), so there is
+   * nothing to cite and nothing to wait for.
+   *
+   * The turn is tagged `helpRouted` so the thread can offer a one-click
+   * escalation to real research underneath it.
+   */
+  async function submitHelp(trimmed: string) {
+    // Synchronous claim — see `submittingRef`.
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    historyEntryRequestRef.current++;
+    cancelActivePoll();
+    setError(null);
+    setNotice(null);
+    setInput("");
+
+    // Prior turns as the help route's `history` shape. Capped at the route's
+    // own maximum so a long thread cannot 400 the request, and the tail is what
+    // is kept because recency is what a follow-up depends on.
+    const history = turns
+      .filter((t) => t.text.trim().length > 0)
+      .slice(-20)
+      .map((t) => ({ role: t.role, content: t.text }));
+
+    setTurns((prev) => [
+      ...prev,
+      { role: "user", text: trimmed },
+      { role: "assistant", text: "", helpRouted: true, sourceQuestion: trimmed },
+    ]);
+    setHelpStreaming(true);
+
+    /** Replace the trailing assistant turn's text as the stream fills in. */
+    const writeAnswer = (text: string) =>
+      setTurns((prev) =>
+        prev.map((turn, i) =>
+          i === prev.length - 1 && turn.role === "assistant"
+            ? { ...turn, text }
+            : turn,
+        ),
+      );
+
+    try {
+      const res = await fetch("/api/help/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: trimmed, history }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as {
+          error?: string;
+        } | null;
+        writeAnswer(body?.error ?? "Sorry, something went wrong. Please try again.");
+        return;
+      }
+      const reader = res.body?.getReader();
+      if (!reader) {
+        writeAnswer("Sorry, something went wrong. Please try again.");
+        return;
+      }
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let accumulated = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          const t = line.trim();
+          if (!t.startsWith("data: ")) continue;
+          const data = t.slice(6);
+          if (data === "[DONE]") continue;
+          try {
+            const parsed = JSON.parse(data) as { content?: string };
+            if (parsed.content) {
+              accumulated += parsed.content;
+              writeAnswer(accumulated);
+            }
+          } catch {
+            // Skip a malformed chunk rather than dropping the whole answer.
+          }
+        }
+      }
+      if (accumulated.length === 0) {
+        writeAnswer("Sorry, I could not answer that. Please try again.");
+      }
+    } catch {
+      writeAnswer("Sorry, I could not connect. Please try again.");
+    } finally {
+      setHelpStreaming(false);
+      submittingRef.current = false;
+    }
+  }
+
+  /**
+   * The RESEARCH path's entry point. Holds `submittingRef` for the whole turn,
+   * so a second event in the same frame — before `loading` has rendered — can
+   * never start a second queued ask.
+   */
+  async function submitResearch(question: string) {
+    const trimmed = question.trim();
+    // Synchronous claim — see `submittingRef`. `busy` is kept as well: it still
+    // blocks a submit made minutes later, while the answer polls.
+    if (!trimmed || busy || submittingRef.current) return;
+    submittingRef.current = true;
+    try {
+      await runResearchTurn(trimmed);
+    } finally {
+      submittingRef.current = false;
+    }
+  }
+
+  /**
+   * The research turn itself, byte for byte the flow this component has always
+   * run: POST /api/inspiration/ask, then poll GET /api/inspiration/ask/[id].
+   * A pasted link is still parsed server-side and still fetched and transcribed
+   * on the Railway worker; nothing about that moved.
+   */
+  async function runResearchTurn(trimmed: string) {
     // Invalidate any in-flight loadHistoryEntry citations fetch — a new
     // conversation is starting, so a stale response must not patch turns[1].
     historyEntryRequestRef.current++;
@@ -675,7 +903,7 @@ export function AskPanel() {
           is exactly one composer/history UI live at a time. Collapsing
           re-renders this exact tree from the same shared state, which is
           how "restores inline state exactly as it was" falls out for free. */}
-      {!expanded && (
+      {!expanded && !takeover && (
         <>
       {/* Hero console — accent-edged surface that sets it apart from the
           standard content sections below. */}
@@ -902,10 +1130,23 @@ export function AskPanel() {
                       ) : turn.failed ? (
                         <AskFailureNotice text={turn.text} />
                       ) : (
-                        <AnswerWithCitations
-                          text={turn.text}
-                          citations={turn.citations ?? []}
-                        />
+                        <>
+                          <AnswerWithCitations
+                            text={turn.text}
+                            citations={turn.citations ?? []}
+                          />
+                          {turn.helpRouted &&
+                            turn.sourceQuestion &&
+                            canResearch &&
+                            !busy &&
+                            turn.text.length > 0 && (
+                              <AskEscalateButton
+                                onEscalate={() =>
+                                  void submitResearch(turn.sourceQuestion!)
+                                }
+                              />
+                            )}
+                        </>
                       )}
                     </div>
                   </motion.div>
@@ -953,11 +1194,11 @@ export function AskPanel() {
               />
               <button
                 type="submit"
-                disabled={loading || !input.trim()}
+                disabled={busy || !input.trim()}
                 className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--color-primary)] text-[var(--color-primary-foreground)] transition-all hover:opacity-90 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
                 aria-label="Send question"
               >
-                {loading ? (
+                {busy ? (
                   <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
                 ) : (
                   <Send className="h-4 w-4" />
@@ -993,7 +1234,7 @@ export function AskPanel() {
 
       <AskPanelFullPage
         open={expanded}
-        onClose={() => setExpanded(false)}
+        onClose={() => (takeover ? takeover.onClose() : setSelfExpanded(false))}
         turns={turns}
         loading={loading}
         error={error}
@@ -1002,9 +1243,14 @@ export function AskPanel() {
         pendingCitations={pendingCitations}
         input={input}
         suggestions={suggestions}
+        access={access}
+        busy={busy}
+        canEscalate={canResearch && !busy}
+        onEscalate={(q) => void submitResearch(q)}
         onInputChange={setInput}
         onSubmit={submit}
         onNewChat={startNewChat}
+        onOpenFeedback={onOpenFeedback}
         historyItems={historyItems}
         historyLoading={historyLoading}
         historyError={historyError}
