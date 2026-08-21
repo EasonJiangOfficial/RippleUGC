@@ -152,7 +152,7 @@ describe("AskPanel — full-page chat mode", () => {
     const dialog = await screen.findByRole("dialog", { name: /full page chat/i });
 
     await user.click(
-      within(dialog).getByRole("button", { name: "Collapse research agent" }),
+      within(dialog).getByRole("button", { name: "Close the Ripple agent" }),
     );
 
     await waitFor(() =>
@@ -273,7 +273,7 @@ describe("AskPanel — full-page chat mode", () => {
     ).not.toBeInTheDocument();
     // Back to the empty-thread hero copy.
     expect(
-      within(dialog).getByRole("heading", { name: /Ask the\s*research\s*agent/ }),
+      within(dialog).getByRole("heading", { name: /Ask the\s*Ripple\s*agent/ }),
     ).toBeInTheDocument();
   });
 
@@ -310,12 +310,12 @@ describe("AskPanel — full-page chat mode", () => {
       /Ask about hooks, formats, creators/,
     ) as HTMLTextAreaElement;
 
-    await user.type(overlayComposer, "line one");
+    await user.type(overlayComposer, "trending hooks");
     await user.keyboard("{Shift>}{enter}{/Shift}");
-    await user.type(overlayComposer, "line two");
+    await user.type(overlayComposer, "this week");
 
     // Shift+Enter inserted a newline — no submit fired yet.
-    expect(overlayComposer.value).toBe("line one\nline two");
+    expect(overlayComposer.value).toBe("trending hooks\nthis week");
     expect(fetchMock).not.toHaveBeenCalledWith(
       "/api/inspiration/ask",
       expect.objectContaining({ method: "POST" }),
@@ -329,7 +329,7 @@ describe("AskPanel — full-page chat mode", () => {
         "/api/inspiration/ask",
         expect.objectContaining({
           method: "POST",
-          body: JSON.stringify({ question: "line one\nline two" }),
+          body: JSON.stringify({ question: "trending hooks\nthis week" }),
         }),
       ),
     );
