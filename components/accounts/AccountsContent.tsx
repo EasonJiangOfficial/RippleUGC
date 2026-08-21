@@ -1391,24 +1391,37 @@ export function AccountsContent({
                   <span className="text-xs text-themed-dim truncate min-w-0">
                     Connected {format(new Date(account.createdAt), "MMM d")}
                   </span>
-                  {shouldShowReconnectButton(account) ? (
-                    <Button
-                      size="sm"
-                      className="h-8 px-3 shrink-0 w-full sm:w-auto"
-                      onClick={() =>
-                        startConnect(
-                          account.platform.toLowerCase() as
-                            | "instagram"
-                            | "tiktok"
-                            | "youtube"
-                            | "facebook",
-                        )
-                      }
-                    >
-                      <RefreshCw className="w-4 h-4 mr-1.5" />
-                      Reconnect
-                    </Button>
-                  ) : (
+                  {/* Reconnect and Disconnect, not one OR the other.
+                      This used to be a strict ternary, so an account flagged
+                      for reconnect rendered NO disconnect button — and under
+                      the Post for Me cutover that is every stored account.
+                      Disconnect is sometimes the ONLY remedy: rename your
+                      handle before reconnecting and the stale row keeps the
+                      campaign (findSupersededAccounts matches on the
+                      normalized handle, so it never retires it), the new row
+                      gets none, and assigning it 409s with "Disconnect it
+                      first" — an instruction the UI did not let you follow.
+                      Healthy accounts are unchanged: they show Disconnect
+                      alone, exactly as before. */}
+                  <div className="flex flex-col sm:flex-row gap-2 sm:gap-2 w-full sm:w-auto">
+                    {shouldShowReconnectButton(account) && (
+                      <Button
+                        size="sm"
+                        className="h-8 px-3 shrink-0 w-full sm:w-auto"
+                        onClick={() =>
+                          startConnect(
+                            account.platform.toLowerCase() as
+                              | "instagram"
+                              | "tiktok"
+                              | "youtube"
+                              | "facebook",
+                          )
+                        }
+                      >
+                        <RefreshCw className="w-4 h-4 mr-1.5" />
+                        Reconnect
+                      </Button>
+                    )}
                     <Button
                       variant="danger"
                       size="sm"
@@ -1419,7 +1432,7 @@ export function AccountsContent({
                       <Trash2 className="w-4 h-4 mr-1.5" />
                       Disconnect
                     </Button>
-                  )}
+                  </div>
                 </div>
               </GlassCard>
             </motion.div>
