@@ -74,6 +74,10 @@ import {
   setOAuthTransportCookie,
 } from "@/lib/oauth-transport";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
+import {
+  accountNeedsProviderReconnect,
+  isProviderCutoverActive,
+} from "@/lib/accounts/provider-cutover";
 
 /** Present ⇒ the creator has read the notice and pressed Continue. */
 export const OUTSTAND_CONTINUE_PARAM = "go";
@@ -105,17 +109,34 @@ function esc(s: string): string {
 function renderNotice(
   network: OutstandNetwork,
   continueHref: string,
-  connectedHandles: readonly string[],
+  /** Handles already connected on the CURRENT provider — a reconnect refreshes these. */
+  current: readonly string[],
+  /** Handles still on the OLD provider — a reconnect REPLACES these. */
+  stale: readonly string[],
 ): NextResponse {
   const name = NETWORK_LABEL[network];
   // "an Instagram account", "a TikTok account". Correct for all four labels.
   const article = /^[AEIOU]/.test(name) ? "an" : "a";
+  const handles = (list: readonly string[]) =>
+    list.map((h) => `<strong>@${esc(h)}</strong>`).join(", ");
+  // Two DIFFERENT truths, so two different sentences. The query behind this
+  // used to ignore `provider`, so a Post-for-Me row was described as merely
+  // "refreshed" — while ReconnectAccountsBanner, one screen earlier, had just
+  // told the same creator that connection cannot post any more. A stale row is
+  // not refreshed by a reconnect: a new row is written on the current provider
+  // and the old one is retired (lib/accounts/retire-superseded.ts).
   const already =
-    connectedHandles.length > 0
-      ? `<p class="note">Already connected: ${connectedHandles
-          .map((h) => `<strong>@${esc(h)}</strong>`)
-          .join(", ")}. Connecting the same one again only refreshes it.</p>`
-      : "";
+    [
+      current.length > 0
+        ? `Already connected: ${handles(current)}. Connecting the same one again only refreshes it.`
+        : "",
+      stale.length > 0
+        ? `Connected through our old publishing partner: ${handles(stale)}. That connection cannot post any more. Connecting it again replaces it with one that works.`
+        : "",
+    ]
+      .filter(Boolean)
+      .map((line) => `<p class="note">${line}</p>`)
+      .join("\n");
 
   const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -200,15 +221,25 @@ export async function GET(req: NextRequest) {
         platform: networkToPlatform(network),
         disconnectedAt: null,
       },
-      select: { username: true },
+      // `provider` is what decides which of the two sentences is true for a
+      // given handle. Selecting only `username` is why the notice could claim
+      // a dead Post-for-Me connection would merely be "refreshed".
+      select: { username: true, provider: true },
       orderBy: { username: "asc" },
       take: 5,
     });
 
+    const cutoverActive = isProviderCutoverActive();
+    const named = live.filter((a) => Boolean(a.username));
     return renderNotice(
       network,
       `/api/oauth/outstand/start?${params.toString()}`,
-      live.map((a) => a.username).filter(Boolean),
+      named
+        .filter((a) => !accountNeedsProviderReconnect(a.provider, cutoverActive))
+        .map((a) => a.username),
+      named
+        .filter((a) => accountNeedsProviderReconnect(a.provider, cutoverActive))
+        .map((a) => a.username),
     );
   }
 

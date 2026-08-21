@@ -6,6 +6,8 @@
 import { describe, it, expect } from "vitest";
 import {
   CREATOR_EDITING_STATES,
+  EDITING_TABS,
+  editingTab,
   CREATOR_EDITING_STATE_META,
   canWithdraw,
   elapsedLabel,
@@ -188,5 +190,144 @@ describe("canWithdraw", () => {
       editorState: "NOT_STARTED",
     });
     expect(canWithdraw(state)).toBe(true);
+  });
+});
+
+/**
+ * ═══ THE JOB PREDICATE ══════════════════════════════════════════════════════
+ * Owner, 2026-08-20: *"there should only be editing jobs showing with video
+ * videos, videos requested to be edited ect, not past videos that were psoted
+ * that werent using any editors"*.
+ *
+ * `creativePhase` is the planner's free-form grouping column (any phase can be
+ * dragged onto any post, including a published one), so it cannot be the whole
+ * answer on its own. These pin the narrowing AND the four rows that must keep
+ * showing, because a filter that also swallowed real jobs would be the worse
+ * bug of the two.
+ */
+describe("resolveEditingState — only real editing jobs", () => {
+  it("drops a plain posted video that never involved an editor", () => {
+    expect(
+      resolveEditingState({
+        status: "PUBLISHED",
+        creativePhase: "POSTED",
+        videoId: "v1",
+        editedVideoId: null,
+        editorState: "NOT_STARTED",
+        editorDeliveredAt: null,
+        editRevisionCount: 0,
+        editAssetCount: 0,
+      }),
+    ).toBeNull();
+  });
+
+  it("drops a posted video the creator only DRAGGED into their Editing column", () => {
+    // Every editor column is at its default: nobody was ever asked.
+    expect(
+      resolveEditingState({
+        status: "PUBLISHED",
+        creativePhase: "EDITING",
+        videoId: "v1",
+        editedVideoId: null,
+        editorState: "NOT_STARTED",
+        editorDeliveredAt: null,
+        editRevisionCount: 0,
+        editAssetCount: 0,
+      }),
+    ).toBeNull();
+  });
+
+  it("drops a posted video that only has spare clips in the tray", () => {
+    // RawClipsArea renders on EVERY post, so staged clips alone never made it
+    // a job — and once the post is out, the ask is moot either way.
+    expect(
+      resolveEditingState({
+        status: "PUBLISHED",
+        creativePhase: "FILMING",
+        videoId: "v1",
+        editedVideoId: null,
+        editAssetCount: 3,
+      }),
+    ).toBeNull();
+  });
+
+  it("keeps a live post out at the editor, even before the editor opens it", () => {
+    expect(
+      resolveEditingState({
+        status: "SCHEDULED",
+        creativePhase: "EDITING",
+        videoId: "raw",
+        editedVideoId: null,
+        editorState: "NOT_STARTED",
+        editAssetCount: 0,
+      }),
+    ).toBe("AWAITING_EDITOR");
+  });
+
+  it("keeps a post an editor really is working on, even after it published", () => {
+    expect(
+      resolveEditingState({
+        status: "PUBLISHED",
+        creativePhase: "EDITING",
+        videoId: "raw",
+        editedVideoId: null,
+        editorState: "IN_PROGRESS",
+      }),
+    ).toBe("EDITOR_WORKING");
+  });
+
+  it("keeps a delivered cut and an accepted cut for good", () => {
+    expect(
+      resolveEditingState({
+        status: "SCHEDULED",
+        creativePhase: "FEEDBACK",
+        videoId: "raw",
+        editedVideoId: "cut",
+      }),
+    ).toBe("DELIVERED");
+    expect(
+      resolveEditingState({
+        status: "PUBLISHED",
+        creativePhase: "POSTED",
+        videoId: "cut",
+        editedVideoId: "cut",
+      }),
+    ).toBe("IN_USE");
+  });
+
+  it("keeps clips staged on a post that has not gone anywhere yet", () => {
+    expect(
+      resolveEditingState({
+        status: "SCHEDULED",
+        creativePhase: "FILMING",
+        videoId: "raw",
+        editAssetCount: 2,
+      }),
+    ).toBe("READY_TO_SEND");
+  });
+});
+
+describe("editingTab", () => {
+  it("puts everything still owed by somebody under In progress", () => {
+    for (const state of [
+      "READY_TO_SEND",
+      "AWAITING_EDITOR",
+      "EDITOR_WORKING",
+      "REVISING",
+      // The editor has finished, but the post is HELD until the creator picks.
+      "DELIVERED",
+    ] as const) {
+      expect(editingTab(state)).toBe("IN_PROGRESS");
+    }
+  });
+
+  it("puts only the accepted cut under Done", () => {
+    expect(editingTab("IN_USE")).toBe("DONE");
+  });
+
+  it("covers every state, so no row can fall between the two tabs", () => {
+    for (const state of CREATOR_EDITING_STATES) {
+      expect(EDITING_TABS).toContain(editingTab(state));
+    }
   });
 });

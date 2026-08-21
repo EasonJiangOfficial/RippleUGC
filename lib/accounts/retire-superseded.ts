@@ -54,10 +54,22 @@
  *      platformUserId.
  *
  * WHAT HAPPENS TO THE OLD ROW: soft retirement only. `disconnectedAt` is
- * stamped — the concept the whole codebase already filters on — and nothing is
- * deleted. `PostTarget` rows, `PlatformPost` history, campaign links and
- * earnings attribution all still point at it, which is exactly why a hard
- * delete would be worse than the duplicate it fixes.
+ * stamped — the concept the whole codebase already filters on — and NOTHING
+ * ELSE is written. `PostTarget` rows, `PlatformPost` history, the campaign
+ * link and earnings attribution all still point at it, which is exactly why a
+ * hard delete would be worse than the duplicate it fixes.
+ *
+ * That last sentence used to be false, and the gap was a money bug: the write
+ * below ALSO nulled `campaignId`, which is half of what both pay paths scope
+ * the earnings basis by (`lib/pay-cycle-service.ts` — see
+ * PAY_BASIS_INCLUDES_RETIRED_ACCOUNTS there). Retiring a row therefore erased
+ * its published work from the open cycle. Fixed 2026-08-20: the campaign link
+ * stays, and the pay paths no longer filter `disconnectedAt` either, so the
+ * two properties this module has to hold both hold —
+ *   1. a retired row's already-published posts still count toward the cycle;
+ *   2. a retired row is not a selectable live account anywhere, because every
+ *      live-account read (including the campaign-slot 409 in
+ *      app/api/accounts/[id]/route.ts PATCH) filters `disconnectedAt: null`.
  */
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -226,12 +238,25 @@ export async function retireSupersededAccounts(
     });
   }
 
-  // Soft retirement. `campaignId` is cleared too: the surviving row now holds
-  // the campaign, and one campaign is only ever meant to hold one account per
-  // platform (see the 409 guard in app/api/accounts/[id]/route.ts PATCH).
+  // Soft retirement — `disconnectedAt` ONLY.
+  //
+  // `campaignId` is deliberately LEFT IN PLACE. It was cleared until
+  // 2026-08-20 and that cost creators money: both pay paths scope the earnings
+  // basis with `connectedAccount.campaign.brandId`, so nulling the link made
+  // every video this row ever published invisible to the cycle. A creator who
+  // followed the reconnect banner mid-cycle could be paid $0 for real,
+  // published, viewed work. The retired row's history IS that campaign's work
+  // and the link is what says so.
+  //
+  // The reason originally given for clearing it — the "one campaign holds one
+  // account per platform" 409 in app/api/accounts/[id]/route.ts PATCH — does
+  // not apply: that guard already scopes its conflict query to
+  // `disconnectedAt: null`, so a retired row has never occupied a slot. Every
+  // other live-account read filters the same way. `disconnectedAt` is the one
+  // switch that hides the row; `campaignId` is what keeps its history attached.
   await db.connectedAccount.updateMany({
     where: { id: { in: staleIds } },
-    data: { disconnectedAt: new Date(), campaignId: null },
+    data: { disconnectedAt: new Date() },
   });
 
   return {

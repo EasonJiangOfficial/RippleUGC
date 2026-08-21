@@ -227,6 +227,35 @@ function fallbackRateFromCampaign(campaign: VideoEarningsCampaign): FallbackRate
 }
 
 /**
+ * PAY_BASIS_INCLUDES_RETIRED_ACCOUNTS
+ *
+ * Why the pay paths do NOT filter `disconnectedAt` (2026-08-20, money defect)
+ * ──────────────────────────────────────────────────────────────────────────
+ * A `PlatformPost` is HISTORY. It was published while the account was live,
+ * its views are real, and the brand received the work. Whether the creator
+ * later disconnected that account — or a cross-provider reconnect soft-retired
+ * it (`lib/accounts/retire-superseded.ts`) — changes nothing about the work
+ * that was already delivered inside the cycle window.
+ *
+ * Filtering `disconnectedAt: null` here paid $0 for that work. Concretely: a
+ * creator publishes 40 videos through Post for Me during an OPEN cycle, follows
+ * the reconnect banner, the old row is retired, and the cycle then closes
+ * paying nothing for 40 real, viewed videos. The retirement is meant to stop
+ * one handle rendering twice — it was never meant to touch money.
+ *
+ * WHAT STILL SCOPES THESE QUERIES (all three, unchanged):
+ *   1. `campaign: { brandId }` — the account must be linked to a campaign this
+ *      brand owns. This is the deliberate exclusion lever: removing a creator
+ *      from a campaign nulls `campaignId` (lib/remove-creator.ts) and DOES drop
+ *      their posts, which is the behaviour the brand actually asked for.
+ *   2. The cycle window (`publishedAt` / `postedAt` in [periodStart, periodEnd)).
+ *   3. Post status — PUBLISHED / PARTIALLY_PUBLISHED only.
+ *
+ * So dropping the filter widens the basis by exactly one thing: accounts whose
+ * campaign link is intact but whose credential is gone. That set is precisely
+ * the set that was being underpaid.
+ */
+/**
  * Live owed totals for an OPEN cycle, scoped to the brand's whole program:
  * connectedAccount.campaign.brandId === brandId (+ optional creator ids).
  * Snapshot-less legacy rows fall back to each post's own campaign rate.
@@ -258,7 +287,9 @@ export async function calculateLivePayCycleOwedEntries(params: {
       connectedAccount: {
         ...(params.creatorIds ? { userId: { in: params.creatorIds } } : {}),
         campaign: { brandId: params.brandId },
-        disconnectedAt: null,
+        // NO `disconnectedAt` filter — see PAY_BASIS_INCLUDES_RETIRED_ACCOUNTS
+        // above. Published history stays payable after the account is
+        // disconnected or superseded-and-retired.
       },
       postedAt: { gte: params.periodStart, lt: params.periodEnd },
     },
@@ -524,7 +555,8 @@ async function computePayCycleEntryValues(
         some: {
           connectedAccount: {
             campaign: { brandId: payCycle.brandId },
-            disconnectedAt: null,
+            // NO `disconnectedAt` filter — see
+            // PAY_BASIS_INCLUDES_RETIRED_ACCOUNTS above.
           },
           // Upper bound is EXCLUSIVE (lt) to prevent a post published at
           // exactly `periodEnd` from being counted in both this cycle and
@@ -542,7 +574,8 @@ async function computePayCycleEntryValues(
         where: {
           connectedAccount: {
             campaign: { brandId: payCycle.brandId },
-            disconnectedAt: null,
+            // NO `disconnectedAt` filter — see
+            // PAY_BASIS_INCLUDES_RETIRED_ACCOUNTS above.
           },
         },
         select: {
@@ -570,7 +603,8 @@ async function computePayCycleEntryValues(
         where: {
           connectedAccount: {
             campaign: { brandId: payCycle.brandId },
-            disconnectedAt: null,
+            // NO `disconnectedAt` filter — see
+            // PAY_BASIS_INCLUDES_RETIRED_ACCOUNTS above.
           },
           OR: platformPostKeys.map((k) => ({
             connectedAccountId: k.connectedAccountId,
@@ -2561,6 +2595,13 @@ async function loadMaturitySettlementBaselines(
  * combined with the floor, correctly yields 0 rather than silently skipping
  * them (skipping would be indistinguishable from "no data", not "verified
  * zero delta").
+ *
+ * NOTE (2026-08-20): `disconnectedAt` is no longer one of the ways a creator
+ * can drop out of `current` — see PAY_BASIS_INCLUDES_RETIRED_ACCOUNTS; a
+ * disconnected or retired account's published history keeps paying. The union
+ * iteration below still matters for every OTHER way a creator can leave the
+ * map (removed from the campaign, all videos excluded, campaign unlinked), so
+ * nothing here changes.
  *
  * PURE — no writes. `db` defaults to `prisma`; pass a `tx` to read inside a
  * caller's transaction (`settleCycleMaturity` does, to recompute the

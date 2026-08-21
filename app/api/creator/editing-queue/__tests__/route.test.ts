@@ -52,6 +52,7 @@ const post = (over: Record<string, unknown>) => ({
   id: "p",
   description: "A post",
   scheduledAt: new Date("2026-09-01T10:00:00Z"),
+  status: "SCHEDULED",
   creativePhase: "EDITING",
   videoId: "raw",
   editedVideoId: null,
@@ -96,6 +97,31 @@ const byState = (body: { rows: { id: string; state: string }[] }, state: string)
   ids(body.rows.filter((r) => r.state === state));
 
 describe("GET /api/creator/editing-queue", () => {
+  /**
+   * Owner, 2026-08-20: *"there should only be editing jobs showing ... not past
+   * videos that were psoted that werent using any editors"*. The prefilter is a
+   * deliberate SUPERSET, so this is the level the narrowing has to hold at.
+   */
+  it("drops a posted video no editor ever touched, and keeps the real jobs", async () => {
+    mockPostFindMany.mockResolvedValue([
+      // Dragged into the planner's Editing column, nobody asked, already live.
+      post({ id: "self", status: "PUBLISHED" }),
+      // Spare clips in the tray on a post that already went out.
+      post({
+        id: "clips",
+        status: "PUBLISHED",
+        creativePhase: "FILMING",
+        _count: { editAssets: 4 },
+      }),
+      post({ id: "out" }),
+      post({ id: "kept", status: "PUBLISHED", videoId: "cut", editedVideoId: "cut" }),
+    ]);
+    const res = await GET();
+    const body = (await res.json()) as { rows: Array<{ id: string; state: string }> };
+    expect(body.rows.map((r) => r.id)).toEqual(["out", "kept"]);
+    expect(body.rows.map((r) => r.state)).toEqual(["AWAITING_EDITOR", "IN_USE"]);
+  });
+
   it("403s a non-creator", async () => {
     mockUserFindUnique.mockResolvedValue({ role: "BRAND", isCreatorEnabled: false });
     expect((await GET()).status).toBe(403);

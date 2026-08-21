@@ -298,8 +298,13 @@ describe("retireSupersededAccounts", () => {
 
     expect(result.adoptedCampaignId).toBe("camp_1");
     expect(accounts[1].campaignId).toBe("camp_1");
-    // and the retired row lets go of the slot
-    expect(accounts[0].campaignId).toBeNull();
+    // The retired row KEEPS its link (2026-08-20 money fix). Both pay paths
+    // scope the earnings basis by `connectedAccount.campaign.brandId`, so
+    // nulling it here erased every video this row published from the open
+    // cycle. Retirement hides the row via `disconnectedAt`; it must not touch
+    // the row's history. See lib/__tests__/retire-superseded-earnings-basis
+    // .integration.test.ts for the end-to-end money assertion.
+    expect(accounts[0].campaignId).toBe("camp_1");
   });
 
   it("keeps the campaign the creator picked during THIS connect", async () => {
@@ -430,10 +435,17 @@ describe("retireSupersededAccounts — the rest of the surface", () => {
     expect(order).toEqual(["repoint", "retire"]);
   });
 
-  it("frees the retired row's campaign slot even when the survivor kept its own", async () => {
-    // One campaign holds one account per platform (the 409 in
-    // app/api/accounts/[id]/route.ts PATCH). A retired row that still holds
-    // a campaignId occupies a slot nothing can see or release.
+  it("keeps the retired row's campaign link — it does NOT occupy a live slot", async () => {
+    // This test asserted the OPPOSITE until 2026-08-20, on the stated grounds
+    // that a retired row would occupy the "one account per platform per
+    // campaign" slot behind the 409 in app/api/accounts/[id]/route.ts PATCH.
+    // That justification was simply wrong: the guard's own query is
+    //
+    //     where: { campaignId, platform, disconnectedAt: null, id: { not: id } }
+    //
+    // so it has never been able to see a retired row. Clearing `campaignId`
+    // bought nothing — and it cost creators money, because both pay paths
+    // scope the earnings basis by `connectedAccount.campaign.brandId`.
     const accounts = [
       { ...OLD_PFM, campaignId: "camp_old" },
       { ...NEW_OUTSTAND, campaignId: "camp_chosen" },
@@ -442,7 +454,11 @@ describe("retireSupersededAccounts — the rest of the surface", () => {
 
     const result = await retireSupersededAccounts(survivorOf(accounts[1]), db);
 
-    expect(accounts[0].campaignId).toBeNull();
+    // The link survives, so the row's published history stays attributable.
+    expect(accounts[0].campaignId).toBe("camp_old");
+    // `disconnectedAt` is the ONLY thing retirement writes — and it is what
+    // every live-account read (the 409 guard included) filters on.
+    expect(accounts[0].disconnectedAt).toBeInstanceOf(Date);
     // The survivor adopted nothing, so the caller is told nothing was adopted.
     expect(result.adoptedCampaignId).toBeNull();
   });

@@ -264,7 +264,12 @@ async function postHandler(req: NextRequest) {
     // reads. The create-campaign wizard consumer (parseWizardCampaign) ignores
     // connectedAccounts entirely, so no field the UI needs is lost.
     include: {
+      // LIVE accounts only. A cross-provider reconnect soft-retires the
+      // superseded row but now KEEPS its `campaignId` (the pay cycle needs the
+      // link — see lib/accounts/retire-superseded.ts), so `campaignId` alone no
+      // longer implies "live". Without this the creator sees one handle twice.
       connectedAccounts: {
+        where: { disconnectedAt: null },
         select: {
           id: true,
           platform: true,
