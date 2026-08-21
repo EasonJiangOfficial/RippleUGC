@@ -10,6 +10,7 @@
  * commit in ONE transaction: a crash between the two can never orphan the
  * editRevisionCount bump without its event, or vice versa.
  */
+import { SEND_CLIPS_NO_EDITOR_REASON } from "@/lib/editor/send-clips-copy";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
@@ -299,7 +300,10 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
     expect(prismaMock.postRevisionEvent.create).not.toHaveBeenCalled();
   });
 
-  it("403 HAND_OFF when Lite has no assigned editor", async () => {
+  // The 403 body changed on 2026-08-21 with the rule: `canUseEditing` no longer
+  // admits a plan tier, so "Upgrade to Pro or Max" would send the creator to
+  // buy something that does not open this. It quotes the real blocker instead.
+  it("403 HAND_OFF when there is no assigned editor, whatever the plan", async () => {
     vi.mocked(resolveSendClipsAccess).mockResolvedValueOnce({
       allowed: false,
       hasAssignedEditor: false,
@@ -315,7 +319,7 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
     const res = await PATCH(makeReq({ footageAction: "HAND_OFF" }), { params });
 
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: "Upgrade to Pro or Max" });
+    expect(await res.json()).toEqual({ error: SEND_CLIPS_NO_EDITOR_REASON });
     expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
   });
 

@@ -161,46 +161,48 @@ export function SendClipsToEditorButton({
     videoIdToAttach,
   ]);
 
-  // ── WHAT RENDERS, AND WHY IT IS NEVER NOTHING ─────────────────────────────
+  // ── WHAT RENDERS, AND WHAT DOES NOT ───────────────────────────────────────
   //
-  // Two cases still return null, and only two:
+  // Returns null for:
   //   · the post is PAST hand-off (already EDITING/FEEDBACK/DONE) — offering
   //     it again would be a lie about where the post is, not a refusal;
-  //   · the access fetch has not landed yet — a one-tick flicker, not a state.
+  //   · the access fetch has not landed yet — a one-tick flicker, not a state;
+  //   · no assigned editor, or auto-editing switched off (owner 2026-08-21 —
+  //     see the guard below, and lib/editor/send-clips-copy.ts).
   //
-  // Everything else RENDERS. It used to be gated on `hasVideo` too, and that
-  // is the owner's bug (2026-08-18: *"in the plan flow I didnt see uploading
-  // clips nor in the slideout"*): the Plan path has no video step by design
-  // (lib/planner/composer-steps.ts — campaign → reference → caption →
-  // platforms → schedule), so a planned row has NO video, so every surface
-  // returned null and the creator walked the whole flow without ever seeing
-  // the words "upload clips". Correct-but-invisible reads exactly like broken.
-  //
-  // Now the no-video case is a DISABLED control that says what to do next.
+  // It is still NOT gated on `hasVideo`, and that stays. The owner's 2026-08-18
+  // bug (*"in the plan flow I didnt see uploading clips nor in the slideout"*)
+  // was exactly that: the Plan path has no video step by design
+  // (lib/planner/composer-steps.ts), so a planned row has NO video and every
+  // surface returned null. A creator WITH an editor and no clips yet still gets
+  // a DISABLED control that says what to do next.
   if (!canHandOffPhase(creativePhase)) return null;
   if (access.status === "loading") return null;
 
-  // ⚠️ THE ONE CASE THAT IS ALLOWED TO RENDER NOTHING, and it is deliberate.
+  // ⚠️ NO ASSIGNED EDITOR RENDERS NOTHING. Owner, 2026-08-21: *"make sure if
+  // theres no editors assigned to creators htey dont see a place to submit
+  // clips for videos to be edited across all surfaces"*. This used to be a
+  // DISABLED button carrying `SEND_CLIPS_NO_EDITOR_REASON` as visible text —
+  // "dont see" makes that wrong, because a greyed control with a sentence
+  // beside it is still seeing it.
   //
-  // Owner, 2026-08-18: *"have auto editing as a toggle thats on by defualt, if
-  // they turn it off uploading clips disapears"* — DISAPPEARS, not "greys out
-  // with a reason". The rule above ("never blank, always explain") exists for
-  // states the creator did not choose and cannot fix from here. This state IS
-  // their own choice, made on their own settings page, and telling someone why
-  // the thing they just switched off is off is noise. Every OTHER refusal
-  // still renders and explains itself.
-  if (!access.autoEditingEnabled) return null;
+  // This is THE choke point for that instruction: the planner slide-out, the
+  // Plan flow's clips step, /posts/[id] and the /editing submit panel all
+  // mount THIS component, so one guard covers every surface and no caller can
+  // forget it. `RawClipsArea` collapses the card around it for the same
+  // reason (see that file) — hiding the control alone would leave a titled
+  // empty box.
+  //
+  // It also covers the creator's own auto-editing switch, which used to be
+  // checked one line above: `canSeeAutoEditingUi` is the AND of both.
+  if (!canSeeAutoEditingUi(access.hasAssignedEditor, access.autoEditingEnabled))
+    return null;
 
-  // ⚠️ `canSeeAutoEditingUi` (assigned editor ONLY), NOT `access.allowed`
-  // (`canUseEditing` — assigned editor OR Pro tier). Owner 2026-08-18: gate
-  // the editing UI on the ASSIGNMENT, not the plan. The narrow rule strictly
-  // implies the wide one, so this can never offer what the server refuses.
-  // See lib/editor/editing-access.ts for how the two relate.
+  // Only the has-no-clips-yet refusal can reach here now, and it still
+  // EXPLAINS rather than hides: this creator has an editor and can fix it from
+  // where they are standing. See lib/editor/send-clips-copy.ts.
   const reason = sendClipsRefusalReason({
-    hasAssignedEditor: canSeeAutoEditingUi(
-      access.hasAssignedEditor,
-      access.autoEditingEnabled,
-    ),
+    hasAssignedEditor: true,
     hasVideo: hasVideo || panelHasAssets === true,
   });
   const disabled = pending || reason !== null;

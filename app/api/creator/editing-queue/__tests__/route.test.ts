@@ -4,10 +4,14 @@
  *
  * `resolveEditingState` is NOT mocked — the real function decides, so a fork of
  * `lib/posts/editor-hold.ts`'s meaning of "held" fails here rather than making
- * the page lie. Visibility now comes from `resolveEditingPageAccess` (the org
- * rule) and is deliberately WIDER than `resolveSendClipsAccess` (the send
- * rule); both are reported separately so the page can offer the ask instead of
- * a hand-off the server would refuse.
+ * the page lie.
+ *
+ * Visibility comes from `resolveEditingPageAccess`. ⚠️ As of 2026-08-21 that is
+ * NO LONGER "wider than the send rule": both now require an assigned editor
+ * (owner: *"… and also dont see the editing page"*). They still differ, and are
+ * still reported separately, on ONE thing — an editing job already in flight
+ * keeps the PAGE open after the assignment is removed, so a held post is not
+ * stranded, while every SEND affordance stays gone.
  *
  * The route reads the ACTING creator (view-as aware), not the raw session, so
  * the page and its data agree about whose queue is on screen.

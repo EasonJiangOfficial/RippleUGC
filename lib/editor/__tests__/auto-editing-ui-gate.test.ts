@@ -5,17 +5,22 @@
  * production basically but for now dont gate it to plans gate it to people
  * with assigned editors"*.
  *
- * Two rules, deliberately different, and this file exists so a later reader
- * cannot collapse them into one:
+ * ⚠️ UPDATED 2026-08-21. This file used to pin a GAP between the two rules:
+ * the server allowed a Pro creator with no assignment, the client did not
+ * offer it. Owner, 2026-08-21: *"make sure if theres no editors assigned to
+ * creators htey dont see a place to submit clips for videos to be edited
+ * across all surfaces and also dont see the editing page"*. The SERVER rule
+ * was narrowed to match, so the gap is CLOSED and the tests below say so.
  *
- *   canUseEditing(plan, hasAssignedEditor)  — SERVER authorization. Assigned
- *       editor OR a Pro-tier plan. Enforced by PATCH /api/posts/[id] HAND_OFF.
- *   canSeeAutoEditingUi(hasAssignedEditor)  — CLIENT visibility. Assigned
- *       editor ONLY.
+ *   canUseEditing(plan, hasAssignedEditor)  — SERVER authorization. An
+ *       assigned editor, and nothing else. PATCH /api/posts/[id] HAND_OFF.
+ *   canSeeAutoEditingUi(hasAssignedEditor, autoEditingEnabled)  — CLIENT
+ *       visibility. The SAME fact, ANDed with the creator's own switch.
  *
- * The load-bearing invariant is the IMPLICATION: the narrow rule must never
- * admit anyone the wide rule refuses, or the UI would offer a hand-off the
- * server then 403s. It is asserted exhaustively over every plan below.
+ * The load-bearing invariant is UNCHANGED and still the point of this file:
+ * the client rule must never admit anyone the server would refuse, or the UI
+ * would offer a hand-off the server then 403s. It is asserted exhaustively
+ * over every plan below.
  */
 import { describe, it, expect } from "vitest";
 import { canUseEditing } from "@/lib/editor/editing-access";
@@ -46,12 +51,23 @@ describe("the UI rule is STRICTLY NARROWER than the server rule", () => {
     }
   });
 
-  it("a Pro-tier creator with NO assigned editor is the gap between them", () => {
-    // This pair IS the owner's change: the server still allows it, the UI no
-    // longer offers it, because there is no editor to send the clips to.
+  // ⚠️ WAS "a Pro-tier creator with NO assigned editor is the gap between
+  // them", asserting `canUseEditing(plan, false) === true`. The owner closed
+  // that gap on 2026-08-21: the SERVER refuses them too now. This is THE
+  // behaviour change, named so its intent cannot be misread as a regression.
+  it("a PRO creator with no assigned editor is refused by BOTH — the gap is closed (2026-08-21)", () => {
     for (const plan of ["PRO", "MAX", "ADMIN"] as const) {
-      expect(canUseEditing(plan, false)).toBe(true);
+      expect(canUseEditing(plan, false)).toBe(false);
       expect(canSeeAutoEditingUi(false)).toBe(false);
+    }
+  });
+
+  it("the two rules now differ ONLY on the creator's own auto-editing switch", () => {
+    for (const plan of PLANS) {
+      expect(canUseEditing(plan, true)).toBe(true);
+      expect(canSeeAutoEditingUi(true, true)).toBe(true);
+      // The one and only divergence: a preference, never an authorization.
+      expect(canSeeAutoEditingUi(true, false)).toBe(false);
     }
   });
 
