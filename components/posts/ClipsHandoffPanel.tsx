@@ -25,6 +25,9 @@
  * answers a different question: does the footage on THIS post go to an editor,
  * or is the creator just attaching their own material?
  *
+ * With it OFF there is no uploader: no drop zone, no "Or choose files". The
+ * toggle itself and any files already attached stay on screen.
+ *
  * It is LOCAL STATE, with NO new column, on purpose. The persisted fact is
  * already the post's own phase: sending is a `footageAction: "HAND_OFF"` PATCH,
  * so "off" simply means that PATCH is never made and the files stay on the
@@ -345,11 +348,18 @@ export function ClipsHandoffPanel({
             ? editorName
               ? `On: everything you add below goes to ${editorName}, and the finished cut comes back onto this post.`
               : "On: everything you add below goes to your editor, and the finished cut comes back onto this post."
-            : "Off: the files stay on this post as your own footage. No editor is told about them, and nothing is sent."
+            : "Off: nothing is sent and no editor is told. Turn this on to hand your footage to your editor."
         }
       />
 
-      {/* ── The drop zone ────────────────────────────────────────────────── */}
+      {/* ── The drop zone ─────────────────────────────────────────────────
+          Owner, 2026-08-20: *"if this is off you shouldnt be allowed to upload
+          clips that should disapear"*. With the toggle OFF the whole point of
+          this panel is gone, so the uploader goes with it. The TOGGLE stays
+          (it lives in this card, so hiding it would strand the creator with no
+          way back on) and so does the list of files already attached, because
+          taking those off screen reads as data loss. */}
+      {sendToEditor ? (
       <div
         onDragOver={(e) => {
           e.preventDefault();
@@ -407,6 +417,7 @@ export function ClipsHandoffPanel({
           </div>
         ) : null}
       </div>
+      ) : null}
 
       {error ? (
         <p
@@ -487,8 +498,8 @@ export function ClipsHandoffPanel({
           data-testid="clips-handoff-off-note"
           className="text-xs text-themed-dim"
         >
-          Sending is off, so these files stay on this post and your editor is not
-          told about them. Turn it back on whenever you are ready.
+          Turn sending on to add footage and hand it to your editor. Anything
+          already here stays on this post.
         </p>
       )}
     </div>
