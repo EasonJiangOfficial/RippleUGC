@@ -145,10 +145,6 @@ interface ConnectedAccount {
   username: string;
   platformUserId: string;
   provider: "META_DIRECT" | "TIKTOK_DIRECT" | "YOUTUBE_DIRECT" | "POST_FOR_ME";
-  /** Server-computed: this connection is stored against the retired provider
-   *  and must be reconnected (lib/accounts/provider-cutover.ts). Optional so
-   *  a stale cached response just reads as "nothing to do". */
-  needsProviderReconnect?: boolean;
   tokenExpiresAt: string | null;
   createdAt: string;
   tokenExpired: boolean;
@@ -187,15 +183,15 @@ interface ConnectedAccount {
  * exclusion is removed — any flagged platform now gets the button.
  */
 export function shouldShowReconnectButton(
-  account: Pick<ConnectedAccount, "tokenExpired" | "needsProviderReconnect">,
+  account: Pick<ConnectedAccount, "tokenExpired">,
 ): boolean {
-  // Two independent reasons to reconnect, one button. `tokenExpired` is the
-  // per-account credential failure this button has always covered;
-  // `needsProviderReconnect` is the Post for Me -> Outstand cutover, where the
-  // credential may be perfectly healthy but points at a provider we no longer
-  // publish through (lib/accounts/provider-cutover.ts). Both are false before
-  // the cutover, so nothing changes until the provider flips.
-  return account.tokenExpired || account.needsProviderReconnect === true;
+  // ONE reason to reconnect: the stored credential is dead
+  // (lib/accounts/token-expired.ts). There used to be a second,
+  // `needsProviderReconnect`, meaning "stored against an aggregator other
+  // than the default one" — but publishing routes per-row on
+  // ConnectedAccount.provider, so those accounts publish fine and must NOT be
+  // told to reconnect. Removed 2026-08-20; do not reintroduce it.
+  return account.tokenExpired;
 }
 
 export interface AccountsContentProps {
@@ -1151,14 +1147,10 @@ export function AccountsContent({
                     );
                   })()}
 
-                  {/* ONE predicate for the badge AND the footer button.
-                      They used to disagree: the badge branched on
-                      `tokenExpired` alone while the button went through
-                      `shouldShowReconnectButton` (tokenExpired ||
-                      needsProviderReconnect), so a provider-cutover account —
-                      healthy credential, dead provider — rendered a green
-                      "Active" badge and a blue "Reconnect" button on the same
-                      card. Reported 2026-08-20. Any future reason to reconnect
+                  {/* ONE predicate for the badge AND the footer button. They
+                      used to disagree, so a card could show a green "Active"
+                      badge and a blue "Reconnect" button at the same time.
+                      Reported 2026-08-20. Any future reason to reconnect
                       belongs in shouldShowReconnectButton, where both halves
                       read it. */}
                   <div className="flex flex-col items-end gap-1">

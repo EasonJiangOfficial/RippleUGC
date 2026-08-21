@@ -82,17 +82,15 @@ const HEALTHY: ComposerAccount = {
   username: "livecam",
   tokenExpiresAt: null,
   tokenExpired: false,
-  needsProviderReconnect: false,
 };
 
-/** The production shape: null expiry, healthy credential, retired provider. */
+/** The production shape: null expiry, credential observed dead. */
 const CUTOVER_STALE: ComposerAccount = {
   id: "acc-dead",
   platform: "INSTAGRAM",
   username: "ghostcam",
   tokenExpiresAt: null,
-  tokenExpired: false,
-  needsProviderReconnect: true,
+  tokenExpired: true,
 };
 
 const MIXED: ComposerCampaign = {
@@ -252,14 +250,26 @@ describe("the boundary between live and stale", () => {
     ).toBe(false);
   });
 
-  it("reads an explicit false on either flag as healthy", () => {
+  it("reads an explicit false as healthy", () => {
     expect(
-      composerAccountIsStale({
-        ...HEALTHY,
-        tokenExpired: false,
-        needsProviderReconnect: false,
-      }),
+      composerAccountIsStale({ ...HEALTHY, tokenExpired: false }),
     ).toBe(false);
+  });
+
+  /**
+   * The #1396 regression, pinned. `provider` is not a field the composer's
+   * staleness rule may ever read: a healthy OUTSTAND row publishes fine while
+   * POST_FOR_ME is the default, and must stay SELECTABLE.
+   */
+  it("keeps a healthy account selectable whatever provider it is on", () => {
+    for (const provider of ["OUTSTAND", "POST_FOR_ME", "META_DIRECT"]) {
+      expect(
+        composerAccountIsStale({
+          ...HEALTHY,
+          ...({ provider } as Record<string, unknown>),
+        }),
+      ).toBe(false);
+    }
   });
 });
 

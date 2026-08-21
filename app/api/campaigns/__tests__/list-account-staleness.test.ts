@@ -3,10 +3,14 @@
  * it has to tell the composer which of them can actually publish.
  *
  * It used to hand over `tokenExpiresAt` and nothing else. That column is NULL
- * on every Post for Me row, so the composer's "expired tokens can't publish"
- * filter excluded nothing at all. Both real staleness signals are computed
- * here, server-side, because the cutover reads NON_ADMIN_PROVIDER — env the
- * browser cannot see.
+ * on every aggregator row, so the composer's "expired tokens can't publish"
+ * filter excluded nothing at all. `tokenExpired` is computed here,
+ * server-side, from the raw needsReauthAt the client never sees.
+ *
+ * It also used to send `needsProviderReconnect` ("stored against a non-default
+ * aggregator"), which made HEALTHY accounts unselectable purely because of an
+ * env var. Removed 2026-08-20 — publishing routes per-row on
+ * ConnectedAccount.provider, so those rows publish fine.
  *
  * Mocks lifted from list-logo.test.ts in this directory.
  */
@@ -74,7 +78,6 @@ async function invoke() {
     connectedAccounts: Array<{
       id: string;
       tokenExpired: boolean;
-      needsProviderReconnect: boolean;
       needsReauthAt?: unknown;
     }>;
   }>;
@@ -95,29 +98,54 @@ afterEach(() => {
 });
 
 describe("GET /api/campaigns — staleness the composer can filter on", () => {
-  it("flags a Post for Me row once the cutover is active, NULL expiry and all", async () => {
-    process.env[ENV] = "OUTSTAND";
+  it("leaves a HEALTHY account on a non-default aggregator selectable", async () => {
+    // The #1396 regression: with NON_ADMIN_PROVIDER=POST_FOR_ME the ten live
+    // OUTSTAND rows were flagged, which made them unselectable in the
+    // composer. They publish fine.
+    process.env[ENV] = "POST_FOR_ME";
     campaignFindManyMock.mockResolvedValue([
       campaignWith([
-        account({ id: "dead", provider: "POST_FOR_ME" }),
-        account({ id: "live", provider: "OUTSTAND" }),
+        account({ id: "outstand", provider: "OUTSTAND", needsReauthAt: null }),
+        account({ id: "pfm", provider: "POST_FOR_ME", needsReauthAt: null }),
       ]),
     ]);
     const [c] = await invoke();
     const byId = Object.fromEntries(c.connectedAccounts.map((a) => [a.id, a]));
-    expect(byId.dead.needsProviderReconnect).toBe(true);
-    expect(byId.live.needsProviderReconnect).toBe(false);
+    expect(byId.outstand.tokenExpired).toBe(false);
+    expect(byId.pfm.tokenExpired).toBe(false);
   });
 
-  it("flags nothing before the cutover — today's production state", async () => {
+  it("flags a DEAD account on either aggregator", async () => {
+    delete process.env[ENV];
+    campaignFindManyMock.mockResolvedValue([
+      campaignWith([
+        account({
+          id: "outstand",
+          provider: "OUTSTAND",
+          needsReauthAt: new Date("2026-08-01"),
+        }),
+        account({
+          id: "pfm",
+          provider: "POST_FOR_ME",
+          needsReauthAt: new Date("2026-08-01"),
+        }),
+      ]),
+    ]);
+    const [c] = await invoke();
+    const byId = Object.fromEntries(c.connectedAccounts.map((a) => [a.id, a]));
+    expect(byId.outstand.tokenExpired).toBe(true);
+    expect(byId.pfm.tokenExpired).toBe(true);
+  });
+
+  it("never sends the retired needsProviderReconnect field", async () => {
     delete process.env[ENV];
     campaignFindManyMock.mockResolvedValue([
       campaignWith([account({ id: "a1" }), account({ id: "a2" })]),
     ]);
     const [c] = await invoke();
-    expect(
-      c.connectedAccounts.every((a) => a.needsProviderReconnect === false),
-    ).toBe(true);
+    for (const a of c.connectedAccounts) {
+      expect(a).not.toHaveProperty("needsProviderReconnect");
+    }
   });
 
   it("reports a dead Post for Me credential through tokenExpired", async () => {

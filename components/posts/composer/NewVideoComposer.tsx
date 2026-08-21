@@ -141,31 +141,28 @@ export interface ComposerAccount {
    * test fixture without it simply reads as healthy.
    */
   readonly tokenExpired?: boolean;
-  /**
-   * Stored against the retired provider (Post for Me -> Outstand cutover, see
-   * lib/accounts/provider-cutover.ts). Server-computed: the cutover reads
-   * NON_ADMIN_PROVIDER, which the browser cannot see.
-   */
-  readonly needsProviderReconnect?: boolean;
 }
 
 /**
  * "This account cannot publish, so do not offer it as a target."
  *
- * All three clauses matter and none of them is new: `tokenExpired` and
- * `needsProviderReconnect` are the SAME two flags the accounts page renders
- * its "Needs Reconnect" badge from, and `tokenExpiresAt` is the original
- * (still correct for direct providers, merely never true for Post for Me,
- * whose rows all carry a NULL expiry) local check.
+ * Both clauses matter: `tokenExpired` is the SAME flag the accounts page
+ * renders its "Needs Reconnect" badge from, and `tokenExpiresAt` is the
+ * original (still correct for direct providers, merely never true for
+ * aggregator rows, which all carry a NULL expiry) local check.
  *
  * The bug this replaces: filtering on `tokenExpiresAt` alone excluded nothing
  * — every stored account has a NULL expiry — so the composer listed 503 dead
  * accounts as live publishing targets while the accounts modal, two clicks
  * away, flagged the very same rows red.
+ *
+ * ⚠️ There was a third clause, `needsProviderReconnect` ("stored against an
+ * aggregator other than the default"). It made HEALTHY accounts unselectable
+ * purely because of an env var, even though publishing routes per-row on
+ * ConnectedAccount.provider. Removed 2026-08-20; do not reintroduce it.
  */
 export function composerAccountIsStale(account: ComposerAccount): boolean {
   if (account.tokenExpired === true) return true;
-  if (account.needsProviderReconnect === true) return true;
   return account.tokenExpiresAt
     ? new Date(account.tokenExpiresAt) <= new Date()
     : false;

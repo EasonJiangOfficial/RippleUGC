@@ -8,10 +8,6 @@ import { resolveActingUserId } from "@/lib/community";
 import { connectedAccountScopeWhere } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { differenceInDays, isBefore } from "date-fns";
-import {
-  accountNeedsProviderReconnect,
-  isProviderCutoverActive,
-} from "@/lib/accounts/provider-cutover";
 import { isAccountTokenExpired } from "@/lib/accounts/token-expired";
 
 export async function GET(req: NextRequest) {
@@ -80,7 +76,6 @@ export async function GET(req: NextRequest) {
   });
 
   // Read the env ONCE for the whole list rather than per row.
-  const cutoverActive = isProviderCutoverActive();
 
   return NextResponse.json(
     accounts.map((a) => {
@@ -109,14 +104,6 @@ export async function GET(req: NextRequest) {
             : a.tokenExpiresAt
               ? differenceInDays(a.tokenExpiresAt, new Date())
               : null,
-        // Aggregator cutover: this row is stored against an aggregator that
-        // is NOT the one new connections go to, so it cannot publish until
-        // its owner reconnects it. Per-account, not global, and symmetric in
-        // both directions — see lib/accounts/provider-cutover.ts.
-        needsProviderReconnect: accountNeedsProviderReconnect(
-          a.provider,
-          cutoverActive,
-        ),
         cookieLinked: !!a.cookieLinkedAt,
         cookieExpired: a.cookieExpiresAt
           ? isBefore(a.cookieExpiresAt, new Date())

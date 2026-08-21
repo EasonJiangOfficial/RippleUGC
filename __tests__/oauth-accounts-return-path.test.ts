@@ -136,7 +136,7 @@ describe("the accounts surface is reachable — no dangling links anywhere", () 
    * A link to `/accounts` from ANY live component is a 404 now. The OAuth
    * scan above covers the redirect targets; this covers the ordinary links,
    * including the two expired-token RECOVERY paths (AccountReconnectBanner and
-   * ExpiredTokenBanner) — if those 404, a creator with a dead token has no way
+   * ReconnectAccountsBanner) — if those 404, a creator with a dead token has no way
    * back into the product at all.
    */
   const LINK_SCAN_ROOTS = ["app", "components", "lib"];

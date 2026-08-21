@@ -35,41 +35,21 @@ describe("shouldShowReconnectButton", () => {
 });
 
 /**
- * Post for Me -> Outstand cutover (lib/accounts/provider-cutover.ts). The
- * server stamps `needsProviderReconnect` per account; the button is the SAME
- * button, driven by a second independent reason. Before the cutover the field
- * is always false/absent, so these all reduce to the tokenExpired behaviour
- * asserted above.
+ * PROVIDER MISMATCH IS NOT BREAKAGE.
+ *
+ * `shouldShowReconnectButton` used to carry a second clause,
+ * `needsProviderReconnect`, which was true for any account stored against an
+ * aggregator other than the one NON_ADMIN_PROVIDER named. On production that
+ * was ten healthy OUTSTAND accounts, all of which publish fine — publishing
+ * routes per-row on ConnectedAccount.provider, never on the env var. The
+ * clause is gone and the predicate takes `tokenExpired` alone.
  */
-describe("shouldShowReconnectButton — provider cutover", () => {
-  it("shows for a healthy account stranded on the retired provider", () => {
-    expect(
-      shouldShowReconnectButton({
-        tokenExpired: false,
-        needsProviderReconnect: true,
-      }),
-    ).toBe(true);
-  });
-
-  it("stays hidden for an account the creator already reconnected", () => {
-    expect(
-      shouldShowReconnectButton({
-        tokenExpired: false,
-        needsProviderReconnect: false,
-      }),
-    ).toBe(false);
-  });
-
-  it("stays hidden before the cutover, when the field is absent entirely", () => {
+describe("shouldShowReconnectButton — provider is irrelevant", () => {
+  it("hides for a healthy account whatever provider it is stored against", () => {
     expect(shouldShowReconnectButton({ tokenExpired: false })).toBe(false);
   });
 
-  it("shows once when BOTH reasons apply (expired AND stranded)", () => {
-    expect(
-      shouldShowReconnectButton({
-        tokenExpired: true,
-        needsProviderReconnect: true,
-      }),
-    ).toBe(true);
+  it("shows only once the credential has actually failed", () => {
+    expect(shouldShowReconnectButton({ tokenExpired: true })).toBe(true);
   });
 });

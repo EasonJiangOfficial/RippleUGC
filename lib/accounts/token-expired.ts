@@ -24,10 +24,13 @@
  * publish time. The predicate is symmetric and stays correct whichever
  * aggregator `NON_ADMIN_PROVIDER` currently points at.
  *
- * NOTE this is credential health only. Being stored against a RETIRED
- * aggregator is a SEPARATE reason an account cannot publish — see
- * lib/accounts/provider-cutover.ts#accountNeedsProviderReconnect. A surface
- * that asks "can this account publish?" must consult both.
+ * NOTE this is the WHOLE of "can this account publish?". There used to be a
+ * second reason, `accountNeedsProviderReconnect` ("stored against an
+ * aggregator other than the one NON_ADMIN_PROVIDER names"), and surfaces had
+ * to consult both. It was wrong: publishing routes per-row on
+ * ConnectedAccount.provider, never on the env var, so ten live OUTSTAND rows
+ * publish perfectly well while the default points at Post for Me. Deleted
+ * 2026-08-20; do not reintroduce a provider-mismatch predicate here.
  */
 import { addHours, isBefore } from "date-fns";
 import { holdsPlaceholderToken } from "@/lib/providers/placeholder-token";

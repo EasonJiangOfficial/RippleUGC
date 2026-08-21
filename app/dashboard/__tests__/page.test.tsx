@@ -19,7 +19,7 @@
  *  - The stat strip's Earnings tile still carries NO amber/yellow classes
  *    (redesign §5.2 kill, unchanged).
  *
- * Every heavy/self-fetching child (ConsistencyHeatmap, ExpiredTokenBanner,
+ * Every heavy/self-fetching child (ConsistencyHeatmap,
  * the lazy CampaignViewsChart, and the two shared sections) is stubbed — this
  * suite covers the PAGE's own composition, not those components' own logic.
  * The shared-section stubs capture their props exactly like the community
@@ -184,10 +184,6 @@ vi.mock("@/components/creator/CreatorWorkspaceHub", () => ({
 vi.mock("@/components/dashboard/ConsistencyHeatmap", () => ({
   ConsistencyHeatmap: () =>
     React.createElement("div", { "data-testid": "heatmap" }),
-}));
-
-vi.mock("@/components/dashboard/ExpiredTokenBanner", () => ({
-  ExpiredTokenBanner: () => null,
 }));
 
 vi.mock("next/dynamic", () => ({

@@ -10,7 +10,6 @@ import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Confetti } from "@/components/ui/Confetti";
 import { ConsistencyHeatmap } from "@/components/dashboard/ConsistencyHeatmap";
-import { ExpiredTokenBanner } from "@/components/dashboard/ExpiredTokenBanner";
 import { AnimatedNumber, formatCompactNumber } from "@/app/dashboard/animated-number";
 import { EngagementCard } from "@/app/dashboard/EngagementCard";
 import { SectionHeading } from "@/app/community/dashboard/charts/TrendsSection";
@@ -705,9 +704,6 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-5">
-      {/* Expired-token warning — persistent until dismissed */}
-      <ExpiredTokenBanner />
-
       {/* Greeting + Actions */}
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div>

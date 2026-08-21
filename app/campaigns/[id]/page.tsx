@@ -153,11 +153,6 @@ interface ConnectedAccount {
   // "Needs Reconnect", every direct provider reads "Token Expired". Already
   // selected + returned by app/api/campaigns/[id]/route.ts.
   provider: string;
-  /** Server-computed cutover flag — this connection is stored against the
-   *  retired provider and must be reconnected before it can publish again
-   *  (lib/accounts/provider-cutover.ts). Already selected + returned by
-   *  app/api/campaigns/[id]/route.ts. Always false before the cutover. */
-  needsProviderReconnect?: boolean;
   tokenExpiresAt: string | null;
   tokenExpired?: boolean;
   cookieLinked: boolean;
@@ -2198,7 +2193,7 @@ export default function CampaignDetailPage() {
           ) : (
             <div className="space-y-2">
               {instagramAccounts.map((a) => {
-                const expired = a.tokenExpired || a.needsProviderReconnect === true || (a.tokenExpiresAt ? isBefore(new Date(a.tokenExpiresAt), new Date()) : false);
+                const expired = a.tokenExpired || (a.tokenExpiresAt ? isBefore(new Date(a.tokenExpiresAt), new Date()) : false);
                 return (
                   <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
                     <div className="flex items-center justify-between">
@@ -2271,7 +2266,7 @@ export default function CampaignDetailPage() {
                 // TikTok access tokens expire every 24h. The API gives a 24h
                 // grace window past expiry (one refresh cycle) before flagging
                 // — `tokenExpired` here is already platform-aware.
-                const expired = (a.tokenExpired ?? false) || a.needsProviderReconnect === true;
+                const expired = a.tokenExpired ?? false;
                 return (
                   <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
                     <div className="flex items-center justify-between">
@@ -2341,7 +2336,7 @@ export default function CampaignDetailPage() {
           ) : (
             <div className="space-y-2">
               {youtubeAccounts.map((a) => {
-                const expired = a.tokenExpired || a.needsProviderReconnect === true || (a.tokenExpiresAt ? isBefore(new Date(a.tokenExpiresAt), new Date()) : false);
+                const expired = a.tokenExpired || (a.tokenExpiresAt ? isBefore(new Date(a.tokenExpiresAt), new Date()) : false);
                 return (
                   <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
                     <div className="flex items-center justify-between">
@@ -2411,7 +2406,7 @@ export default function CampaignDetailPage() {
           ) : (
             <div className="space-y-2">
               {facebookAccounts.map((a) => {
-                const expired = a.tokenExpired || a.needsProviderReconnect === true || (a.tokenExpiresAt ? isBefore(new Date(a.tokenExpiresAt), new Date()) : false);
+                const expired = a.tokenExpired || (a.tokenExpiresAt ? isBefore(new Date(a.tokenExpiresAt), new Date()) : false);
                 return (
                   <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
                     <div className="flex items-center justify-between">

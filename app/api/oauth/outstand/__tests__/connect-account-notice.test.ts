@@ -120,7 +120,9 @@ describe("delete then connect does not silently relink the same account", () => 
   });
 
   it("names the accounts already connected so the creator can tell them apart", async () => {
-    mockAccountFindMany.mockResolvedValue([{ username: "old_handle" }]);
+    mockAccountFindMany.mockResolvedValue([
+      { username: "old_handle", provider: "OUTSTAND" },
+    ]);
     const html = await startGET(startReq("?network=tiktok")).then((r) => r.text());
     expect(html).toContain("@old_handle");
     expect(html).toMatch(/only refreshes it/i);
