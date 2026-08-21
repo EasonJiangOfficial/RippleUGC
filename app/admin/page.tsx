@@ -16,6 +16,7 @@ import {
   Megaphone,
   Gift,
   FileText,
+  Film,
 } from "lucide-react";
 import type {
   AdminStats,
@@ -34,6 +35,7 @@ import AdminInvoicesTab from "./components/AdminInvoicesTab";
 import AdminInspirationTab from "./components/AdminInspirationTab";
 import AdminPortfolioBuilderTab from "./components/AdminPortfolioBuilderTab";
 import AdminSystemHealthTab from "./components/AdminSystemHealthTab";
+import AdminEditJobQueue from "./components/AdminEditJobQueue";
 import { AdminNav, type AdminNavItem } from "./components/AdminNav";
 import { useAdminTab } from "@/lib/hooks/useAdminTab";
 import {
@@ -736,6 +738,7 @@ export default function AdminPage() {
           ? "danger"
           : "muted",
     },
+    { id: "edit-jobs", label: "Edit jobs", icon: Film },
   ];
 
   const handleSelectTab: (next: typeof activeTab) => void = (next) => {
@@ -852,6 +855,8 @@ export default function AdminPage() {
             <AdminPortfolioBuilderTab />
           ) : activeTab === "system-health" ? (
             <AdminSystemHealthTab />
+          ) : activeTab === "edit-jobs" ? (
+            <AdminEditJobQueue />
           ) : null}
         </AnimatePresence>
       </div>
