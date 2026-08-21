@@ -36,8 +36,13 @@ export interface AdminNavItem {
   icon: LucideIcon;
   /** Optional small numeric badge (e.g. open debug requests). */
   badge?: number;
-  /** Optional accent for the badge (defaults to danger when count > 0). */
-  badgeTone?: "danger" | "muted";
+  /**
+   * Optional accent for the badge (defaults to danger when count > 0).
+   * `warning` (amber) is the middle rung: nothing is on fire, but something is
+   * quietly stuck and needs a person. Keeping it out of `danger` is the point —
+   * a badge that is always red stops being read.
+   */
+  badgeTone?: "danger" | "warning" | "muted";
 }
 
 interface AdminNavProps {
@@ -149,9 +154,15 @@ export function AdminNav({ items, activeTab, onSelect }: AdminNavProps) {
                     "ml-0.5 inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1 text-[10px] font-bold tabular-nums",
                     item.badgeTone === "muted"
                       ? "bg-[var(--surface-secondary)] text-themed-muted"
-                      : "bg-red-500 text-white",
+                      : item.badgeTone === "warning"
+                        ? "bg-amber-500 text-white"
+                        : "bg-red-500 text-white",
                   )}
-                  aria-label={`${item.badge} open`}
+                  aria-label={
+                    item.badgeTone === "warning"
+                      ? `${item.badge} open, needs attention`
+                      : `${item.badge} open`
+                  }
                 >
                   {item.badge > 99 ? "99+" : item.badge}
                 </span>

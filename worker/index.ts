@@ -3360,7 +3360,7 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
       await heartbeat(
         "health-alert-digest",
         "ok",
-        `${r.criticalAlerts} crit (${r.criticalSent} paged), ${r.errorAlerts} err${r.digestSent ? " (digest sent)" : ""}`,
+        `${r.criticalAlerts} crit (${r.criticalSent} paged), ${r.errorAlerts} err${r.digestSent ? " (digest sent)" : ""}, ${r.persistentWarnAlerts} stuck warn${r.warnDigestSent ? " (warn digest sent)" : ""}`,
         Date.now() - start,
       );
     } catch (err) {
