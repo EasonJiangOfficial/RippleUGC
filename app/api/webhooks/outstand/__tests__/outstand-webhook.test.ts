@@ -17,6 +17,26 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
+
+// `after()` runs post-response. Captured here so a test can drain it and see
+// the ingest the real platform would run after the 200 is already on the wire.
+const afterTasks: (() => unknown)[] = [];
+vi.mock("next/server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("next/server")>();
+  return {
+    ...actual,
+    // Stored, NOT started. `after()` work must not have run by the time the
+    // response is returned — that is the property under test.
+    after: (fn: () => unknown) => {
+      afterTasks.push(fn);
+    },
+  };
+});
+
+/** Drain everything `after()` queued. */
+async function flushAfter(): Promise<void> {
+  await Promise.all(afterTasks.splice(0).map((fn) => fn()));
+}
 import { createHmac } from "crypto";
 
 interface FakeTarget {
@@ -340,13 +360,113 @@ describe("POST /api/webhooks/outstand", () => {
       const { POST } = await import("../route");
       const data = { import_id: "RP8Hd", status: "completed", imported: 42 };
       const res = await POST(signed({ event, timestamp: "t", data }));
+
+      // ACKNOWLEDGED FIRST, ingested after. A full-history sync of the account
+      // this feature exists for (191 posts × ~1.2s per analytics call) runs for
+      // MINUTES; Outstand's request timeout is 30s and it redelivers 5x on
+      // anything else, so an inline ingest would guarantee a timeout and five
+      // overlapping syncs of the same account.
       expect(res.status).toBe(200);
-      expect(await res.json()).toMatchObject({ event, synced: 3 });
+      expect(await res.json()).toMatchObject({ event, deferred: true });
+      expect(mockApplyImportEvent).not.toHaveBeenCalled();
+
+      await flushAfter();
       expect(mockApplyImportEvent).toHaveBeenCalledWith(event, data);
       // Publishing state is untouched by an import event.
       expect(db.targets[0].status).toBe("PUBLISHING");
     },
   );
+
+  // ─── The deferred ingest, adversarially ───────────────────────────────────
+  //
+  // `after()` moved the ingest OUT of the request. Two things that were free
+  // while it ran inline are not free any more, and neither is visible in the
+  // response body:
+  //   1. the auth gate now decides whether BACKGROUND work gets scheduled, not
+  //      just whether a response is 200 — a forged caller who can queue a full
+  //      account sync has an unauthenticated way to burn our Outstand rate
+  //      budget, whatever status code they get back;
+  //   2. a throw inside `after()` happens with the 200 already on the wire, so
+  //      nothing is left to catch it but the route itself.
+  it("a FORGED signature schedules no background ingest at all", async () => {
+    afterTasks.length = 0;
+    const { POST } = await import("../route");
+    const evt = {
+      event: "import.completed",
+      timestamp: "t",
+      data: { import_id: "RP8Hd", imported: 42 },
+    };
+
+    const res = await POST(signed(evt, { secret: "wrong" }));
+
+    expect(res.status).toBe(401);
+    expect(afterTasks).toHaveLength(0);
+    await flushAfter();
+    expect(mockApplyImportEvent).not.toHaveBeenCalled();
+  });
+
+  it("an unconfigured secret schedules no background ingest either", async () => {
+    afterTasks.length = 0;
+    delete process.env.OUTSTAND_WEBHOOK_SECRET;
+    const { POST } = await import("../route");
+
+    const res = await POST(
+      signed({
+        event: "import.completed",
+        timestamp: "t",
+        data: { import_id: "RP8Hd", imported: 42 },
+      }),
+    );
+
+    expect(res.status).toBe(503);
+    expect(afterTasks).toHaveLength(0);
+  });
+
+  it("swallows a deferred ingest failure instead of rejecting after the 200", async () => {
+    afterTasks.length = 0;
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockApplyImportEvent.mockRejectedValueOnce(new Error("outstand 500"));
+    const { POST } = await import("../route");
+
+    const res = await POST(
+      signed({
+        event: "import.completed",
+        timestamp: "t",
+        data: { import_id: "RP8Hd", imported: 42 },
+      }),
+    );
+    expect(res.status).toBe(200);
+
+    // The response is already sent, so an escaping rejection is an unhandled
+    // rejection in the serverless runtime — not a 500 anyone ever sees, and on
+    // this suite's own config an `Errors 1 error` teardown failure.
+    await expect(flushAfter()).resolves.not.toThrow();
+    expect(errorSpy).toHaveBeenCalledWith(
+      expect.stringContaining("deferred import.completed ingest failed"),
+      "outstand 500",
+    );
+    errorSpy.mockRestore();
+  });
+
+  // Outstand retries up to 5 times. Every redelivery of an import event now
+  // schedules its OWN background full sync, which is only safe because the
+  // ingest is upsert-only — worth pinning that the route does not pretend to
+  // deduplicate something it does not deduplicate.
+  it("redelivery schedules the ingest again, and each one is acknowledged", async () => {
+    afterTasks.length = 0;
+    const { POST } = await import("../route");
+    const evt = {
+      event: "import.completed",
+      timestamp: "t",
+      data: { import_id: "RP8Hd", imported: 42 },
+    };
+
+    for (let i = 0; i < 5; i++) expect((await POST(signed(evt))).status).toBe(200);
+
+    expect(afterTasks).toHaveLength(5);
+    await flushAfter();
+    expect(mockApplyImportEvent).toHaveBeenCalledTimes(5);
+  });
 
   it("still acknowledges an unknown event without touching anything", async () => {
     const { POST } = await import("../route");

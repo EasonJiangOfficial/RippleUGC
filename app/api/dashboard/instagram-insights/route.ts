@@ -24,6 +24,9 @@ import {
   fetchAccountInsights,
   type AccountInsights,
 } from "@/lib/instagram/insights";
+import {
+  PLACEHOLDER_TOKEN_PROVIDERS,
+} from "@/lib/providers/placeholder-token";
 
 const INSIGHT_WINDOW_DAYS = 30;
 
@@ -42,6 +45,13 @@ interface DashboardInstagramResponse {
    * Meta access token with `instagram_manage_insights`). The widget
    * hides itself rather than nag with a useless "Connect Instagram"
    * button when the user clearly has IG connected for posting.
+   */
+  /**
+   * Set when the user has Instagram accounts but ALL of them are on an
+   * aggregator provider (lib/providers/placeholder-token.ts), so this widget
+   * can hide itself rather than nag them to connect. The wire value stays the
+   * historical "PFM_ONLY" string because app/dashboard/page.tsx matches on it;
+   * it now means "managed-provider only", OUTSTAND included.
    */
   readonly providerLimitation?: "PFM_ONLY";
 }
@@ -63,7 +73,11 @@ export async function GET(): Promise<NextResponse<DashboardInstagramResponse>> {
     userId: userId!,
     platform: "INSTAGRAM" as const,
     disconnectedAt: null,
-    provider: { not: "POST_FOR_ME" as const },
+    // EXCLUDE every aggregator provider, not just POST_FOR_ME. An OUTSTAND row
+    // stores a PLACEHOLDER accessToken (lib/providers/placeholder-token.ts); it
+    // decrypts fine and then Graph rejects it, so picking one here surfaced a
+    // permanent "Could not decrypt / Graph did not return data" widget error.
+    provider: { notIn: [...PLACEHOLDER_TOKEN_PROVIDERS] },
   };
 
   // Pick the FIRST such account (createdAt asc). Under impersonation the widget
@@ -140,7 +154,7 @@ export async function GET(): Promise<NextResponse<DashboardInstagramResponse>> {
           userId: userId!,
           platform: "INSTAGRAM",
           disconnectedAt: null,
-          provider: "POST_FOR_ME",
+          provider: { in: [...PLACEHOLDER_TOKEN_PROVIDERS] },
         },
         select: { campaignId: true },
       });
@@ -162,7 +176,7 @@ export async function GET(): Promise<NextResponse<DashboardInstagramResponse>> {
           userId: userId!,
           platform: "INSTAGRAM",
           disconnectedAt: null,
-          provider: "POST_FOR_ME",
+          provider: { in: [...PLACEHOLDER_TOKEN_PROVIDERS] },
         },
       });
     }
