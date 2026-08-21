@@ -62,8 +62,13 @@ const LANE_WHERE = {
   ],
 };
 
+/**
+ * `Object.hasOwn`, not `in`: the value comes from the query string, and `in`
+ * walks the prototype chain — `?status=constructor` would type-narrow to a
+ * filter it is not.
+ */
 function isStatusFilter(value: string | null): value is EditJobStatusFilter {
-  return value !== null && value in EDIT_JOB_STATUS_FILTERS;
+  return value !== null && Object.hasOwn(EDIT_JOB_STATUS_FILTERS, value);
 }
 
 export async function GET(req: NextRequest) {

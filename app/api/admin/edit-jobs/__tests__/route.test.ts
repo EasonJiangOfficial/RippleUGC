@@ -119,6 +119,14 @@ describe("GET /api/admin/edit-jobs", () => {
     expect(Object.keys(where)).toEqual(["OR"]);
   });
 
+  it("a prototype key is not a status filter (?status=constructor)", async () => {
+    await GET(makeReq("?status=constructor"));
+
+    const where = (postFindManyMock.mock.calls[0][0] as { where: Record<string, unknown> })
+      .where;
+    expect(Object.keys(where)).toEqual(["OR"]);
+  });
+
   it("counts with the SAME where as the list (the badge cannot disagree)", async () => {
     await GET(makeReq("?status=IN_PROGRESS"));
 
