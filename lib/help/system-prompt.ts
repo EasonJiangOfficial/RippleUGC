@@ -1,6 +1,7 @@
 /**
  * Static knowledge base for the RippleUGC help bot.
- * Powered by Groq (Llama 3.3 70B). Keep under ~3,500 tokens.
+ * Powered by Groq (see GROQ_CHAT_MODEL in lib/groq-models.ts). Keep under
+ * ~3,500 tokens.
  *
  * UPDATE THIS FILE when adding/changing user-facing features.
  */

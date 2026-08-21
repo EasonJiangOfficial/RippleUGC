@@ -215,12 +215,45 @@ export const RATE_TABLE: readonly RateEntry[] = [
     effectiveDate: "2026-07-17",
     version: 1,
   },
+  // Groq openai/gpt-oss-120b chat — the help-chat model since 2026-08-21,
+  // $0.15 / 1M input tokens, $0.60 / 1M output tokens, verified live against
+  // console.groq.com/docs/model/openai/gpt-oss-120b on 2026-08-21. The
+  // help-chat producer streams, so the QUANTITY is an ESTIMATE
+  // (estimatedQty=true) whenever Groq omits the include_usage payload; the
+  // model does emit that chunk today, so most rows carry exact token counts.
+  {
+    provider: "groq",
+    operation: "chat",
+    model: "openai/gpt-oss-120b",
+    unit: "input_token",
+    centsPerUnit: centsPer(15, BigInt(1_000_000)),
+    source:
+      "https://console.groq.com/docs/model/openai/gpt-oss-120b (input $0.15/1M, fetched 2026-08-21)",
+    effectiveDate: "2026-08-21",
+    version: 1,
+  },
+  {
+    provider: "groq",
+    operation: "chat",
+    model: "openai/gpt-oss-120b",
+    unit: "output_token",
+    centsPerUnit: centsPer(60, BigInt(1_000_000)),
+    source:
+      "https://console.groq.com/docs/model/openai/gpt-oss-120b (output $0.60/1M, fetched 2026-08-21)",
+    effectiveDate: "2026-08-21",
+    version: 1,
+  },
   // Groq llama-3.3-70b-versatile chat — $0.59 / 1M input tokens, $0.79 / 1M
-  // output tokens (Groq's published console pricing). The help-chat producer
-  // streams, so the QUANTITY is often an ESTIMATE (estimatedQty=true) when Groq
-  // omits a usage payload — the rate itself is Groq's real per-token price, but
-  // verify it against live console.groq.com pricing before relying on the
-  // absolute margin (flagged in CONCERNS — pricing not re-verified this session).
+  // output tokens (Groq's published console pricing at the time it was live).
+  //
+  // ⚠️ DO NOT DELETE — same rule as the frozen "apify" rate below. Groq
+  // RETIRED this model (confirmed absent from /openai/v1/models on
+  // 2026-08-21) and the help chat moved to openai/gpt-oss-120b above, but
+  // UsageEvent rows carrying model "llama-3.3-70b-versatile" are already
+  // persisted in production. findRate() must keep pricing them at the rate
+  // that was actually charged, or every month before 2026-08-21 stops
+  // reporting. No NEW rows can be created against it — nothing meters this
+  // model any more — so it is frozen history, not dead code.
   {
     provider: "groq",
     operation: "chat",

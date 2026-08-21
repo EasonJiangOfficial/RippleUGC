@@ -11,14 +11,17 @@ const mocks = vi.hoisted(() => ({
   meterUsage: vi.fn(),
   checkRateLimit: vi.fn(),
   requireSession: vi.fn(),
+  recordAlert: vi.fn(),
 }));
 
 vi.mock("@/lib/session", () => ({ requireSession: (...a: unknown[]) => mocks.requireSession(...a) }));
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: (...a: unknown[]) => mocks.checkRateLimit(...a) }));
 vi.mock("@/lib/help/system-prompt", () => ({ HELP_SYSTEM_PROMPT: "You are a help bot." }));
 vi.mock("@/lib/usage/meter", () => ({ meterUsage: (...a: unknown[]) => mocks.meterUsage(...a) }));
+vi.mock("@/lib/alerts/record", () => ({ recordAlert: (...a: unknown[]) => mocks.recordAlert(...a) }));
 
 import { POST } from "@/app/api/help/chat/route";
+import { GROQ_CHAT_MODEL } from "@/lib/groq-models";
 
 const ORIGINAL_KEY = process.env.GROQ_API_KEY;
 const originalFetch = global.fetch;
@@ -54,6 +57,7 @@ beforeEach(() => {
   mocks.meterUsage.mockReset().mockResolvedValue({ ok: true });
   mocks.checkRateLimit.mockReset().mockResolvedValue({ allowed: true });
   mocks.requireSession.mockReset().mockResolvedValue({ error: null, userId: "u-9" });
+  mocks.recordAlert.mockReset().mockResolvedValue(undefined);
   process.env.GROQ_API_KEY = "gk-test";
   global.fetch = vi.fn();
 });
@@ -65,7 +69,7 @@ afterEach(() => {
 });
 
 describe("POST /api/help/chat — Groq metering", () => {
-  it("meters EXACT input/output tokens (from the include_usage chunk) attributed to the session user, groq/chat/llama-3.3-70b-versatile", async () => {
+  it("meters EXACT input/output tokens (from the include_usage chunk) attributed to the session user, groq/chat/<GROQ_CHAT_MODEL>", async () => {
     vi.mocked(global.fetch).mockResolvedValue(
       groqOk([
         `data: ${JSON.stringify({ choices: [{ delta: { content: "Hi" } }] })}\n\n`,
@@ -86,7 +90,7 @@ describe("POST /api/help/chat — Groq metering", () => {
         userId: "u-9",
         provider: "groq",
         operation: "chat",
-        model: "llama-3.3-70b-versatile",
+        model: GROQ_CHAT_MODEL,
         unit: "input_token",
         quantity: 80,
         estimatedQty: false,
@@ -171,6 +175,70 @@ describe("POST /api/help/chat — Groq metering", () => {
     await drain(res);
     const body = JSON.parse((vi.mocked(global.fetch).mock.calls[0][1] as RequestInit).body as string);
     expect(body.stream_options).toEqual({ include_usage: true });
-    expect(body.model).toBe("llama-3.3-70b-versatile");
+    expect(body.model).toBe(GROQ_CHAT_MODEL);
+  });
+});
+
+/**
+ * The 2026-08-20 incident: Groq retired the pinned chat model, every request
+ * 404'd, and the route called that "temporarily unavailable" with no alert —
+ * so a PERMANENT outage looked like a blip and stayed live for days.
+ */
+describe("POST /api/help/chat — permanent vs transient provider failures", () => {
+  const MODEL_NOT_FOUND = JSON.stringify({
+    error: {
+      message: "The model `x` does not exist or you do not have access to it.",
+      type: "invalid_request_error",
+      code: "model_not_found",
+    },
+  });
+
+  it("a retired model raises a CRITICAL alert and NEVER says 'temporarily'", async () => {
+    vi.mocked(global.fetch).mockResolvedValue(new Response(MODEL_NOT_FOUND, { status: 404 }));
+
+    const res = await POST(req({ message: "hi", history: [] }));
+    expect(res.status).toBe(502);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).not.toMatch(/temporar/i);
+    expect(body.error).toMatch(/offline/i);
+
+    expect(mocks.recordAlert).toHaveBeenCalledTimes(1);
+    const alert = mocks.recordAlert.mock.calls[0][0];
+    expect(alert.severity).toBe("CRITICAL");
+    expect(alert.source).toBe("provider/groq");
+    expect(alert.code).toBe("PROVIDER_MODEL_UNAVAILABLE");
+    expect(alert.entityType).toBe("groq-model");
+    expect(alert.entityId).toBe(GROQ_CHAT_MODEL);
+    expect(alert.message).toContain(GROQ_CHAT_MODEL);
+    // Nothing billable happened.
+    expect(mocks.meterUsage).not.toHaveBeenCalled();
+  });
+
+  it("a rejected API key (401) is also permanent and alerts", async () => {
+    vi.mocked(global.fetch).mockResolvedValue(
+      new Response(JSON.stringify({ error: { code: "invalid_api_key" } }), { status: 401 }),
+    );
+    const res = await POST(req({ message: "hi", history: [] }));
+    const body = (await res.json()) as { error: string };
+    expect(body.error).not.toMatch(/temporar/i);
+    expect(mocks.recordAlert).toHaveBeenCalledTimes(1);
+    expect(mocks.recordAlert.mock.calls[0][0].severity).toBe("CRITICAL");
+  });
+
+  it("a 429 stays TRANSIENT: no alert, 'try again' copy", async () => {
+    vi.mocked(global.fetch).mockResolvedValue(new Response("rate limited", { status: 429 }));
+    const res = await POST(req({ message: "hi", history: [] }));
+    expect(res.status).toBe(502);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toMatch(/try again/i);
+    expect(mocks.recordAlert).not.toHaveBeenCalled();
+  });
+
+  it("a 5xx stays TRANSIENT: no alert", async () => {
+    vi.mocked(global.fetch).mockResolvedValue(new Response("upstream boom", { status: 503 }));
+    const res = await POST(req({ message: "hi", history: [] }));
+    expect(res.status).toBe(502);
+    expect((await res.json() as { error: string }).error).toMatch(/try again/i);
+    expect(mocks.recordAlert).not.toHaveBeenCalled();
   });
 });
