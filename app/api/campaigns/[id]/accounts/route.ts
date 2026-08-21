@@ -15,7 +15,7 @@ import {
   syncGroupInspirationForCreator,
 } from "@/lib/brand-inspiration";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
-import { formatHandle } from "@/lib/platform-display";
+import { campaignPlatformTakenMessage } from "@/lib/accounts/campaign-slot-conflict";
 
 const schema = z.object({
   accountId: z.string().min(1),
@@ -68,7 +68,12 @@ async function postHandler(req: NextRequest, { params }: Params) {
   });
   if (existingSamePlatform) {
     return NextResponse.json(
-      { error: `This campaign already has a ${account.platform.toLowerCase()} account (${formatHandle(existingSamePlatform.username)}). Remove it first.` },
+      {
+        error: campaignPlatformTakenMessage(
+          account.platform,
+          existingSamePlatform.username,
+        ),
+      },
       { status: 409 }
     );
   }

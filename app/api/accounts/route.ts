@@ -7,11 +7,12 @@ import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
 import { connectedAccountScopeWhere } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
-import { addHours, differenceInDays, isBefore } from "date-fns";
+import { differenceInDays, isBefore } from "date-fns";
 import {
   accountNeedsProviderReconnect,
   isProviderCutoverActive,
 } from "@/lib/accounts/provider-cutover";
+import { isAccountTokenExpired } from "@/lib/accounts/token-expired";
 
 export async function GET(req: NextRequest) {
   const { userId: sessionUserId, error } = await requireSession();
@@ -101,14 +102,7 @@ export async function GET(req: NextRequest) {
         // session — health-sweep #40). Direct accounts: TikTok access tokens
         // expire every 24h, so we give a 24h grace window past expiry (one
         // refresh cycle).
-        tokenExpired:
-          a.provider === "POST_FOR_ME"
-            ? needsReauthAt != null
-            : a.tokenExpiresAt
-              ? a.platform.toUpperCase() === "TIKTOK"
-                ? isBefore(addHours(a.tokenExpiresAt, 24), new Date())
-                : isBefore(a.tokenExpiresAt, new Date())
-              : false,
+        tokenExpired: isAccountTokenExpired({ ...a, needsReauthAt }),
         tokenExpiresInDays:
           a.provider === "POST_FOR_ME"
             ? null

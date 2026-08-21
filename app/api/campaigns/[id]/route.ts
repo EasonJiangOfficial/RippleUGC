@@ -5,11 +5,12 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { addHours, differenceInDays, isBefore } from "date-fns";
+import { differenceInDays, isBefore } from "date-fns";
 import {
   accountNeedsProviderReconnect,
   isProviderCutoverActive,
 } from "@/lib/accounts/provider-cutover";
+import { isAccountTokenExpired } from "@/lib/accounts/token-expired";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
 import {
@@ -503,14 +504,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
         // classifies a HARD provider-credential failure PFM's refresh can't
         // recover from (dead refresh token, revoked permission, invalidated
         // session — health-sweep #40).
-        tokenExpired:
-          a.provider === "POST_FOR_ME"
-            ? needsReauthAt != null
-            : a.tokenExpiresAt
-              ? a.platform.toUpperCase() === "TIKTOK"
-                ? isBefore(addHours(a.tokenExpiresAt, 24), new Date())
-                : isBefore(a.tokenExpiresAt, new Date())
-              : false,
+        tokenExpired: isAccountTokenExpired({ ...a, needsReauthAt }),
         tokenExpiresInDays:
           a.provider === "POST_FOR_ME"
             ? null

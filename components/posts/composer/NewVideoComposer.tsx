@@ -135,6 +135,40 @@ export interface ComposerAccount {
   readonly platform: string;
   readonly username: string;
   readonly tokenExpiresAt: string | null;
+  /**
+   * Credential is dead (GET /api/campaigns computes it via
+   * lib/accounts/token-expired.ts). Optional so an older cached payload or a
+   * test fixture without it simply reads as healthy.
+   */
+  readonly tokenExpired?: boolean;
+  /**
+   * Stored against the retired provider (Post for Me -> Outstand cutover, see
+   * lib/accounts/provider-cutover.ts). Server-computed: the cutover reads
+   * NON_ADMIN_PROVIDER, which the browser cannot see.
+   */
+  readonly needsProviderReconnect?: boolean;
+}
+
+/**
+ * "This account cannot publish, so do not offer it as a target."
+ *
+ * All three clauses matter and none of them is new: `tokenExpired` and
+ * `needsProviderReconnect` are the SAME two flags the accounts page renders
+ * its "Needs Reconnect" badge from, and `tokenExpiresAt` is the original
+ * (still correct for direct providers, merely never true for Post for Me,
+ * whose rows all carry a NULL expiry) local check.
+ *
+ * The bug this replaces: filtering on `tokenExpiresAt` alone excluded nothing
+ * — every stored account has a NULL expiry — so the composer listed 503 dead
+ * accounts as live publishing targets while the accounts modal, two clicks
+ * away, flagged the very same rows red.
+ */
+export function composerAccountIsStale(account: ComposerAccount): boolean {
+  if (account.tokenExpired === true) return true;
+  if (account.needsProviderReconnect === true) return true;
+  return account.tokenExpiresAt
+    ? new Date(account.tokenExpiresAt) <= new Date()
+    : false;
 }
 
 export interface ComposerCampaign {
@@ -263,13 +297,27 @@ export function NewVideoComposer({
     [campaigns, campaignId],
   );
 
-  /** Live accounts for the chosen campaign (expired tokens can't publish). */
-  const availableAccounts = useMemo(() => {
-    const source = campaign ? campaign.connectedAccounts : [];
-    return source.filter(
-      (a) => !a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date(),
-    );
-  }, [campaign]);
+  /** Live accounts for the chosen campaign — the only selectable targets. */
+  const availableAccounts = useMemo(
+    () =>
+      (campaign ? campaign.connectedAccounts : []).filter(
+        (a) => !composerAccountIsStale(a),
+      ),
+    [campaign],
+  );
+
+  /**
+   * The dead ones. Shown, disabled, with the reason — NOT hidden. A creator
+   * whose only account is stale would otherwise see an empty list and learn
+   * nothing about why the account they connected last week vanished.
+   */
+  const staleAccounts = useMemo(
+    () =>
+      (campaign ? campaign.connectedAccounts : []).filter(
+        composerAccountIsStale,
+      ),
+    [campaign],
+  );
 
   const selectedAccounts = useMemo(
     () => availableAccounts.filter((a) => accountIds.includes(a.id)),
@@ -998,6 +1046,7 @@ export function NewVideoComposer({
             <PlatformsStep
               hasCampaigns={campaigns.length > 0}
               accounts={availableAccounts}
+              staleAccounts={staleAccounts}
               accountIds={accountIds}
               onToggleAccount={(id) =>
                 setAccountIds((prev) =>
@@ -1377,8 +1426,10 @@ function CampaignStep({
     >
       {campaigns.map((c) => {
         const selected = c.id === campaignId;
+        // The SAME predicate the platforms step selects with, so this count
+        // can never promise accounts the next screen refuses to offer.
         const live = c.connectedAccounts.filter(
-          (a) => !a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date(),
+          (a) => !composerAccountIsStale(a),
         ).length;
         const defaults = c.defaultHashtags?.trim();
         return (
@@ -1418,6 +1469,7 @@ function CampaignStep({
 function PlatformsStep({
   hasCampaigns,
   accounts,
+  staleAccounts,
   accountIds,
   onToggleAccount,
   onConnectAccounts,
@@ -1435,6 +1487,8 @@ function PlatformsStep({
 }: {
   readonly hasCampaigns: boolean;
   readonly accounts: ReadonlyArray<ComposerAccount>;
+  /** Cannot publish. Rendered disabled, with the reason and a way out. */
+  readonly staleAccounts: ReadonlyArray<ComposerAccount>;
   readonly accountIds: ReadonlyArray<string>;
   readonly onToggleAccount: (id: string) => void;
   readonly onConnectAccounts: () => void;
@@ -1469,9 +1523,13 @@ function PlatformsStep({
       {accounts.length === 0 ? (
         <div className="rounded-xl border border-dashed border-themed px-4 py-8 text-center">
           <p className="text-sm text-themed-muted">
-            {hasCampaigns
-              ? "No live accounts on this campaign yet."
-              : "Create a campaign first, then connect an account to it."}
+            {staleAccounts.length > 0
+              ? staleAccounts.length === 1
+                ? "This campaign's account needs to be reconnected before Ripple can publish to it."
+                : `All ${staleAccounts.length} accounts on this campaign need to be reconnected before Ripple can publish to them.`
+              : hasCampaigns
+                ? "No live accounts on this campaign yet."
+                : "Create a campaign first, then connect an account to it."}
           </p>
           {/* Connecting an account IS the fix in both branches now: the
               campaign is chosen before this screen exists, so the old
@@ -1484,7 +1542,7 @@ function PlatformsStep({
             className="mt-3"
             onClick={onConnectAccounts}
           >
-            Connect an account
+            {staleAccounts.length > 0 ? "Reconnect" : "Connect an account"}
           </Button>
         </div>
       ) : (
@@ -1518,6 +1576,40 @@ function PlatformsStep({
               </button>
             );
           })}
+        </div>
+      )}
+
+      {/* Dead accounts, shown rather than hidden. Disabled, so they cannot
+          become a publishing target, but named — "my account disappeared" is
+          a worse failure than "my account says why it is unavailable". */}
+      {accounts.length > 0 && staleAccounts.length > 0 && (
+        <div className="space-y-2">
+          {staleAccounts.map((a) => (
+            <div
+              key={a.id}
+              data-testid="composer-stale-account"
+              aria-disabled
+              className="flex w-full items-center gap-3 rounded-xl border border-dashed border-themed px-4 py-3 text-left opacity-60"
+            >
+              <PlatformGlyph platform={a.platform} />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-medium text-themed">
+                  {formatHandle(a.username)}
+                </span>
+                <span className="block text-xs text-themed-dim">
+                  Needs reconnect before it can publish
+                </span>
+              </span>
+            </div>
+          ))}
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={onConnectAccounts}
+          >
+            Reconnect
+          </Button>
         </div>
       )}
 

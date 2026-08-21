@@ -17,6 +17,8 @@ import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import { reallyScheduledWhere } from "@/lib/posts/really-scheduled-where";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { accountNeedsProviderReconnect, isProviderCutoverActive } from "@/lib/accounts/provider-cutover";
+import { isAccountTokenExpired } from "@/lib/accounts/token-expired";
 
 const createSchema = z.object({
   name: z.string().min(1).max(80),
@@ -75,6 +77,9 @@ export async function GET(req: NextRequest) {
           // Needed client-side to decide PFM-vs-direct: only the direct
           // YouTube path (provider === "YOUTUBE_DIRECT") honors categoryId.
           provider: true,
+          // Credential health. Stripped from the response below — it only
+          // feeds the computed `tokenExpired` boolean the composer filters on.
+          needsReauthAt: true,
         },
         orderBy: { createdAt: "asc" },
       },
@@ -163,9 +168,28 @@ export async function GET(req: NextRequest) {
   // campaigns (the findMany above is `where: { userId }`), so no cross-tenant
   // signed URL ever leaks. Null-safe: no logo / signing failure → null and the
   // card falls back to the color dot. Signed in parallel to keep the list fast.
+  // Read the env ONCE for the whole list rather than per row.
+  const cutoverActive = isProviderCutoverActive();
+
   const serialized = await Promise.all(
     scopedCampaigns.map(async (c) => ({
       ...c,
+      // The composer picks publishing targets off THIS list, so it has to be
+      // told which of them can actually publish. It used to filter on
+      // `tokenExpiresAt` alone, which is NULL on every Post for Me row — a
+      // filter that excluded nothing, ever, while the accounts page two clicks
+      // away showed the same account as "Needs Reconnect". Both real reasons
+      // an account is dead are computed here, on the server, because the
+      // cutover reads server-only env (NON_ADMIN_PROVIDER) the client cannot
+      // see. Same two predicates the accounts page uses — no third notion.
+      connectedAccounts: c.connectedAccounts.map(({ needsReauthAt, ...a }) => ({
+        ...a,
+        tokenExpired: isAccountTokenExpired({ ...a, needsReauthAt }),
+        needsProviderReconnect: accountNeedsProviderReconnect(
+          a.provider,
+          cutoverActive,
+        ),
+      })),
       paymentPerVideo: toNumOrNull(c.paymentPerVideo),
       logoUrl: await resolveDisplayImage(c.logo),
       isSponsored: isSponsoredCampaignCard(c),
