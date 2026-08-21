@@ -214,6 +214,49 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
 }
 
 /**
+ * How many more posts this creator may create today, or `null` when the plan is
+ * uncapped (MAX-tier `postsPerDay` is `Infinity`).
+ *
+ * ⛳ THE SAME ARITHMETIC AS `canCreatePost`, EXPOSED AS A NUMBER RATHER THAN A
+ * VERDICT — never a second rule. `canCreatePost` answers "may I create ONE
+ * more?" and is enforced one row at a time; a BATCH has to be quoted against the
+ * remaining allowance BEFORE the first row is minted, or a creator with three
+ * left who submits ten succeeds three times and is refused seven, having already
+ * committed three posts they cannot undo in one press. See
+ * lib/planner/batch-handoff.ts.
+ *
+ * ⚠️ IT COUNTS WHAT `canCreatePost` COUNTS, WHICH IS ROWS WITH A VIDEO.
+ * `countPostsCreatedToday` filters `videoId: { not: null }`, so a clips-only
+ * planner row (a draft, or a batch group headed for an editor) costs ZERO here.
+ * That is the existing, documented rule — see `POST /api/posts/draft` — and this
+ * function deliberately does not invent a different one.
+ *
+ * An unknown user reads as 0 remaining, matching `canCreatePost`'s refusal.
+ */
+export async function remainingPostsToday(
+  userId: string,
+): Promise<number | null> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: EFFECTIVE_PLAN_SELECT,
+  });
+  if (!user) return 0;
+
+  // `?.` and the `Infinity` fallback are not paranoia about the Prisma enum;
+  // they are about WHAT THIS FUNCTION IS. It quotes a number, it does not
+  // enforce one: `canCreatePost` is still the gate every row passes through,
+  // and it is untouched. So an unreadable plan must read as "no quote to make"
+  // (null, i.e. uncapped) rather than throw inside a GET that is otherwise
+  // about an editor roster, or invent a refusal the real gate would not make.
+  const limit =
+    PLAN_LIMITS[effectivePlan(user as EffectivePlanUser)]?.postsPerDay ??
+    Infinity;
+  if (limit === Infinity) return null;
+
+  return Math.max(0, limit - (await countPostsCreatedToday(userId)));
+}
+
+/**
  * The minimal Prisma surface `canCreateCampaign` reads. Defaults to the shared
  * singleton; the open-campaign finish-commit passes the interactive-transaction
  * client (`tx`) so the cap count runs INSIDE the advisory-locked transaction —
