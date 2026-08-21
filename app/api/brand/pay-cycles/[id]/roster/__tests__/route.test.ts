@@ -238,10 +238,13 @@ describe("GET /api/brand/pay-cycles/[id]/roster — scoping", () => {
     expect(mocks.prisma.platformPost.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
+          // NO `disconnectedAt` here (2026-08-20 money fix): a
+          // disconnected or superseded-and-retired account's ALREADY
+          // PUBLISHED work stays in the earnings basis. See
+          // PAY_BASIS_INCLUDES_RETIRED_ACCOUNTS in lib/pay-cycle-service.ts.
           connectedAccount: {
             userId: { in: ["creator-a", "creator-b", "creator-c"] },
             campaign: { brandId: BRAND_ID },
-            disconnectedAt: null,
           },
           // gte start / lt end — the pay-cycle boundary contract.
           postedAt: { gte: PERIOD_START, lt: PERIOD_END },
@@ -278,10 +281,10 @@ describe("GET /api/brand/pay-cycles/[id]/roster — scoping", () => {
     expect(alice.videoCount).toBe(1);
     expect(alice.totalViews).toBe(5000);
     expect(alice.totalPay).toBe(25);
+    // No `disconnectedAt` — see PAY_BASIS_INCLUDES_RETIRED_ACCOUNTS.
     expect(mocks.prisma.platformPost.findMany.mock.calls[0][0].where.connectedAccount).toEqual({
       userId: { in: ["creator-a", "creator-b", "creator-c"] },
       campaign: { brandId: BRAND_ID },
-      disconnectedAt: null,
     });
   });
 });
