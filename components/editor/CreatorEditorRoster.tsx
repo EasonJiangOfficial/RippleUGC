@@ -12,7 +12,6 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { formatDurationMs } from "@/components/workspace/dashboard/format";
 import { Button } from "@/components/ui/Button";
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
-import { SEND_CLIPS_UPGRADE_TOOLTIP } from "@/lib/editor/send-clips-copy";
 
 interface EditorRow {
   userId: string;
@@ -90,16 +89,23 @@ export function CreatorEditorRoster({
             </p>
           </div>
 
-          {onStartUpload && sendClips.status === "ready" ? (
+          {/* HIDDEN, never disabled, when the creator has no assigned editor
+              (owner 2026-08-21). `sendClips.allowed` is `canUseEditing`, which
+              since that date is exactly "an EditorAssignment row exists", so
+              this one condition covers it. The old greyed-out button carried
+              `SEND_CLIPS_UPGRADE_TOOLTIP`, which was also the WRONG advice:
+              buying Pro no longer opens this.
+
+              ⚠️ This component is not mounted anywhere today — the guard test
+              __tests__/components/editor-controls-placement.guard.test.ts pins
+              it off /posts/create. The fix lands anyway so remounting it
+              cannot re-introduce the defect. */}
+          {onStartUpload && sendClips.status === "ready" && sendClips.allowed ? (
             <div className="mb-4">
               <Button
                 type="button"
                 size="sm"
                 variant="secondary"
-                disabled={!sendClips.allowed}
-                title={
-                  sendClips.allowed ? undefined : SEND_CLIPS_UPGRADE_TOOLTIP
-                }
                 onClick={onStartUpload}
                 data-testid="planner-send-clips-cta"
               >

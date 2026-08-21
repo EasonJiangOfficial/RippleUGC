@@ -1514,19 +1514,18 @@ export function NewVideoComposer({
             onClick={() => startPath(countFor, true)}
           />
         </div>
-        {!many && !clipsAccess.hasAssignedEditor && (
-          /* NOT a refusal. The batch works without an editor, it just stops at
-             the planner, and saying so here is what stops someone sorting ten
-             videos expecting them to reach somebody.
+        {/* ⚠️ REMOVED 2026-08-21. This slot used to print "You have no editor
+            assigned yet, so these stay in your planner with their material on
+            them" to a creator with no assignment. Owner: *"make sure if theres
+            no editors assigned to creators htey dont see a place to submit
+            clips for videos to be edited across all surfaces"*. Naming an
+            editor they do not have, on a screen with no editing control left
+            on it, is a mention of a surface that no longer exists for them.
 
-             ⚠️ Deliberately NOT `SEND_CLIPS_NO_EDITOR_REASON`. That sentence is
-             the refusal every hand-off surface prints, and this is not a
-             refusal; it also carries an em dash, which is banned in copy. */
-          <p className="mx-auto mt-3 max-w-md text-center text-xs text-themed-dim">
-            You have no editor assigned yet, so these stay in your planner with
-            their material on them.
-          </p>
-        )}
+            The batch itself is UNCHANGED and still works: it sorts material
+            into planner rows, which is what it does for everyone. Nothing is
+            handed anywhere (`batchHandsOff` is false without an assignment),
+            so there is no missing outcome left to explain. */}
       </div>
     );
   }

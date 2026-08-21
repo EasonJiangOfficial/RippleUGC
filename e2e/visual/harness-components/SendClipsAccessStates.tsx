@@ -3,11 +3,12 @@
 /**
  * Visual harness for the REAL `components/posts/SendClipsToEditorButton.tsx`.
  *
- * The point of the fixture is the gate itself: the server (GET
- * /api/creator/editors.sendClips → lib/editor/editing-access.ts
- * `resolveSendClipsAccess`) allows Pro/Max OR an org-assigned editor, so a Lite
- * creator WITH an assigned editor must see and use this control. One state per
- * load via `?state=`, at BOTH sizes:
+ * The point of the fixture is the gate itself. As of 2026-08-21 the server
+ * (GET /api/creator/editors.sendClips → lib/editor/editing-access.ts
+ * `resolveSendClipsAccess`) allows an ASSIGNED EDITOR and nothing else, so a
+ * Lite creator WITH one must see and use this control, and a PRO creator
+ * WITHOUT one must see NOTHING AT ALL — not a disabled button, not a reason.
+ * One state per load via `?state=`, at BOTH sizes:
  *
  *   size="row"   — the planner TABLE rows (many posts): the BATCH surface.
  *   size="panel" — one post: the slideout, the composer's video step, and the
@@ -21,6 +22,7 @@ import { useSearchParams } from "next/navigation";
 import { ToastProvider } from "@/lib/toast-context";
 import { SendClipsAccessProvider } from "@/components/posts/SendClipsAccess";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
+import { RawClipsArea } from "@/components/posts/RawClipsArea";
 
 type StateKey = "lite-with-editor" | "lite-no-editor" | "paid-no-editor";
 
@@ -49,7 +51,8 @@ const STATES: Record<
   },
   "lite-no-editor": {
     title: "Lite creator WITHOUT an assigned editor",
-    blurb: "The one locked case. Visible, disabled, and it says why on hover.",
+    blurb:
+      "No editor: the control and its card are GONE, not greyed (owner 2026-08-21).",
     sendClips: {
       allowed: false,
       hasAssignedEditor: false,
@@ -59,9 +62,10 @@ const STATES: Record<
   },
   "paid-no-editor": {
     title: "Pro / Max, no assigned editor",
-    blurb: "Unchanged. Allowed on plan alone, with the unnamed fallback label.",
+    blurb:
+      "THE 2026-08-21 CHANGE. A plan tier no longer opens this. Same empty result as Lite.",
     sendClips: {
-      allowed: true,
+      allowed: false,
       hasAssignedEditor: false,
       editorName: null,
       label: "Upload clips to your editor",
@@ -118,13 +122,21 @@ export function SendClipsAccessStates() {
             />
           </Sample>
 
-          <Sample label="Single — slideout / composer / edit page panel">
-            <SendClipsToEditorButton
-              postId="harness-post-2"
-              creativePhase="NOT_STARTED"
-              hasVideo
-              size="panel"
-            />
+          {/* The REAL card the slide-out wraps this control in. It is here so
+              the CONTAINER collapse is judgeable by eye: hiding the button and
+              leaving a titled empty box is the hollow shell the 2026-08-21
+              instruction rules out. `postId` is omitted on purpose — with one
+              the card fetches the post to decide whether editing is finished,
+              which this harness has no row for. */}
+          <Sample label="Single — the slide-out's Raw clips card, with the control inside">
+            <RawClipsArea>
+              <SendClipsToEditorButton
+                postId="harness-post-2"
+                creativePhase="NOT_STARTED"
+                hasVideo
+                size="panel"
+              />
+            </RawClipsArea>
           </Sample>
 
           <Sample label="Single — as the edit page places it, under the file line">

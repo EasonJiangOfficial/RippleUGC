@@ -25,11 +25,20 @@ function row(editorUserId: string, name: string | null, brandId: string) {
   return { editorUserId, brandId, editor: { name } };
 }
 
+/**
+ * ⚠️ UPDATED 2026-08-21. These used to pin the OLD ruling, *"Owner: Pro/Max OR
+ * org-assigned editor"* — a PRO creator with no assignment was ALLOWED. The
+ * owner superseded it: *"make sure if theres no editors assigned to creators
+ * htey dont see a place to submit clips for videos to be edited across all
+ * surfaces and also dont see the editing page"*. An assigned editor is now
+ * required and a plan tier is not a substitute, so the expectations flipped
+ * because the RULE changed, not because the code regressed.
+ */
 describe("canUseEditing", () => {
-  it("allows Pro and Max without an assignment", () => {
-    expect(canUseEditing("PRO", false)).toBe(true);
-    expect(canUseEditing("MAX", false)).toBe(true);
-    expect(canUseEditing("ADMIN", false)).toBe(true);
+  it("REFUSES a PRO or MAX creator with no assigned editor (the 2026-08-21 change)", () => {
+    expect(canUseEditing("PRO", false)).toBe(false);
+    expect(canUseEditing("MAX", false)).toBe(false);
+    expect(canUseEditing("ADMIN", false)).toBe(false);
   });
 
   it("blocks FREE with no assigned editor", () => {
@@ -38,6 +47,15 @@ describe("canUseEditing", () => {
 
   it("allows FREE when an org assigned an editor", () => {
     expect(canUseEditing("FREE", true)).toBe(true);
+  });
+
+  it("reads the assignment and NOTHING else — every plan agrees", () => {
+    for (const plan of ["FREE", "PRO", "MAX", "ADMIN"] as const) {
+      expect(canUseEditing(plan, true)).toBe(true);
+      expect(canUseEditing(plan, false)).toBe(false);
+    }
+    expect(canUseEditing(null, true)).toBe(true);
+    expect(canUseEditing(undefined, false)).toBe(false);
   });
 });
 
@@ -68,7 +86,11 @@ describe("resolveSendClipsAccess", () => {
     expect(access.label).toBe("Send clips to Sam");
   });
 
-  it("unlocks Pro and uses the fallback when no editor name is known", async () => {
+  // ⚠️ WAS "unlocks Pro and uses the fallback when no editor name is known".
+  // The plan no longer unlocks anything (owner 2026-08-21) — only the
+  // assignment does. The FALLBACK LABEL half of the old assertion is kept,
+  // because that part did not change.
+  it("REFUSES Pro with no assignment, and still uses the fallback label", async () => {
     mockFindUnique.mockResolvedValue({
       plan: "PRO",
       trialEndsAt: null,
@@ -76,8 +98,21 @@ describe("resolveSendClipsAccess", () => {
       trialDecisionMade: true,
     });
     const access = await resolveSendClipsAccess("c1");
-    expect(access.allowed).toBe(true);
+    expect(access.allowed).toBe(false);
+    expect(access.hasAssignedEditor).toBe(false);
     expect(access.label).toBe("Upload clips to your editor");
+  });
+
+  it("unlocks a PRO creator the moment an editor is assigned", async () => {
+    mockFindUnique.mockResolvedValue({
+      plan: "PRO",
+      trialEndsAt: null,
+      stripeSubscriptionId: "sub_1",
+      trialDecisionMade: true,
+    });
+    mockFindMany.mockResolvedValue([row("ed-sam", "Sam", "brand-a")]);
+    const access = await resolveSendClipsAccess("c1");
+    expect(access.allowed).toBe(true);
   });
 });
 

@@ -3,24 +3,38 @@
  *
  * Callers: GET /api/creator/editors (sendClips payload), PATCH /api/posts/[id]
  * HAND_OFF (403 when locked). Reads EditorAssignment + User.plan. No new tables.
- * Owner: Pro/Max OR org-assigned editor; hide/disable Lite (FREE) with none.
  */
-import {
-  EFFECTIVE_PLAN_SELECT,
-  effectivePlan,
-  isProTierPlan,
-  type Plan,
-} from "@/lib/plan";
+import { EFFECTIVE_PLAN_SELECT, effectivePlan, type Plan } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
 import { sendClipsToEditorLabel } from "@/lib/editor/send-clips-copy";
 
+/**
+ * ── AN ASSIGNED EDITOR IS REQUIRED. A PLAN TIER IS NOT A SUBSTITUTE ─────
+ *
+ * Owner, 2026-08-21, verbatim: *"make sure if theres no editors assigned to
+ * creators htey dont see a place to submit clips for videos to be edited
+ * across all surfaces and also dont see the editing page"*.
+ *
+ * ⚠️ THIS SUPERSEDES THE EARLIER RULING this docblock used to record,
+ * *"Owner: Pro/Max OR org-assigned editor"*, and the `isProTierPlan` branch
+ * that implemented it. A PRO or MAX creator with NO assigned editor is now
+ * REFUSED server-side, exactly like a FREE one. Do not "fix" the plan branch
+ * back: its absence is the newer instruction, not an oversight.
+ *
+ * The `plan` parameter is KEPT so the signature and every call site are
+ * untouched, and so a future plan rule has somewhere to go.
+ *
+ * Why the plan branch was wrong: the tier was never what made the feature
+ * usable. A Pro creator with nobody to send footage to got controls that
+ * pointed at no one — the exact defect `canSeeAutoEditingUi`
+ * (lib/editor/send-clips-copy.ts) was added to paper over on the CLIENT. The
+ * server rule now agrees with it at the root instead of being compensated for.
+ */
 export function canUseEditing(
-  plan: Plan | null | undefined,
+  _plan: Plan | null | undefined,
   hasAssignedEditor: boolean,
 ): boolean {
-  if (hasAssignedEditor) return true;
-  if (!plan) return false;
-  return isProTierPlan(plan);
+  return hasAssignedEditor;
 }
 
 /** One editor an org has already assigned to this creator. */
@@ -139,29 +153,28 @@ export async function resolveSendClipsAccess(
 /**
  * ── The AUTO-EDITING UI gate lives in `lib/editor/send-clips-copy.ts` ──────
  *
- * `canSeeAutoEditingUi(hasAssignedEditor)` is NOT declared here on purpose:
- * this module imports `@/lib/prisma`, so anything exported from it is
- * server-only, and the gate has to be readable by a CLIENT component
- * (`components/posts/SendClipsToEditorButton.tsx`). It sits in
- * `send-clips-copy.ts`, which has no imports at all, next to the refusal
- * copy it is always used with.
+ * `canSeeAutoEditingUi(hasAssignedEditor, autoEditingEnabled)` is NOT declared
+ * here on purpose: this module imports `@/lib/prisma`, so anything exported
+ * from it is server-only, and the gate has to be readable by CLIENT components
+ * (`components/posts/SendClipsToEditorButton.tsx`, `RawClipsArea.tsx`). It
+ * sits in `send-clips-copy.ts`, which has no imports at all.
  *
- * How the two rules relate — they are NOT the same and must not be merged:
+ * How the two rules relate, AS OF 2026-08-21:
  *
  *   canUseEditing(plan, hasAssignedEditor)   ← SERVER AUTHORIZATION (here).
- *       assigned editor OR a Pro-tier plan. Enforced by
+ *       An assigned editor, and nothing else. Enforced by
  *       `PATCH /api/posts/[id]` HAND_OFF and reported as
- *       `resolveSendClipsAccess().allowed`. UNCHANGED — other callers depend
- *       on it and narrowing it would 403 creators who can hand off today.
+ *       `resolveSendClipsAccess().allowed`.
  *
- *   canSeeAutoEditingUi(hasAssignedEditor)   ← CLIENT VISIBILITY (there).
- *       assigned editor ONLY (owner, 2026-08-18: *"dont gate it to plans
- *       gate it to people with assigned editors"*). It STRICTLY IMPLIES
- *       `canUseEditing` — an assigned editor is that function's first
- *       branch — so the UI can never offer what the server would refuse. It
- *       only ever offers LESS.
+ *   canSeeAutoEditingUi(hasAssignedEditor, autoEditingEnabled)  ← CLIENT
+ *       VISIBILITY (there). The SAME assigned-editor fact, ANDed with the
+ *       creator's own auto-editing switch — a preference the server does not
+ *       authorize on.
  *
- * Why narrower: a Pro creator with NO assigned editor passed `canUseEditing`
- * and got an ENABLED "Upload clips to your editor" button with no editor to
- * send to. The plan tier was never what made the feature usable.
+ * They are therefore the same rule plus one preference, not two competing
+ * eligibility rules: `canSeeAutoEditingUi` still strictly implies
+ * `canUseEditing`, so the UI can never offer what the server would refuse.
+ * `canUseEditing` remains the single authority on WHO MAY. Adding a third
+ * predicate, or letting either drift off the EditorAssignment row, re-creates
+ * the enabled-then-403 shape this area has shipped three times.
  */

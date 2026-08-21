@@ -323,18 +323,26 @@ function Block({
 /**
  * "Your org has not given you an editor yet."
  *
- * The honest state the widened gate creates. Owner, 2026-08-19: *"actual dont
- * implament editor choosing, only allow the org to assign it to them"* — so
- * there is no editor picker here and never will be. There is one button, it
- * tells the people who can make an assignment that this creator is waiting,
- * and it hits `POST /api/creator/editing-queue/request-editor`, a route that
- * really does accept this creator in this state.
+ * ⚠️ WHO STILL REACHES THIS, AS OF 2026-08-21. The page no longer opens for an
+ * unassigned creator at all (owner: *"… and also dont see the editing page"*),
+ * so this is NOT the general "waiting for an editor" state any more. It is the
+ * creator whose assignment was taken away while a job was still IN FLIGHT:
+ * `resolveEditingPageAccess` keeps their page open so the held post is not
+ * stranded, and this card is how they get an editor back.
  *
- * ⚠️ NO DISABLED HAND-OFF IS RENDERED HERE. A hand-off with no assignment is
- * refused by `PATCH /api/posts/[id]` and, worse, notifies nobody even if it
- * were not. Showing the control greyed would teach the feature at the cost of
- * dangling a button that cannot ever be pressed from this state; showing the
- * ask teaches the same feature with a control that works.
+ * There is no editor picker and never will be (owner, 2026-08-19: *"actual
+ * dont implament editor choosing, only allow the org to assign it to them"*).
+ * One button, which tells the people who can make an assignment.
+ *
+ * ⚠️ NO DISABLED HAND-OFF IS RENDERED HERE, and none anywhere else either. A
+ * hand-off with no assignment is refused by `PATCH /api/posts/[id]` and, worse,
+ * notifies nobody even if it were not. Every send control is now HIDDEN in this
+ * state, not greyed. This card is the one control the server really does accept
+ * for this creator, which is why it is the only thing rendered.
+ *
+ * It renders only when there is an org that COULD assign: the route 409s with
+ * "None of your orgs has an editor to assign" otherwise, and a button whose
+ * only outcome is that sentence is worse than no button.
  */
 function AskForEditorCard({ orgs }: { orgs: QueuePayload["orgs"] }) {
   const toast = useToast();
@@ -660,9 +668,9 @@ export function EditingQueueView() {
             sections of history is a control nobody finds on a full account. */}
         {impersonating ? null : data.hasAssignedEditor ? (
           <SubmitPanel editorName={editorName} onSent={() => void load()} />
-        ) : (
+        ) : data.orgs.length > 0 ? (
           <AskForEditorCard orgs={data.orgs} />
-        )}
+        ) : null}
 
         {rows.length === 0 ? (
           <section
@@ -679,7 +687,7 @@ export function EditingQueueView() {
             <p className="mx-auto mt-2 max-w-md text-sm text-themed-muted">
               {data.hasAssignedEditor
                 ? `Drop your clips in above and send them to ${who}. You will see who has it, how long they have had it, and the finished cut the moment it comes back.`
-                : "Once your org assigns you an editor, send your clips from here and follow every job on this page."}
+                : "You do not have an editor right now. Once your org assigns you one, send your clips from here and follow every job on this page."}
             </p>
             <Link
               href="/posts/create"
