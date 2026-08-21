@@ -28,7 +28,7 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 **Inspiration** (/inspiration) — Research content: track competitor creators, browse popular creators by niche, study trending video formats, and (on Max) ask the AI research agent questions about what's working. Pro/Max only; Free users see a greyed preview with an upgrade CTA.
 
-**Portfolio Maker** (/portfolio-maker) — Generate a bespoke AI-built portfolio website for your creator brand. Free 3-day preview, then a one-time $50 to keep it forever — included free for Max and Admin users.
+**Portfolio Maker** (/portfolio-maker) — Generate a bespoke AI-built portfolio website for your creator brand. Included free on every plan and yours to keep forever, at no cost.
 
 **Settings** (/settings) — Update your profile, change password, manage billing (Stripe), toggle dark mode, toggle celebration sounds.
 

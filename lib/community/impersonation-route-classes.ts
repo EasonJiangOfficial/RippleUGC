@@ -477,10 +477,10 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/org/tracker-phases/route.ts": "exempt: org leader/manager surface (requireOrgSession; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session org's own tracker-phase definitions; cannot widen to the impersonated creator
   "app/api/platform-posts/[id]/thumbnail/route.ts": "exempt: session-user self-scope (not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/portfolio/[id]/brief/route.ts": "exempt: portfolio surface (session or public-token; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
-  "app/api/portfolio/[id]/checkout/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/portfolio/[id]/claim/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/portfolio/[id]/custom-domain/route.ts": "exempt: portfolio surface (session or public-token; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/portfolio/[id]/keep/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/portfolio/[id]/keep-forever/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/portfolio/[id]/logs/route.ts": "exempt: portfolio surface (session or public-token; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/portfolio/[id]/regenerate/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/portfolio/[id]/route.ts": "exempt: portfolio surface (session or public-token; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
