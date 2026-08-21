@@ -32,7 +32,7 @@ import {
   cloneElement,
 } from "react";
 import type { ReactNode } from "react";
-import { Copy, Check, ArrowUpRight, AlertTriangle } from "lucide-react";
+import { Copy, Check, ArrowUpRight, AlertTriangle, Search } from "lucide-react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import ReactMarkdown from "react-markdown";
 import type { Components } from "react-markdown";
@@ -56,6 +56,16 @@ export interface ChatTurn {
    * had researched those sources and concluded nothing.
    */
   failed?: boolean;
+  /**
+   * This answer came from the FAST help path (POST /api/help/chat), not from
+   * corpus research. Set so the panel can offer a one-click escalation under
+   * it: routing is a guess, and the documented tie-break is to guess FAST (see
+   * lib/agent/ripple-agent-route.ts), which is only honest if the expensive
+   * path is one click away when the guess was wrong.
+   */
+  helpRouted?: boolean;
+  /** The user question that produced a `helpRouted` answer, for escalation. */
+  sourceQuestion?: string;
 }
 
 /** A single past ask as returned by GET /api/inspiration/ask. */
@@ -204,6 +214,30 @@ export function AskSuggestionChip({
     >
       <span className="min-w-0 truncate">{question}</span>
       <ArrowUpRight className="h-3 w-3 shrink-0 text-themed-dim transition-colors group-hover:text-blue-500" />
+    </button>
+  );
+}
+
+/**
+ * THE ESCALATION. Rendered under a `helpRouted` answer.
+ *
+ * Intent routing is a guess, and the tie-break is deliberately the FAST path
+ * (lib/agent/ripple-agent-route.ts) because a wrong fast answer costs a second
+ * while a wrong slow one costs minutes, money, and one of the hourly slots.
+ * That trade is only honest if the expensive path is one click away when the
+ * guess was wrong, which is this button. Hidden while a call is in flight, and
+ * for a creator with no research entitlement, so it is never a dead end.
+ */
+export function AskEscalateButton({ onEscalate }: { onEscalate: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onEscalate}
+      data-testid="ask-escalate"
+      className="inline-flex items-center gap-1.5 rounded-full border border-themed px-2.5 py-1 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+    >
+      <Search className="h-3 w-3 shrink-0" aria-hidden />
+      Research this in my niches instead
     </button>
   );
 }

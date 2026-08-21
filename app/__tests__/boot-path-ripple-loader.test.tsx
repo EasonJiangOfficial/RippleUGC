@@ -169,7 +169,6 @@ describe("Repo-wide guard — the retired loading idioms never come back", () =>
     "components/creator/PayoutInfoCard.tsx",
     "components/editor/DriveFoldersCard.tsx",
     "components/editor/EditorManager.tsx",
-    "components/help/HelpChat.tsx",
     "components/inspiration/AddToPlannerSlideout.tsx",
     "components/marketplace/InboxClient.tsx",
     "components/marketplace/ProfileEditor.tsx",
