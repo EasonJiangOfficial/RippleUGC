@@ -1,0 +1,155 @@
+/**
+ * `isAccountTokenExpired` — the ONE "is this stored credential dead?" answer.
+ *
+ * It was lifted, character for character, out of app/api/accounts/route.ts and
+ * app/api/campaigns/[id]/route.ts when a THIRD surface (the campaigns LIST
+ * route, which feeds the composer's publishing targets) needed it. Three
+ * routes now answer "can this publish?" from this one expression, and until
+ * now nothing tested the expression itself — only two of its callers, and
+ * neither of them at a boundary.
+ *
+ * The boundaries that matter and are easy to lose in a refactor:
+ *   - POST_FOR_ME rows carry a NULL `tokenExpiresAt` (PFM refreshes its own
+ *     token), so expiry is meaningless there and `needsReauthAt` is the honest
+ *     signal. A PFM row must stay healthy even with an ANCIENT expiry set.
+ *   - TikTok access tokens expire every 24h, so a direct TikTok row gets a 24h
+ *     grace window — one refresh cycle — before it is called dead.
+ *   - That window keys off `platform.toUpperCase()`; the column is upper-case
+ *     today, and a lower-case producer must not silently lose the grace.
+ */
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { addHours, subHours, subMinutes } from "date-fns";
+import { isAccountTokenExpired } from "@/lib/accounts/token-expired";
+
+const NOW = new Date("2026-08-20T12:00:00.000Z");
+
+type Account = Parameters<typeof isAccountTokenExpired>[0];
+
+function account(overrides: Partial<Account> = {}): Account {
+  return {
+    provider: "POST_FOR_ME",
+    platform: "INSTAGRAM",
+    tokenExpiresAt: null,
+    needsReauthAt: null,
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("POST_FOR_ME — needsReauthAt is the only signal", () => {
+  it("is healthy with no reauth stamp, however old the expiry column is", () => {
+    expect(
+      isAccountTokenExpired(
+        account({ tokenExpiresAt: new Date("2020-01-01T00:00:00.000Z") }),
+      ),
+    ).toBe(false);
+  });
+
+  it("is dead once the publish path stamps needsReauthAt", () => {
+    expect(
+      isAccountTokenExpired(account({ needsReauthAt: subMinutes(NOW, 1) })),
+    ).toBe(true);
+  });
+
+  it("is dead on a reauth stamp even with a FUTURE expiry", () => {
+    expect(
+      isAccountTokenExpired(
+        account({
+          needsReauthAt: subMinutes(NOW, 1),
+          tokenExpiresAt: addHours(NOW, 72),
+        }),
+      ),
+    ).toBe(true);
+  });
+});
+
+describe("direct providers — a real expiry", () => {
+  it("is healthy with no expiry recorded at all", () => {
+    expect(isAccountTokenExpired(account({ provider: "META_DIRECT" }))).toBe(
+      false,
+    );
+  });
+
+  it("is dead one minute past expiry", () => {
+    expect(
+      isAccountTokenExpired(
+        account({
+          provider: "META_DIRECT",
+          tokenExpiresAt: subMinutes(NOW, 1),
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it("is healthy AT the expiry instant — the boundary is strictly before", () => {
+    expect(
+      isAccountTokenExpired(
+        account({ provider: "META_DIRECT", tokenExpiresAt: NOW }),
+      ),
+    ).toBe(false);
+  });
+
+  it("ignores a needsReauthAt stamp it does not own", () => {
+    expect(
+      isAccountTokenExpired(
+        account({
+          provider: "YOUTUBE_DIRECT",
+          platform: "YOUTUBE",
+          needsReauthAt: subHours(NOW, 5),
+        }),
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("direct TikTok — a 24h grace window, one refresh cycle", () => {
+  const tiktok = (tokenExpiresAt: Date, platform = "TIKTOK") =>
+    isAccountTokenExpired(
+      account({ provider: "TIKTOK_DIRECT", platform, tokenExpiresAt }),
+    );
+
+  it("holds a token that expired 23h ago — inside the window", () => {
+    expect(tiktok(subHours(NOW, 23))).toBe(false);
+  });
+
+  it("still holds it at exactly 24h — the window closes strictly after", () => {
+    expect(tiktok(subHours(NOW, 24))).toBe(false);
+  });
+
+  it("calls it dead at 25h", () => {
+    expect(tiktok(subHours(NOW, 25))).toBe(true);
+  });
+
+  it("applies the window case-insensitively", () => {
+    expect(tiktok(subHours(NOW, 23), "tiktok")).toBe(false);
+    expect(tiktok(subHours(NOW, 25), "tiktok")).toBe(true);
+  });
+
+  it("does NOT extend the window to a non-TikTok platform", () => {
+    expect(
+      isAccountTokenExpired(
+        account({
+          provider: "META_DIRECT",
+          platform: "INSTAGRAM",
+          tokenExpiresAt: subHours(NOW, 23),
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it("gives a TikTok row on POST_FOR_ME no expiry opinion at all", () => {
+    expect(
+      isAccountTokenExpired(
+        account({ platform: "TIKTOK", tokenExpiresAt: subHours(NOW, 500) }),
+      ),
+    ).toBe(false);
+  });
+});
