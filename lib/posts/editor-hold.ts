@@ -86,3 +86,36 @@ export function editorHoldReason(row: EditorHoldRow): string | null {
   }
   return null;
 }
+
+/**
+ * ── THE PRECONDITION REASON 1 ALWAYS ASSUMED, NOW ENFORCED ─────────────────
+ *
+ * Reason 1 above says EDITING "is entered ONLY by HAND_OFF and
+ * REQUEST_REVISION". That was never true: `EDITING` is ALSO an ordinary
+ * planner phase (lib/planner/creative-phase.ts), and `PATCH /api/posts/[id]`
+ * accepted a phase-only change into it. So a creator who dragged a post they
+ * were cutting THEMSELVES into the Editing column got, silently:
+ *
+ *   - `/editing` listing it as "Sent to your editor", with a "Pull it back"
+ *     button for a hand-off that never happened;
+ *   - the org's editor seeing it in their queue (lib/editor/videos.ts keys on
+ *     this same column) and a "Video ready for editing" notification;
+ *   - and worst, `editorHoldReason` holding it from publishing FOREVER — the
+ *     worker returns without publishing, the row stays SCHEDULED, the
+ *     overdue-SCHEDULED cron re-enqueues it, and it hits the same hold again.
+ *
+ * The fix is to make the sentence true rather than to weaken the predicate:
+ * a plain phase change may not ENTER the hold. Every genuine hand-off still
+ * goes through `footageAction`, so nothing about the protection #1351 added
+ * changes. Re-asserting EDITING on a row that is ALREADY there is allowed —
+ * that is what a planner reorder inside the Editing group sends.
+ */
+export const EDITOR_PHASE_IS_NOT_SELF_SERVE =
+  "Send your clips to your editor to move a post into Editing. Ripple sets that phase itself when the hand-off happens.";
+
+export function entersEditorHoldWithoutHandOff(
+  nextPhase: string | null | undefined,
+  currentPhase: string | null | undefined,
+): boolean {
+  return nextPhase === EDITOR_HOLD_PHASE && currentPhase !== EDITOR_HOLD_PHASE;
+}

@@ -251,7 +251,9 @@ describe("a pill that cannot change does not pretend it can", () => {
 
     await user.click(phaseTrigger());
     await screen.findByRole("menu");
-    await user.click(screen.getByRole("menuitem", { name: /Editing/i }));
+    // NOT "Editing": that option is disabled on purpose — it is the editor
+    // hold, and only a real hand-off may enter it (lib/posts/editor-hold.ts).
+    await user.click(screen.getByRole("menuitem", { name: /Feedback/i }));
 
     await waitFor(() => {
       expect(phaseTrigger()).toBeDisabled();

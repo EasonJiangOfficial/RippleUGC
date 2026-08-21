@@ -65,7 +65,11 @@ import {
 } from "@/lib/posting/maintenance";
 import { resubmitGateFor } from "@/lib/review-link/resubmit-gate";
 import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
-import { editorHoldReason } from "@/lib/posts/editor-hold";
+import {
+  editorHoldReason,
+  entersEditorHoldWithoutHandOff,
+  EDITOR_PHASE_IS_NOT_SELF_SERVE,
+} from "@/lib/posts/editor-hold";
 import { notifyApprovalRequest } from "@/lib/messaging";
 import {
   notifyEditorsRevisionRequested,
@@ -1516,6 +1520,26 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     if (footagePlan.clearFootageApproved) {
       footageWorkflowPatch.footageApprovedAt = null;
     }
+  }
+
+  // ── A PLANNER LABEL MAY NOT FAKE A HAND-OFF ───────────────────────────────
+  // `EDITING` is both an ordinary planner phase AND the editor hold
+  // (lib/posts/editor-hold.ts). A phase-only PATCH into it produced a post that
+  // `/editing` listed as "Sent to your editor", that the org's editor saw in
+  // their queue, and that the publish worker held FOREVER — nobody had sent
+  // anything anywhere. The hold predicate is unchanged and still holds every
+  // real hand-off; only the way IN is narrowed to `footageAction`.
+  //
+  // Re-asserting EDITING on a row that is already EDITING stays allowed: that
+  // is what a planner reorder inside the Editing group sends.
+  if (
+    footageAction === undefined &&
+    entersEditorHoldWithoutHandOff(creativePhase, post.creativePhase as string)
+  ) {
+    return NextResponse.json(
+      { error: EDITOR_PHASE_IS_NOT_SELF_SERVE },
+      { status: 409 },
+    );
   }
 
   // Durable "iterations per brand" ledger (owner directive 2026-07-10): only
