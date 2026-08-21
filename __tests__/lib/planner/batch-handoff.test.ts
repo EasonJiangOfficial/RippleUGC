@@ -327,3 +327,112 @@ describe("no credit substitute crept in", () => {
     }
   });
 });
+
+/**
+ * ── Coverage round: the boundaries and hostile boards the first pass left ────
+ *
+ * Every case here is one the gate can actually meet — a board restored from
+ * storage or arriving as a client payload is not built by `assignMaterial` and
+ * carries none of its guarantees.
+ */
+describe("boundaries, exactly", () => {
+  it("a batch of exactly the item bound is allowed — the refusal is strictly over", () => {
+    const { videos, material } = board(MAX_BATCH_HANDOFF_ITEMS);
+    expect(reasonOf(OPEN, videos, material)).toBeNull();
+    expect(reasonOf(OPEN, ...(() => {
+      const b = board(MAX_BATCH_HANDOFF_ITEMS + 1);
+      return [b.videos, b.material] as const;
+    })())).toBe("TOO_MANY_VIDEOS");
+  });
+
+  it("one byte over the ceiling is refused", () => {
+    const { videos, material } = board(1, MAX_BATCH_HANDOFF_TOTAL_BYTES + 1);
+    expect(reasonOf(OPEN, videos, material)).toBe("BATCH_TOO_LARGE");
+  });
+
+  it("⛳ a quota of exactly the batch size is not a refusal, one less is", () => {
+    const { videos, material } = board(4);
+    expect(
+      reasonOf({ allowed: true, remainingPostsToday: 4 }, videos, material),
+    ).toBeNull();
+    expect(
+      reasonOf({ allowed: true, remainingPostsToday: 3 }, videos, material),
+    ).toBe("DAILY_POST_CAP");
+  });
+});
+
+describe("a board that did not come from assignMaterial", () => {
+  it("⛳ a clip with NO tray entry costs 0 bytes rather than crashing the gate", () => {
+    // A restored board can name a path whose upload never landed. The byte
+    // ceiling has to keep answering; the missing file is the uploader's
+    // problem, not a reason to refuse everything.
+    const { videos, material } = board(1);
+    videos.push({ id: "ghost", materialPaths: ["u1/edit-assets/missing.mp4"] });
+    const offer = evaluateBatchHandoff(OPEN, videos, material);
+    expect(offer.offered && offer.totalBytes).toBe(MB);
+    expect(offer.offered && offer.blocked).toBeNull();
+  });
+
+  it("the same clip listed TWICE inside ONE video is still 'in two videos'", () => {
+    // It would send the same footage twice under one name. `assignMaterial`
+    // cannot produce it; a hand-built payload can.
+    const { videos, material } = board(1);
+    const path = videos[0]!.materialPaths[0]!;
+    videos[0] = { ...videos[0]!, materialPaths: [path, path] };
+    expect(reasonOf(OPEN, videos, material)).toBe("MATERIAL_IN_TWO_VIDEOS");
+  });
+
+  it("names how many clips are doubled, not how many videos are involved", () => {
+    const { videos, material } = board(3);
+    const a = videos[0]!.materialPaths[0]!;
+    const b = videos[1]!.materialPaths[0]!;
+    videos[2] = { ...videos[2]!, materialPaths: [...videos[2]!.materialPaths, a, b] };
+    const offer = evaluateBatchHandoff(OPEN, videos, material);
+    expect(offer.offered && offer.blocked?.detail).toContain("2 clips");
+  });
+
+  it("counts every empty video, and says so in the plural", () => {
+    const { videos, material } = board(1);
+    videos.push({ id: "e1", materialPaths: [] }, { id: "e2", materialPaths: [] });
+    const offer = evaluateBatchHandoff(OPEN, videos, material);
+    expect(offer.offered && offer.blocked?.reason).toBe("VIDEO_WITHOUT_MATERIAL");
+    expect(offer.offered && offer.blocked?.detail).toContain("2 of these videos");
+  });
+});
+
+describe("results — the codes a retry must never touch", () => {
+  it("⛳ a cancelled item is never auto-retried — the creator chose it", () => {
+    const outcomes: BatchHandoffOutcome[] = [
+      { ref: "a", status: "failed", phase: "post", code: "CANCELLED", message: "Stopped" },
+      { ref: "b", status: "failed", phase: "post", code: "REFUSED", message: "Nope" },
+      { ref: "c", status: "failed", phase: "upload", code: "RATE_LIMITED", message: "429" },
+    ];
+    expect(retryableHandoffRefs(outcomes)).toEqual(["c"]);
+    expect(summarizeBatchHandoff(outcomes).retryable).toBe(1);
+  });
+
+  it("an empty batch summarises to zeroes, not to NaN", () => {
+    expect(summarizeBatchHandoff([])).toEqual({
+      total: 0,
+      created: 0,
+      failed: 0,
+      retryable: 0,
+      handedOff: 0,
+      handoffFailed: 0,
+    });
+  });
+
+  it("⛳ a batch where every post landed but NO hand-off did is not 'all sent'", () => {
+    const outcomes: BatchHandoffOutcome[] = [
+      { ref: "a", status: "created", postId: "p1", handoffFailure: "Editor busy" },
+      { ref: "b", status: "created", postId: "p2", handoffFailure: "Editor busy" },
+    ];
+    const summary = summarizeBatchHandoff(outcomes);
+    expect(summary).toMatchObject({ created: 2, handedOff: 0, handoffFailed: 2 });
+    expect(batchHandoffSummaryLine(summary)).toBe(
+      "None sent to your editor: all 2 failed.",
+    );
+    // And re-running them would mint a second post for the same clips.
+    expect(retryableHandoffRefs(outcomes)).toEqual([]);
+  });
+});
