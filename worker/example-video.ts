@@ -39,7 +39,7 @@ import { ALERT_SOURCES } from "@/lib/alerts/registry";
  * example-video jobs continue to work via RapidAPI; only the fallback path
  * is degraded.
  */
-const YT_DLP_VERSION = "2026.07.04"; // latest stable as of 2026-07-11 — https://github.com/yt-dlp/yt-dlp/releases/tag/2026.07.04
+const YT_DLP_VERSION = "2026.08.19"; // pinned yt-dlp release — MUST match worker/scrape.ts (guarded by __tests__/yt-dlp-pin-sync-guard.test.ts); latest stable, checked 2026-08-21: https://github.com/yt-dlp/yt-dlp/releases/tag/2026.08.19
 const YT_DLP_URL = `https://github.com/yt-dlp/yt-dlp/releases/download/${YT_DLP_VERSION}/yt-dlp`;
 
 function ensureYtDlpInstalled(): void {
