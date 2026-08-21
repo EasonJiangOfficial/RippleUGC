@@ -71,6 +71,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/admin/costs/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/admin/creators/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/admin/debug-requests/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
+  "app/api/admin/editors/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> lists EditorProfile applications, never any creator's connected-account data
   "app/api/admin/escrow/[brandId]/adjust/route.ts": "mutation-only (middleware-blocked)", // POST-only (the audited manual adjustment); no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/admin/escrow/[brandId]/debt/repay/route.ts": "mutation-only (middleware-blocked)", // U6 fast-follow (H12) — POST-only (brand-debt repayment); no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/admin/escrow/[brandId]/freeze/route.ts": "mutation-only (middleware-blocked)", // U6 fast-follow (H12) — POST-only; no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
@@ -136,6 +137,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/auth/resend-verification/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/auth/reset-password/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/auth/verify-email/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/become-editor/route.ts": "exempt: session-user's OWN editor application (requireSession self-scope; not resolveActingUserId)", // GET does not call resolveActingUserId -> serves the session user's own EditorProfile row; cannot widen to the impersonated creator
   "app/api/brand/alerts/[id]/dismiss/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/brand/alerts/[id]/ping-discord/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/brand/alerts/[id]/read/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
@@ -403,6 +405,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/editor/creators/[id]/stats/route.ts": "exempt: editor role surface (middleware-confined; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/editor/creators/[id]/videos/route.ts": "exempt: editor role surface (middleware-confined; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/editor/dashboard/route.ts": "exempt: editor role surface (middleware-confined; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
+  "app/api/editor/onboarding/route.ts": "exempt: editor role surface (middleware-confined; not view-as lane)", // GET does not call resolveActingUserId -> serves the session editor's own onboarding state; carries no connected-account data
   "app/api/editor/performance/route.ts": "exempt: editor role surface (middleware-confined; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/editor/planner/route.ts": "exempt: editor role surface (middleware-confined; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/editor/posts/[id]/edit-assets/route.ts": "exempt: editor role surface (middleware-confined; not view-as lane)", // GET does not call resolveActingUserId -> fences on requireEditor().creatorUserIds; carries no connected-account or platform-post data at all
