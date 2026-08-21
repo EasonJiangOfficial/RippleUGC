@@ -48,6 +48,22 @@ export type SendClipsAccessState = SendClipsAccess & {
    * column, or a failed fetch, must not silently hide a working feature.
    */
   autoEditingEnabled: boolean;
+  /**
+   * Posts this creator may still create today, or `null` for an uncapped plan.
+   *
+   * The ONE field that replaced V2's `balanceCredits` / `requiredCredits` /
+   * `creditMetered` / `trialEditsRemaining`. Main has no credit system, so the
+   * only number a batch can be priced against is the day cap
+   * (`PLAN_LIMITS[plan].postsPerDay`), and `lib/planner/batch-handoff.ts` quotes
+   * the whole batch against it BEFORE the first row is minted.
+   *
+   * ⚠️ `null` ALSO COVERS AN UNREADABLE PAYLOAD, i.e. it fails OPEN on the day
+   * cap alone. That is deliberate and it is the `autoEditingEnabled` precedent:
+   * a stale deploy that omits the key must not refuse every batch. Failing
+   * closed on the WHOLE gate is a different question and is still answered that
+   * way, by `status: "loading"` mapping to a null gate.
+   */
+  remainingPostsToday: number | null;
 };
 
 interface SharedAccess {
@@ -67,6 +83,7 @@ const LOADING: SendClipsAccessState = {
   editors: [],
   defaultEditorUserId: null,
   autoEditingEnabled: true,
+  remainingPostsToday: null,
 };
 
 /** Every assigned editor the payload names, in the server's order. */
@@ -85,6 +102,17 @@ function parseEditors(raw: unknown): AssignedEditor[] {
     });
   }
   return out;
+}
+
+/**
+ * `remainingPostsToday`, `null` for an uncapped plan AND for anything
+ * unreadable. See the field's docblock for why unreadable reads as uncapped.
+ */
+function parseRemainingPostsToday(data: unknown): number | null {
+  if (!data || typeof data !== "object") return null;
+  const raw = (data as { remainingPostsToday?: unknown }).remainingPostsToday;
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return null;
+  return Math.max(0, Math.trunc(raw));
 }
 
 /** `autoEditing.enabled`, defaulting TRUE for anything unreadable. */
@@ -178,6 +206,7 @@ function useFetchedSendClipsAccess(
           status: "ready",
           ...parseSendClips(data),
           autoEditingEnabled: parseAutoEditing(data),
+          remainingPostsToday: parseRemainingPostsToday(data),
         });
       } catch {
         if (!cancelled) {
@@ -185,6 +214,7 @@ function useFetchedSendClipsAccess(
             status: "ready",
             ...parseSendClips(null),
             autoEditingEnabled: true,
+            remainingPostsToday: null,
           });
         }
       }
@@ -220,12 +250,14 @@ export function SendClipsAccessProvider({
           status: "ready",
           ...parseSendClips(data),
           autoEditingEnabled: parseAutoEditing(data),
+          remainingPostsToday: parseRemainingPostsToday(data),
         };
       } catch {
         next = {
           status: "ready",
           ...parseSendClips(null),
           autoEditingEnabled: true,
+          remainingPostsToday: null,
         };
       }
       setStates((prev) => ({ ...prev, [key]: next }));
