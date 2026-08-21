@@ -266,6 +266,8 @@ async function toPlatforms(
 ) {
   renderComposer(campaign);
   await user.click(screen.getByRole("button", { name: /^Plan/ }));
+  // The count screen: this walk is the SINGLE flow.
+  await user.click(screen.getByRole("button", { name: /^Just one/ }));
   await user.click(advanceButton()); // reference → caption
   await user.click(advanceButton()); // caption → platforms
   expect(heading()).toBe("Where should it post?");
@@ -379,6 +381,8 @@ describe("YouTube fails the same way, so it is gated the same way", () => {
     const user = userEvent.setup();
     renderComposer(WITH_YOUTUBE);
     await user.click(screen.getByRole("button", { name: /^Plan/ }));
+    // The count screen: this walk is the SINGLE flow.
+    await user.click(screen.getByRole("button", { name: /^Just one/ }));
     await user.click(advanceButton()); // reference → caption
     fireEvent.change(screen.getByLabelText("Caption"), {
       target: { value: "morning routine" },
@@ -403,6 +407,8 @@ describe("the late guard in handleFinish no longer strands anyone", () => {
       />,
     );
     await user.click(screen.getByRole("button", { name: /^Plan/ }));
+    // The count screen: this walk is the SINGLE flow.
+    await user.click(screen.getByRole("button", { name: /^Just one/ }));
     await user.click(advanceButton());
     await user.click(advanceButton());
     await user.click(screen.getByRole("button", { name: /@writingwitheason/ }));

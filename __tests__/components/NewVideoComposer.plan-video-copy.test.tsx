@@ -66,6 +66,8 @@ describe("NewVideoComposer — Plan flow explains the missing video-upload step"
     );
 
     await user.click(screen.getByRole("button", { name: /Plan.*I need to plan it/i }));
+    // The count screen: this walk is the SINGLE flow.
+    await user.click(screen.getByRole("button", { name: /^Just one/ }));
 
     expect(await screen.findByText(COPY)).toBeInTheDocument();
   });
@@ -83,6 +85,8 @@ describe("NewVideoComposer — Plan flow explains the missing video-upload step"
     );
 
     await user.click(screen.getByRole("button", { name: /Post.*I have the video/i }));
+    // The count screen: this walk is the SINGLE flow.
+    await user.click(screen.getByRole("button", { name: /^Just one/ }));
 
     expect(await screen.findByText(/Upload the file you want Ripple to post/i)).toBeInTheDocument();
     expect(screen.queryByText(COPY)).toBeNull();

@@ -161,8 +161,17 @@ const stepHeading = () =>
 const continueButton = () =>
   screen.getByRole("button", { name: /Continue|Schedule it/ });
 
+/**
+ * Post/Plan, then "Just one".
+ *
+ * The count screen (owner, 2026-08-20: *"when I hit post or plan there should
+ * be a single video or batch video option just like v2"*) sits between the root
+ * fork and the first step. Every walk in this file is the SINGLE flow, so it
+ * answers "Just one" and everything after it is unchanged.
+ */
 async function choosePath(user: ReturnType<typeof userEvent.setup>, path: "Post" | "Plan") {
   await user.click(screen.getByRole("button", { name: new RegExp(`^${path}`) }));
+  await user.click(screen.getByRole("button", { name: /^Just one/ }));
 }
 
 describe("the campaign is the FIRST step on both paths", () => {
@@ -214,10 +223,16 @@ describe("the campaign is the FIRST step on both paths", () => {
     expect(screen.getByText("Choose a video file")).toBeTruthy();
   });
 
-  it("Back from the campaign step returns to the Post/Plan fork", async () => {
+  it("Back from the campaign step returns to the one-or-many question, then the fork", async () => {
     const user = userEvent.setup();
     renderComposer(TWO);
     await choosePath(user, "Plan");
+    // Back is the question the creator ANSWERED to get here, which is now
+    // "how many", not "post or plan".
+    await user.click(screen.getByRole("button", { name: /Back/ }));
+    expect(
+      screen.getByRole("heading", { name: "How many are you planning?" }),
+    ).toBeTruthy();
     await user.click(screen.getByRole("button", { name: /Back/ }));
     expect(
       screen.getByRole("heading", { name: "What are you making?" }),
