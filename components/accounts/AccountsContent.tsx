@@ -1387,7 +1387,7 @@ export function AccountsContent({
                 </div>
                 */}
 
-                <div className="mt-4 pt-4 border-t border-themed flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 sm:gap-3">
+                <div className="mt-4 pt-4 border-t border-themed flex flex-col sm:flex-row sm:flex-wrap sm:justify-between sm:items-center gap-2 sm:gap-3">
                   <span className="text-xs text-themed-dim truncate min-w-0">
                     Connected {format(new Date(account.createdAt), "MMM d")}
                   </span>
