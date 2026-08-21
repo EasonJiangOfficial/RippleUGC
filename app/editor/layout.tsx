@@ -20,10 +20,21 @@
  * an error card with Retry on a terminal error. A redirect fires ONLY on a
  * CONFIRMED not-impersonating result for a session that also lacks editor
  * access.
+ *
+ * ═══ THE ONBOARDING NUDGE (NOT THE GATE) ═══════════════════════════════════
+ * `requireEditor` (lib/editor/auth.ts) is the ONE enforcement point: it 403s an
+ * APPROVED self-serve editor who has not finished onboarding. This layout only
+ * SENDS them to the screen that clears it, so they land on the brief instead of
+ * on a dashboard whose every call is refused.
+ *
+ * ⚠️ IT REDIRECTS ONLY ON A DEFINITE `complete: false`. A loading, failed or
+ * absent answer renders the workspace exactly as before — the entire existing
+ * editor roster has NO `EditorProfile` row and must never see a spinner, let
+ * alone a bounce, because of a feature they were never part of.
  */
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   LayoutDashboard,
   UserCog,
@@ -46,6 +57,7 @@ import {
 } from "@/lib/editor/session";
 
 const EDITOR_HOME = "/editor/dashboard";
+const EDITOR_ONBOARDING = "/editor/onboarding";
 
 const EDITOR_NAV = [
   { name: "Dashboard", href: EDITOR_HOME, icon: LayoutDashboard },
@@ -58,6 +70,7 @@ const EDITOR_NAV = [
 export default function EditorLayout({ children }: { children: React.ReactNode }) {
   const { data: session, status } = useSession();
   const router = useRouter();
+  const pathname = usePathname();
   const { status: adminActAs, retry: retryAdminActAs } =
     useAdminImpersonationStatus();
   const user = session?.user as EditorSessionUser | undefined;
@@ -83,6 +96,38 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
     }),
     [],
   );
+
+  // null = not answered yet (loading, failed, or never asked). Only `false`
+  // moves anybody. See the docblock.
+  const [onboardingComplete, setOnboardingComplete] = useState<boolean | null>(
+    null,
+  );
+
+  useEffect(() => {
+    if (status !== "authenticated" || !isEditor) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/editor/onboarding");
+        if (!res.ok) return;
+        const body = (await res.json()) as { complete?: boolean };
+        if (!cancelled && typeof body.complete === "boolean") {
+          setOnboardingComplete(body.complete);
+        }
+      } catch {
+        // Unanswered. The workspace renders; requireEditor is still the gate.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [status, isEditor]);
+
+  useEffect(() => {
+    if (onboardingComplete !== false) return;
+    if (pathname === EDITOR_ONBOARDING) return;
+    router.replace(EDITOR_ONBOARDING);
+  }, [onboardingComplete, pathname, router]);
 
   useEffect(() => {
     if (status === "unauthenticated") {

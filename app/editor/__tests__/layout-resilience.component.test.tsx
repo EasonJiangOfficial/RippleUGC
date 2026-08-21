@@ -33,6 +33,9 @@ vi.mock("next-auth/react", () => ({
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace }),
+  // The layout reads the pathname so its onboarding nudge never redirects an
+  // editor who is ALREADY on /editor/onboarding.
+  usePathname: () => "/editor/dashboard",
 }));
 
 vi.mock("@/lib/admin/use-admin-impersonation", () => ({
