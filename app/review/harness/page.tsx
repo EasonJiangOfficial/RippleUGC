@@ -27,6 +27,11 @@ export default function HarnessIndex() {
         "Posting paused — the client gate: publish controls disabled with a visible reason, planning controls untouched (paused vs live, side by side)",
     },
     {
+      href: "/review/harness/admin-nav-badge",
+      label:
+        "System Health tab badge — nothing wrong / transient WARN / escalated WARN / CRITICAL",
+    },
+    {
       href: "/review/harness/phase-pills",
       label:
         "Planner phase pills — all six states on card + page, both themes (contrast)",

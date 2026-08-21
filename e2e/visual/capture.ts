@@ -989,6 +989,16 @@ const SURFACES: Surface[] = [
   },
   // Planner phase pills — the six-state style map, on both bases, both themes.
   // Real import of PHASE_PILL_STYLES, so it cannot drift from what ships.
+  // ═══ System Health tab badge — the four states an operator must tell apart ═══
+  // A REAL import of AdminNav. The badge previously had two states (red for an
+  // open CRITICAL/ERROR, muted for everything else), so a WARN was invisible —
+  // an 18-day stale yt-dlp pin and 422 dead-Instagram occurrences both reached
+  // nobody. The amber middle rung has to be distinguishable from BOTH the muted
+  // and the red one, in light and dark.
+  {
+    slug: "admin-nav-badge",
+    path: "/review/harness/admin-nav-badge",
+  },
   {
     slug: "phase-pills",
     path: "/review/harness/phase-pills",

@@ -101,6 +101,8 @@ export default function AdminPage() {
     warn: number;
     error: number;
     critical: number;
+    /** Open WARNs that are no longer transient — see lib/alerts/persistent-warn.ts. */
+    persistentWarn?: number;
     total: number;
   } | null>(null);
 
@@ -125,6 +127,7 @@ export default function AdminPage() {
           warn: number;
           error: number;
           critical: number;
+          persistentWarn?: number;
           total: number;
         };
         if (!cancelled) setSystemAlertCounts(json);
@@ -733,10 +736,18 @@ export default function AdminPage() {
       label: "System Health",
       icon: AlertOctagon,
       badge: systemAlertCounts?.total ?? 0,
+      // Three rungs, deliberately: RED for an active failure (critical/error),
+      // AMBER for a WARN that has stopped being transient (open >= 72 h or
+      // >= 50 occurrences — lib/alerts/persistent-warn.ts), MUTED for routine
+      // open warnings that clear themselves. Making every WARN red would put
+      // the badge permanently in alarm and hide the real ones, which is exactly
+      // how SCRAPE_PROVIDER_PAYMENT_REQUIRED got ignored 422 times.
       badgeTone:
         (systemAlertCounts?.critical ?? 0) > 0 || (systemAlertCounts?.error ?? 0) > 0
           ? "danger"
-          : "muted",
+          : (systemAlertCounts?.persistentWarn ?? 0) > 0
+            ? "warning"
+            : "muted",
     },
     { id: "edit-jobs", label: "Edit jobs", icon: Film },
   ];
