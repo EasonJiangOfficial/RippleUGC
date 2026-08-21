@@ -9,8 +9,8 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
  * leaking credentials. Instead, this lightweight client form asks the
  * creator to confirm the email the portfolio was registered with, then
  * POSTs to `/api/portfolio/[id]/keep` which validates the email matches
- * the portfolio email server-side, creates a Stripe Checkout session, and
- * returns the URL the client redirects to.
+ * the portfolio email server-side and then makes the portfolio permanent for
+ * free — it is included on every plan, so there is no payment step.
  *
  * The API endpoint is intentionally enumeration-resistant: a wrong email
  * gets the same generic "we couldn't verify" copy as a non-existent
@@ -22,7 +22,7 @@ interface KeepLiveFormProps {
   portfolioId: string;
 }
 
-type FormState = "idle" | "submitting";
+type FormState = "idle" | "submitting" | "done";
 
 export function KeepLiveForm({ portfolioId }: KeepLiveFormProps) {
   const [email, setEmail] = useState("");
@@ -33,7 +33,7 @@ export function KeepLiveForm({ portfolioId }: KeepLiveFormProps) {
     e: React.FormEvent<HTMLFormElement>,
   ): Promise<void> => {
     e.preventDefault();
-    if (state === "submitting") return;
+    if (state !== "idle") return;
     const trimmed = email.trim();
     if (!trimmed) {
       setMessage("Please enter your email.");
@@ -51,14 +51,22 @@ export function KeepLiveForm({ portfolioId }: KeepLiveFormProps) {
         },
       );
       const data = (await res.json().catch(() => ({}))) as {
-        checkoutUrl?: string;
+        granted?: boolean;
+        restored?: boolean;
+        statusUrl?: string;
         error?: string;
       };
 
-      if (res.ok && data.checkoutUrl) {
-        // The server already verified ownership + minted a Stripe session.
-        // A window.location swap keeps the user one tap away from Stripe.
-        window.location.href = data.checkoutUrl;
+      if (res.ok && data.granted) {
+        // Ownership verified and the portfolio is permanent. Send the creator
+        // to the status page the server minted a fresh MANAGE link for.
+        setState("done");
+        setMessage(
+          data.restored
+            ? "Your portfolio is yours to keep. We are putting it back online now."
+            : "Your portfolio is yours to keep, permanently.",
+        );
+        if (data.statusUrl) window.location.href = data.statusUrl;
         return;
       }
 
@@ -67,15 +75,10 @@ export function KeepLiveForm({ portfolioId }: KeepLiveFormProps) {
       if (res.status === 429) {
         setMessage("Too many attempts. Please try again in a few minutes.");
       } else if (res.status === 409) {
-        // 409 covers BOTH "already paid" and "not yet payable" (PENDING /
+        // 409 covers BOTH "already permanent" and "not ready yet" (PENDING /
         // GENERATING / GENERATION_FAILED) — prefer the server-provided
-        // message and only fall back to the paid copy when the API omits
-        // an error string.
-        setMessage(data.error ?? "This portfolio is already paid for.");
-      } else if (res.status === 503) {
-        setMessage(
-          "Checkout is temporarily unavailable. Please try again.",
-        );
+        // message and only fall back when the API omits an error string.
+        setMessage(data.error ?? "This portfolio is already yours to keep.");
       } else {
         setMessage(
           data.error ??
@@ -85,7 +88,9 @@ export function KeepLiveForm({ portfolioId }: KeepLiveFormProps) {
     } catch {
       setMessage("Network error. Please try again.");
     } finally {
-      setState("idle");
+      // A granted portfolio is navigating away; leave the form disabled so a
+      // second submit cannot fire during the redirect.
+      setState((prev) => (prev === "done" ? "done" : "idle"));
     }
   };
 
@@ -105,18 +110,18 @@ export function KeepLiveForm({ portfolioId }: KeepLiveFormProps) {
         value={email}
         onChange={(e) => setEmail(e.target.value)}
         placeholder="you@example.com"
-        disabled={state === "submitting"}
+        disabled={state !== "idle"}
         className="w-full rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2.5 text-sm outline-none focus:border-[var(--color-primary)] disabled:opacity-60"
       />
       <button
         type="submit"
-        disabled={state === "submitting"}
+        disabled={state !== "idle"}
         className="flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-[var(--color-primary-foreground)] disabled:opacity-60"
       >
         {state === "submitting" && (
           <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
         )}
-        Continue to checkout ($50)
+        Keep my portfolio
       </button>
       {message && (
         <p

@@ -4,7 +4,8 @@
  *
  * Events handled:
  *  - checkout.session.completed     → activate paid plan (subscription) OR
- *                                     mark a Portfolio PAID (one-time payment)
+ *                                     legacy Portfolio one-time payment (now
+ *                                     auto-refunded + granted free)
  *  - invoice.paid                   → renew PRO
  *  - customer.subscription.deleted  → downgrade to FREE
  *  - customer.subscription.updated  → handle plan changes / cancellations
@@ -68,9 +69,21 @@ import {
 import { handleEscrowConnectTransferReversed } from "@/lib/escrow/connect-webhook";
 
 /**
- * Handle a $50 one-time portfolio payment. Idempotent — `markPaid` no-ops if
- * `paidAt` is already set. If the portfolio was taken down, enqueue a
- * REGENERATION job so the worker redeploys it to restore the site.
+ * Handle a one-time portfolio payment.
+ *
+ * The $50 charge was removed on 2026-08-20 — no route creates a portfolio
+ * Checkout session any more. This handler is kept for exactly one cohort: a
+ * creator who was ALREADY on Stripe's hosted checkout page when that deploy
+ * landed. Their session is still live on Stripe's side, so they can still pay.
+ * `isPortfolioFreeForEmail` now answers true for everyone, so the entitled-owner
+ * branch below catches every such payment, refunds it automatically, and grants
+ * the portfolio for free with `paidAt` left null. Nobody is left charged and
+ * nobody is left with an unrestored site.
+ *
+ * Idempotent — `markPaid` no-ops if `paidAt` is already set. Historical rows
+ * that really were charged keep their `paidAt` + `stripePaymentIntentId`; we do
+ * not backfill or clear them, which is what keeps the refund/dispute matching
+ * below able to tell a real reversal from a free grant.
  */
 async function handlePortfolioPayment(
   session: Stripe.Checkout.Session,
@@ -116,9 +129,9 @@ async function handlePortfolioPayment(
 
   // A session-id mismatch with the stored `stripeCheckoutSessionId` is NOT a
   // reason to drop a genuinely-paid session: the /checkout route overwrites
-  // that column on every new Checkout attempt (checkout/route.ts:84-87), so a
-  // user who opens a second Checkout and then pays the FIRST one would have the
-  // first (paid) session rejected — silently losing a real $50 payment with no
+  // that column on every new Checkout attempt (the now-deleted checkout route), so a
+  // user who opened a second Checkout and then paid the FIRST one would have the
+  // first (paid) session rejected — silently losing a real payment with no
   // reconciliation cron. We trust the signature-verified event + paid status +
   // metadata.portfolioId binding (matched on the EVENT, not only the stored
   // session id). Log the mismatch for audit, but still honor the payment.
@@ -131,10 +144,9 @@ async function handlePortfolioPayment(
     );
   }
 
-  // Entitlement race: the owner upgraded to MAX/ADMIN AFTER opening this $50
-  // session (the upgrade doesn't pass through the portfolio routes, so the
-  // session was never cancelled). Don't keep an entitled user's money — refund
-  // it and grant the portfolio free (PAID, paidAt null) instead of markPaid.
+  // EVERY owner is entitled now, so this branch is the one that runs for an
+  // in-flight session paid after the charge was removed. Don't keep the money —
+  // refund it and grant the portfolio free (PAID, paidAt null), never markPaid.
   if (await isPortfolioFreeForEmail(existing.email)) {
     const pi =
       typeof session.payment_intent === "string"
@@ -811,7 +823,8 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
     case "checkout.session.completed": {
       const session = event.data.object as Stripe.Checkout.Session;
 
-      // Portfolio Maker — $50 one-time payment (mode: "payment").
+      // Portfolio Maker — legacy one-time payment (mode: "payment"). No route
+      // creates these any more; in-flight sessions are refunded + granted free.
       if (
         session.mode === "payment" &&
         session.metadata?.kind === "portfolio"

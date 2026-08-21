@@ -1,79 +1,89 @@
 /**
  * Portfolio plan-entitlement: who gets the Portfolio Maker for free.
  *
- * Free ONLY for a PAYING MAX subscriber (a real Stripe subscription) or an
- * ADMIN — NOT a MAX *trial*. Registration grants an immediate MAX trial, so
- * "effective MAX" would wrongly hand every trialing user a free portfolio; the
- * owner wants it free only AFTER the trial converts to a paid MAX sub.
- * Everyone else (trial-MAX, PRO, FREE, lapsed) gets the 3-day free preview and
- * then pays $50 to keep it — and can apply a Stripe coupon at that checkout
- * (allow_promotion_codes is on), which is the "unless they have a coupon" path.
+ * EVERYONE. Since 2026-08-08 the creator portfolio is included, free, on every
+ * plan — FREE, PRO, MAX, ADMIN — and for a logged-out visitor who has no Ripple
+ * account at all (the Portfolio Maker is a no-login funnel, so "no account" is
+ * the largest cohort and charging it would be exactly the payment the owner
+ * asked us to remove). Verbatim ruling:
  *
- * A portfolio is linked to its owner only by `email`, so we resolve the owning
- * User by email and check the persisted plan + subscription.
+ *   "For the free portfolio just include that in the plans. It shouldn't cost
+ *    anything. Remove the $50 or payment thing."
+ *
+ * So this is NOT "widen the waiver to PRO and MAX". It is stronger: THE CHARGE
+ * IS GONE. There is no paid tier of portfolio left to be entitled to, which is
+ * why this module no longer reads the owner's plan or subscription at all — a
+ * plan-conditional answer would be a gate, and there is no gate left. The $50
+ * Stripe Checkout that used to sit behind a `false` here is out of the tree
+ * (`app/api/portfolio/[id]/checkout` is deleted; `.../keep-forever` and
+ * `.../keep` now grant the portfolio permanently for free and never touch
+ * Stripe), and this returning an unconditional `true` is what keeps it gone.
+ *
+ * ── ALREADY-PAID ROWS ───────────────────────────────────────────────────────
+ * Portfolios bought before this change keep `paidAt` + `stripePaymentIntentId`
+ * set and stay `PAID`. Nothing here reads or clears them; they are permanent
+ * exactly like a newly-granted free one, so a customer who paid is never left
+ * worse off than a customer who did not. They also stay distinguishable from a
+ * grant, which is what keeps the refund/dispute alerting in
+ * app/api/stripe/webhook/route.ts working on historical charges. We deliberately
+ * do NOT backfill `paidAt` on a grant and do NOT delete payment history.
  */
 import { prisma } from "@/lib/prisma";
-import { isRealStripeSubscriptionId, type Plan } from "@/lib/plan";
+import type { Plan } from "@/lib/plan";
 
-/** The minimal owner shape the entitlement decision needs. */
+/**
+ * The owner shape the entitlement decision used to need. Retained because the
+ * exported decision is still a named, testable contract that call sites and
+ * tests type against — every field is now informational: NONE of them can
+ * change the answer.
+ */
 export interface PortfolioOwnerPlan {
   readonly plan: Plan;
-  /**
-   * A real Stripe subscription id ("sub_…") iff the owner is a PAYING
-   * subscriber. null (or a non-"sub_" placeholder) for trialing / free users —
-   * which is exactly how we tell a paid MAX apart from a MAX trial.
-   */
+  /** A real Stripe subscription id ("sub_…") for a paying subscriber. Unused. */
   readonly stripeSubscriptionId: string | null;
-  /** UserRole — "ADMIN" is entitled regardless of plan. */
+  /** UserRole. Unused — an ADMIN is entitled, but so is everyone else. */
   readonly adminRole: string;
 }
 
 /**
- * Pure decision: is this owner entitled to a free portfolio?
- * True for an ADMIN (by role or the internal ADMIN plan tier), or a PAYING MAX
- * subscriber — i.e. plan MAX backed by a real Stripe subscription. A MAX trial
- * (no real sub yet) is intentionally NOT free.
- */
-export function isFreePortfolioPlan(owner: PortfolioOwnerPlan): boolean {
-  if (owner.adminRole === "ADMIN" || owner.plan === "ADMIN") return true;
-  return (
-    owner.plan === "MAX" &&
-    isRealStripeSubscriptionId(owner.stripeSubscriptionId)
-  );
-}
-
-/**
- * Resolve a portfolio's owner (by email) and decide entitlement. Returns false
- * when there is no matching User (e.g. a portfolio created by a logged-out
- * visitor) — those go through the normal trial → $50 flow.
+ * Pure decision: is this owner entitled to a free portfolio? Always true.
  *
- * Matched case-INSENSITIVELY: Portfolio.email is stored lowercased but we do
- * NOT assume User.email is, so an exact-case lookup could silently miss and
- * wrongly charge a Max user. `findFirst` with `mode: "insensitive"` is correct
- * regardless of how either side is cased.
+ * Kept as a function (rather than deleted) on purpose: it is the single place a
+ * future plan gate would have to be re-introduced, and its guard test asserts
+ * `true` for every tier — so re-gating the portfolio on MAX, on a real Stripe
+ * subscription, or on anything else fails loudly instead of quietly re-charging
+ * creators. `owner` is accepted and ignored.
  */
-export async function isPortfolioFreeForEmail(email: string): Promise<boolean> {
-  // Match ALL case-insensitive variants (e.g. a stray `Alice@x.com` alongside
-  // `alice@x.com`) and treat the owner as entitled if ANY matching account is
-  // MAX/ADMIN. Erring toward "free" is the safe bias — email IS identity, so
-  // variants are the same person, and we must never wrongly charge a Max user.
-  const owners = await prisma.user.findMany({
-    where: { email: { equals: email, mode: "insensitive" } },
-    select: { plan: true, stripeSubscriptionId: true, adminRole: true },
-  });
-  return owners.some((o) => isFreePortfolioPlan(o as PortfolioOwnerPlan));
+export function isFreePortfolioPlan(owner?: PortfolioOwnerPlan): boolean {
+  void owner;
+  return true;
 }
 
 /**
- * Entitlement by portfolio id — resolves the portfolio's owner email first.
- * Used at call sites (e.g. the worker's deploy path) that have the id but not
- * the email handy.
+ * Entitlement by owner email. Always true — including for an email with no
+ * matching User row, which is the ordinary case for a portfolio created by a
+ * logged-out visitor. No DB read: there is nothing left to look up.
+ *
+ * Still `async` because every call site awaits it and the shape is the seam a
+ * future gate would use.
+ */
+export async function isPortfolioFreeForEmail(email?: string): Promise<boolean> {
+  void email;
+  return true;
+}
+
+/**
+ * Entitlement by portfolio id. True for any portfolio that actually exists.
+ *
+ * The existence check is NOT a gate — it is a precondition. The worker calls
+ * this immediately before `markPortfolioPaidFree`, which updates by id and
+ * throws on a missing row; answering `true` for an id that is not in the table
+ * would turn a deleted-mid-build portfolio into a crashed job.
  */
 export async function isPortfolioFreeForId(portfolioId: string): Promise<boolean> {
   const pf = await prisma.portfolio.findUnique({
     where: { id: portfolioId },
-    select: { email: true },
+    select: { id: true },
   });
-  if (!pf) return false;
-  return isPortfolioFreeForEmail(pf.email);
+  return pf !== null;
 }
