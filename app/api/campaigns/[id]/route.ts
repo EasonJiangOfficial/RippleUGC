@@ -511,11 +511,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
             : a.tokenExpiresAt
               ? differenceInDays(a.tokenExpiresAt, new Date())
               : null,
-        // Post for Me -> Outstand cutover: this row is stored against the
-        // OLD provider while new connections go elsewhere, so it cannot
-        // publish until its owner reconnects it. Per-account, not global —
-        // see lib/accounts/provider-cutover.ts. Always false before the
-        // cutover.
+        // Aggregator cutover: this row is stored against an aggregator that
+        // is NOT the one new connections go to, so it cannot publish until
+        // its owner reconnects it. Per-account, not global, and symmetric in
+        // both directions — see lib/accounts/provider-cutover.ts.
         needsProviderReconnect: accountNeedsProviderReconnect(
           a.provider,
           campaignCutoverActive,

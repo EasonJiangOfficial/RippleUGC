@@ -25,12 +25,11 @@
  * HOW IT DECIDES WHO SEES IT
  * ──────────────────────────
  * `cutover` is a SERVER-read prop threaded from app/layout.tsx
- * (lib/accounts/provider-cutover.ts#isProviderCutoverActive). Before the
- * cutover it is false and this component returns null immediately — no render
- * AND no network call, so the notice is genuinely inert in today's production
- * state rather than merely hidden.
+ * (lib/accounts/provider-cutover.ts#isProviderCutoverActive). It is a cheap
+ * pre-gate: false means no aggregator other than the active one exists at all,
+ * and this component returns null immediately — no render AND no network call.
  *
- * After the cutover it reads the creator's OWN accounts from `/api/accounts`
+ * Otherwise it reads the creator's OWN accounts from `/api/accounts`
  * (the same endpoint components/dashboard/ExpiredTokenBanner.tsx uses) and
  * counts the rows the server marked `needsProviderReconnect`. A creator who
  * has already reconnected has no such rows and sees nothing; a creator with no
@@ -73,7 +72,7 @@ export function ReconnectAccountsBanner({ cutover }: { cutover: boolean }) {
   const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
-    // Before the cutover there is nothing to ask for, so don't even fetch.
+    // Nothing can be stale, so don't even fetch.
     if (!cutover) return;
     let cancelled = false;
     fetch("/api/accounts")

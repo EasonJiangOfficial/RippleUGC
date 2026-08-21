@@ -153,3 +153,49 @@ describe("direct TikTok — a 24h grace window, one refresh cycle", () => {
     ).toBe(false);
   });
 });
+
+/**
+ * THE BLIND SPOT (2026-08-20). OUTSTAND stores a placeholder token exactly
+ * like POST_FOR_ME does, so `tokenExpiresAt` is null for it too. While line 29
+ * read `provider === "POST_FOR_ME"` an Outstand row fell through to the
+ * expiry branch, found nothing, and reported HEALTHY — green badge, still
+ * selectable in the composer, failing only at publish time. Nine live accounts
+ * were in that state. lib/providers/outstand-reconcile.ts genuinely stamps
+ * `needsReauthAt` from the `account.token_expired` webhook; nothing read it.
+ */
+describe("OUTSTAND — a placeholder token, same rules as POST_FOR_ME", () => {
+  const outstand = (overrides: Partial<Account> = {}) =>
+    isAccountTokenExpired(account({ provider: "OUTSTAND", ...overrides }));
+
+  it("is dead once the Outstand webhook stamps needsReauthAt", () => {
+    expect(outstand({ needsReauthAt: subMinutes(NOW, 1) })).toBe(true);
+  });
+
+  it("is dead on a reauth stamp even with a FUTURE expiry column", () => {
+    expect(
+      outstand({
+        needsReauthAt: subMinutes(NOW, 1),
+        tokenExpiresAt: addHours(NOW, 72),
+      }),
+    ).toBe(true);
+  });
+
+  it("is healthy with no reauth stamp, however old the expiry column is", () => {
+    expect(
+      outstand({ tokenExpiresAt: new Date("2020-01-01T00:00:00.000Z") }),
+    ).toBe(false);
+  });
+
+  it("gets no TikTok grace window — the column is meaningless for it", () => {
+    expect(outstand({ platform: "TIKTOK", tokenExpiresAt: subHours(NOW, 500) })).toBe(
+      false,
+    );
+    expect(
+      outstand({
+        platform: "TIKTOK",
+        tokenExpiresAt: subHours(NOW, 500),
+        needsReauthAt: subMinutes(NOW, 1),
+      }),
+    ).toBe(true);
+  });
+});

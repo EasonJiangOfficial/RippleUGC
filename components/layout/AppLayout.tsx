@@ -50,8 +50,9 @@ export const AppLayout = ({
   postingPaused?: boolean;
   /** Server-read `NON_ADMIN_PROVIDER` cutover state (app/layout.tsx, via
    * lib/accounts/provider-cutover.ts). Drives the shell-wide "reconnect your
-   * accounts" notice; see components/ReconnectAccountsBanner.tsx. False in
-   * today's production state, so the notice neither renders nor fetches. */
+   * accounts" notice; see components/ReconnectAccountsBanner.tsx. A cheap
+   * pre-gate only: the banner still shows nothing unless the creator's OWN
+   * accounts come back marked `needsProviderReconnect`. */
   providerCutover?: boolean;
 }) => {
   const { data: session, status } = useSession();

@@ -37,6 +37,7 @@ import {
   isSessionInvalidatedMessage,
 } from "@/lib/posts/session-invalidated";
 import { formatHandle } from "@/lib/platform-display";
+import { holdsPlaceholderToken } from "@/lib/providers/placeholder-token";
 
 /**
  * Stamp `needsReauthAt = now()` on `connectedAccountId` when `failureText`
@@ -110,19 +111,21 @@ const REAUTH_PLATFORM_LABELS: Record<string, string> = {
  * paths and kept showing a generic, occasionally-misleading "Expired" for
  * both classes until this fix).
  *
- * POST_FOR_ME: PFM auto-refreshes the underlying OAuth token transparently,
- * so a flagged PFM row (tokenExpired driven by needsReauthAt — health-sweep
- * #40) is NEVER an actual token expiry — it's a dead refresh token, revoked
- * permission, or invalidated session. "Token Expired" would be misleading
- * (and gives the creator no explanation of what to do); name the actual
- * state instead.
+ * Placeholder-token providers (POST_FOR_ME, OUTSTAND — see
+ * lib/providers/placeholder-token.ts): the aggregator auto-refreshes the
+ * underlying OAuth token transparently, so a flagged row (tokenExpired driven
+ * by needsReauthAt) is NEVER an actual token expiry — it's a dead refresh
+ * token, revoked permission, or invalidated session. "Token Expired" would be
+ * misleading (and gives the creator no explanation of what to do); name the
+ * actual state instead. Keyed off the shared predicate rather than a
+ * `=== "POST_FOR_ME"` literal, which gave OUTSTAND rows the wrong copy.
  * Direct-provider accounts (META_DIRECT/TIKTOK_DIRECT/YOUTUBE_DIRECT): the
  * flag reflects a real `tokenExpiresAt`-based expiry (see
  * app/api/accounts/route.ts / app/api/campaigns/[id]/route.ts), so the
  * literal label is accurate.
  */
 export function reconnectBadgeLabel(provider: string): string {
-  return provider === "POST_FOR_ME" ? "Needs Reconnect" : "Token Expired";
+  return holdsPlaceholderToken(provider) ? "Needs Reconnect" : "Token Expired";
 }
 
 export function reauthActionMessage(
