@@ -40,8 +40,15 @@
  * held at an editor; it does not know this module exists and must not learn.
  * An escalation is a message to a human, not a lock on a row.
  */
-import { Prisma } from "@prisma/client";
-import type { EditorEscalation } from "@prisma/client";
+/**
+ * TYPE-ONLY, and it has to stay that way. `components/editor/EscalationInbox.tsx`
+ * is a "use client" component that imports this module for the status
+ * allowlist, so a VALUE import of `@prisma/client` here would drag the Prisma
+ * runtime into the browser bundle. Everything below is either a type or plain
+ * data, and {@link isDuplicateEscalation} duck-types the error instead of
+ * reaching for `Prisma.PrismaClientKnownRequestError`.
+ */
+import type { EditorEscalation, Prisma } from "@prisma/client";
 
 // ─── The allowlists (plain Strings in the DB, on purpose) ────────────────────
 
@@ -159,14 +166,16 @@ export function escalationCreateData(
 
 /** A P2002 on `EditorEscalation_dedupeKey_key`, and no other unique index. */
 export function isDuplicateEscalation(err: unknown): boolean {
+  // Duck-typed rather than `instanceof Prisma.PrismaClientKnownRequestError`,
+  // for the bundle reason at the top of this file — and it is not a weakening:
+  // a real `PrismaClientKnownRequestError` carries `code` and `meta` exactly
+  // like the `{ code, meta }` shape a test mock raises, which is why the repo's
+  // other P2002 helpers (lib/platform-org.ts) already read it this way.
   const code =
-    err instanceof Prisma.PrismaClientKnownRequestError
-      ? err.code
-      : typeof err === "object" && err !== null && "code" in err
-        ? (err as { code?: unknown }).code
-        : undefined;
+    typeof err === "object" && err !== null && "code" in err
+      ? (err as { code?: unknown }).code
+      : undefined;
   if (code !== "P2002") return false;
-  // Duck-typed like the repo's other P2002 helpers (lib/editor/revisions.ts):
   // Postgres surfaces `meta.target` as either the column list or the
   // constraint name, and both spell out `dedupeKey`.
   const target = (err as { meta?: { target?: unknown } }).meta?.target;
