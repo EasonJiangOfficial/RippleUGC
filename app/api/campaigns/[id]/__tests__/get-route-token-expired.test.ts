@@ -197,3 +197,68 @@ describe("GET /api/campaigns/[id] — excludes soft-disconnected accounts", () =
     });
   });
 });
+
+/**
+ * RETIRED PROVIDERS (2026-08-20). The campaign DETAIL page is the third
+ * consumer of `isAccountTokenExpired` and the one that draws the "Needs
+ * Reconnect" badge and the Reconnect button next to each account. The other
+ * two consumers (app/api/accounts/route.ts, GET /api/campaigns) got a retired
+ * -provider test with the change; this one did not, so nothing proved the
+ * badge actually lights up for the four creators still on OUTSTAND.
+ *
+ * An OUTSTAND row is dead BY DEFINITION, not because a failure was observed,
+ * so unlike a live-aggregator row it must flag with `needsReauthAt` still
+ * null — which is exactly the state all ten production rows are in.
+ */
+function outstandAccount(overrides: Record<string, unknown> = {}) {
+  return pfmAccount({ id: "acct-outstand", provider: "OUTSTAND", ...overrides });
+}
+
+describe("GET /api/campaigns/[id] — a retired provider is dead by definition", () => {
+  async function tokenExpiredById(accounts: unknown[]) {
+    mocks.prisma.campaign.findFirst.mockResolvedValue(
+      baseCampaign({ connectedAccounts: accounts }),
+    );
+    const res = await GET(
+      new NextRequest(`http://localhost/api/campaigns/${CAMPAIGN_ID}`),
+      params(),
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    return Object.fromEntries(
+      body.connectedAccounts.map((a: { id: string; tokenExpired: boolean }) => [
+        a.id,
+        a.tokenExpired,
+      ]),
+    ) as Record<string, boolean>;
+  }
+
+  it("flags an OUTSTAND account with NO observed failure", async () => {
+    const byId = await tokenExpiredById([
+      outstandAccount({ needsReauthAt: null }),
+    ]);
+    expect(byId["acct-outstand"]).toBe(true);
+  });
+
+  it("flags it however healthy its timestamp columns look", async () => {
+    const byId = await tokenExpiredById([
+      outstandAccount({
+        needsReauthAt: null,
+        tokenExpiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24 * 365),
+      }),
+    ]);
+    expect(byId["acct-outstand"]).toBe(true);
+  });
+
+  it("does NOT drag a healthy live-aggregator row in the same campaign down with it", async () => {
+    // The 503-row guard, at the surface a creator actually looks at: every
+    // creator on POST_FOR_ME would otherwise get a Reconnect button they
+    // cannot act on.
+    const byId = await tokenExpiredById([
+      outstandAccount({ needsReauthAt: null }),
+      pfmAccount({ id: "acct-pfm", needsReauthAt: null }),
+    ]);
+    expect(byId["acct-outstand"]).toBe(true);
+    expect(byId["acct-pfm"]).toBe(false);
+  });
+});

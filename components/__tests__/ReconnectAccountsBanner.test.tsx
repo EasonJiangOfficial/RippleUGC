@@ -18,7 +18,7 @@
  *      PostingPausedBanner's separate state).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { ReconnectAccountsBanner } from "@/components/ReconnectAccountsBanner";
 
 vi.mock("next/link", () => ({
@@ -228,5 +228,137 @@ describe("platform naming", () => {
     expect(text).toContain("TikTok and YouTube");
     expect(text).not.toContain("Tiktok");
     expect(text).not.toContain("Youtube");
+  });
+});
+
+/**
+ * THE NEW COPY (2026-08-20). Two different classes of row now reach this
+ * banner — a RETIRED-provider row (OUTSTAND, dead because we stopped
+ * publishing through it) and a live-aggregator or direct row (dead because a
+ * credential actually broke) — so the old sentence, "that connection stopped
+ * working", is false for half of them. The copy names the CONSEQUENCE
+ * instead, and it has to do so in both the singular and the plural branch.
+ */
+describe("copy after the retired-provider change", () => {
+  it("does not claim the connection 'stopped working' — false for a retired row", async () => {
+    mockAccounts([{ id: "a1", platform: "INSTAGRAM", tokenExpired: true }]);
+    render(<ReconnectAccountsBanner />);
+    const text = (await screen.findByTestId(TESTID)).textContent ?? "";
+    expect(text).not.toMatch(/stopped working/i);
+  });
+
+  it("names the consequence in the singular", async () => {
+    mockAccounts([{ id: "a1", platform: "INSTAGRAM", tokenExpired: true }]);
+    render(<ReconnectAccountsBanner />);
+    const text = (await screen.findByTestId(TESTID)).textContent ?? "";
+    expect(text).toContain("We cannot publish to it until you connect it again.");
+  });
+
+  it("names the consequence in the plural too", async () => {
+    // The plural branch is a SEPARATE string literal, so it can rot on its own
+    // — and four creators have several retired rows each, which makes plural
+    // the common case for this change rather than the rare one.
+    mockAccounts([
+      { id: "a1", platform: "INSTAGRAM", tokenExpired: true },
+      { id: "a2", platform: "TIKTOK", tokenExpired: true },
+    ]);
+    render(<ReconnectAccountsBanner />);
+    const text = (await screen.findByTestId(TESTID)).textContent ?? "";
+    expect(text).toContain(
+      "We cannot publish to them until you connect them again.",
+    );
+  });
+
+  it("enumerates what is NOT affected instead of a vague reassurance", async () => {
+    // "Everything else stays exactly as it is" was unfalsifiable. The publish
+    // path never reads this predicate, so the specific list is a claim we can
+    // and do verify (worker/index.ts, lib/posts/retry-publish.ts).
+    mockAccounts([{ id: "a1", platform: "INSTAGRAM", tokenExpired: true }]);
+    render(<ReconnectAccountsBanner />);
+    const text = (await screen.findByTestId(TESTID)).textContent ?? "";
+    for (const promise of [
+      "campaigns",
+      "drafts",
+      "scheduled posts",
+      "published videos",
+      "earnings",
+    ]) {
+      expect(text.toLowerCase()).toContain(promise);
+    }
+    expect(text).not.toMatch(/everything else stays/i);
+  });
+});
+
+/**
+ * COUNTING AND LISTING. The headline interpolates a COUNT of stale rows and a
+ * DEDUPED list of platforms, which are two different numbers. Retiring a whole
+ * provider is what makes them diverge in production: the ten OUTSTAND rows sit
+ * across four creators, several of whom hold more than one account on the same
+ * platform.
+ */
+describe("the headline count and platform list", () => {
+  it("counts ROWS but lists each platform once", async () => {
+    mockAccounts([
+      { id: "a1", platform: "INSTAGRAM", tokenExpired: true },
+      { id: "a2", platform: "INSTAGRAM", tokenExpired: true },
+    ]);
+    render(<ReconnectAccountsBanner />);
+    const text = (await screen.findByTestId(TESTID)).textContent ?? "";
+    expect(text).toContain("Reconnect your 2 social accounts (Instagram).");
+  });
+
+  it("joins three or more platforms with commas and a final 'and'", async () => {
+    mockAccounts([
+      { id: "a1", platform: "INSTAGRAM", tokenExpired: true },
+      { id: "a2", platform: "TIKTOK", tokenExpired: true },
+      { id: "a3", platform: "YOUTUBE", tokenExpired: true },
+    ]);
+    render(<ReconnectAccountsBanner />);
+    const text = (await screen.findByTestId(TESTID)).textContent ?? "";
+    expect(text).toContain("Instagram, TikTok, and YouTube");
+  });
+
+  it("title-cases an unmapped platform rather than shouting the enum", async () => {
+    mockAccounts([{ id: "a1", platform: "SNAPCHAT", tokenExpired: true }]);
+    render(<ReconnectAccountsBanner />);
+    const text = (await screen.findByTestId(TESTID)).textContent ?? "";
+    expect(text).toContain("Reconnect your Snapchat account.");
+  });
+});
+
+/**
+ * WHO IS COUNTED. `tokenExpired === true` is a strict identity check on a
+ * field the API may or may not send. Loosening it to a truthy test would put
+ * this banner in front of every creator with a connected account, which is the
+ * failure mode #1396 already shipped once.
+ */
+describe("which rows count as stale", () => {
+  it("ignores a row with no tokenExpired field at all", async () => {
+    mockAccounts([{ id: "a1", platform: "INSTAGRAM" }]);
+    const { container } = render(<ReconnectAccountsBanner />);
+    await waitFor(() => expect(global.fetch).toHaveBeenCalled());
+    expect(container.firstChild).toBeNull();
+  });
+
+  it("ignores a truthy-but-not-true value", async () => {
+    mockAccounts([
+      { id: "a1", platform: "INSTAGRAM", tokenExpired: "true" },
+      { id: "a2", platform: "TIKTOK", tokenExpired: 1 },
+    ]);
+    const { container } = render(<ReconnectAccountsBanner />);
+    await waitFor(() => expect(global.fetch).toHaveBeenCalled());
+    expect(container.firstChild).toBeNull();
+  });
+});
+
+describe("dismissal", () => {
+  it("hides the banner for the rest of the page view", async () => {
+    mockAccounts([{ id: "a1", platform: "INSTAGRAM", tokenExpired: true }]);
+    render(<ReconnectAccountsBanner />);
+    await screen.findByTestId(TESTID);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Dismiss reconnect notice" }),
+    );
+    await waitFor(() => expect(screen.queryByTestId(TESTID)).toBeNull());
   });
 });
