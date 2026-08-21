@@ -89,14 +89,22 @@ afterEach(() => {
 
 describe("GET /api/accounts — health does NOT depend on NON_ADMIN_PROVIDER", () => {
   for (const active of [undefined, "POST_FOR_ME", "OUTSTAND"]) {
-    it(`a healthy OUTSTAND account is healthy with NON_ADMIN_PROVIDER=${active ?? "unset"}`, async () => {
+    /**
+     * OUTSTAND IS RETIRED (2026-08-20). This case used to expect `false`: an
+     * unflagged OUTSTAND row was "healthy until proven otherwise". We no
+     * longer publish through Outstand and its code is being removed, so the
+     * row is dead and its owner needs to reconnect. What the ENV VAR cannot
+     * do is still the point of this loop — the answer is `true` for all three
+     * settings, decided by the stored provider, never by NON_ADMIN_PROVIDER.
+     */
+    it(`a retired OUTSTAND account is flagged with NON_ADMIN_PROVIDER=${active ?? "unset"}`, async () => {
       if (active === undefined) delete process.env[ENV];
       else process.env[ENV] = active;
       mockFindMany.mockResolvedValue([
         baseAccount({ provider: "OUTSTAND", needsReauthAt: null }),
       ]);
       const [acc] = await invoke();
-      expect(acc.tokenExpired).toBe(false);
+      expect(acc.tokenExpired).toBe(true);
     });
 
     it(`a healthy POST_FOR_ME account is healthy with NON_ADMIN_PROVIDER=${active ?? "unset"}`, async () => {
@@ -146,13 +154,31 @@ describe("GET /api/accounts — an OBSERVED credential failure does flag it", ()
   it("decides per account, not per request", async () => {
     delete process.env[ENV];
     mockFindMany.mockResolvedValue([
-      baseAccount({ id: "dead", provider: "OUTSTAND", needsReauthAt: dead }),
-      baseAccount({ id: "live", provider: "OUTSTAND", needsReauthAt: null }),
+      baseAccount({ id: "dead", provider: "POST_FOR_ME", needsReauthAt: dead }),
+      baseAccount({ id: "live", provider: "POST_FOR_ME", needsReauthAt: null }),
     ]);
     const accounts = await invoke();
     expect(
       Object.fromEntries(accounts.map((a) => [a.id, a.tokenExpired])),
     ).toEqual({ dead: true, live: false });
+  });
+
+  /**
+   * The creator-facing shape of the retirement: a user holding one OUTSTAND
+   * row and one healthy POST_FOR_ME row gets exactly one flagged account, so
+   * the banner names the right connection and the healthy one stays
+   * selectable in the composer.
+   */
+  it("flags the retired row and leaves the live one alone in the same response", async () => {
+    delete process.env[ENV];
+    mockFindMany.mockResolvedValue([
+      baseAccount({ id: "outstand", provider: "OUTSTAND", needsReauthAt: null }),
+      baseAccount({ id: "pfm", provider: "POST_FOR_ME", needsReauthAt: null }),
+    ]);
+    const accounts = await invoke();
+    expect(
+      Object.fromEntries(accounts.map((a) => [a.id, a.tokenExpired])),
+    ).toEqual({ outstand: true, pfm: false });
   });
 
   it("leaves direct-provider accounts on their own expiry rule", async () => {

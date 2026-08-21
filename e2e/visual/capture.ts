@@ -499,6 +499,27 @@ const SURFACES: Surface[] = [
     slug: "account-reconnect-banner",
     path: "/review/harness/account-reconnect-banner",
   },
+  // ── Outstand retired (2026-08-20) ────────────────────────────────────────
+  // Both halves of the proof. `settleMs` covers the banner's own
+  // /api/accounts fetch → setState → first paint; `networkidle` cannot see it
+  // because the fetch is stubbed client-side and never hits the network.
+  // The ABSENT surface matters as much as the PRESENT one: retiring a
+  // provider must not start showing a notice to creators who never used it.
+  {
+    slug: "outstand-reconnect-banner",
+    path: "/review/harness/outstand-reconnect-banner",
+    settleMs: 500,
+  },
+  {
+    slug: "outstand-reconnect-banner-absent",
+    path: "/review/harness/outstand-reconnect-banner-absent",
+    settleMs: 500,
+  },
+  {
+    slug: "outstand-accounts-card",
+    path: "/review/harness/outstand-accounts-card",
+    settleMs: 800,
+  },
   // "Trending Now" after the popular-creators-only ruling. `settleMs` covers
   // the section's own fetch → setState → first paint.
   { slug: "trending-now", path: "/review/harness/trending-now", settleMs: 500 },

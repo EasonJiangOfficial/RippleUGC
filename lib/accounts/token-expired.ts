@@ -31,9 +31,30 @@
  * ConnectedAccount.provider, never on the env var, so ten live OUTSTAND rows
  * publish perfectly well while the default points at Post for Me. Deleted
  * 2026-08-20; do not reintroduce a provider-mismatch predicate here.
+ *
+ * RETIRED PROVIDERS (2026-08-20). Outstand is no longer a publishing provider
+ * and its code is being removed. Ten live OUTSTAND rows across four creators
+ * still exist, so those creators are told to reconnect BEFORE the removal
+ * lands, rather than discovering it as a publish failure afterwards. A
+ * retired provider is dead by definition, so it does not wait for an OBSERVED
+ * failure (`needsReauthAt`) the way a live aggregator does.
+ *
+ * This is UI-only. The publish path never consults this predicate: the
+ * worker's per-target loop gates on `disconnectedAt` and `tokenExpiresAt`
+ * (worker/index.ts), and `retryPublishTarget`'s terminal precheck reads the
+ * `needsReauthAt` COLUMN (lib/posts/retry-publish.ts:156), which this does not
+ * write. Already-scheduled posts against these accounts keep publishing
+ * exactly as before; only new composer selection is blocked.
  */
 import { addHours, isBefore } from "date-fns";
 import { holdsPlaceholderToken } from "@/lib/providers/placeholder-token";
+
+/**
+ * Providers we have STOPPED publishing through. Every stored row against one
+ * is dead regardless of what its timestamps say. Remove a name from here only
+ * when the provider comes back, never to quieten the banner.
+ */
+const RETIRED_PROVIDERS: readonly string[] = ["OUTSTAND"];
 
 export function isAccountTokenExpired(account: {
   provider: string;
@@ -41,6 +62,7 @@ export function isAccountTokenExpired(account: {
   tokenExpiresAt: Date | null;
   needsReauthAt: Date | null;
 }): boolean {
+  if (RETIRED_PROVIDERS.includes(account.provider)) return true;
   if (holdsPlaceholderToken(account.provider))
     return account.needsReauthAt != null;
   if (!account.tokenExpiresAt) return false;

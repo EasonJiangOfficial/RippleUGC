@@ -98,10 +98,24 @@ afterEach(() => {
 });
 
 describe("GET /api/campaigns — staleness the composer can filter on", () => {
-  it("leaves a HEALTHY account on a non-default aggregator selectable", async () => {
-    // The #1396 regression: with NON_ADMIN_PROVIDER=POST_FOR_ME the ten live
-    // OUTSTAND rows were flagged, which made them unselectable in the
-    // composer. They publish fine.
+  it("leaves a HEALTHY account on the LIVE aggregator selectable", async () => {
+    // The #1396 regression, narrowed: flagging must never be decided by
+    // NON_ADMIN_PROVIDER. A healthy POST_FOR_ME row stays selectable whatever
+    // the env var says. (The OUTSTAND half of this case moved below — that
+    // provider is now retired, so its rows ARE flagged, by the stored
+    // provider and still not by the env var.)
+    process.env[ENV] = "OUTSTAND";
+    campaignFindManyMock.mockResolvedValue([
+      campaignWith([
+        account({ id: "pfm", provider: "POST_FOR_ME", needsReauthAt: null }),
+      ]),
+    ]);
+    const [c] = await invoke();
+    const byId = Object.fromEntries(c.connectedAccounts.map((a) => [a.id, a]));
+    expect(byId.pfm.tokenExpired).toBe(false);
+  });
+
+  it("flags a RETIRED-provider account even with no observed failure", async () => {
     process.env[ENV] = "POST_FOR_ME";
     campaignFindManyMock.mockResolvedValue([
       campaignWith([
@@ -111,7 +125,7 @@ describe("GET /api/campaigns — staleness the composer can filter on", () => {
     ]);
     const [c] = await invoke();
     const byId = Object.fromEntries(c.connectedAccounts.map((a) => [a.id, a]));
-    expect(byId.outstand.tokenExpired).toBe(false);
+    expect(byId.outstand.tokenExpired).toBe(true);
     expect(byId.pfm.tokenExpired).toBe(false);
   });
 
