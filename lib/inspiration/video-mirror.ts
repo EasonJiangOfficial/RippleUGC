@@ -525,10 +525,17 @@ const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
  * There used to be a yt-dlp-subprocess fallback rung here. It is GONE —
  * owner ruling 2026-07-25: "for tiktok scraping I dont need the backup with
  * the proxy get rid it if for all cases and just use rapidapi." No TikTok
- * code path anywhere in this codebase depends on yt-dlp or
+ * code path in THIS module depends on yt-dlp or
  * `SCRAPE_PROXY_URL`/`SCRAPE_PROXY_URLS` any more (see
  * lib/scrape/fetch-single-video.ts's module doc for the other half of that
- * cleanup). A RapidAPI failure is now a genuine, honest, terminal-for-this-
+ * cleanup).
+ *
+ * ⚠️ CORRECTION (2026-08-21): this used to claim NO TikTok code path anywhere
+ * still depended on yt-dlp. The purge missed
+ * `lib/transcription.ts#downloadViaYtDlp` and every TikTok transcript failed
+ * in production as a result. That file now resolves TikTok bytes through
+ * {@link resolveTikTokPlayableUrl} exactly like this module does, keeping
+ * yt-dlp only as a last rung for Instagram/YouTube. A RapidAPI failure is now a genuine, honest, terminal-for-this-
  * attempt failure — see {@link isTerminalMirrorFailure} and the play route's
  * `tiktok-mirror-failed` copy, which no longer implies a second engine is
  * about to be tried.

@@ -7,10 +7,15 @@
  * onto different tables.
  *
  * Split out of app/api/transcribe/route.ts so the HEAVY path — resolving a
- * pasted-link's direct media URL via the `yt-dlp` binary, downloading the
- * video, and sending it to Groq Whisper — can run on the Railway SCRAPE
- * worker (which installs yt-dlp) instead of on Vercel serverless (which has
- * no yt-dlp binary, so pasted-link refs with mediaUrl=null always failed).
+ * pasted-link's direct media URL, downloading the video, and sending it to
+ * Groq Whisper — can run on the Railway SCRAPE worker instead of on Vercel
+ * serverless (which has no yt-dlp binary, so pasted-link refs with
+ * mediaUrl=null always failed).
+ *
+ * The resolve step is PER-PLATFORM, and the order matters: TikTok goes
+ * through RapidAPI tiktok-api23 (see `downloadTikTokViaRapidApi` — yt-dlp
+ * cannot reach TikTok from a datacenter IP), Instagram and YouTube keep
+ * yt-dlp.
  *
  * The Next.js route keeps only the inline fast path (a working mediaUrl that
  * downloads to real bytes on Vercel) and otherwise enqueues a worker job that
@@ -29,6 +34,12 @@ import {
   saveCachedTranscript,
 } from "@/lib/inspiration/transcript-lookup";
 import { reserveTranscriptionBudget } from "@/lib/transcribe-budget";
+import { resolveTikTokPlayableUrl } from "@/lib/scrape/tiktok-inspiration";
+import {
+  isMirrorableTikTokPageUrl,
+  TIKTOK_RESOLVE_ATTEMPTS,
+  TIKTOK_RESOLVE_RETRY_DELAY_MS,
+} from "@/lib/inspiration/video-mirror";
 import { NOMINAL_ASR_SEC } from "@/lib/inspiration/asr-budget";
 
 /**
@@ -364,12 +375,27 @@ export async function transcribeFromMedia(
     videoBuffer = await downloadMediaBytes(video.mediaUrl);
   }
 
+  // 1b) TikTok ONLY — resolve directly-fetchable bytes via RapidAPI. Sits
+  //     AHEAD of the yt-dlp rung because yt-dlp cannot reach TikTok from the
+  //     worker's datacenter IP at all; see downloadTikTokViaRapidApi.
+  if (!videoBuffer && video.postUrl && isMirrorableTikTokPageUrl(video.postUrl)) {
+    videoBuffer = await downloadTikTokViaRapidApi(video.postUrl);
+  }
+
   // 2) Fall back to letting yt-dlp DOWNLOAD the video from the post page.
-  //    NOT `--get-url` + a manual fetch: a bare fetch of TikTok's resolved CDN
-  //    link 403s (the CDN requires the Referer/headers yt-dlp itself sends), so
-  //    that old path silently failed EVERY TikTok transcription regardless of
-  //    IP. Having yt-dlp download the file applies the correct per-platform
-  //    headers/cookies + ffmpeg merge — the robust path for TikTok/IG/YouTube.
+  //    NOT `--get-url` + a manual fetch: a bare fetch of a resolved CDN link
+  //    403s (the CDN requires the Referer/headers yt-dlp itself sends), so that
+  //    old path silently failed regardless of IP. Having yt-dlp download the
+  //    file applies the correct per-platform headers/cookies + ffmpeg merge —
+  //    the robust path for Instagram and YouTube.
+  //
+  //    TikTok reaches this rung only after 1b above has already failed, and it
+  //    will almost certainly fail here too: yt-dlp works against TikTok ONLY
+  //    from a residential IP (verified 2026-08-21 — the pinned binary
+  //    downloads this repo's reported failing URL fine from a laptop), and the
+  //    residential proxy it used to ride is gone by owner decision. It is kept
+  //    as a last rung rather than skipped because it costs nothing when 1b
+  //    succeeded and it still covers local/dev runs on a residential network.
   if (!videoBuffer && video.postUrl) {
     videoBuffer = await downloadViaYtDlp(video.postUrl);
   }
@@ -433,6 +459,79 @@ export async function transcribeFromMedia(
   await saveCachedTranscript(video.postUrl, transcript, referenceType, videoId);
 
   return transcript;
+}
+
+/**
+ * TikTok ONLY: download the video's bytes via RapidAPI `tiktok-api23`, the
+ * SAME single strategy first-play mirroring already uses successfully in
+ * production (lib/inspiration/video-mirror.ts#mirrorTikTokVideoToStorage).
+ *
+ * ## Why this rung has to exist, ahead of yt-dlp
+ *
+ * The 2026-07-25 owner ruling removed every TikTok route into yt-dlp because
+ * that path only ever worked behind the IPRoyal residential proxy — TikTok
+ * blocks a datacenter IP — and IPRoyal is out of credit by owner decision
+ * (see lib/scrape/tiktok-inspiration.ts's module doc). That purge MISSED
+ * {@link downloadViaYtDlp} below, which was the ONLY byte source a pasted
+ * TikTok link had in this module: TikTok rows deliberately carry no
+ * `mediaUrl` (every URL the list endpoint hands back 403s), so rung 1 always
+ * yields nothing. The result was that EVERY TikTok transcription failed with
+ * "Could not download the video for transcription." This rung restores the
+ * path that actually works from the worker.
+ *
+ * ## The retry loop is load-bearing — do not collapse it to one call
+ *
+ * The resolve endpoint 204s transiently and a SINGLE call succeeds only ~31%
+ * of the time; five in-process attempts take that to ~84%. The measurements
+ * live on {@link TIKTOK_RESOLVE_ATTEMPTS}, and both constants are imported
+ * from video-mirror rather than re-declared so the two TikTok byte paths
+ * cannot drift onto different numbers.
+ *
+ * ## Budget
+ *
+ * No new counter: {@link resolveTikTokPlayableUrl} gates ITSELF on the
+ * tiktok-api23 daily budget (lib/scrape/tiktok-api23-budget.ts) — the same
+ * gate every other tiktok-api23 caller uses. Tier is "interactive" because a
+ * pasted-link transcript has a user waiting on it, exactly like the cold-play
+ * mirror this borrows from; a budget denial there simply resolves to null.
+ *
+ * Returns null on EVERY failure — missing key, budget denial, exhausted
+ * retries, unusable bytes — so the caller falls through to the existing
+ * yt-dlp rung instead of throwing. Nothing that works today gets worse.
+ */
+async function downloadTikTokViaRapidApi(
+  postUrl: string,
+  maxBytes: number = MAX_MEDIA_BYTES,
+): Promise<ArrayBuffer | null> {
+  const apiKey = process.env.RAPIDAPI_KEY;
+  if (!apiKey) {
+    console.warn(
+      "[transcription] no RAPIDAPI_KEY configured — cannot resolve TikTok media",
+    );
+    return null;
+  }
+
+  for (let attempt = 1; attempt <= TIKTOK_RESOLVE_ATTEMPTS; attempt++) {
+    const resolved = await resolveTikTokPlayableUrl(
+      postUrl,
+      apiKey,
+      "interactive",
+    );
+    if (resolved) {
+      return downloadMediaBytes(resolved.url, maxBytes);
+    }
+    if (attempt < TIKTOK_RESOLVE_ATTEMPTS) {
+      await new Promise((r) =>
+        setTimeout(r, TIKTOK_RESOLVE_RETRY_DELAY_MS),
+      );
+    }
+  }
+
+  console.warn(
+    `[transcription] RapidAPI resolve failed for ${postUrl} after ` +
+      `${TIKTOK_RESOLVE_ATTEMPTS} attempts`,
+  );
+  return null;
 }
 
 /**
