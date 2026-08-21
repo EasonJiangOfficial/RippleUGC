@@ -555,6 +555,24 @@ export const ALERT_CODES = {
   PROVIDER_HTTP_ERROR: "PROVIDER_HTTP_ERROR",
   PROVIDER_AUTH_ERROR: "PROVIDER_AUTH_ERROR",
   PROVIDER_RATE_LIMITED: "PROVIDER_RATE_LIMITED",
+  // A model string the code depends on is no longer served by the provider
+  // account (retired / decommissioned / never had access). CRITICAL, not
+  // ERROR and certainly not WARN, for one reason: it is PERMANENT. Unlike
+  // PROVIDER_RATE_LIMITED or PROVIDER_HTTP_ERROR it cannot clear on its own
+  // and no retry, backoff or waiting helps - the feature stays 100% dead
+  // until somebody edits a constant and deploys. Same class as
+  // STRIPE_CHECKOUT_PRICE_NOT_CONFIGURED: a config fact went stale and took
+  // a whole feature down with it.
+  //
+  // The incident that created it: Groq retired `llama-3.3-70b-versatile`,
+  // every POST /api/help/chat 502'd with "temporarily unavailable", and
+  // nothing alerted at all. Filed from BOTH directions - reactively by the
+  // help-chat route on a permanent provider rejection, and proactively by the
+  // daily groq-model-check cron (see lib/groq-models.ts) so the next
+  // retirement surfaces before a user hits it. Entity-scoped per model
+  // (entityType "groq-model") so a dead chat model and a dead Whisper model
+  // are two rows, not one hiding the other.
+  PROVIDER_MODEL_UNAVAILABLE: "PROVIDER_MODEL_UNAVAILABLE",
   // Format discovery
   FORMAT_DISCOVERY_FAILED: "FORMAT_DISCOVERY_FAILED",
   FORMAT_LLM_NAMING_FAILED: "FORMAT_LLM_NAMING_FAILED",

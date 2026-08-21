@@ -236,6 +236,7 @@ import {
 } from "@/lib/alerts/wrappers";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import { findRetiredGroqModels } from "@/lib/groq-models";
 import { runAlertCleanup } from "@/lib/alerts/cleanup";
 import { utcDateKey } from "@/lib/date-utc";
 import { runHealthAlertDigest } from "@/lib/health/digest";
@@ -3416,6 +3417,43 @@ if (roles.has("housekeeping")) cron.schedule("0 7 * * *", () => {
         code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
         message: err instanceof Error ? err.message : String(err),
         error: err,
+      });
+    }
+  });
+});
+
+// ─── Groq model-availability check — runs daily at 07:20 UTC ───────────────
+// Groq retired `llama-3.3-70b-versatile` under us and help chat was hard-down
+// in production with nobody the wiser. This asks Groq which models the account
+// is actually served and files a CRITICAL alert for any model string our code
+// depends on that has gone missing — BEFORE a user hits it, and for Whisper as
+// well as chat. FAILS OPEN: findRetiredGroqModels returns null when it cannot
+// establish an answer (no key, non-OK, network error, odd payload) and we do
+// nothing with null. One network call a day, never on a request path.
+
+if (roles.has("housekeeping")) cron.schedule("20 7 * * *", () => {
+  void safeWithCronLock("groq-model-check", 5 * 60 * 1000, async () => {
+    const missing = await findRetiredGroqModels();
+    if (missing === null) {
+      console.log("[cron] Groq model check: could not determine (failing open)");
+      return;
+    }
+    if (missing.length === 0) return;
+    console.error(`[cron] Groq no longer serves: ${missing.join(", ")}`);
+    // One alert per model — entity-scoped so a dead chat model and a dead
+    // Whisper model are two rows, not one collapsing over the other.
+    for (const model of missing) {
+      await recordAlert({
+        severity: "CRITICAL",
+        source: ALERT_SOURCES.PROVIDER_GROQ,
+        code: ALERT_CODES.PROVIDER_MODEL_UNAVAILABLE,
+        message:
+          `Groq no longer serves model "${model}" to this account. Every code ` +
+          `path pinned to it will fail permanently. Update the model string in ` +
+          `lib/groq-models.ts (and lib/usage/cost-model.ts) and deploy.`,
+        context: { model, missing },
+        entityType: "groq-model",
+        entityId: model,
       });
     }
   });

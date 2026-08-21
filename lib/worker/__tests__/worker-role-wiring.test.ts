@@ -215,7 +215,14 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // runEditDeadlineSweep() — the tick that bounds the previously unbounded
     // editor hold by raising an EditorEscalation. It changes no phase, status
     // or video pointer, so it is not a publish gate.
-    expect(cronLineIdxs.length).toBe(43);
+    // 43 -> 44: the Groq model-availability check added the "groq-model-check"
+    // cron ("20 7 * * *", gated on roles.has("housekeeping")). Groq retired
+    // llama-3.3-70b-versatile under us and help chat was hard-down in
+    // production with no alert; this asks Groq once a day which models the
+    // account is actually served and files a CRITICAL PROVIDER_MODEL_UNAVAILABLE
+    // alert for any model string the code pins that has gone missing. Read-only
+    // and fail-open — an indeterminate answer does nothing.
+    expect(cronLineIdxs.length).toBe(44);
   });
 
   it("every cron.schedule( site is role-gated — either inline on the same line (`if (roles.has(\"role\")) cron.schedule(`) or wrapped by an `if (publishActive) {` / `if (roles.has(\"role\")) {` block opener within the preceding 15 lines", () => {
