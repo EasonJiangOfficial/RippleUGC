@@ -3087,6 +3087,40 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
   });
 });
 
+// ─── Editor deadline sweep — runs every 10 min ──────────────────────────────
+// Bounds the editor hold. A post handed to an editor sits in EDITING and
+// lib/posts/editor-hold.ts refuses to publish the creator's RAW clips while it
+// is there; nothing ever timed that out, so an editor who never pressed Start
+// (or never delivered) held the post forever. This tick raises an
+// EditorEscalation and notifies the creator.
+//
+// ⛔ IT IS NOT A PUBLISH GATE and it releases none either: it changes no
+// creativePhase, no status and no video pointer. lib/posts/editor-hold.ts
+// remains the single authority on the hold.
+//
+// ponytail: logs only, no `heartbeat()`. A new heartbeat service costs three
+// edits in files this unit does not own (the `ServiceName` union AND
+// `STALE_THRESHOLDS` in lib/worker-heartbeat.ts, plus `HEARTBEAT_OWNER` in
+// lib/worker/roles.ts, which a unit test asserts stays exhaustive). Upgrade
+// path when a silently-dead sweep matters: add "edit-deadline-sweep" to those
+// three maps under `housekeeping` with a 20 min threshold (the sapient-poll-
+// sweep shape — same 10 min cadence), and swap these logs for heartbeat calls.
+if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
+  // 5 min TTL — an indexed scan over two SPARSE columns, capped at 200 rows.
+  void safeWithCronLock("edit-deadline-sweep", 5 * 60 * 1000, async () => {
+    try {
+      const { runEditDeadlineSweep } = await import("@/worker/edit-deadline-sweep");
+      const r = await runEditDeadlineSweep();
+      console.log(
+        `[cron] edit-deadline-sweep: ${r.scanned} overdue, ${r.escalated} escalated, ${r.alreadyEscalated} already open`,
+      );
+    } catch (err) {
+      console.error("[cron] Edit deadline sweep error:", err);
+    }
+  });
+});
+
+
 // ─── Creator trend alerts — runs daily at 05:30 UTC ─────────────────────────
 // Evaluates the 9-type creator trend catalog (lib/alerts/creator-trends) for
 // every BRAND-role org (brands AND communities) and upserts CreatorTrendAlert

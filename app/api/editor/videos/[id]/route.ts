@@ -31,6 +31,12 @@ import { z } from "zod";
 import { requireEditor } from "@/lib/editor/auth";
 import { prisma } from "@/lib/prisma";
 import { planEditorTransition } from "@/lib/editor/workflow";
+// The editor's two clocks. START swaps the claim clock for a delivery clock;
+// FINISH stops both. They ride along in the SAME compare-and-set the workflow
+// patch already writes, so neither transition grew a query. A blown clock only
+// raises an escalation (worker/edit-deadline-sweep.ts) — it is never a publish
+// gate, and lib/posts/editor-hold.ts is untouched by it.
+import { startDeadlinePatch, finishDeadlinePatch } from "@/lib/editor/deadlines";
 import { planBreakTransition } from "@/lib/editor/breaks";
 import {
   lockEditPostRow,
@@ -219,7 +225,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
 
     await prisma.scheduledPost.updateMany({
       where: { id, editorState: post.editorState, creativePhase: post.creativePhase },
-      data: plan.patch,
+      data: { ...plan.patch, ...startDeadlinePatch(now) },
     });
     return respondReload(id);
   }
@@ -348,9 +354,10 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       // losing concurrent FINISH cannot attach a second cut over the winner's.
       data:
         deliveredVideoId === undefined
-          ? plan.patch
+          ? { ...plan.patch, ...finishDeadlinePatch() }
           : {
               ...plan.patch,
+              ...finishDeadlinePatch(),
               editedVideoId: deliveredVideoId,
               editorDeliveredAt: now,
             },

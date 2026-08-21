@@ -165,7 +165,7 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     if (/cron\.schedule\(/.test(l)) cronLineIdxs.push(idx);
   });
 
-  it("registers exactly 42 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
+  it("registers exactly 43 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
     // 41 -> 42: escrow epic U7 added the "escrow-reconcile" daily cron
     // (worker/index.ts, "0 3 * * *", gated on roles.has("housekeeping")).
     // 42 -> 43: U7 round 2 scope addition added the "escrow-deposit-release"
@@ -210,7 +210,12 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // exist was gone. The IG/TikTok cron had never run in production (OFF by
     // default behind APIFY_SOCIAL_METRICS_ENABLED); the Facebook one had, so
     // Facebook view metrics now come from the Post for Me feed sync alone.
-    expect(cronLineIdxs.length).toBe(42);
+    // 42 -> 43: the editor deadline sweep added the "edit-deadline-sweep" cron
+    // ("*/10 * * * *", gated on roles.has("housekeeping")) to run
+    // runEditDeadlineSweep() — the tick that bounds the previously unbounded
+    // editor hold by raising an EditorEscalation. It changes no phase, status
+    // or video pointer, so it is not a publish gate.
+    expect(cronLineIdxs.length).toBe(43);
   });
 
   it("every cron.schedule( site is role-gated — either inline on the same line (`if (roles.has(\"role\")) cron.schedule(`) or wrapped by an `if (publishActive) {` / `if (roles.has(\"role\")) {` block opener within the preceding 15 lines", () => {
