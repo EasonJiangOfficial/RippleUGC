@@ -26,6 +26,8 @@ import {
   REVIEW_LINK_RAW_COLUMNS,
 } from "@/lib/review-link/surface";
 import { syncReviewLinkForPostSafe } from "@/lib/review-link/auto-mint";
+import { approvalToggleOffLockReason } from "@/lib/review-link/decision-record";
+import { applyApprovalToggleToReviewLinkSafe } from "@/lib/review-link/approval-toggle";
 import { revokeReviewLinksForVideo } from "@/lib/review-link/token";
 import { createSignedDownloadUrl, deleteStorageObject, getPublicUrl } from "@/lib/storage";
 import { toNum, toNumOrNull, roundCents } from "@/lib/money";
@@ -80,6 +82,7 @@ import { recordAlert } from "@/lib/alerts/record";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import { formatHandle } from "@/lib/platform-display";
 
 const patchSchema = z.object({
   // Caption is optional and may be cleared to empty — a post can have no
@@ -1680,6 +1683,37 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   // question being asked.
   const forcesReviewHold = Boolean(resubmitForReview) || isSupersededVideoReHold;
 
+  // ─── THE APPROVAL TOGGLE LOCKS ONCE A REVIEWER HAS DECIDED ────────────────
+  //
+  // Owner 2026-08-20: "I already scheduled the post and someone already
+  // approved the video so I shouldnt be able to turn this off after the fact".
+  //
+  // THIS IS THE AUTHORITY, not the disabled prop on the toggle. A disabled
+  // control is a hint; a stale tab, a crafted request, or a client that skipped
+  // the check all land here. Both sides read `approvalToggleOffLockReason` so
+  // the copy and the rule cannot drift.
+  //
+  // Placed AFTER `supersedesPriorDecision` on purpose: that branch is what
+  // CLEARS the anchor, so a request that swaps the video in the same call is
+  // judged on `post.reviewDecidedVideoId` as it stands BEFORE the swap. Which
+  // is correct — the swap has not happened yet, and once it has, the anchor is
+  // null and the toggle is free again.
+  //
+  // SKIPPED ON A FORCED HOLD, because there the client's `false` is INERT:
+  // `forcesReviewHold` writes `true` over it a few lines down, so there is no
+  // "switching approval off" happening to refuse. Refusing anyway would 409 an
+  // ordinary resubmit of a DENIED post, which carries a decision anchor by
+  // definition — and the resubmit CLEARS that anchor, so the lock would be
+  // guarding a decision the same request is about to invalidate.
+  //
+  // Only the OFF direction. Turning approval back ON can only ADD a hold.
+  if (!forcesReviewHold && nextCreatorRequireApproval === false) {
+    const lockReason = approvalToggleOffLockReason(post);
+    if (lockReason) {
+      return NextResponse.json({ error: lockReason }, { status: 409 });
+    }
+  }
+
   const newDate = scheduledAt ? new Date(scheduledAt) : undefined;
 
   // Reschedule path: FAILED → SCHEDULED retry. Only treat the request as a
@@ -2488,7 +2522,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
       if (!s) {
         return NextResponse.json(
           {
-            error: `TikTok account @${a.username} requires privacy + interaction settings. Please review the TikTok section in the planner.`,
+            error: `TikTok account ${formatHandle(a.username)} requires privacy + interaction settings. Please review the TikTok section in the planner.`,
           },
           { status: 400 },
         );
@@ -2496,7 +2530,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
       if (s.isBrandedContent && s.privacyLevel === "SELF_ONLY") {
         return NextResponse.json(
           {
-            error: `TikTok @${a.username}: branded content cannot use the private (Only Me) privacy level.`,
+            error: `TikTok ${formatHandle(a.username)}: branded content cannot use the private (Only Me) privacy level.`,
           },
           { status: 400 },
         );
@@ -2504,7 +2538,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
       if (s.disclosureEnabled && !s.isBrandOrganic && !s.isBrandedContent) {
         return NextResponse.json(
           {
-            error: `TikTok @${a.username}: indicate whether your content promotes yourself ("Your brand"), a third party ("Branded content"), or both before posting.`,
+            error: `TikTok ${formatHandle(a.username)}: indicate whether your content promotes yourself ("Your brand"), a third party ("Branded content"), or both before posting.`,
           },
           { status: 400 },
         );
@@ -2804,7 +2838,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
         if (tt.isBrandedContent && tt.privacyLevel === "SELF_ONLY") {
           return NextResponse.json(
             {
-              error: `TikTok @${t.connectedAccount.username}: branded content cannot use the private (Only Me) privacy level.`,
+              error: `TikTok ${formatHandle(t.connectedAccount.username)}: branded content cannot use the private (Only Me) privacy level.`,
             },
             { status: 400 },
           );
@@ -3634,6 +3668,35 @@ async function patchHandler(req: NextRequest, { params }: Params) {
         }
       }
     }
+  }
+
+  // ── "REQUIRE APPROVAL" OWNS THE PUBLIC LINK (owner, 2026-08-20) ───────────
+  // Opting out deletes the post's review link; opting back in restores one at a
+  // NEW url. What "deleted" and "restored" mean, and what a holder of the old
+  // url sees, are argued in `lib/review-link/approval-toggle.ts`.
+  //
+  // Runs ONLY on a genuine CHANGE, because a restore ROTATES the token: firing
+  // it whenever the client merely re-sent the same value would break a url the
+  // creator had already shared. `post` is the pre-write read, so the comparison
+  // is against the value the row held before this request. `null` and `false`
+  // are both "no hold" here (matching the composer and /self-approve), so a
+  // NULL legacy row switched ON is a change and a NULL row switched OFF is not.
+  //
+  // A FORCED hold (a resubmit, or a video swap that superseded an approval) is
+  // excluded, and that is not an oversight. It is the system re-holding a post,
+  // not the creator working the toggle, so the owner's rule does not describe
+  // it — and the link on those paths is ALREADY owned by the auto-mint, which
+  // rotates on the new video the resubmit gate forces the creator to attach.
+  // Acting here would also be actively wrong: a forced hold OVERRIDES the
+  // client's value, so a request carrying `false` lands `true` in the column,
+  // and `denied-post-gate.test.ts` pins that this write touches no review-link
+  // column at all ("rotation is reviewLinkVideoId's job").
+  if (
+    !forcesReviewHold &&
+    nextCreatorRequireApproval !== undefined &&
+    nextCreatorRequireApproval !== (post.creatorRequireApproval === true)
+  ) {
+    await applyApprovalToggleToReviewLinkSafe(id, nextCreatorRequireApproval);
   }
 
   if (videoId !== undefined) {

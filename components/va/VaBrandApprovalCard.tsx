@@ -42,6 +42,7 @@ import {
   YouTubeIcon,
 } from "@/components/ui/PlatformIcon";
 import type { VaApprovalQueueRow } from "@/lib/va/approval-queue";
+import { formatHandle } from "@/lib/platform-display";
 
 interface VaBrandApprovalCardProps {
   readonly post: VaApprovalQueueRow;
@@ -188,7 +189,7 @@ export function VaBrandApprovalCard({
                 className="inline-flex items-center gap-1 text-xs text-themed-muted"
               >
                 <PlatformGlyph platform={p.platform} />
-                {p.username ? `@${p.username}` : null}
+                {p.username ? `${formatHandle(p.username)}` : null}
               </span>
             ))}
           </div>

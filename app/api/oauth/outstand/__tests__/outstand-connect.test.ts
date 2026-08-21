@@ -19,16 +19,32 @@ vi.mock("@/lib/session", () => ({
 
 const mockCampaignFindFirst = vi.fn();
 const mockAccountUpsert = vi.fn();
+const mockAccountFindMany = vi.fn();
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     campaign: { findFirst: (...a: unknown[]) => mockCampaignFindFirst(...a) },
-    connectedAccount: { upsert: (...a: unknown[]) => mockAccountUpsert(...a) },
+    connectedAccount: {
+      upsert: (...a: unknown[]) => mockAccountUpsert(...a),
+      findMany: (...a: unknown[]) => mockAccountFindMany(...a),
+    },
   },
 }));
 
 vi.mock("@/lib/encrypt", () => ({
   encrypt: (v: string) => `enc(${v})`,
 }));
+
+const syncPostsMock = vi.fn().mockResolvedValue({ synced: 0, errors: 0 });
+vi.mock("@/lib/providers/outstand", () => ({
+  syncOutstandPosts: (...a: unknown[]) => syncPostsMock(...a),
+}));
+
+// The connect-time full-history sync runs in `after()`; this file is about the
+// redirect and the row, so the deferred work is dropped.
+vi.mock("next/server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("next/server")>();
+  return { ...actual, after: () => {} };
+});
 
 vi.stubEnv("NEXTAUTH_URL", "https://app.example.com");
 vi.stubEnv("NEXTAUTH_SECRET", "test-secret-for-state-signing");
@@ -74,6 +90,7 @@ beforeEach(() => {
   mockRequireSession.mockResolvedValue({ userId: USER, error: null });
   mockCampaignFindFirst.mockResolvedValue(null);
   mockAccountUpsert.mockResolvedValue({ id: "ca_1" });
+  mockAccountFindMany.mockResolvedValue([]);
   vi.spyOn(global, "fetch").mockResolvedValue(
     new Response(
       JSON.stringify({
@@ -105,7 +122,7 @@ describe("outstand start", () => {
     async (network) => {
       const res = await startGET(
         new NextRequest(
-          `https://app.example.com/api/oauth/outstand/start?network=${network}`,
+          `https://app.example.com/api/oauth/outstand/start?network=${network}&go=1`,
         ),
       );
       expect(res.status).toBe(307);
@@ -116,7 +133,7 @@ describe("outstand start", () => {
   it("redirects to Outstand and mints a state bound to the session user", async () => {
     const res = await startGET(
       new NextRequest(
-        "https://app.example.com/api/oauth/outstand/start?network=instagram",
+        "https://app.example.com/api/oauth/outstand/start?network=instagram&go=1",
       ),
     );
     expect(res.headers.get("location")).toContain(
@@ -141,7 +158,7 @@ describe("outstand start", () => {
     );
     const res = await startGET(
       new NextRequest(
-        "https://app.example.com/api/oauth/outstand/start?network=tiktok",
+        "https://app.example.com/api/oauth/outstand/start?network=tiktok&go=1",
       ),
     );
     expect(res.headers.get("location")).toContain(
@@ -160,7 +177,7 @@ describe("outstand start", () => {
     );
     const res = await startGET(
       new NextRequest(
-        "https://app.example.com/api/oauth/outstand/start?network=instagram",
+        "https://app.example.com/api/oauth/outstand/start?network=instagram&go=1",
       ),
     );
     expect(res.headers.get("location")).not.toContain("evil.example.com");

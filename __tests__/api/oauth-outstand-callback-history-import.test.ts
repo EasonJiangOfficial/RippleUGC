@@ -55,6 +55,18 @@ vi.mock("@/lib/providers/outstand-import", () => ({
   requestOutstandHistoryImport: (a: unknown) => requestImportMock(a),
 }));
 
+const syncPostsMock = vi.fn().mockResolvedValue({ synced: 0, errors: 0 });
+vi.mock("@/lib/providers/outstand", () => ({
+  syncOutstandPosts: (...a: unknown[]) => syncPostsMock(...a),
+}));
+
+// The connect-time sync runs in `after()`. This test file only cares that the
+// redirect is unaffected by it, so the queued work is dropped on the floor.
+vi.mock("next/server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("next/server")>();
+  return { ...actual, after: () => {} };
+});
+
 import { GET } from "@/app/api/oauth/outstand/callback/route";
 
 /** The row `prisma.connectedAccount.upsert` resolves to — what the import

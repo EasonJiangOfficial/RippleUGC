@@ -27,6 +27,7 @@ import {
 } from "@/lib/posts/targetless-status";
 import { ReviewLinkShare } from "./ReviewLinkShare";
 import type { ReviewLinkSurface } from "@/lib/review-link/types";
+import { formatHandle } from "@/lib/platform-display";
 
 const TikTokIcon = ({ className }: { className?: string }) => (
   <svg className={className} viewBox="0 0 448 512" fill="currentColor">
@@ -248,7 +249,7 @@ export function PostCard({
           {igTarget && (
             <div className="flex items-center gap-1 text-xs text-themed-muted">
               <InstagramIcon className="w-3.5 h-3.5 text-blue-400" />
-              <span>@{igTarget.connectedAccount.username}</span>
+              <span>{formatHandle(igTarget.connectedAccount.username)}</span>
               {igTarget.viewCount != null && (
                 <span className="text-themed-dim ml-1 flex items-center gap-0.5">
                   <Eye className="w-3 h-3" />{fmtViews(igTarget.viewCount)}
@@ -259,7 +260,7 @@ export function PostCard({
           {ttTarget && (
             <div className="flex items-center gap-1 text-xs text-themed-muted">
               <TikTokIcon className="w-3 h-3 text-themed-muted" />
-              <span>@{ttTarget.connectedAccount.username}</span>
+              <span>{formatHandle(ttTarget.connectedAccount.username)}</span>
               {ttTarget.viewCount != null && (
                 <span className="text-themed-dim ml-1 flex items-center gap-0.5">
                   <Eye className="w-3 h-3" />{fmtViews(ttTarget.viewCount)}
@@ -278,10 +279,10 @@ export function PostCard({
                   onClick={(e) => e.stopPropagation()}
                   className="hover:underline"
                 >
-                  @{ytTarget.connectedAccount.username}
+                  {formatHandle(ytTarget.connectedAccount.username)}
                 </a>
               ) : (
-                <span>@{ytTarget.connectedAccount.username}</span>
+                <span>{formatHandle(ytTarget.connectedAccount.username)}</span>
               )}
               {ytTarget.viewCount != null && (
                 <span className="text-themed-dim ml-1 flex items-center gap-0.5">
@@ -293,7 +294,7 @@ export function PostCard({
           {fbTarget && (
             <div className="flex items-center gap-1 text-xs text-themed-muted">
               <Facebook className="w-3.5 h-3.5 text-[#1877F2]" />
-              <span>@{fbTarget.connectedAccount.username}</span>
+              <span>{formatHandle(fbTarget.connectedAccount.username)}</span>
               {fbTarget.viewCount != null && (
                 <span className="text-themed-dim ml-1 flex items-center gap-0.5">
                   <Eye className="w-3 h-3" />{fmtViews(fbTarget.viewCount)}

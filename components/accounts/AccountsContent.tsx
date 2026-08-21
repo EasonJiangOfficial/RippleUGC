@@ -70,6 +70,7 @@ import {
   reportConnectTimeout,
   shouldStopFeedPoll,
 } from "@/lib/oauth-connect-helpers";
+import { formatHandle } from "@/lib/platform-display";
 
 /**
  * Post-For-Me connect-failure copy — platform + detail-slug aware.
@@ -1227,7 +1228,7 @@ export function AccountsContent({
                         <>
                           <div className="flex items-center gap-2">
                             <h3 className="text-xl font-bold text-themed">
-                              @{account.username || account.platformUserId}
+                              {formatHandle(account.username || account.platformUserId)}
                             </h3>
                             {platform === "TIKTOK" &&
                               account.provider === "POST_FOR_ME" && (
@@ -1270,7 +1271,7 @@ export function AccountsContent({
                             )}
                             <div className="flex items-center gap-1">
                               <p className="text-sm text-themed-muted truncate">
-                                @{account.username || account.platformUserId}
+                                {formatHandle(account.username || account.platformUserId)}
                               </p>
                               {platform === "TIKTOK" &&
                                 account.provider === "POST_FOR_ME" && (

@@ -26,6 +26,7 @@ import {
   fetchMediaInsights,
   type MediaInsights,
 } from "@/lib/instagram/insights";
+import { holdsPlaceholderToken } from "@/lib/providers/placeholder-token";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -84,6 +85,8 @@ export async function GET(_req: Request, { params }: Params): Promise<NextRespon
               id: true,
               platformUserId: true,
               accessToken: true,
+              // Needed to tell a real Graph token from an aggregator PLACEHOLDER.
+              provider: true,
             },
           },
         },
@@ -141,6 +144,21 @@ export async function GET(_req: Request, { params }: Params): Promise<NextRespon
     },
     select: { mediaType: true },
   });
+
+  // Aggregator providers (lib/providers/placeholder-token.ts) store a
+  // PLACEHOLDER accessToken, so the Graph call below can only ever 401. The
+  // placeholder DECRYPTS FINE, so the catch beneath never fires and the creator
+  // was shown "Reconnect this account" — advice that rewrites the same
+  // placeholder and can never help. Answer 200 with null insights, the same
+  // shape the not-yet-published branch uses.
+  if (holdsPlaceholderToken(publishedTarget.connectedAccount.provider)) {
+    return NextResponse.json({
+      insights: null,
+      error:
+        "Instagram insights are not available for this account. We publish it " +
+        "through a posting service that does not report per post metrics.",
+    });
+  }
 
   let decryptedToken: string;
   try {

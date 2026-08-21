@@ -27,6 +27,7 @@ import {
   DollarSign,
 } from "lucide-react";
 import { TikTokIcon, InstagramIcon } from "@/components/ui/PlatformIcon";
+import { formatHandle } from "@/lib/platform-display";
 
 type View = "creators" | "videos";
 
@@ -561,7 +562,7 @@ function VideoRow({ entry }: { entry: VideoEntry }) {
           {caption}
         </p>
         <p className="mt-0.5 text-[11px] text-themed-dim truncate">
-          {entry.creatorName ?? "Unknown Creator"} · @{entry.username}
+          {entry.creatorName ?? "Unknown Creator"} · {formatHandle(entry.username)}
           {relTime ? ` · ${relTime}` : ""}
         </p>
       </div>

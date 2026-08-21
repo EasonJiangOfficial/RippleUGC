@@ -19,6 +19,10 @@ import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
 import { requireSession } from "@/lib/session";
 import { refreshAccountToken } from "@/lib/token-refresh";
+import {
+  holdsPlaceholderToken,
+  AGGREGATOR_TIKTOK_PRIVACY_OPTIONS,
+} from "@/lib/providers/placeholder-token";
 
 const TIKTOK_CREATOR_INFO_URL =
   "https://open.tiktokapis.com/v2/post/publish/creator_info/query/";
@@ -67,17 +71,23 @@ export async function GET(
   // scoped to `userId`, so it can only ever be a campaign this creator owns.
   const campaignId = account.campaignId ?? null;
 
-  // POST_FOR_ME accounts: PFM holds the real TikTok token — we only store
-  // a placeholder, so a direct TikTok creator_info call would 401 ("access
-  // token invalid"). PFM's posting API also collapses TikTok's four-level
-  // privacy enum to public/private, so return a synthetic payload with
-  // just those two options instead of calling TikTok.
-  if (account.provider === "POST_FOR_ME") {
+  // Aggregator providers (see lib/providers/placeholder-token.ts) hold the real
+  // TikTok token themselves; `account.accessToken` is an encrypted PLACEHOLDER.
+  // It decrypts fine, so nothing here throws — TikTok simply answers "The access
+  // token is invalid or not found in the request." for every such account,
+  // forever, and the UI told the creator to reconnect, which rewrites the same
+  // placeholder and cannot help. Return a synthetic payload instead of calling
+  // TikTok.
+  //
+  // `privacyLevelOptions` states what the aggregator can ACTUALLY honour, not
+  // what TikTok natively supports — see AGGREGATOR_TIKTOK_PRIVACY_OPTIONS for
+  // why, and for the per-provider capabilities.
+  if (holdsPlaceholderToken(account.provider)) {
     return NextResponse.json({
       creatorAvatarUrl: account.profilePictureUrl ?? null,
       creatorUsername: account.username,
       creatorNickname: account.displayName ?? account.username,
-      privacyLevelOptions: ["PUBLIC_TO_EVERYONE", "SELF_ONLY"],
+      privacyLevelOptions: AGGREGATOR_TIKTOK_PRIVACY_OPTIONS[account.provider],
       commentDisabled: false,
       duetDisabled: false,
       stitchDisabled: false,

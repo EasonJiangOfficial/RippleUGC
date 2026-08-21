@@ -37,6 +37,7 @@ import {
   buildReviewLinkSurface,
   REVIEW_LINK_RAW_COLUMNS,
 } from "@/lib/review-link/surface";
+import { formatHandle } from "@/lib/platform-display";
 
 const createSchema = z.object({
   videoId: z.string().min(1),
@@ -329,7 +330,7 @@ export async function POST(req: NextRequest) {
     if (!s) {
       return NextResponse.json(
         {
-          error: `TikTok account @${a.username} requires privacy + interaction settings. Please review the TikTok section in the planner.`,
+          error: `TikTok account ${formatHandle(a.username)} requires privacy + interaction settings. Please review the TikTok section in the planner.`,
         },
         { status: 400 },
       );
@@ -337,7 +338,7 @@ export async function POST(req: NextRequest) {
     if (s.isBrandedContent && s.privacyLevel === "SELF_ONLY") {
       return NextResponse.json(
         {
-          error: `TikTok @${a.username}: branded content cannot use the private (Only Me) privacy level. Choose a public privacy level or turn off branded content.`,
+          error: `TikTok ${formatHandle(a.username)}: branded content cannot use the private (Only Me) privacy level. Choose a public privacy level or turn off branded content.`,
         },
         { status: 400 },
       );
@@ -348,7 +349,7 @@ export async function POST(req: NextRequest) {
     if (s.disclosureEnabled && !s.isBrandOrganic && !s.isBrandedContent) {
       return NextResponse.json(
         {
-          error: `TikTok @${a.username}: indicate whether your content promotes yourself ("Your brand"), a third party ("Branded content"), or both before posting.`,
+          error: `TikTok ${formatHandle(a.username)}: indicate whether your content promotes yourself ("Your brand"), a third party ("Branded content"), or both before posting.`,
         },
         { status: 400 },
       );

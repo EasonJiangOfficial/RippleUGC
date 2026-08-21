@@ -26,6 +26,7 @@ import {
   DEFAULT_CALENDAR_DAYS,
   type RunsheetRow,
 } from "@/lib/va/runsheet";
+import { formatHandle } from "@/lib/platform-display";
 
 /** iCalendar UID domain — pairs with the deterministic per-post id. */
 const UID_DOMAIN = "rippleugc.com";
@@ -113,7 +114,7 @@ function describe(row: RunsheetRow): string {
     row.platformHandles.length > 0
       ? row.platformHandles
           .map(
-            (h) => `${h.platform === "INSTAGRAM" ? "IG" : "TikTok"} @${h.handle}`,
+            (h) => `${h.platform === "INSTAGRAM" ? "IG" : "TikTok"} ${formatHandle(h.handle)}`,
           )
           .join(" + ")
       : "the assigned tabs";

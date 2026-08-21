@@ -39,6 +39,7 @@ import {
   OAUTH_CONFIG_FAULT_ERRORS,
   OAUTH_GRANT_FAULT_ERROR,
 } from "@/lib/oauth/credential-guard";
+import { holdsPlaceholderToken } from "@/lib/providers/placeholder-token";
 
 // ─── Credential preflight + auth-class classification ────────────────────────
 
@@ -366,8 +367,10 @@ export async function refreshAccountToken(
  * sync, refreshing and re-reading the row when needed. Returns a fresh copy
  * of the account row — never mutates the input.
  *
- * POST_FOR_ME rows pass through untouched: PFM refreshes the underlying
- * platform token itself and our tokenExpiresAt is always null for them.
+ * Aggregator rows (POST_FOR_ME, OUTSTAND — lib/providers/placeholder-token.ts)
+ * pass through untouched: they refresh the underlying platform token
+ * themselves and our tokenExpiresAt is always null for them, so there is
+ * nothing here to refresh and their accessToken is a placeholder anyway.
  *
  * Direct YouTube tokens expire after ONE HOUR, so without this every manual
  * refresh outside that window would 401 against the YouTube Data API.
@@ -377,7 +380,7 @@ export async function refreshAccountToken(
 export async function ensureFreshAccountToken(
   account: ConnectedAccount
 ): Promise<ConnectedAccount> {
-  if (account.provider === "POST_FOR_ME") return account;
+  if (holdsPlaceholderToken(account.provider)) return account;
   if (!account.tokenExpiresAt || account.tokenExpiresAt > new Date()) {
     return account;
   }

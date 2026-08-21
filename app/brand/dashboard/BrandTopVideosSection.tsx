@@ -39,6 +39,7 @@ import {
 import {
   getPlatformProfileUrl,
   getPlatformVideoUrl,
+  formatHandle,
 } from "@/lib/platform-display";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import type {
@@ -699,13 +700,13 @@ function TopVideoRankedRow({
               href={profileUrl}
               target="_blank"
               rel="noopener noreferrer"
-              aria-label={`Open @${video.username}'s ${PLATFORM_LABELS[video.platform]} profile`}
+              aria-label={`Open ${formatHandle(video.username)}'s ${PLATFORM_LABELS[video.platform]} profile`}
               className="rounded transition-colors hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
             >
-              @{video.username}
+              {formatHandle(video.username)}
             </a>
           ) : video.username ? (
-            `@${video.username}`
+            `${formatHandle(video.username)}`
           ) : (
             video.creatorName ?? "Unknown creator"
           )}

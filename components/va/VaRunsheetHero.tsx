@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 import { Flame } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import type { RunsheetRow } from "@/lib/va/runsheet";
+import { formatHandle } from "@/lib/platform-display";
 
 function countdownLabel(targetIso: string, nowMs: number): string {
   const diffMs = new Date(targetIso).getTime() - nowMs;
@@ -52,7 +53,7 @@ export function VaRunsheetHero({
 
   const handles =
     task.platformHandles.length > 0
-      ? task.platformHandles.map((h) => `@${h.handle}`).join(" + ")
+      ? task.platformHandles.map((h) => `${formatHandle(h.handle)}`).join(" + ")
       : "the creator's IG + TikTok";
   const vpn = task.vpnRegion ?? "the assigned region";
   const startTime = new Date(task.windowStart).toLocaleTimeString("en-US", {

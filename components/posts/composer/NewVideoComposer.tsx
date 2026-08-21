@@ -111,6 +111,7 @@ import {
   rawClipsAreaHint,
 } from "@/lib/editor/send-clips-copy";
 import { safeJson } from "@/lib/safe-json";
+import { formatHandle } from "@/lib/platform-display";
 import {
   COMPOSER_STEP_HINTS,
   COMPOSER_STEP_TITLES,
@@ -1505,7 +1506,7 @@ function PlatformsStep({
                 <PlatformGlyph platform={a.platform} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium text-themed">
-                    @{a.username}
+                    {formatHandle(a.username)}
                   </span>
                   <span className="block text-xs capitalize text-themed-dim">
                     {a.platform.toLowerCase()}
