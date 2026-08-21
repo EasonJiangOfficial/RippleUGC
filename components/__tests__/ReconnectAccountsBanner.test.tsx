@@ -110,7 +110,7 @@ describe("healthy accounts on a NON-default provider (the #1396 regression)", ()
 });
 
 describe("a dead connection", () => {
-  it("shows for a creator whose connection stopped working", async () => {
+  it("shows for a creator whose connection can no longer publish", async () => {
     mockAccounts([
       { id: "a1", platform: "INSTAGRAM", tokenExpired: true },
     ]);
@@ -191,7 +191,12 @@ describe("copy rules", () => {
     expect(text).not.toMatch(/posting is (down|paused|off)/i);
     // States what to do and why.
     expect(text).toMatch(/reconnect/i);
-    expect(text).toMatch(/stopped working/i);
+    expect(text).toMatch(/cannot publish/i);
+    // The reassurance is load-bearing: flagging a row changes NOTHING about
+    // work already scheduled, published or earned (the publish path never
+    // reads this predicate), so the banner must say so.
+    expect(text).toMatch(/scheduled posts/i);
+    expect(text).toMatch(/not affected/i);
     // The provider-migration claim is exactly what was wrong.
     expect(text).not.toMatch(/publishing partner/i);
   });

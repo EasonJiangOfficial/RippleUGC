@@ -44,6 +44,21 @@
  *
  * A creator who has reconnected, or who has no connected accounts at all,
  * sees nothing. It is never shown unconditionally.
+ *
+ * COPY IS PROVIDER-NEUTRAL ON PURPOSE (2026-08-20)
+ * ───────────────────────────────────────────────
+ * Two different rows reach this banner: a retired-provider row (OUTSTAND,
+ * dead because we stopped publishing through it) and a live-aggregator or
+ * direct row (dead because a credential actually broke). One sentence has to
+ * be true of both, so it names the CONSEQUENCE ("we cannot publish until you
+ * reconnect") rather than a cause that would be false for half the rows.
+ * Naming the aggregator would also mean naming an internal vendor the creator
+ * never chose.
+ *
+ * The reassurance sentence is a verified claim, not a soothing one: the
+ * publish path gates on `disconnectedAt` / `tokenExpiresAt` / the
+ * `needsReauthAt` column and never on this predicate, so nothing already
+ * scheduled, published or earned changes when a row starts reporting stale.
  */
 
 import { useEffect, useMemo, useState } from "react";
@@ -140,9 +155,10 @@ export function ReconnectAccountsBanner() {
               : `Reconnect your ${stale.length} social accounts (${platformList}).`}
           </span>{" "}
           {stale.length === 1
-            ? "That connection stopped working, so we cannot publish to it."
-            : "Those connections stopped working, so we cannot publish to them."}{" "}
-          Everything else stays exactly as it is.{" "}
+            ? "We cannot publish to it until you connect it again."
+            : "We cannot publish to them until you connect them again."}{" "}
+          Your campaigns, drafts, scheduled posts, published videos and
+          earnings are not affected.{" "}
           <Link
             href={ACCOUNTS_SURFACE_PATH}
             className="font-medium underline underline-offset-2 hover:text-sky-950 dark:hover:text-white"

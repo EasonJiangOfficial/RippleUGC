@@ -163,7 +163,7 @@ describe("direct TikTok — a 24h grace window, one refresh cycle", () => {
  * were in that state. lib/providers/outstand-reconcile.ts genuinely stamps
  * `needsReauthAt` from the `account.token_expired` webhook; nothing read it.
  */
-describe("OUTSTAND — a placeholder token, same rules as POST_FOR_ME", () => {
+describe("OUTSTAND — retired, so every row is dead", () => {
   const outstand = (overrides: Partial<Account> = {}) =>
     isAccountTokenExpired(account({ provider: "OUTSTAND", ...overrides }));
 
@@ -180,16 +180,30 @@ describe("OUTSTAND — a placeholder token, same rules as POST_FOR_ME", () => {
     ).toBe(true);
   });
 
-  it("is healthy with no reauth stamp, however old the expiry column is", () => {
-    expect(
-      outstand({ tokenExpiresAt: new Date("2020-01-01T00:00:00.000Z") }),
-    ).toBe(false);
+  /**
+   * RETIRED, NOT MERELY UNOBSERVED (2026-08-20). These three used to expect
+   * `false` — the row waited for an OBSERVED failure like any other
+   * placeholder-token provider. Outstand is no longer a publishing provider
+   * and its code is being removed, so an unflagged OUTSTAND row is not
+   * "healthy so far", it is dead and its owner has to reconnect before the
+   * removal lands. Flipping these is the whole point of the change; do not
+   * flip them back without un-retiring the provider.
+   */
+  it("is dead with NO reauth stamp at all — the provider is retired", () => {
+    expect(outstand()).toBe(true);
   });
 
-  it("gets no TikTok grace window — the column is meaningless for it", () => {
-    expect(outstand({ platform: "TIKTOK", tokenExpiresAt: subHours(NOW, 500) })).toBe(
-      false,
-    );
+  it("is dead however old or absent the expiry column is", () => {
+    expect(
+      outstand({ tokenExpiresAt: new Date("2020-01-01T00:00:00.000Z") }),
+    ).toBe(true);
+    expect(outstand({ tokenExpiresAt: addHours(NOW, 72) })).toBe(true);
+  });
+
+  it("gets no TikTok grace window — retirement outranks the column", () => {
+    expect(
+      outstand({ platform: "TIKTOK", tokenExpiresAt: subHours(NOW, 500) }),
+    ).toBe(true);
     expect(
       outstand({
         platform: "TIKTOK",
@@ -197,5 +211,21 @@ describe("OUTSTAND — a placeholder token, same rules as POST_FOR_ME", () => {
         needsReauthAt: subMinutes(NOW, 1),
       }),
     ).toBe(true);
+  });
+
+  /**
+   * The 503-account regression guard. Retiring OUTSTAND must not leak into
+   * the LIVE aggregator: a healthy POST_FOR_ME row still reports healthy, or
+   * every creator on the current provider gets a banner they cannot act on.
+   */
+  it("does NOT drag the live aggregator down with it", () => {
+    expect(
+      isAccountTokenExpired(account({ provider: "POST_FOR_ME" })),
+    ).toBe(false);
+    expect(
+      isAccountTokenExpired(
+        account({ provider: "POST_FOR_ME", tokenExpiresAt: subHours(NOW, 500) }),
+      ),
+    ).toBe(false);
   });
 });
