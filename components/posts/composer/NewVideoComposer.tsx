@@ -662,7 +662,14 @@ export function NewVideoComposer({
     // screen they left three clicks ago. A late failure that strands someone
     // is the bug being fixed here; leaving a second copy of it would be
     // pointless.
-    if (accountIds.length === 0) {
+    // `selectedAccounts`, NOT `accountIds`. An id can only be picked while the
+    // account is live, but `campaigns` is refetched while this composer stays
+    // mounted (the Reconnect button on this very step opens the accounts modal,
+    // whose close refetches) — so a picked account can go stale underneath the
+    // selection. Sending its id schedules a post that can never publish, which
+    // is the whole defect this staleness pass exists to stop.
+    const postToAccountIds = selectedAccounts.map((a) => a.id);
+    if (postToAccountIds.length === 0) {
       setStep("platforms");
       preflightError("Pick at least one account.");
       return;
@@ -690,7 +697,7 @@ export function NewVideoComposer({
       const body: Record<string, unknown> = {
         description: caption,
         hashtags: hashtags.trim() ? hashtags.trim() : null,
-        postToAccountIds: accountIds,
+        postToAccountIds,
         scheduledAt: when.toISOString(),
       };
       if (campaignId) body.campaignId = campaignId;
@@ -741,7 +748,7 @@ export function NewVideoComposer({
       setSubmitting(false);
     }
   }, [
-    accountIds,
+    selectedAccounts,
     caption,
     campaignId,
     ensureDraft,

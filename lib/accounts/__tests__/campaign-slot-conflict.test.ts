@@ -34,3 +34,34 @@ describe("campaignPlatformTakenMessage", () => {
     expect(msg).not.toContain("Remove it first");
   });
 });
+
+describe("the handle in the message", () => {
+  it("does not print '@@name' for a YouTube row, which stores its own @", () => {
+    // YouTube's handle format INCLUDES the "@", so those ConnectedAccount rows
+    // are stored as "@name". A bare `@${username}` renders "@@name".
+    const msg = campaignPlatformTakenMessage("YOUTUBE", "@rippleugc");
+    expect(msg).toContain("@rippleugc");
+    expect(msg).not.toContain("@@");
+  });
+
+  it("tolerates surrounding whitespace on a stored handle", () => {
+    expect(campaignPlatformTakenMessage("TIKTOK", "  spacey  ")).toContain(
+      "(@spacey)",
+    );
+  });
+});
+
+describe("the platform in the message", () => {
+  it("labels a lowercase platform value too — the label map is case-blind", () => {
+    // Both call sites pass the Prisma enum today, but the parameter is a bare
+    // `string`; a lowercased producer must not fall through to raw output.
+    expect(campaignPlatformTakenMessage("tiktok", "old")).toContain("TikTok");
+  });
+
+  it("falls back to the raw value for an unmapped platform rather than blanking", () => {
+    // A NEW platform should read oddly, not vanish mid-sentence.
+    const msg = campaignPlatformTakenMessage("THREADS", "old");
+    expect(msg).toContain("THREADS");
+    expect(msg).toContain("Disconnect");
+  });
+});
