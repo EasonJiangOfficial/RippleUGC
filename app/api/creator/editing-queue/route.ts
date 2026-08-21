@@ -104,6 +104,12 @@ export async function GET() {
   // Prefilter is a strict SUPERSET of the two hold predicates: reason 1 is
   // `creativePhase === EDITING`, reason 2 always needs a non-null
   // `editedVideoId`. The predicates below do the real deciding.
+  //
+  // It stays a superset on purpose. `resolveEditingState` is what decides
+  // whether a row is, or ever was, an editing job — including the narrowing
+  // that keeps a plain posted video off this page (owner, 2026-08-20). Copying
+  // that decision into the `where` would be the second vocabulary this route
+  // was built not to have; the cap below is what keeps the read honest.
   const posts = await prisma.scheduledPost.findMany({
     where: {
       userId: userId!,
@@ -122,6 +128,7 @@ export async function GET() {
       id: true,
       description: true,
       scheduledAt: true,
+      status: true,
       creativePhase: true,
       videoId: true,
       editedVideoId: true,
@@ -189,7 +196,10 @@ export async function GET() {
   // __tests__/route.test.ts pins against the real hold predicates.
   const rows: EditingQueueRow[] = [];
   for (const p of posts) {
-    const state = resolveEditingState({ ...p, editAssetCount: p._count.editAssets });
+    const state = resolveEditingState({
+      ...p,
+      editAssetCount: p._count.editAssets,
+    });
     if (state) rows.push(toRow(p, state));
   }
 
