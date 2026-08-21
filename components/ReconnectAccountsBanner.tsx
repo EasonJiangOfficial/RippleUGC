@@ -133,8 +133,8 @@ export function ReconnectAccountsBanner({ cutover }: { cutover: boolean }) {
               : `Reconnect your ${stale.length} social accounts (${platformList}).`}
           </span>{" "}
           We moved to a new publishing partner, so your old connections cannot
-          post any more. Your campaigns, drafts and scheduled posts are all
-          safe.{" "}
+          post any more. Your campaigns, drafts, scheduled posts, published
+          videos and everything you have earned all stay exactly as they are.{" "}
           <Link
             href={ACCOUNTS_SURFACE_PATH}
             className="font-medium underline underline-offset-2 hover:text-sky-950 dark:hover:text-white"
