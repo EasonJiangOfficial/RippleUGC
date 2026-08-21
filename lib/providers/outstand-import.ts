@@ -21,10 +21,11 @@
  *   until  string, ISO-8601 date-time  "posts published before this timestamp"
  *   limit  integer, 0 < n <= 1000      "maximum number of posts to import"
  *
- * A queued job echoes them back (`since`/`until`/`limit` are null when the body
- * was empty), which is what {@link queueOutstandHistoryImport} asserts on: if
- * we sent a window and the job comes back unscoped, that is logged LOUDLY
- * rather than left to look like a success.
+ * WE SEND NONE OF THEM. Every one of those fields NARROWS the crawl, and the
+ * connect-time import must be the creator's whole history — so the body is
+ * `{}` and the job echoes `since: null, until: null, limit: null`. The echo
+ * check in {@link queueOutstandHistoryImport} is therefore INVERTED from what
+ * it once was: a job that comes back SCOPED is the loud failure now.
  *
  * ── The webhook is account-blind ─────────────────────────────────────────────
  * `import.completed` / `import.failed` carry ONLY `data.import_id` — no
@@ -38,7 +39,7 @@ import type { ConnectedAccount } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { pfmRequest } from "./pfm-request";
 import { isPfm429 } from "./pfm-backoff";
-import { getApiBase, outstandHeaders, outstandProvider } from "./outstand";
+import { getApiBase, outstandHeaders, syncOutstandPosts } from "./outstand";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -46,20 +47,44 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const OUTSTAND_PROVIDER = "OUTSTAND";
 
 /**
- * How far back a connect-time import reaches.
+ * FULL HISTORY, NOT A WINDOW.
  *
- * Owner's requirement, verbatim: "when a person reconnects their accounts it
- * should sync all their posts from before", and asked how far — "within the
- * last 30 days".
+ * Owner, 2026-08-20 (superseding the earlier "within the last 30 days"):
+ * "can you run a thing on connecting an account with outstand that syncs all
+ * posts ever" / "ignore the 30 day thing I said".
+ *
+ * So the connect-time import sends NO `since`, NO `until` and NO `limit`.
+ * That is not a guess — it is the measured behaviour of the live API:
+ *
+ *   job RP8Hd, account i5zVB, POST with an EMPTY body
+ *     → {since: null, until: null, limit: null, imported: 191, ...}
+ *     → GET /posts?social_account_id=i5zVB reaches back to 2026-01-08.
+ *
+ *   job ElUAJ, account 9VO6Q, POST with {since, until, limit: 1000}
+ *     → {since: "2026-07-21", until: "2026-08-20", limit: 1000, imported: 0}
+ *
+ * Those two jobs ran hours apart against the same org and are the whole
+ * argument: the scoped body is what produced the empty import, and the empty
+ * body is what produced a creator's real back catalogue.
+ *
+ * ── THE `limit` CEILING, stated plainly ─────────────────────────────────────
+ * Outstand documents `limit` as `0 < n <= 1000`, so a job that SENDS a limit
+ * can never import more than 1000 posts. We send none, and the job echoes
+ * `limit: null` — i.e. the cap applies to the field, not to an omitted field,
+ * and 191 posts imported with no limit set. What could NOT be proven from
+ * production is whether an *unset* limit has a server-side ceiling of its own:
+ * the largest real account here has 191 posts, well under any plausible cap.
+ * {@link IMPORT_CEILING_WATERMARK} therefore logs LOUDLY if an import ever
+ * lands on a suspiciously round number, so a silently-truncated back catalogue
+ * shows up as a log line instead of as a creator quietly missing history.
  */
-export const IMPORT_WINDOW_DAYS = 30;
 
 /**
- * Per-job post cap. Outstand's documented maximum, so it constrains nothing a
- * 30-day window would otherwise return — it is a blast-radius ceiling, not a
- * business rule.
+ * An imported count at or above this is reported loudly: it is the point where
+ * "all posts ever" might actually be "all posts Outstand was willing to give
+ * us". Not a limit we impose — a tripwire on one we cannot see.
  */
-export const IMPORT_MAX_POSTS = 1000;
+export const IMPORT_CEILING_WATERMARK = 1000;
 
 /**
  * A connect that repeats inside this window does not re-queue. A creator may
@@ -98,22 +123,6 @@ export interface OutstandImportEventData {
   skipped?: number | null;
   failed?: number | null;
   error?: string | null;
-}
-
-// ─── Window ──────────────────────────────────────────────────────────────────
-
-/**
- * The 30-day window as Outstand wants it: ISO-8601 date-times.
- *
- * `until` is `now` rather than open-ended so the job is a closed interval and
- * the echo check below can prove BOTH bounds were accepted.
- */
-export function buildImportWindow(now: Date = new Date()): {
-  since: string;
-  until: string;
-} {
-  const since = new Date(now.getTime() - IMPORT_WINDOW_DAYS * 24 * 60 * 60 * 1000);
-  return { since: since.toISOString(), until: now.toISOString() };
 }
 
 // ─── Client ──────────────────────────────────────────────────────────────────
@@ -208,7 +217,7 @@ function existingImportSkipReason(
 }
 
 /**
- * Queue a 30-day historical import for one Outstand social account.
+ * Queue a FULL-history import for one Outstand social account.
  *
  * THROWS on a failed queue — the caller decides whether that is fatal. The
  * connect path ({@link requestOutstandHistoryImport}) never lets it be.
@@ -226,8 +235,10 @@ export async function queueOutstandHistoryImport(
     return { queued: false, reason: skip };
   }
 
-  const window = buildImportWindow(now);
-  const body = { ...window, limit: IMPORT_MAX_POSTS };
+  // EMPTY BODY = the whole back catalogue. Every field Outstand accepts here
+  // (`since`, `until`, `limit`) NARROWS the crawl, and the owner asked for all
+  // posts ever, so the correct request is the one that asks for nothing.
+  const body = {};
   // NON-IDEMPOTENT: this POST queues a real crawl and Outstand exposes no
   // idempotency key, so only a 429 (definitively "not accepted") may retry. A
   // 5xx or timeout is ambiguous — the job may already exist — and auto-retrying
@@ -243,21 +254,22 @@ export async function queueOutstandHistoryImport(
   );
   const job = unwrapJob(res.data);
 
-  // ECHO CHECK. A queued job reports back the window it was created with. An
-  // unscoped echo means Outstand ignored our body — which would import the
-  // ENTIRE back catalogue while looking like a clean success. Loud, not silent.
-  if (job && (job.since == null || job.until == null)) {
+  // ECHO CHECK, INVERTED. We asked for everything, so a job that comes back
+  // SCOPED means Outstand narrowed the crawl on its own — which is exactly how
+  // account 9VO6Q ended up importing 0 posts while its history sat outside the
+  // window. Loud, not silent.
+  if (job && (job.since != null || job.until != null || job.limit != null)) {
     console.error(
       `[outstand-import] account=${providerAccountId} job=${job.id ?? "?"} ` +
-        `queued UNSCOPED — sent since=${window.since} until=${window.until} but ` +
-        `the job echoed since=${String(job.since)} until=${String(job.until)}. ` +
-        `Outstand did not honour the ${IMPORT_WINDOW_DAYS}-day window; this ` +
-        `import will pull more history than requested.`,
+        `queued SCOPED despite an empty body — Outstand applied ` +
+        `since=${String(job.since)} until=${String(job.until)} ` +
+        `limit=${String(job.limit)}. This import will MISS history older than ` +
+        `that window; the creator's back catalogue will be incomplete.`,
     );
   } else {
     console.log(
       `[outstand-import] account=${providerAccountId} job=${job?.id ?? "?"} ` +
-        `queued for ${IMPORT_WINDOW_DAYS}d (${window.since} → ${window.until})`,
+        `queued for FULL history (no since/until/limit)`,
     );
   }
   return { queued: true, job };
@@ -315,10 +327,26 @@ const MAX_ACCOUNTS_SCANNED = 100;
  * `data.id` matches. A non-matching pair answers 404 (documented), which
  * {@link getOutstandImport} turns into null.
  *
- * ponytail: O(active Outstand accounts) cheap GETs per import webhook, worst
- * case, on a per-connect event. If Outstand ever adds socialAccountId to the
- * webhook payload, or ConnectedAccount gains a metadata column to persist
- * importId → accountId at queue time, replace this scan with a direct lookup.
+ * ⚠ ATTRIBUTION IS NOT DURABLE, AND THAT IS A REAL LIMIT.
+ * This matches the `import_id` against NOTHING WE STORE. There is no import
+ * record in `prisma/schema.prisma` and `ConnectedAccount` has no column for
+ * one, so the id is resolved by asking the LIVE Outstand API, per account,
+ * every time. Three consequences worth knowing before trusting it:
+ *   1. it needs Outstand to be reachable AT WEBHOOK TIME — an outage during
+ *      the scan loses the attribution, and the event is acknowledged once;
+ *   2. it only sees accounts that are still `disconnectedAt: null`, so a
+ *      creator who disconnects between queue and completion can never have
+ *      that import ingested;
+ *   3. it costs one GET per active Outstand account per import event.
+ * None of that bites at today's scale (11 accounts), and the connect-time
+ * sync in the OAuth callback now covers the same ground independently, which
+ * is why this is documented rather than replaced.
+ *
+ * ponytail: live probe instead of a stored `importId → accountId`. The durable
+ * fix is an additive `OutstandImport` model (importId PK, connectedAccountId,
+ * queuedAt) written in `queueOutstandHistoryImport` and read here — a schema
+ * migration, deliberately NOT taken in this change. Take it if imports ever
+ * need to survive a disconnect or an Outstand outage.
  */
 export async function resolveImportAccount(
   importId: string,
@@ -380,13 +408,15 @@ export interface ImportEventResult {
  * posts DID import, and abandoning them would lose real history. A total
  * failure simply syncs nothing new.
  *
- * ponytail: this runs INSIDE the 30s webhook request. The account scan plus a
- * sync of today's largest Outstand account (60 posts) lands around 15s, so the
- * ceiling is not hit — but `syncPosts` is capped at 200 analytics calls, and an
- * account near that cap would exceed 30s and make Outstand redeliver. Nothing
- * corrupts if it does (every write is an idempotent upsert; it just costs the
- * API calls again). If an account ever grows past ~100 posts, move this behind
- * `after()` from next/server so the 200 is returned before the sync starts.
+ * THE 30s CEILING IS NOW CLOSED. The earlier note here said to move this
+ * behind `after()` "if an account ever grows past ~100 posts". Measured against
+ * the live API on 2026-08-20: `GET /posts/{id}/analytics` takes ~1.2s, and the
+ * largest real account (i5zVB) has 191 published posts — about 4 MINUTES, well
+ * past Outstand's 30s request timeout, and the connect import is no longer
+ * capped at a 30-day window so accounts only get bigger. The webhook route
+ * (app/api/webhooks/outstand/route.ts) therefore calls this inside `after()`
+ * and returns the 200 first. Redelivery was always harmless (idempotent
+ * upserts); what it was not is free.
  */
 export async function applyOutstandImportEvent(
   event: string,
@@ -404,18 +434,48 @@ export async function applyOutstandImportEvent(
         `(imported=${data.imported ?? 0} skipped=${data.skipped ?? 0} failed=${data.failed ?? 0})`,
     );
   }
-  // Nothing landed — no reason to spend a full sync.
-  if ((data.imported ?? 0) <= 0) return { synced: 0 };
+  // A total failure has nothing new to collect, so it does not buy a sync.
+  // `import.completed` ALWAYS syncs, whatever it reports: `imported` counts
+  // what THIS crawl added, and a re-import of an account Outstand already
+  // holds legitimately reports `imported: 0` while `GET /posts` still returns
+  // the full catalogue we have never ingested. The old `imported <= 0` early
+  // return is precisely why a completed import could leave an account on
+  // "0 posts" — it declined to look.
+  if (event === "import.failed" && (data.imported ?? 0) <= 0) {
+    return { synced: 0 };
+  }
+
+  if ((data.imported ?? 0) >= IMPORT_CEILING_WATERMARK) {
+    console.error(
+      `[outstand-import] import=${importId} imported=${data.imported} — at or ` +
+        `above the ${IMPORT_CEILING_WATERMARK} watermark. "All posts ever" may ` +
+        `have been TRUNCATED by a server-side ceiling; this creator's older ` +
+        `history may be missing and needs a manual check.`,
+    );
+  }
 
   const match = await resolveImportAccount(importId);
   if (!match) {
-    console.warn(
-      `[outstand-import] ${event} import=${importId} could not be matched to a ` +
-        `connected account — no ingest. It will settle on the account's next sync.`,
+    // LOUD. An unattributable import is a creator whose whole back catalogue
+    // is sitting at Outstand and will never arrive on its own — `resolveImport
+    // Account` matches nothing durable (see its docblock), so if the probe
+    // cannot place this id, nothing later will either.
+    console.error(
+      `[outstand-import] UNATTRIBUTED ${event} import=${importId} ` +
+        `(imported=${data.imported ?? 0}) — no active Outstand ConnectedAccount ` +
+        `claims this job, so NOTHING WAS INGESTED. The posts exist at Outstand ` +
+        `and this event will not be redelivered once acknowledged. Repair with: ` +
+        `npx tsx scripts/backfill-outstand-history-import.ts --sync --apply`,
     );
     return { synced: 0, unmatched: true };
   }
-  const { synced } = await outstandProvider.syncPosts(match.account);
+  // FULL history: this is the connect-time back catalogue, not the recurring
+  // refresh, so the 14-day bound must not apply. Still the ONE guarded ingest
+  // path — upsert dedupe, pay snapshot, milestones, and the positive-only
+  // metrics guard all come with it.
+  const { synced } = await syncOutstandPosts(match.account, {
+    recentDays: null,
+  });
   console.log(
     `[outstand-import] ${event} import=${importId} account=${match.account.id} ` +
       `reported imported=${data.imported ?? 0} → synced=${synced} PlatformPost rows`,
