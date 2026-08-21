@@ -63,6 +63,7 @@ import {
   Clapperboard,
   Film,
   Hash,
+  Layers,
   Loader2,
   Sparkles,
   Type as TypeIcon,
@@ -110,6 +111,33 @@ import {
   RAW_CLIPS_AREA_TITLE,
   rawClipsAreaHint,
 } from "@/lib/editor/send-clips-copy";
+import {
+  BatchOrganiseScreen,
+  stageBatchFiles,
+  type StagedBatchFile,
+} from "@/components/posts/composer/BatchOrganiseScreen";
+import {
+  BatchVideoQueue,
+  type BatchQueueItem,
+} from "@/components/posts/composer/BatchVideoQueue";
+import { BatchResults } from "@/components/posts/composer/BatchResults";
+import {
+  assignMaterial,
+  dropMaterial,
+  MAX_BATCH_HANDOFF_ITEMS,
+  newMaterialVideo,
+  removeMaterialVideo,
+  type MaterialVideo,
+  type StagedMaterial,
+} from "@/lib/planner/material-groups";
+import {
+  batchHandoffLabel,
+  evaluateBatchHandoff,
+  type BatchHandoffFailureCode,
+  type BatchHandoffGate,
+  type BatchHandoffOutcome,
+} from "@/lib/planner/batch-handoff";
+import { uploadEditAssetFile } from "@/lib/upload/edit-asset-upload";
 import { safeJson } from "@/lib/safe-json";
 import { formatHandle } from "@/lib/platform-display";
 import {
@@ -248,6 +276,59 @@ export function NewVideoComposer({
    */
   const [requireApproval, setRequireApproval] = useState(true);
   const [step, setStep] = useState<ComposerStepId>("campaign");
+
+  // ─── ONE OR MANY (owner, 2026-08-20) ──────────────────────────────────────
+  /**
+   * *"when I hit post or plan there should be a single video or batch video
+   * option just like v2"*, with a screenshot of this screen showing only Post
+   * and Plan.
+   *
+   * ⛳ IT IS A SECOND SCREEN, NOT A THIRD CARD. V2 asked the count AFTER the
+   * Post/Plan fork for a reason its own comment records: every composer walk
+   * test and visual capture selects a path by the card's accessible NAME, and a
+   * third name on the root screen collides with those. Asking second also keeps
+   * one decision per screen, which is this composer's whole premise.
+   *
+   * `countFor` is which count screen is showing; `batch` is the answer, and it
+   * rides the EXISTING step machine rather than forking it. A batch changes
+   * exactly two step bodies (the material step and the schedule step) and the
+   * finish; campaign, caption, hashtags, platforms, advanced settings and the
+   * posting-paused gate are the same code on both answers.
+   */
+  const [countFor, setCountFor] = useState<ComposerPath | null>(null);
+  const [batch, setBatch] = useState(false);
+
+  /**
+   * THE POST BATCH — finished videos, one post each.
+   *
+   * They upload as they are picked: `uploadVideoFile` mints a `Video` row and
+   * needs no post, so there is nothing to wait for. The Plan batch below cannot
+   * do that, which is the only reason the two carry different state.
+   */
+  const [queue, setQueue] = useState<readonly BatchQueueItem[]>([]);
+
+  /**
+   * THE PLAN BATCH — the tray and the board.
+   *
+   * The tray holds the browser's own `File` objects: main's clip uploader is
+   * `POST /api/posts/[id]/edit-assets` and there is no post yet. Nothing leaves
+   * the browser until the whole batch has cleared its gate, which is the
+   * stronger order anyway — a refused batch costs zero uploads.
+   */
+  const [staged, setStaged] = useState<readonly StagedBatchFile[]>([]);
+  const [board, setBoard] = useState<readonly MaterialVideo[]>([]);
+  /** Client keys for the tray. A counter, never `staged.length` — a delete
+   *  would re-issue a key the board still points at. */
+  const stagedKeyRef = useRef(0);
+
+  /** Hours between one batch item and the next. */
+  const [gapHours, setGapHours] = useState(24);
+
+  /** Non-null once the run has finished: the results screen replaces the step. */
+  const [outcomes, setOutcomes] = useState<readonly BatchHandoffOutcome[] | null>(
+    null,
+  );
+  const [running, setRunning] = useState(false);
 
   // ─── Collected values ─────────────────────────────────────────────────────
   const [postId, setPostId] = useState<string | null>(null);
@@ -414,27 +495,146 @@ export function NewVideoComposer({
       // as today's and GAINS a step rather than showing one that leads
       // nowhere. The "current step fell out of the flow" guard below already
       // handles a step list that changes under it.
+      //
+      // ⛳ A PLAN BATCH ALWAYS HAS THE CLIPS STEP, because in a batch that step
+      // is the ORGANISER and the organiser is where the batch's videos come
+      // from. Without it a plan batch would have to ask "how many videos?" up
+      // front, which is the one question this board exists so nobody has to
+      // answer. It is not a hand-off gate: the material attaches to the rows
+      // either way (`POST /api/posts/[id]/edit-assets` is ownership-scoped, not
+      // editor-scoped), and only the HAND_OFF PATCH is conditional — see
+      // `batchHandsOff` below.
       autoEditingAvailable:
-        clipsAccess.status === "ready" &&
-        canSeeAutoEditingUi(
-          clipsAccess.hasAssignedEditor,
-          clipsAccess.autoEditingEnabled,
-        ),
+        (batch && path === "plan") ||
+        (clipsAccess.status === "ready" &&
+          canSeeAutoEditingUi(
+            clipsAccess.hasAssignedEditor,
+            clipsAccess.autoEditingEnabled,
+          )),
     }),
     [
+      batch,
       campaigns.length,
       clipsAccess.status,
       clipsAccess.hasAssignedEditor,
       clipsAccess.autoEditingEnabled,
+      path,
     ],
   );
   const steps = useMemo(
     () => (path ? stepsForPath(path, flowOptions) : []),
     [path, flowOptions],
   );
+  /**
+   * THE MATERIAL STEP — where a batch's files live, per path.
+   *
+   * `video` on the Post path (finished videos), `clips` on the Plan path (the
+   * organiser). Everything batch-specific keys off this one name rather than
+   * repeating the two-way branch at each site.
+   */
+  const batchStep: ComposerStepId = path === "post" ? "video" : "clips";
+
+  /**
+   * ⛳ ONE BOARD SHAPE, SO ONE GATE SERVES BOTH BATCHES.
+   *
+   * `lib/planner/batch-handoff.ts` measures a batch as videos-plus-material. On
+   * the Plan path that is literally the organiser's board. On the Post path each
+   * finished video is its own one-file group, so the same function counts the
+   * same things and quotes the same sentences. Rebuilding that arithmetic for
+   * "the other kind of batch" is how two batches end up with two refusal rules.
+   */
+  const batchVideos = useMemo<readonly MaterialVideo[]>(
+    () =>
+      path === "post"
+        ? queue.map((q) => ({ id: q.key, materialPaths: [q.key] }))
+        : board,
+    [path, queue, board],
+  );
+  const batchMaterial = useMemo<readonly StagedMaterial[]>(
+    () =>
+      path === "post"
+        ? queue.map((q) => ({
+            storagePath: q.key,
+            filename: q.filename,
+            kind: "VIDEO" as const,
+            sizeBytes: q.sizeBytes,
+          }))
+        : staged,
+    [path, queue, staged],
+  );
+
+  /**
+   * Does THIS batch end at an editor? Only the Plan path can, and only for a
+   * creator the single Plan flow would already offer the hand-off to — the same
+   * predicate, so the two flows can never disagree about who has an editor.
+   *
+   * When it is false the batch still creates the rows and attaches the material;
+   * nothing is handed anywhere, so there is no editor rule to apply and
+   * `allowed` below is not a lie.
+   */
+  const batchHandsOff =
+    batch &&
+    path === "plan" &&
+    canSeeAutoEditingUi(
+      clipsAccess.hasAssignedEditor,
+      clipsAccess.autoEditingEnabled,
+    );
+
+  const batchGate = useMemo<BatchHandoffGate | null>(() => {
+    if (!batch) return null;
+    // Fail closed ONLY where an editor is actually involved: a null gate is
+    // `GATE_UNKNOWN`, and refusing a Post batch because an unrelated editor
+    // fetch is in flight would be a wall with nothing behind it.
+    if (batchHandsOff && clipsAccess.status !== "ready") return null;
+    return {
+      allowed: batchHandsOff ? clipsAccess.allowed : true,
+      // `null` while the fetch is in flight, which fails OPEN on the day cap
+      // exactly as `SendClipsAccessState.remainingPostsToday` documents. The
+      // server still charges the cap per row.
+      remainingPostsToday: clipsAccess.remainingPostsToday,
+    };
+  }, [batch, batchHandsOff, clipsAccess]);
+
+  const batchOffer = useMemo(
+    () => evaluateBatchHandoff(batchGate, batchVideos, batchMaterial),
+    [batchGate, batchVideos, batchMaterial],
+  );
+
+  /** An upload that is still running, or one that never landed. */
+  const queueUploading = queue.some((q) => q.progress !== null);
+  const queueBroken = queue.some((q) => q.progress === null && !q.videoId);
+
+  /**
+   * ⛳ THE WHOLE BATCH, REFUSED AS ONE THING, BEFORE ANYTHING IS CREATED.
+   *
+   * One sentence, written by `lib/planner/batch-handoff.ts`, shown next to the
+   * control it blocks. Never N-1 refusals after a partial success: this is
+   * evaluated on the step that HOLDS the files, so the batch cannot reach the
+   * run at all while it is refused.
+   */
+  const batchBlocked: string | null = !batch
+    ? null
+    : !batchOffer.offered
+      ? batchOffer.detail
+      : batchOffer.videoCount === 0
+        ? path === "post"
+          ? "Add at least one video."
+          : "Make a video and put some material in it."
+        : (batchOffer.blocked?.detail ??
+          (queueUploading
+            ? "Wait for the uploads to finish."
+            : queueBroken
+              ? "One of these did not upload. Take it out, then try it again."
+              : null));
+
   const state = {
     campaignId,
-    videoId,
+    // In a POST batch the step machine's "is there a video?" question is
+    // answered by the queue. ANY landed upload satisfies it; the rest of the
+    // queue's health is `batchBlocked`, which says what to do about it.
+    videoId: batch && path === "post"
+      ? (queue.find((q) => q.videoId)?.videoId ?? null)
+      : videoId,
     caption,
     accountIds,
     scheduledAt,
@@ -599,6 +799,13 @@ export function NewVideoComposer({
     setTiktokByAccount({});
     setYoutubeByAccount({});
     setInstagramByAccount({});
+    setCountFor(null);
+    setBatch(false);
+    setQueue([]);
+    setStaged([]);
+    setBoard([]);
+    setGapHours(24);
+    setOutcomes(null);
   }, [campaign]);
 
   // ─── Upload ───────────────────────────────────────────────────────────────
@@ -634,6 +841,450 @@ export function NewVideoComposer({
       }
     },
     [ensureDraft, toast],
+  );
+
+  // ─── Batch: the POST path's queue of finished videos ──────────────────────
+
+  const patchQueue = useCallback(
+    (key: string, patch: Partial<BatchQueueItem>) =>
+      setQueue((prev) =>
+        prev.map((q) => (q.key === key ? { ...q, ...patch } : q)),
+      ),
+    [],
+  );
+
+  const addQueueFiles = useCallback(
+    (files: readonly File[]) => {
+      // The cap is the batch gate's own, so the queue can never build a batch
+      // `evaluateBatchHandoff` would then refuse for a reason the creator
+      // watched themselves create.
+      const room = MAX_BATCH_HANDOFF_ITEMS - queue.length;
+      if (room <= 0) return;
+      if (files.length > room) {
+        toast.error(
+          `One batch carries at most ${MAX_BATCH_HANDOFF_ITEMS} videos. The first ${room} went in.`,
+        );
+      }
+      for (const file of files.slice(0, room)) {
+        stagedKeyRef.current += 1;
+        const key = `queued-${stagedKeyRef.current}`;
+        setQueue((prev) => [
+          ...prev,
+          {
+            key,
+            filename: file.name,
+            sizeBytes: file.size,
+            videoId: null,
+            progress: 0,
+            error: null,
+            goesOut: null,
+          },
+        ]);
+        // Fire and forget, deliberately: the creator carries on choosing files
+        // while these run, and every outcome lands on the row it belongs to.
+        void (async () => {
+          try {
+            const { videoId: id } = await uploadVideoFile(file, {
+              onProgress: (pct) => patchQueue(key, { progress: pct }),
+            });
+            patchQueue(key, { videoId: id, progress: null, error: null });
+          } catch (err) {
+            patchQueue(key, {
+              progress: null,
+              error: isUploadCancelled(err)
+                ? "Upload cancelled."
+                : err instanceof Error
+                  ? err.message
+                  : "Upload failed. Take it out and try again.",
+            });
+          }
+        })();
+      }
+    },
+    [patchQueue, queue.length, toast],
+  );
+
+  const removeQueueItem = useCallback(
+    (key: string) => setQueue((prev) => prev.filter((q) => q.key !== key)),
+    [],
+  );
+
+  // ─── Batch: the PLAN path's tray and board ────────────────────────────────
+
+  const addStagedFiles = useCallback(
+    (files: readonly File[]) => {
+      const { staged: added, skipped } = stageBatchFiles(
+        files,
+        stagedKeyRef.current + 1,
+      );
+      stagedKeyRef.current += added.length;
+      if (skipped.length > 0) {
+        toast.error(
+          skipped.length === 1
+            ? `${skipped[0]} is not a clip, photo or sound file.`
+            : `${skipped.length} files are not clips, photos or sound files.`,
+        );
+      }
+      if (added.length > 0) setStaged((prev) => [...prev, ...added]);
+    },
+    [toast],
+  );
+
+  /** Take a file out of the tray AND out of whichever video held it — a group
+   *  may never name a path the tray no longer has. */
+  const removeStagedFile = useCallback((storagePath: string) => {
+    setStaged((prev) => prev.filter((m) => m.storagePath !== storagePath));
+    setBoard((prev) => dropMaterial(prev, storagePath));
+  }, []);
+
+  const assignStagedFile = useCallback(
+    (storagePath: string, videoId: string | null) =>
+      setBoard((prev) => assignMaterial(prev, storagePath, videoId)),
+    [],
+  );
+
+  const addBoardVideo = useCallback(
+    () => setBoard((prev) => [...prev, newMaterialVideo(prev)]),
+    [],
+  );
+
+  /** The material goes back to the pile, never in the bin: the creator can
+   *  re-file it in one press, and losing it to a mis-click is the worse
+   *  failure. `removeMaterialVideo` is where that rule lives. */
+  const removeBoardVideo = useCallback(
+    (videoId: string) => setBoard((prev) => removeMaterialVideo(prev, videoId)),
+    [],
+  );
+
+  // ─── Batch: the run ───────────────────────────────────────────────────────
+
+  /**
+   * The batch, resolved into the items the run will walk, in board order.
+   *
+   * `ref` is the client's stable per-item key — the same one
+   * `retryableHandoffRefs` hands back, so a retry re-runs the item it names and
+   * never the one that happens to sit at that index now.
+   */
+  const batchItems = useMemo(() => {
+    if (path === "post") {
+      return queue.map((q) => ({
+        ref: q.key,
+        label: q.filename,
+        videoId: q.videoId,
+        files: [] as readonly File[],
+      }));
+    }
+    const fileByPath = new Map(staged.map((m) => [m.storagePath, m.file]));
+    return board.map((v, i) => ({
+      ref: v.id,
+      label: `Video ${i + 1}`,
+      videoId: null as string | null,
+      files: v.materialPaths
+        .map((pth) => fileByPath.get(pth))
+        .filter((f): f is File => Boolean(f)),
+    }));
+  }, [path, queue, staged, board]);
+
+  const batchLabels = useMemo(
+    () => Object.fromEntries(batchItems.map((i) => [i.ref, i.label])),
+    [batchItems],
+  );
+
+  /**
+   * The body every batch row shares — the caption, the hashtags, the targets
+   * and the per-platform settings the single flow collected on the very same
+   * steps. One object, so a batch row and a single row are the same post.
+   */
+  const batchCommonBody = useCallback((): Record<string, unknown> => {
+    const body: Record<string, unknown> = {
+      description: caption,
+      hashtags: hashtags.trim() ? hashtags.trim() : null,
+    };
+    if (campaignId) body.campaignId = campaignId;
+    if (tiktokSelected.length > 0) {
+      body.tiktokSettings = Object.fromEntries(
+        tiktokSelected.map((a) => [a.id, tiktokByAccount[a.id]]),
+      );
+    }
+    if (youtubeSelected.length > 0) {
+      body.youtubeSettings = Object.fromEntries(
+        youtubeSelected.map((a) => [a.id, resolveYouTube(a.id)]),
+      );
+    }
+    if (instagramSelected.length > 0) {
+      body.instagramSettings = Object.fromEntries(
+        instagramSelected.map((a) => [
+          a.id,
+          instagramByAccount[a.id] ?? DEFAULT_INSTAGRAM_SETTINGS,
+        ]),
+      );
+    }
+    return body;
+  }, [
+    caption,
+    campaignId,
+    hashtags,
+    instagramByAccount,
+    instagramSelected,
+    resolveYouTube,
+    tiktokByAccount,
+    tiktokSelected,
+    youtubeSelected,
+  ]);
+
+  /**
+   * ONE finished video → ONE post, in ONE atomic request.
+   *
+   * `POST /api/posts` writes the row, its targets and its publish job together,
+   * so a failure here commits NOTHING and `ROW_FAILED` is the honest code: a
+   * retry cannot duplicate anything. That is why this path does not use the
+   * draft-then-PATCH sequence the Plan batch below has to use.
+   */
+  const runPostItem = useCallback(
+    async (
+      item: { readonly ref: string; readonly videoId: string | null },
+      at: Date,
+    ): Promise<BatchHandoffOutcome> => {
+      const fail = (
+        code: BatchHandoffFailureCode,
+        message: string,
+        phase: "upload" | "post" = "post",
+      ): BatchHandoffOutcome => ({
+        ref: item.ref,
+        status: "failed",
+        phase,
+        code,
+        message,
+      });
+      if (!item.videoId) {
+        return fail("UPLOAD_FAILED", "This video did not upload.", "upload");
+      }
+      try {
+        const res = await fetch("/api/posts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...batchCommonBody(),
+            videoId: item.videoId,
+            accountIds,
+            scheduledAt: at.toISOString(),
+            creatorRequireApproval: requireApproval,
+          }),
+        });
+        if (res.ok) {
+          const created = await safeJson<{ id?: string }>(res);
+          return { ref: item.ref, status: "created", postId: created?.id ?? "" };
+        }
+        const body = await safeJson<{ error?: unknown }>(res);
+        // A 400 answers with `fieldErrors`, an OBJECT — never render it as a
+        // sentence.
+        const message =
+          typeof body?.error === "string"
+            ? body.error
+            : "Ripple could not create this post.";
+        if (res.status === 429) return fail("RATE_LIMITED", message);
+        if (res.status === 403) return fail("DAY_CAP_REACHED", message);
+        // POSTING_PAUSED answers 410 AFTER the row is written, so the row
+        // EXISTS and we cannot see its id. `UNKNOWN_COMMIT` is exactly that
+        // state, and it is deliberately not retryable.
+        if (res.status === 410) return fail("UNKNOWN_COMMIT", message);
+        if (res.status >= 500) return fail("ROW_FAILED", message);
+        return fail("REFUSED", message);
+      } catch {
+        return fail(
+          "UNKNOWN_COMMIT",
+          "The network dropped after this one went out. Check your planner before sending it again.",
+        );
+      }
+    },
+    [accountIds, batchCommonBody, requireApproval],
+  );
+
+  /**
+   * ONE board video → ONE planner row, its material, and (when this batch ends
+   * at an editor) the hand-off.
+   *
+   * ⚠️ THE ROW EXISTS FROM THE MOMENT THE DRAFT LANDS, and from there this
+   * function NEVER returns `failed` again. `ROW_FAILED` asserts "no row
+   * exists"; returning it after the draft committed would put the item in the
+   * retryable set and mint a SECOND row for the same clips. Everything after
+   * that point is reported as `created` with the sentence that says what did
+   * not happen.
+   */
+  const runPlanItem = useCallback(
+    async (
+      item: { readonly ref: string; readonly files: readonly File[] },
+      at: Date,
+    ): Promise<BatchHandoffOutcome> => {
+      let id: string;
+      try {
+        const res = await fetch("/api/posts/draft", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...(campaignId ? { campaignId } : {}),
+            scheduledAt: at.toISOString(),
+          }),
+        });
+        if (!res.ok) {
+          const body = await safeJson<{ error?: unknown }>(res);
+          const message =
+            typeof body?.error === "string"
+              ? body.error
+              : "Ripple could not start this one.";
+          return {
+            ref: item.ref,
+            status: "failed",
+            phase: "post",
+            code:
+              res.status === 429
+                ? "RATE_LIMITED"
+                : res.status >= 500
+                  ? "ROW_FAILED"
+                  : "REFUSED",
+            message,
+          };
+        }
+        const draft = await safeJson<{ id?: string }>(res);
+        if (!draft?.id) {
+          return {
+            ref: item.ref,
+            status: "failed",
+            phase: "post",
+            code: "ROW_FAILED",
+            message: "Ripple could not start this one.",
+          };
+        }
+        id = draft.id;
+      } catch {
+        return {
+          ref: item.ref,
+          status: "failed",
+          phase: "post",
+          code: "UNKNOWN_COMMIT",
+          message:
+            "The network dropped while starting this one. Check your planner before sending it again.",
+        };
+      }
+
+      // ── The row is committed. `created` from here on, always. ─────────────
+      const landed = (handoffFailure?: string): BatchHandoffOutcome => ({
+        ref: item.ref,
+        status: "created",
+        postId: id,
+        ...(handoffFailure ? { handoffFailure } : {}),
+      });
+
+      for (const file of item.files) {
+        try {
+          await uploadEditAssetFile(id, file);
+        } catch {
+          return landed(
+            `${file.name} did not upload, so this one was not sent. Open the row to add it.`,
+          );
+        }
+      }
+
+      try {
+        const res = await fetch(`/api/posts/${id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...batchCommonBody(),
+            postToAccountIds: accountIds,
+            scheduledAt: at.toISOString(),
+          }),
+        });
+        if (!res.ok) {
+          const body = await safeJson<{ error?: unknown }>(res);
+          return landed(
+            typeof body?.error === "string"
+              ? body.error
+              : "The row was created but its caption and accounts did not save. Open it to finish.",
+          );
+        }
+      } catch {
+        return landed(
+          "The row was created but its caption and accounts did not save. Open it to finish.",
+        );
+      }
+
+      if (!batchHandsOff) return landed();
+
+      try {
+        const res = await fetch(`/api/posts/${id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ footageAction: "HAND_OFF" }),
+        });
+        if (!res.ok) {
+          const body = await safeJson<{ error?: unknown }>(res);
+          return landed(
+            typeof body?.error === "string"
+              ? body.error
+              : "The row was created but it did not reach your editor. Send it from the row.",
+          );
+        }
+      } catch {
+        return landed(
+          "The row was created but it did not reach your editor. Send it from the row.",
+        );
+      }
+      return landed();
+    },
+    [accountIds, batchCommonBody, batchHandsOff, campaignId],
+  );
+
+  /**
+   * Run the batch, or just the refs a retry named.
+   *
+   * ⛳ NOTHING IS CREATED WHILE `batchBlocked` IS SET — that check happens on
+   * the step that holds the files, so the whole batch is refused as ONE thing
+   * before this function can be reached. What CAN happen here is a partial
+   * success, which is why every item gets its own outcome instead of one toast.
+   */
+  const runBatch = useCallback(
+    async (only?: readonly string[]) => {
+      if (submittingRef.current) return;
+      submittingRef.current = true;
+      setRunning(true);
+      try {
+        const items = only
+          ? batchItems.filter((i) => only.includes(i.ref))
+          : batchItems;
+        const start = new Date(scheduledAt).getTime();
+        const results: BatchHandoffOutcome[] = [];
+        for (const item of items) {
+          // The SPACING IS KEYED TO THE ITEM'S PLACE IN THE BATCH, not to its
+          // place in this run: a retry of item 4 must land on slot 4's time,
+          // not on the start time.
+          const slot = batchItems.findIndex((b) => b.ref === item.ref);
+          // A long batch can outlive its own start time. The floor keeps the
+          // server's "must be in the future" rule from failing the tail.
+          const at = new Date(
+            Math.max(start + slot * gapHours * 3_600_000, Date.now() + 5 * 60_000),
+          );
+          results.push(
+            path === "post"
+              ? await runPostItem(item, at)
+              : await runPlanItem(item, at),
+          );
+        }
+        setOutcomes((prev) =>
+          prev
+            ? prev.map((o) => results.find((r) => r.ref === o.ref) ?? o)
+            : results,
+        );
+        // ⚠️ `onCreated` is NOT called here. On /posts/create it switches to
+        // the Planner tab, which would unmount this composer and take the
+        // results with it — the one screen that says which of the ten landed.
+        // The results screen's Done button calls it.
+      } finally {
+        submittingRef.current = false;
+        setRunning(false);
+      }
+    },
+    [batchItems, gapHours, path, runPlanItem, runPostItem, scheduledAt],
   );
 
   // ─── Reference picker ─────────────────────────────────────────────────────
@@ -761,31 +1412,124 @@ export function NewVideoComposer({
   const goNext = useCallback(() => {
     if (!path) return;
     if (isLastStep) {
-      void handleFinish();
+      if (batch) void runBatch();
+      else void handleFinish();
       return;
     }
     const next = nextStep(path, step, flowOptions);
     if (next) setStep(next);
-  }, [flowOptions, handleFinish, isLastStep, path, step]);
+  }, [batch, flowOptions, handleFinish, isLastStep, path, runBatch, step]);
 
   const goBack = useCallback(() => {
     if (!path) return;
     const prev = previousStep(path, step, flowOptions);
-    if (prev) setStep(prev);
-    else resetAll();
+    if (prev) {
+      setStep(prev);
+      return;
+    }
+    // First step: Back is the question the creator answered to get here, and
+    // that is now "one or many" rather than "post or plan".
+    const from = path;
+    resetAll();
+    setCountFor(from);
   }, [flowOptions, path, resetAll, step]);
 
-  /** Enter a path on ITS first step — which is `campaign` unless it was
-   *  dropped for having nothing to decide. Never hard-code `video`. */
+  /**
+   * Enter a path on ITS first step — which is `campaign` unless it was dropped
+   * for having nothing to decide. Never hard-code `video`.
+   *
+   * `many` is answered on the count screen and decided BEFORE the step list is
+   * read, because a Plan batch's step list differs (see `flowOptions`).
+   */
   const startPath = useCallback(
-    (p: ComposerPath) => {
+    (p: ComposerPath, many: boolean) => {
       setPath(p);
-      setStep(stepsForPath(p, flowOptions)[0]);
+      setBatch(many);
+      setCountFor(null);
+      setStep(
+        stepsForPath(p, {
+          ...flowOptions,
+          autoEditingAvailable:
+            (many && p === "plan") || flowOptions.autoEditingAvailable,
+        })[0],
+      );
     },
     [flowOptions],
   );
 
   // ─── The fork (step 0) ────────────────────────────────────────────────────
+
+  // ─── The count (step 0b) ──────────────────────────────────────────────────
+
+  if (path === null && countFor !== null) {
+    const many = countFor === "post";
+    return (
+      <div className="mx-auto w-full max-w-2xl py-4 sm:py-8">
+        <div className="mb-5 flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setCountFor(null)}
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-themed-muted transition-colors hover:bg-black/5 hover:text-themed dark:hover:bg-white/5"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Back
+          </button>
+        </div>
+        <h2 className="text-center text-lg font-semibold text-themed">
+          {many ? "How many are you posting?" : "How many are you planning?"}
+        </h2>
+        <p className="mt-1 text-center text-sm text-themed-muted">
+          {/* ⚠️ THE POST LINE SAYS "GO OUT", AND THAT IS NOT DECORATION. Both
+              answers on this screen publish for real, so the sentence that sets
+              expectations has to say so before someone commits ten. The Plan
+              line says the opposite thing for the opposite reason. */}
+          {many
+            ? "Both go out for real on the schedule you set."
+            : "Both land in the same planner."}
+        </p>
+        {/* The card NAMES are shared between the two count screens on purpose:
+            these are the same two answers to the same question, and they live
+            on different screens so no selector is ambiguous. */}
+        <div className="mt-6 grid gap-3 sm:mt-8 sm:grid-cols-2 sm:gap-4">
+          <PathCard
+            icon={
+              many ? (
+                <UploadCloud className="h-6 w-6" />
+              ) : (
+                <Clapperboard className="h-6 w-6" />
+              )
+            }
+            title="Just one"
+            subtitle="Walk me through a single video"
+            onClick={() => startPath(countFor, false)}
+          />
+          <PathCard
+            icon={<Layers className="h-6 w-6" />}
+            title="Many at once"
+            subtitle={
+              many
+                ? "Upload finished videos and space them out"
+                : "Sort one pile of clips into several videos"
+            }
+            onClick={() => startPath(countFor, true)}
+          />
+        </div>
+        {!many && !clipsAccess.hasAssignedEditor && (
+          /* NOT a refusal. The batch works without an editor, it just stops at
+             the planner, and saying so here is what stops someone sorting ten
+             videos expecting them to reach somebody.
+
+             ⚠️ Deliberately NOT `SEND_CLIPS_NO_EDITOR_REASON`. That sentence is
+             the refusal every hand-off surface prints, and this is not a
+             refusal; it also carries an em dash, which is banned in copy. */
+          <p className="mx-auto mt-3 max-w-md text-center text-xs text-themed-dim">
+            You have no editor assigned yet, so these stay in your planner with
+            their material on them.
+          </p>
+        )}
+      </div>
+    );
+  }
 
   if (path === null) {
     return (
@@ -804,14 +1548,14 @@ export function NewVideoComposer({
             icon={<UploadCloud className="h-6 w-6" />}
             title="Post"
             subtitle="I have the video"
-            onClick={() => startPath("post")}
+            onClick={() => setCountFor("post")}
             disabled={postingPausedNow}
           />
           <PathCard
             icon={<Clapperboard className="h-6 w-6" />}
             title="Plan"
             subtitle="I need to plan it"
-            onClick={() => startPath("plan")}
+            onClick={() => setCountFor("plan")}
           />
         </div>
         <PostingPausedNote className="mt-3 text-center" />
@@ -824,9 +1568,57 @@ export function NewVideoComposer({
   const currentIndex = stepIndex(path, step, flowOptions);
   const blocked = blockedReason(step, state);
 
+  /**
+   * A batch's refusal is shown on the step that HOLDS THE FILES, because that
+   * is where the fix is. Blocking three screens later would say "take some
+   * clips out" to someone looking at a caption box.
+   */
+  const batchBlockHere = batch && step === batchStep ? batchBlocked : null;
+
+  /** Batch mode re-words two steps. Everything else reads the same on both
+   *  answers, which is the point of riding the same step machine. */
+  const batchTitle =
+    !batch
+      ? null
+      : step === batchStep
+        ? path === "post"
+          ? "Add your videos"
+          : "Sort your material into videos"
+        : step === "schedule"
+          ? "When should they go out?"
+          : null;
+  const batchHint =
+    !batch
+      ? null
+      : step === batchStep
+        ? path === "post"
+          ? "One post per file. Ripple spaces them out for you."
+          : "Drop everything you shot, then say which clips belong to which video."
+        : step === "schedule"
+          ? "The first one goes out at this time. The rest follow the gap you pick."
+          : null;
+
+  /** `Sun 24 Aug, 09:00` for the row that will publish then. */
+  const batchTimeLabel = (index: number): string | null => {
+    const start = new Date(scheduledAt);
+    if (Number.isNaN(start.getTime())) return null;
+    return new Date(
+      start.getTime() + index * gapHours * 3_600_000,
+    ).toLocaleString(undefined, {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  };
+
   return (
     <div className="mx-auto w-full max-w-2xl py-4 sm:py-6">
-      {/* Progress — dots, not a wizard chrome bar. */}
+      {/* Progress — dots, not a wizard chrome bar. Gone once the batch has
+          run: there is nothing left to walk, and a Back button that could
+          re-send ten posts is a trap. */}
+      {!outcomes && (
       <div className="mb-5 flex items-center gap-3">
         <button
           type="button"
@@ -852,13 +1644,18 @@ export function NewVideoComposer({
           {currentIndex + 1}/{steps.length}
         </span>
       </div>
+      )}
 
       <Card className="p-5 sm:p-6">
         <h2 className="text-base font-semibold text-themed">
-          {COMPOSER_STEP_TITLES[step]}
+          {outcomes
+            ? "How it went"
+            : (batchTitle ?? COMPOSER_STEP_TITLES[step])}
         </h2>
         <p className="mt-1 text-sm text-themed-muted">
-          {COMPOSER_STEP_HINTS[step]}
+          {outcomes
+            ? "One line per video. Anything that did not make it says why."
+            : (batchHint ?? COMPOSER_STEP_HINTS[step])}
         </p>
         {/* Owner 2026-08-03: "there's no step for me to upload the video... I
             think that's a bug." Resolved as NOT a bug — the Plan flow plans
@@ -873,6 +1670,28 @@ export function NewVideoComposer({
         )}
 
         <div className="mt-5">
+          {outcomes ? (
+            /* ⛳ PARTIAL FAILURE IS THE NORMAL CASE. One line per video, and
+               a retry that re-runs ONLY what `retryableHandoffRefs` names. */
+            <BatchResults
+              outcomes={outcomes}
+              labels={batchLabels}
+              handsOff={batchHandsOff}
+              retrying={running}
+              onRetry={() =>
+                void runBatch(
+                  outcomes
+                    .filter((o) => o.status === "failed")
+                    .map((o) => o.ref),
+                )
+              }
+              onDone={() => {
+                resetAll();
+                onCreated();
+              }}
+            />
+          ) : (
+           <>
           {step === "campaign" && (
             <CampaignStep
               campaigns={campaigns}
@@ -898,25 +1717,41 @@ export function NewVideoComposer({
               there is nothing to differentiate FROM in that case. */}
           {step === "video" && (
             <div className="space-y-4">
-              <UploadArea
-                testId="composer-final-video-area"
-                title={FINAL_VIDEO_AREA_TITLE}
-                hint={FINAL_VIDEO_AREA_HINT}
-              >
-                <VideoStep
-                  videoId={videoId}
-                  videoName={videoName}
-                  uploading={uploading}
-                  uploadPct={uploadPct}
-                  fileInputRef={fileInputRef}
-                  onPick={(f) => void handleFile(f)}
-                  onCancel={() => uploadAbortRef.current?.abort()}
-                  onClear={() => {
-                    setVideoId(null);
-                    setVideoName("");
-                  }}
+              {/* ⛳ THE SINGLE PATH IS UNTOUCHED. `batch` is false for every
+                  creator who answered "Just one", so this is the same
+                  component, the same uploader and the same props it has always
+                  been. */}
+              {batch ? (
+                <BatchVideoQueue
+                  items={queue.map((q, i) => ({
+                    ...q,
+                    goesOut: batchTimeLabel(i),
+                  }))}
+                  onAdd={addQueueFiles}
+                  onRemove={removeQueueItem}
+                  blocked={batchBlockHere}
                 />
-              </UploadArea>
+              ) : (
+                <UploadArea
+                  testId="composer-final-video-area"
+                  title={FINAL_VIDEO_AREA_TITLE}
+                  hint={FINAL_VIDEO_AREA_HINT}
+                >
+                  <VideoStep
+                    videoId={videoId}
+                    videoName={videoName}
+                    uploading={uploading}
+                    uploadPct={uploadPct}
+                    fileInputRef={fileInputRef}
+                    onPick={(f) => void handleFile(f)}
+                    onCancel={() => uploadAbortRef.current?.abort()}
+                    onClear={() => {
+                      setVideoId(null);
+                      setVideoName("");
+                    }}
+                  />
+                </UploadArea>
+              )}
 
               {/* ── Require approval, ON by default ──────────────────────
                   It sits on THIS step because this is the step that produces
@@ -930,9 +1765,16 @@ export function NewVideoComposer({
                 testId="composer-require-approval"
                 label="Require approval before publishing"
                 description={
-                  requireApproval
-                    ? "On: Ripple holds this post at Pending approval. It publishes once you approve it here, or someone approves it through this post's review link."
-                    : "Off: Ripple publishes this post at its scheduled time without waiting for anyone."
+                  // A batch arms this on EVERY row it creates, so the sentence
+                  // has to say so. One post's wording on ten posts reads like
+                  // a per-row control that is not there.
+                  batch
+                    ? requireApproval
+                      ? "On: Ripple holds every one of these at Pending approval. Each publishes once you approve it here, or someone approves it through its review link."
+                      : "Off: Ripple publishes these at their scheduled times without waiting for anyone."
+                    : requireApproval
+                      ? "On: Ripple holds this post at Pending approval. It publishes once you approve it here, or someone approves it through this post's review link."
+                      : "Off: Ripple publishes this post at its scheduled time without waiting for anyone."
                 }
               />
 
@@ -954,7 +1796,20 @@ export function NewVideoComposer({
               editing"*). Same two pieces as the clips AREA above, given a
               screen of their own because on this path there is no finished
               video to sit beside. */}
-          {step === "clips" && (
+          {step === "clips" && batch && (
+            <BatchOrganiseScreen
+              material={staged}
+              videos={board}
+              onAdd={addStagedFiles}
+              onRemove={removeStagedFile}
+              onAssign={assignStagedFile}
+              onNewVideo={addBoardVideo}
+              onRemoveVideo={removeBoardVideo}
+              blocked={batchBlockHere}
+            />
+          )}
+
+          {step === "clips" && !batch && (
             <UploadArea
               testId="composer-clips-step-area"
               title={RAW_CLIPS_AREA_TITLE}
@@ -1074,9 +1929,44 @@ export function NewVideoComposer({
                 onChange={setScheduledAt}
                 min={localDatetimeIn(5)}
               />
+              {/* ⛳ ONE GAP, NOT N DATES. A batch of ten asked for ten
+                  date pickers is the long form this composer replaced; the
+                  creator picks when the first one goes and how far apart the
+                  rest sit, and every row shows the time it landed on. */}
+              {batch && (
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="composer-batch-gap"
+                    className="block text-xs font-medium text-themed-muted"
+                  >
+                    Gap between them
+                  </label>
+                  <select
+                    id="composer-batch-gap"
+                    value={gapHours}
+                    onChange={(e) => setGapHours(Number(e.target.value))}
+                    data-testid="composer-batch-gap"
+                    className="w-full rounded-xl border border-themed bg-black/5 px-4 py-3 text-sm text-themed dark:bg-white/5"
+                  >
+                    <option value={1}>1 hour apart</option>
+                    <option value={3}>3 hours apart</option>
+                    <option value={6}>6 hours apart</option>
+                    <option value={12}>12 hours apart</option>
+                    <option value={24}>1 day apart</option>
+                    <option value={48}>2 days apart</option>
+                    <option value={168}>1 week apart</option>
+                  </select>
+                  <p className="text-xs text-themed-dim">
+                    {batchItems.length > 0
+                      ? `${batchItems.length === 1 ? "1 video" : `${batchItems.length} videos`}, from ${batchTimeLabel(0) ?? "your start time"} to ${batchTimeLabel(batchItems.length - 1) ?? "the end"}.`
+                      : "Nothing to space out yet."}
+                  </p>
+                </div>
+              )}
               <p className="text-xs text-themed-dim">
-                Times are in your timezone. You can move it later by dragging
-                the row in the Planner.
+                {batch
+                  ? "Times are in your timezone. You can move any of them later by dragging its row in the Planner."
+                  : "Times are in your timezone. You can move it later by dragging the row in the Planner."}
               </p>
               {/* PLAN path only. The Plan flow has no video step by design
                   (lib/planner/composer-steps.ts: campaign → reference →
@@ -1089,8 +1979,11 @@ export function NewVideoComposer({
               )}
             </div>
           )}
+          </>
+          )}
         </div>
 
+        {!outcomes && (
         <div className="mt-6 flex flex-wrap items-center justify-end gap-3 border-t border-themed pt-5">
           {blocked && (
             <span className="mr-auto text-xs text-themed-dim">{blocked}</span>
@@ -1104,9 +1997,18 @@ export function NewVideoComposer({
             // would strand a creator mid-flow, and walking the flow is exactly
             // what maintenance mode keeps open.
             requiresPosting={isLastStep}
-            disabled={!canAdvance(step, state) || submitting || uploading}
+            disabled={
+              !canAdvance(step, state) ||
+              submitting ||
+              running ||
+              uploading ||
+              // ⛳ THE WHOLE BATCH, REFUSED AS ONE THING. Nothing is created
+              // while this is set, so a refused batch can never become N-1
+              // refusals after a partial success.
+              batchBlockHere !== null
+            }
           >
-            {submitting ? (
+            {submitting || running ? (
               <span className="inline-flex items-center gap-2">
                 <RippleLoader
                   variant="inline"
@@ -1115,18 +2017,27 @@ export function NewVideoComposer({
                   label="Scheduling"
                   size={14}
                 />
-                Scheduling…
+                {running
+                  ? `Sending ${batchItems.length === 1 ? "1 video" : `${batchItems.length} videos`}…`
+                  : "Scheduling…"}
               </span>
             ) : isLastStep ? (
               <span className="inline-flex items-center gap-2">
                 <Check className="h-4 w-4" />
-                Schedule it
+                {!batch
+                  ? "Schedule it"
+                  : batchHandsOff
+                    ? batchHandoffLabel(batchItems.length, clipsAccess.editorName)
+                    : batchItems.length === 1
+                      ? "Schedule 1 video"
+                      : `Schedule ${batchItems.length} videos`}
               </span>
             ) : (
               "Continue"
             )}
           </Button>
         </div>
+        )}
       </Card>
 
       {/* The reference picker — its own slide-out, opened from step ①. */}

@@ -135,6 +135,8 @@ async function toPlatforms(
     />,
   );
   await user.click(screen.getByRole("button", { name: /^Plan/ }));
+  // The count screen: these walks are the SINGLE flow.
+  await user.click(screen.getByRole("button", { name: /^Just one/ }));
   await user.click(advanceButton());
   await user.click(advanceButton());
   expect(
@@ -221,6 +223,8 @@ describe("the campaign picker's account count", () => {
       />,
     );
     await user.click(screen.getByRole("button", { name: /^Plan/ }));
+    // The count screen: these walks are the SINGLE flow.
+    await user.click(screen.getByRole("button", { name: /^Just one/ }));
     // MIXED has two rows, one of which cannot publish.
     expect(screen.getByText(/^1 account$/)).toBeInTheDocument();
     // Dead Co's single row cannot publish either.
