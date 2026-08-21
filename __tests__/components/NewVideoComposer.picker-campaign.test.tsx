@@ -96,6 +96,8 @@ async function openPickerOnPlanPath(campaigns: ReadonlyArray<ComposerCampaign>) 
   );
 
   await user.click(screen.getByRole("button", { name: /Plan.*I need to plan it/i }));
+  // The count screen: this walk is the SINGLE flow.
+  await user.click(screen.getByRole("button", { name: /^Just one/ }));
 
   // The campaign screen is now step ① on BOTH paths (owner: "the first thing
   // before attaching vids is select campaign"), so the reference picker is no
