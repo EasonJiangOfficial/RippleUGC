@@ -42,18 +42,11 @@ import { CREATOR_HOME } from "@/lib/onboarding/home";
 export const AppLayout = ({
   children,
   postingPaused = false,
-  providerCutover = false,
 }: {
   children: React.ReactNode;
   /** Server-read `POSTING_PAUSED` (app/layout.tsx). Drives the shell-wide
    * maintenance notice; see components/PostingPausedBanner.tsx. */
   postingPaused?: boolean;
-  /** Server-read `NON_ADMIN_PROVIDER` cutover state (app/layout.tsx, via
-   * lib/accounts/provider-cutover.ts). Drives the shell-wide "reconnect your
-   * accounts" notice; see components/ReconnectAccountsBanner.tsx. A cheap
-   * pre-gate only: the banner still shows nothing unless the creator's OWN
-   * accounts come back marked `needsProviderReconnect`. */
-  providerCutover?: boolean;
 }) => {
   const { data: session, status } = useSession();
   const router = useRouter();
@@ -323,7 +316,7 @@ export const AppLayout = ({
           <PostingPausedBanner paused={postingPaused} />
         )}
         {status === "authenticated" && !isPublicPage && (
-          <ReconnectAccountsBanner cutover={providerCutover} />
+          <ReconnectAccountsBanner />
         )}
         <main className="min-h-screen w-full relative z-10">{children}</main>
       </ToastProvider>
@@ -345,11 +338,11 @@ export const AppLayout = ({
         {/* In-flow, above the mobile top bar and OUTSIDE TrialGate — it must
             never cover the nav nor sit behind a plan gate. */}
         <PostingPausedBanner paused={postingPaused} />
-        {/* Post for Me -> Outstand cutover: stacks directly UNDER the
-            maintenance notice (both are in-flow, both reserve the bell's
-            width) and states a different thing from it, never that posting
-            is down. Inert until the provider flips. */}
-        <ReconnectAccountsBanner cutover={providerCutover} />
+        {/* Dead connections: stacks directly UNDER the maintenance notice
+            (both are in-flow, both reserve the bell's width) and states a
+            different thing from it, never that posting is down. Renders
+            nothing unless this creator actually has a dead connection. */}
+        <ReconnectAccountsBanner />
         {/* Global notification bell — see GlobalNotificationBell.tsx for the
             visibility gate (org showNotificationBell preference). */}
         <GlobalNotificationBell />

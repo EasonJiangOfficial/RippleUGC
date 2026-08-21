@@ -102,12 +102,11 @@ interface CampaignAccount {
   /** Posting provider. "YOUTUBE_DIRECT" is the only one that honors the
    *  YouTube category field; PFM accounts ignore it. */
   provider?: string | null;
-  /** Server-computed staleness — see lib/accounts/token-expired.ts and
-   *  lib/accounts/provider-cutover.ts. The composer refuses to offer an
-   *  account carrying either flag as a publishing target. Optional so a
-   *  cached payload from before the field existed reads as healthy. */
+  /** Server-computed staleness — see lib/accounts/token-expired.ts. The
+   *  composer refuses to offer an account carrying this flag as a publishing
+   *  target. Optional so a cached payload from before the field existed reads
+   *  as healthy. */
   tokenExpired?: boolean;
-  needsProviderReconnect?: boolean;
 }
 
 interface Campaign {
@@ -599,7 +598,6 @@ function AutoPosterPageInner() {
                   // composer went on offering dead accounts while the API
                   // already knew better.
                   tokenExpired: a.tokenExpired,
-                  needsProviderReconnect: a.needsProviderReconnect,
                 })),
               }))}
               onCreated={() => {

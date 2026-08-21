@@ -5,7 +5,6 @@ import { AuthProvider } from "@/components/providers/AuthProvider";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { isPostingPaused } from "@/lib/posting/maintenance";
 import { PostingPausedProvider } from "@/components/PostingPausedGate";
-import { isProviderCutoverActive } from "@/lib/accounts/provider-cutover";
 import { ThemeProvider } from "@/lib/theme-context";
 import { Analytics } from "@vercel/analytics/next";
 import { SpeedInsights } from "@vercel/speed-insights/next";
@@ -115,10 +114,7 @@ export default async function RootLayout({
                 `<Button requiresPosting>` instead of round-tripping to an API.
                 See components/PostingPausedGate.tsx. */}
             <PostingPausedProvider paused={isPostingPaused()}>
-              <AppLayout
-                postingPaused={isPostingPaused()}
-                providerCutover={isProviderCutoverActive()}
-              >
+              <AppLayout postingPaused={isPostingPaused()}>
                 {children}
               </AppLayout>
             </PostingPausedProvider>

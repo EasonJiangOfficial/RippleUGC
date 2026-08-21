@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * Site-wide "reconnect your accounts" announcement for the Post for Me →
- * Outstand cutover.
+ * Site-wide "reconnect your accounts" notice for connections that are
+ * genuinely DEAD.
  *
  * Mounted once in the authenticated app shell (components/layout/AppLayout.tsx)
  * directly beneath PostingPausedBanner, and deliberately modelled on it rather
@@ -24,16 +24,26 @@
  *
  * HOW IT DECIDES WHO SEES IT
  * ──────────────────────────
- * `cutover` is a SERVER-read prop threaded from app/layout.tsx
- * (lib/accounts/provider-cutover.ts#isProviderCutoverActive). It is a cheap
- * pre-gate: false means no aggregator other than the active one exists at all,
- * and this component returns null immediately — no render AND no network call.
+ * It reads the creator's OWN accounts from `/api/accounts` and counts the rows
+ * the server marked `tokenExpired` — the ONE credential-health predicate
+ * (lib/accounts/token-expired.ts). For an aggregator row that means
+ * `needsReauthAt` was stamped by an OBSERVED hard credential failure (the
+ * Outstand `account.token_expired` webhook, or the publish path via
+ * lib/posts/needs-reauth.ts); for a direct row it means a real token expiry.
  *
- * Otherwise it reads the creator's OWN accounts from `/api/accounts`
- * (the same endpoint components/dashboard/ExpiredTokenBanner.tsx uses) and
- * counts the rows the server marked `needsProviderReconnect`. A creator who
- * has already reconnected has no such rows and sees nothing; a creator with no
- * connected accounts at all sees nothing. It is never shown unconditionally.
+ * ⚠️ IT USED TO FIRE ON PROVIDER MISMATCH, WHICH WAS WRONG (2026-08-20)
+ * ────────────────────────────────────────────────────────────────────
+ * The previous version fired for any account stored against an aggregator
+ * other than the one `NON_ADMIN_PROVIDER` currently names, and told those
+ * creators their connections "cannot post any more". Publishing routes
+ * per-row on `ConnectedAccount.provider`, never on that env var, so those
+ * accounts publish perfectly well — the notice was about to call ten working
+ * Outstand connections broken. Being on a non-default provider is invisible
+ * to the creator and must stay that way. Only observed breakage shows a
+ * banner.
+ *
+ * A creator who has reconnected, or who has no connected accounts at all,
+ * sees nothing. It is never shown unconditionally.
  */
 
 import { useEffect, useMemo, useState } from "react";
@@ -44,7 +54,7 @@ import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 interface AccountSummary {
   id: string;
   platform: string;
-  needsProviderReconnect?: boolean;
+  tokenExpired?: boolean;
 }
 
 /**
@@ -67,13 +77,11 @@ function platformLabel(platform: string): string {
   );
 }
 
-export function ReconnectAccountsBanner({ cutover }: { cutover: boolean }) {
+export function ReconnectAccountsBanner() {
   const [accounts, setAccounts] = useState<AccountSummary[] | null>(null);
   const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
-    // Nothing can be stale, so don't even fetch.
-    if (!cutover) return;
     let cancelled = false;
     fetch("/api/accounts")
       .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
@@ -88,14 +96,14 @@ export function ReconnectAccountsBanner({ cutover }: { cutover: boolean }) {
     return () => {
       cancelled = true;
     };
-  }, [cutover]);
+  }, []);
 
   const stale = useMemo(
-    () => (accounts ?? []).filter((a) => a.needsProviderReconnect === true),
+    () => (accounts ?? []).filter((a) => a.tokenExpired === true),
     [accounts],
   );
 
-  if (!cutover || dismissed || stale.length === 0) return null;
+  if (dismissed || stale.length === 0) return null;
 
   const platforms = Array.from(
     new Set(stale.map((a) => platformLabel(a.platform))),
@@ -131,9 +139,10 @@ export function ReconnectAccountsBanner({ cutover }: { cutover: boolean }) {
               ? `Reconnect your ${platformList} account.`
               : `Reconnect your ${stale.length} social accounts (${platformList}).`}
           </span>{" "}
-          We moved to a new publishing partner, so your old connections cannot
-          post any more. Your campaigns, drafts, scheduled posts, published
-          videos and everything you have earned all stay exactly as they are.{" "}
+          {stale.length === 1
+            ? "That connection stopped working, so we cannot publish to it."
+            : "Those connections stopped working, so we cannot publish to them."}{" "}
+          Everything else stays exactly as it is.{" "}
           <Link
             href={ACCOUNTS_SURFACE_PATH}
             className="font-medium underline underline-offset-2 hover:text-sky-950 dark:hover:text-white"

@@ -17,7 +17,6 @@ import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import { reallyScheduledWhere } from "@/lib/posts/really-scheduled-where";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
-import { accountNeedsProviderReconnect, isProviderCutoverActive } from "@/lib/accounts/provider-cutover";
 import { isAccountTokenExpired } from "@/lib/accounts/token-expired";
 
 const createSchema = z.object({
@@ -168,9 +167,6 @@ export async function GET(req: NextRequest) {
   // campaigns (the findMany above is `where: { userId }`), so no cross-tenant
   // signed URL ever leaks. Null-safe: no logo / signing failure → null and the
   // card falls back to the color dot. Signed in parallel to keep the list fast.
-  // Read the env ONCE for the whole list rather than per row.
-  const cutoverActive = isProviderCutoverActive();
-
   const serialized = await Promise.all(
     scopedCampaigns.map(async (c) => ({
       ...c,
@@ -185,10 +181,6 @@ export async function GET(req: NextRequest) {
       connectedAccounts: c.connectedAccounts.map(({ needsReauthAt, ...a }) => ({
         ...a,
         tokenExpired: isAccountTokenExpired({ ...a, needsReauthAt }),
-        needsProviderReconnect: accountNeedsProviderReconnect(
-          a.provider,
-          cutoverActive,
-        ),
       })),
       paymentPerVideo: toNumOrNull(c.paymentPerVideo),
       logoUrl: await resolveDisplayImage(c.logo),

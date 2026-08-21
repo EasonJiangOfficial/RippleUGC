@@ -54,7 +54,6 @@ const BASE = {
   tokenExpired: false,
   tokenExpiresAt: null,
   tokenExpiresInDays: null,
-  needsProviderReconnect: false,
   createdAt: "2026-06-16T00:00:00.000Z",
 };
 

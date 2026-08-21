@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
 /**
- * ReconnectAccountsBanner — the Post for Me -> Outstand "reconnect your
- * accounts" notice.
+ * ReconnectAccountsBanner — the "one of your connections is dead" notice.
  *
  * The behaviours that must hold, in order of how badly a regression would
  * hurt:
  *
- *   1. BEFORE THE CUTOVER IT SHOWS NOTHING, and does not even call
- *      /api/accounts. Today's production state is `cutover={false}`, so an
- *      accidental render or fetch here is a live defect on every page.
+ *   1. IT FIRES ON OBSERVED BREAKAGE ONLY (`tokenExpired`, i.e. a stamped
+ *      needsReauthAt for an aggregator row). It used to fire on PROVIDER
+ *      MISMATCH, which was about to tell ten working OUTSTAND accounts they
+ *      could not post. A healthy account NEVER sees this banner, whatever
+ *      provider it is stored against.
  *   2. It is driven by REAL per-account state — a creator who has already
  *      reconnected, or who has no connected accounts, sees nothing. It is
  *      never shown to everyone unconditionally.
@@ -49,24 +50,71 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("before the cutover", () => {
-  it("renders nothing and never fetches", async () => {
-    const fetchMock = mockAccounts([
-      { id: "a1", platform: "INSTAGRAM", needsProviderReconnect: true },
+describe("healthy accounts on a NON-default provider (the #1396 regression)", () => {
+  it("shows NOTHING for a healthy OUTSTAND account", async () => {
+    mockAccounts([
+      {
+        id: "a1",
+        platform: "INSTAGRAM",
+        provider: "OUTSTAND",
+        tokenExpired: false,
+      },
     ]);
-    const { container } = render(<ReconnectAccountsBanner cutover={false} />);
-    await waitFor(() => expect(fetchMock).not.toHaveBeenCalled());
+    const { container } = render(<ReconnectAccountsBanner />);
+    await waitFor(() => expect(global.fetch).toHaveBeenCalled());
     expect(container.firstChild).toBeNull();
     expect(screen.queryByTestId(TESTID)).toBeNull();
   });
+
+  it("shows NOTHING for a healthy POST_FOR_ME account (the 503-row guard)", async () => {
+    mockAccounts([
+      {
+        id: "a1",
+        platform: "INSTAGRAM",
+        provider: "POST_FOR_ME",
+        tokenExpired: false,
+      },
+    ]);
+    const { container } = render(<ReconnectAccountsBanner />);
+    await waitFor(() => expect(global.fetch).toHaveBeenCalled());
+    expect(container.firstChild).toBeNull();
+  });
+
+  it("DOES show for a dead OUTSTAND account", async () => {
+    mockAccounts([
+      {
+        id: "a1",
+        platform: "INSTAGRAM",
+        provider: "OUTSTAND",
+        tokenExpired: true,
+      },
+    ]);
+    render(<ReconnectAccountsBanner />);
+    const el = await screen.findByTestId(TESTID);
+    expect(el.textContent).toContain("Reconnect your Instagram account.");
+  });
+
+  it("DOES show for a dead POST_FOR_ME account", async () => {
+    mockAccounts([
+      {
+        id: "a1",
+        platform: "TIKTOK",
+        provider: "POST_FOR_ME",
+        tokenExpired: true,
+      },
+    ]);
+    render(<ReconnectAccountsBanner />);
+    const el = await screen.findByTestId(TESTID);
+    expect(el.textContent).toContain("Reconnect your TikTok account.");
+  });
 });
 
-describe("after the cutover", () => {
-  it("shows for a creator whose account is still on the old provider", async () => {
+describe("a dead connection", () => {
+  it("shows for a creator whose connection stopped working", async () => {
     mockAccounts([
-      { id: "a1", platform: "INSTAGRAM", needsProviderReconnect: true },
+      { id: "a1", platform: "INSTAGRAM", tokenExpired: true },
     ]);
-    render(<ReconnectAccountsBanner cutover={true} />);
+    render(<ReconnectAccountsBanner />);
     const el = await screen.findByTestId(TESTID);
     expect(el.textContent).toContain("Reconnect your Instagram account.");
     expect(el.textContent).toContain("Reconnect now");
@@ -74,10 +122,10 @@ describe("after the cutover", () => {
 
   it("names the count and the platforms when several are stale", async () => {
     mockAccounts([
-      { id: "a1", platform: "INSTAGRAM", needsProviderReconnect: true },
-      { id: "a2", platform: "TIKTOK", needsProviderReconnect: true },
+      { id: "a1", platform: "INSTAGRAM", tokenExpired: true },
+      { id: "a2", platform: "TIKTOK", tokenExpired: true },
     ]);
-    render(<ReconnectAccountsBanner cutover={true} />);
+    render(<ReconnectAccountsBanner />);
     const el = await screen.findByTestId(TESTID);
     expect(el.textContent).toContain("Reconnect your 2 social accounts");
     expect(el.textContent).toContain("Instagram and TikTok");
@@ -85,42 +133,42 @@ describe("after the cutover", () => {
 
   it("shows NOTHING for a creator who has already reconnected", async () => {
     mockAccounts([
-      { id: "a1", platform: "INSTAGRAM", needsProviderReconnect: false },
-      { id: "a2", platform: "TIKTOK", needsProviderReconnect: false },
+      { id: "a1", platform: "INSTAGRAM", tokenExpired: false },
+      { id: "a2", platform: "TIKTOK", tokenExpired: false },
     ]);
-    const { container } = render(<ReconnectAccountsBanner cutover={true} />);
+    const { container } = render(<ReconnectAccountsBanner />);
     await waitFor(() => expect(global.fetch).toHaveBeenCalled());
     expect(container.firstChild).toBeNull();
   });
 
   it("shows NOTHING for a creator with no connected accounts", async () => {
     mockAccounts([]);
-    const { container } = render(<ReconnectAccountsBanner cutover={true} />);
+    const { container } = render(<ReconnectAccountsBanner />);
     await waitFor(() => expect(global.fetch).toHaveBeenCalled());
     expect(container.firstChild).toBeNull();
   });
 
   it("fails quiet when /api/accounts errors", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
-    const { container } = render(<ReconnectAccountsBanner cutover={true} />);
+    const { container } = render(<ReconnectAccountsBanner />);
     await waitFor(() => expect(global.fetch).toHaveBeenCalled());
     expect(container.firstChild).toBeNull();
   });
 
   it("links to the accounts surface, not a dead route", async () => {
     mockAccounts([
-      { id: "a1", platform: "INSTAGRAM", needsProviderReconnect: true },
+      { id: "a1", platform: "INSTAGRAM", tokenExpired: true },
     ]);
-    render(<ReconnectAccountsBanner cutover={true} />);
+    render(<ReconnectAccountsBanner />);
     const link = await screen.findByRole("link", { name: /reconnect now/i });
     expect(link.getAttribute("href")).toContain("/posts/create");
   });
 
   it("is announced politely and offers a labelled dismiss control", async () => {
     mockAccounts([
-      { id: "a1", platform: "INSTAGRAM", needsProviderReconnect: true },
+      { id: "a1", platform: "INSTAGRAM", tokenExpired: true },
     ]);
-    render(<ReconnectAccountsBanner cutover={true} />);
+    render(<ReconnectAccountsBanner />);
     const el = await screen.findByTestId(TESTID);
     expect(el.getAttribute("role")).toBe("status");
     expect(el.getAttribute("aria-live")).toBe("polite");
@@ -133,9 +181,9 @@ describe("after the cutover", () => {
 describe("copy rules", () => {
   it("has no em dash, promises no date, and never says posting is down", async () => {
     mockAccounts([
-      { id: "a1", platform: "INSTAGRAM", needsProviderReconnect: true },
+      { id: "a1", platform: "INSTAGRAM", tokenExpired: true },
     ]);
-    render(<ReconnectAccountsBanner cutover={true} />);
+    render(<ReconnectAccountsBanner />);
     const text = (await screen.findByTestId(TESTID)).textContent ?? "";
 
     expect(text).not.toContain("—"); // em dash
@@ -143,15 +191,17 @@ describe("copy rules", () => {
     expect(text).not.toMatch(/posting is (down|paused|off)/i);
     // States what to do and why.
     expect(text).toMatch(/reconnect/i);
-    expect(text).toMatch(/new publishing partner/i);
+    expect(text).toMatch(/stopped working/i);
+    // The provider-migration claim is exactly what was wrong.
+    expect(text).not.toMatch(/publishing partner/i);
   });
 
   it("keeps every word separated (no `20credits`-style run-together)", async () => {
     mockAccounts([
-      { id: "a1", platform: "INSTAGRAM", needsProviderReconnect: true },
-      { id: "a2", platform: "TIKTOK", needsProviderReconnect: true },
+      { id: "a1", platform: "INSTAGRAM", tokenExpired: true },
+      { id: "a2", platform: "TIKTOK", tokenExpired: true },
     ]);
-    render(<ReconnectAccountsBanner cutover={true} />);
+    render(<ReconnectAccountsBanner />);
     const text = (await screen.findByTestId(TESTID)).textContent ?? "";
     // A lowercase letter or digit immediately followed by an uppercase
     // letter is the signature of a stripped space between two interpolated
@@ -165,10 +215,10 @@ describe("copy rules", () => {
 describe("platform naming", () => {
   it("spells TikTok and YouTube the way the app does, not Tiktok/Youtube", async () => {
     mockAccounts([
-      { id: "a1", platform: "TIKTOK", needsProviderReconnect: true },
-      { id: "a2", platform: "YOUTUBE", needsProviderReconnect: true },
+      { id: "a1", platform: "TIKTOK", tokenExpired: true },
+      { id: "a2", platform: "YOUTUBE", tokenExpired: true },
     ]);
-    render(<ReconnectAccountsBanner cutover={true} />);
+    render(<ReconnectAccountsBanner />);
     const text = (await screen.findByTestId(TESTID)).textContent ?? "";
     expect(text).toContain("TikTok and YouTube");
     expect(text).not.toContain("Tiktok");

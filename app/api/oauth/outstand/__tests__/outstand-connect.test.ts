@@ -430,8 +430,7 @@ describe("outstand start notice — the wording matches what a reconnect does", 
       "https://app.example.com/api/oauth/outstand/start?network=instagram",
     );
 
-  it("calls an account on the CURRENT provider refreshed", async () => {
-    vi.stubEnv("NON_ADMIN_PROVIDER", "OUTSTAND");
+  it("calls an account already on OUTSTAND refreshed", async () => {
     mockAccountFindMany.mockResolvedValue([
       { username: "brand", provider: "OUTSTAND" },
     ]);
@@ -441,30 +440,30 @@ describe("outstand start notice — the wording matches what a reconnect does", 
     expect(html).not.toContain("replaces it");
   });
 
-  it("calls an account on the OLD provider replaced, not refreshed", async () => {
-    // ReconnectAccountsBanner, one screen earlier, tells this same creator the
-    // old connection cannot post any more. The notice must not contradict it.
-    vi.stubEnv("NON_ADMIN_PROVIDER", "OUTSTAND");
+  it("calls an account on another provider replaced, not refreshed", async () => {
+    // Connecting HERE writes a new OUTSTAND row and retires the old one, so
+    // "refreshed" would be a lie. But the old row may still be publishing
+    // perfectly well, so the copy must not claim it is broken either.
     mockAccountFindMany.mockResolvedValue([
       { username: "legacy", provider: "POST_FOR_ME" },
     ]);
     const html = await (await startGET(noticeReq())).text();
     expect(html).toContain("@legacy");
-    expect(html).toContain("cannot post any more");
-    expect(html).toContain("replaces it");
+    expect(html).toContain("replaces that connection");
     expect(html).not.toContain("only refreshes it");
+    // The old wording called a working Post-for-Me connection dead.
+    expect(html).not.toContain("cannot post any more");
   });
 
   it("describes each one correctly when the creator has both", async () => {
-    vi.stubEnv("NON_ADMIN_PROVIDER", "OUTSTAND");
     mockAccountFindMany.mockResolvedValue([
       { username: "fresh", provider: "OUTSTAND" },
       { username: "legacy", provider: "POST_FOR_ME" },
     ]);
     const html = await (await startGET(noticeReq())).text();
     expect(html).toContain("only refreshes it");
-    expect(html).toContain("replaces it");
-    // The refreshed sentence names only the current-provider handle.
+    expect(html).toContain("replaces that connection");
+    // The refreshed sentence names only the OUTSTAND handle.
     const refreshed = html.slice(0, html.indexOf("only refreshes it"));
     expect(refreshed).toContain("@fresh");
     expect(refreshed).not.toContain("@legacy");

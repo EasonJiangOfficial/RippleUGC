@@ -54,10 +54,9 @@ const STALE_ACCOUNT = {
   campaignId: "camp-1",
   mediaCount: 12,
   followersCount: 0,
-  tokenExpired: false,
+  tokenExpired: true,
   tokenExpiresAt: null,
   tokenExpiresInDays: null,
-  needsProviderReconnect: true,
   createdAt: "2026-06-16T00:00:00.000Z",
 };
 
@@ -101,7 +100,7 @@ describe("an account flagged for reconnect can still be disconnected", () => {
 
   it("offers Disconnect for a credential-expired account too", async () => {
     installFetch([
-      { ...STALE_ACCOUNT, needsProviderReconnect: false, tokenExpired: true },
+      { ...STALE_ACCOUNT, tokenExpired: true },
     ]);
     render(<AccountsContent hideHeading />);
     expect(
@@ -116,7 +115,6 @@ describe("a healthy account is unchanged", () => {
       {
         ...STALE_ACCOUNT,
         provider: "OUTSTAND",
-        needsProviderReconnect: false,
         tokenExpired: false,
       },
     ]);

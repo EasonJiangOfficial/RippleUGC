@@ -6,10 +6,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { differenceInDays, isBefore } from "date-fns";
-import {
-  accountNeedsProviderReconnect,
-  isProviderCutoverActive,
-} from "@/lib/accounts/provider-cutover";
 import { isAccountTokenExpired } from "@/lib/accounts/token-expired";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
@@ -453,10 +449,6 @@ export async function GET(_req: NextRequest, { params }: Params) {
   const { budgetCap: rawBudgetCap, ...campaignWithoutBudgetCap } = campaign;
   const sponsored = isBrandSponsoredReplica(campaign);
   const isOrgOwnedRow = campaign.isMaster === true;
-  // Read the provider-cutover env ONCE for the whole account list rather
-  // than once per row (mirrors app/api/accounts/route.ts).
-  const campaignCutoverActive = isProviderCutoverActive();
-
   const enrichedCampaign = {
     ...campaignWithoutBudgetCap,
     campaignLogoUrl,
@@ -511,14 +503,6 @@ export async function GET(_req: NextRequest, { params }: Params) {
             : a.tokenExpiresAt
               ? differenceInDays(a.tokenExpiresAt, new Date())
               : null,
-        // Aggregator cutover: this row is stored against an aggregator that
-        // is NOT the one new connections go to, so it cannot publish until
-        // its owner reconnects it. Per-account, not global, and symmetric in
-        // both directions — see lib/accounts/provider-cutover.ts.
-        needsProviderReconnect: accountNeedsProviderReconnect(
-          a.provider,
-          campaignCutoverActive,
-        ),
         cookieLinked: !!cookieLinkedAt,
         cookieExpired: cookieExpiresAt
           ? isBefore(cookieExpiresAt, new Date())

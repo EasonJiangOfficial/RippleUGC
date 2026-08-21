@@ -361,10 +361,9 @@ describe("API refusals (source pins)", () => {
 describe("banner wiring (source pin)", () => {
   it("is mounted from the app shell with a server-read value", () => {
     // Whitespace-collapsed so the pin survives Prettier/multi-line
-    // formatting of the <AppLayout> tag (it gained a second server-read
-    // prop, providerCutover, and wrapped). The FACT being pinned is
-    // unchanged: the shell is mounted with postingPaused threaded straight
-    // from the server-read isPostingPaused().
+    // formatting of the <AppLayout> tag. The FACT being pinned is unchanged:
+    // the shell is mounted with postingPaused threaded straight from the
+    // server-read isPostingPaused().
     expect(src("app", "layout.tsx").replace(/\s+/g, " ")).toContain(
       "postingPaused={isPostingPaused()}",
     );
