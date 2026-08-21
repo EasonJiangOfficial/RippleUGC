@@ -26,6 +26,10 @@ import { prisma } from "@/lib/prisma";
 import { planFootageTransition } from "@/lib/footage/workflow";
 import { notifyEditorsRevisionRequested } from "@/lib/notification-service";
 import { cancelPostReminderJob } from "@/lib/queue";
+import {
+  revisionEventCreateData,
+  isDuplicateRevisionRound,
+} from "@/lib/editor/revisions";
 
 /** A held post loaded within the acting VA's assignment scope. */
 export interface ScopedApprovalPost {
@@ -45,6 +49,13 @@ export interface ScopedApprovalPost {
    * campaign has no sponsoring brand.
    */
   readonly campaignBrandId: string | null;
+  /**
+   * The editor's DELIVERED cut (`ScheduledPost.editedVideoId`) — the column the
+   * next editor FINISH overwrites. Stamped onto the ledger row as
+   * `supersededVideoId` so round N's cut is still identifiable after round N+1
+   * replaces it. Null when no editor has delivered anything.
+   */
+  readonly editedVideoId: string | null;
 }
 
 export type BrandDecisionResult =
@@ -86,6 +97,7 @@ export async function loadScopedApprovalPost(
       description: true,
       script: true,
       scheduledAt: true,
+      editedVideoId: true,
       campaign: { select: { brandId: true } },
     },
   });
@@ -218,17 +230,35 @@ export async function requestBrandRevision(
       // the denormalized Campaign.brandId resolved at load time (null for a
       // non-brand post — the "by creator" admin rollup still includes it; the
       // "by brand" rollup excludes it).
+      //
+      // The ROUND NUMBER and the SUPERSEDED CUT come from
+      // `revisionEventCreateData` (lib/editor/revisions.ts), the single
+      // authority both revision writers share, called INSIDE this transaction
+      // so the row can never carry a number the guarded write above did not
+      // commit.
       await tx.postRevisionEvent.create({
-        data: {
+        data: revisionEventCreateData({
           scheduledPostId: post.id,
           source: "VA_BRAND",
-          note: note?.trim() || null,
+          note,
           requestedByUserId: vaUserId,
           brandId: post.campaignBrandId,
-        },
+          // PRE-bump count — the value the guarded write above pinned. The
+          // module derives the round (count + 1) so the `+1` lives in one place.
+          currentEditRevisionCount: post.editRevisionCount,
+          supersededVideoId: post.editedVideoId,
+        }),
       });
     });
-  } catch {
+  } catch (err) {
+    // THE DOUBLE-SUBMIT, caught at the index. Two "Needs changes" clicks that
+    // both read `editRevisionCount = n` both try to open round n + 1;
+    // `@@unique([scheduledPostId, revisionNumber])` lets exactly one through and
+    // the loser arrives here as a P2002. It is a conflict, not a crash — report
+    // it as one rather than letting Prisma's error reach the route as a 500.
+    if (isDuplicateRevisionRound(err)) {
+      return { ok: false, status: 409, message: "This revision was already sent." };
+    }
     // The guarded write missed (RevisionConflict) and rolled the whole revision
     // back (post STILL PENDING_APPROVAL). Surface the existing retryable conflict
     // shape so the VA retries — never a silent half-commit.

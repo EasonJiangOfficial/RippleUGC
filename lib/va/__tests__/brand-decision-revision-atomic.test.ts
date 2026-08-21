@@ -71,6 +71,29 @@ const mockPrisma = vi.hoisted(() => ({
   postRevisionEvent: {
     create: vi.fn(async ({ data }: { data: Row }) => {
       if (store.failEventCreate) throw new Error("event write failed (DB down)");
+      // @@unique([scheduledPostId, revisionNumber]), with POSTGRES NULL
+      // SEMANTICS: NULLs are DISTINCT, so any number of legacy (unnumbered)
+      // rows coexist on one post and the index constrains only the numbered
+      // ones. Modelling that here is the whole point — a mock that treated
+      // NULL as a value would make the legacy rows look illegal.
+      if (
+        data.revisionNumber != null &&
+        store.events.some(
+          (e) =>
+            e.scheduledPostId === data.scheduledPostId &&
+            e.revisionNumber === data.revisionNumber,
+        )
+      ) {
+        throw Object.assign(
+          new Error(
+            "Unique constraint failed on the fields: (`scheduledPostId`,`revisionNumber`)",
+          ),
+          {
+            code: "P2002",
+            meta: { target: ["scheduledPostId", "revisionNumber"] },
+          },
+        );
+      }
       const row = { id: `ev-${store.events.length + 1}`, createdAt: new Date(), ...data };
       store.events.push(row);
       return row;
@@ -133,6 +156,9 @@ function scopedPost(over: Partial<ScopedApprovalPost> = {}): ScopedApprovalPost 
     description: "Nike cut",
     script: "hook/body/cta",
     scheduledAt: new Date("2026-07-10T15:00:00.000Z"),
+    // The editor's delivered cut — what this round sends back, recorded on the
+    // ledger row as `supersededVideoId`.
+    editedVideoId: "edited-cut-1",
     // Denormalized Campaign.brandId (owner directive 2026-07-10 — revision
     // iterations per brand). Defaults to a brand-sponsored post.
     campaignBrandId: "brand-1",
@@ -231,5 +257,71 @@ describe("requestBrandRevision — atomic post transition + revision ledger", ()
     expect(h.notify).not.toHaveBeenCalled();
     // The 0-row guard rejection must NEVER emit an event.
     expect(store.events).toHaveLength(0);
+  });
+
+  // ── The NUMBERED ledger ───────────────────────────────────────────────────
+
+  it("stamps the round number AND the cut it rejects, in the same transaction as the bump", async () => {
+    seedPostRow();
+
+    const res = await requestBrandRevision(scopedPost(), CREATORS, VA_USER_ID, "Recut");
+
+    expect(res).toEqual({ ok: true });
+    // The column and the row agree: both say round 2.
+    expect(store.posts[0].editRevisionCount).toBe(2);
+    expect(store.events).toHaveLength(1);
+    expect(store.events[0]).toMatchObject({
+      revisionNumber: 2,
+      supersededVideoId: "edited-cut-1",
+    });
+  });
+
+  it("DOUBLE SUBMIT: the second round hits the unique index → 409, and the WHOLE revision rolls back", async () => {
+    seedPostRow();
+    // Round 2 already opened (the winner of the race committed first).
+    store.events.push({
+      id: "ev-existing",
+      scheduledPostId: "sp-1",
+      source: "VA_BRAND",
+      revisionNumber: 2,
+      createdAt: new Date(),
+    });
+
+    const res = await requestBrandRevision(scopedPost(), CREATORS, VA_USER_ID, "again");
+
+    // A conflict, not a crash, and not a silently swallowed second round.
+    expect(res).toEqual({
+      ok: false,
+      status: 409,
+      message: "This revision was already sent.",
+    });
+    // Rolled back: the count never double-bumped and no second row survives.
+    expect(store.posts[0].editRevisionCount).toBe(1);
+    expect(store.posts[0].status).toBe("PENDING_APPROVAL");
+    expect(store.events).toHaveLength(1);
+    expect(h.notify).not.toHaveBeenCalled();
+  });
+
+  it("LEGACY rows stay legal: many revisionNumber=NULL rows coexist, and a new numbered round still commits", async () => {
+    // NULL means "written before numbering existed" — NOT round 0 and NOT round
+    // 1. These rows are deliberately never backfilled, so they must keep
+    // sitting on the same post without colliding with each other or with the
+    // numbered rows written from now on.
+    seedPostRow();
+    store.events.push(
+      { id: "ev-old-1", scheduledPostId: "sp-1", source: "VA_BRAND", revisionNumber: null, createdAt: new Date() },
+      { id: "ev-old-2", scheduledPostId: "sp-1", source: "CREATOR", revisionNumber: null, createdAt: new Date() },
+    );
+
+    const res = await requestBrandRevision(scopedPost(), CREATORS, VA_USER_ID, "Recut");
+
+    expect(res).toEqual({ ok: true });
+    expect(store.events).toHaveLength(3);
+    // The two legacy rows are untouched and still unnumbered — nothing
+    // renumbered them, and nothing read them as 0 or 1.
+    expect(store.events.filter((e) => e.revisionNumber === null)).toHaveLength(2);
+    // The new row is numbered from editRevisionCount, NOT from the row count:
+    // three rows exist, and the round is 2 because the COLUMN said 1.
+    expect(store.events[2]).toMatchObject({ revisionNumber: 2 });
   });
 });
