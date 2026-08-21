@@ -10,11 +10,15 @@
  * a HUMAN's escalation silently disappears from the queue with nobody having
  * decided anything. The two lifecycles are simply not the same lifecycle.
  *
- * So `status` is stored, and only this module writes it. `EditorEscalation` is
- * never closed as a side effect of anything else — not an alert resolving, not
- * the post publishing, not a new editing round starting. A guard test
- * (`lib/editor/__tests__/escalation.test.ts`) scans the whole source tree and
- * fails if any other file calls a write method on the table.
+ * So `status` is stored, and only this module can CHANGE it. Producers may
+ * create rows wherever they live (worker/edit-deadline-sweep.ts does, inside
+ * the transaction that stamps its own marker), but every `update` / `upsert` /
+ * `delete` on the table belongs here, and no producer may mint a row that is
+ * already closed. `EditorEscalation` is therefore never closed as a side effect
+ * of anything else — not an alert resolving, not the post publishing, not a new
+ * editing round starting. Two guard tests in
+ * `lib/editor/__tests__/escalation.test.ts` scan the whole source tree for
+ * both halves.
  *
  * ═══ `brandId = NULL` IS A ROUTE, NOT A MISSING FIELD ═══════════════════════
  * NULL means "there is no sponsoring org, so this goes to RIPPLE's admin
@@ -122,26 +126,14 @@ export interface RaiseEscalationInput {
   /** NULL means THE SWEEP raised it, not a human. Never a system sentinel id. */
   readonly raisedByUserId: string | null;
   readonly note?: string | null;
-  /** Idempotency key. Omit for a hand-raised row that has no natural key. */
+  /**
+   * Idempotency key. Omit for a hand-raised row that has no natural key
+   * (`EDITOR_BLOCKED` / `CREATOR_REPORTED` have none, which is why the column
+   * is nullable). The timeout sweep's keys are built by `escalationDedupeKey`
+   * in lib/editor/deadlines.ts, which is their single authority; this module
+   * deliberately does NOT ship a second builder for the same string.
+   */
   readonly dedupeKey?: string | null;
-}
-
-/**
- * The dedupe key the deadline sweep writes, e.g.
- * `claim-timeout:post_123:2`. One key per (reason, post, round), so a cron that
- * ticks every ten minutes against a post overdue for a week creates ONE row.
- *
- * `revisionNumber = null` gets the literal `none` rather than a coerced `0`:
- * null is "not about a round", and a round-less escalation must not collide
- * with round 0 if one ever exists.
- */
-export function escalationDedupeKey(
-  reason: EscalationReason,
-  scheduledPostId: string,
-  revisionNumber: number | null | undefined,
-): string {
-  const slug = reason.toLowerCase().replace(/_/g, "-");
-  return `${slug}:${scheduledPostId}:${revisionNumber ?? "none"}`;
 }
 
 /**

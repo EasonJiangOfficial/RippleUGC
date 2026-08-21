@@ -3,10 +3,11 @@
  *
  * Four things are pinned here, and each of them is a defect that has a name:
  *
- *  1. `status` IS A REAL COLUMN AND ONLY THIS MODULE WRITES IT. V2 derives
+ *  1. `status` IS A REAL COLUMN AND ONLY THIS MODULE CHANGES IT. V2 derives
  *     "open" from an unresolved `SystemAlert`, so an alert that auto-resolves
- *     silently closes a human's escalation. A source guard fails if ANY other
- *     file in the tree calls a write method on `editorEscalation`.
+ *     silently closes a human's escalation. Two source guards: no other file
+ *     may update/upsert/delete a row, and no producer may CREATE one that is
+ *     already RESOLVED or DISMISSED.
  *
  *  2. `brandId = NULL` IS A ROUTE, NOT A MISSING FIELD. It sends the row to
  *     Ripple's admin queue. An org's `WHERE "brandId" = $org` correctly drops
@@ -31,7 +32,6 @@ import {
   adminEscalationWhere,
   escalationCountsByStatus,
   escalationCreateData,
-  escalationDedupeKey,
   escalationStatusUpdateData,
   isClosedEscalationStatus,
   isDuplicateEscalation,
@@ -178,27 +178,6 @@ describe("escalationCreateData writes EditorEscalation columns only", () => {
       String(escalationCreateData({ ...RAISE, note: "x".repeat(5000) }).note)
         .length,
     ).toBe(2000);
-  });
-});
-
-describe("escalationDedupeKey", () => {
-  it("matches the shape the schema documents", () => {
-    expect(escalationDedupeKey("CLAIM_TIMEOUT", "post-1", 2)).toBe(
-      "claim-timeout:post-1:2",
-    );
-    expect(escalationDedupeKey("DELIVERY_TIMEOUT", "post-9", 0)).toBe(
-      "delivery-timeout:post-9:0",
-    );
-  });
-
-  it("spells a null round `none`, never a coerced 0", () => {
-    // `?? 0` would make "not about a round" collide with round 0.
-    expect(escalationDedupeKey("CLAIM_TIMEOUT", "post-1", null)).toBe(
-      "claim-timeout:post-1:none",
-    );
-    expect(escalationDedupeKey("CLAIM_TIMEOUT", "post-1", null)).not.toBe(
-      escalationDedupeKey("CLAIM_TIMEOUT", "post-1", 0),
-    );
   });
 });
 
@@ -537,31 +516,59 @@ function stripComments(src: string): string {
   return src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
 }
 
-const ESCALATION_WRITE =
-  /editorEscalation\s*\.\s*(create|createMany|update|updateMany|upsert|delete|deleteMany)\b/;
+/**
+ * The CLOSE surface. `create` is deliberately absent: a producer may raise a
+ * row from wherever it lives (worker/edit-deadline-sweep.ts creates one inside
+ * the same transaction that stamps its own marker, and forcing that through a
+ * helper would break the transaction, not improve it). Changing an existing
+ * row's `status` is the thing that must have one owner.
+ */
+const ESCALATION_MUTATE =
+  /editorEscalation\s*\.\s*(update|updateMany|upsert|delete|deleteMany)\b/;
+
+const ESCALATION_CREATE = /editorEscalation\s*\.\s*create(Many)?\b/;
 
 describe("nothing outside lib/editor/escalation.ts can close an escalation", () => {
   it("scans a realistic number of source files (guards against a broken walk)", () => {
     expect(sourceFiles.length).toBeGreaterThan(200);
   });
 
-  it("no other file writes editorEscalation at all", () => {
-    // Deliberately CRUDE: no file outside the module may create, update,
-    // upsert or delete a row. A guard that tried to allow "harmless" writes is
-    // a guard somebody out-clevers by adding `status` to the harmless list. If
-    // this goes red, route the write through the module.
+  it("no other file updates, upserts or deletes an editorEscalation", () => {
+    // Deliberately CRUDE about the verbs: no "harmless field" allowlist for
+    // somebody to add `status` to later. If this goes red, route the write
+    // through setEscalationStatusForOrg / setEscalationStatusAsAdmin.
     const offenders = sourceFiles.filter(
       (f) =>
         f !== ESCALATION_MODULE &&
-        ESCALATION_WRITE.test(readFileSync(join(REPO_ROOT, f), "utf8")),
+        ESCALATION_MUTATE.test(readFileSync(join(REPO_ROOT, f), "utf8")),
     );
     expect(offenders).toEqual([]);
   });
 
-  it("the allowed writer really does write it (the guard is not vacuous)", () => {
+  it("the allowed writer really does mutate it (the guard is not vacuous)", () => {
     expect(
-      ESCALATION_WRITE.test(readFileSync(join(REPO_ROOT, ESCALATION_MODULE), "utf8")),
+      ESCALATION_MUTATE.test(readFileSync(join(REPO_ROOT, ESCALATION_MODULE), "utf8")),
     ).toBe(true);
+  });
+
+  it("no producer mints a row that is ALREADY closed", () => {
+    // The other half of the same rule. A `create` carrying status RESOLVED or
+    // DISMISSED closes an escalation nobody ever looked at, from outside the
+    // two functions that are supposed to be the only way to close one.
+    const creators = sourceFiles.filter(
+      (f) =>
+        f !== ESCALATION_MODULE &&
+        ESCALATION_CREATE.test(readFileSync(join(REPO_ROOT, f), "utf8")),
+    );
+    // The sweep exists on main; if every producer disappears, say so loudly
+    // rather than passing vacuously.
+    expect(creators.length).toBeGreaterThan(0);
+    const offenders = creators.filter((f) =>
+      /status\s*:\s*"(RESOLVED|DISMISSED)"/.test(
+        stripComments(readFileSync(join(REPO_ROOT, f), "utf8")),
+      ),
+    );
+    expect(offenders).toEqual([]);
   });
 });
 
