@@ -49,6 +49,8 @@ vi.mock("@/lib/prisma", () => ({
 
 import {
   outstandProvider,
+  syncOutstandPosts,
+  REFRESH_WINDOW_DAYS,
   outstandNetwork,
   filenameFromUrl,
   buildCreatePostBody,
@@ -480,7 +482,7 @@ describe("syncPosts", () => {
     });
     mockPlatformPostUpsert.mockResolvedValue({ id: "pp_1" });
 
-    const result = await outstandProvider.syncPosts(makeAccount());
+    const result = await syncOutstandPosts(makeAccount(), { recentDays: null });
 
     expect(result).toEqual({ synced: 1, errors: 0 });
     expect(mockPlatformPostUpsert).toHaveBeenCalledTimes(1);
@@ -521,19 +523,19 @@ describe("syncPosts", () => {
       },
     });
     mockPlatformPostUpsert.mockResolvedValue({ id: "pp" });
-    await outstandProvider.syncPosts(makeAccount({ platform: "TIKTOK" }));
+    await syncOutstandPosts(makeAccount({ platform: "TIKTOK" }), { recentDays: null });
     expect(mockPlatformPostUpsert.mock.calls[0][0].create.mediaType).toBe("VIDEO");
   });
 
   it("skips an account with no providerAccountId instead of throwing", async () => {
-    const r = await outstandProvider.syncPosts(makeAccount({ providerAccountId: null }));
+    const r = await syncOutstandPosts(makeAccount({ providerAccountId: null }), { recentDays: null });
     expect(r).toEqual({ synced: 0, errors: 0 });
     expect(mockAxiosGet).not.toHaveBeenCalled();
   });
 
   it("reports an error count rather than throwing when the list call 401s", async () => {
     mockAxiosGet.mockRejectedValue(axiosErr(401, { error: "Invalid API key" }));
-    const r = await outstandProvider.syncPosts(makeAccount());
+    const r = await syncOutstandPosts(makeAccount(), { recentDays: null });
     expect(r).toEqual({ synced: 0, errors: 1 });
     expect(mockPlatformPostUpsert).not.toHaveBeenCalled();
   });
@@ -550,7 +552,7 @@ describe("syncPosts", () => {
     mockPlatformPostUpsert
       .mockRejectedValueOnce(new Error("db down"))
       .mockResolvedValueOnce({ id: "pp" });
-    expect(await outstandProvider.syncPosts(makeAccount())).toEqual({ synced: 1, errors: 1 });
+    expect(await syncOutstandPosts(makeAccount(), { recentDays: null })).toEqual({ synced: 1, errors: 1 });
   });
 });
 
@@ -737,7 +739,7 @@ describe("syncPosts — metric writes", () => {
       { post_a: { success: true, data: { engagement: { views: 4200, likes: 310, comments: 12 } } } },
     );
 
-    const r = await outstandProvider.syncPosts(makeAccount());
+    const r = await syncOutstandPosts(makeAccount(), { recentDays: null });
 
     expect(r).toEqual({ synced: 1, errors: 0 });
     expect(mockPlatformPostUpdateMany).toHaveBeenCalledTimes(1);
@@ -764,7 +766,7 @@ describe("syncPosts — metric writes", () => {
       [publishedPost("post_a", "ig_100")],
       { post_a: { success: true, data: { engagement: { views: null, likes: null, comments: null } } } },
     );
-    const r = await outstandProvider.syncPosts(makeAccount());
+    const r = await syncOutstandPosts(makeAccount(), { recentDays: null });
     expect(r).toEqual({ synced: 1, errors: 0 });
     expect(mockPlatformPostUpdateMany).not.toHaveBeenCalled();
     expect(mockAppendViewSnapshot).not.toHaveBeenCalled();
@@ -780,7 +782,7 @@ describe("syncPosts — metric writes", () => {
         },
       },
     );
-    await outstandProvider.syncPosts(makeAccount());
+    await syncOutstandPosts(makeAccount(), { recentDays: null });
     expect(mockPlatformPostUpdateMany).not.toHaveBeenCalled();
   });
 
@@ -789,7 +791,7 @@ describe("syncPosts — metric writes", () => {
       [publishedPost("post_a", "ig_100")],
       { post_a: { success: true, data: { engagement: { views: 0, likes: 0, comments: 0, shares: 0 } } } },
     );
-    await outstandProvider.syncPosts(makeAccount());
+    await syncOutstandPosts(makeAccount(), { recentDays: null });
     expect(mockPlatformPostUpdateMany).not.toHaveBeenCalled();
     // And the identity upsert must not smuggle one in either.
     const created = mockPlatformPostUpsert.mock.calls[0][0].create;
@@ -802,7 +804,7 @@ describe("syncPosts — metric writes", () => {
       [publishedPost("post_a", "ig_100")],
       { post_a: { success: true, data: { engagement: { views: 900, likes: 0, comments: null } } } },
     );
-    await outstandProvider.syncPosts(makeAccount());
+    await syncOutstandPosts(makeAccount(), { recentDays: null });
     const data = mockPlatformPostUpdateMany.mock.calls[0][0].data;
     expect(data.viewCount).toBe(900);
     expect(data).not.toHaveProperty("likeCount");
@@ -815,7 +817,7 @@ describe("syncPosts — metric writes", () => {
       [publishedPost("post_a", "ig_100")],
       { post_a: { success: true, data: { engagement: { likes: 7 } } } },
     );
-    await outstandProvider.syncPosts(makeAccount());
+    await syncOutstandPosts(makeAccount(), { recentDays: null });
     const data = mockPlatformPostUpdateMany.mock.calls[0][0].data;
     expect(data.likeCount).toBe(7);
     expect(data).not.toHaveProperty("viewsSyncedAt");
@@ -827,7 +829,7 @@ describe("syncPosts — metric writes", () => {
       [publishedPost("post_a", "ig_100")],
       { post_a: axiosErr(404, { success: false, error: "Post not found" }) },
     );
-    const r = await outstandProvider.syncPosts(makeAccount());
+    const r = await syncOutstandPosts(makeAccount(), { recentDays: null });
     expect(r).toEqual({ synced: 1, errors: 0 });
     expect(mockPlatformPostUpdateMany).not.toHaveBeenCalled();
   });
@@ -840,7 +842,7 @@ describe("syncPosts — metric writes", () => {
     }
     mockFeed(posts, analytics);
 
-    const r = await outstandProvider.syncPosts(makeAccount());
+    const r = await syncOutstandPosts(makeAccount(), { recentDays: null });
 
     // Every row settled; a provider outage is not a sync failure.
     expect(r).toEqual({ synced: 12, errors: 0 });
@@ -869,7 +871,7 @@ describe("syncPosts — metric writes", () => {
     }));
     mockFeed(posts, {});
 
-    const r = await outstandProvider.syncPosts(makeAccount());
+    const r = await syncOutstandPosts(makeAccount(), { recentDays: null });
 
     // Every post still syncs; only the analytics calls are capped.
     expect(r.synced).toBe(n);
@@ -888,7 +890,7 @@ describe("syncPosts — metric writes", () => {
       { post_a: { success: true, data: { engagement: { views: 4200 } } } },
     );
     mockPlatformPostUpdateMany.mockResolvedValue({ count: 0 });
-    await outstandProvider.syncPosts(makeAccount());
+    await syncOutstandPosts(makeAccount(), { recentDays: null });
     // The guarded WHERE matched nothing, so no view-history heartbeat either.
     expect(mockAppendViewSnapshot).not.toHaveBeenCalled();
   });
@@ -898,8 +900,112 @@ describe("syncPosts — metric writes", () => {
       [publishedPost("post_a", "ig_100")],
       { post_a: { success: true, data: { engagement: { views: 250_000 } } } },
     );
-    await outstandProvider.syncPosts(makeAccount());
+    await syncOutstandPosts(makeAccount(), { recentDays: null });
     const created = mockPlatformPostUpsert.mock.calls[0][0].create;
     expect(created.milestoneEmailedViews).toBeGreaterThan(0);
+  });
+});
+
+// ─── The 14-day refresh bound ────────────────────────────────────────────────
+
+/**
+ * Owner, 2026-08-20: connect imports "all posts ever", and "for refreshing
+ * views and stuff it would just do in the last 14 days".
+ *
+ * The rule that makes this safe: the bound decides what is RE-FETCHED, never
+ * what exists. `syncPosts` only ever upserts and nothing reconciles by absence,
+ * so an older post keeps its row and its last real view count — which matters
+ * because 263 live campaigns price on views and `PlatformPost.viewCount` is
+ * `Int @default(0)` with no null state.
+ */
+describe("syncPosts — the 14-day refresh window", () => {
+  const NOW = new Date("2026-08-20T12:00:00.000Z");
+
+  /** One recent post and one three months old, both published. */
+  function twoPostFeed() {
+    return {
+      data: {
+        success: true,
+        posts: [
+          {
+            id: "post_recent",
+            content: "still moving",
+            socialAccounts: [
+              {
+                id: "sa_outstand_1",
+                network: "instagram",
+                status: "published",
+                platformPostId: "ig_recent",
+                publishedAt: "2026-08-18T10:00:00Z",
+              },
+            ],
+          },
+          {
+            id: "post_old",
+            content: "settled long ago",
+            socialAccounts: [
+              {
+                id: "sa_outstand_1",
+                network: "instagram",
+                status: "published",
+                platformPostId: "ig_old",
+                publishedAt: "2026-05-18T10:00:00Z",
+              },
+            ],
+          },
+        ],
+        pagination: { limit: 100, offset: 0, total: 2, count: 2 },
+      },
+    };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    mockPlatformPostUpsert.mockResolvedValue({ id: "pp" });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("re-fetches only the last 14 days by default (the recurring refresh)", async () => {
+    mockAxiosGet.mockResolvedValue(twoPostFeed());
+
+    const r = await syncOutstandPosts(makeAccount());
+
+    expect(r.synced).toBe(1);
+    expect(mockPlatformPostUpsert).toHaveBeenCalledTimes(1);
+    expect(
+      mockPlatformPostUpsert.mock.calls[0][0].where
+        .connectedAccountId_platformPostId.platformPostId,
+    ).toBe("ig_recent");
+  });
+
+  it("LEAVES the older post's row and metrics completely untouched", async () => {
+    mockAxiosGet.mockResolvedValue(twoPostFeed());
+
+    await syncOutstandPosts(makeAccount());
+
+    // Not "written with a zero", not deleted, not marked stale — simply never
+    // addressed. Bounding a re-fetch must never be able to move a stored count.
+    const touched = mockPlatformPostUpsert.mock.calls.map(
+      (c) => c[0].where.connectedAccountId_platformPostId.platformPostId,
+    );
+    expect(touched).not.toContain("ig_old");
+    expect(mockPlatformPostUpdateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ platformPostId: "ig_old" }),
+      }),
+    );
+  });
+
+  it("recentDays: null takes the WHOLE back catalogue (connect + import)", async () => {
+    mockAxiosGet.mockResolvedValue(twoPostFeed());
+
+    const r = await syncOutstandPosts(makeAccount(), { recentDays: null });
+
+    expect(r.synced).toBe(2);
+  });
+
+  it("the default really is 14 days", () => {
+    expect(REFRESH_WINDOW_DAYS).toBe(14);
   });
 });
