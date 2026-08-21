@@ -16,6 +16,19 @@ vi.mock("@/components/ImpersonationBanner", () => ({
 
 let fetchMock: ReturnType<typeof vi.fn>;
 
+/**
+ * The card also GETs `/api/posts/[id]/deliveries` on mount (the rest of the
+ * round: thumbnails, alternate cuts, earlier rounds), so the PATCH is not
+ * necessarily call 0. Pick it by method rather than by index.
+ */
+function patchCall(): [string, RequestInit] {
+  const call = fetchMock.mock.calls.find(
+    ([, init]) => (init as RequestInit | undefined)?.method === "PATCH",
+  );
+  expect(call).toBeTruthy();
+  return call as [string, RequestInit];
+}
+
 beforeEach(() => {
   fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({}) }));
   vi.stubGlobal("fetch", fetchMock);
@@ -54,7 +67,7 @@ describe("EditorDeliveryCard — request changes", () => {
     await userEvent.click(screen.getByTestId("editor-delivery-send-revision"));
 
     await waitFor(() => expect(onRevisionRequested).toHaveBeenCalled());
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const [url, init] = patchCall();
     expect(url).toBe("/api/posts/p1");
     expect(init.method).toBe("PATCH");
     expect(JSON.parse(String(init.body))).toEqual({
@@ -68,8 +81,14 @@ describe("EditorDeliveryCard — request changes", () => {
     renderCard();
     await userEvent.click(screen.getByTestId("editor-delivery-request-changes"));
     await userEvent.click(screen.getByTestId("editor-delivery-send-revision"));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(
+          ([, i]) => (i as RequestInit | undefined)?.method === "PATCH",
+        ),
+      ).toBe(true),
+    );
+    const [, init] = patchCall();
     expect(JSON.parse(String(init.body))).toEqual({
       footageAction: "REQUEST_REVISION",
     });

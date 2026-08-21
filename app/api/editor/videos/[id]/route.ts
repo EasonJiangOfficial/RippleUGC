@@ -38,6 +38,11 @@ import {
 } from "@/lib/editor/locked-post";
 import { Prisma } from "@prisma/client";
 import { notifyCreatorEditDelivered } from "@/lib/notification-service";
+import { headObject } from "@/lib/storage";
+import {
+  clampDeliverySizeBytes,
+  deliveryKindFromVideoMime,
+} from "@/lib/editing/edit-deliveries";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -243,10 +248,30 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // they could guess, and the creator would be shown someone else's file as
   // "your editor's delivery". Cheap read, and a bad id fails with no write at
   // all rather than aborting a transaction that has already closed breaks.
+  //
+  // The storage columns come back with it, because the cut is ALSO filed as a
+  // `PostEditDelivery` row below. `editedVideoId` is one column and the NEXT
+  // round overwrites it, so without that row round 1's cut stops being
+  // reachable the moment round 2 lands — and files 2..n of a round, attached
+  // through /api/editor/posts/[id]/deliveries, would sit beside a cut that is
+  // not in the same list as them.
+  let deliveredVideo: {
+    filename: string;
+    mimeType: string;
+    sizeBytes: bigint;
+    storagePath: string;
+  } | null = null;
+  let deliveredHead: { contentLength: number | null } | null = null;
   if (deliveredVideoId !== undefined) {
     const delivered = await prisma.video.findUnique({
       where: { id: deliveredVideoId },
-      select: { userId: true },
+      select: {
+        userId: true,
+        filename: true,
+        mimeType: true,
+        sizeBytes: true,
+        storagePath: true,
+      },
     });
     if (!delivered) {
       return NextResponse.json(
@@ -257,6 +282,15 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     if (delivered.userId !== userId) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
+    deliveredVideo = delivered;
+    // Asked BEFORE the transaction: a HEAD request inside it would hold the
+    // post's row lock across a network round trip. `/api/videos/presign`
+    // creates the Video row before the bytes are PUT, so "the row exists" is
+    // not "the object exists" — a miss leaves `uploadedAt` NULL and the
+    // creator's listing filters the row out rather than showing a 404 link.
+    // Null ONLY on a real 404; any other storage error throws and fails the
+    // FINISH, which is right: a delivery nobody can download is not a delivery.
+    deliveredHead = await headObject(delivered.storagePath);
   }
 
   const finishOutcome = await prisma.$transaction(async (tx) => {
@@ -321,6 +355,46 @@ export async function PATCH(req: NextRequest, { params }: Params) {
               editorDeliveredAt: now,
             },
     });
+    // The cut ALSO becomes a delivery row, on the round the locked post says
+    // it is — so the round keeps its whole set of files and an earlier round's
+    // cut survives the next `editedVideoId` overwrite. `createMany` with
+    // `skipDuplicates` is not available without a unique index here, so a row
+    // already filed for this exact (round, video) is looked up and skipped: a
+    // FINISH that follows an explicit attach must not double the tray.
+    if (deliveredVideoId !== undefined && deliveredVideo) {
+      const alreadyFiled = await tx.postEditDelivery.findFirst({
+        where: {
+          scheduledPostId: id,
+          revisionNumber: row.editRevisionCount,
+          videoId: deliveredVideoId,
+        },
+        select: { id: true },
+      });
+      if (!alreadyFiled) {
+        const last = await tx.postEditDelivery.aggregate({
+          where: { scheduledPostId: id, revisionNumber: row.editRevisionCount },
+          _max: { sortOrder: true },
+        });
+        await tx.postEditDelivery.create({
+          data: {
+            scheduledPostId: id,
+            revisionNumber: row.editRevisionCount,
+            deliveredByUserId: userId!,
+            videoId: deliveredVideoId,
+            kind: deliveryKindFromVideoMime(deliveredVideo.mimeType),
+            storagePath: deliveredVideo.storagePath,
+            filename: deliveredVideo.filename,
+            contentType: deliveredVideo.mimeType,
+            sizeBytes: clampDeliverySizeBytes(
+              deliveredHead?.contentLength ?? deliveredVideo.sizeBytes,
+            ),
+            sortOrder: (last._max.sortOrder ?? -1) + 1,
+            uploadedAt: deliveredHead ? now : null,
+          },
+        });
+      }
+    }
+
     // Only a transition that ACTUALLY wrote a cut is news for the creator. An
     // idempotent second FINISH, a lost race, and a Finish with no file all fall
     // through with `delivered: false` so nobody is told twice (or at all when

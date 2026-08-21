@@ -1,8 +1,9 @@
 "use client";
 
 /**
- * EditorClipAssets — what the EDITOR sees when a creator hands over a job.
+ * EditorClipAssets — the two file trays on an editor's post detail.
  *
+ * ── IN: what the creator handed over ──────────────────────────────────────
  * Before the multi-file hand-off, an editor's read-only post detail showed one
  * video and nothing else, because one video was all a post could carry. A
  * creator who attached six clips, two stills and a music bed still handed over
@@ -13,14 +14,45 @@
  * GET URLs. Assets that never finished uploading are not returned at all, so a
  * link here always points at an object that exists.
  *
+ * ── OUT: what the editor sent back ────────────────────────────────────────
+ * `ScheduledPost.editedVideoId` is exactly ONE video, and the next round
+ * overwrites it, so a round with a cut plus a thumbnail plus an alternate
+ * version had nowhere to put files 2..n and round 1 stopped being reachable
+ * once round 2 landed. The delivery tray is `PostEditDelivery`, one row per
+ * file, stamped with its round.
+ *
+ * A delivery is a `Video` THIS editor uploaded through the normal video
+ * uploader — the same `uploadVideoFile` the board's "deliver the cut" control
+ * already uses — and the route then copies the storage columns off that row.
+ * That is why there is no second drop zone protocol here: one upload path, one
+ * allowlist, one byte cap.
+ *
+ * ⛔ NOT A PUBLISH GATE. Attaching a file writes no phase, no `videoId` and no
+ * `editedVideoId`. The primary cut still rides `FINISH { deliveredVideoId }`,
+ * and the creator's "Use this video" press is still the only thing that
+ * repoints what publishes (`lib/posts/editor-hold.ts` is untouched).
+ *
+ * A row with `uploadedAt: null` is one whose object never arrived in storage.
+ * The editor sees it, marked, because they are the person who can fix it; the
+ * creator's listing filters it out so a phantom file is never offered to them.
+ *
  * The retired spinner idiom is banned repo-wide; the loading state is
  * `RippleLoader`. Translucent fills use `color-mix`, never `bg-[var(--x)]/NN`
  * (which compiles to nothing on Tailwind 3.4.19). No em dashes in the copy.
  */
-import { useEffect, useState } from "react";
-import { Download, FileAudio, Film, Image as ImageIcon } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Download,
+  FileAudio,
+  Film,
+  Image as ImageIcon,
+  Trash2,
+  UploadCloud,
+} from "lucide-react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { formatBytes } from "@/lib/editing/edit-assets";
+import { MAX_DELIVERIES_PER_ROUND } from "@/lib/editing/edit-deliveries";
+import { uploadVideoFile } from "@/lib/upload/video-upload";
 
 interface Asset {
   id: string;
@@ -29,6 +61,15 @@ interface Asset {
   contentType: string;
   sizeBytes: number;
   downloadUrl: string | null;
+}
+
+interface Delivery {
+  id: string;
+  revisionNumber: number;
+  kind: string;
+  filename: string;
+  sizeBytes: number;
+  uploadedAt: string | null;
 }
 
 const ICON: Record<string, typeof Film> = {
@@ -43,7 +84,44 @@ const LABEL: Record<string, string> = {
   AUDIO: "Sound",
 };
 
-export function EditorClipAssets({ endpoint }: { readonly endpoint: string }) {
+/** A translucent fill that actually compiles on Tailwind 3.4.19. */
+const TINT = { backgroundColor: "color-mix(in srgb, var(--color-primary) 5%, transparent)" };
+
+/**
+ * The delivery endpoint that pairs with an asset endpoint.
+ *
+ * Derived rather than passed so the tray reaches every surface that already
+ * mounts this component, without a second prop every caller has to remember.
+ * `null` when the shape is not the one we know, which simply hides the tray.
+ */
+export function deliveriesEndpointFor(assetsEndpoint: string): string | null {
+  return assetsEndpoint.endsWith("/edit-assets")
+    ? `${assetsEndpoint.slice(0, -"/edit-assets".length)}/deliveries`
+    : null;
+}
+
+export function EditorClipAssets({
+  endpoint,
+  deliveriesEndpoint,
+}: {
+  readonly endpoint: string;
+  /** Defaults to the sibling of `endpoint`. See {@link deliveriesEndpointFor}. */
+  readonly deliveriesEndpoint?: string;
+}) {
+  const outbound = deliveriesEndpoint ?? deliveriesEndpointFor(endpoint);
+  return (
+    <div className="flex flex-col gap-4">
+      <IncomingAssets endpoint={endpoint} />
+      {outbound ? <DeliveryTray endpoint={outbound} /> : null}
+    </div>
+  );
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// IN — the creator's clips, photos and sounds.
+// ───────────────────────────────────────────────────────────────────────────
+
+function IncomingAssets({ endpoint }: { readonly endpoint: string }) {
   const [assets, setAssets] = useState<Asset[] | null>(null);
 
   useEffect(() => {
@@ -94,9 +172,7 @@ export function EditorClipAssets({ endpoint }: { readonly endpoint: string }) {
               key={asset.id}
               data-testid="editor-clip-asset-row"
               className="flex items-center gap-2.5 rounded-lg border border-themed px-2.5 py-2"
-              style={{
-                backgroundColor: "color-mix(in srgb, var(--color-primary) 5%, transparent)",
-              }}
+              style={TINT}
             >
               <Icon
                 className="h-4 w-4 shrink-0 text-blue-500 dark:text-blue-400"
@@ -135,6 +211,177 @@ export function EditorClipAssets({ endpoint }: { readonly endpoint: string }) {
       <p className="text-[11px] text-[var(--glass-text-muted)]">
         {assets.length} {assets.length === 1 ? "file" : "files"} · {formatBytes(total)}
       </p>
+    </div>
+  );
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// OUT — what this editor delivered, and the control that adds to it.
+// ───────────────────────────────────────────────────────────────────────────
+
+function DeliveryTray({ endpoint }: { readonly endpoint: string }) {
+  const [rows, setRows] = useState<Delivery[] | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch(endpoint);
+      if (!res.ok) throw new Error(String(res.status));
+      const data = (await res.json()) as { deliveries?: Delivery[] };
+      return data.deliveries ?? [];
+    } catch {
+      return [];
+    }
+  }, [endpoint]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setRows(null);
+    void load().then((next) => {
+      if (!cancelled) setRows(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [load]);
+
+  /**
+   * Upload each picked file through the SAME video uploader the primary cut
+   * uses, then hand the resulting ids to the route in ONE call, so the whole
+   * batch lands on one round with a stable order.
+   */
+  const deliver = async (files: readonly File[]) => {
+    if (files.length === 0) return;
+    setProblem(null);
+    try {
+      const videoIds: string[] = [];
+      for (const file of files) {
+        setBusy(file.name);
+        const { videoId } = await uploadVideoFile(file);
+        videoIds.push(videoId);
+      }
+      setBusy("Attaching");
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ videoIds }),
+      });
+      if (!res.ok) {
+        const payload = (await res.json().catch(() => ({}))) as { error?: string };
+        // A cap or an allowlist refusal is a RULE: the server's sentence is the
+        // one the editor should read.
+        throw new Error(payload.error ?? "Could not attach those files.");
+      }
+      const data = (await res.json()) as { deliveries?: Delivery[] };
+      setRows(data.deliveries ?? []);
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : "Could not attach those files.");
+    } finally {
+      setBusy(null);
+      if (inputRef.current) inputRef.current.value = "";
+    }
+  };
+
+  const remove = async (id: string) => {
+    setProblem(null);
+    setBusy("Removing");
+    try {
+      const res = await fetch(`${endpoint}?deliveryId=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) throw new Error("Could not remove that file.");
+      setRows(await load());
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : "Could not remove that file.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  if (rows === null) return null;
+
+  return (
+    <div className="flex flex-col gap-1.5" data-testid="editor-delivery-tray">
+      <p className="text-xs font-medium text-themed">Files you delivered</p>
+
+      {rows.length === 0 ? (
+        <p
+          className="text-[11px] text-[var(--glass-text-muted)]"
+          data-testid="editor-deliveries-empty"
+        >
+          Nothing sent back yet. Add the cut and anything that goes with it.
+        </p>
+      ) : (
+        <ul className="flex flex-col gap-1.5">
+          {rows.map((row) => {
+            const Icon = ICON[row.kind] ?? Film;
+            return (
+              <li
+                key={row.id}
+                data-testid="editor-delivery-row"
+                className="flex items-center gap-2.5 rounded-lg border border-themed px-2.5 py-2"
+                style={TINT}
+              >
+                <Icon
+                  className="h-4 w-4 shrink-0 text-emerald-500 dark:text-emerald-400"
+                  aria-hidden
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-medium text-themed">
+                    {row.filename}
+                  </p>
+                  <p className="text-[11px] text-[var(--glass-text-muted)]">
+                    Round {row.revisionNumber + 1} · {formatBytes(row.sizeBytes)}
+                    {row.uploadedAt ? null : " · did not finish"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void remove(row.id)}
+                  disabled={busy !== null}
+                  data-testid="editor-delivery-remove"
+                  aria-label={`Remove ${row.filename}`}
+                  className="inline-flex min-h-9 shrink-0 items-center rounded-md border border-themed px-2 text-[11px] font-medium text-themed hover:text-red-600 disabled:opacity-50 dark:hover:text-red-300"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {busy ? (
+        <div className="flex items-center gap-2" data-testid="editor-delivery-busy">
+          <RippleLoader variant="inline" label="WORKING" size={16} />
+          <span className="truncate text-[11px] text-[var(--glass-text-muted)]">
+            {busy}
+          </span>
+        </div>
+      ) : (
+        <label className="inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-md border border-themed px-2.5 py-2 text-[11px] font-medium text-themed hover:text-emerald-600 dark:hover:text-emerald-300">
+          <UploadCloud className="h-3.5 w-3.5" aria-hidden />
+          Add delivery files
+          <input
+            ref={inputRef}
+            type="file"
+            multiple
+            className="sr-only"
+            data-testid="editor-delivery-input"
+            onChange={(e) =>
+              void deliver(Array.from(e.target.files ?? []).slice(0, MAX_DELIVERIES_PER_ROUND))
+            }
+          />
+        </label>
+      )}
+
+      {problem ? (
+        <p className="text-[11px] text-[var(--color-danger)]" data-testid="editor-delivery-error">
+          {problem}
+        </p>
+      ) : null}
     </div>
   );
 }
