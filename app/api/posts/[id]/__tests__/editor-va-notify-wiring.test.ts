@@ -31,6 +31,10 @@ const {
       findMany: vi.fn(),
       updateMany: vi.fn(),
     },
+    postEditAsset: { count: vi.fn() },
+    campaign: { findUnique: vi.fn() },
+    user: { findUnique: vi.fn() },
+    editorAssignment: { findMany: vi.fn(), findUnique: vi.fn() },
   },
   publishPostEventMock: vi.fn(),
   notifyEditorsMock: vi.fn(),
@@ -57,7 +61,10 @@ vi.mock("@/lib/storage", () => ({
   deleteStorageObject: vi.fn(),
   getPublicUrl: vi.fn(),
 }));
-vi.mock("@/lib/plan", () => ({ canCreatePost: vi.fn() }));
+vi.mock("@/lib/plan", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/plan")>()),
+  canCreatePost: vi.fn(),
+}));
 vi.mock("@/lib/notification-service", () => ({
   notifyEditorsVideoHandedOff: notifyEditorsMock,
   notifyVaVideoScheduled: notifyVaMock,
@@ -92,6 +99,18 @@ beforeEach(() => {
   prismaMock.postTarget.findMany.mockResolvedValue([]);
   prismaMock.postTarget.count.mockResolvedValue(1);
   prismaMock.engagementSession.findMany.mockResolvedValue([]);
+  prismaMock.postEditAsset.count.mockResolvedValue(0);
+  prismaMock.campaign.findUnique.mockResolvedValue(null);
+  prismaMock.user.findUnique.mockResolvedValue({
+    plan: "FREE",
+    trialEndsAt: null,
+    stripeSubscriptionId: null,
+    trialDecisionMade: true,
+  });
+  prismaMock.editorAssignment.findMany.mockResolvedValue([
+    { editorUserId: "editor-sam", brandId: null, editor: { name: "Sam" } },
+  ]);
+  prismaMock.editorAssignment.findUnique.mockResolvedValue({ id: "a-1" });
   // Parent CAS: default a winning compare-and-set. The refetch returns the same
   // row each test configures via `scheduledPost.update.mockResolvedValue(...)`.
   prismaMock.scheduledPost.updateMany.mockResolvedValue({ count: 1 });
@@ -126,7 +145,10 @@ describe("PATCH /api/posts/[id] — editor/VA notification wiring", () => {
       sortOrder: 0,
     });
 
-    const res = await PATCH(makeReq({ creativePhase: "EDITING" }), { params });
+    // The hand-off, NOT a phase-only PATCH. A planner label used to reach this
+    // notifier too, so dragging a post you were cutting yourself into the
+    // Editing column told your editor a video was ready (lib/posts/editor-hold.ts).
+    const res = await PATCH(makeReq({ footageAction: "HAND_OFF" }), { params });
 
     expect(res.status).toBe(200);
     expect(notifyEditorsMock).toHaveBeenCalledTimes(1);

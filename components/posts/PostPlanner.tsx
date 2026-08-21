@@ -118,11 +118,20 @@ function derivedStage(post: Post): PipelineStage | null {
   return null; // CANCELLED / REJECTED stay out of the Stages view
 }
 
-/** Individual stage options shown in the dropdown. */
+/**
+ * Individual stage options shown in the dropdown.
+ *
+ * "Editing" is DELIBERATELY absent. That value is the editor hold
+ * (lib/posts/editor-hold.ts): setting it by hand listed the post on `/editing`
+ * as sent to an editor, put it in that editor's queue and held it from
+ * publishing forever, with nothing sent to anyone. The server now refuses the
+ * move, so offering it here would be the enabled-then-error shape this repo has
+ * already shipped three times. Rows that are REALLY at an editor still store
+ * EDITING and still render, in the "Filming + Editing" column (`derivedStage`).
+ */
 const STAGE_OPTIONS: ReadonlyArray<{ value: PipelineStage; label: string }> = [
   { value: "NOT_STARTED", label: "Not started" },
   { value: "FILMING", label: "Filming" },
-  { value: "EDITING", label: "Editing" },
   { value: "POSTED", label: "Posted" },
 ];
 
