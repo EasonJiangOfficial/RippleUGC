@@ -13,12 +13,10 @@ import {
   ExternalLink,
   Globe,
   Sparkles,
-  Clock,
   Pencil,
   Link2,
 } from "lucide-react";
 import type { PublicPortfolioView } from "@/lib/portfolio/serialize";
-import { formatTrialRemaining } from "@/lib/portfolio/lifecycle";
 import { LiveLogStream } from "@/components/portfolio/LiveLogStream";
 
 /** Poll interval while a portfolio is still generating. */
@@ -113,29 +111,6 @@ function StatusBody({
   const [feedback, setFeedback] = useState("");
   const [actionMsg, setActionMsg] = useState<string | null>(null);
 
-  const checkout = async (): Promise<void> => {
-    if (!token) return;
-    setBusy("checkout");
-    setActionMsg(null);
-    try {
-      const res = await fetch(
-        `/api/portfolio/${portfolio.id}/checkout?token=${encodeURIComponent(token)}`,
-        { method: "POST" },
-      );
-      const d = (await res.json().catch(() => ({}))) as {
-        checkoutUrl?: string;
-        error?: string;
-      };
-      if (d.checkoutUrl) {
-        window.location.href = d.checkoutUrl;
-      } else {
-        setActionMsg(d.error ?? "Could not start checkout.");
-      }
-    } finally {
-      setBusy(null);
-    }
-  };
-
   const regenerate = async (): Promise<void> => {
     if (!token || feedback.trim().length < 4) {
       setActionMsg("Tell us what to change first.");
@@ -203,10 +178,15 @@ function StatusBody({
         )}
 
         {portfolio.status === "LIVE_TRIAL" && (
-          <div className="mt-4 flex items-center gap-2 rounded-lg bg-[var(--color-warning)]/10 px-4 py-3 text-sm text-[var(--color-warning)]">
-            <Clock className="h-4 w-4" />
-            {formatTrialRemaining(portfolio.trialMsRemaining)} in your free
-            preview
+          <div
+            className="mt-4 flex items-center gap-2 rounded-lg px-4 py-3 text-sm text-[var(--color-success)]"
+            style={{
+              background:
+                "color-mix(in srgb, var(--color-success) 10%, transparent)",
+            }}
+          >
+            <CheckCircle2 className="h-4 w-4" />
+            Included free on your plan. Nothing to pay.
           </div>
         )}
       </div>
@@ -223,33 +203,22 @@ function StatusBody({
         </div>
       )}
 
-      {/* Keep ($50) */}
-      {canManage &&
-        (portfolio.status === "LIVE_TRIAL" ||
-          portfolio.status === "TAKEN_DOWN") && (
-          <div className="mt-4 rounded-2xl border border-[var(--input-border)] bg-[var(--surface)] p-6">
-            <h2 className="font-semibold">
-              {portfolio.status === "TAKEN_DOWN"
-                ? "Restore your portfolio"
-                : "Keep it forever"}
-            </h2>
-            <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
-              A single $50 payment, no subscription. Your portfolio stays
-              online permanently.
-            </p>
-            <button
-              type="button"
-              onClick={checkout}
-              disabled={busy === "checkout"}
-              className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-[var(--color-primary-foreground)] disabled:opacity-60"
-            >
-              {busy === "checkout" && (
-                <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
-              )}
-              Keep my portfolio ($50)
-            </button>
-          </div>
-        )}
+      {/* Restore — free, like every other portfolio action. */}
+      {canManage && portfolio.status === "TAKEN_DOWN" && (
+        <div className="mt-4 rounded-2xl border border-[var(--input-border)] bg-[var(--surface)] p-6">
+          <h2 className="font-semibold">Restore your portfolio</h2>
+          <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
+            Your portfolio is offline, and your data is still here. Bring it
+            back at no cost. Confirm your email and we rebuild it.
+          </p>
+          <Link
+            href={`/portfolio/${encodeURIComponent(portfolio.id)}/keep`}
+            className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-[var(--color-primary-foreground)]"
+          >
+            Restore my portfolio
+          </Link>
+        </div>
+      )}
 
       {/* Claim — link this anonymously-created portfolio to a Ripple account. */}
       {!generating && portfolio.status !== "DELETED" && (

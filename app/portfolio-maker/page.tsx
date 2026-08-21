@@ -30,7 +30,7 @@ export default function PortfolioMakerLanding() {
             Build my portfolio
           </Link>
           <p className="text-sm text-[var(--glass-text-dim)]">
-            Free 3-day preview · Keep it forever for a one-time $50
+            Included free on every plan · Yours to keep, forever
           </p>
         </div>
       </div>
@@ -44,12 +44,12 @@ export default function PortfolioMakerLanding() {
         <Feature
           icon={<Globe className="h-5 w-5" />}
           title="Your own subdomain"
-          body="Goes live instantly at yourname.rippleugc.com. Connect a custom domain after you keep it."
+          body="Goes live instantly at yourname.rippleugc.com. Connect a custom domain whenever you want."
         />
         <Feature
           icon={<Check className="h-5 w-5" />}
-          title="Pay only if you love it"
-          body="Preview free for 3 days. One $50 payment keeps it online permanently, no subscription."
+          title="Free on every plan"
+          body="No payment, no subscription, no trial clock. Your portfolio stays online permanently."
         />
       </div>
 

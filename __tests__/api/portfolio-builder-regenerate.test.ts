@@ -1,13 +1,11 @@
 /**
- * Tests for the admin-regeneration contract and the admin-configurable
- * trial-length computation.
+ * Tests for the admin-regeneration contract.
  *
  * The key invariant under test: admin-initiated regeneration is UNLIMITED —
  * it never consults `regenLimit` and never routes to NEEDS_APPROVAL, unlike
  * the creator self-serve regenerate route which DOES cap.
  */
 import { describe, it, expect } from "vitest";
-import { computeTrialEndsAt, TRIAL_DURATION_MS } from "@/lib/portfolio/lifecycle";
 
 // ─── Admin vs. creator regeneration gating ──────────────────────────────────
 
@@ -63,41 +61,5 @@ describe("regeneration gating — admin is unlimited", () => {
   it("admin is blocked only while a generation is in progress", () => {
     expect(adminCanRegenerate("GENERATING")).toBe(false);
     expect(adminCanRegenerate("PENDING")).toBe(false);
-  });
-});
-
-// ─── Admin-configurable trial length ────────────────────────────────────────
-
-describe("computeTrialEndsAt — admin-configurable trial length", () => {
-  const start = new Date("2026-05-21T00:00:00.000Z");
-
-  it("uses the 3-day default when no override is passed", () => {
-    const end = computeTrialEndsAt(start);
-    expect(end.getTime() - start.getTime()).toBe(TRIAL_DURATION_MS);
-  });
-
-  it("honors a 7-day override", () => {
-    const end = computeTrialEndsAt(start, 7);
-    expect(end.getTime() - start.getTime()).toBe(7 * 24 * 60 * 60 * 1000);
-  });
-
-  it("honors a 1-day override", () => {
-    const end = computeTrialEndsAt(start, 1);
-    expect(end.getTime() - start.getTime()).toBe(24 * 60 * 60 * 1000);
-  });
-
-  it("falls back to the default for a 0-day override", () => {
-    const end = computeTrialEndsAt(start, 0);
-    expect(end.getTime() - start.getTime()).toBe(TRIAL_DURATION_MS);
-  });
-
-  it("falls back to the default for a negative override", () => {
-    const end = computeTrialEndsAt(start, -5);
-    expect(end.getTime() - start.getTime()).toBe(TRIAL_DURATION_MS);
-  });
-
-  it("falls back to the default for a NaN override", () => {
-    const end = computeTrialEndsAt(start, Number.NaN);
-    expect(end.getTime() - start.getTime()).toBe(TRIAL_DURATION_MS);
   });
 });

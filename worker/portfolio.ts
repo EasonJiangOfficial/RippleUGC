@@ -80,23 +80,13 @@ import {
   type StaticFile,
 } from "@/lib/portfolio/vercel";
 import {
-  markLiveTrial,
-  recordTakeDown,
   deletePortfolioRow,
-  shouldTakeDown,
   shouldPurge,
-  shouldSendReminder,
-  trialMsRemaining,
-  markPortfolioPaidFree,
 } from "@/lib/portfolio/lifecycle";
-import {
-  isPortfolioFreeForEmail,
-  isPortfolioFreeForId,
-} from "@/lib/portfolio/entitlement";
+import { grantFreePortfolio } from "@/lib/portfolio/grant-free";
 import {
   reserveDailyGenerationSlot,
   releaseDailyGenerationSlot,
-  claimTrialReminder,
 } from "@/lib/portfolio/rate-limit";
 import { getPortfolioSettings } from "@/lib/portfolio/settings";
 import { buildClaudeChildEnv } from "@/lib/claude/child-env";
@@ -126,8 +116,6 @@ import {
   sendPortfolioLiveEmail,
   sendGenerationFailedEmail,
   sendAdminFailureAlert,
-  sendTrialReminderEmail,
-  sendTakenDownEmail,
 } from "@/lib/portfolio/email";
 import { createMagicLink, buildStatusUrl } from "@/lib/portfolio/magic-link";
 import { deleteStorageObject } from "@/lib/storage";
@@ -1740,15 +1728,10 @@ const portfolioWorker = new Worker<PortfolioJobData>(
           subdomain: outcome.subdomain,
         },
       });
-      // Entitled owner (MAX/ADMIN) → permanently free (PAID, no trial). The
-      // entitlement decision lives here in the worker (not in lifecycle.ts), so
-      // lifecycle.ts stays out of the prisma+plan import chain that would leak
-      // into the client bundle via the trial-format helpers StatusView imports.
-      if (await isPortfolioFreeForId(portfolioId)) {
-        await markPortfolioPaidFree(portfolioId);
-      } else {
-        await markLiveTrial(portfolioId);
-      }
+      // The portfolio is included free on every plan — a successful deploy is
+      // permanent, with no trial window and no charge. `paidAt` stays NULL:
+      // no money changed hands (see lib/portfolio/grant-free.ts).
+      await grantFreePortfolio(portfolioId);
       // Flush pending log rows BEFORE marking the job terminal — the client
       // polling the logs endpoint stops as soon as it sees status=SUCCEEDED.
       // Without this drain, a poll landing between job-status-update and the
@@ -1769,7 +1752,7 @@ const portfolioWorker = new Worker<PortfolioJobData>(
       const portfolio = await prisma.portfolio.findUnique({
         where: { id: portfolioId },
       });
-      if (portfolio?.trialEndsAt) {
+      if (portfolio) {
         const displayName =
           (portfolio.formData as { displayName?: string } | null)
             ?.displayName ?? "there";
@@ -1783,7 +1766,6 @@ const portfolioWorker = new Worker<PortfolioJobData>(
           displayName,
           liveUrl: `https://${portfolio.subdomain}`,
           statusUrl: buildStatusUrl(link.rawToken),
-          trialEndsAt: portfolio.trialEndsAt,
         });
       }
       console.log(`[portfolio-worker] ${portfolioId} live ✓`);
@@ -1984,114 +1966,30 @@ portfolioWorker.on("completed", (job) => {
 async function runLifecycleSweep(): Promise<void> {
   const now = new Date();
 
-  // 1. Take down expired trials.
-  const expiring = await prisma.portfolio.findMany({
-    where: { status: "LIVE_TRIAL", trialEndsAt: { lte: now } },
+  // 1. Grant any lingering trial portfolio permanently, for free.
+  //
+  // Nothing is taken down for non-payment any more, and nobody is emailed
+  // about an expiring preview: the portfolio is included on every plan (owner
+  // ruling 2026-08-08). New portfolios are granted by the worker the moment
+  // they deploy, so the only rows this finds are legacy ones created under the
+  // paid trial — it drains them within an hour of this shipping.
+  const lingering = await prisma.portfolio.findMany({
+    where: { status: "LIVE_TRIAL" },
+    select: { id: true },
     take: 100,
   });
-  for (const portfolio of expiring) {
-    if (!shouldTakeDown(portfolio, now)) continue;
-    // Entitled owner (MAX/ADMIN) → keep the site live for free. Promote to
-    // PAID so this LIVE_TRIAL sweep stops re-selecting it. Covers portfolios
-    // created before the entitlement check and owners who upgraded mid-trial.
-    if (await isPortfolioFreeForEmail(portfolio.email)) {
-      await prisma.portfolio.update({
-        where: { id: portfolio.id },
-        data: { status: "PAID", takenDownAt: null, purgeAfter: null },
-      });
-      continue;
-    }
+  for (const portfolio of lingering) {
     try {
-      // Record the take-down FIRST. `recordTakeDown` is the atomic,
-      // paid-guarded write (status=LIVE_TRIAL AND paidAt=null) that decides
-      // whether the take-down actually applied. If a Stripe payment landed in
-      // the race window between the `findMany` above and this write, it returns
-      // `false` (0 rows) and the portfolio is now PAID — in which case we must
-      // NOT tear down the domain and must NOT email "your site was taken down"
-      // to a paying customer. Previously the return was ignored and the domain
-      // removal ran first, so a paid race both pulled the live site's domain
-      // and sent a wrong take-down email.
-      const tookDown = await recordTakeDown(portfolio.id);
-      if (!tookDown) {
-        console.log(
-          `[portfolio-worker] take-down skipped ${portfolio.id} — paid in race window or already taken down`,
-        );
-        continue;
-      }
-      if (portfolio.vercelProjectId && portfolio.subdomain) {
-        await removeProjectDomain(
-          portfolio.vercelProjectId,
-          portfolio.subdomain,
-        ).catch((e) =>
-          console.warn("[portfolio-worker] removeProjectDomain:", e),
-        );
-      }
-      const displayName =
-        (portfolio.formData as { displayName?: string } | null)
-          ?.displayName ?? "there";
-      const link = await createMagicLink({
-        portfolioId: portfolio.id,
-        email: portfolio.email,
-        purpose: "MANAGE",
-      });
-      await sendTakenDownEmail({
-        to: portfolio.email,
-        displayName,
-        statusUrl: buildStatusUrl(link.rawToken),
-      });
-      console.log(`[portfolio-worker] took down ${portfolio.id}`);
+      await grantFreePortfolio(portfolio.id);
+      console.log(`[portfolio-worker] granted free ${portfolio.id}`);
     } catch (e) {
-      console.error(`[portfolio-worker] take-down failed ${portfolio.id}:`, e);
+      console.error(`[portfolio-worker] free grant failed ${portfolio.id}:`, e);
     }
   }
 
-  // 2. 24h reminders for soon-to-expire trials.
-  const reminderWindow = await prisma.portfolio.findMany({
-    where: {
-      status: "LIVE_TRIAL",
-      trialEndsAt: {
-        gt: now,
-        lte: new Date(now.getTime() + 24 * 60 * 60 * 1000),
-      },
-    },
-    take: 100,
-  });
-  for (const portfolio of reminderWindow) {
-    if (!shouldSendReminder(portfolio, now)) continue;
-    // De-dup: `shouldSendReminder` is true for the WHOLE final-24h window, and
-    // this cron runs hourly — so without a guard the reminder would be re-sent
-    // ~24 times per trial. There is no `reminderSentAt` column (schema
-    // migration deferred), so claim a Redis "send-once" marker keyed by
-    // (portfolioId, trialEndsAt). Only the first claimer of each trial window
-    // sends; every later tick collapses onto the same key and skips. Fails
-    // CLOSED on a Redis error (no send), which is the safe direction here.
-    if (!portfolio.trialEndsAt) continue;
-    const firstClaim = await claimTrialReminder(
-      portfolio.id,
-      portfolio.trialEndsAt,
-    );
-    if (!firstClaim) continue;
-    try {
-      const displayName =
-        (portfolio.formData as { displayName?: string } | null)
-          ?.displayName ?? "there";
-      const link = await createMagicLink({
-        portfolioId: portfolio.id,
-        email: portfolio.email,
-        purpose: "MANAGE",
-      });
-      await sendTrialReminderEmail({
-        to: portfolio.email,
-        displayName,
-        statusUrl: buildStatusUrl(link.rawToken),
-        hoursLeft: trialMsRemaining(portfolio, now) / (60 * 60 * 1000),
-      });
-    } catch (e) {
-      console.error(`[portfolio-worker] reminder failed ${portfolio.id}:`, e);
-    }
-  }
-
-  // 3. Hard-delete purged portfolios.
+  // 2. Hard-delete purged portfolios. The only TAKEN_DOWN rows left are admin
+  // moderation take-downs and legacy non-payment ones; both keep the 30-day
+  // retention window they always had.
   const purgeable = await prisma.portfolio.findMany({
     where: {
       status: { in: ["TAKEN_DOWN", "DELETED"] },

@@ -9,8 +9,8 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
  * leaking credentials. Instead, this lightweight client form asks the
  * creator to confirm the email the portfolio was registered with, then
  * POSTs to `/api/portfolio/[id]/keep` which validates the email matches
- * the portfolio email server-side, creates a Stripe Checkout session, and
- * returns the URL the client redirects to.
+ * the portfolio email server-side and grants the portfolio permanently, for
+ * free. There is no payment step: the portfolio is included on every plan.
  *
  * The API endpoint is intentionally enumeration-resistant: a wrong email
  * gets the same generic "we couldn't verify" copy as a non-existent
@@ -28,6 +28,8 @@ export function KeepLiveForm({ portfolioId }: KeepLiveFormProps) {
   const [email, setEmail] = useState("");
   const [state, setState] = useState<FormState>("idle");
   const [message, setMessage] = useState<string | null>(null);
+  /** Set once the grant succeeded — the form is finished, hide the inputs. */
+  const [done, setDone] = useState(false);
 
   const onSubmit = async (
     e: React.FormEvent<HTMLFormElement>,
@@ -51,14 +53,18 @@ export function KeepLiveForm({ portfolioId }: KeepLiveFormProps) {
         },
       );
       const data = (await res.json().catch(() => ({}))) as {
-        checkoutUrl?: string;
+        kept?: boolean;
+        restoring?: boolean;
         error?: string;
       };
 
-      if (res.ok && data.checkoutUrl) {
-        // The server already verified ownership + minted a Stripe session.
-        // A window.location swap keeps the user one tap away from Stripe.
-        window.location.href = data.checkoutUrl;
+      if (res.ok && data.kept) {
+        setDone(true);
+        setMessage(
+          data.restoring
+            ? "Done. Your portfolio is yours to keep, and we are putting it back online now. It takes a few minutes."
+            : "Done. Your portfolio is yours to keep, permanently. Nothing to pay.",
+        );
         return;
       }
 
@@ -67,15 +73,10 @@ export function KeepLiveForm({ portfolioId }: KeepLiveFormProps) {
       if (res.status === 429) {
         setMessage("Too many attempts. Please try again in a few minutes.");
       } else if (res.status === 409) {
-        // 409 covers BOTH "already paid" and "not yet payable" (PENDING /
+        // 409 covers BOTH "already yours" and "not ready yet" (PENDING /
         // GENERATING / GENERATION_FAILED) — prefer the server-provided
-        // message and only fall back to the paid copy when the API omits
-        // an error string.
-        setMessage(data.error ?? "This portfolio is already paid for.");
-      } else if (res.status === 503) {
-        setMessage(
-          "Checkout is temporarily unavailable. Please try again.",
-        );
+        // message and only fall back when the API omits an error string.
+        setMessage(data.error ?? "This portfolio is already yours to keep.");
       } else {
         setMessage(
           data.error ??
@@ -88,6 +89,22 @@ export function KeepLiveForm({ portfolioId }: KeepLiveFormProps) {
       setState("idle");
     }
   };
+
+  if (done) {
+    return (
+      <p
+        role="status"
+        aria-live="polite"
+        className="rounded-lg px-3 py-3 text-sm text-[var(--color-success)]"
+        style={{
+          background:
+            "color-mix(in srgb, var(--color-success) 10%, transparent)",
+        }}
+      >
+        {message}
+      </p>
+    );
+  }
 
   return (
     <form onSubmit={onSubmit} className="space-y-3 text-left">
@@ -116,7 +133,7 @@ export function KeepLiveForm({ portfolioId }: KeepLiveFormProps) {
         {state === "submitting" && (
           <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
         )}
-        Continue to checkout ($50)
+        Keep my portfolio
       </button>
       {message && (
         <p

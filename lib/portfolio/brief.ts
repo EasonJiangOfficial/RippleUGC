@@ -135,18 +135,17 @@ export interface PortfolioBrief {
    * with this map (absent ⇒ everything NORMAL ⇒ the classic single showcase).
    */
   videoCategories?: Record<string, PortfolioVideoCategory>;
-  /** Trial banner data baked into the static site. */
+  /**
+   * Trial banner data baked into the static site.
+   *
+   * Kept as a key so the scaffold's shape does not change, but it is now
+   * always "no banner": the portfolio is included free on every plan, so
+   * there is never anything to upgrade to. See the emitter below.
+   */
   trial: {
     trialEndsAt: string | null;
     isPaid: boolean;
-    /**
-     * Where the static portfolio's "Keep this site live" button points.
-     *
-     * Resolves to a Ripple-side relay (`/portfolio/<id>/keep`) that
-     * authenticates the creator (email confirmation — the public static
-     * site cannot carry a magic-link token safely) and forwards to Stripe
-     * Checkout. Null only when isPaid is true (no upgrade needed).
-     */
+    /** Always null — there is no upgrade. */
     upgradeUrl: string | null;
   };
 }
@@ -317,12 +316,6 @@ export async function buildBrief(params: {
   }
   const hasVideoCategories = Object.keys(videoCategories).length > 0;
 
-  // Derive paid-ness from the persistent `paidAt`, NOT the transient status:
-  // the worker flips status to GENERATING before this runs, so a PAID
-  // portfolio being regenerated would otherwise read as unpaid and bake the
-  // "keep this site live / upgrade" trial banner into the deployed paid site.
-  const isPaid = portfolio.status === "PAID" || portfolio.paidAt != null;
-
   return {
     schemaVersion: 1,
     portfolioId: portfolio.id,
@@ -337,29 +330,19 @@ export async function buildBrief(params: {
     ...(liveExamplesBrief ? { liveExamples: liveExamplesBrief } : {}),
     // Same byte-identity discipline: present ONLY when ≥1 video is categorized.
     ...(hasVideoCategories ? { videoCategories } : {}),
+    // The trial banner is OFF for every portfolio. The site is included free
+    // on every plan (owner ruling 2026-08-08), so there is nothing to upgrade
+    // to and nothing that expires — baking a "keep this site live" countdown
+    // into a site that can never be taken down would just scare creators.
+    //
+    // The key stays (the scaffold reads it), and `trialEndsAt` still passes
+    // the stored value through so a portfolio that was already PAID keeps a
+    // BYTE-IDENTICAL brief — a changed brief hash means a cache miss and a
+    // needless full rebuild of every existing site.
     trial: {
       trialEndsAt: portfolio.trialEndsAt?.toISOString() ?? null,
-      isPaid,
-      // Populate the upgrade URL whenever the portfolio is NOT paid — the
-      // banner's job is "let the creator pay if they haven't yet."
-      //
-      // The previous LIVE_TRIAL/TAKEN_DOWN allowlist was too narrow: the
-      // brief is ALWAYS built while the worker is generating the site, so
-      // `portfolio.status` is `GENERATING` at this exact moment for every
-      // regeneration. That made `upgradeUrl` permanently null on every
-      // regen output, and the deployed scaffold fell back to the marketing
-      // link — creators could not pay from their own banner.
-      //
-      // Semantic gate (`!isPaid`) reflects intent directly and naturally
-      // covers every non-paid status (LIVE_TRIAL, TAKEN_DOWN, GENERATING,
-      // PENDING, GENERATION_FAILED, DELETED). The downstream relay
-      // (`app/portfolio/[id]/keep/page.tsx`) and API
-      // (`app/api/portfolio/[id]/keep/route.ts`) defensively re-check the
-      // status and either short-circuit (DELETED → 404, PAID → already-
-      // paid screen) or return a friendly 409 ("not ready yet") — so an
-      // emitted URL that lands on a non-payable status fails closed with
-      // user-friendly copy instead of dead-ending the banner.
-      upgradeUrl: isPaid ? null : buildKeepLiveUrl(portfolio.id),
+      isPaid: true,
+      upgradeUrl: null,
     },
   };
 }
