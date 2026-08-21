@@ -37,9 +37,10 @@ import { reserveTranscriptionBudget } from "@/lib/transcribe-budget";
 import { resolveTikTokPlayableUrl } from "@/lib/scrape/tiktok-inspiration";
 import {
   isMirrorableTikTokPageUrl,
-  TIKTOK_RESOLVE_ATTEMPTS,
+  TIKTOK_TRANSCRIPT_RESOLVE_ATTEMPTS,
   TIKTOK_RESOLVE_RETRY_DELAY_MS,
 } from "@/lib/inspiration/video-mirror";
+import { checkTikTokDownloadBudget } from "@/lib/scrape/tiktok-download-budget";
 import { NOMINAL_ASR_SEC } from "@/lib/inspiration/asr-budget";
 
 /**
@@ -378,8 +379,11 @@ export async function transcribeFromMedia(
   // 1b) TikTok ONLY — resolve directly-fetchable bytes via RapidAPI. Sits
   //     AHEAD of the yt-dlp rung because yt-dlp cannot reach TikTok from the
   //     worker's datacenter IP at all; see downloadTikTokViaRapidApi.
+  let downloadQuotaRefusal: string | null = null;
   if (!videoBuffer && video.postUrl && isMirrorableTikTokPageUrl(video.postUrl)) {
-    videoBuffer = await downloadTikTokViaRapidApi(video.postUrl);
+    const attempt = await downloadTikTokViaRapidApi(video.postUrl);
+    videoBuffer = attempt.bytes;
+    downloadQuotaRefusal = attempt.quotaRefusal;
   }
 
   // 2) Fall back to letting yt-dlp DOWNLOAD the video from the post page.
@@ -401,8 +405,14 @@ export async function transcribeFromMedia(
   }
 
   if (!videoBuffer) {
+    // A download-quota refusal is reported as ITSELF rather than as a generic
+    // download error: it is temporary, it is nobody's broken link, and the
+    // Ask surface renders this string verbatim as a per-link note (see
+    // lib/inspiration/ask-links.ts#buildLinkNote). Only used when the yt-dlp
+    // rung below also produced nothing, so a run that still worked stays quiet.
     throw new Error(
-      "Could not download the video for transcription. The video URL may be expired or inaccessible.",
+      downloadQuotaRefusal ??
+        "Could not download the video for transcription. The video URL may be expired or inaccessible.",
     );
   }
 
@@ -462,6 +472,22 @@ export async function transcribeFromMedia(
 }
 
 /**
+ * Deterministic, user-visible reason when the scarce tiktok-api23
+ * download-endpoint quota has no room left for the transcript tier. Rendered
+ * verbatim by lib/inspiration/ask-links.ts#buildLinkNote, so it is written
+ * for a creator, not for a log.
+ */
+export const TIKTOK_DOWNLOAD_QUOTA_MESSAGE =
+  "TikTok download quota is used up for now, so transcripts are paused to keep video playback working. Try this link again later.";
+
+/** Outcome of the RapidAPI rung: bytes, or the reason there are none. */
+interface TikTokRapidApiDownload {
+  bytes: ArrayBuffer | null;
+  /** Set only when the download-endpoint quota refused this tier. */
+  quotaRefusal: string | null;
+}
+
+/**
  * TikTok ONLY: download the video's bytes via RapidAPI `tiktok-api23`, the
  * SAME single strategy first-play mirroring already uses successfully in
  * production (lib/inspiration/video-mirror.ts#mirrorTikTokVideoToStorage).
@@ -482,45 +508,72 @@ export async function transcribeFromMedia(
  * ## The retry loop is load-bearing — do not collapse it to one call
  *
  * The resolve endpoint 204s transiently and a SINGLE call succeeds only ~31%
- * of the time; five in-process attempts take that to ~84%. The measurements
- * live on {@link TIKTOK_RESOLVE_ATTEMPTS}, and both constants are imported
- * from video-mirror rather than re-declared so the two TikTok byte paths
- * cannot drift onto different numbers.
+ * of the time; repeated in-process attempts fix that. The measurements live
+ * on `TIKTOK_RESOLVE_ATTEMPTS` in video-mirror.
+ *
+ * This path deliberately takes {@link TIKTOK_TRANSCRIPT_RESOLVE_ATTEMPTS}
+ * (two) rather than playback's five, because every attempt is a billed call
+ * against the scarce download-endpoint quota. The full justification lives on
+ * that constant. Both constants are still imported from video-mirror rather
+ * than re-declared, so the retry DELAY cannot drift between the two TikTok
+ * byte paths.
  *
  * ## Budget
  *
- * No new counter: {@link resolveTikTokPlayableUrl} gates ITSELF on the
- * tiktok-api23 daily budget (lib/scrape/tiktok-api23-budget.ts) — the same
- * gate every other tiktok-api23 caller uses. Tier is "interactive" because a
- * pasted-link transcript has a user waiting on it, exactly like the cold-play
- * mirror this borrows from; a budget denial there simply resolves to null.
+ * TWO gates, both inside {@link resolveTikTokPlayableUrl}:
  *
- * Returns null on EVERY failure — missing key, budget denial, exhausted
+ *   - the plan-wide tiktok-api23 daily budget
+ *     (lib/scrape/tiktok-api23-budget.ts), spent at tier "interactive"
+ *     because a pasted-link transcript does have a user waiting on it;
+ *   - the SEPARATE `/api/download/*` endpoint quota
+ *     (lib/scrape/tiktok-download-budget.ts), spent at tier "bulk" so
+ *     transcripts are refused at 80% and can never consume the headroom that
+ *     keeps inspiration videos playable.
+ *
+ * The bulk quota is ALSO checked here, before the loop, purely so a refusal
+ * can be reported as {@link TIKTOK_DOWNLOAD_QUOTA_MESSAGE} instead of a
+ * generic download failure. Enforcement itself stays in the resolver.
+ *
+ * Returns no bytes on EVERY failure — missing key, budget denial, exhausted
  * retries, unusable bytes — so the caller falls through to the existing
  * yt-dlp rung instead of throwing. Nothing that works today gets worse.
  */
 async function downloadTikTokViaRapidApi(
   postUrl: string,
   maxBytes: number = MAX_MEDIA_BYTES,
-): Promise<ArrayBuffer | null> {
+): Promise<TikTokRapidApiDownload> {
   const apiKey = process.env.RAPIDAPI_KEY;
   if (!apiKey) {
     console.warn(
       "[transcription] no RAPIDAPI_KEY configured — cannot resolve TikTok media",
     );
-    return null;
+    return { bytes: null, quotaRefusal: null };
   }
 
-  for (let attempt = 1; attempt <= TIKTOK_RESOLVE_ATTEMPTS; attempt++) {
+  // Checked BEFORE the loop purely so the refusal can be reported as itself.
+  // The real enforcement is inside `resolveTikTokPlayableUrl`, which gates
+  // every caller; this read is a cheap Redis GET and fails open with the rest
+  // of the module, so a hiccup here just lets the loop run and be gated there.
+  const quota = await checkTikTokDownloadBudget("bulk");
+  if (!quota.allowed) {
+    console.warn(
+      `[transcription] TikTok download quota ceiling reached ` +
+        `(${quota.spent}/${quota.limit}) — skipping resolve for ${postUrl}`,
+    );
+    return { bytes: null, quotaRefusal: TIKTOK_DOWNLOAD_QUOTA_MESSAGE };
+  }
+
+  for (let attempt = 1; attempt <= TIKTOK_TRANSCRIPT_RESOLVE_ATTEMPTS; attempt++) {
     const resolved = await resolveTikTokPlayableUrl(
       postUrl,
       apiKey,
       "interactive",
+      "bulk",
     );
     if (resolved) {
-      return downloadMediaBytes(resolved.url, maxBytes);
+      return { bytes: await downloadMediaBytes(resolved.url, maxBytes), quotaRefusal: null };
     }
-    if (attempt < TIKTOK_RESOLVE_ATTEMPTS) {
+    if (attempt < TIKTOK_TRANSCRIPT_RESOLVE_ATTEMPTS) {
       await new Promise((r) =>
         setTimeout(r, TIKTOK_RESOLVE_RETRY_DELAY_MS),
       );
@@ -529,9 +582,9 @@ async function downloadTikTokViaRapidApi(
 
   console.warn(
     `[transcription] RapidAPI resolve failed for ${postUrl} after ` +
-      `${TIKTOK_RESOLVE_ATTEMPTS} attempts`,
+      `${TIKTOK_TRANSCRIPT_RESOLVE_ATTEMPTS} attempts`,
   );
-  return null;
+  return { bytes: null, quotaRefusal: null };
 }
 
 /**

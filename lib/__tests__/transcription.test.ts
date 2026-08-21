@@ -109,6 +109,14 @@ vi.mock("@/lib/inspiration/video-mirror", async () => {
   return { ...actual, TIKTOK_RESOLVE_RETRY_DELAY_MS: 0 };
 });
 
+// The scarce /api/download/* endpoint quota (500 per provider window) — a
+// SEPARATE gate from the plan-wide daily budget. Default: room available, so
+// every pre-existing test behaves exactly as it did.
+const checkDownloadBudgetMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/scrape/tiktok-download-budget", () => ({
+  checkTikTokDownloadBudget: checkDownloadBudgetMock,
+}));
+
 // ─── fs/promises mock — downloadViaYtDlp downloads to a temp dir, then reads
 // the produced file. `ytDlpFile` controls what the post-download readdir/
 // readFile see: a "media.mp4" with bytes (download succeeded) or nothing
@@ -128,7 +136,8 @@ import {
   resolveVideoUrl,
 } from "@/lib/transcription";
 import { AsrBudgetExhaustedError } from "@/lib/transcribe-budget";
-import { TIKTOK_RESOLVE_ATTEMPTS } from "@/lib/inspiration/video-mirror";
+import { TIKTOK_TRANSCRIPT_RESOLVE_ATTEMPTS } from "@/lib/inspiration/video-mirror";
+import { TIKTOK_DOWNLOAD_QUOTA_MESSAGE } from "@/lib/transcription";
 
 // ─── Fetch fakes ───────────────────────────────────────────────────────────
 
@@ -244,6 +253,9 @@ beforeEach(() => {
   // nothing by default — pre-existing tests keep falling through to yt-dlp.
   process.env.RAPIDAPI_KEY = "test-rapidapi-key";
   resolveTikTokPlayableUrlMock.mockResolvedValue(null);
+  checkDownloadBudgetMock
+    .mockReset()
+    .mockResolvedValue({ allowed: true, spent: 0, limit: 500, fromHeaders: true });
 
   // fs/promises defaults for downloadViaYtDlp. ytDlpFile=null → no file
   // produced (download failed). Tests set it to simulate a successful download.
@@ -750,12 +762,15 @@ describe("transcribeFromMedia — TikTok goes through RapidAPI, not yt-dlp", () 
     expect(result).toBe("tiktok transcript");
     // The whole point: the yt-dlp binary was never spawned for TikTok.
     expect(execFileMock).not.toHaveBeenCalled();
-    // Gated on the tiktok-api23 daily budget via its own "interactive" tier —
-    // a pasted-link transcript has a user waiting on it.
+    // Two tiers, two quotas: "interactive" on the plan-wide tiktok-api23 daily
+    // budget (a pasted-link transcript has a user waiting on it), but "bulk" on
+    // the scarce download-endpoint quota so transcripts can never starve the
+    // playback path that shares it.
     expect(resolveTikTokPlayableUrlMock).toHaveBeenCalledWith(
       "https://www.tiktok.com/@kenkive/video/7651866235168099592",
       "test-rapidapi-key",
       "interactive",
+      "bulk",
     );
   });
 
@@ -781,9 +796,67 @@ describe("transcribeFromMedia — TikTok goes through RapidAPI, not yt-dlp", () 
     expect(execFileMock).toHaveBeenCalled();
     // The retry loop is load-bearing: ONE resolve call succeeds only ~31% of
     // the time, so collapsing this to a single attempt would re-break TikTok.
+    // It is deliberately SHORTER than playback's five, because each attempt is
+    // a billed call against a 500-per-window quota playback also needs.
     expect(resolveTikTokPlayableUrlMock).toHaveBeenCalledTimes(
-      TIKTOK_RESOLVE_ATTEMPTS,
+      TIKTOK_TRANSCRIPT_RESOLVE_ATTEMPTS,
     );
+    expect(TIKTOK_TRANSCRIPT_RESOLVE_ATTEMPTS).toBeLessThan(5);
+  });
+
+  it("refuses with a READABLE note, not a download error, when the bulk download quota is spent", async () => {
+    prismaMock.publicCreatorVideo.findUnique.mockResolvedValue({
+      mediaUrl: null,
+      postUrl: "https://www.tiktok.com/@a/video/1",
+      transcript: null,
+    });
+    checkDownloadBudgetMock.mockResolvedValue({
+      allowed: false,
+      spent: 400,
+      limit: 500,
+      fromHeaders: true,
+    });
+    // yt-dlp cannot save it either (the production reality for TikTok).
+    ytDlpBehavior = (cb) => cb(new Error("nope"), "", "");
+    ytDlpFile = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => htmlResponse()) as unknown as typeof fetch,
+    );
+
+    await expect(transcribeFromMedia("v1")).rejects.toThrow(
+      TIKTOK_DOWNLOAD_QUOTA_MESSAGE,
+    );
+    // Refused BEFORE spending anything: not one resolve call was made.
+    expect(resolveTikTokPlayableUrlMock).not.toHaveBeenCalled();
+    // And it is a quota message, not the generic "could not download" one.
+    expect(TIKTOK_DOWNLOAD_QUOTA_MESSAGE).not.toMatch(/could not download/i);
+    expect(TIKTOK_DOWNLOAD_QUOTA_MESSAGE).toMatch(/try this link again later/i);
+  });
+
+  it("stays silent about the quota when yt-dlp still delivers the bytes", async () => {
+    prismaMock.publicCreatorVideo.findUnique.mockResolvedValue({
+      mediaUrl: null,
+      postUrl: "https://www.tiktok.com/@a/video/1",
+      transcript: null,
+    });
+    checkDownloadBudgetMock.mockResolvedValue({
+      allowed: false,
+      spent: 400,
+      limit: 500,
+      fromHeaders: true,
+    });
+    ytDlpBehavior = (cb) => cb(null, "", "");
+    ytDlpFile = { name: "media.mp4", bytes: Buffer.from([1, 2, 3, 4]) };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        url === GROQ_URL ? groqResponse("rescued") : htmlResponse(),
+      ) as unknown as typeof fetch,
+    );
+
+    expect(await transcribeFromMedia("v1")).toBe("rescued");
+    expect(resolveTikTokPlayableUrlMock).not.toHaveBeenCalled();
   });
 
   it("Instagram keeps the yt-dlp path — the RapidAPI TikTok rung is never consulted", async () => {
