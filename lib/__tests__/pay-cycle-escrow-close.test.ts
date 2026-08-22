@@ -449,7 +449,9 @@ describe("closePayCycle — escrow ON, insufficient/absent/frozen: HELD, zero mo
 
     expect(mockRecordAlert).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
-        severity: "WARN",
+        // ERROR, not WARN: a HELD cycle is stuck money with no self-healing
+        // path, and WARN alerts are excluded from the health digest email.
+        severity: "ERROR",
         code: "ESCROW_CYCLE_HELD",
         entityType: "payCycle",
         entityId: "pc-escrow-1",
@@ -475,6 +477,7 @@ describe("closePayCycle — escrow ON, insufficient/absent/frozen: HELD, zero mo
     expect(mockPrisma.__escrowAccounts[0].availableCents).toBe(3000); // untouched
     expect(mockRecordAlert).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
+        severity: "ERROR",
         code: "ESCROW_CYCLE_HELD",
         context: expect.objectContaining({
           owedCents: 10_000,

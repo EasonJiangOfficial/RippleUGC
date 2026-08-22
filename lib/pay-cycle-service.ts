@@ -2233,12 +2233,22 @@ export async function closePayCycle(
   // so skip the dispatch section below entirely and alert now, OUTSIDE the tx
   // (recordAlert opens its own connection via the top-level `prisma` client,
   // same reason the CONNECT/WISE dispatch-failure alerts below are also
-  // fired post-commit). WARN, not ERROR — this is an expected, brand-fixable
-  // state, not an operator failure.
+  // fired post-commit).
+  //
+  // ERROR, not WARN (#1416 follow-up): a HELD cycle means real money owed to
+  // creators is stuck and STAYS stuck until a human acts — nothing in the
+  // codebase re-closes a HELD cycle on its own. WARN never reached anyone
+  // (lib/health/digest.ts selects ERROR+CRITICAL) and the persistent-WARN
+  // escalation from #1416 only fires after 72h/50 occurrences, which is too
+  // slow for held payouts. ERROR puts it in the batched 6-hourly digest.
+  // Deliberately NOT CRITICAL: CRITICAL emails individually per occurrence,
+  // and holds arrive in bursts (settleMaturityOnClose loops over every prior
+  // settlement in a campaign), which would mailbomb the owner into ignoring
+  // the channel — the exact failure this thread is fixing.
   if (closed.escrowHeld) {
     const { owedCents, availableCents, shortfallCents, reason } = closed.escrowHeld;
     await recordAlert({
-      severity: "WARN",
+      severity: "ERROR",
       source: ALERT_SOURCES.ESCROW_CYCLE_CLOSE,
       code: ALERT_CODES.ESCROW_CYCLE_HELD,
       message:
@@ -3432,13 +3442,16 @@ export async function settleCycleMaturity(
   );
 
   // Mirrors closePayCycle's post-commit ESCROW_CYCLE_HELD alert exactly (see
-  // above): fired OUTSIDE the tx via the top-level `prisma` client, WARN not
-  // ERROR — a HELD settlement is an expected, brand-fixable state (fund the
-  // balance and retry the confirm), not an operator failure.
+  // above): fired OUTSIDE the tx via the top-level `prisma` client, at ERROR
+  // for the same reason — the top-up owed to creators is stuck until the brand
+  // funds AND a retry happens, so it must reach the digest instead of dying as
+  // an unemailed WARN. Not CRITICAL: settleMaturityOnClose calls this in a loop
+  // over every prior settlement in the campaign, so one close can file several
+  // holds at once and CRITICAL would send one email each.
   if (result.held) {
     const { owedCents, availableCents, shortfallCents, reason } = result.held;
     await recordAlert({
-      severity: "WARN",
+      severity: "ERROR",
       source: ALERT_SOURCES.PAY_CYCLE_MATURITY_SETTLE,
       code: ALERT_CODES.MATURITY_SETTLEMENT_HELD,
       message:

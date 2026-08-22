@@ -1048,7 +1048,9 @@ describe("settleCycleMaturity", () => {
     expect(mockPrisma.payCycleMaturityPayment.create).not.toHaveBeenCalled();
     expect(mockRecordAlert).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
-        severity: "WARN",
+        // ERROR, not WARN — same reason as ESCROW_CYCLE_HELD: held money that
+        // no tick clears on its own must reach the digest email.
+        severity: "ERROR",
         code: "MATURITY_SETTLEMENT_HELD",
         entityId: "pc-mat-1",
         context: expect.objectContaining({
@@ -1094,7 +1096,9 @@ describe("settleCycleMaturity", () => {
     expect(mockPrisma.payCycleMaturityPayment.create).not.toHaveBeenCalled();
     expect(mockRecordAlert).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
-        severity: "WARN",
+        // ERROR, not WARN — same reason as ESCROW_CYCLE_HELD: held money that
+        // no tick clears on its own must reach the digest email.
+        severity: "ERROR",
         code: "MATURITY_SETTLEMENT_HELD",
         entityType: "payCycle",
         entityId: "pc-mat-1",
