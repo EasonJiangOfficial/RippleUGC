@@ -192,7 +192,7 @@ export async function POST(req: NextRequest) {
   }
 
   // Per-user rate limit (scenarios P0-6). Each Ask is a metered OpenAI call on
-  // the worker + pgvector retrieval here — the free 7-day Pro trial is NOT an
+  // the worker + pgvector retrieval here — the free Pro trial is NOT an
   // abuse boundary (trials are unlimited to create), so cap regardless of
   // plan. 10/hour is generous for genuine research use.
   //

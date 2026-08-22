@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { TRIAL_INCLUDES_SENTENCE, TRIAL_LIMIT_SENTENCE } from "@/app/trial-copy";
 import { useRouter } from "next/navigation";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
@@ -97,14 +98,14 @@ export default function PricingPage() {
           <div className="flex flex-wrap items-center justify-center gap-2 mb-4">
             <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs font-semibold">
               <Sparkles className="w-3 h-3" />
-              7-day free trial: full Max access, no card required
+              {TRIAL_INCLUDES_SENTENCE}
             </div>
           </div>
           <h1 className="text-2xl sm:text-3xl font-bold text-themed">
             Pick your plan
           </h1>
           <p className="mt-2 text-themed-muted">
-            Start free on Max for 7 days. Cancel anytime.
+            {TRIAL_LIMIT_SENTENCE} Cancel anytime.
           </p>
         </div>
 

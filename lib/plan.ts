@@ -24,7 +24,14 @@ import {
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { planForPriceId, stripe } from "@/lib/stripe";
-import { needsTrialDecision } from "@/lib/trial-gate";
+import {
+  countTrialPostsPublished,
+  isTrialFunded,
+  needsTrialDecision,
+  TRIAL_FREE_POSTS,
+  TRIAL_POSTS_SELECT,
+  type TrialCountedPost,
+} from "@/lib/trial-gate";
 
 export type Plan = "FREE" | "PRO" | "MAX" | "ADMIN";
 
@@ -42,7 +49,7 @@ export const ADMIN_OVERRIDE_SUBSCRIPTION_ID = "admin-override";
  * Sentinel `stripeSubscriptionId` written when a dual-account creator opt-in
  * (POST /api/user/enable-creator) places a qualifying manager/owner staff or
  * org-owner row on the PERMANENT MAX plan (owner directive: staff who create a
- * creator account start on Max, forever — not a lapsing 7-day trial).
+ * creator account start on Max, forever — not a spendable free trial).
  *
  * It is handled EXACTLY like {@link ADMIN_OVERRIDE_SUBSCRIPTION_ID}: non-null so
  * `needsTrialDecision` (lib/trial-gate.ts) and `effectivePlan` treat the user as
@@ -83,24 +90,63 @@ export const PLAN_LIMITS = {
   ADMIN: ADMIN_LIMIT,
 } as const satisfies Record<Plan, PlanLimit>;
 
-/** Check whether a user's trial is still active. */
-function isTrialActive(trialEndsAt: Date | null): boolean {
-  if (!trialEndsAt) return false;
-  return trialEndsAt.getTime() > Date.now();
+/**
+ * Is this account's trial still running?
+ *
+ * ⚠️ NO CLOCK. This used to be `trialEndsAt.getTime() > Date.now()` — a pure
+ * date comparison, and the last place in `lib/plan.ts` where a DAY ended a
+ * trial. Owner ruling 2026-08-15: the trial is FIVE POSTED VIDEOS. So the two
+ * inputs are the MARKER (`trialEndsAt` set at all — see lib/trial-gate.ts) and
+ * the BUDGET (fewer than `TRIAL_FREE_POSTS` settled posts). See
+ * `TRIAL_COUNTED_POST_STATUSES` for what "posted" means; a FAILED publish is
+ * deliberately not one.
+ */
+function isTrialActive(user: EffectivePlanUser): boolean {
+  // ⚠️ A MADE DECISION ENDS THE TRIAL, AND THIS CHECK IS LOAD-BEARING NOW IN A
+  // WAY IT WAS NOT BEFORE. Under the old clock a decided user's trial also
+  // stopped on its own when the date passed. `trialEndsAt` is now a marker that
+  // never passes, so without this a creator who picked Free (or Pro) would be
+  // handed MAX forever — `POST /api/pricing/decision/free` leaves `trialEndsAt`
+  // set on purpose. Once the decision is made, the STORED plan is the truth.
+  if (user.trialDecisionMade) return false;
+  // Otherwise: marker set, no subscription, not ADMIN, budget left. That is
+  // exactly `isTrialFunded` — the same predicate, so the tier a trial grants
+  // and the money Ripple is spending on it can never disagree.
+  return isTrialFunded(user);
 }
 
 /**
  * The fields `effectivePlan` needs to resolve a user's REAL access tier. The
- * subscription + decision fields are required so a lapsed trial can't keep MAX
+ * subscription + decision fields are required so a spent trial can't keep MAX
  * (see effectivePlan). Always `select: EFFECTIVE_PLAN_SELECT` so no call site
  * silently omits one — an omitted `stripeSubscriptionId` would read as "no sub"
  * and could wrongly downgrade a PAYING user.
  */
 export interface EffectivePlanUser {
   plan: Plan;
+  /** MARKER that a trial exists. NEVER compared to `now`. See lib/trial-gate.ts. */
   trialEndsAt: Date | null;
   stripeSubscriptionId: string | null;
   trialDecisionMade: boolean;
+  /**
+   * The trial window's start. Optional so hand-built shapes (tests, the worker's
+   * inline plan re-check) stay valid; absent means "count the whole lifetime",
+   * which is what a fresh signup — the only cohort with a null marker — wants.
+   */
+  creatorTrialGrantedAt?: Date | null;
+  /**
+   * The at-most-five settled posts from {@link TRIAL_POSTS_SELECT}. Named for
+   * the Prisma relation so a row selected with `EFFECTIVE_PLAN_SELECT` is
+   * accepted verbatim — the ~30 call sites cast with `as EffectivePlanUser`,
+   * and a renamed field would have silently read as absent at every one.
+   *
+   * Optional so hand-built shapes stay valid; absent reads as "no posts yet",
+   * i.e. the trial has budget. That is the permissive direction on purpose —
+   * see the note on `TrialGateUser.trialPostsPublished`. `canCreatePost`
+   * re-reads the budget at the one place a sixth post is attempted, so a caller
+   * that omits this cannot hand out a free sixth video.
+   */
+  scheduledPosts?: readonly TrialCountedPost[] | null;
 }
 
 export const EFFECTIVE_PLAN_SELECT = {
@@ -108,6 +154,12 @@ export const EFFECTIVE_PLAN_SELECT = {
   trialEndsAt: true,
   stripeSubscriptionId: true,
   trialDecisionMade: true,
+  // The trial budget rides along INSIDE the plan select, because `effectivePlan`
+  // is pure + synchronous and is called from ~30 places; making the budget a
+  // second `await` would have been ~30 extra round trips. Bounded to 5 rows —
+  // see TRIAL_POSTS_SELECT for why five is exact and not an approximation.
+  creatorTrialGrantedAt: true,
+  scheduledPosts: TRIAL_POSTS_SELECT,
 } as const;
 
 export function effectivePlan(user: EffectivePlanUser): Plan {
@@ -116,11 +168,11 @@ export function effectivePlan(user: EffectivePlanUser): Plan {
   // Registration sets plan="MAX" and it is NEVER auto-downgraded, so without
   // this an expired trial would fall through to `user.plan` (= "MAX") and keep
   // free MAX access everywhere (every gate keys off effectivePlan). A user who
-  // owes a trial decision (trial expired, not decided, no real paid sub) is
+  // owes a trial decision (five posts spent, not decided, no real paid sub) is
   // defaulted to FREE; paying restores MAX (Stripe `activatePro` writes the
-  // plan + sets trialDecisionMade). Active trials still resolve to MAX below.
+  // plan + sets trialDecisionMade). Trials with budget left resolve to MAX below.
   if (needsTrialDecision(user)) return "FREE";
-  return isTrialActive(user.trialEndsAt) ? "MAX" : user.plan;
+  return isTrialActive(user) ? "MAX" : user.plan;
 }
 
 /**
@@ -751,32 +803,28 @@ export async function getPlanStatus(userId: string) {
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: {
-      plan: true,
+      ...EFFECTIVE_PLAN_SELECT,
       planExpiresAt: true,
-      trialEndsAt: true,
-      trialPostsUsed: true,
       trialCampaignsUsed: true,
-      trialDecisionMade: true,
-      stripeSubscriptionId: true,
     },
   });
   if (!user) return null;
 
   const now = Date.now();
-  const trialEndsAt = user.trialEndsAt ? user.trialEndsAt.getTime() : null;
-  const isTrialing = trialEndsAt !== null && trialEndsAt > now;
-  const trialExpired = trialEndsAt !== null && trialEndsAt <= now;
-  const daysLeft = isTrialing
-    ? Math.max(0, Math.ceil((trialEndsAt! - now) / (1000 * 60 * 60 * 24)))
-    : 0;
+  // ⚠️ NO CLOCK — owner ruling 2026-08-15. `trialEndsAt` is only the MARKER
+  // that this account HAS a trial; the trial ENDS on the post budget. What used
+  // to be "days remaining until trialEndsAt" is now "videos remaining out of
+  // TRIAL_FREE_POSTS", and `daysLeft` is GONE from this payload rather than
+  // shipped as a permanent zero for a surface to render.
+  const trialPostsUsed = countTrialPostsPublished(user);
+  const hasTrialMarker = user.trialEndsAt !== null;
+  // `isTrialFunded`, not a bare marker test: a PAYING subscriber with a stale
+  // marker must never light up the trial rail in the sidebar.
+  const isTrialing = isTrialFunded(user);
+  const trialExpired = hasTrialMarker && trialPostsUsed >= TRIAL_FREE_POSTS;
 
   const dbPlan = user.plan as Plan;
-  const plan = effectivePlan({
-    plan: dbPlan,
-    trialEndsAt: user.trialEndsAt,
-    stripeSubscriptionId: user.stripeSubscriptionId,
-    trialDecisionMade: user.trialDecisionMade,
-  });
+  const plan = effectivePlan(user as EffectivePlanUser);
   const isAdmin = plan === "ADMIN";
   const isPro = plan === "PRO" || plan === "MAX" || isAdmin;
   const isMax = plan === "MAX" || isAdmin;
@@ -810,15 +858,10 @@ export async function getPlanStatus(userId: string) {
   const needsReconcile =
     campaignLimit !== Infinity && campaignCount > campaignLimit;
 
-  const needsDecision = needsTrialDecision(
-    {
-      plan: user.plan,
-      stripeSubscriptionId: user.stripeSubscriptionId,
-      trialEndsAt: user.trialEndsAt,
-      trialDecisionMade: user.trialDecisionMade,
-    },
-    new Date(now),
-  );
+  // Pass the whole row: it was selected with EFFECTIVE_PLAN_SELECT, so it
+  // carries the post budget and the gate derives it. Rebuilding a literal here
+  // is what would silently drop it.
+  const needsDecision = needsTrialDecision(user, new Date(now));
 
   return {
     plan,
@@ -837,9 +880,12 @@ export async function getPlanStatus(userId: string) {
     trial: {
       isTrialing,
       trialExpired: !isPro && trialExpired,
-      daysLeft,
       trialEndsAt: user.trialEndsAt,
-      postsUsed: user.trialPostsUsed,
+      // The trial's own budget — settled posts out of TRIAL_FREE_POSTS. NOT the
+      // daily post cap below, and NOT the dead `User.trialPostsUsed` column.
+      trialPostsUsed,
+      trialPostsLimit: TRIAL_FREE_POSTS,
+      postsUsed: trialPostsUsed,
       postsLimit: limits.postsPerDay,
       campaignsUsed: user.trialCampaignsUsed,
       campaignsLimit: limits.campaigns,
@@ -905,8 +951,9 @@ export function impersonationViewPlanStatus() {
     trial: {
       isTrialing: false,
       trialExpired: false,
-      daysLeft: 0,
       trialEndsAt: null,
+      trialPostsUsed: 0,
+      trialPostsLimit: TRIAL_FREE_POSTS,
       postsUsed: 0,
       postsLimit: limits.postsPerDay,
       campaignsUsed: 0,

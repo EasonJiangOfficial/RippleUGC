@@ -7,6 +7,11 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import {
+  TRIAL_FREE_POSTS,
+  trialPostsRemaining,
+  trialRemainingSentence,
+} from "@/app/trial-copy";
+import {
   LayoutDashboard,
   Share2,
   ListVideo,
@@ -316,7 +321,8 @@ interface PlanData {
   trial?: {
     isTrialing: boolean;
     trialExpired: boolean;
-    daysLeft: number;
+    trialPostsUsed: number;
+    trialPostsLimit: number;
     trialEndsAt?: string | null;
     postsUsed: number;
     postsLimit: number;
@@ -884,7 +890,11 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   const userPlan = planData.plan;
   const isTrialUser = planData.trialUser ?? false;
   const trialExpired = planData.trial?.trialExpired ?? false;
-  const trialDaysLeft = planData.trial?.daysLeft ?? 0;
+  // ⚠️ POSTS, NOT DAYS (owner ruling 2026-08-15). The trial ends after
+  // TRIAL_FREE_POSTS posted videos and has no clock, so this rail renders
+  // videos remaining. `trial.daysLeft` no longer exists in the payload.
+  const trialPostsUsed = planData.trial?.trialPostsUsed ?? 0;
+  const trialPostsLeft = trialPostsRemaining(trialPostsUsed);
 
   // Pro expiry countdown — bar fills up as expiry approaches (more filled = less time left)
   const planExpiresAt = planData.planExpiresAt ? new Date(planData.planExpiresAt) : null;
@@ -896,9 +906,11 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // Bar shows time remaining: full = lots of time, drains toward empty as expiry nears
   const expiryProgress = isExpiring ? Math.max(0, Math.min(1, daysLeft / totalDays)) : 0;
 
-  // Trial progress bar: full = lots of time, drains as trial nears end
-  // Use isTrialUser (which implies isTrialing) to avoid stale-state issues
-  const trialProgress = isTrialUser ? Math.max(0, Math.min(1, trialDaysLeft / 7)) : 0;
+  // Trial progress bar: full = all five videos left, drains as they are posted.
+  // Use isTrialUser (which implies isTrialing) to avoid stale-state issues.
+  const trialProgress = isTrialUser
+    ? Math.max(0, Math.min(1, trialPostsLeft / TRIAL_FREE_POSTS))
+    : 0;
 
   return (
     <TooltipProvider delayDuration={0}>
@@ -1192,7 +1204,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
         <div className="mx-4 mb-3 rounded-xl bg-blue-500/10 border border-blue-500/20 p-3">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-medium text-blue-600 dark:text-blue-400">
-              {trialDaysLeft} day{trialDaysLeft !== 1 ? "s" : ""} left in free trial
+              {trialRemainingSentence(trialPostsUsed)}
             </span>
           </div>
           <div className="h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
@@ -1217,7 +1229,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
           <div className="flex items-center gap-1.5 mb-2">
             <AlertTriangle className="h-3.5 w-3.5 text-red-500" />
             <span className="text-xs font-medium text-red-600 dark:text-red-400">
-              Trial expired
+              Free posts used up
             </span>
           </div>
           <p className="text-[11px] text-themed-dim mb-2">
