@@ -24,8 +24,10 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 const mockRecordAlert = vi.hoisted(() => vi.fn());
+const mockResolveAlert = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/alerts/record", () => ({
   recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
+  resolveAlert: (...a: unknown[]) => mockResolveAlert(...a),
 }));
 
 import {
@@ -55,6 +57,9 @@ beforeEach(() => {
   vi.clearAllMocks();
   __resetEscrowKillSwitchStateForTests();
   mockRecordAlert.mockResolvedValue(undefined);
+  // MUST resolve, not a bare vi.fn(): the disengage path chains .catch() onto
+  // resolveAlert, and `undefined.catch` is a TypeError.
+  mockResolveAlert.mockResolvedValue(1);
 });
 
 describe("readEscrowKillSwitch", () => {
@@ -231,14 +236,81 @@ describe("setEscrowKillSwitch — the operator surface", () => {
     expect(alert.message).toContain("ENGAGED by eason");
   });
 
-  it("DISENGAGE is equally loud — 'who restarted payouts' matters as much as who stopped them", async () => {
+  it("DISENGAGE RESOLVES the CRITICAL the engage raised, and does NOT re-record it", async () => {
     mockUpsert.mockResolvedValue(engagedRow({ engaged: false }));
     await setEscrowKillSwitch({ engaged: false, actor: "eason" });
 
-    const alert = mockRecordAlert.mock.calls[0][0];
-    expect(alert.severity).toBe("CRITICAL");
-    expect(alert.message).toContain("DISENGAGED by eason");
-    expect(alert.context).toMatchObject({ engaged: false, actor: "eason" });
+    // The bug this pins: recording on disengage lands on the SAME fingerprint
+    // as the engage (sha256(source:code:entityType:entityId) carries no
+    // direction), so it re-opened the CRITICAL instead of closing it and a
+    // resumed platform showed a stuck CRITICAL forever.
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+    expect(mockResolveAlert).toHaveBeenCalledTimes(1);
+  });
+
+  it("the resolve mirrors the engage's fingerprint tuple byte for byte", async () => {
+    mockUpsert.mockResolvedValue(engagedRow());
+    await setEscrowKillSwitch({ engaged: true, actor: "eason", reason: "incident 123" });
+    const raised = mockRecordAlert.mock.calls[0][0];
+
+    vi.clearAllMocks();
+    mockResolveAlert.mockResolvedValue(1);
+    mockUpsert.mockResolvedValue(engagedRow({ engaged: false }));
+    await setEscrowKillSwitch({ engaged: false, actor: "eason" });
+    const cleared = mockResolveAlert.mock.calls[0][0];
+
+    expect({
+      source: cleared.source,
+      code: cleared.code,
+      entityType: cleared.entityType,
+      entityId: cleared.entityId,
+    }).toEqual({
+      source: raised.source,
+      code: raised.code,
+      entityType: raised.entityType,
+      entityId: raised.entityId,
+    });
+    // Scoped to the singleton switch row, so it cannot reach the
+    // per-(payCycle, rail) refusal rows alertEngaged raises at dispatch time.
+    expect(cleared.entityType).toBe("escrowKillSwitch");
+    expect(cleared.entityId).toBe("default");
+  });
+
+  it("stamps who restarted payouts (and why) onto the resolved row", async () => {
+    mockUpsert.mockResolvedValue(engagedRow({ engaged: false }));
+    await setEscrowKillSwitch({ engaged: false, actor: "eason", reason: "PayPal cleared" });
+    expect(mockResolveAlert.mock.calls[0][0].resolvedBy).toBe(
+      "disengaged by eason: PayPal cleared",
+    );
+  });
+
+  it("a second disengage is a no-op, and disengaging when never engaged is harmless", async () => {
+    mockUpsert.mockResolvedValue(engagedRow({ engaged: false }));
+    // resolveAlert only flips rows that are currently open, so the second
+    // call closes nothing. Neither call may record.
+    mockResolveAlert.mockResolvedValueOnce(1).mockResolvedValueOnce(0);
+    await setEscrowKillSwitch({ engaged: false, actor: "eason" });
+    await setEscrowKillSwitch({ engaged: false, actor: "eason" });
+
+    expect(mockResolveAlert).toHaveBeenCalledTimes(2);
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+
+  it("a resolve FAILURE does not throw and does not roll back the switch", async () => {
+    mockUpsert.mockResolvedValue(engagedRow({ engaged: false }));
+    mockResolveAlert.mockRejectedValue(new Error("alerts db down"));
+
+    const state = await setEscrowKillSwitch({ engaged: false, actor: "eason" });
+
+    expect(state.engaged).toBe(false);
+    // Alert hygiene runs AFTER the upsert and can never undo it.
+    expect(mockUpsert).toHaveBeenCalledTimes(1);
+  });
+
+  it("ENGAGE never resolves — only disengage closes the row", async () => {
+    mockUpsert.mockResolvedValue(engagedRow());
+    await setEscrowKillSwitch({ engaged: true, actor: "eason" });
+    expect(mockResolveAlert).not.toHaveBeenCalled();
   });
 
   it("DISENGAGE preserves engagedAt as the last-engaged audit marker", async () => {
