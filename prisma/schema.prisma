@@ -608,6 +608,7 @@ model User {
   connectedAccounts       ConnectedAccount[]
   videos                  Video[]
   scheduledPosts          ScheduledPost[]
+  batchOperations         BatchOperation[]
   campaigns               Campaign[]
   sponsoredCampaignClicks SponsoredCampaignClick[]
   brandPayments           Payment[]                @relation("BrandPayments")
@@ -1736,6 +1737,9 @@ model ScheduledPost {
   /// sends their editor for THIS post. Additive relation field only: no column
   /// on this table changes, and a post with no assets simply has none.
   editAssets         PostEditAsset[]
+  /// The batch-plan claims that minted this row. At most one today; the list
+  /// shape is Prisma's requirement for the back-relation, not a design.
+  batchOperations    BatchOperation[]
   // Durable revision-iteration ledger (owner directive 2026-07-10): one row per
   // revision request against this post, regardless of source. Additive.
   revisionEvents     PostRevisionEvent[]
@@ -8150,4 +8154,59 @@ model EditorOrgApplication {
   @@index([brandId, status, createdAt(sort: Desc)])
   /// "My applications" for one editor.
   @@index([editorUserId, createdAt(sort: Desc)])
+}
+
+/// ⛳ ONE STAGED BATCH ITEM'S COMMIT, CLAIMED IN THE SAME TRANSACTION AS THE ROW
+/// IT COMMITTED. The anti-duplication record behind `POST /api/posts/batch-plan`.
+///
+/// THIS PREVENTS A DOUBLE-POST, NOT A DOUBLE-CHARGE. Main has no per-post charge
+/// and is not getting one. The failure it exists to stop is the one a batch
+/// makes newly possible: a creator stages fifty clips, the connection drops on
+/// the response path, they press Retry, and fifty MORE planner rows appear. The
+/// browser cannot tell "the request never landed" from "the request committed
+/// and the answer was lost" (see `BatchFailureCode.UNKNOWN_COMMIT` in
+/// lib/planner/batch-plan.ts), so the safety has to be on this side.
+///
+/// `@@unique([userId, flow, batchRunId, ref])` IS THE WHOLE MECHANISM. The route
+/// writes this row inside the same `$transaction` as the `ScheduledPost`, so the
+/// claim and the row commit together or neither does — there is no window in
+/// which a row exists unclaimed. A replay of the same identity is answered with
+/// the ORIGINAL `postId`.
+///
+/// ⚠️ V2's version had an `editRequestId` column and it is DELIBERATELY ABSENT:
+/// that model does not exist on main. V2 also backed this with a Redis lease
+/// that EXPIRED after 15 minutes, and its own docblock concedes a retry after
+/// the lease "can duplicate". A row in a unique index does not expire, so main's
+/// version is strictly stronger and has no residue window.
+model BatchOperation {
+  id String @id @default(cuid())
+
+  userId     String
+  /// Which bulk flow claimed this. CHECK-constrained in the migration, not just
+  /// here: a typo'd flow string would silently open a second identity namespace
+  /// and defeat the unique key it is half of. "batch-plan" is the only writer
+  /// today; "batch-handoff" is admitted because lib/planner/batch-handoff.ts
+  /// documents this exact claim as the thing it is waiting for.
+  flow       String
+  /// The client's per-batch run id, minted once per "Plan these" press and
+  /// re-sent UNCHANGED by every retry of it. REQUIRED on the wire.
+  batchRunId String
+  /// The item's stable staged ref, which survives a Retry unchanged.
+  ref        String
+
+  /// The ScheduledPost this item committed. The anti-duplication payload — a
+  /// replay returns this id instead of minting a second row.
+  postId String
+
+  createdAt DateTime @default(now())
+
+  user User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Cascade on purpose: a creator who DELETES the planner row has withdrawn it,
+  /// and a later retry of that batch should be free to re-create it. A claim
+  /// outliving its row would return a dangling postId forever.
+  post ScheduledPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, flow, batchRunId, ref])
+  @@index([userId])
+  @@index([postId])
 }
