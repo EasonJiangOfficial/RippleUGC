@@ -1676,3 +1676,29 @@ export const ASK_EMPTY_CORPUS_NOTE =
   "platform's own data, and if the question names one of the user's campaigns " +
   "or a platform entity, do not reinterpret that name as an unrelated web " +
   "product or company.";
+
+/**
+ * Context note threaded into the prompt when the route SKIPPED retrieval
+ * because the ask was about the pasted links and nothing else — see
+ * lib/queue.ts#InspirationAskJobData's `linkOnly` and
+ * lib/agent/ripple-agent-route.ts#isLinkOnlyAsk.
+ *
+ * It exists because `buildAskUserPrompt` renders an empty context as
+ * "(no items were retrieved for this question)", which on this path is TRUE
+ * but misleading: nothing was retrieved because nothing was asked for, not
+ * because the corpus came up empty. Without this note the model reads a bare
+ * miss and starts apologising for thin data, or pads the answer with general
+ * trend commentary it has no grounding for — the exact contamination skipping
+ * retrieval was meant to remove.
+ *
+ * The opposite of ASK_EMPTY_CORPUS_NOTE in one respect worth stating plainly:
+ * that note INVITES outside knowledge because there was no evidence; this one
+ * FENCES it off because the evidence is complete.
+ */
+export const ASK_LINK_ONLY_NOTE =
+  "This question is about the user-provided video(s) below and nothing else, " +
+  "so no corpus retrieval was performed and there are no [N] citations to " +
+  "make. Answer only from the provided transcripts. Do not apologise for a " +
+  "lack of retrieved items, do not compare against trends or other creators, " +
+  "and do not pad the answer with general advice that the transcripts do not " +
+  "support. If the ask is for a transcript, give the transcript.";

@@ -1218,6 +1218,15 @@ const SURFACES: Surface[] = [
     path: "/review/harness/ask-panel-general-fallback",
     settleMs: 500,
   },
+  // ── Link-only Ask (owner report 2026-08-20) ───────────────────────────────
+  // A pasted link plus "give me the transcript" now skips corpus retrieval.
+  // Both halves of that change are COPY — the wait bubble and the Sources
+  // strip — so they are captured beside the comparative ask, which must be
+  // visibly unchanged.
+  {
+    slug: "ask-link-only",
+    path: "/review/harness/ask-link-only",
+  },
 
   // ── Org Resources library + picker (#1165/#1166) ─────────────────────────
   // Every one of these loads via a client-side stubbed `fetch` on mount, so

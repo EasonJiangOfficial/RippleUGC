@@ -51,6 +51,7 @@
  * literal that can silently drift back to equality.
  */
 import { Worker, Job } from "bullmq";
+import { Prisma } from "@prisma/client";
 import cron from "node-cron";
 import { prisma } from "@/lib/prisma";
 import { withCronLock } from "@/lib/cron-lock";
@@ -60,12 +61,14 @@ import {
   buildAskUserPrompt,
   classifyAskModelTier,
   ASK_EMPTY_CORPUS_NOTE,
+  ASK_LINK_ONLY_NOTE,
   type AskModelTier,
 } from "@/lib/inspiration/ask";
 import {
   resolveUserVideoLinks,
   formatUserVideoBlock,
   buildLinkNote,
+  userVideoCitations,
   type UserVideoResolution,
 } from "@/lib/inspiration/ask-links";
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
@@ -622,6 +625,7 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
       videoUrls,
       excessVideoLinkCount,
       corpusEmpty,
+      linkOnly,
     } = job.data;
     console.log(`[inspiration-ask] answering query ${askQueryId}`);
 
@@ -686,6 +690,11 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
       hasCorpusContext:
         context.videoBlocks.length > 0 &&
         !(context as AskContextWithWidenFlag).widened,
+      // A LINK-ONLY ask has complete evidence in hand (the transcripts), so a
+      // soft-freshness word must not buy it a web round-trip it does not
+      // need. `hasCorpusContext` is the existing lever for exactly that veto;
+      // this is the second thing that legitimately trips it.
+      ...(linkOnly ? { hasCorpusContext: true } : {}),
     });
     console.log(
       `[inspiration-ask] query ${askQueryId} routed to ${modelTier} tier (${ASK_MODEL})`,
@@ -701,9 +710,16 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
     // Both can apply at once (an intent-narrowed retrieval that found nothing),
     // so they are joined rather than one shadowing the other. `scopeNote` is
     // optional on the payload: a job enqueued before this shipped has none.
+    //  - ASK_LINK_ONLY_NOTE — retrieval was SKIPPED on purpose because the
+    //    question was about the pasted links and nothing else. Mutually
+    //    exclusive with the empty-corpus note by construction (the route only
+    //    sets `corpusEmpty` when there are no links, and only sets `linkOnly`
+    //    when there are), and it carries no `scopeNote` because there was no
+    //    retrieval to scope.
     const contextNote =
       [
         context.scopeNote ?? undefined,
+        linkOnly ? ASK_LINK_ONLY_NOTE : undefined,
         corpusEmpty ? ASK_EMPTY_CORPUS_NOTE : undefined,
       ]
         .filter(Boolean)
@@ -730,9 +746,25 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
       answer = `${answer}\n\n${linkNote}`;
     }
 
+    // The route persists citations for every RETRIEVED ask and the worker
+    // never touches that column — except here. A link-only ask skipped
+    // retrieval, so the route had nothing to write; the sources are the pasted
+    // videos, and they are not resolved to rows until the lines above have
+    // run. Writing them makes the Sources strip show the creator's own pasted
+    // video instead of vanishing. Links that FAILED to resolve are absent by
+    // construction (they are in `failures`, and `buildLinkNote` reports them),
+    // so the strip can never cite a video the answer could not read.
+    const citationUpdate = linkOnly
+      ? {
+          citations: userVideoCitations(
+            videoResolution.items,
+          ) as unknown as Prisma.InputJsonValue,
+        }
+      : {};
+
     await prisma.trendAskQuery.update({
       where: { id: askQueryId },
-      data: { answer, status: "done" },
+      data: { answer, status: "done", ...citationUpdate },
     });
     console.log(`[inspiration-ask] query ${askQueryId} answered ✓`);
   },

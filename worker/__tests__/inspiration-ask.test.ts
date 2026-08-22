@@ -128,6 +128,9 @@ const buildAskSystemPromptMock = vi.hoisted(() =>
 const classifyAskModelTierMock = vi.hoisted(() =>
   vi.fn(() => "generative" as "generative" | "creative" | "lookup"),
 );
+const askLinkOnlyNoteMock = vi.hoisted(() => ({
+  value: "LINK_ONLY_NOTE",
+}));
 const askEmptyCorpusNoteMock = vi.hoisted(() => ({
   value: "MOCK_EMPTY_CORPUS_NOTE",
 }));
@@ -136,6 +139,7 @@ vi.mock("@/lib/inspiration/ask", () => ({
   buildAskUserPrompt: buildAskUserPromptMock,
   classifyAskModelTier: classifyAskModelTierMock,
   ASK_EMPTY_CORPUS_NOTE: askEmptyCorpusNoteMock.value,
+  ASK_LINK_ONLY_NOTE: askLinkOnlyNoteMock.value,
 }));
 
 interface FakeUserVideoItem {
@@ -157,6 +161,9 @@ const askLinksMock = vi.hoisted(() => ({
     (item: { url: string }, i: number) => `[Provided video ${i}] ${item.url}`,
   ),
   buildLinkNote: vi.fn(() => null as string | null),
+  userVideoCitations: vi.fn((items: Array<{ url: string }>) =>
+    items.map((item, i) => ({ kind: "video", index: i + 1, postUrl: item.url })),
+  ),
 }));
 vi.mock("@/lib/inspiration/ask-links", () => askLinksMock);
 
@@ -1551,4 +1558,109 @@ describe("worker/inspiration-ask — OpenAI Responses path", () => {
       expect(prismaMock.trendAskQuery.updateMany).toHaveBeenCalledTimes(2);
     });
   });
+  // ─── LINK-ONLY (owner report 2026-08-20) ──────────────────────────────────
+  //
+  // The route skipped retrieval because the question was about the pasted
+  // video and nothing else, so the job arrives with an EMPTY context and
+  // `linkOnly: true`. Two things then belong to the worker, and only to the
+  // worker: telling the model the empty context is deliberate, and filling in
+  // the Sources strip — the pasted video is not resolved to a row until the
+  // lines above have run, so the route had nothing to persist.
+  describe("link-only asks", () => {
+    const LINK = "https://www.instagram.com/p/DcUI7_MSZJ0/";
+
+    async function runLinkOnly(data: Record<string, unknown> = {}) {
+      featureFlags.INSPIRATION_ASK_DISABLED = false;
+      prismaMock.trendAskQuery.findUnique.mockResolvedValue({
+        id: "ask-link-only",
+        status: "pending",
+        userId: "user-test",
+      });
+      prismaMock.trendAskQuery.update.mockResolvedValue({});
+      mockOpenAiSuccess("Here is the transcript.");
+      askLinksMock.resolveUserVideoLinks.mockResolvedValueOnce({
+        items: [{ url: LINK, cached: true }],
+        failures: [],
+      });
+      await import("@/worker/inspiration-ask");
+      await capturedWorkerArgs.processor!({
+        id: "job-link-only",
+        data: {
+          askQueryId: "ask-link-only",
+          question: "can you give me the transcript of this video " + LINK,
+          context: { citations: [], videoBlocks: [], contextBlocks: [] },
+          videoUrls: [LINK],
+          linkOnly: true,
+          ...data,
+        },
+      });
+      return prismaMock.trendAskQuery.update.mock.calls[0][0];
+    }
+
+    it("writes citations for the resolved links, so the Sources strip shows the pasted video", async () => {
+      const update = await runLinkOnly();
+
+      expect(askLinksMock.userVideoCitations).toHaveBeenCalledWith([
+        { url: LINK, cached: true },
+      ]);
+      expect(update.data.status).toBe("done");
+      expect(update.data.citations).toEqual([
+        { kind: "video", index: 1, postUrl: LINK },
+      ]);
+    });
+
+    it("tells the model the empty context was deliberate, not an empty corpus", async () => {
+      await runLinkOnly();
+
+      // The context note is the prompt's fourth argument.
+      const [, videoBlocks, userVideoBlocks, contextNote] =
+        buildAskUserPromptMock.mock.calls[0] as unknown as [
+          string,
+          string[],
+          string[],
+          string | undefined,
+        ];
+      expect(contextNote).toBe(askLinkOnlyNoteMock.value);
+      // The opposite note would invite the web back in — the exact unrelated
+      // grounding that skipping retrieval removed.
+      expect(contextNote).not.toContain(askEmptyCorpusNoteMock.value);
+      // Zero corpus blocks, but the pasted transcript still reaches the model.
+      expect(videoBlocks).toEqual([]);
+      expect(userVideoBlocks).toHaveLength(1);
+    });
+
+    it("still runs link resolution HERE, on the worker — never on the Vercel route", async () => {
+      // transcribeFromMedia's heavy path needs yt-dlp, which only Railway has.
+      // Skipping retrieval changed WHERE grounding comes from, not WHERE the
+      // pasted link is fetched.
+      await runLinkOnly();
+      expect(askLinksMock.resolveUserVideoLinks).toHaveBeenCalledWith([LINK]);
+    });
+
+    it("a per-link failure still surfaces as a deterministic note, not a dead ask", async () => {
+      askLinksMock.buildLinkNote.mockReturnValueOnce("Note: 1 provided link…");
+      const update = await runLinkOnly();
+
+      expect(update.data.status).toBe("done");
+      expect(update.data.answer).toContain("Note: 1 provided link…");
+    });
+
+    it("a NORMAL retrieved ask never has its citations touched by the worker", async () => {
+      // The route owns that column everywhere except the link-only path.
+      // Overwriting it here would erase the pgvector citations, which are
+      // ephemeral and cannot be re-derived.
+      const update = await runLinkOnly({
+        linkOnly: undefined,
+        context: {
+          citations: [{ kind: "video", index: 1 }],
+          videoBlocks: ["[1] …"],
+          contextBlocks: ["[1] …"],
+        },
+      });
+
+      expect(update.data).not.toHaveProperty("citations");
+      expect(askLinksMock.userVideoCitations).not.toHaveBeenCalled();
+    });
+  });
+
 });

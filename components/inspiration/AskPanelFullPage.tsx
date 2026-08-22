@@ -56,6 +56,13 @@ export interface AskPanelFullPageProps {
    * "deep research can take several minutes".
    */
   busy: boolean;
+  /**
+   * The waited-on ask is LINK-ONLY (retrieval skipped — see
+   * lib/agent/ripple-agent-route.ts#isLinkOnlyAsk). Owned by AskPanel and
+   * passed down, exactly like `pendingCitations`: both surfaces render one
+   * wait state, they never classify it twice.
+   */
+  linkOnlyWait?: boolean;
   /** False while a call is in flight, or when the viewer has no research tier. */
   canEscalate: boolean;
   /** Re-runs a help-routed question down the research path. */
@@ -168,6 +175,7 @@ export function AskPanelFullPage({
   notice,
   elapsedMs,
   pendingCitations,
+  linkOnlyWait = false,
   input,
   suggestions,
   access,
@@ -498,7 +506,10 @@ export function AskPanelFullPage({
 
                   {loading && (
                     <div className="space-y-3">
-                      <AskWaitingBubble elapsedMs={elapsedMs} />
+                      <AskWaitingBubble
+                        elapsedMs={elapsedMs}
+                        linkOnly={linkOnlyWait}
+                      />
                       <SourcesRail citations={pendingCitations} />
                     </div>
                   )}
