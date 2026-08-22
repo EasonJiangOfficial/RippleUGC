@@ -575,6 +575,33 @@ describe("POST /api/inspiration/ask — link-only asks skip retrieval", () => {
     expect(job.context.videoBlocks).toEqual([]);
   });
 
+  // ─── The time filter must not resurrect retrieval here ────────────────────
+  // Ask-time parsing (lib/inspiration/ask-time.ts) gives a time phrase a real
+  // `[start, end)` window and pushes it into the retrieval WHERE clause. On a
+  // LINK-ONLY ask there is no retrieval to narrow, and there must not become
+  // one: the evidence is the pasted transcript, and re-opening the pgvector
+  // path to "filter it by date" would hand back the eight strangers this
+  // describe block exists to keep out, just with fresher dates on them.
+  //
+  // "yesterday" is the deliberate choice. It is NOT in
+  // CORPUS_REFERENCE_PATTERNS (unlike "this week", "lately" and "right now",
+  // which VETO link-only and route to retrieval by their own pre-existing
+  // rule), so it is a phrase that stays link-only AND resolves to a real
+  // window — exactly the overlap where a leak could hide.
+  it("a link-only ask carrying a TIME PHRASE still performs zero retrieval", async () => {
+    const res = await POST(
+      makeReq({
+        question: `can you give me the transcript of this video from yesterday ${IG}`,
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(retrieveAskContextMock).not.toHaveBeenCalled();
+    expect(campaignFindManyMock).not.toHaveBeenCalled();
+    expect(askQueueAddMock.mock.calls[0][1].linkOnly).toBe(true);
+    expect((await res.json()).citations).toEqual([]);
+  });
+
   it("a COMPARATIVE question with the same link still retrieves", async () => {
     const res = await POST(
       makeReq({ question: `how does this compare to what's trending ${IG}` }),

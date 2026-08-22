@@ -29,17 +29,30 @@ import {
   describeAskScope,
   isCorpusAnswerableAsk,
   isPopularityRankedAsk,
+  isScriptAsk,
   tokenizeAskQuestion,
   tokenizeAskQuestionForNames,
   type AskIntent,
 } from "./ask-intent";
+import { parseAskTimeWindow, type AskTimeWindow } from "./ask-time";
 
 export type { AskEntityIntent, AskIntent } from "./ask-intent";
 export {
   classifyAskEntityIntent,
   isCorpusAnswerableAsk,
   isPopularityRankedAsk,
+  isScriptAsk,
 } from "./ask-intent";
+export {
+  ASK_TIME_WINDOW_NONE,
+  describeAskTimeWindow,
+  isWithinAskTimeWindow,
+  parseAskTimeWindow,
+  VAGUE_RECENCY_DAYS,
+  type AskTimeWindow,
+  type AskTimeWindowKind,
+  type AskTimeWindowResolution,
+} from "./ask-time";
 import { formatHandle } from "@/lib/platform-display";
 
 /** Top-K entities retrieved as grounding context. */
@@ -615,19 +628,69 @@ export interface AskRetrievalContext {
   widened: boolean;
 }
 
-/** Format one retrieved video as a numbered context block for the prompt. */
+/**
+ * Per-video transcript ceiling for a SCRIPT question.
+ *
+ * The arithmetic, so the next person raising this knows what it is sized
+ * against: RETRIEVAL_K (8) videos x 1,200 chars = 9,600 chars of script,
+ * ~2,400 tokens at the ~4-chars-per-token rule for English prose. That sits
+ * well inside the budget the pasted-link path already spends on the SAME
+ * prompt — MAX_ASK_VIDEO_LINKS (5) x MAX_TRANSCRIPT_PROMPT_CHARS (6,000) =
+ * 30,000 chars — which is what ASK_LLM_TIMEOUT_MS (./ask-budgets.ts) was
+ * tuned for. Raising this past 3,750 would break that equivalence and the
+ * timeout would need re-measuring.
+ *
+ * A leading PREFIX rather than a middle or "most relevant" window: a
+ * query-dependent excerpt would make the same video read differently for two
+ * questions, and the hook — which is what a script request is usually after —
+ * lives at the start anyway.
+ */
+export const ASK_SCRIPT_EXCERPT_CHARS = 1200;
+
+/**
+ * Format one retrieved video as a numbered context block for the prompt.
+ *
+ * `includeTranscript` is set ONLY for a script question
+ * (./ask-intent.ts#isScriptAsk). Every other ask keeps the historical block
+ * verbatim — hook, format, and a 300-char caption — because the alternative is
+ * eight transcripts padding a prompt that asked for hooks. That is the "do not
+ * make every answer a wall of transcript" rule, enforced here rather than left
+ * to the model.
+ *
+ * A row with no stored transcript renders NO transcript line at all rather
+ * than an empty one: an absent script must look absent, so the model reports
+ * the gap instead of inventing words for it. ~24% of recent corpus rows have
+ * no transcript (measured 2026-08-22), so this branch is load-bearing.
+ */
 export function formatVideoBlock(
   v: TrendVideoSearchResult,
   index: number,
+  options: { includeTranscript?: boolean } = {},
 ): string {
   const stats = `${v.viewCount.toLocaleString()} views, ${v.likeCount.toLocaleString()} likes`;
-  return [
+  const lines = [
     `[${index}] Video — platform=${v.platform} creator=${formatHandle(v.creatorHandle)}`,
+    `    posted: ${v.postedAt.toISOString().slice(0, 10)}`,
     `    format: ${v.format ?? "unknown"}`,
     `    hook: ${v.hook ?? "(none)"}`,
     `    caption: ${(v.caption ?? "(none)").slice(0, 300)}`,
     `    stats: ${stats}`,
-  ].join("\n");
+  ];
+  if (options.includeTranscript) {
+    const full = v.transcript?.trim() ?? "";
+    if (full.length > 0) {
+      const truncated = full.length > ASK_SCRIPT_EXCERPT_CHARS;
+      lines.push(
+        `    script (transcript${truncated ? ", truncated" : ""}): ${full.slice(
+          0,
+          ASK_SCRIPT_EXCERPT_CHARS,
+        )}`,
+      );
+    } else {
+      lines.push(`    script: (no transcript stored for this video)`);
+    }
+  }
+  return lines.join("\n");
 }
 
 /** Format one retrieved creator as a numbered context block for the prompt. */
@@ -687,6 +750,8 @@ interface FallbackVideo {
   likeCount: number;
   commentCount: number;
   postedAt: Date;
+  /** ASR transcript when the row has one — see TrendVideoSearchResult. */
+  transcript: string | null;
   source: AskCitationSource;
 }
 
@@ -706,6 +771,7 @@ function fallbackToSearchResult(v: FallbackVideo): TrendVideoSearchResult {
     likeCount: v.likeCount,
     commentCount: v.commentCount,
     postedAt: v.postedAt,
+    transcript: v.transcript,
     // No similarity — fallback rows are text-ranked, not vector-ranked.
     similarity: 0,
   };
@@ -758,6 +824,22 @@ export interface AskRetrievalFilters {
    * filter is present (a user-chosen niche always wins).
    */
   nicheIds?: readonly string[];
+  /**
+   * The instant "this week" is resolved against. Injectable so a test can pin
+   * a window without depending on the wall clock; production never sets it and
+   * ./ask-time.ts falls back to `new Date()`.
+   */
+  now?: Date;
+  /**
+   * Override the window parsed from the question text.
+   *
+   * `undefined` (the normal case) means PARSE THE QUESTION. `null` means the
+   * caller has decided there is no time scope and retrieval must not narrow —
+   * distinct from `undefined` precisely so "no window" cannot be confused with
+   * "not specified", which is the same discriminated-union discipline
+   * ./ask-time.ts#AskTimeWindowResolution uses.
+   */
+  timeWindow?: AskTimeWindow | null;
 }
 
 /**
@@ -820,6 +902,7 @@ async function popularCreatorVideoSearch(
   question: string,
   filters: AskRetrievalFilters,
   limit: number,
+  scope: VideoRetrievalScope = { timeWindow: null, requireTranscript: false },
 ): Promise<AskSearchOutcome<FallbackVideo>> {
   // Captions are free prose (looser floor); usernames are substring-matched
   // and use the stricter name floor — see ASK_NAME_TOKEN_MIN_LENGTH. Tokens
@@ -840,10 +923,35 @@ async function popularCreatorVideoSearch(
   }));
   const tokenOr = [...captionOr, ...usernameOr];
 
+  // The time window and the transcript requirement sit OUTSIDE `withTokens`
+  // on purpose: the keyword widen-on-miss below re-runs without the token
+  // predicates, and it must NOT also drop the user's time scope. Relaxing the
+  // window is a separate, separately-announced decision made one level up in
+  // `retrieveVideosWithRelaxations` — if it happened silently here, "this
+  // week" would quietly return older videos on any keyword miss, which is
+  // precisely the defect being fixed.
+  const windowWhere = scope.timeWindow
+    ? {
+        postedAt: {
+          gte: scope.timeWindow.start,
+          // Half-open [start, end) — see ./ask-time.ts.
+          lt: scope.timeWindow.end,
+        },
+      }
+    : {};
+  // `not: null` in SQL; blank-but-present transcripts are dropped in the
+  // mapper below, because Prisma's `not: ""` on a nullable column is
+  // null-unsafe and would silently drop every null row too.
+  const transcriptWhere = scope.requireTranscript
+    ? { transcript: { not: null } }
+    : {};
+
   const runQuery = (withTokens: boolean) =>
     prisma.publicCreatorVideo.findMany({
       where: {
         ...(withTokens && tokenOr.length > 0 ? { OR: tokenOr } : {}),
+        ...windowWhere,
+        ...transcriptWhere,
         creator: {
           isPopular: true,
           ...(filters.nicheId ? { popularNicheId: filters.nicheId } : {}),
@@ -869,6 +977,7 @@ async function popularCreatorVideoSearch(
         likeCount: true,
         commentCount: true,
         postedAt: true,
+        transcript: true,
         creator: { select: { platform: true, username: true } },
       },
       orderBy: [{ viewCount: "desc" }, { postedAt: "desc" }],
@@ -893,22 +1002,30 @@ async function popularCreatorVideoSearch(
     });
   }
 
-  const items = publicVideos.map<FallbackVideo>((r) => ({
-    id: r.id,
-    platform: r.creator.platform,
-    creatorHandle: r.creator.username,
-    caption: r.caption,
-    // PCV stores hook + format directly — lift them into the citation.
-    hook: r.hook,
-    format: r.format,
-    thumbnailUrl: r.thumbnailUrl,
-    postUrl: r.postUrl,
-    viewCount: r.viewCount,
-    likeCount: r.likeCount,
-    commentCount: r.commentCount,
-    postedAt: r.postedAt,
-    source: "PUBLIC_CREATOR_VIDEO",
-  }));
+  const items = publicVideos
+    // A row enriched with whitespace-only ASR output has no script, and SQL's
+    // `not: null` cannot see that. Dropped here so a script question never
+    // renders an empty transcript as if it were one.
+    .filter(
+      (r) => !scope.requireTranscript || (r.transcript?.trim().length ?? 0) > 0,
+    )
+    .map<FallbackVideo>((r) => ({
+      id: r.id,
+      platform: r.creator.platform,
+      creatorHandle: r.creator.username,
+      caption: r.caption,
+      // PCV stores hook + format directly — lift them into the citation.
+      hook: r.hook,
+      format: r.format,
+      thumbnailUrl: r.thumbnailUrl,
+      postUrl: r.postUrl,
+      viewCount: r.viewCount,
+      likeCount: r.likeCount,
+      commentCount: r.commentCount,
+      postedAt: r.postedAt,
+      transcript: r.transcript,
+      source: "PUBLIC_CREATOR_VIDEO",
+    }));
   return { items, widenedTokens, weakMatchTokens };
 }
 
@@ -1334,6 +1451,231 @@ export async function deriveCampaignNicheScope(
   return { nicheIds, nicheNames };
 }
 
+
+// ─── Video retrieval, and the relaxation ladder around it ───────────────────
+
+/**
+ * The two NARROWING predicates a question can add to video retrieval, beyond
+ * the scope filters every ask already carries.
+ *
+ * Both can legitimately empty a non-empty corpus, which is why they are
+ * modelled together: the ladder in `retrieveVideosWithRelaxations` needs to
+ * drop them one at a time, in a stated order, and say which one it dropped.
+ */
+interface VideoRetrievalScope {
+  /**
+   * The resolved `[start, end)` interval a time phrase in the question named
+   * (./ask-time.ts), or null when it named none. NULL IS THE DEFAULT AND IT
+   * MATTERS: a question with no time cue must retrieve exactly as it did
+   * before this existed. Silently narrowing an untimed question would be this
+   * feature's own bug, mirrored.
+   */
+  timeWindow: AskTimeWindow | null;
+  /** Require a stored transcript — set for a script question. */
+  requireTranscript: boolean;
+}
+
+/** One retrieved video plus the row the prompt block is rendered from. */
+interface RankedVideo {
+  citation: AskVideoCitation;
+  rendered: TrendVideoSearchResult;
+}
+
+/** What one attempt at video retrieval produced. */
+interface VideoRetrievalResult {
+  rankedVideos: RankedVideo[];
+  widenedTokens: string[] | null;
+  weakMatchTokens: string[] | null;
+  belowSimilarityFloor: boolean;
+}
+
+const EMPTY_VIDEO_RETRIEVAL: VideoRetrievalResult = {
+  rankedVideos: [],
+  widenedTokens: null,
+  weakMatchTokens: null,
+  belowSimilarityFloor: false,
+};
+
+/**
+ * ONE attempt at video retrieval under a given scope: the pgvector path, its
+ * similarity floor, and the keyword fallback when the vector path is empty.
+ *
+ * Lifted out of `retrieveAskContext` (where it was inline) for one reason:
+ * the ladder above it has to run this whole sequence more than once. Behaviour
+ * is unchanged from the inline version when `scope` narrows nothing.
+ */
+async function retrieveVideosOnce(
+  question: string,
+  filters: AskRetrievalFilters,
+  intent: AskIntent,
+  scope: VideoRetrievalScope,
+): Promise<VideoRetrievalResult> {
+  const videoSearchResults = await searchTrendVideos(question, {
+    nicheId: filters.nicheId,
+    limit: RETRIEVAL_K,
+    // The popular-creator gate, applied in SQL by the same predicate
+    // the Trending Now feed uses — never as a post-filter.
+    popularCreatorsOnly: true,
+    popularCampaignIds: filters.campaignIds,
+    // THE FIX: the parsed window becomes a WHERE clause on `postedAt`, not a
+    // sentence in the prompt. Before this, a time phrase only picked a model
+    // tier (SOFT_FRESHNESS_PATTERNS) and retrieval searched the whole corpus.
+    postedAfter: scope.timeWindow?.start,
+    postedBefore: scope.timeWindow?.end,
+    requireTranscript: scope.requireTranscript,
+    // A "most popular / top / best" question is answered by our own
+    // viewCount column, not by cosine distance to the question text.
+    orderBy: intent.popularityRanked ? "viewCount" : "similarity",
+  });
+
+  if (videoSearchResults.length > 0) {
+    // The similarity floor — see VIDEO_SEMANTIC_SIMILARITY_FLOOR. Skipped
+    // entirely for a popularity-ranked ask: that query is ordered by
+    // `viewCount DESC`, not by cosine distance, precisely because our own
+    // numbers ARE the answer to "what are the most popular vids" — semantic
+    // closeness to the question text is not what makes that set correct, and
+    // flooring it would mark every such ask as widened and hand back the web
+    // grant #1208 took away (the viewlify.app/totalviews.co answer).
+    const floored = intent.popularityRanked
+      ? { items: videoSearchResults, belowFloorOnly: false }
+      : partitionVideosBySimilarityFloor(videoSearchResults);
+    return {
+      rankedVideos: floored.items.map((v) => ({
+        citation: {
+          kind: "video",
+          index: 0, // re-numbered by the caller
+          trendVideoId: v.id,
+          postUrl: v.postUrl,
+          platform: v.platform,
+          creatorHandle: v.creatorHandle,
+          hook: v.hook,
+          format: v.format,
+          thumbnailUrl: v.thumbnailUrl,
+          viewCount: v.viewCount,
+          likeCount: v.likeCount,
+          source: "TREND_VIDEO",
+        },
+        rendered: v,
+      })),
+      widenedTokens: null,
+      weakMatchTokens: null,
+      belowSimilarityFloor: floored.belowFloorOnly,
+    };
+  }
+
+  const fallback = await popularCreatorVideoSearch(
+    question,
+    filters,
+    RETRIEVAL_K,
+    scope,
+  );
+  return {
+    rankedVideos: fallback.items.map((v) => ({
+      citation: {
+        kind: "video",
+        index: 0,
+        trendVideoId: v.id,
+        postUrl: v.postUrl,
+        platform: v.platform,
+        creatorHandle: v.creatorHandle,
+        hook: v.hook,
+        format: v.format,
+        thumbnailUrl: v.thumbnailUrl,
+        viewCount: v.viewCount,
+        likeCount: v.likeCount,
+        source: v.source,
+      },
+      rendered: fallbackToSearchResult(v),
+    })),
+    widenedTokens: fallback.widenedTokens,
+    weakMatchTokens: fallback.weakMatchTokens ?? null,
+    belowSimilarityFloor: false,
+  };
+}
+
+/** A completed video retrieval, plus which narrowings survived it. */
+interface VideoRetrievalOutcome extends VideoRetrievalResult {
+  /** The window that was actually APPLIED to the query, if any. */
+  appliedTimeWindow: AskTimeWindow | null;
+  /** The window that matched nothing and had to be dropped, if any. */
+  widenedTimeWindow: AskTimeWindow | null;
+  /** True when a script question had to drop its transcript requirement. */
+  widenedScripts: boolean;
+}
+
+/**
+ * Video retrieval with a ladder of RELAXATIONS, each one announced.
+ *
+ * ─── Why a ladder and not a filter ──────────────────────────────────────────
+ * "What is trending this week" against a week with no rows has exactly three
+ * possible answers, and only one of them is a bug:
+ *   1. "nothing this week" — honest;
+ *   2. older videos, clearly labelled as outside the week — honest;
+ *   3. older videos presented as this week's — the worst outcome there is,
+ *      and the one the pre-fix code produced for every timed question,
+ *      because retrieval was never filtered at all.
+ * This function produces (2) whenever the corpus holds anything at all, and
+ * lets the existing empty-corpus path produce (1) when it does not. It never
+ * produces (3): a dropped window is reported on `widenedTimeWindow` and the
+ * scope note is required to open the answer by saying the window was empty.
+ *
+ * ─── The order of relaxation ────────────────────────────────────────────────
+ * The transcript requirement yields FIRST, the time window LAST. A calendar
+ * window is a literal claim the user typed; the transcript requirement is our
+ * own inference about what "scripts" needs. Our inference gives way before the
+ * user's words do.
+ *
+ * ─── The existing widen-on-miss is a SEPARATE, inner mechanism ──────────────
+ * `popularCreatorVideoSearch` already widens past KEYWORDS that matched
+ * nothing, and it keeps doing so inside every attempt here. This ladder never
+ * touches keywords; that layering is deliberate, so a keyword miss can never
+ * silently take the user's time scope down with it.
+ *
+ * ponytail: each rung re-embeds the question inside `searchTrendVideos`, so a
+ * fully-relaxed retrieval costs 3 embeddings instead of 1. Only rungs 2 and 3
+ * ever run, and only when a narrowed query came back EMPTY, so the common path
+ * is unchanged. Hoist the embedding out of `searchTrendVideos` if that empty
+ * path ever becomes hot.
+ */
+async function retrieveVideosWithRelaxations(
+  question: string,
+  filters: AskRetrievalFilters,
+  intent: AskIntent,
+  want: VideoRetrievalScope,
+): Promise<VideoRetrievalOutcome> {
+  const attempts: VideoRetrievalScope[] = [want];
+  if (want.requireTranscript) {
+    attempts.push({ timeWindow: want.timeWindow, requireTranscript: false });
+  }
+  if (want.timeWindow) {
+    attempts.push({ timeWindow: null, requireTranscript: false });
+  }
+
+  let last: VideoRetrievalResult = EMPTY_VIDEO_RETRIEVAL;
+  for (const attempt of attempts) {
+    last = await retrieveVideosOnce(question, filters, intent, attempt);
+    if (last.rankedVideos.length === 0) continue;
+    return {
+      ...last,
+      appliedTimeWindow: attempt.timeWindow,
+      widenedTimeWindow:
+        want.timeWindow && !attempt.timeWindow ? want.timeWindow : null,
+      widenedScripts: want.requireTranscript && !attempt.requireTranscript,
+    };
+  }
+
+  // Every rung empty — the corpus holds nothing for this scope at all, with or
+  // without the window. That is the pre-existing "no data" case, and the
+  // caller's empty-corpus branch owns it; nothing was widened because nothing
+  // was retrieved, so claiming a widening here would be its own small lie.
+  return {
+    ...last,
+    appliedTimeWindow: null,
+    widenedTimeWindow: null,
+    widenedScripts: false,
+  };
+}
+
 /**
  * Retrieve the top-K most relevant entities (videos, creators, formats) as
  * grounding context for a question. Runs in the (serverless) API route.
@@ -1384,21 +1726,37 @@ export async function retrieveAskContext(
       ? await deriveCampaignNicheScope(filters.campaignIds!)
       : null;
 
+  // ─── Time scope ───────────────────────────────────────────────────────────
+  // "What is trending THIS WEEK" is a claim about a date range, and until now
+  // the phrase only chose a model tier (SOFT_FRESHNESS_PATTERNS) while
+  // retrieval searched the entire corpus — so the agent answered a "this week"
+  // question with a two-month-old format. The phrase is parsed into a real
+  // `[start, end)` interval here and pushed into the WHERE clause below.
+  //
+  // Videos only, deliberately. `postedAt` is a property of a video; a CREATOR
+  // has no posted date, and a FORMAT's recency lives on a different column
+  // with different semantics (`lastTrendingAt` — when the format was last
+  // confirmed trending, not when anything was posted). Narrowing those two on
+  // a video's date field would invent a filter the data does not support.
+  const timeWindow = filters.timeWindow === undefined
+    ? parseAskTimeWindow(question, { now: filters.now }).window
+    : filters.timeWindow;
+  // A script question wants the spoken words, so prefer rows that HAVE them.
+  const scriptMode = isScriptAsk(question);
+
   // Run the enabled retrieval paths in parallel — they share no state.
-  const [videoSearchResults, creatorOutcome, formatOutcome] = await Promise.all([
+  const [videoOutcome, creatorOutcome, formatOutcome] = await Promise.all([
     wantVideos
-      ? searchTrendVideos(question, {
-          nicheId: filters.nicheId,
-          limit: RETRIEVAL_K,
-          // The popular-creator gate, applied in SQL by the same predicate
-          // the Trending Now feed uses — never as a post-filter.
-          popularCreatorsOnly: true,
-          popularCampaignIds: filters.campaignIds,
-          // A "most popular / top / best" question is answered by our own
-          // viewCount column, not by cosine distance to the question text.
-          orderBy: intent.popularityRanked ? "viewCount" : "similarity",
+      ? retrieveVideosWithRelaxations(question, filters, intent, {
+          timeWindow,
+          requireTranscript: scriptMode,
         })
-      : Promise.resolve([]),
+      : Promise.resolve({
+          ...EMPTY_VIDEO_RETRIEVAL,
+          appliedTimeWindow: null,
+          widenedTimeWindow: null,
+          widenedScripts: false,
+        }),
     wantCreators
       ? searchCreators(question, filters)
       : Promise.resolve(emptyOutcome),
@@ -1415,74 +1773,13 @@ export async function retrieveAskContext(
   const creators = creatorOutcome.items;
   const formats = formatOutcome.items;
 
-  // Video citations: primary pgvector path, with PublicCreatorVideo +
-  // TrendingFormatExampleVideo fallback when the corpus is empty. Track the
-  // matching ranked source row so we can re-render the prompt block once the
-  // final 1-based index is decided.
-  type RankedVideo = {
-    citation: AskVideoCitation;
-    rendered: TrendVideoSearchResult;
-  };
-  let rankedVideos: RankedVideo[] = [];
-  let videoWidenedTokens: string[] | null = null;
-  let videoWeakMatchTokens: string[] | null = null;
-  let videosBelowSimilarityFloor = false;
-
-  if (videoSearchResults.length > 0) {
-    // The similarity floor — see VIDEO_SEMANTIC_SIMILARITY_FLOOR. Skipped
-    // entirely for a popularity-ranked ask: that query is ordered by
-    // `viewCount DESC`, not by cosine distance, precisely because our own
-    // numbers ARE the answer to "what are the most popular vids" — semantic
-    // closeness to the question text is not what makes that set correct, and
-    // flooring it would mark every such ask as widened and hand back the web
-    // grant #1208 took away (the viewlify.app/totalviews.co answer).
-    const floored = intent.popularityRanked
-      ? { items: videoSearchResults, belowFloorOnly: false }
-      : partitionVideosBySimilarityFloor(videoSearchResults);
-    videosBelowSimilarityFloor = floored.belowFloorOnly;
-    rankedVideos = floored.items.map((v) => ({
-      citation: {
-        kind: "video",
-        index: 0, // re-numbered below
-        trendVideoId: v.id,
-        postUrl: v.postUrl,
-        platform: v.platform,
-        creatorHandle: v.creatorHandle,
-        hook: v.hook,
-        format: v.format,
-        thumbnailUrl: v.thumbnailUrl,
-        viewCount: v.viewCount,
-        likeCount: v.likeCount,
-        source: "TREND_VIDEO",
-      },
-      rendered: v,
-    }));
-  } else if (wantVideos) {
-    const fallback = await popularCreatorVideoSearch(
-      question,
-      filters,
-      RETRIEVAL_K,
-    );
-    videoWidenedTokens = fallback.widenedTokens;
-    videoWeakMatchTokens = fallback.weakMatchTokens ?? null;
-    rankedVideos = fallback.items.map((v) => ({
-      citation: {
-        kind: "video",
-        index: 0,
-        trendVideoId: v.id,
-        postUrl: v.postUrl,
-        platform: v.platform,
-        creatorHandle: v.creatorHandle,
-        hook: v.hook,
-        format: v.format,
-        thumbnailUrl: v.thumbnailUrl,
-        viewCount: v.viewCount,
-        likeCount: v.likeCount,
-        source: v.source,
-      },
-      rendered: fallbackToSearchResult(v),
-    }));
-  }
+  // Video citations come from `retrieveVideosWithRelaxations` above: the
+  // pgvector path, its similarity floor, the keyword fallback, and the
+  // time/transcript relaxation ladder, all already resolved.
+  const rankedVideos = videoOutcome.rankedVideos;
+  const videoWidenedTokens = videoOutcome.widenedTokens;
+  const videoWeakMatchTokens = videoOutcome.weakMatchTokens;
+  const videosBelowSimilarityFloor = videoOutcome.belowSimilarityFloor;
 
   // Union of every path's widened tokens — the honesty channel: when a
   // keyword miss forced retrieval to the top of the scoped corpus, the answer
@@ -1505,10 +1802,17 @@ export async function retrieveAskContext(
   // by the keyword/fallback paths, so without the floor a pgvector set of pure
   // semantic noise would still report `widened: false` and keep suppressing the
   // web tier — which is why Fix 1 and Fix 2 are one change and not two.
+  //
+  // A dropped TIME WINDOW and a dropped TRANSCRIPT requirement join the same
+  // channel, for the same reason: in both cases the retrieved rows are not the
+  // thing that was asked for. A window that HELD is not padding — it is the
+  // filter working — so it deliberately does not set this.
   const widened =
     widenedTokens.length > 0 ||
     videosBelowSimilarityFloor ||
-    (videoWeakMatchTokens?.length ?? 0) > 0;
+    (videoWeakMatchTokens?.length ?? 0) > 0 ||
+    videoOutcome.widenedTimeWindow !== null ||
+    videoOutcome.widenedScripts;
 
   const scopeNote = describeAskScope(intent, {
     campaignName: filters.campaignName,
@@ -1516,6 +1820,13 @@ export async function retrieveAskContext(
     widenedTokens: widenedTokens.length > 0 ? widenedTokens : null,
     videosBelowSimilarityFloor,
     weakMatchTokens: videoWeakMatchTokens,
+    // Exactly one of these two is ever non-null: the window held and is
+    // announced as an applied filter, or it emptied the corpus and is
+    // announced as a widening the answer must open by admitting.
+    timeWindow: videoOutcome.appliedTimeWindow,
+    widenedTimeWindow: videoOutcome.widenedTimeWindow,
+    scriptMode: scriptMode && !videoOutcome.widenedScripts,
+    widenedScripts: videoOutcome.widenedScripts,
     formatNicheSource:
       formatNicheScope && filters.campaignName
         ? {
@@ -1557,7 +1868,9 @@ export async function retrieveAskContext(
       for (const rv of rankedVideos) {
         const cite: AskVideoCitation = { ...rv.citation, index: n };
         citations.push(cite);
-        blocks.push(formatVideoBlock(rv.rendered, n));
+        blocks.push(
+          formatVideoBlock(rv.rendered, n, { includeTranscript: scriptMode }),
+        );
         n++;
       }
     } else if (kind === "creator") {

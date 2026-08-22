@@ -37,6 +37,12 @@
  *      this list forgets can never smuggle a 3-letter substring into a handle.
  * Guard 2 exists precisely because guard 1 is a blocklist and blocklists leak.
  */
+// ./ask-time.ts is pure too (zero imports, no Prisma), so taking its type and
+// formatter here keeps this module's Prisma-free / client-importable promise.
+import {
+  describeAskTimeWindow,
+  type AskTimeWindow,
+} from "./ask-time";
 
 /** Which entity type the user is asking about. */
 export type AskEntityIntent = "video" | "creator" | "format" | "mixed";
@@ -235,6 +241,46 @@ export function isPopularityRankedAsk(question: string): boolean {
 }
 
 /**
+ * SCRIPT cues — the question wants the SPOKEN WORDS, not a summary of them.
+ *
+ * Every corpus retrieval path renders a video as `format` + `hook` + a
+ * 300-char caption (./ask.ts#formatVideoBlock). None of them renders the ASR
+ * transcript, so a question asking for scripts could only ever be answered
+ * with hooks — the model was handed opening lines and asked for full scripts.
+ * A match here tells retrieval to prefer transcript-bearing rows and tells
+ * the prompt formatter to inline the stored transcript excerpt.
+ *
+ * Deliberately NARROWER than ./ask.ts#CREATIVE_ASK_PATTERNS, which also
+ * matches `/\bhook(s)?\b/` and routes the model TIER. Tier routing wants a
+ * loose "is this creative" signal; this decides whether every block in the
+ * prompt carries ~1.2k characters of transcript, so a hook question must not
+ * match. That asymmetry is the whole point: "write me hooks in this style"
+ * stays a hook answer, "pull the scripts" gets scripts.
+ */
+const SCRIPT_ASK_PATTERNS: readonly RegExp[] = [
+  /\bscripts?\b/i,
+  /\bscripting\b/i,
+  /\btranscripts?\b/i,
+  /\btranscrib(e|ed|ing)\b/i,
+  /\bword[- ]for[- ]word\b/i,
+  /\bverbatim\b/i,
+  /\bvoice[- ]?overs?\b/i,
+  /\bdialogue\b/i,
+  /\bwhat (do|does|did|are|is) (they|he|she|it|the creators?) (say|saying|said)\b/i,
+  /\bfull (text|wording)\b/i,
+];
+
+/**
+ * Does this ask want the stored transcript rather than metadata?
+ *
+ * Pure — no I/O — so retrieval, the prompt formatter and the tests all read
+ * the same rule from one place.
+ */
+export function isScriptAsk(question: string): boolean {
+  return SCRIPT_ASK_PATTERNS.some((re) => re.test(question));
+}
+
+/**
  * Classify which entity type(s) an Ask question is about.
  *
  * A question that names exactly ONE type gets that type. A question that names
@@ -329,6 +375,35 @@ export function describeAskScope(
      */
     weakMatchTokens?: readonly string[] | null;
     /**
+     * The time window the question named, when retrieval was actually
+     * narrowed to it (see ./ask-time.ts). Present ONLY when the videos below
+     * really were filtered to `[start, end)` — never as decoration. Declaring
+     * a window the query did not apply is the exact defect this whole path
+     * exists to remove.
+     */
+    timeWindow?: AskTimeWindow | null;
+    /**
+     * The time window that matched NOTHING, forcing retrieval to widen past
+     * it. Mutually exclusive with `timeWindow`: either the window held and is
+     * announced as a filter, or it emptied the corpus and is announced as a
+     * widening. The rows are still returned (never discarded — the same
+     * contract as `widenedTokens`), but the answer MUST open by saying the
+     * window is empty, or it would present older videos as this week's.
+     */
+    widenedTimeWindow?: AskTimeWindow | null;
+    /**
+     * True when the question asked for SCRIPTS and the retrieved blocks carry
+     * real transcripts (see ./ask-intent#isScriptAsk).
+     */
+    scriptMode?: boolean | null;
+    /**
+     * True when a SCRIPT question found no transcript-bearing rows in scope,
+     * so retrieval widened to rows WITHOUT transcripts. Roughly a quarter of
+     * the corpus has no ASR transcript, so this is a real outcome, not a
+     * hypothetical one.
+     */
+    widenedScripts?: boolean | null;
+    /**
      * When a FORMAT retrieval was scoped by a campaign, formats carry no
      * campaign link of their own — the scope is derived through the campaign's
      * ATTACHED creators' niches. Announced so the model can explain the
@@ -368,6 +443,44 @@ export function describeAskScope(
   }
   if (scope.nicheName) {
     parts.push(`Niche filter applied: ${scope.nicheName}.`);
+  }
+  if (scope.timeWindow) {
+    parts.push(
+      `Time filter applied in the database query: ${describeAskTimeWindow(
+        scope.timeWindow,
+      )}. Every retrieved video was POSTED inside that window — treat their ` +
+        `recency as established fact. Do not hedge about whether they are ` +
+        `current, and do not describe anything here as older than the window.`,
+    );
+  }
+  if (scope.widenedTimeWindow) {
+    parts.push(
+      `NOTHING in the corpus was posted in ${describeAskTimeWindow(
+        scope.widenedTimeWindow,
+      )} for this scope, so retrieval WIDENED past the time filter and what ` +
+        `follows is from OUTSIDE ${scope.widenedTimeWindow.label}. Open the ` +
+        `answer by saying plainly that we have nothing from ` +
+        `${scope.widenedTimeWindow.label} yet, then answer from the older ` +
+        `items while stating their dates. NEVER present these as ` +
+        `${scope.widenedTimeWindow.label}'s videos — that is the single worst ` +
+        `outcome for this question.`,
+    );
+  }
+  if (scope.widenedScripts) {
+    parts.push(
+      `The question asked for scripts, but no retrieved video in this scope ` +
+        `has a stored transcript, so retrieval widened to videos without one. ` +
+        `Say so in one short clause, then work from the hooks and captions ` +
+        `you do have. Do not invent a transcript for a video that has none.`,
+    );
+  } else if (scope.scriptMode) {
+    parts.push(
+      `The question asked for SCRIPTS, so each retrieved video below carries ` +
+        `its stored transcript. Quote the transcripts as the scripts, ` +
+        `attributed to the numbered video they came from. A transcript marked ` +
+        `truncated continues past what is shown — do not present it as the ` +
+        `complete script or invent an ending for it.`,
+    );
   }
   if (scope.formatNicheSource) {
     const niches =
