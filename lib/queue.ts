@@ -614,6 +614,26 @@ export interface InspirationAskJobData {
    * Undefined/false in the normal (non-empty-corpus) case.
    */
   corpusEmpty?: boolean;
+  /**
+   * True when the route DELIBERATELY SKIPPED retrieval because the question is
+   * about the pasted links and nothing else — see `isLinkOnlyAsk`
+   * (lib/agent/ripple-agent-route.ts).
+   *
+   * ⚠️ NOT the same as `corpusEmpty`, and the two can never both be true.
+   * `corpusEmpty` means retrieval RAN and found nothing, so the worker should
+   * reach for the web. `linkOnly` means retrieval was never asked for, because
+   * the transcripts behind `videoUrls` are the complete evidence — reaching for
+   * the web there would re-introduce exactly the unrelated grounding this flag
+   * exists to remove. It tells the worker two things: thread
+   * `ASK_LINK_ONLY_NOTE` (lib/inspiration/ask.ts) into the prompt instead, and
+   * WRITE CITATIONS for the resolved links back onto the row — the one case
+   * where the worker owns that column, because a pasted video is not resolved
+   * to a row until the worker has run.
+   *
+   * Undefined on every job enqueued before this shipped, which reads as the
+   * previous always-retrieve behaviour.
+   */
+  linkOnly?: boolean;
 }
 
 // ─── Media-URL backfill queue (post-mortem #2) ──────────────────────────────

@@ -61,9 +61,16 @@ import {
   ReferenceScrapeError,
 } from "@/lib/posts/reference-from-url";
 import { transcribeFromMedia } from "@/lib/transcription";
-import { hasAsrKey, transcribeFromUrlWithOutcome } from "@/lib/inspiration/transcribe";
-import { reserveDailyAsrBudget, NOMINAL_ASR_SEC } from "@/lib/inspiration/asr-budget";
+import {
+  hasAsrKey,
+  transcribeFromUrlWithOutcome,
+} from "@/lib/inspiration/transcribe";
+import {
+  reserveDailyAsrBudget,
+  NOMINAL_ASR_SEC,
+} from "@/lib/inspiration/asr-budget";
 import { formatHandle } from "@/lib/platform-display";
+import type { AskVideoCitation } from "@/lib/inspiration/ask";
 
 /** Max video links processed per Ask question — extra links are only noted. */
 export const MAX_ASK_VIDEO_LINKS = 5;
@@ -122,10 +129,31 @@ export function extractVideoUrls(text: string): ExtractedVideoLinks {
 export interface UserVideoItem {
   /** The original pasted URL — the model is told to cite this, not a number. */
   url: string;
+  /**
+   * Row id this link resolved to, in the corpus named by {@link source}.
+   * Only used to build a citation for the LINK-ONLY path (see
+   * {@link userVideoCitations}) — the prompt block cites the URL, never an id.
+   */
+  id: string;
+  /** Which table {@link id} lives in — the pair keys `/api/thumbnail`. */
+  source: "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO";
   platform: string;
   postUrl: string;
   creatorHandle: string | null;
   caption: string | null;
+  /**
+   * Cover image for the citation card. Null renders the play-glyph fallback.
+   *
+   * Named `thumbUrl`, not `thumbnailUrl`, on purpose: this module also runs a
+   * `prisma.trendVideo.update` a few lines below, and
+   * lib/inspiration/__tests__/thumbnail-write-sites.test.ts flags any
+   * `thumbnailUrl:` key inside a 3000-character window after a Prisma write as
+   * a possible un-mirrored thumbnail write. Nothing here WRITES a thumbnail —
+   * it is read-only — so the honest fix is a name that cannot be mistaken for
+   * the write, rather than an allowlist entry that would blunt the guard for
+   * every real ingest path.
+   */
+  thumbUrl: string | null;
   transcript: string;
   viewCount: number;
   likeCount: number;
@@ -156,7 +184,8 @@ export async function resolveUserVideoLinks(
   urls: readonly string[],
 ): Promise<UserVideoResolution> {
   const results: Array<
-    { ok: true; item: UserVideoItem } | { ok: false; url: string; reason: string }
+    | { ok: true; item: UserVideoItem }
+    | { ok: false; url: string; reason: string }
   > = new Array(urls.length);
 
   let next = 0;
@@ -220,6 +249,7 @@ async function resolvePublicCreatorVideoItem(
       transcript: true,
       caption: true,
       postUrl: true,
+      thumbnailUrl: true,
       viewCount: true,
       likeCount: true,
       creator: { select: { username: true, platform: true } },
@@ -229,8 +259,11 @@ async function resolvePublicCreatorVideoItem(
   if (row.transcript) {
     return {
       url,
+      id,
+      source: "PUBLIC_CREATOR_VIDEO",
       platform: row.creator.platform,
       postUrl: row.postUrl,
+      thumbUrl: row.thumbnailUrl,
       creatorHandle: row.creator.username,
       caption: row.caption,
       transcript: row.transcript,
@@ -264,8 +297,11 @@ async function resolvePublicCreatorVideoItem(
 
   return {
     url,
+    id,
+    source: "PUBLIC_CREATOR_VIDEO",
     platform: row.creator.platform,
     postUrl: row.postUrl,
+    thumbUrl: row.thumbnailUrl,
     creatorHandle: row.creator.username,
     caption: row.caption,
     transcript,
@@ -297,6 +333,7 @@ async function resolveTrendVideoItem(
       transcript: true,
       caption: true,
       postUrl: true,
+      thumbnailUrl: true,
       viewCount: true,
       likeCount: true,
       mediaUrl: true,
@@ -308,8 +345,11 @@ async function resolveTrendVideoItem(
   if (row.transcript) {
     return {
       url,
+      id,
+      source: "TREND_VIDEO",
       platform: row.platform,
       postUrl: row.postUrl,
+      thumbUrl: row.thumbnailUrl,
       creatorHandle: row.creatorHandle,
       caption: row.caption,
       transcript: row.transcript,
@@ -359,8 +399,11 @@ async function resolveTrendVideoItem(
 
   return {
     url,
+    id,
+    source: "TREND_VIDEO",
     platform: row.platform,
     postUrl: row.postUrl,
+    thumbUrl: row.thumbnailUrl,
     creatorHandle: row.creatorHandle,
     caption: row.caption,
     transcript: outcome.transcript,
@@ -373,7 +416,9 @@ async function resolveTrendVideoItem(
 /** Format one user-provided video as a prompt block, cited by URL (not [n]). */
 export function formatUserVideoBlock(v: UserVideoItem, index: number): string {
   const stats = `${v.viewCount.toLocaleString()} views, ${v.likeCount.toLocaleString()} likes`;
-  const handle = v.creatorHandle ? `${formatHandle(v.creatorHandle)}` : "unknown creator";
+  const handle = v.creatorHandle
+    ? `${formatHandle(v.creatorHandle)}`
+    : "unknown creator";
   const transcript =
     v.transcript.length > MAX_TRANSCRIPT_PROMPT_CHARS
       ? `${v.transcript.slice(0, MAX_TRANSCRIPT_PROMPT_CHARS)}… [transcript truncated]`
@@ -412,4 +457,39 @@ export function buildLinkNote(
     );
   }
   return lines.length > 0 ? lines.join("\n\n") : null;
+}
+
+/**
+ * Citations for the LINK-ONLY path — the pasted videos, and only those.
+ *
+ * ⚠️ This is the ONE case where the worker writes `TrendAskQuery.citations`.
+ * Everywhere else the route owns that column, because pgvector retrieval is
+ * ephemeral and the route is the only place it exists. A link-only ask
+ * inverts that: retrieval was skipped on purpose, and the pasted videos are
+ * not resolved to rows until the worker has run yt-dlp. Persisting `[]` and
+ * leaving it would make the Sources strip disappear on exactly the ask whose
+ * sources the creator is most sure of — the video they just pasted.
+ *
+ * `hook` / `format` stay null: a pasted link is not an enriched corpus row,
+ * and inventing those fields would put an un-derived label on the card.
+ * `index` is 1-based to match the corpus citations' numbering, though the
+ * link-only prompt cites videos by URL rather than by [n].
+ */
+export function userVideoCitations(
+  items: readonly UserVideoItem[],
+): AskVideoCitation[] {
+  return items.map((item, i) => ({
+    kind: "video" as const,
+    index: i + 1,
+    trendVideoId: item.id,
+    postUrl: item.postUrl,
+    platform: item.platform,
+    creatorHandle: item.creatorHandle ?? "",
+    hook: null,
+    format: null,
+    thumbnailUrl: item.thumbUrl,
+    viewCount: item.viewCount,
+    likeCount: item.likeCount,
+    source: item.source,
+  }));
 }

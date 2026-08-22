@@ -269,7 +269,24 @@ export const ASK_STILL_RUNNING_NOTICE =
  * Carries an elapsed clock and says the page can be left, because at these
  * runtimes (up to 18 min) leaving is the normal case, not the edge case.
  */
-export function AskWaitingBubble({ elapsedMs }: { elapsedMs: number }) {
+export function AskWaitingBubble({
+  elapsedMs,
+  linkOnly = false,
+}: {
+  elapsedMs: number;
+  /**
+   * The ask is LINK-ONLY: retrieval was skipped and the agent is reading the
+   * pasted video, not researching the corpus (see
+   * lib/agent/ripple-agent-route.ts#isLinkOnlyAsk).
+   *
+   * The default copy is a LIE on that path in both halves — nothing is being
+   * "researched", and it does not take several minutes; a cached transcript
+   * comes back in seconds. Same reasoning that made this component replace
+   * "Searching the trend index…": the wait state has to describe the work
+   * actually happening.
+   */
+  linkOnly?: boolean;
+}) {
   return (
     <div className="flex justify-start">
       <div className="w-full max-w-[95%] space-y-1.5 rounded-2xl rounded-bl-sm surface-secondary px-4 py-3">
@@ -278,11 +295,11 @@ export function AskWaitingBubble({ elapsedMs }: { elapsedMs: number }) {
             variant="inline"
             hideLabel
             color="current"
-            label="Researching"
+            label={linkOnly ? "Reading" : "Researching"}
             size={16}
           />
           <span className="text-sm font-medium text-themed">
-            Researching your question…
+            {linkOnly ? "Reading the video you pasted…" : "Researching your question…"}
           </span>
           <span
             className="text-xs tabular-nums text-themed-dim"
@@ -292,8 +309,9 @@ export function AskWaitingBubble({ elapsedMs }: { elapsedMs: number }) {
           </span>
         </div>
         <p className="text-xs leading-relaxed text-themed-muted">
-          Deep research can take several minutes. You can leave this page — the
-          answer is saved to History either way.
+          {linkOnly
+            ? "Only the video you pasted is being read, so the trend corpus is not searched. A video we have not seen before has to be transcribed first, which takes a little longer."
+            : "Deep research can take several minutes. You can leave this page — the answer is saved to History either way."}
         </p>
       </div>
     </div>

@@ -513,3 +513,121 @@ describe("POST /api/inspiration/ask — campaign scope", () => {
     );
   });
 });
+
+// ─── LINK-ONLY: a pasted link plus "what does this say" skips retrieval ─────
+//
+// Owner report 2026-08-20: one Instagram link and "can you give me the
+// transcript of this video" returned SOURCES 8 — eight unrelated creator
+// videos cited under a correct transcript, after a 23 second wait. The
+// question text was embedded and pgvector-searched exactly as designed; a
+// transcript request just carries no topical signal, so it matched generic
+// talking-head videos on nothing.
+//
+// The load-bearing assertion in every case below is on
+// `retrieveAskContextMock`: not "fewer citations came back", but that
+// retrieval was NEVER ASKED. Asserting the citations alone would still pass if
+// the embedding + pgvector query ran and its result was thrown away, which
+// leaves the 23 seconds and the cost exactly where they were.
+describe("POST /api/inspiration/ask — link-only asks skip retrieval", () => {
+  const IG = "https://www.instagram.com/p/DcUI7_MSZJ0/";
+
+  beforeEach(() => {
+    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    retrieveAskContextMock.mockResolvedValue({
+      citations: [citation],
+      videoBlocks: ["[1] ..."],
+      contextBlocks: ["[1] ..."],
+    });
+    trendAskQueryCreateMock.mockResolvedValue({ id: "q1", status: "pending" });
+  });
+
+  it("THE OWNER'S EXACT QUESTION performs zero retrieval and cites nothing", async () => {
+    const res = await POST(
+      makeReq({ question: `can you give me the transcript of this video ${IG}` }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(retrieveAskContextMock).not.toHaveBeenCalled();
+    // No campaign lookup either — that is a database round-trip whose only
+    // purpose is to narrow a retrieval that is not happening.
+    expect(campaignFindManyMock).not.toHaveBeenCalled();
+
+    // Nothing unrelated is persisted or returned, so the Sources strip cannot
+    // show a stranger's video. The worker fills it in once the pasted link
+    // resolves — see worker/inspiration-ask.ts.
+    expect(trendAskQueryCreateMock.mock.calls[0][0].data.citations).toEqual([]);
+    expect((await res.json()).citations).toEqual([]);
+  });
+
+  it("tells the worker it was a link-only ask, and still sends it the link", async () => {
+    await POST(
+      makeReq({ question: `can you give me the transcript of this video ${IG}` }),
+    );
+
+    const job = askQueueAddMock.mock.calls[0][1];
+    expect(job.linkOnly).toBe(true);
+    expect(job.videoUrls).toEqual([IG]);
+    // `corpusEmpty` means "retrieval ran and found nothing" — it must NOT fire
+    // here, or the worker would thread the empty-corpus note and force the
+    // web-capable tier for an ask whose evidence is already in hand.
+    expect(job.corpusEmpty).toBeUndefined();
+    expect(job.context.citations).toEqual([]);
+    expect(job.context.videoBlocks).toEqual([]);
+  });
+
+  it("a COMPARATIVE question with the same link still retrieves", async () => {
+    const res = await POST(
+      makeReq({ question: `how does this compare to what's trending ${IG}` }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(retrieveAskContextMock).toHaveBeenCalledTimes(1);
+    expect(askQueueAddMock.mock.calls[0][1].linkOnly).toBeUndefined();
+    expect((await res.json()).citations).toEqual([citation]);
+  });
+
+  it("an AMBIGUOUS question with a link defaults to retrieval", async () => {
+    // A bare link says nothing about what is wanted. Withholding the corpus
+    // here would be the worse, quieter bug — see isLinkOnlyAsk's docblock.
+    await POST(makeReq({ question: `thoughts on this? ${IG}` }));
+
+    expect(retrieveAskContextMock).toHaveBeenCalledTimes(1);
+    expect(askQueueAddMock.mock.calls[0][1].linkOnly).toBeUndefined();
+  });
+
+  it("a question with NO link is completely unchanged", async () => {
+    await POST(makeReq({ question: "give me the transcript of this video" }));
+
+    expect(retrieveAskContextMock).toHaveBeenCalledTimes(1);
+    const job = askQueueAddMock.mock.calls[0][1];
+    expect(job.linkOnly).toBeUndefined();
+    expect(job.videoUrls).toBeUndefined();
+    expect(job.context.citations).toEqual([citation]);
+  });
+});
+
+// The link-only change moved WHERE grounding comes from. It must not move
+// where a pasted link is FETCHED: `transcribeFromMedia`'s heavy path needs
+// yt-dlp, which exists on the Railway worker and not on Vercel
+// (lib/inspiration/ask-links.ts's module docblock, and lib/transcription.ts's
+// same constraint for itself). The route may only TEXT-SCAN.
+describe("the ask route never resolves a pasted link itself", () => {
+  it("imports the text scanner and nothing that fetches or transcribes", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(
+      new URL("../route.ts", import.meta.url),
+      "utf8",
+    );
+
+    expect(source).toContain("extractVideoUrls");
+    for (const workerOnly of [
+      "resolveUserVideoLinks",
+      "resolveUserVideoLinksWithBudget",
+      "transcribeFromMedia",
+      "transcribeFromUrlWithOutcome",
+      "reserveDailyAsrBudget",
+    ]) {
+      expect(source).not.toContain(workerOnly);
+    }
+  });
+});

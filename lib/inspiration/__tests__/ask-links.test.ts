@@ -83,6 +83,7 @@ import {
   resolveUserVideoLinks,
   formatUserVideoBlock,
   buildLinkNote,
+  userVideoCitations,
   MAX_ASK_VIDEO_LINKS,
   ASR_BUDGET_EXHAUSTED_MESSAGE,
   type UserVideoItem,
@@ -475,8 +476,11 @@ describe("resolveUserVideoLinks — TrendVideo path", () => {
 describe("formatUserVideoBlock", () => {
   const base: UserVideoItem = {
     url: URL,
+    id: "pcv1",
+    source: "PUBLIC_CREATOR_VIDEO",
     platform: "TIKTOK",
     postUrl: URL,
+    thumbUrl: null,
     creatorHandle: "creator",
     caption: "a caption",
     transcript: "the transcript text",
@@ -539,5 +543,58 @@ describe("buildLinkNote", () => {
     expect(note).toBe(
       `1 additional link was not processed (limit is ${MAX_ASK_VIDEO_LINKS} video links per question).`,
     );
+  });
+});
+
+// ─── userVideoCitations ─────────────────────────────────────────────────────
+//
+// The Sources strip on the LINK-ONLY path. Before this existed, skipping
+// retrieval meant `citations: []`, and `SourcesRail` renders nothing at all
+// for an empty array — so the ask whose source the creator is SUREST of (the
+// video they just pasted) was the one ask that showed no source.
+describe("userVideoCitations", () => {
+  const item: UserVideoItem = {
+    url: "https://www.instagram.com/p/DcUI7_MSZJ0/",
+    id: "pcv_1",
+    source: "PUBLIC_CREATOR_VIDEO",
+    platform: "INSTAGRAM",
+    postUrl: "https://www.instagram.com/p/DcUI7_MSZJ0/",
+    thumbUrl: "https://cdn/thumb.jpg",
+    creatorHandle: "alice",
+    caption: "a caption",
+    transcript: "hello there",
+    viewCount: 10,
+    likeCount: 2,
+    cached: true,
+  };
+
+  it("cites the pasted videos, in order, 1-based", () => {
+    const second = { ...item, id: "tv_2", source: "TREND_VIDEO" as const };
+    const cites = userVideoCitations([item, second]);
+
+    expect(cites.map((c) => c.index)).toEqual([1, 2]);
+    expect(cites.map((c) => c.trendVideoId)).toEqual(["pcv_1", "tv_2"]);
+    // `source` decides which table /api/thumbnail resolves the id against, so
+    // a wrong value is a silently broken thumbnail, not a type error.
+    expect(cites.map((c) => c.source)).toEqual([
+      "PUBLIC_CREATOR_VIDEO",
+      "TREND_VIDEO",
+    ]);
+    expect(cites.every((c) => c.kind === "video")).toBe(true);
+  });
+
+  it("leaves hook and format null rather than inventing them", () => {
+    // A pasted link is not an enriched corpus row. There is no derived hook or
+    // format for it, and printing a guessed one on the card would be a claim
+    // the pipeline never made.
+    const [cite] = userVideoCitations([item]);
+    expect(cite.hook).toBeNull();
+    expect(cite.format).toBeNull();
+  });
+
+  it("is empty when nothing resolved, so a failed link cites nothing", () => {
+    // Failures never reach here — they are reported by buildLinkNote. The
+    // strip must not cite a video the answer could not read.
+    expect(userVideoCitations([])).toEqual([]);
   });
 });
