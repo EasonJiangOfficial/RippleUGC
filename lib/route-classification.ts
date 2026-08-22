@@ -88,6 +88,13 @@ export function classifyRoute(pathname: string): RouteClassification {
     // and redirects unauthenticated visitors to /login (making it unreachable).
     pathname === "/community/login" ||
     pathname.startsWith("/register") ||
+    // /verify-email — the standalone recovery page for someone who closed the
+    // register tab before entering their emailed code. It is by definition
+    // reached while signed OUT, so without this entry AppLayout's client guard
+    // bounces it to /login?callbackUrl=/verify-email and the page can never be
+    // seen (confirmed by rendering it: the first version showed the LOGIN
+    // FORM, exactly as the /auth/* note above describes).
+    pathname === "/verify-email" ||
     pathname === "/forgot-password";
   const isPreviewPage = pathname.startsWith("/preview");
   const isLegalPage = pathname === "/privacy" || pathname === "/terms";
