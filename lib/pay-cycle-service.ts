@@ -64,7 +64,7 @@ import {
 } from "@/lib/payout/rail-resolution";
 import { acquirePayCycleBoundaryLock } from "@/lib/pay-cycle-boundary-lock";
 import { isSettled } from "@/lib/payout-status";
-import { recordAlert } from "@/lib/alerts/record";
+import { recordAlert, resolveAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import {
   evaluateEscrowCloseGate,
@@ -2330,6 +2330,33 @@ export async function closePayCycle(
     }
   }
 
+  // The hold is OVER — close the ESCROW_CYCLE_HELD row this cycle filed on an
+  // earlier, unfunded attempt. Reached only when `closed.escrowHeld` was falsy
+  // (the early return above owns the still-held case), so the cycle really did
+  // commit as CLOSED, and only when `dispatchPending` is false, so the payments
+  // really did dispatch. A lane that failed to dispatch keeps this row OPEN and
+  // is separately alerted as STRIPE_CONNECT_PREP_FAILED / WISE_BATCH_ENQUEUE_FAILED:
+  // money still owed must never be reported as cleared.
+  //
+  // Same (source, code, entityType, entityId) tuple as the raise above, so it
+  // closes THIS cycle's fingerprint and no other cycle's — resolving a global
+  // source:code row would silently clear a DIFFERENT brand's stuck cycle.
+  // Post-commit and best-effort by construction: resolveAlert is contractually
+  // non-throwing and self-bounded, and it runs OUTSIDE the close tx, so alert
+  // hygiene can never roll back a close that already moved money.
+  if (!dispatchPending) {
+    await resolveAlert({
+      source: ALERT_SOURCES.ESCROW_CYCLE_CLOSE,
+      code: ALERT_CODES.ESCROW_CYCLE_HELD,
+      entityType: "payCycle",
+      entityId: payCycleId,
+    }).catch(() => {
+      // Belt-and-braces. resolveAlert is contractually non-throwing and
+      // self-bounded, but alert hygiene must NEVER be able to fail a path
+      // that already moved money or already imported a file.
+    });
+  }
+
   // Rolling settlement (owner ruling): a cycle close ALSO progressively settles
   // every PRIOR still-open maturity window of the SAME campaign. Fires AFTER
   // this close's own tx has committed (and after dispatch) — one independent,
@@ -3469,6 +3496,35 @@ export async function settleCycleMaturity(
         shortfallCents,
         reason,
       },
+    });
+  }
+
+  // The hold is OVER — close the MATURITY_SETTLEMENT_HELD row this settlement
+  // filed on an earlier, unfunded attempt.
+  //
+  // `heldAt === null` is the settlement's OWN "not currently held" predicate:
+  // the wave write above clears `heldReason`/`heldAt` in the same statement that
+  // leaves HELD, and the module states that `heldAt != null` means "currently
+  // held", not "was held once". Using it (rather than `!result.held` alone) is
+  // what keeps the no-op early return honest: a zero-delta wave on a still-HELD
+  // settlement returns `held: null` WITHOUT writing anything, and must not clear
+  // an alert about money that is still stuck. The already-SETTLED fast-fail and
+  // a real PARTIAL/SETTLED wave both carry `heldAt === null` and do resolve.
+  //
+  // Scoped to entityType "payCycle" / entityId payCycleId — byte-for-byte the
+  // tuple the raise above uses, so it closes THIS settlement's fingerprint only.
+  // Fired post-commit, outside the settle tx; resolveAlert never throws, so a
+  // failure here cannot roll back a top-up that already paid.
+  if (!result.held && result.settlement.heldAt === null) {
+    await resolveAlert({
+      source: ALERT_SOURCES.PAY_CYCLE_MATURITY_SETTLE,
+      code: ALERT_CODES.MATURITY_SETTLEMENT_HELD,
+      entityType: "payCycle",
+      entityId: payCycleId,
+    }).catch(() => {
+      // Belt-and-braces. resolveAlert is contractually non-throwing and
+      // self-bounded, but alert hygiene must NEVER be able to fail a path
+      // that already moved money or already imported a file.
     });
   }
 

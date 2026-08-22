@@ -55,12 +55,13 @@ vi.mock("@/lib/notifications", () => ({
 // this stays a pure unit test and we can assert on the alert payload.
 vi.mock("@/lib/alerts/record", () => ({
   recordAlert: vi.fn().mockResolvedValue(undefined),
+  resolveAlert: vi.fn().mockResolvedValue(1),
 }));
 
 import axios from "axios";
 import { prisma } from "@/lib/prisma";
 import { sendTokenExpiryEmail } from "@/lib/notifications";
-import { recordAlert } from "@/lib/alerts/record";
+import { recordAlert, resolveAlert } from "@/lib/alerts/record";
 import {
   refreshYouTubeToken,
   refreshTikTokToken,
@@ -77,6 +78,7 @@ const mockFindMany = vi.mocked(prisma.connectedAccount.findMany);
 const mockUserFindUnique = vi.mocked(prisma.user.findUnique);
 const mockEmail = vi.mocked(sendTokenExpiryEmail);
 const mockRecordAlert = vi.mocked(recordAlert);
+const mockResolveAlert = vi.mocked(resolveAlert);
 
 function makeAccount(overrides: Partial<ConnectedAccount> = {}): ConnectedAccount {
   return {
@@ -498,5 +500,125 @@ describe("refreshExpiringTokens — CONFIG faults alert the operator, GRANT faul
     // Only the GRANT user is emailed.
     expect(mockEmail).toHaveBeenCalledTimes(1);
     expect(mockEmail.mock.calls[0][0]).toBe("tiktok-user@example.com");
+  });
+});
+
+// ─── ...and clearing the CONFIG alert again (#1419 follow-up) ────────────────
+//
+// The CRITICAL above says "our OAuth client is misconfigured on this service".
+// Nothing ever closed that row, so a corrected secret left it re-notifying
+// every digest until a human cleared it by hand.
+//
+// resolveAlert's OWN primitives are covered in lib/alerts/__tests__/resolve.test.ts.
+// What is pinned HERE is the CALL SITE: which evidence clears the row (a
+// platform ATTEMPTED this run with no CONFIG fault) and which fingerprint it
+// clears (entityType "platform" / entityId the platform).
+describe("refreshExpiringTokens — the CONFIG alert auto-resolves per platform", () => {
+  const expiring = (overrides: Partial<ConnectedAccount> = {}) =>
+    makeAccount({ tokenExpiresAt: new Date(Date.now() - 1000), ...overrides });
+
+  /** A provider response both refreshers accept as a clean rotation. */
+  const freshTokens = {
+    data: { access_token: "new-access", refresh_token: "new-refresh", expires_in: 3600 },
+  };
+
+  it("a platform that refreshed cleanly resolves EXACTLY that platform's row", async () => {
+    mockFindMany.mockResolvedValueOnce([
+      expiring({ id: "a1", userId: "u1", platform: "YOUTUBE" }),
+    ] as ConnectedAccount[]);
+    mockPost.mockResolvedValue(freshTokens);
+
+    await refreshExpiringTokens();
+
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+    // Exact four-key tuple: the fingerprint is
+    // sha256(source:code:entityType:entityId), so a wrong entityId would clear
+    // a DIFFERENT platform's still-broken row.
+    expect(mockResolveAlert).toHaveBeenCalledExactlyOnceWith({
+      source: "cron/token-refresh",
+      code: "TOKEN_REFRESH_CONFIG_FAILED",
+      entityType: "platform",
+      entityId: "YOUTUBE",
+    });
+  });
+
+  it("a MIXED sweep resolves ONLY the recovered platform, never the still-broken one", async () => {
+    // The cross-entity isolation proof. TikTok recovering must not clear
+    // YouTube's row, and vice versa.
+    mockFindMany.mockResolvedValueOnce([
+      expiring({ id: "a1", userId: "u1", platform: "YOUTUBE" }),
+      expiring({
+        id: "a2",
+        userId: "u2",
+        platform: "TIKTOK",
+        refreshToken: "enc:tt",
+      }),
+    ] as ConnectedAccount[]);
+    // YouTube rotates cleanly. TikTok's refusal is invalid_client — OUR client
+    // is wrong, i.e. exactly the CONFIG fault this alert reports.
+    mockPost
+      .mockResolvedValueOnce(freshTokens)
+      .mockRejectedValueOnce(oauthRejection("invalid_client"));
+
+    await refreshExpiringTokens();
+
+    expect(mockRecordAlert).toHaveBeenCalledTimes(1);
+    expect(mockRecordAlert.mock.calls[0][0].entityId).toBe("TIKTOK");
+
+    expect(mockResolveAlert).toHaveBeenCalledExactlyOnceWith({
+      source: "cron/token-refresh",
+      code: "TOKEN_REFRESH_CONFIG_FAILED",
+      entityType: "platform",
+      entityId: "YOUTUBE",
+    });
+  });
+
+  it("a platform with NO accounts in this run is NOT resolved — silence is not proof", async () => {
+    mockFindMany.mockResolvedValueOnce([
+      expiring({ id: "a1", userId: "u1", platform: "YOUTUBE" }),
+    ] as ConnectedAccount[]);
+    mockPost.mockResolvedValue(freshTokens);
+
+    await refreshExpiringTokens();
+
+    // TikTok's client may still be misconfigured — this sweep learned nothing
+    // about it, so its row must stay OPEN.
+    const resolvedIds = mockResolveAlert.mock.calls.map(
+      (c) => (c[0] as { entityId: string }).entityId,
+    );
+    expect(resolvedIds).toEqual(["YOUTUBE"]);
+  });
+
+  it("an empty sweep resolves nothing at all", async () => {
+    mockFindMany.mockResolvedValueOnce([] as ConnectedAccount[]);
+
+    await refreshExpiringTokens();
+
+    expect(mockResolveAlert).not.toHaveBeenCalled();
+  });
+
+  it("a resolveAlert that REJECTS never aborts the rest of the sweep", async () => {
+    mockFindMany.mockResolvedValueOnce([
+      expiring({ id: "a1", userId: "u1", platform: "YOUTUBE" }),
+      expiring({
+        id: "a2",
+        userId: "u2",
+        platform: "TIKTOK",
+        refreshToken: "enc:tt",
+      }),
+    ] as ConnectedAccount[]);
+    mockPost.mockResolvedValue(freshTokens);
+    mockResolveAlert.mockRejectedValueOnce(new Error("db down"));
+
+    await expect(refreshExpiringTokens()).resolves.toBeUndefined();
+
+    // The SECOND platform is still reached — one failing resolve must not
+    // swallow the platform behind it.
+    const resolvedIds = mockResolveAlert.mock.calls.map(
+      (c) => (c[0] as { entityId: string }).entityId,
+    );
+    expect(resolvedIds).toEqual(["YOUTUBE", "TIKTOK"]);
+    // Both accounts still got their new tokens persisted.
+    expect(mockUpdate).toHaveBeenCalledTimes(2);
   });
 });

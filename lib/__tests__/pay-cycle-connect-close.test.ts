@@ -132,6 +132,7 @@ vi.mock("@/lib/queue", () => ({
 const mockRecordAlert = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/alerts/record", () => ({
   recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
+  resolveAlert: vi.fn(async () => 0),
 }));
 
 import { closePayCycle } from "@/lib/pay-cycle-service";
