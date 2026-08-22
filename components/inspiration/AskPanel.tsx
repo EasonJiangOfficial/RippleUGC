@@ -40,6 +40,7 @@ import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 // import lib/inspiration/ask-links, which would drag Prisma into the browser).
 import {
   classifyRippleAgentRoute,
+  isLinkOnlyAsk,
   type RippleAgentAccess,
 } from "@/lib/agent/ripple-agent-route";
 
@@ -220,6 +221,16 @@ export function AskPanel({
   // resumed ask) and are rendered DURING the wait — the route's contract has
   // always said the client does this; it just didn't.
   const [pendingCitations, setPendingCitations] = useState<AskCitation[]>([]);
+  /**
+   * The ask being waited on is LINK-ONLY — retrieval was skipped, so the wait
+   * bubble must not claim to be researching the corpus for several minutes.
+   * Derived from the same pure classifier the server uses
+   * (lib/agent/ripple-agent-route.ts#isLinkOnlyAsk), so the copy can never
+   * disagree with what the route actually did. Defaults false on a RESUMED
+   * ask, whose question this component never saw — the honest fallback is the
+   * generic research copy, not a guess.
+   */
+  const [linkOnlyWait, setLinkOnlyWait] = useState(false);
   /** Wall-clock start of the current wait, or null when nothing is running. */
   const [waitStartedAt, setWaitStartedAt] = useState<number | null>(null);
   const [elapsedMs, setElapsedMs] = useState(0);
@@ -682,6 +693,7 @@ export function AskPanel({
         setLoading(false);
         setWaitStartedAt(null);
         setPendingCitations([]);
+        setLinkOnlyWait(false);
         pollTokenRef.current = null;
       }
     }
@@ -847,6 +859,7 @@ export function AskPanel({
     setNotice(null);
     setInput("");
     setTurns((prev) => [...prev, { role: "user", text: trimmed }]);
+    setLinkOnlyWait(isLinkOnlyAsk(trimmed));
     setLoading(true);
 
     let start: AskStartResponse;
@@ -1154,7 +1167,10 @@ export function AskPanel({
 
                 {loading && (
                   <div className="space-y-3">
-                    <AskWaitingBubble elapsedMs={elapsedMs} />
+                    <AskWaitingBubble
+                      elapsedMs={elapsedMs}
+                      linkOnly={linkOnlyWait}
+                    />
                     {/* Retrieval already finished synchronously inside the
                         POST, so these are available immediately — showing
                         them is the route's documented contract, and it gives
@@ -1241,6 +1257,7 @@ export function AskPanel({
         notice={notice}
         elapsedMs={elapsedMs}
         pendingCitations={pendingCitations}
+        linkOnlyWait={linkOnlyWait}
         input={input}
         suggestions={suggestions}
         access={access}

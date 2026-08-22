@@ -13,6 +13,7 @@
 import { describe, it, expect } from "vitest";
 import {
   classifyRippleAgentRoute,
+  isLinkOnlyAsk,
   rippleAgentAccess,
 } from "@/lib/agent/ripple-agent-route";
 import { GENERAL_ASK_SUGGESTIONS } from "@/components/inspiration/ask-shared";
@@ -132,5 +133,100 @@ describe("rippleAgentAccess", () => {
     // Not a new grant: getPlanStatus already derives isMax from effectivePlan,
     // and the inspiration page's own gate has always read the same flag.
     expect(rippleAgentAccess({ isMax: true })).toBe("full");
+  });
+});
+
+/**
+ * ═══ LINK-ONLY ═════════════════════════════════════════════════════════════
+ *
+ * The owner pasted one Instagram link and asked for a transcript. The answer
+ * arrived after 23 seconds with SOURCES 8 — eight unrelated creator videos
+ * (three from one account, a couch, a smoothie) cited under a transcript that
+ * came from none of them. Retrieval was working exactly as designed; a
+ * transcript request simply carries no topical signal, so the embedding
+ * matched generic talking-head videos on nothing at all.
+ *
+ * The asymmetry these cases protect: skipping retrieval on a question that
+ * WANTED the corpus is the worse bug and the harder one to see, because the
+ * answer comes back fast and confident with no sign anything was withheld. So
+ * every case that is not clearly about the pasted video alone must come back
+ * false, including the ones that are merely ambiguous.
+ */
+describe("isLinkOnlyAsk", () => {
+  const IG = "https://www.instagram.com/p/DcUI7_MSZJ0/";
+  const TT = "https://www.tiktok.com/@someone/video/7412345678901234567";
+
+  describe("link-only — retrieval is skipped", () => {
+    it("THE OWNER'S EXACT QUESTION (2026-08-20)", () => {
+      expect(
+        isLinkOnlyAsk(`can you give me the transcript of this video ${IG}`),
+      ).toBe(true);
+    });
+
+    it.each([
+      `what does this say ${IG}`,
+      `summarise this video ${IG}`,
+      `summarize this video for me ${TT}`,
+      `what's the hook in this one ${TT}`,
+      `${IG} transcribe this please`,
+      `give me a recap of this ${TT}`,
+      `break this down for me ${IG}`,
+      `explain this video ${TT}`,
+      `what is this video about ${IG}`,
+      `transcript word for word please ${TT}`,
+    ])("%s", (q) => {
+      expect(isLinkOnlyAsk(q)).toBe(true);
+    });
+  });
+
+  describe("still full research — retrieval is kept", () => {
+    it.each([
+      // Comparative: the pasted video is the SUBJECT, the corpus is the ANSWER.
+      [`how does this compare to what's trending ${IG}`, "comparative"],
+      [`is this format working right now ${TT}`, "freshness + performance"],
+      [`what niche is this and who else is doing it ${IG}`, "corpus reference"],
+      [
+        `transcribe this and tell me what else is like it ${IG}`,
+        "an allowlist match VETOED by a corpus word in the same sentence",
+      ],
+      [
+        `summarise this video and compare it to my niche ${TT}`,
+        "summary plus comparison is still comparison",
+      ],
+      [`is this hook popular ${IG}`, "a popularity judgement needs the corpus"],
+      // No positive signal at all — ambiguous, so the default holds.
+      [`${IG}`, "a bare pasted link says nothing about what is wanted"],
+      [`thoughts on this? ${TT}`, "too vague to skip the corpus on"],
+      [`${IG} what should I do with this`, "an advice ask, not a read-the-clip ask"],
+      // No link at all — this path was never in question, and stays untouched.
+      ["what hooks are trending right now?", "no link"],
+      ["give me the transcript of this video", "transcript wording, but no link"],
+    ])("%s (%s)", (q) => {
+      expect(isLinkOnlyAsk(q)).toBe(false);
+    });
+  });
+
+  it("reads the PROSE only, never the URL's own path segments", () => {
+    // A URL is a bag of slugs nobody chose. If those characters could match,
+    // a link whose path happened to contain "explore" or "feed" would flip the
+    // decision on words the creator never typed.
+    expect(
+      isLinkOnlyAsk(
+        "give me the transcript https://www.instagram.com/explore/trending/feed/reel/DcUI7_MSZJ0/",
+      ),
+    ).toBe(true);
+  });
+
+  it("never fires without a pasted link, whatever the wording", () => {
+    expect(isLinkOnlyAsk("summarise this video")).toBe(false);
+    expect(isLinkOnlyAsk("what does this say")).toBe(false);
+  });
+
+  it("a link-only ask is still ROUTED to research — it is a narrower research run, not a help answer", () => {
+    // Skipping retrieval must never be confused with skipping the research
+    // path: only the worker can fetch and transcribe a pasted link.
+    const q = `can you give me the transcript of this video ${IG}`;
+    expect(classifyRippleAgentRoute(q)).toBe("research");
+    expect(isLinkOnlyAsk(q)).toBe(true);
   });
 });
