@@ -121,6 +121,11 @@ import {
   type BatchQueueItem,
 } from "@/components/posts/composer/BatchVideoQueue";
 import { BatchResults } from "@/components/posts/composer/BatchResults";
+import { BatchPlanPanel } from "@/components/posts/composer/BatchPlanPanel";
+import {
+  MAX_BATCH_ITEMS,
+  type BatchPlanGate,
+} from "@/lib/planner/batch-plan";
 import {
   assignMaterial,
   dropMaterial,
@@ -297,6 +302,23 @@ export function NewVideoComposer({
    */
   const [countFor, setCountFor] = useState<ComposerPath | null>(null);
   const [batch, setBatch] = useState(false);
+
+  /**
+   * ⛳ THE THIRD ANSWER ON THE PLAN COUNT SCREEN — "Videos I already have".
+   *
+   * It is NOT a second entry point: it is a third card on the SAME screen that
+   * already asks "how many are you planning?", so there is still exactly one
+   * place the question is asked.
+   *
+   * It gets its own flag rather than riding `batch` because it does not ride
+   * the step machine at all. The other two answers walk campaign → material →
+   * caption → platforms → schedule; this one has no accounts, no caption and no
+   * platforms (a batch-planned row is the bulk twin of `POST /api/posts/draft`
+   * — a STUB), so it is `BatchPlanPanel`'s own three screens. Threading a flow
+   * with three of the five steps missing through `stepsForPath` would put two
+   * unrelated shapes in one machine.
+   */
+  const [planBatch, setPlanBatch] = useState(false);
 
   /**
    * THE POST BATCH — finished videos, one post each.
@@ -598,6 +620,23 @@ export function NewVideoComposer({
   const batchOffer = useMemo(
     () => evaluateBatchHandoff(batchGate, batchVideos, batchMaterial),
     [batchGate, batchVideos, batchMaterial],
+  );
+
+  /**
+   * The day cap for the BATCH-PLAN panel, in the shape `evaluateBatchPlan`
+   * wants.
+   *
+   * Read off the SAME `useSendClipsAccess` fetch every other allowance on this
+   * surface reads, rather than a second endpoint: one number, one door. `null`
+   * while it is in flight, which is `GATE_UNKNOWN` and fails CLOSED — the panel
+   * offers no run button until it knows.
+   */
+  const planBatchGate = useMemo<BatchPlanGate | null>(
+    () =>
+      clipsAccess.status === "ready"
+        ? { remainingPostsToday: clipsAccess.remainingPostsToday }
+        : null,
+    [clipsAccess.status, clipsAccess.remainingPostsToday],
   );
 
   /** An upload that is still running, or one that never landed. */
@@ -1459,6 +1498,29 @@ export function NewVideoComposer({
 
   // ─── The fork (step 0) ────────────────────────────────────────────────────
 
+  // ─── Batch plan (step 0c) ─────────────────────────────────────────────────
+  // Its own three screens, not the step machine — see `planBatch`.
+  if (planBatch) {
+    return (
+      <BatchPlanPanel
+        campaigns={campaigns.map((c) => ({ id: c.id, name: c.name }))}
+        gate={planBatchGate}
+        onBack={() => {
+          setPlanBatch(false);
+          setCountFor("plan");
+        }}
+        onPlanned={() => {
+          setPlanBatch(false);
+          onCreated();
+        }}
+        // The watched Drive folder lives INSIDE the accounts modal
+        // (DriveAutoPostSettings, behind "Posting source"), which is what this
+        // opens. There is deliberately no second door to it.
+        onOpenDriveAutoPost={onConnectAccounts}
+      />
+    );
+  }
+
   // ─── The count (step 0b) ──────────────────────────────────────────────────
 
   if (path === null && countFor !== null) {
@@ -1513,6 +1575,27 @@ export function NewVideoComposer({
             }
             onClick={() => startPath(countFor, true)}
           />
+          {/* ⛳ THE THIRD ANSWER, PLAN PATH ONLY. "Many at once" sorts one pile
+              of RAW clips into videos; this one takes videos that already
+              exist and spreads them across the planner. Two different jobs, so
+              two different cards rather than one card that means two things.
+
+              It spans both columns on purpose: three equal cards at 640px are
+              cramped, and this is genuinely the odd one out — the other two
+              are "how many", this one is "which kind". The card NAME is new,
+              so it collides with no existing selector. */}
+          {countFor === "plan" && (
+            <PathCard
+              icon={<Film className="h-6 w-6" />}
+              title="Videos I already have"
+              subtitle={`Stage up to ${MAX_BATCH_ITEMS} finished clips and spread them across your planner`}
+              className="sm:col-span-2"
+              onClick={() => {
+                setCountFor(null);
+                setPlanBatch(true);
+              }}
+            />
+          )}
         </div>
         {/* ⚠️ REMOVED 2026-08-21. This slot used to print "You have no editor
             assigned yet, so these stay in your planner with their material on
@@ -2100,6 +2183,7 @@ function PathCard({
   subtitle,
   onClick,
   disabled = false,
+  className = "",
 }: {
   readonly icon: React.ReactNode;
   readonly title: string;
@@ -2108,13 +2192,15 @@ function PathCard({
   /** POSTING_PAUSED closes the Post path. The Plan path stays open — planning
    * is exactly what maintenance mode preserves. */
   readonly disabled?: boolean;
+  /** Grid placement only. The card's own look is not a caller's business. */
+  readonly className?: string;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
       {...postingPausedControlProps(disabled)}
-      className="group flex flex-col items-center gap-2 rounded-2xl border border-themed bg-white px-6 py-8 text-center transition-all hover:-translate-y-0.5 hover:border-[var(--color-primary)] hover:shadow-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 disabled:cursor-not-allowed disabled:opacity-100 disabled:hover:translate-y-0 disabled:hover:border-themed disabled:hover:shadow-none disabled:!bg-neutral-100 disabled:!text-neutral-500 dark:bg-white/[0.04] dark:hover:bg-white/[0.07] dark:disabled:!bg-neutral-900 dark:disabled:!text-neutral-500 dark:disabled:!border-neutral-800"
+      className={`${className} group flex flex-col items-center gap-2 rounded-2xl border border-themed bg-white px-6 py-8 text-center transition-all hover:-translate-y-0.5 hover:border-[var(--color-primary)] hover:shadow-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 disabled:cursor-not-allowed disabled:opacity-100 disabled:hover:translate-y-0 disabled:hover:border-themed disabled:hover:shadow-none disabled:!bg-neutral-100 disabled:!text-neutral-500 dark:bg-white/[0.04] dark:hover:bg-white/[0.07] dark:disabled:!bg-neutral-900 dark:disabled:!text-neutral-500 dark:disabled:!border-neutral-800`}
     >
       <span className="text-themed-muted transition-colors group-hover:text-[var(--color-primary)]">
         {icon}
