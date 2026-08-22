@@ -54,6 +54,16 @@ export interface TrendVideoSearchResult {
    * rather than returning nothing.
    */
   similarity: number;
+  /**
+   * The ASR transcript, when the row has one — the SCRIPT of the video.
+   *
+   * Optional because the two fallback shapes that get converted into this type
+   * (./ask.ts#fallbackToSearchResult) predate it, and because most callers
+   * neither select it nor want it: it is long free text and every non-script
+   * consumer renders `hook` + a 300-char caption instead. Only
+   * ./ask.ts#formatVideoBlock reads it, and only for a script question.
+   */
+  transcript?: string | null;
 }
 
 export interface SearchFilters {
@@ -61,6 +71,42 @@ export interface SearchFilters {
   platform?: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
   /** Only videos posted within the last N days. */
   recencyDays?: number;
+  /**
+   * Absolute posted-at window, half-open `[postedAfter, postedBefore)` — the
+   * resolved form of a time phrase in the question ("this week", "past 3
+   * days"), parsed by ./ask-time.ts.
+   *
+   * Distinct from `recencyDays`, which is a rolling `now − N×24h` cutoff owned
+   * by callers that want "fresh-ish" and nothing more. A calendar claim needs
+   * BOTH edges: "last week" has an end, and expressing it as a rolling
+   * duration would silently include this week too. Half-open so two adjacent
+   * windows never both claim the same instant, matching the convention
+   * ./ask-time.ts resolves and lib/community/weekly-goals.ts#weekStartUtc uses.
+   *
+   * Applied as a WHERE clause, never a post-filter — the same discipline as
+   * `popularCreatorsOnly` below, and for the same reason: a video outside the
+   * window must never reach a citation card or the RAG prompt. A time phrase
+   * that only reached the prompt TEXT while the query stayed unfiltered IS the
+   * defect this field was added to fix (owner report: "trending formats this
+   * week" answered with a two-month-old format).
+   */
+  postedAfter?: Date;
+  /** Exclusive upper bound of the posted-at window. See `postedAfter`. */
+  postedBefore?: Date;
+  /**
+   * Require a non-blank `transcript`. Set for a SCRIPT question
+   * (./ask-intent.ts#isScriptAsk) — a "give me the scripts" answer built from
+   * rows that have no script is the hook-instead-of-script defect.
+   *
+   * Tested non-null AND non-blank: a row whose ASR produced only whitespace
+   * has no script, and a null check alone cannot see that.
+   *
+   * Measured coverage 2026-08-22 against production: 59.7% of TrendVideo rows
+   * all-time carry a transcript, 69.2% of the last 30 days, 75.8% of the last
+   * 7. So this filter really can empty a scoped corpus — every caller must
+   * handle that by widening and LABELLING, never by assuming it holds.
+   */
+  requireTranscript?: boolean;
   limit?: number;
   /**
    * Restrict results to videos whose `creatorHandle` resolves to a CURRENTLY
@@ -157,6 +203,18 @@ export async function searchTrendVideos(
     );
     conditions.push(Prisma.sql`"postedAt" >= ${since}`);
   }
+  // Absolute window — see SearchFilters#postedAfter. Half-open: `>=` start,
+  // `<` end, so "this week" and "last week" can never both claim one row.
+  if (filters.postedAfter) {
+    conditions.push(Prisma.sql`"postedAt" >= ${filters.postedAfter}`);
+  }
+  if (filters.postedBefore) {
+    conditions.push(Prisma.sql`"postedAt" < ${filters.postedBefore}`);
+  }
+  // Non-blank, not merely non-null — see SearchFilters#requireTranscript.
+  if (filters.requireTranscript) {
+    conditions.push(Prisma.sql`btrim("transcript") <> ''`);
+  }
   // Popular-creator gate — see SearchFilters#popularCreatorsOnly. Must be a
   // WHERE condition (not a post-filter) so an off-corpus row never reaches the
   // caller, and therefore never reaches the RAG prompt.
@@ -189,13 +247,14 @@ export async function searchTrendVideos(
       likeCount: number;
       commentCount: number;
       postedAt: Date;
+      transcript: string | null;
       distance: number;
     }>
   >(Prisma.sql`
     SELECT
       "id", "nicheId", "platform", "creatorHandle", "caption", "hook",
       "format", "thumbnailUrl", "postUrl", "viewCount", "likeCount",
-      "commentCount", "postedAt",
+      "commentCount", "postedAt", "transcript",
       ("embedding" <=> ${vectorLiteral}::vector) AS "distance"
     FROM "TrendVideo"
     WHERE ${whereSql}
@@ -217,6 +276,7 @@ export async function searchTrendVideos(
     likeCount: Number(r.likeCount),
     commentCount: Number(r.commentCount),
     postedAt: r.postedAt,
+    transcript: r.transcript,
     // Clamp — cosine distance is [0, 2]; for normalised embeddings it's [0, 1].
     similarity: Math.max(0, Math.min(1, 1 - Number(r.distance))),
   }));
