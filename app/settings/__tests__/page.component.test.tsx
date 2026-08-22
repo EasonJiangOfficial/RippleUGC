@@ -46,6 +46,13 @@ vi.mock("@/components/settings/CommunitySettingsSections", () => ({
 vi.mock("@/components/settings/CreatorAccountCard", () => ({
   CreatorAccountCard: () => <div data-testid="creator-account-card" />,
 }));
+// Mounted unconditionally by the page and outside every facet gate, so it
+// renders in all of these cases. Mocked like the other children: it owns a
+// router + a fetch of its own (covered by DiscordConnectionCard.test.tsx), and
+// this suite is about WHICH facet groups appear, not about Discord.
+vi.mock("@/components/settings/DiscordConnectionCard", () => ({
+  DiscordConnectionCard: () => <div data-testid="discord-connection-card" />,
+}));
 
 import SettingsPage from "@/app/settings/page";
 
