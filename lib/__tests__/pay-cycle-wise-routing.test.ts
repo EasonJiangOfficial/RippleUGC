@@ -70,6 +70,7 @@ vi.mock("@/lib/payout/wise-batch-queue", () => ({
 const mockRecordAlert = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/alerts/record", () => ({
   recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
+  resolveAlert: vi.fn(async () => 0),
 }));
 
 const mockPrisma = vi.hoisted(() => ({

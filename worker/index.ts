@@ -234,7 +234,7 @@ import {
   withWorkerAlerts,
   attachWorkerEventAlerts,
 } from "@/lib/alerts/wrappers";
-import { recordAlert } from "@/lib/alerts/record";
+import { recordAlert, resolveAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { findRetiredGroqModels } from "@/lib/groq-models";
 import { runAlertCleanup } from "@/lib/alerts/cleanup";
@@ -3829,6 +3829,26 @@ const driveWatchWorker = roles.has("scrape") ? new Worker(
         context: { folderCount: folders.length, authFailedFolders },
       }).catch(() => {});
     }
+
+    // ...and the mirror image: a cycle in which folders were actually polled
+    // and NONE failed on auth means the integration-wide outage is over, so
+    // close the cycle-level row. Guarded on `folders.length > 0` because a
+    // cycle with nothing to poll is silence, not evidence.
+    //
+    // This row is filed with NO entity pointer, so its fingerprint is the
+    // legacy sha256(source:code) shape; resolving it with the same absent
+    // pointer targets that row and leaves every per-folder
+    // sha256(source:code:driveWatchFolder:<id>) row alone.
+    if (folders.length > 0 && authFailedFolders === 0) {
+      await resolveAlert({
+        source: ALERT_SOURCES.DRIVE_WATCH,
+        code: ALERT_CODES.DRIVE_TOKEN_AUTH_FAILED,
+      }).catch(() => {
+        // Belt-and-braces. resolveAlert is contractually non-throwing and
+        // self-bounded, but alert hygiene must NEVER be able to fail a path
+        // that already moved money or already imported a file.
+      });
+    }
   },
   ),
   { connection: getRedisConnection(), concurrency: 1, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
@@ -4033,6 +4053,21 @@ async function processDriveWatchFolder(
     return;
   }
 
+  // The fail-closed config is FIXED — `resolveDriveImportFolderId` just returned
+  // a safe READY folder, which is the exact condition whose absence raised the
+  // alert above, re-tested on every single poll tick. Nothing else ever closed
+  // that row, so a corrected folder config kept nagging until a human cleared it.
+  // Mirrors the raise's ("driveWatchFolder", folder.id) scoping, so one folder's
+  // fixed config cannot clear another folder's still-broken one.
+  await resolveAlert({
+    source: ALERT_SOURCES.DRIVE_WATCH,
+    code: ALERT_CODES.DRIVE_READY_FOLDER_MISSING,
+    entityType: "driveWatchFolder",
+    entityId: folder.id,
+  }).catch(() => {
+    // Belt-and-braces; resolveAlert is contractually non-throwing and bounded.
+  });
+
   // 0. Never import into a soft-archived campaign. The poll query already
   // filters these out, but guard here too (defense-in-depth) so a direct call
   // or a campaign archived mid-poll can never create scheduledPosts that
@@ -4065,6 +4100,27 @@ async function processDriveWatchFolder(
   }
 
   const accessToken = await getValidDriveAccessToken(folder.id);
+
+  // Google just accepted this folder's credentials, so "imports are STOPPED for
+  // folder X" is no longer true — close the row alertOnDriveTokenAuthFailure
+  // filed for it. This is the exact proof point and nothing weaker: the two
+  // early returns above (inactive folder, missing tokens) reach neither Google
+  // nor this line, so a folder that is merely SKIPPED never clears its alert.
+  //
+  // Same (source, code, entityType "driveWatchFolder", entityId folder.id)
+  // tuple as the raise, so one folder recovering cannot clear another folder's
+  // still-dead grant. Best-effort: resolveAlert never throws and is bounded, so
+  // it cannot break the poll it sits in.
+  await resolveAlert({
+    source: ALERT_SOURCES.DRIVE_WATCH,
+    code: ALERT_CODES.DRIVE_TOKEN_AUTH_FAILED,
+    entityType: "driveWatchFolder",
+    entityId: folder.id,
+  }).catch(() => {
+    // Belt-and-braces. resolveAlert is contractually non-throwing and
+    // self-bounded, but alert hygiene must NEVER be able to fail a path
+    // that already moved money or already imported a file.
+  });
 
   // 2. Query Google Drive for every video in the folder.
   //
