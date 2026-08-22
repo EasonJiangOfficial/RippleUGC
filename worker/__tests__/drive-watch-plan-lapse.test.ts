@@ -87,10 +87,15 @@ const paidMax: DriveWatchPlanOwner = {
   trialDecisionMade: true,
 };
 const lapsedTrial: DriveWatchPlanOwner = {
-  // The defect shape: plan stays MAX, but the trial expired undecided with no
+  // The defect shape: plan stays MAX, but the trial is SPENT undecided with no
   // real sub → effective plan is FREE.
+  // ⚠️ The five posts, not the past date, are what end it (owner ruling
+  // 2026-08-15) — `trialEndsAt` is only the marker that a trial exists.
   plan: "MAX",
   trialEndsAt: past(),
+  scheduledPosts: Array.from({ length: 5 }, (_, i) => ({
+    createdAt: new Date(2026, 0, i + 1),
+  })),
   stripeSubscriptionId: null,
   trialDecisionMade: false,
 };

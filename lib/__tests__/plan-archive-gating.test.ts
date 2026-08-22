@@ -21,7 +21,13 @@ const { prismaMock } = vi.hoisted(() => ({
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/session", () => ({ requireSession: vi.fn() }));
 vi.mock("@/lib/stripe", () => ({ stripe: {}, planForPriceId: vi.fn() }));
-vi.mock("@/lib/trial-gate", () => ({ needsTrialDecision: () => false }));
+// Partial mock: lib/plan.ts also imports the trial BUDGET pieces
+// (TRIAL_POSTS_SELECT rides inside EFFECTIVE_PLAN_SELECT), so a mock that
+// returns only `needsTrialDecision` makes lib/plan.ts fail to load.
+vi.mock("@/lib/trial-gate", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/trial-gate")>()),
+  needsTrialDecision: () => false,
+}));
 
 import { canCreateCampaign, getCampaignLimit, getPlanStatus } from "@/lib/plan";
 

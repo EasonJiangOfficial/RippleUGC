@@ -47,13 +47,19 @@ vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: (...args: unknown[]) => mocks.checkRateLimit(...args),
 }));
-vi.mock("@/lib/plan", () => ({
+// Partial mocks: the pricing route now reads EFFECTIVE_PLAN_SELECT from
+// lib/plan, and lib/plan reads TRIAL_POSTS_SELECT from lib/trial-gate. A total
+// mock of either leaves those undefined and the route 500s before the guard
+// under test is reached.
+vi.mock("@/lib/plan", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/plan")>()),
   cancelStripeSubscription: (...args: unknown[]) =>
     mocks.cancelStripeSubscription(...args),
   isRealStripeSubscriptionId: (...args: unknown[]) =>
     mocks.isRealStripeSubscriptionId(...args),
 }));
-vi.mock("@/lib/trial-gate", () => ({
+vi.mock("@/lib/trial-gate", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/trial-gate")>()),
   needsTrialDecision: (...args: unknown[]) => mocks.needsTrialDecision(...args),
 }));
 vi.mock("@/lib/stripe", () => ({

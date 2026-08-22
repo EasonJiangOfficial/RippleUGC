@@ -9,7 +9,7 @@ import { PlanStatusProvider, usePlanStatus } from "@/lib/plan/use-plan-status";
 /**
  * Trial-end pricing-decision gate.
  *
- * When a user's 7-day trial has expired and they have not yet chosen a plan
+ * When a user has posted all their free trial videos and not yet chosen a plan
  * (`trialDecisionMade` is false), they must resolve it on /pricing/decide
  * before using anything else. This client guard checks /api/user/plan and
  * force-redirects to the decision page; it renders a blocking RippleLoader

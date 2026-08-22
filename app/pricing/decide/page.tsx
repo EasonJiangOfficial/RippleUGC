@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { TRIAL_ENDED_HEADLINE } from "@/app/trial-copy";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
 import { GlassCard } from "@/components/ui/GlassCard";
@@ -189,7 +190,7 @@ export default function PricingDecidePage() {
         >
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-amber-500/10 border border-amber-500/25 text-amber-600 dark:text-amber-400 text-xs font-semibold mb-5 tracking-wide">
             <Timer className="w-3.5 h-3.5" />
-            Your 7-day free trial has ended
+            {TRIAL_ENDED_HEADLINE}
           </div>
 
           <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold text-themed tracking-tight leading-tight">

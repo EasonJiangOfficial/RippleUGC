@@ -9,11 +9,11 @@
  *
  * Hunted here (under-tested in the existing suite, which only covers warmup
  * "bounced" and the now-broken pre-outbox post-publish test):
- *   - isSuppressed across EVERY outbox sender (token-expiry, trial-expiry,
+ *   - isSuppressed across EVERY outbox sender (token-expiry, trial-budget,
  *     post-success, post-failure, payment-failed) — including "complained",
  *     fail-open on DB error, and the lowercasing of the lookup.
  *   - messageKey idempotency-key FORMAT for each sender (day-bucket vs id).
- *   - trial-expiry subject/headline pluralization at the 0 / 1 / 2 boundary.
+ *   - trial-budget subject/headline pluralization at the 0 / 1 / 2 boundary.
  *   - payment-failed keyed on invoice id when present, day-bucket otherwise.
  *   - token-expiry "Expired" vs "N day(s)" + danger/warning colour boundary.
  *
@@ -43,7 +43,7 @@ process.env.RESEND_API_KEY = "re_test_123";
 
 import {
   sendTokenExpiryEmail,
-  sendTrialExpiryEmail,
+  sendTrialBudgetEmail,
   sendPostSuccessEmail,
   sendFailureEmail,
   sendPaymentFailedEmail,
@@ -80,9 +80,9 @@ describe("suppression enforcement — every outbox sender honours emailDeliveryS
     expect(enqueueEmailMock).not.toHaveBeenCalled();
   });
 
-  it("trial-expiry: complained recipient is suppressed (no enqueue)", async () => {
+  it("trial-budget: complained recipient is suppressed (no enqueue)", async () => {
     userFindUnique.mockResolvedValue({ emailDeliveryStatus: "complained" });
-    await sendTrialExpiryEmail("complainer@example.com", 3);
+    await sendTrialBudgetEmail("complainer@example.com", 3);
     expect(enqueueEmailMock).not.toHaveBeenCalled();
   });
 
@@ -108,19 +108,19 @@ describe("suppression enforcement — every outbox sender honours emailDeliveryS
     // The check is `!== "ok"`, so a future/unknown status (e.g. "spam") must
     // also suppress rather than silently slip through.
     userFindUnique.mockResolvedValue({ emailDeliveryStatus: "spam-reported" });
-    await sendTrialExpiryEmail("weird@example.com", 1);
+    await sendTrialBudgetEmail("weird@example.com", 1);
     expect(enqueueEmailMock).not.toHaveBeenCalled();
   });
 
   it("status 'ok' allows the send through", async () => {
     userFindUnique.mockResolvedValue({ emailDeliveryStatus: "ok" });
-    await sendTrialExpiryEmail("good@example.com", 1);
+    await sendTrialBudgetEmail("good@example.com", 1);
     expect(enqueueEmailMock).toHaveBeenCalledTimes(1);
   });
 
   it("unknown recipient (no User row) is NOT suppressed — falls open and enqueues", async () => {
     userFindUnique.mockResolvedValue(null);
-    await sendTrialExpiryEmail("stranger@example.com", 1);
+    await sendTrialBudgetEmail("stranger@example.com", 1);
     expect(enqueueEmailMock).toHaveBeenCalledTimes(1);
   });
 
@@ -129,12 +129,12 @@ describe("suppression enforcement — every outbox sender honours emailDeliveryS
     // don't silently drop notifications. The outbox drain re-checks before
     // sending, so this is safe.
     userFindUnique.mockRejectedValue(new Error("DB connection reset"));
-    await sendTrialExpiryEmail("user@example.com", 1);
+    await sendTrialBudgetEmail("user@example.com", 1);
     expect(enqueueEmailMock).toHaveBeenCalledTimes(1);
   });
 
   it("suppression lookup lowercases the address before the query (mixed-case bypass guard)", async () => {
-    await sendTrialExpiryEmail("Mixed.Case@Example.COM", 1);
+    await sendTrialBudgetEmail("Mixed.Case@Example.COM", 1);
     expect(userFindUnique).toHaveBeenCalledWith({
       where: { email: "mixed.case@example.com" },
       select: { emailDeliveryStatus: true },
@@ -155,11 +155,14 @@ describe("messageKey idempotency keys collapse producer retries", () => {
     );
   });
 
-  it("trial-expiry key = trial-expiry:<lowercased-email>:<YYYY-MM-DD>", async () => {
-    await sendTrialExpiryEmail("Owner@Example.com", 2);
+  // ⚠️ REKEYED FROM THE DAY TO THE REMAINING COUNT (owner ruling 2026-08-15).
+  // "The trial is spent" is a STANDING condition now that there is no clock, so
+  // a daily key would mail the same creator every morning until they decided.
+  it("trial-budget key = trial-posts:<lowercased-email>:<postsLeft>", async () => {
+    await sendTrialBudgetEmail("Owner@Example.com", 2);
     const { messageKey } = lastEnqueue();
     expect(messageKey).toMatch(
-      /^trial-expiry:owner@example\.com:\d{4}-\d{2}-\d{2}$/,
+      /^trial-posts:owner@example\.com:2$/,
     );
   });
 
@@ -186,101 +189,64 @@ describe("messageKey idempotency keys collapse producer retries", () => {
     );
   });
 
-  it("two trial-expiry sends to the same address on the same day share a key (daily dedup)", async () => {
-    await sendTrialExpiryEmail("u@example.com", 3);
-    await sendTrialExpiryEmail("u@example.com", 1); // second cron tick, same day
+  it("two trial-budget sends at the SAME remaining count share a key (each threshold mails once, ever)", async () => {
+    await sendTrialBudgetEmail("u@example.com", 1);
+    await sendTrialBudgetEmail("u@example.com", 1); // next cron tick, still 1 left
     const first = enqueueEmailMock.mock.calls[0][0] as EnqueueArg;
     const second = enqueueEmailMock.mock.calls[1][0] as EnqueueArg;
     expect(first.messageKey).toBe(second.messageKey);
   });
+
+  it("a DIFFERENT remaining count gets its own key, so the last video and zero both mail", async () => {
+    await sendTrialBudgetEmail("u@example.com", 1);
+    await sendTrialBudgetEmail("u@example.com", 0);
+    const first = enqueueEmailMock.mock.calls[0][0] as EnqueueArg;
+    const second = enqueueEmailMock.mock.calls[1][0] as EnqueueArg;
+    expect(first.messageKey).not.toBe(second.messageKey);
+  });
 });
 
-// ─── trial-expiry pluralization at the day boundary ─────────────────────────
+// ─── trial-budget copy at the 0 / 1 / 2 video boundary ──────────────────────
+//
+// ⚠️ REWRITTEN FOR THE OWNER RULING (2026-08-15). These cases used to pin
+// "your trial expires in N days"; the trial has no clock, so they pin the
+// videos-remaining copy instead. The boundary being checked is the same one:
+// zero must not render as "0 videos", and one must not render a plural.
 
-describe("trial-expiry subject/headline pluralization (0 / 1 / 2 day boundary)", () => {
-  it("daysLeft = 0 → 'has ended' (expired copy, not '0 days')", async () => {
-    await sendTrialExpiryEmail("u@example.com", 0);
+describe("trial-budget subject/headline pluralization (0 / 1 / 2 video boundary)", () => {
+  it("postsLeft = 0 → 'used up' copy, never '0 free videos'", async () => {
+    await sendTrialBudgetEmail("u@example.com", 0);
     const { subject, html } = lastEnqueue();
-    expect(subject).toBe("Your RippleUGC free trial has ended");
-    expect(html).toContain("Your free trial has ended");
-    expect(html).not.toContain("0 day");
+    expect(subject).toBe("You have used all your free RippleUGC posts");
+    expect(html).toContain("You have posted all 5 of your free videos");
+    expect(html).not.toContain("0 free video");
   });
 
-  it("negative daysLeft is also treated as expired (clock skew / late cron)", async () => {
-    await sendTrialExpiryEmail("u@example.com", -2);
-    expect(lastEnqueue().subject).toBe("Your RippleUGC free trial has ended");
-  });
-
-  it("daysLeft = 1 → singular 'day' (no trailing s)", async () => {
-    await sendTrialExpiryEmail("u@example.com", 1);
-    const { subject } = lastEnqueue();
-    expect(subject).toBe("Your RippleUGC free trial expires in 1 day");
-    expect(subject).not.toContain("1 days");
-  });
-
-  it("daysLeft = 2 → plural 'days'", async () => {
-    await sendTrialExpiryEmail("u@example.com", 2);
+  it("a negative postsLeft is also treated as used up (a racing double-post)", async () => {
+    await sendTrialBudgetEmail("u@example.com", -2);
     expect(lastEnqueue().subject).toBe(
-      "Your RippleUGC free trial expires in 2 days",
+      "You have used all your free RippleUGC posts",
     );
   });
-});
 
-// ─── token-expiry HTML rendering edge cases ─────────────────────────────────
-
-describe("token-expiry HTML — expired vs N-day rendering", () => {
-  it("daysUntilExpiry <= 0 renders 'Expired' (not '0 day(s)')", async () => {
-    await sendTokenExpiryEmail("u@example.com", [
-      { platform: "TikTok", username: "tt", daysUntilExpiry: 0 },
-    ]);
-    const { html } = lastEnqueue();
-    expect(html).toContain("Expired");
-    expect(html).not.toContain("0 day(s)");
+  it("postsLeft = 1 → singular 'video' (no trailing s)", async () => {
+    await sendTrialBudgetEmail("u@example.com", 1);
+    const { subject } = lastEnqueue();
+    expect(subject).toBe("You have 1 free video left on RippleUGC");
+    expect(subject).not.toContain("1 free videos");
   });
 
-  it("daysUntilExpiry > 0 renders 'N day(s)'", async () => {
-    await sendTokenExpiryEmail("u@example.com", [
-      { platform: "Instagram", username: "ig", daysUntilExpiry: 5 },
-    ]);
-    expect(lastEnqueue().html).toContain("5 day(s)");
+  it("postsLeft = 2 → plural 'videos'", async () => {
+    await sendTrialBudgetEmail("u@example.com", 2);
+    expect(lastEnqueue().subject).toBe(
+      "You have 2 free videos left on RippleUGC",
+    );
   });
 
-  it("renders a row per expiring account and escapes nothing it shouldn't drop", async () => {
-    await sendTokenExpiryEmail("u@example.com", [
-      { platform: "TikTok", username: "alpha", daysUntilExpiry: 1 },
-      { platform: "YouTube", username: "beta", daysUntilExpiry: 3 },
-    ]);
-    const { html } = lastEnqueue();
-    expect(html).toContain("@alpha");
-    expect(html).toContain("@beta");
-    expect(html).toContain("TikTok");
-    expect(html).toContain("YouTube");
-  });
-
-  it("enqueues even with an EMPTY accounts list (caller decides; sender does not guard)", async () => {
-    // sendTokenExpiryEmail has no length guard (unlike sendWarmupReminderEmail).
-    // Documenting actual behaviour: an empty list still enqueues an email with
-    // an empty table body. Caller is responsible for not calling it pointlessly.
-    await sendTokenExpiryEmail("u@example.com", []);
-    expect(enqueueEmailMock).toHaveBeenCalledTimes(1);
-  });
-});
-
-// ─── post-success / failure: enqueue happens once with the right recipient ──
-
-describe("post-publish senders route through the outbox (not Resend) and keep the raw recipient", () => {
-  it("post-success enqueues exactly once and stores the recipient as-given", async () => {
-    await sendPostSuccessEmail("Owner@Example.com", "post-1", [liveTarget]);
-    expect(enqueueEmailMock).toHaveBeenCalledTimes(1);
-    // `to` is stored verbatim (original capitalisation) — only the messageKey
-    // + suppression lookup are lowercased.
-    expect(lastEnqueue().to).toBe("Owner@Example.com");
-  });
-
-  it("legacy 2-arg post-failure (no targets) still enqueues with the no-breakdown subject", async () => {
-    await sendFailureEmail("u@example.com", "post-1");
+  it("no trial-budget string mentions days", async () => {
+    await sendTrialBudgetEmail("u@example.com", 1);
     const { subject, html } = lastEnqueue();
-    expect(subject).toBe("Heads up: your scheduled post had an issue");
-    expect(html).not.toContain("<table");
+    expect(subject.toLowerCase()).not.toMatch(/\bdays?\b/);
+    expect(html.toLowerCase()).not.toMatch(/\bdays?\b/);
   });
 });

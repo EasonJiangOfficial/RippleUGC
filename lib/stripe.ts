@@ -21,7 +21,16 @@ export const stripe = new Proxy({} as Stripe, {
   },
 });
 
-/** Trial duration in milliseconds (7 days). */
+/**
+ * How far ahead registration stamps `trialEndsAt`.
+ *
+ * ⚠️ THIS IS NO LONGER A DEADLINE. Owner ruling 2026-08-15: the trial is
+ * `TRIAL_FREE_POSTS` posted videos and has no clock. `trialEndsAt` survives as
+ * the MARKER that an account HAS a trial (a team-provisioned seat never gets
+ * one, and the Stripe webhook NULLs it on cancellation), and nothing compares
+ * it to `now` any more. The value is kept only so the marker keeps getting a
+ * non-null date; changing the number changes nothing a user can see.
+ */
 export const TRIAL_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**

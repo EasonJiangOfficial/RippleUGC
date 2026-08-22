@@ -3,7 +3,7 @@
  *
  * Post-mortem #12 (codex revision): the user-facing senders below
  * (`sendFailureEmail`, `sendPostSuccessEmail`, `sendTokenExpiryEmail`,
- * `sendTrialExpiryEmail`) write to the EmailOutbox table — they do
+ * `sendTrialBudgetEmail`) write to the EmailOutbox table — they do
  * NOT call Resend / SES directly. A separate worker (`worker/email-outbox.ts`)
  * drains the outbox via the codex-revised provider chain. Each sender
  * computes a deterministic `messageKey` so a retry from the caller
@@ -32,6 +32,7 @@ import {
   emailFootnote,
 } from "@/lib/email/brand";
 import { signRetryToken } from "@/lib/posts/retry-token";
+import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 import { appUrl } from "@/lib/email/app-url";
 import { formatHandle } from "@/lib/platform-display";
 
@@ -180,24 +181,30 @@ export async function sendTokenExpiryEmail(
 
 // ─── Trial expiry (outbox) ──────────────────────────────────────────────────
 
-function renderTrialExpiryHtml(daysLeft: number): {
+function renderTrialBudgetHtml(postsLeft: number): {
   subject: string;
   html: string;
 } {
   const url = `${appUrl()}/pricing`;
 
-  const isExpired = daysLeft <= 0;
-  const subject = isExpired
-    ? "Your RippleUGC free trial has ended"
-    : `Your RippleUGC free trial expires in ${daysLeft} day${daysLeft === 1 ? "" : "s"}`;
+  // ⚠️ POSTS, NOT DAYS — owner ruling 2026-08-15: the trial is
+  // TRIAL_FREE_POSTS posted videos and has NO time limit. This email used to
+  // say "your trial expires in N days", which was the loudest of the surfaces
+  // that lied: it named a deadline the product no longer has.
+  const isSpent = postsLeft <= 0;
+  const videos = `${postsLeft} free video${postsLeft === 1 ? "" : "s"}`;
 
-  const headline = isExpired
-    ? "Your free trial has ended"
-    : `Your free trial expires in ${daysLeft} day${daysLeft === 1 ? "" : "s"}`;
+  const subject = isSpent
+    ? "You have used all your free RippleUGC posts"
+    : `You have ${videos} left on RippleUGC`;
 
-  const body = isExpired
-    ? "Your 7-day free trial has ended. Choose a plan to keep scheduling and publishing posts."
-    : "Your free trial is ending soon. Choose a plan to keep full access to scheduling, campaigns, and publishing.";
+  const headline = isSpent
+    ? `You have posted all ${TRIAL_FREE_POSTS} of your free videos`
+    : `${videos} left in your free trial`;
+
+  const body = isSpent
+    ? `Your free trial covered ${TRIAL_FREE_POSTS} posted videos and they are all out. Choose a plan to keep scheduling and publishing posts.`
+    : "Choose a plan now to keep full access to scheduling, campaigns, and publishing without a break.";
 
   return {
     subject,
@@ -206,26 +213,32 @@ function renderTrialExpiryHtml(daysLeft: number): {
        ${emailHeading(headline)}
        <p style="color:${EMAIL_BRAND.body};margin:0 0 20px;line-height:1.55;font-size:15px;">${body}</p>
        ${emailButton(url, "Choose a plan")}
-       ${emailFootnote("You're receiving this because your RippleUGC trial is ending soon.")}`,
+       ${emailFootnote("You're receiving this because your RippleUGC free trial is nearly used up.")}`,
       480,
     ),
   };
 }
 
 /**
- * Enqueue the trial-expiry email. Resolves on outbox enqueue, NOT on
- * actual delivery — the email-outbox worker drains every 60 s.
+ * Enqueue the trial-budget email. Resolves on outbox enqueue, NOT on actual
+ * delivery — the email-outbox worker drains every 60 s.
  *
- * Idempotency: `trial-expiry:<lowercased-email>:<YYYY-MM-DD>` so a
- * second cron tick within the same day collapses.
+ * ⚠️ IDEMPOTENCY IS KEYED ON THE REMAINING COUNT, NOT ON THE DAY, AND THAT IS
+ * THE POINT. The old key was `trial-expiry:<email>:<YYYY-MM-DD>`, which
+ * collapsed a second tick within one day — safe only because the cron that fed
+ * it selected a ±24h window around `trialEndsAt`, so it could fire on at most
+ * two days. With the clock deleted there is no such window: "the budget is
+ * spent" is a STANDING condition, and a daily key would mail the same creator
+ * every morning until they decided. Keying on `postsLeft` sends each threshold
+ * exactly once, ever.
  */
-export async function sendTrialExpiryEmail(
+export async function sendTrialBudgetEmail(
   to: string,
-  daysLeft: number,
+  postsLeft: number,
 ): Promise<void> {
   if (await isSuppressed(to)) return;
-  const { subject, html } = renderTrialExpiryHtml(daysLeft);
-  const messageKey = `trial-expiry:${normaliseEmail(to)}:${dayBucket()}`;
+  const { subject, html } = renderTrialBudgetHtml(postsLeft);
+  const messageKey = `trial-posts:${normaliseEmail(to)}:${Math.max(0, postsLeft)}`;
   await enqueueEmail({ messageKey, to, subject, html });
 }
 
@@ -614,7 +627,7 @@ export async function sendPaymentFailedEmail(
   invoiceId?: string,
 ): Promise<void> {
   // Producer-side suppression for parity with every other sender
-  // (sendTokenExpiryEmail, sendTrialExpiryEmail, sendPostSuccessEmail,
+  // (sendTokenExpiryEmail, sendTrialBudgetEmail, sendPostSuccessEmail,
   // sendFailureEmail, sendWarmupReminderEmail). Skip enqueueing for a
   // bounced/complained recipient rather than relying solely on the outbox
   // drain's suppression check.

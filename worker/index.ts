@@ -11,6 +11,11 @@
 import "dotenv/config";
 import { Worker, Job } from "bullmq";
 import { prisma } from "@/lib/prisma";
+import {
+  countTrialPostsPublished,
+  TRIAL_FREE_POSTS,
+  TRIAL_POSTS_SELECT,
+} from "@/lib/trial-gate";
 import { getStripeConnectEnabled } from "@/lib/site-settings";
 import { createSignedDownloadUrl, uploadBuffer, getPublicUrl, deleteStorageObject, ensureVideoStoragePathInBucket, storagePathHasFileExtension } from "@/lib/storage";
 import { buildDriveImportStoragePath } from "@/lib/drive/import-storage-path";
@@ -130,7 +135,7 @@ import {
   sendFailureEmail,
   sendWarmupReminderEmail,
   sendTokenExpiryEmail,
-  sendTrialExpiryEmail,
+  sendTrialBudgetEmail,
 } from "@/lib/notifications";
 import type {
   PublishJobData,
@@ -186,7 +191,7 @@ import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 // from this file's old local copy.
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
 import { publishPostEvent } from "@/lib/redis-pubsub";
-import { canUploadVideo } from "@/lib/plan";
+import { canUploadVideo, EFFECTIVE_PLAN_SELECT } from "@/lib/plan";
 import { precondition } from "@/lib/guards";
 import { verifyTargetCampaignIntact } from "@/lib/publish-guard";
 import { isPostingPaused } from "@/lib/posting/maintenance";
@@ -2281,67 +2286,67 @@ if (roles.has("housekeeping")) cron.schedule("0 9 * * *", () => {
 // ─── Trial-end notification cron — runs daily at 09:30 ──────────────────────
 //
 // IMPORTANT: trial end does NOT auto-downgrade the plan and does NOT charge.
-// When a 7-day trial lapses the user keeps plan: "MAX" in the DB; the app
-// instead force-redirects them to the pricing decision page (/pricing/decide)
-// where they explicitly choose Free or a paid plan. That decision flips
-// `trialDecisionMade` (see app/api/pricing/decision/*). This cron's ONLY job
-// is to send notification emails — it never mutates a plan.
+// When the trial's post budget is spent the user keeps plan: "MAX" in the DB;
+// the app instead force-redirects them to the pricing decision page
+// (/pricing/decide) where they explicitly choose Free or a paid plan. That
+// decision flips `trialDecisionMade` (see app/api/pricing/decision/*). This
+// cron's ONLY job is to send notification emails — it never mutates a plan.
 //
-// It covers two cases in one pass:
-//   1. Trial ending soon (within 24h)     → "trial expires in N days" email
-//   2. Trial just ended (within last 24h) → one-time "trial ended" email,
-//      prompting the user to make their pricing decision.
-// The narrow 24h windows keep each user from being emailed more than once.
+// ⚠️ REKEYED FROM DAYS TO POSTS (owner ruling, 2026-08-15). This used to select
+// users whose `trialEndsAt` fell within ±24h of now and mail them "your trial
+// expires in N days". There is no clock any more — `trialEndsAt` is only the
+// MARKER that an account HAS a trial — so that window selects nothing
+// meaningful and the copy named a deadline that does not exist.
+//
+// It now covers the same two cases, measured in videos:
+//   1. One free video left  → "1 free video left" email
+//   2. All of them posted   → "you have used all your free posts" email
+//
+// ⚠️ THE ±24h WINDOW WAS THE OLD ANTI-SPAM AND IT IS GONE, so the dedupe moved
+// into the message key: `sendTrialBudgetEmail` keys on the REMAINING COUNT, not
+// on the day, and therefore sends each threshold exactly once ever. Without
+// that, "the budget is spent" being a STANDING condition would mail the same
+// creator every morning until they decided.
 if (roles.has("housekeeping")) cron.schedule("30 9 * * *", () => {
   // 10 min TTL — one email per affected user; bounded by email throughput.
   void safeWithCronLock("trial-end-alerts", 10 * 60 * 1000, async () => {
-    console.log("[cron] Checking for trials ending / just ended...");
+    console.log("[cron] Checking trial post budgets...");
     try {
-      const now = new Date();
-
-      // Trials whose end date sits within ±24h of now. "Soon" (future end)
-      // and "just ended" (past end) are split by comparing trialEndsAt to now.
-      const oneDayFromNow = new Date(now.getTime() + 1 * 24 * 60 * 60 * 1000);
-      const oneDayAgo = new Date(now.getTime() - 1 * 24 * 60 * 60 * 1000);
-
       const users = await prisma.user.findMany({
         where: {
           // Trial users are plan: "MAX" with no real Stripe subscription.
           // Once they make a decision (trialDecisionMade) or actually
-          // subscribe, they no longer need a trial-end nudge.
+          // subscribe, they no longer need a trial nudge. `trialEndsAt` is
+          // read for PRESENCE only — it is the marker that a trial exists.
           plan: "MAX",
           stripeSubscriptionId: null,
           trialDecisionMade: false,
-          trialEndsAt: {
-            gte: oneDayAgo,
-            lte: oneDayFromNow,
-          },
+          trialEndsAt: { not: null },
         },
-        select: { email: true, trialEndsAt: true },
+        select: {
+          email: true,
+          creatorTrialGrantedAt: true,
+          scheduledPosts: TRIAL_POSTS_SELECT,
+        },
       });
 
-      if (users.length === 0) {
-        console.log("[cron] No trials ending or recently ended");
-        return;
-      }
-
+      let sent = 0;
       for (const user of users) {
-        if (!user.email || !user.trialEndsAt) continue;
+        if (!user.email) continue;
+        const left = TRIAL_FREE_POSTS - countTrialPostsPublished(user);
+        // Only nudge at the last video and at zero. Anything earlier is noise.
+        if (left > 1) continue;
 
-        // daysLeft <= 0 → sendTrialExpiryEmail renders the "trial has ended"
-        // variant; > 0 → the "expires in N days" variant.
-        const daysLeft = Math.max(
-          0,
-          Math.ceil((user.trialEndsAt.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
+        await sendTrialBudgetEmail(user.email, left).catch((e) =>
+          console.error(`[cron] Failed to send trial-budget email to ${user.email}:`, e)
         );
-
-        await sendTrialExpiryEmail(user.email, daysLeft).catch((e) =>
-          console.error(`[cron] Failed to send trial-end email to ${user.email}:`, e)
-        );
-        console.log(`[cron] Sent trial-end email to ${user.email} (${daysLeft} day(s) left)`);
+        sent++;
+        console.log(`[cron] Sent trial-budget email to ${user.email} (${left} free video(s) left)`);
       }
+
+      if (sent === 0) console.log("[cron] No trial budgets near their limit");
     } catch (err) {
-      console.error("[cron] Trial-end alert error:", err);
+      console.error("[cron] Trial-budget alert error:", err);
       await recordAlert({
         severity: "ERROR",
         source: ALERT_SOURCES.CRON_TRIAL_END_ALERTS,
@@ -3762,10 +3767,7 @@ const driveWatchWorker = roles.has("scrape") ? new Worker(
           select: {
             id: true,
             email: true,
-            plan: true,
-            trialEndsAt: true,
-            stripeSubscriptionId: true,
-            trialDecisionMade: true,
+            ...EFFECTIVE_PLAN_SELECT,
           },
         },
       },
@@ -3964,6 +3966,10 @@ type DriveWatchFolderWithRelations = Awaited<
     trialEndsAt: Date | null;
     stripeSubscriptionId: string | null;
     trialDecisionMade: boolean;
+    // The trial post budget — without it a SPENT trial resolves back to MAX and
+    // the poller keeps importing forever (owner ruling, 2026-08-15).
+    creatorTrialGrantedAt: Date | null;
+    scheduledPosts: { createdAt: Date }[];
   };
 };
 

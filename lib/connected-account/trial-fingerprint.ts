@@ -3,7 +3,7 @@
  *
  * THE ABUSE VECTOR
  * ────────────────
- * Registration grants a 7-day MAX trial immediately. So a user could: let the
+ * Registration grants the MAX trial (5 free posts) immediately. So a user could: let the
  * trial expire (or downgrade to FREE) → create a brand-new account (fresh MAX
  * trial) → reconnect the SAME social accounts → use Pro/Max again, forever.
  *
@@ -98,7 +98,7 @@ export async function recordFingerprintAndEnforce(
   //
   // BURN THE CREATOR-TRIAL ONE-SHOT (M4): stamp `creatorTrialGrantedAt` too.
   // Without this, a revoked account is left exactly effective-FREE + null-marker
-  // — so POST /api/user/enable-creator would GRANT a fresh 7-day MAX trial on the
+  // — so POST /api/user/enable-creator would GRANT a fresh MAX trial on the
   // very socials we just revoked, repeatable per throwaway account (bypassing the
   // admin-only trial-restore controls). Stamping the marker here makes the drop
   // consistent with the enable-creator grant's one-shot rule: a recycled account
