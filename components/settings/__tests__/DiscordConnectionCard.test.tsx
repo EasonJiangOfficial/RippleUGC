@@ -187,10 +187,12 @@ describe("DiscordConnectionCard behaviour", () => {
   function stubFetch(impl: (url: string, init?: RequestInit) => unknown) {
     const fn = vi.fn(async (url: string, init?: RequestInit) => {
       const body = impl(url, init);
+      // safeJson() reads res.text() and parses it, so a stub with only json()
+      // silently yields null and the card falls into its load-failed branch.
       return {
         ok: true,
         status: 200,
-        json: async () => body,
+        text: async () => JSON.stringify(body),
       } as unknown as Response;
     });
     vi.stubGlobal("fetch", fn);
@@ -259,7 +261,10 @@ describe("DiscordConnectionCard behaviour", () => {
   it("shows the could-not-read state when the status request fails", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => ({ ok: false, status: 503 }) as unknown as Response),
+      vi.fn(
+        async () =>
+          ({ ok: false, status: 503, text: async () => "" }) as unknown as Response,
+      ),
     );
     render(<DiscordConnectionCard />);
     expect(await screen.findByTestId("discord-load-failed")).toBeTruthy();
