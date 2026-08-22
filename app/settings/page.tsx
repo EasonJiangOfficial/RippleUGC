@@ -46,6 +46,7 @@ import { CreatorSettingsSections } from "@/components/settings/CreatorSettingsSe
 import { BrandSettingsSections } from "@/components/settings/BrandSettingsSections";
 import { CommunitySettingsSections } from "@/components/settings/CommunitySettingsSections";
 import { CreatorAccountCard } from "@/components/settings/CreatorAccountCard";
+import { DiscordConnectionCard } from "@/components/settings/DiscordConnectionCard";
 import {
   sessionManagesBrandOrg,
   sessionManagesCommunityOrg,
@@ -133,6 +134,14 @@ export default function SettingsPage() {
           Manage your account and workspace settings.
         </p>
       </div>
+
+      {/* Mounted ONCE, above the facet tabs, and outside every facet gate.
+          app/api/oauth/discord/link/callback redirects EVERY authenticated
+          session to /settings?discord=<status>, including a brand owner with no
+          creator facet, so a gated mount would hide the outcome from the person
+          who just caused it. One mount site also means it cannot render twice
+          on a dual account. */}
+      <DiscordConnectionCard />
 
       {facets.length > 1 && (
         <div
