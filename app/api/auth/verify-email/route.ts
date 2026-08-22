@@ -5,10 +5,29 @@ import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { establishTrustedDeviceForUser } from "@/lib/auth/establish-device";
 import crypto from "crypto";
 
+/**
+ * ONE generic failure for every unsuccessful verification.
+ *
+ * This endpoint is unauthenticated: the only "auth" is the email in the body.
+ * It used to answer "No pending verification" (400) for an address it had
+ * never seen and "Incorrect code" (400) for a real but unverified account, so
+ * anyone could walk a list of addresses and learn which ones are registered
+ * with Ripple, one request each, without an account of their own. Same class
+ * of bug the resend + forgot-password routes already close, so this matches
+ * their shape rather than inventing a third one.
+ *
+ * Unknown address, known-with-wrong-code, known-with-expired-code and the
+ * lost-the-consume-race case now all return this exact object at this exact
+ * status. app/verify-email/page.tsx renders one message covering all four,
+ * and the always-works resend button is the escape hatch for each.
+ */
+const GENERIC_FAIL = { error: "Invalid or expired code" } as const;
+const genericFail = () => NextResponse.json(GENERIC_FAIL, { status: 400 });
+
 const verifySchema = z.object({
   // Trim + lowercase BEFORE `.email()` — same canonicalization as register,
   // forgot-password and reset-password, so a mixed-case address still finds
-  // its (lowercased) row instead of falling into "No pending verification".
+  // its (lowercased) row instead of failing to match at all.
   email: z.string().trim().toLowerCase().email(),
   code: z.string().length(6),
 });
@@ -17,6 +36,24 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const parsed = verifySchema.safeParse(body);
+
+    // Per-IP limiter FIRST (mirrors resend-verification). The per-email limiter
+    // below only ever slowed enumeration of ONE address; it did nothing against
+    // someone walking a list of a thousand. Both count REQUESTS, not accounts,
+    // and both run before the user lookup, so a 429 carries no existence signal
+    // either way. 20/min leaves room for a real person mistyping a 6-digit code
+    // a few times while still making list-walking useless.
+    const ipRl = await checkRateLimit(`verify-email:ip:${getClientIp(req)}`, {
+      maxRequests: 20,
+      windowSec: 60,
+      failClosed: true,
+    });
+    if (!ipRl.allowed) {
+      return NextResponse.json(
+        { error: `Too many requests. Try again in ${ipRl.retryAfterSec} seconds.` },
+        { status: 429 }
+      );
+    }
 
     const rlEmail = parsed.success ? parsed.data.email : undefined;
     const rlKey = `verify-email:${rlEmail || getClientIp(req)}`;
@@ -36,24 +73,26 @@ export async function POST(req: NextRequest) {
 
     const user = await prisma.user.findUnique({ where: { email } });
 
+    // No row, already verified (code cleared), or no code on file — all
+    // indistinguishable from a wrong code below.
     if (!user || !user.verificationCode || !user.verificationExpiry) {
-      return NextResponse.json({ error: "No pending verification" }, { status: 400 });
+      return genericFail();
     }
 
     if (new Date() > user.verificationExpiry) {
-      return NextResponse.json({ error: "Code expired. Please sign up again." }, { status: 400 });
+      return genericFail();
     }
 
     const storedCode = user.verificationCode || "";
     const submittedCode = code || "";
     if (storedCode.length !== submittedCode.length ||
         !crypto.timingSafeEqual(Buffer.from(storedCode), Buffer.from(submittedCode))) {
-      return NextResponse.json({ error: "Incorrect code" }, { status: 400 });
+      return genericFail();
     }
 
     // Atomic consume: a conditional update that only matches while the code is
     // STILL present + unexpired. Exactly one of N concurrent requests replaying
-    // the same valid code wins (count === 1); the rest get "Incorrect code" —
+    // the same valid code wins (count === 1); the rest get the generic failure —
     // so a replay can't reach device-trust twice (Codex).
     const consumed = await prisma.user.updateMany({
       where: {
@@ -64,7 +103,7 @@ export async function POST(req: NextRequest) {
       data: { emailVerified: true, verificationCode: null, verificationExpiry: null },
     });
     if (consumed.count !== 1) {
-      return NextResponse.json({ error: "Incorrect code" }, { status: 400 });
+      return genericFail();
     }
 
     // Ownership of this email is now proven (the user entered the emailed code),

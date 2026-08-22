@@ -94,42 +94,26 @@ describe("/verify-email", () => {
     }
   });
 
-  it("explains an expired code and points at the resend, not at signing up again", async () => {
+  it("renders ONE message for every verify failure, revealing nothing", async () => {
+    // The API deliberately answers a single generic 400 for unknown address,
+    // wrong code, expired code and already-verified alike (anti-enumeration).
+    // The page must render one message that is honest for all of them: says
+    // the code did not work, does not misdirect to /register (which refuses to
+    // rewrite an existing password), points at the resend, and never claims to
+    // know whether the account exists.
     fetchMock.mockResolvedValueOnce(
-      jsonResponse(400, { error: "Code expired. Please sign up again." }),
+      jsonResponse(400, { error: "Invalid or expired code" }),
     );
     await submitCode("jane@example.com", "123456");
 
     const err = await screen.findByTestId("verify-email-error");
-    expect(err.textContent).toContain("run out");
-    expect(err.textContent).toContain("Send a new one");
-    // The API's own wording would send them back to /register, which cannot
-    // work: register refuses to rewrite an existing account's password.
-    expect(err.textContent).not.toContain("sign up again");
-  });
-
-  it("says a wrong or already-used code is wrong, and offers a fresh one", async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse(400, { error: "Incorrect code" }));
-    await submitCode("jane@example.com", "123456");
-
-    const err = await screen.findByTestId("verify-email-error");
-    expect(err.textContent).toContain("not right");
-    expect(err.textContent).toContain("send a new code");
-  });
-
-  it("handles an already-verified or unknown address without saying which", async () => {
-    fetchMock.mockResolvedValueOnce(
-      jsonResponse(400, { error: "No pending verification" }),
-    );
-    await submitCode("jane@example.com", "123456");
-
-    const err = await screen.findByTestId("verify-email-error");
-    // Points at sign-in for the already-verified case...
-    expect(err.textContent).toContain("already verified");
-    // ...and at a resend for the not-yet-verified case, without ever claiming
-    // to know whether the account exists.
-    expect(err.textContent).toContain("send a new code");
-    expect(err.textContent).not.toMatch(/no account|not registered|does not exist/i);
+    const text = err.textContent ?? "";
+    expect(text).toContain("not right");
+    expect(text).toContain("run out");
+    expect(text).toMatch(/send a new code/i);
+    expect(text).toContain("already verified");
+    expect(text).not.toContain("sign up again");
+    expect(text).not.toMatch(/no account|not registered|does not exist/i);
   });
 
   it("shows human copy for a rate-limited verify instead of the raw refusal", async () => {
@@ -144,7 +128,7 @@ describe("/verify-email", () => {
   });
 
   it("never renders the entered code as page text", async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse(400, { error: "Incorrect code" }));
+    fetchMock.mockResolvedValueOnce(jsonResponse(400, { error: "Invalid or expired code" }));
     await submitCode("jane@example.com", "987654");
     await screen.findByTestId("verify-email-error");
 
