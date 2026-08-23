@@ -1,45 +1,56 @@
 "use client";
 
 import type { LucideIcon } from "lucide-react";
-import { cn } from "@/lib/utils";
 
 /**
- * Accent identity for an Inspiration section — drives the eyebrow + icon tint.
- * Palette consolidation (redesign finishing round item 3): every DECORATIVE
- * section identity is a shade of the brand blue — `amber` was only ever used
- * for decorative section labels ("Curated picks", never an actual warning),
- * so it now remaps to blue alongside the legacy `orange`/`violet` values.
- * `red` stays reserved as the genuine semantic-danger slot. The legacy union
- * members are kept so existing callsites compile without a rename.
+ * Accent identity for an Inspiration section — drives the icon chip.
+ *
+ * HISTORY. A "palette consolidation" round collapsed every decorative
+ * identity onto the brand blue, and then onto `--surface-hover`, so all four
+ * /inspiration sections rendered a byte-identical 5%-black square. That was
+ * correct under the Linear-only spec, where blue was the ONLY chromatic
+ * accent.
+ *
+ * docs/design/NOTION-LAYER.md conflict 2 reverses it: colour variety belongs
+ * in SURFACES, and "section panels" are named as a permitted job. Blue stays
+ * the only ACTION accent. A section label is not an action — it is the
+ * textbook non-action job the amendment carves out — so the four declared
+ * identities are now four members of the accent cast again.
+ *
+ * WHY FOUR HUES ON ONE VIEW. The amendment allows a rotating cast for "a
+ * deliberate rotating grid of feature panels". /inspiration is four stacked
+ * browse sections over ~7,600px of scroll; at most two chips are ever in the
+ * viewport together, so the cast reads as wayfinding, not confetti. The four
+ * are picked to be far apart in hue (yellow / blue / brown / navy) and the
+ * red family (coral, vermillion) is deliberately NOT used — a red chip next
+ * to real status colour would read as an error even though rule 4 says it
+ * must not. `saffron` is skipped for the same reason in reverse: it is
+ * marigold's neighbour and would halve the separation.
  */
 export type SectionAccent = "blue" | "amber" | "red" | "orange" | "violet";
 
-const ACCENT: Record<
-  "blue" | "red",
-  { text: string; iconBg: string; icon: string; dot: string }
+/**
+ * Declared identity -> accent-cast token. EXPORTED because
+ * `__tests__/design/inspiration-section-accents.test.ts` guards it: it
+ * checks that the four decorative identities stay DISTINCT and that every
+ * token named here is really defined in both theme blocks of globals.css.
+ * That is the guard the previous collapse had no equivalent of.
+ *
+ * `ink` is the measured companion token for the icon drawn on the solid
+ * fill (NOTION-LAYER.md accent rule 3 — verify, do not eyeball). `red` has
+ * none: it is SEMANTIC danger, not a cast member, so it keeps its tinted
+ * form and draws the icon in the danger colour itself.
+ */
+export const SECTION_ACCENT: Record<
+  SectionAccent,
+  { fill: string; ink?: string }
 > = {
-  // Neutral is the DEFAULT identity, not blue. A section label is a label;
-  // it does not tell anyone where to click, so it takes the greyscale ladder
-  // and leaves the accent for the one action on the view.
-  blue: {
-    text: "text-[var(--text-muted)]",
-    iconBg: "bg-[var(--surface-hover)]",
-    icon: "text-[var(--text-muted)]",
-    dot: "bg-[var(--text-faint)]",
-  },
-  red: {
-    text: "text-[var(--color-danger)]",
-    iconBg: "bg-[color-mix(in_srgb,var(--color-danger)_14%,transparent)]",
-    icon: "text-[var(--color-danger)]",
-    dot: "bg-[var(--color-danger)]",
-  },
+  orange: { fill: "--accent-marigold", ink: "--accent-marigold-ink" },
+  blue: { fill: "--accent-sky", ink: "--accent-sky-ink" },
+  amber: { fill: "--accent-mocha", ink: "--accent-mocha-ink" },
+  violet: { fill: "--accent-midnight", ink: "--accent-midnight-ink" },
+  red: { fill: "--color-danger" },
 };
-
-/** Remap any accent to its on-palette equivalent (only `red` stays distinct). */
-function resolveAccent(accent: SectionAccent): "blue" | "red" {
-  if (accent === "red") return "red";
-  return "blue";
-}
 
 interface SectionHeaderProps {
   /**
@@ -67,9 +78,18 @@ interface SectionHeaderProps {
 
 /**
  * Unified section header for the Inspiration page. Gives every section a
- * distinct identity via a tinted icon chip (plus, where one is supplied, an
- * accent-colored eyebrow) while keeping the title/description rhythm
- * consistent. With no `eyebrow` the title is the first line of the block.
+ * distinct identity via an accent-filled icon chip while keeping the
+ * title/description rhythm consistent. With no `eyebrow` the title is the
+ * first line of the block.
+ *
+ * The chip is painted with inline `style`, not Tailwind arbitrary values:
+ * Tailwind 3.4 silently compiles `bg-[var(--x)]/NN` to nothing, which is one
+ * of the ways this chip went invisible before. A CSS variable applied
+ * directly cannot fail that way.
+ *
+ * The eyebrow stays on the neutral text ladder. The cast is for SURFACES —
+ * an 11px uppercase label painted marigold would not clear contrast on
+ * paper, and rule 1 keeps accents off type.
  */
 export function SectionHeader({
   eyebrow,
@@ -79,27 +99,32 @@ export function SectionHeader({
   accent,
   meta,
 }: SectionHeaderProps) {
-  const a = ACCENT[resolveAccent(accent)];
+  const a = SECTION_ACCENT[accent];
+  // Solid fill + its measured ink companion for the cast; the semantic
+  // `red` slot has no ink token, so it keeps the 14% tint it always had.
+  const chipStyle = a.ink
+    ? { backgroundColor: `var(${a.fill})`, color: `var(${a.ink})` }
+    : {
+        backgroundColor: `color-mix(in srgb, var(${a.fill}) 14%, transparent)`,
+        color: `var(${a.fill})`,
+      };
   return (
     <div className="flex items-start justify-between gap-4">
       <div className="flex items-start gap-3 min-w-0">
         <span
-          className={cn(
-            "mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-themed",
-            a.iconBg,
-          )}
+          className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-themed"
+          style={chipStyle}
         >
-          <Icon className={cn("h-4 w-4", a.icon)} aria-hidden />
+          <Icon className="h-4 w-4" aria-hidden />
         </span>
         <div className="min-w-0 space-y-1">
           {eyebrow && (
-            <p
-              className={cn(
-                "flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em]",
-                a.text,
-              )}
-            >
-              <span className={cn("h-1.5 w-1.5 rounded-full", a.dot)} aria-hidden />
+            <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">
+              <span
+                className="h-1.5 w-1.5 rounded-full"
+                style={{ backgroundColor: `var(${a.fill})` }}
+                aria-hidden
+              />
               {eyebrow}
             </p>
           )}

@@ -8,6 +8,8 @@ import {
   Trash2,
   ChevronDown,
   ChevronUp,
+  ChevronLeft,
+  ChevronRight,
   Instagram,
 
   AlertCircle,
@@ -712,63 +714,35 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                   ))}
                 </div>
                 {totalPages > 1 && (
-                  <div className="flex items-center justify-center gap-1.5 pt-2">
+                  /* Prev / count / Next, the SAME form <PopularCreatorsSection>
+                     uses. This used to render up to 12 numbered `w-8 h-8`
+                     buttons in a flex row with no `shrink-0`; at 390px, 41
+                     pages' worth of them shrank to 5-10px wide and the digits
+                     overflowed their own capsules. `w-8` is a flex BASIS, not
+                     a floor. Rather than add shrink-0 and overflow a third
+                     pattern onto small screens, this reuses the pager on the
+                     same page that was already correct at 390. */
+                  <div className="flex items-center justify-center gap-3 pt-2">
                     <button
-                        type="button"
+                      type="button"
                       onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                       disabled={safePage <= 1}
-                      className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-themed text-themed-muted hover:text-themed disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                      aria-label="Previous page"
+                      className="shrink-0 rounded-full surface-secondary p-2 text-themed-muted transition-colors hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-40"
                     >
-                      Prev
+                      <ChevronLeft className="h-4 w-4" />
                     </button>
-                    {(() => {
-                      const MAX_VISIBLE = 10;
-                      let start = Math.max(1, safePage - Math.floor(MAX_VISIBLE / 2));
-                      let end = start + MAX_VISIBLE - 1;
-                      if (end > totalPages) {
-                        end = totalPages;
-                        start = Math.max(1, end - MAX_VISIBLE + 1);
-                      }
-                      const pages = Array.from({ length: end - start + 1 }, (_, i) => start + i);
-
-                      return (
-                        <>
-                          {start > 1 && (
-                            <>
-                              <button type="button" onClick={() => setCurrentPage(1)} className="w-8 h-8 text-xs font-medium rounded-lg border border-themed text-themed-muted hover:text-themed transition-colors">1</button>
-                              {start > 2 && <span className="text-xs text-themed-dim px-1">…</span>}
-                            </>
-                          )}
-                          {pages.map((page) => (
-                            <button
-                              type="button"
-                              key={page}
-                              onClick={() => setCurrentPage(page)}
-                              className={`w-8 h-8 text-xs font-medium rounded-lg transition-colors ${
-                                page === safePage
-                                  ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
-                                  : "border border-themed text-themed-muted hover:text-themed"
-                              }`}
-                            >
-                              {page}
-                            </button>
-                          ))}
-                          {end < totalPages && (
-                            <>
-                              {end < totalPages - 1 && <span className="text-xs text-themed-dim px-1">…</span>}
-                              <button type="button" onClick={() => setCurrentPage(totalPages)} className="w-8 h-8 text-xs font-medium rounded-lg border border-themed text-themed-muted hover:text-themed transition-colors">{totalPages}</button>
-                            </>
-                          )}
-                        </>
-                      );
-                    })()}
+                    <span className="text-xs font-medium text-themed-muted tabular-nums">
+                      Page {safePage} of {totalPages}
+                    </span>
                     <button
-                        type="button"
+                      type="button"
                       onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
                       disabled={safePage >= totalPages}
-                      className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-themed text-themed-muted hover:text-themed disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                      aria-label="Next page"
+                      className="shrink-0 rounded-full surface-secondary p-2 text-themed-muted transition-colors hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-40"
                     >
-                      Next
+                      <ChevronRight className="h-4 w-4" />
                     </button>
                   </div>
                 )}
