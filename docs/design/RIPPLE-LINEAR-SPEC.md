@@ -116,10 +116,34 @@ danger   #eb5757 dark / #dc2626 light
 warning  #d99e2b dark / #b45309 light
 ```
 
-Do NOT introduce a second chromatic accent for charts or data viz. Chart series
-use the blue at varying opacity, then the greyscale ladder. If a chart genuinely
-needs categorical colour, use blue → teal → violet at low saturation and say so
-in your report.
+### Charts are the one exception, and this is a RULING, not a preference
+
+**Gauntlet round 4 ruling, 2026-08-23.** The first draft of this spec said chart
+series stay monochrome. That was wrong, and it produced a measurable failure:
+eight tints of one blue gave `--chart-8` at **1.75:1 against white** (invisible
+on a white card) and four series pairs under **1.35:1 from each other**
+(indistinguishable as thin lines).
+
+One hue yields roughly five usable lightness steps above the 3:1 non-text floor.
+Eight is not reachable. The rule and the requirement could not both hold.
+
+**The reference does not follow the monochrome rule either.** Linear's own
+scatter plot uses two clearly different hues, blue and red-orange. The build had
+adopted a discipline stricter than the thing it is measured against, and paid
+legibility for it.
+
+So, explicitly:
+
+- **Blue remains the ONLY accent for ACTIONS.** One filled blue element per
+  view, active nav, focus rings, links. That rule is untouched.
+- **Charts may use additional hues, because their job is different.** A chart
+  encodes categories; it does not signal where to click. Keep them low
+  saturation so they never compete with the action blue: blue first, then teal,
+  then violet, then amber.
+- **Every series must clear 3:1 against its own background** and be
+  distinguishable from its neighbours. Verify by measurement, not by eye.
+- **If five monochrome steps are enough, use five.** Reach for a second hue only
+  when the data genuinely has more categories than that.
 
 ## 3. Type
 
