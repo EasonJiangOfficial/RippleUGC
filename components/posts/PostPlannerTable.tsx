@@ -665,7 +665,7 @@ export function PostPlannerTable({
 
   const visiblePosts: PlannerPost[] = useMemo(() => {
     // Empty drafts (no description, no video, no targets) are NOT hidden —
-    // they're real DB-backed user placeholders created by + New page /
+    // they're real DB-backed user placeholders created by + New row /
     // + Add to status clicks. The user controls their visibility via the
     // row-level X (deleteActionFor returns "delete" → /api/posts/[id]
     // DELETE). isOrphanDraft is still imported so its tests stay green
@@ -751,9 +751,22 @@ export function PostPlannerTable({
     for (const phaseGroup of filtered) {
       for (const brand of phaseGroup.brandGroups) flat.push(...brand.posts);
     }
-    return buildDateSections(sortPostsForMode(flat, sortMode), Date.now(), {
+    const built = buildDateSections(sortPostsForMode(flat, sortMode), Date.now(), {
       preserveOrder: true,
     });
+    // POSTED is an ARCHIVE, and it reads newest-first — "what did I just
+    // ship?" — which is the rule `buildDateSections` documents for itself and
+    // applies whenever it is allowed to order the buckets. The default sort is
+    // now soonest-first (see DEFAULT_PLANNER_SORT_MODE: it is what makes the
+    // bottom "Add row" button land its row at the bottom), and without this
+    // the flip would stand a 139-row archive on its head as a side effect.
+    // "custom" is left alone — that order is the user's own drag order.
+    if (sortMode === "custom") return built;
+    return built.map((section) =>
+      section.key === "posted"
+        ? { ...section, posts: sortPostsForMode(section.posts, "recent") }
+        : section,
+    );
     // `today` re-runs this at local midnight so "Up next" doesn't go stale on
     // a tab left open overnight.
   }, [filtered, sortMode, today]);
@@ -1897,7 +1910,7 @@ export function PostPlannerTable({
    *   4. On error, roll back the optimistic row and toast the user.
    *
    * The two entry points (per-phase "+ Add" footer / placeholder, and
-   * per-brand "+ New page") share this exact orchestration so the UX is
+   * per-brand "+ New row") share this exact orchestration so the UX is
    * identical whichever button the user clicks. The optimistic placeholder
    * carries `creativePhase: NOT_STARTED` so it appears in the correct
    * phase section immediately, matching the server-side default applied
@@ -2071,7 +2084,7 @@ export function PostPlannerTable({
   }, [createDraftPost]);
 
   /**
-   * "+ New page" inside a brand group → create a real DB-backed draft
+   * "+ New row" inside a brand group → create a real DB-backed draft
    * row immediately (optimistic insert + POST /api/posts/draft), then
    * open the slideout in EDIT mode bound to that draft. Closing the
    * slideout without saving leaves the empty draft in place; editing
@@ -2082,16 +2095,24 @@ export function PostPlannerTable({
    */
   const handleNewInBrand = useCallback(
     (campaignId: string, phase: CreativePhase = "NOT_STARTED") => {
-      const scheduled = new Date();
-      scheduled.setHours(9, 0, 0, 0);
+      // Same slot rule as the flat view's "Add row": the first LOCAL hour in
+      // the creative window that no row occupies yet. A hard-coded 09:00
+      // stacked every new row on a slot the daily fill had usually already
+      // taken, and — because groups render soonest-first — dropped it at the
+      // TOP of a group holding any future-dated row, which is the same
+      // broken-position complaint the flat view had.
+      const slot = nextAddRowSlot({
+        today: format(new Date(), "yyyy-MM-dd"),
+        scheduledAtIsos: posts.map((p) => p.scheduledAt),
+      });
       void createDraftRef.current(
         campaignId,
-        scheduled.toISOString(),
+        slot.scheduledAt,
         QUICK_ADD_SLOT,
         phase,
       );
     },
-    [],
+    [posts],
   );
 
   /**
@@ -2520,7 +2541,15 @@ function PhaseSection({
             transition={{ duration: 0.18, ease: "easeOut" }}
             className="overflow-hidden"
           >
-            <div className="pl-5 py-2 space-y-4">
+            {/* Inter-group rhythm. `space-y-4` put 16px between the end of
+                one brand group (its "+ New row" line) and the next group's
+                chip, and with six or seven groups in a status that repeated
+                band is what stopped the planner reading as a dense table
+                (owner, 2026-08-20: "in organzied view, theres weird gaps
+                between the table rows"). The ROWS are untouched — the 44px
+                row is a standing ruling — this only tightens the space
+                AROUND the groups. */}
+            <div className="pl-5 py-1 space-y-1.5">
               <SortableContext
                 items={sortableIds as string[]}
                 strategy={verticalListSortingStrategy}
@@ -2792,16 +2821,27 @@ function BrandTable({
                 );
               })()}
 
+              {/* Quiet, LEFT-aligned and tight to the rows it appends to.
+                  It used to be a full-width centred band with 8px above and
+                  16px below it, so every group ended in ~54px of near-empty
+                  space. `!mt-1` halves the wrapper's `space-y-2` gap (the plain
+                  utility loses to `space-y-*`, which also writes margin-top) and
+                  `py-0.5` takes the control itself from 30px to 22px.
+
+                  COPY: "New page" was Notion's noun, not ours. This creates a
+                  planner ROW — no video, no targets — which is the same thing
+                  the flat view's "Add row" makes, and `EmptyStatusRow`'s own
+                  docblock already argues why "row" is the honest word. */}
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   onNewInBrand(seedCampaignId, phase);
                 }}
-                className="w-full flex min-h-11 sm:min-h-0 items-center justify-center gap-1.5 px-2.5 py-1.5 text-[12px] text-themed-dim hover:text-[var(--link)] hover:bg-[var(--surface-hover)] transition-colors rounded-md"
+                className="!mt-1 w-full flex min-h-11 sm:min-h-0 items-center justify-start gap-1.5 px-3 py-0.5 text-[12px] text-themed-dim hover:text-[var(--link)] hover:bg-[var(--surface-hover)] transition-colors rounded-md"
               >
                 <Plus className="w-3.5 h-3.5" />
-                New page
+                New row
               </button>
             </div>
           </motion.div>
