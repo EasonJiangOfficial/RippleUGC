@@ -10,6 +10,10 @@ import {
 } from './helpers';
 
 test.describe('Authentication', () => {
+  // This whole file exercises the signed-OUT paths, so it must not inherit the
+  // suite-wide storage state from the `setup` project.
+  test.use({ storageState: { cookies: [], origins: [] } });
+
   test('register new account — lands on verify step', async ({ page }) => {
     const email = uniqueEmail();
     await register(page, email, TEST_USER_PASSWORD, TEST_USER_NAME);

@@ -21,6 +21,10 @@ async function expectRedirectToLogin(page: import('@playwright/test').Page, path
 }
 
 test.describe('Security — Unauthenticated access', () => {
+  // This whole file exercises the signed-OUT paths, so it must not inherit the
+  // suite-wide storage state from the `setup` project.
+  test.use({ storageState: { cookies: [], origins: [] } });
+
   test('accessing /dashboard without auth redirects to login', async ({ page }) => {
     await page.goto('/dashboard');
 

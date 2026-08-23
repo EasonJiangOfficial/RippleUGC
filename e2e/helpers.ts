@@ -7,6 +7,13 @@ export const TEST_USER_PASSWORD = process.env.TEST_USER_PASSWORD || 'TestPasswor
 export const TEST_USER_NAME = process.env.TEST_USER_NAME || 'E2E Test User';
 export const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
 
+/**
+ * Where the `setup` project parks the signed-in browser state so every other
+ * spec can reuse it instead of signing in again. See e2e/auth.setup.ts for the
+ * rate limit that makes this mandatory rather than an optimisation.
+ */
+export const STORAGE_STATE = 'e2e/.auth/user.json';
+
 // ─── Unique email generator for registration tests ─────────────────────────
 
 export function uniqueEmail(): string {
@@ -70,6 +77,15 @@ export async function login(
    */
   landOn: string | null = '/dashboard',
 ): Promise<void> {
+  // Already signed in? Then do NOT sign in again. Every call that reaches the
+  // form spends one of the ten attempts `lib/auth/credentials.ts` allows per
+  // email per 15 minutes, and the suite has 82 tests. With the `setup`
+  // project's storage state loaded this returns on the first navigation and
+  // costs nothing; with it cleared, the real sign-in below runs as normal.
+  if (landOn) {
+    await page.goto(landOn);
+    if (!new URL(page.url()).pathname.startsWith('/login')) return;
+  }
   await page.goto(landOn ? `/login?callbackUrl=${encodeURIComponent(landOn)}` : '/login');
   await page.locator('input[type="email"]').fill(email);
   await page.locator('input[type="password"]').fill(password);
