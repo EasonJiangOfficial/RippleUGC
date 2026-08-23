@@ -36,16 +36,38 @@ const EMPTY_STATE: ComposerState = {
 };
 
 describe("the clips step exists only when the creator can hand off", () => {
-  it("Plan gains it, between reference and caption", () => {
+  it("Plan gains it, between reference and the finished-video step", () => {
     expect(
       stepsForPath("plan", { ...MANY_CAMPAIGNS, autoEditingAvailable: true }),
-    ).toEqual(["campaign", "reference", "clips", "caption", "platforms", "schedule"]);
+    ).toEqual([
+      "campaign",
+      "reference",
+      "clips",
+      "finished",
+      "caption",
+      "platforms",
+      "schedule",
+    ]);
   });
 
-  it("Plan without auto editing is EXACTLY today's flow", () => {
+  /**
+   * ⚠️ RETARGETED 2026-08-23, NOT WEAKENED. "Today's flow" gained a step for
+   * everyone — `finished`, the second material step the owner asked for:
+   * *"have two separate steps … Both of them should be there though"*. What
+   * this test guards is unchanged and still exact: a creator who cannot hand
+   * off never sees `clips`.
+   */
+  it("Plan without auto editing keeps the finished step and loses ONLY clips", () => {
     expect(
       stepsForPath("plan", { ...MANY_CAMPAIGNS, autoEditingAvailable: false }),
-    ).toEqual(["campaign", "reference", "caption", "platforms", "schedule"]);
+    ).toEqual([
+      "campaign",
+      "reference",
+      "finished",
+      "caption",
+      "platforms",
+      "schedule",
+    ]);
   });
 
   it("omitting the flag entirely is the same as off — no surprise step", () => {
@@ -63,13 +85,21 @@ describe("the clips step exists only when the creator can hand off", () => {
   it("composes with the campaign step being dropped", () => {
     expect(
       stepsForPath("plan", { campaignCount: 1, autoEditingAvailable: true }),
-    ).toEqual(["reference", "clips", "caption", "platforms", "schedule"]);
+).toEqual([
+      "reference",
+      "clips",
+      "finished",
+      "caption",
+      "platforms",
+      "schedule",
+    ]);
   });
 
-  it("reference leads into it, and it leads into caption", () => {
+  it("reference leads into it, and it leads into the finished-video step", () => {
     const opts = { ...MANY_CAMPAIGNS, autoEditingAvailable: true };
     expect(nextStep("plan", "reference", opts)).toBe("clips");
-    expect(nextStep("plan", "clips", opts)).toBe("caption");
+    expect(nextStep("plan", "clips", opts)).toBe("finished");
+    expect(nextStep("plan", "finished", opts)).toBe("caption");
   });
 });
 
@@ -82,12 +112,18 @@ describe("the clips step never blocks", () => {
 
 describe("it has its own copy, and the copy names the editor's job", () => {
   it("titles and hints are present", () => {
-    expect(COMPOSER_STEP_TITLES.clips).toBe("Hand your editor the clips");
+    expect(COMPOSER_STEP_TITLES.clips).toBe("Clips for your editor");
     expect(COMPOSER_STEP_HINTS.clips).toContain("raw footage");
+    // Owner: *"Uploading videos and clips for the editor is optional for the
+    // planning flow"*. The copy has to say so, on the step itself.
+    expect(COMPOSER_STEP_HINTS.clips).toContain("Optional");
+    expect(COMPOSER_STEP_HINTS.clips).toContain("skip");
   });
 
   it("no em dashes in the user-facing copy", () => {
     expect(COMPOSER_STEP_TITLES.clips).not.toContain("—");
     expect(COMPOSER_STEP_HINTS.clips).not.toContain("—");
+    expect(COMPOSER_STEP_TITLES.finished).not.toContain("—");
+    expect(COMPOSER_STEP_HINTS.finished).not.toContain("—");
   });
 });

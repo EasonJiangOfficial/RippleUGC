@@ -361,7 +361,7 @@ describe("results — partial failure is the normal case", () => {
         ]),
       ),
     ).toBe(
-      "All 2 are in your planner. Add the footage on each row when you have it.",
+      "All 2 are in your planner. Add the footage on each one when you have it.",
     );
   });
 });

@@ -87,7 +87,7 @@ type Params = { params: Promise<{ id: string }> };
 const REFUSALS: Record<string, { status: number; error: string }> = {
   SKIPPED_NO_VIDEO: {
     status: 409,
-    error: "Attach a video to this row before sharing a review link.",
+    error: "Attach a video before sharing a review link.",
   },
   SKIPPED_SWITCHED_OFF: {
     status: 409,
@@ -110,7 +110,7 @@ const REFUSALS: Record<string, { status: number; error: string }> = {
   // and KEEPs it, so "try again" is the honest instruction, not a placeholder.
   SKIPPED_RACE: {
     status: 409,
-    error: "Something else updated this row just now — try again.",
+    error: "Something else updated this video just now — try again.",
   },
 };
 
@@ -158,7 +158,7 @@ async function postHandler(_req: NextRequest, { params }: Params) {
 
   const refusal = REFUSALS[result.outcome] ?? {
     status: 409,
-    error: "Couldn't generate a review link for this row.",
+    error: "Couldn't generate a review link for this video.",
   };
   return NextResponse.json(
     { error: refusal.error, outcome: result.outcome },

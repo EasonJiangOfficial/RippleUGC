@@ -250,10 +250,14 @@ describe("neither the one-campaign nor the no-campaign creator is trapped", () =
     // friction, not a decision.
     expect(stepHeading()).toBe("Start from a reference");
     expect(screen.queryByRole("radiogroup", { name: "Campaign" })).toBeNull();
-    expect(screen.getByText("1/4")).toBeTruthy();
+    // ⚠️ 1/5 SINCE 2026-08-23, not 1/4. The Plan path gained an optional
+    // finished-video step, so the rail and the counter had to move with it on
+    // EVERY branch. Pinned exactly, because a stale counter is the defect.
+    expect(screen.getByText("1/5")).toBeTruthy();
 
     // …and the flow is still SCOPED: the campaign's defaults seeded.
-    await user.click(continueButton());
+    await user.click(continueButton()); // → finished
+    await user.click(continueButton()); // → caption
     expect(
       (screen.getByLabelText("Hashtags") as HTMLInputElement).value,
     ).toBe("#glowskincare #grwm");
@@ -270,6 +274,7 @@ describe("neither the one-campaign nor the no-campaign creator is trapped", () =
     // a dead end, so there isn't one.
     expect(continueButton().hasAttribute("disabled")).toBe(false);
 
+    await user.click(continueButton()); // → finished
     await user.click(continueButton()); // → caption
     await user.click(continueButton()); // → platforms
     expect(stepHeading()).toBe("Where should it post?");
@@ -308,6 +313,7 @@ describe("caption and hashtags are ONE step", () => {
     await choosePath(user, "Plan");
     await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
     await user.click(continueButton()); // → reference
+    await user.click(continueButton()); // → finished
     await user.click(continueButton()); // → caption + hashtags
 
     expect(stepHeading()).toBe("What does this post say?");
@@ -320,15 +326,23 @@ describe("caption and hashtags are ONE step", () => {
     expect(stepHeading()).toBe("Where should it post?");
   });
 
-  it("the whole Plan flow is five screens, and hashtags is not one of them", async () => {
+  /**
+   * ⚠️ SIX SCREENS SINCE 2026-08-23, not five. The Plan path gained an optional
+   * finished-video step — owner: *"Also have two separate steps for uploading
+   * clips … and then also a final video upload"*. This creator has no editor,
+   * so `clips` is not in their flow and `finished` is. The list is still
+   * EXACT: what this test guards is that hashtags never gets a screen of its
+   * own, and that nothing else has quietly appeared either.
+   */
+  it("the whole Plan flow is six screens, and hashtags is not one of them", async () => {
     const user = userEvent.setup();
     renderComposer(TWO);
     await choosePath(user, "Plan");
     const seen: string[] = [];
     await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 5; i++) {
       seen.push(stepHeading()!);
-      if (i === 3) {
+      if (i === 4) {
         // platforms blocks until an account is picked
         await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
       }
@@ -338,11 +352,14 @@ describe("caption and hashtags are ONE step", () => {
     expect(seen).toEqual([
       "Which campaign is this for?",
       "Start from a reference",
+      "Videos that are already finished",
       "What does this post say?",
       "Where should it post?",
       "When should it go out?",
     ]);
     expect(seen).not.toContain("Add hashtags");
+    // The rail agrees with the walk on every branch.
+    expect(screen.getByText("6/6")).toBeTruthy();
   });
 });
 
@@ -353,6 +370,7 @@ describe("the platforms step keeps the accounts and loses the campaign control",
     await choosePath(user, "Plan");
     await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
     await user.click(continueButton()); // → reference
+    await user.click(continueButton()); // → finished
     await user.click(continueButton()); // → caption
     await user.click(continueButton()); // → platforms
 
@@ -369,9 +387,10 @@ describe("the platforms step keeps the accounts and loses the campaign control",
     renderComposer(TWO);
     await choosePath(user, "Plan");
     await user.click(screen.getByRole("radio", { name: /Northbound Coffee/ }));
-    await user.click(continueButton());
-    await user.click(continueButton());
-    await user.click(continueButton());
+    await user.click(continueButton()); // → reference
+    await user.click(continueButton()); // → finished
+    await user.click(continueButton()); // → caption
+    await user.click(continueButton()); // → platforms
 
     expect(screen.getByRole("button", { name: /@north\.bound/ })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /@sunnyhaul/ })).toBeNull();
@@ -386,6 +405,7 @@ describe("campaign default hashtags still seed, and still never overwrite typing
     await choosePath(user, "Plan");
     await user.click(screen.getByRole("radio", { name: campaignName }));
     await user.click(continueButton()); // → reference
+    await user.click(continueButton()); // → finished
     await user.click(continueButton()); // → caption
   }
 
@@ -407,11 +427,13 @@ describe("campaign default hashtags still seed, and still never overwrite typing
     fireEvent.change(box, { target: { value: "#mine #only" } });
 
     // Back to step ① and switch campaigns — the seeding effect re-runs.
+    await user.click(screen.getByRole("button", { name: /Back/ })); // → finished
     await user.click(screen.getByRole("button", { name: /Back/ })); // → reference
     await user.click(screen.getByRole("button", { name: /Back/ })); // → campaign
     await user.click(screen.getByRole("radio", { name: /Northbound Coffee/ }));
-    await user.click(continueButton());
-    await user.click(continueButton());
+    await user.click(continueButton()); // → reference
+    await user.click(continueButton()); // → finished
+    await user.click(continueButton()); // → caption
 
     expect(
       (screen.getByLabelText("Hashtags") as HTMLInputElement).value,
@@ -428,6 +450,7 @@ describe("campaign default hashtags still seed, and still never overwrite typing
     await choosePath(user, "Plan");
     await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
     await user.click(continueButton()); // → reference
+    await user.click(continueButton()); // → finished
     await user.click(continueButton()); // → caption
     await user.click(continueButton()); // → platforms
     await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
@@ -443,6 +466,7 @@ describe("campaign default hashtags still seed, and still never overwrite typing
 
     await choosePath(user, "Plan");
     await user.click(continueButton()); // campaign is remembered → reference
+    await user.click(continueButton()); // → finished
     await user.click(continueButton()); // → caption
     expect(
       (screen.getByLabelText("Hashtags") as HTMLInputElement).value,
@@ -457,13 +481,15 @@ describe("campaign default hashtags still seed, and still never overwrite typing
       (screen.getByLabelText("Hashtags") as HTMLInputElement).value,
     ).toBe("#glowskincare #grwm");
 
-    await user.click(screen.getByRole("button", { name: /Back/ }));
-    await user.click(screen.getByRole("button", { name: /Back/ }));
+    await user.click(screen.getByRole("button", { name: /Back/ })); // → finished
+    await user.click(screen.getByRole("button", { name: /Back/ })); // → reference
+    await user.click(screen.getByRole("button", { name: /Back/ })); // → campaign
     // Northbound has no defaults — leaving Glow's tags behind would silently
     // publish the wrong campaign's hashtags.
     await user.click(screen.getByRole("radio", { name: /Northbound Coffee/ }));
-    await user.click(continueButton());
-    await user.click(continueButton());
+    await user.click(continueButton()); // → reference
+    await user.click(continueButton()); // → finished
+    await user.click(continueButton()); // → caption
 
     expect((screen.getByLabelText("Hashtags") as HTMLInputElement).value).toBe("");
   });

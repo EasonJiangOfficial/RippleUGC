@@ -22,7 +22,9 @@ const read = (p: string) => readFileSync(join(process.cwd(), p), "utf8");
 
 const composer = read("components/posts/composer/NewVideoComposer.tsx");
 const page = read("app/posts/create/page.tsx");
-const sourceScreen = read("components/posts/composer/BatchSourceScreen.tsx");
+const finishedScreen = read(
+  "components/posts/composer/BatchFinishedScreen.tsx",
+);
 
 /** The prop names an interface declares, in whichever file holds it. */
 function declaredProps(
@@ -66,40 +68,39 @@ describe("app/posts/create/page.tsx forwards every composer prop", () => {
 /**
  * ⛳ THE SAME HAZARD, ONE LEVEL DOWN.
  *
- * ⚠️ RETARGETED 2026-08-23 FROM `BatchPlanPanel` TO `BatchSourceScreen`, and
- * the move is the point rather than a rename. The composer used to route the
- * Plan count screen's third card ("Videos I already have") into
- * `BatchPlanPanel`. That card is gone: the batch answers were merged into one
- * and the panel's staging screen is now a step BODY inside the merged material
- * step (see `autoEditing` in the composer). So the call site this guard has to
- * watch moved with it.
+ * ⚠️ RETARGETED TWICE, and each move is the point rather than a rename.
+ * `BatchPlanPanel` → `BatchSourceScreen` (2026-08-23 morning) when the Plan
+ * count screen's third card was merged away and the panel's staging screen
+ * became a step body. Then `BatchSourceScreen` → `BatchFinishedScreen`
+ * (2026-08-23) when the merged material step SPLIT into two — `clips` for the
+ * footage an editor cuts, `finished` for the cuts that are already done.
+ * `BatchSourceScreen` makes its videos out of the files it is given, which
+ * cannot express "this video has clips, that one is already cut, this one is
+ * empty"; `BatchFinishedScreen` attaches a cut to a video the count screen
+ * already planned. The composer's call site moved with it.
  *
  * The hazard did not change. `NewVideoComposer` re-spells the screen's props
  * field by field the same way the page re-spells its own, so a prop the screen
  * starts requiring stops at that mapping and the screen renders with it
  * undefined. `blocked` is the one that matters here: undefined would read as
  * "nothing is wrong" and let a refused batch walk to the run.
- *
- * `onNext` is excluded on purpose and it is a real answer, not a forgotten
- * field: its ABSENCE is what tells the screen it is a step body, so it renders
- * neither its own header nor its own footer and the composer's single heading
- * and single Continue stand. Passing it here would print both twice. See
- * `BatchSourceScreenProps`.
  */
-describe("NewVideoComposer forwards every BatchSourceScreen prop", () => {
+describe("NewVideoComposer forwards every BatchFinishedScreen prop", () => {
   it("declares the ones the screen cannot work without", () => {
-    const props = declaredProps(sourceScreen, "BatchSourceScreenProps");
-    expect(props).toContain("items");
+    const props = declaredProps(finishedScreen, "BatchFinishedScreenProps");
+    expect(props).toContain("videos");
+    expect(props).toContain("finished");
     expect(props).toContain("blocked");
     expect(props).toContain("onAddFiles");
     expect(props).toContain("onScan");
   });
 
   it("names each declared prop at the call site", () => {
-    const jsx = callSite(composer, "BatchSourceScreen");
-    const missing = declaredProps(sourceScreen, "BatchSourceScreenProps").filter(
-      (p) => p !== "onNext" && !jsx.includes(`${p}=`),
-    );
+    const jsx = callSite(composer, "BatchFinishedScreen");
+    const missing = declaredProps(
+      finishedScreen,
+      "BatchFinishedScreenProps",
+    ).filter((p) => !jsx.includes(`${p}=`));
     expect(missing).toEqual([]);
   });
 });

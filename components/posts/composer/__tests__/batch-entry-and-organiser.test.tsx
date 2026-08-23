@@ -220,14 +220,49 @@ const advance = () =>
 const videoFile = (name: string) =>
   new File(["x"], name, { type: "video/mp4" });
 
+/**
+ * ⛳ THE PLAN BATCH ASKS FOR A NUMBER — owner, 2026-08-23: *"If it's disabled I
+ * should be able to continue"*. The videos come from this answer, not from what
+ * happened to be uploaded, which is what makes both material steps skippable.
+ * The Post batch does NOT ask: there the files ARE the posts.
+ */
 async function enter(
   user: ReturnType<typeof userEvent.setup>,
   path: "Post" | "Plan",
   count: "Just one" | "Many at once",
+  planned = 2,
 ) {
   renderComposer();
   await user.click(screen.getByRole("button", { name: new RegExp(`^${path}`) }));
   await user.click(screen.getByRole("button", { name: new RegExp(`^${count}`) }));
+  if (path === "Plan" && count === "Many at once") {
+    fireEvent.change(screen.getByLabelText("How many videos?"), {
+      target: { value: String(planned) },
+    });
+    await user.click(screen.getByTestId("composer-plan-count-continue"));
+  }
+}
+
+/** Plan → Many at once → past the reference step, standing on `clips`. */
+async function toClips(
+  user: ReturnType<typeof userEvent.setup>,
+  planned = 2,
+) {
+  await enter(user, "Plan", "Many at once", planned);
+  await user.click(advance());
+}
+
+/** …and one step further, standing on `finished`. */
+async function toFinished(
+  user: ReturnType<typeof userEvent.setup>,
+  planned = 2,
+  withEditor = true,
+) {
+  await enter(user, "Plan", "Many at once", planned);
+  await user.click(advance()); // reference -> clips (or straight to finished)
+  // A creator with no editor has NO clips step at all, so `reference` already
+  // led here. That absence is the standing rule, enforced in the step list.
+  if (withEditor) await user.click(advance());
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -248,6 +283,56 @@ describe("the count screen is on BOTH paths", () => {
     expect(heading()).toBe("How many are you planning?");
     expect(screen.getByRole("button", { name: /^Just one/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Many at once/ })).toBeTruthy();
+  });
+
+  /**
+   * ⛳ THE QUESTION THAT REPLACED A BLOCKED BUTTON.
+   *
+   * Continue was disabled on the material step with *"Add at least one video,
+   * or make a row to fill in later"*, and the videos came ONLY from what was
+   * staged — so enabling the button would have shipped a batch of zero. The
+   * screen already said "How many are you planning?" and then never asked.
+   */
+  it("the Plan batch answer asks for a real number", async () => {
+    const user = userEvent.setup();
+    renderComposer();
+    await user.click(screen.getByRole("button", { name: /^Plan/ }));
+    await user.click(screen.getByRole("button", { name: /^Many at once/ }));
+
+    const field = screen.getByLabelText("How many videos?") as HTMLInputElement;
+    expect(field.type).toBe("number");
+    // Bounded by the hand-off ceiling for a creator who HAS an editor, so the
+    // count can never plan more videos than the clips step can organise.
+    expect(field.max).toBe("10");
+
+    fireEvent.change(field, { target: { value: "4" } });
+    await user.click(screen.getByTestId("composer-plan-count-continue"));
+    await user.click(advance()); // reference -> clips
+
+    // Four videos, before a single file has been chosen.
+    for (const n of [1, 2, 3, 4]) {
+      expect(screen.getByTestId(`batch-video-video-${n}`)).toBeTruthy();
+    }
+    expect(screen.queryByTestId("batch-video-video-5")).toBeNull();
+  });
+
+  it("the Post batch answer does NOT ask — the files are the posts", async () => {
+    const user = userEvent.setup();
+    renderComposer();
+    await user.click(screen.getByRole("button", { name: /^Post/ }));
+    await user.click(screen.getByRole("button", { name: /^Many at once/ }));
+    expect(screen.queryByLabelText("How many videos?")).toBeNull();
+    expect(heading()).toBe("Add your videos");
+  });
+
+  it("Back from the number question returns to the two answers", async () => {
+    const user = userEvent.setup();
+    renderComposer();
+    await user.click(screen.getByRole("button", { name: /^Plan/ }));
+    await user.click(screen.getByRole("button", { name: /^Many at once/ }));
+    await user.click(screen.getByRole("button", { name: /Back/ }));
+    expect(screen.getByRole("button", { name: /^Just one/ })).toBeTruthy();
+    expect(screen.queryByLabelText("How many videos?")).toBeNull();
   });
 
   it("Back from the count screen returns to the fork", async () => {
@@ -289,40 +374,91 @@ describe('"Many at once" opens the right screen per path', () => {
     expect(screen.queryByTestId("composer-final-video-area")).toBeNull();
   });
 
-  it("Plan opens the organiser board", async () => {
+  it("Plan opens the organiser board, already holding the videos that were asked for", async () => {
     const user = userEvent.setup();
-    await enter(user, "Plan", "Many at once");
-    // The organiser is the batch's clips step, so it is reached from the
-    // reference step.
-    await user.click(advance());
-    expect(heading()).toBe("Sort your material into videos");
+    await toClips(user, 3);
+    expect(heading()).toBe("Sort your clips into videos");
     expect(screen.getByTestId("batch-organise")).toBeTruthy();
     expect(screen.queryByTestId("clips-handoff-panel")).toBeNull();
+    // ⛳ THE BOARD IS NOT EMPTY. The count screen made these, so there is
+    // nothing to build before the step can be walked past.
+    expect(screen.getByTestId("batch-video-video-3")).toBeTruthy();
+    expect(screen.queryByTestId("batch-organise-empty")).toBeNull();
+  });
+
+  /**
+   * ⛳ TWO STEPS, NOT ONE STEP WITH A TOGGLE. Owner, 2026-08-23: *"have two
+   * separate steps for uploading clips for sending to the editor for the video
+   * and then also a final video upload. They should not be a part of the same
+   * step. Both of them should be there though and both of them should be
+   * optional."*
+   */
+  it("Plan walks clips THEN finished videos, and neither carries a toggle", async () => {
+    const user = userEvent.setup();
+    await toClips(user);
+    expect(heading()).toBe("Sort your clips into videos");
+    // The switch that used to fork this one step is gone: the step you are on
+    // says which kind of material you are adding.
+    expect(screen.queryByTestId("composer-batch-auto-editing")).toBeNull();
+
+    await user.click(advance());
+    expect(heading()).toBe("Videos that are already finished");
+    expect(screen.getByTestId("batch-finished")).toBeTruthy();
+    expect(screen.queryByTestId("batch-organise")).toBeNull();
+    expect(screen.queryByTestId("composer-batch-auto-editing")).toBeNull();
+
+    await user.click(advance());
+    expect(heading()).toBe("What does this post say?");
+  });
+
+  /** Both of them say it in the first five words, before anyone goes hunting
+   *  for files they do not have. */
+  it("both material steps say plainly that they can be skipped", async () => {
+    const user = userEvent.setup();
+    await toClips(user);
+    expect(document.body.textContent).toContain(
+      "Optional, so you can skip this. Drop everything you shot",
+    );
+    await user.click(advance());
+    expect(document.body.textContent).toContain(
+      "Optional, so you can skip this. Add the cuts that are already done.",
+    );
   });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
 describe("the organiser: one clip, one video", () => {
-  async function toOrganiser(user: ReturnType<typeof userEvent.setup>) {
-    await enter(user, "Plan", "Many at once");
-    await user.click(advance());
+  async function toOrganiser(
+    user: ReturnType<typeof userEvent.setup>,
+    planned = 2,
+  ) {
+    await toClips(user, planned);
     const input = screen.getByTestId("batch-organise-input");
     fireEvent.change(input, {
       target: { files: [videoFile("a.mp4"), videoFile("b.mp4")] },
     });
   }
 
-  it("dropped files land unassigned, and a new video starts empty", async () => {
+  it("dropped files land unassigned, and every planned video starts empty", async () => {
     const user = userEvent.setup();
     await toOrganiser(user);
     expect(screen.getByTestId("batch-unassigned").textContent).toContain(
       "2 of 2",
     );
-    expect(screen.getByTestId("batch-organise-empty")).toBeTruthy();
-
-    await user.click(screen.getByTestId("batch-organise-new-video"));
-    expect(screen.getByTestId("batch-video-video-1")).toBeTruthy();
+    // ⚠️ RETARGETED, NOT WEAKENED. This used to assert the board's EMPTY state
+    // and then press "New video" to make the first one. The count screen makes
+    // them now, so the empty state is unreachable in a batch and what has to
+    // be true instead is that the planned videos are there and unfilled.
     expect(screen.getByTestId("batch-video-video-1").textContent).toContain(
+      "Nothing in this one yet",
+    );
+    expect(screen.getByTestId("batch-video-video-2").textContent).toContain(
+      "Nothing in this one yet",
+    );
+
+    // "New video" still plans one more, on top of the count.
+    await user.click(screen.getByTestId("batch-organise-new-video"));
+    expect(screen.getByTestId("batch-video-video-3").textContent).toContain(
       "Nothing in this one yet",
     );
   });
@@ -330,8 +466,6 @@ describe("the organiser: one clip, one video", () => {
   it("a clip assigned to a second video leaves the first", async () => {
     const user = userEvent.setup();
     await toOrganiser(user);
-    await user.click(screen.getByTestId("batch-organise-new-video"));
-    await user.click(screen.getByTestId("batch-organise-new-video"));
 
     const select = () =>
       screen.getByTestId("batch-assign-staged-1") as HTMLSelectElement;
@@ -357,7 +491,6 @@ describe("the organiser: one clip, one video", () => {
   it("deleting a video returns its material to the pile", async () => {
     const user = userEvent.setup();
     await toOrganiser(user);
-    await user.click(screen.getByTestId("batch-organise-new-video"));
     fireEvent.change(screen.getByTestId("batch-assign-staged-1"), {
       target: { value: "video-1" },
     });
@@ -369,6 +502,26 @@ describe("the organiser: one clip, one video", () => {
     expect(screen.getByTestId("batch-unassigned").textContent).toContain(
       "2 of 2",
     );
+  });
+
+  /**
+   * ⛳ NEVER DOWN TO ZERO, and that is what keeps Continue unblocked.
+   *
+   * The board IS the batch, so an empty board is a batch of nothing — the exact
+   * state the count screen exists to make impossible. A control you cannot
+   * press beats a gate you can walk into and then have to read your way out of.
+   */
+  it("the last planned video cannot be deleted", async () => {
+    const user = userEvent.setup();
+    await toOrganiser(user);
+    await user.click(screen.getByRole("button", { name: /Delete video 2/ }));
+    expect(screen.queryByTestId("batch-video-video-2")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: /Delete video 1/ }));
+    // Still there, and Continue is still live.
+    expect(screen.getByTestId("batch-video-video-1")).toBeTruthy();
+    expect(screen.queryByTestId("batch-organise-blocked")).toBeNull();
+    expect(advance()).not.toBeDisabled();
   });
 });
 
@@ -386,18 +539,15 @@ describe("⛳ the whole batch is refused as ONE thing, before anything exists", 
    */
   it("a video with no clips in it no longer blocks the step", async () => {
     const user = userEvent.setup();
-    await enter(user, "Plan", "Many at once");
-    await user.click(advance());
+    await toClips(user, 2);
     fireEvent.change(screen.getByTestId("batch-organise-input"), {
       target: { files: [videoFile("a.mp4")] },
     });
-    await user.click(screen.getByTestId("batch-organise-new-video"));
-    await user.click(screen.getByTestId("batch-organise-new-video"));
     fireEvent.change(screen.getByTestId("batch-assign-staged-1"), {
       target: { value: "video-1" },
     });
 
-    // video-2 is empty and that is now a planned row, not a mistake.
+    // video-2 is empty and that is now a planned video, not a mistake.
     expect(screen.queryByTestId("batch-organise-blocked")).toBeNull();
     expect((advance() as HTMLButtonElement).disabled).toBe(false);
     expect(document.body.textContent).not.toContain("no clips in it");
@@ -524,36 +674,94 @@ describe("the Post batch run", () => {
 
 // ═══════════════════════════════════════════════════════════════════════════
 describe("the Plan batch run", () => {
-  it("creates a row per board video, uploads its clips, and hands the batch off", async () => {
+  it("creates one planned video per board video, uploads its clips, and hands the batch off", async () => {
     const user = userEvent.setup();
-    await enter(user, "Plan", "Many at once");
-    await user.click(advance()); // reference → organiser
+    await toClips(user, 2);
     fireEvent.change(screen.getByTestId("batch-organise-input"), {
       target: { files: [videoFile("a.mp4"), videoFile("b.mp4")] },
     });
-    await user.click(screen.getByTestId("batch-organise-new-video"));
     fireEvent.change(screen.getByTestId("batch-assign-staged-1"), {
       target: { value: "video-1" },
     });
     fireEvent.change(screen.getByTestId("batch-assign-staged-2"), {
-      target: { value: "video-1" },
+      target: { value: "video-2" },
     });
 
+    await user.click(advance()); // → finished
     await user.click(advance()); // → caption
     await user.click(advance()); // → platforms
     await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
     await user.click(advance()); // → schedule
-    await user.click(screen.getByRole("button", { name: /Send 1 video to Mia/ }));
+    // Every video is going to the editor, so the button may name them.
+    await user.click(screen.getByRole("button", { name: /Send 2 videos to Mia/ }));
 
     await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());
     expect(uploadEditAssetFile).toHaveBeenCalledTimes(2);
     const handoff = fetchMock.mock.calls.filter((c) =>
       String((c[1] as RequestInit)?.body ?? "").includes("HAND_OFF"),
     );
-    expect(handoff).toHaveLength(1);
+    expect(handoff).toHaveLength(2);
     expect(screen.getByTestId("batch-results-line").textContent).toContain(
       "sent to your editor",
     );
+  });
+
+  /**
+   * ⛳ THE MIX THE TWO STEPS EXIST FOR, END TO END.
+   *
+   * Owner, 2026-08-23: two separate steps, both optional, both always there.
+   * One toggle could only ever answer for the WHOLE batch, so this — clips on
+   * one video, a finished cut on another, a third still to film — was not
+   * expressible before the split. This is the case that proves it is now.
+   */
+  it("⛳ one video with clips, one already cut, one still to film", async () => {
+    const user = userEvent.setup();
+    await toClips(user, 3);
+    fireEvent.change(screen.getByTestId("batch-organise-input"), {
+      target: { files: [videoFile("raw.mp4")] },
+    });
+    fireEvent.change(screen.getByTestId("batch-assign-staged-1"), {
+      target: { value: "video-1" },
+    });
+
+    await user.click(advance()); // → finished
+    fireEvent.change(screen.getByTestId("batch-finished-file-input"), {
+      target: { files: [videoFile("done.mp4")] },
+    });
+    // ⛳ IT SKIPPED video-1. That one already carries clips and is going to
+    // the editor, so it is not an empty slot; the cut landed on video-2.
+    expect(screen.getByTestId("batch-finished-video-1").textContent).toContain(
+      "Nothing added yet",
+    );
+    expect(screen.getByTestId("batch-finished-video-2").textContent).toContain(
+      "done.mp4",
+    );
+    expect(screen.getByTestId("batch-finished-video-3").textContent).toContain(
+      "Nothing added yet",
+    );
+
+    await user.click(advance()); // → caption
+    await user.click(advance()); // → platforms
+    await user.click(advance()); // → schedule
+    // A MIXED batch never promises the editor on the button: only some of
+    // these are going there.
+    expect(advance().textContent).toContain("Schedule 3 videos");
+    await user.click(advance());
+
+    await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());
+    const items = fetchMock.mock.calls
+      .filter((c) => String(c[0]) === "/api/posts/batch-plan")
+      .map((c) => JSON.parse(String((c[1] as RequestInit).body)).items[0]);
+    expect(items).toHaveLength(3);
+    // The finished cut became a real videoId on its row; the other two did not.
+    expect(items.filter((i) => i.videoId !== undefined)).toHaveLength(1);
+    // Exactly ONE video had clips, so exactly one hand-off.
+    expect(
+      fetchMock.mock.calls.filter((c) =>
+        String((c[1] as RequestInit)?.body ?? "").includes("HAND_OFF"),
+      ),
+    ).toHaveLength(1);
+    expect(uploadEditAssetFile).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -613,7 +821,9 @@ describe("the merged batch answer: material is optional", () => {
     );
     expect(
       screen.getByRole("button", { name: /^Many at once/ }).textContent,
-    ).toBe("Many at onceSeveral videos in one go. Add the footage now or later.");
+).toBe(
+      "Many at onceSeveral videos in one go. Add the footage now, later, or never.",
+    );
   });
 
   it("the Post count screen keeps its own 'Many at once' wording", async () => {
@@ -629,18 +839,21 @@ describe("the merged batch answer: material is optional", () => {
    * ⛳ THE GATE THAT CAUSED THE WHOLE CONFUSION, GONE FROM THE SCREEN.
    * Three empty rows, nothing uploaded, and Continue works.
    */
-  it("Continue is not blocked when nothing has been uploaded", async () => {
+  it("Continue is not blocked on EITHER material step when nothing has been added", async () => {
     const user = userEvent.setup();
-    await enter(user, "Plan", "Many at once");
-    await user.click(advance());
+    await toClips(user, 3);
 
-    await user.click(screen.getByTestId("batch-organise-new-video"));
-    await user.click(screen.getByTestId("batch-organise-new-video"));
-
-    expect(screen.getByTestId("batch-video-video-1")).toBeTruthy();
-    expect(screen.getByTestId("batch-video-video-2")).toBeTruthy();
+    expect(screen.getByTestId("batch-video-video-3")).toBeTruthy();
     expect(screen.queryByTestId("batch-organise-blocked")).toBeNull();
     expect(advance()).not.toBeDisabled();
+
+    await user.click(advance()); // → finished
+    expect(screen.queryByTestId("batch-finished-blocked")).toBeNull();
+    expect(advance()).not.toBeDisabled();
+    // ⛳ AND THE SENTENCE THAT USED TO DISABLE IT IS GONE FROM THE WHOLE FLOW.
+    expect(document.body.textContent).not.toContain(
+      "Add at least one video, or make a row",
+    );
   });
 
   /**
@@ -648,23 +861,32 @@ describe("the merged batch answer: material is optional", () => {
    * with a toggle thats on by defualt"* and *"it's on single one already but
    * not on batch for some reason"*.
    */
-  it("the material step carries a Send-to-editor toggle, ON by default", async () => {
+  /**
+   * ⚠️ RETARGETED 2026-08-23, NOT DELETED. This asserted the auto-editing
+   * toggle was present and ON by default. The toggle is GONE, and its removal
+   * is the assertion now: with `clips` and `finished` as two separate steps the
+   * switch decided nothing the screen did not already say, and it could only
+   * ever answer for the whole batch, which made a mixed batch impossible.
+   *
+   * What it really guarded — that a creator can send clips to a NAMED editor
+   * and can also plan finished cuts — is guarded harder by the two steps
+   * existing and by the submit button naming the editor when every video is
+   * going there.
+   */
+  it("the toggle is gone, and both material bodies are reachable without it", async () => {
     const user = userEvent.setup();
-    await enter(user, "Plan", "Many at once");
+    await toClips(user);
+
+    expect(screen.queryByTestId("composer-batch-auto-editing")).toBeNull();
+    expect(screen.queryByText("Send these to Mia")).toBeNull();
+    // The matcher is on its own step…
+    expect(screen.getByTestId("batch-organise")).toBeTruthy();
+    expect(screen.queryByTestId("batch-finished")).toBeNull();
+
+    // …and the finished cuts are on the next one. Neither hides the other.
     await user.click(advance());
-
-    const toggle = screen.getByTestId("composer-batch-auto-editing");
-    expect(toggle.getAttribute("role")).toBe("switch");
-    expect(toggle.getAttribute("aria-checked")).toBe("true");
-    // Named, so the creator knows WHO it goes to before they leave it on.
-    expect(screen.getByText("Send these to Mia")).toBeTruthy();
-
-    // Off swaps the body from the matcher to the finished-video tray, and the
-    // matcher is genuinely gone rather than hidden behind it.
-    await user.click(toggle);
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByTestId("batch-finished")).toBeTruthy();
     expect(screen.queryByTestId("batch-organise")).toBeNull();
-    expect(screen.getByTestId("batch-plan-source")).toBeTruthy();
   });
 
   /**
@@ -680,20 +902,21 @@ describe("the merged batch answer: material is optional", () => {
    */
   it("the finished-video body prints the step heading once, not twice", async () => {
     const user = userEvent.setup();
-    await enter(user, "Plan", "Many at once");
-    await user.click(advance());
-    await user.click(screen.getByTestId("composer-batch-auto-editing"));
+    await toFinished(user);
 
-    expect(heading()).toBe("Add the videos you want to plan");
+    expect(heading()).toBe("Videos that are already finished");
     expect(
-      screen.getAllByText("Add the videos you want to plan"),
+      screen.getAllByText("Videos that are already finished"),
     ).toHaveLength(1);
-    // The sentence that is only true when this screen owns its own navigation.
+    // The sentence that was only ever true when this screen owned its own
+    // navigation. It never belonged inside the step machine.
     expect(document.body.textContent).not.toContain(
       "pick the accounts on the row afterwards",
     );
     // The staging control itself is still there.
-    expect(screen.getByTestId("batch-plan-source")).toBeTruthy();
+    expect(screen.getByTestId("batch-finished")).toBeTruthy();
+    // One Back and one Continue, never two of either.
+    expect(screen.getAllByRole("button", { name: /^Continue$/ })).toHaveLength(1);
   });
 
   /**
@@ -709,12 +932,16 @@ describe("the merged batch answer: material is optional", () => {
 
     const user = userEvent.setup();
     await enter(user, "Plan", "Many at once");
-    await user.click(advance());
+    await user.click(advance()); // reference -> …
 
+    // ⛳ THE CLIPS STEP IS NOT IN THEIR FLOW AT ALL. `reference` leads straight
+    // to the finished-video step, so there is no screen to hide a control on.
+    expect(heading()).toBe("Videos that are already finished");
     expect(screen.queryByTestId("composer-batch-auto-editing")).toBeNull();
     expect(screen.queryByTestId("batch-organise")).toBeNull();
     expect(screen.queryByTestId("clips-handoff-panel")).toBeNull();
     expect(document.body.textContent).not.toMatch(/send .*to (my|your) editor/i);
+    expect(document.body.textContent).not.toContain("Clips for your editor");
   });
 
   /**
@@ -723,15 +950,11 @@ describe("the merged batch answer: material is optional", () => {
    * screens; the merged flow has to create them through the step machine, so
    * the platforms step must not block a batch.
    */
-  it("a batch with nothing attached and no accounts still creates the rows", async () => {
+  it("a batch with nothing attached and no accounts still creates the videos", async () => {
     const user = userEvent.setup();
-    await enter(user, "Plan", "Many at once");
-    await user.click(advance()); // reference -> material
+    await toFinished(user, 2);
 
-    await user.click(screen.getByTestId("batch-organise-new-video"));
-    await user.click(screen.getByTestId("batch-organise-new-video"));
-
-    await user.click(advance()); // material -> caption
+    await user.click(advance()); // finished -> caption
     await user.click(advance()); // caption -> platforms
     // NOTHING selected here. This is the step that used to make the merge
     // impossible.
@@ -739,7 +962,7 @@ describe("the merged batch answer: material is optional", () => {
     // ⛳ AND IT SAYS SO. An enabled Continue on a step that looks required
     // reads as a bug, so the batch hint names the step as optional.
     expect(document.body.textContent).toContain(
-      "Optional. Pick the accounts now, or leave it and choose them on each row later.",
+      "Optional. Pick the accounts now, or leave it and choose them on each video later.",
     );
     expect(advance()).not.toBeDisabled();
     await user.click(advance()); // platforms -> schedule
@@ -771,9 +994,7 @@ describe("the merged batch answer: material is optional", () => {
    */
   it("an accountless batch does not send an empty postToAccountIds", async () => {
     const user = userEvent.setup();
-    await enter(user, "Plan", "Many at once");
-    await user.click(advance()); // reference -> material
-    await user.click(screen.getByTestId("batch-organise-new-video"));
+    await toFinished(user, 2);
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms, NOTHING picked
     await user.click(advance()); // -> schedule
@@ -800,9 +1021,7 @@ describe("the merged batch answer: material is optional", () => {
    */
   it("a video with no clips in it is planned, never handed off", async () => {
     const user = userEvent.setup();
-    await enter(user, "Plan", "Many at once");
-    await user.click(advance());
-    await user.click(screen.getByTestId("batch-organise-new-video"));
+    await toFinished(user, 2);
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms
     await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
@@ -818,60 +1037,59 @@ describe("the merged batch answer: material is optional", () => {
     // And the screen says what happened, rather than calling a planned row a
     // failure.
     expect(screen.getByTestId("batch-results-line").textContent).toBe(
-      "All 1 are in your planner. Add the footage on each row when you have it.",
+      "All 2 are in your planner. Add the footage on each one when you have it.",
     );
   });
 
   /**
-   * ⛳ A VIDEO WITH NOTHING IN IT IS A ROW; NO VIDEOS AT ALL IS NOT A BATCH.
-   * With the toggle OFF one staged video IS one row, so an empty tray offered
-   * "Schedule 0 videos" and then a results screen reading "Nothing to send."
+   * ⚠️ RETARGETED, AND THE RETARGET IS THE OWNER'S FIX.
+   *
+   * This asserted the finished-video tray REFUSED an empty batch with *"Add at
+   * least one video, or make a row to fill in later"* — the block the owner
+   * hit: *"If it's disabled I should be able to continue"*. It was correct at
+   * the time: one staged file was one video, so an empty tray really was a
+   * batch of zero, and enabling the button would have shipped that.
+   *
+   * The videos come from the count screen now, so a batch of zero is not
+   * reachable and there is nothing left to refuse. What must still be true is
+   * the thing the refusal protected: the run never starts with no videos.
    */
-  it("the finished-video tray refuses a batch with no videos in it", async () => {
+  it("the finished step cannot be empty, so it never refuses", async () => {
     const user = userEvent.setup();
-    await enter(user, "Plan", "Many at once");
-    await user.click(advance()); // reference -> material
-    await user.click(screen.getByTestId("composer-batch-auto-editing")); // OFF
+    await toFinished(user, 2);
 
-    expect(screen.getByTestId("batch-plan-blocked").textContent).toBe(
-      "Add at least one video, or make a row to fill in later.",
+    expect(screen.queryByTestId("batch-finished-blocked")).toBeNull();
+    expect(advance()).not.toBeDisabled();
+    // The videos are there and named, with nothing added to them.
+    expect(screen.getByTestId("batch-finished-video-1").textContent).toContain(
+      "Nothing added yet",
     );
-    expect(advance()).toBeDisabled();
+    expect(screen.getByTestId("batch-finished-video-2").textContent).toContain(
+      "Nothing added yet",
+    );
+    // The sentence that used to disable Continue is gone from the whole flow.
+    expect(document.body.textContent).not.toContain("at least one video");
   });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
 /**
- * ⛳ THE MATERIAL STEP IS OPTIONAL ON **BOTH** BRANCHES.
+ * ⛳ BOTH MATERIAL STEPS ARE OPTIONAL, FOR EVERY CREATOR.
  *
- * Owner: *"for batching flow dont make the person uplaod a videos or a video …
- * make the step optional"*. The organiser board answered that with its "New
- * video" button. The finished-video tray had no equivalent, so on that branch a
- * video was still mandatory — and that branch is the ONLY one a creator with no
- * editor assigned ever sees, so for exactly the creators the instruction is
- * about, the step was not optional at all.
+ * Owner, 2026-08-23: *"Uploading videos and clips for the editor is optional
+ * for the planning flow"* and *"Both of them should be there though and both of
+ * them should be optional"*.
+ *
+ * ⚠️ RETARGETED FROM "the finished-video tray can make a row with nothing
+ * attached". That block drove the auto-editing toggle OFF to reach a TRAY whose
+ * files made the videos, and its whole subject was a control ("New row") that
+ * let you make one without a file. Both are gone: the count screen makes the
+ * videos, so every one of them starts with nothing attached and there is no
+ * control to press. Every capability the block guarded is still asserted here,
+ * against the shape that replaced it.
  */
-describe("the finished-video tray can make a row with nothing attached", () => {
-  /** Plan → Many at once → auto editing OFF, ready to stage. */
-  async function toTray(
-    user: ReturnType<typeof userEvent.setup>,
-    withEditor = true,
-  ) {
-    if (!withEditor) {
-      access.allowed = false;
-      access.hasAssignedEditor = false;
-      access.editorName = null as unknown as string;
-    }
-    await enter(user, "Plan", "Many at once");
-    await user.click(advance()); // reference -> material
-    if (withEditor) {
-      // No toggle exists without an editor; the tray IS the step.
-      await user.click(screen.getByTestId("composer-batch-auto-editing"));
-    }
-    expect(screen.getByTestId("batch-plan-source")).toBeTruthy();
-  }
-
-  /** Walk material → caption → platforms → schedule → submit. */
+describe("both material steps are optional, and the count is what makes them so", () => {
+  /** Walk from wherever we are to submit. */
   async function submit(user: ReturnType<typeof userEvent.setup>) {
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms
@@ -885,14 +1103,11 @@ describe("the finished-video tray can make a row with nothing attached", () => {
       .filter((c) => String(c[0]) === "/api/posts/batch-plan")
       .map((c) => JSON.parse(String((c[1] as RequestInit).body)).items[0]);
 
-  it("⛳ two rows with nothing attached still create two planner rows", async () => {
+  it("⛳ a plan of two with NOTHING added still creates two planned videos", async () => {
     const user = userEvent.setup();
-    await toTray(user);
+    await toFinished(user, 2);
 
-    await user.click(screen.getByTestId("batch-plan-new-row"));
-    await user.click(screen.getByTestId("batch-plan-new-row"));
-    // The empty-tray refusal is gone: a tray of empty rows IS a batch.
-    expect(screen.queryByTestId("batch-plan-blocked")).toBeNull();
+    expect(screen.queryByTestId("batch-finished-blocked")).toBeNull();
     expect(advance()).not.toBeDisabled();
 
     await submit(user);
@@ -902,6 +1117,7 @@ describe("the finished-video tray can make a row with nothing attached", () => {
     // ⛳ NO VIDEO ON EITHER, and no upload was even attempted.
     expect(items.every((i) => i.videoId === undefined)).toBe(true);
     expect(uploadCount).toBe(0);
+    expect(uploadEditAssetFile).not.toHaveBeenCalled();
     // One run, two distinct refs — the claim that makes a second press safe.
     const runIds = new Set(
       fetchMock.mock.calls
@@ -913,25 +1129,27 @@ describe("the finished-video tray can make a row with nothing attached", () => {
   });
 
   /**
-   * ⚠️ NOT A NO-EDITOR SPECIAL CASE. The control is missing for everyone; the
-   * no-editor path merely makes it unavoidable, because that creator never sees
-   * the organiser board that has the other one.
+   * ⚠️ NOT A NO-EDITOR SPECIAL CASE. Neither step demands anything from
+   * anyone; the no-editor path merely has one step fewer, because the clips
+   * step is not in their flow at all.
    */
-  it("a creator with NO editor can plan rows to fill in later", async () => {
-    const user = userEvent.setup();
-    await toTray(user, false);
+  it("a creator with NO editor gets the videos they asked for, with no clips surface", async () => {
+    access.allowed = false;
+    access.hasAssignedEditor = false;
+    access.editorName = null as unknown as string;
 
-    // Still no hand-off anywhere. The standing rule is untouched by this.
+    const user = userEvent.setup();
+    await toFinished(user, 3, false);
+
+    expect(heading()).toBe("Videos that are already finished");
     expect(screen.queryByTestId("composer-batch-auto-editing")).toBeNull();
     expect(screen.queryByTestId("batch-organise")).toBeNull();
     expect(screen.queryByTestId("clips-handoff-panel")).toBeNull();
 
-    await user.click(screen.getByTestId("batch-plan-new-row"));
-    await user.click(screen.getByTestId("batch-plan-new-row"));
     await submit(user);
 
     const items = plannedItems();
-    expect(items).toHaveLength(2);
+    expect(items).toHaveLength(3);
     expect(items.every((i) => i.videoId === undefined)).toBe(true);
     // Nothing was sent to an editor, because there is not one.
     expect(
@@ -941,20 +1159,19 @@ describe("the finished-video tray can make a row with nothing attached", () => {
     ).toHaveLength(0);
   });
 
-  it("⛳ mixed: one finished video and one row to fill in later", async () => {
+  it("⛳ mixed: one finished cut and one video still to film", async () => {
     const user = userEvent.setup();
-    await toTray(user);
+    await toFinished(user, 2);
 
-    fireEvent.change(screen.getByTestId("batch-plan-file-input"), {
+    fireEvent.change(screen.getByTestId("batch-finished-file-input"), {
       target: { files: [videoFile("finished.mp4")] },
     });
-    await user.click(screen.getByTestId("batch-plan-new-row"));
 
-    const tray = screen.getByTestId("batch-plan-staged").textContent ?? "";
-    expect(tray).toContain("finished.mp4");
+    const list = screen.getByTestId("batch-finished-list").textContent ?? "";
+    expect(list).toContain("finished.mp4");
     // Named for what it is, and never left blank.
-    expect(tray).toContain("Row 2");
-    expect(tray).toContain("Nothing attached yet");
+    expect(list).toContain("Video 2");
+    expect(list).toContain("Nothing added yet");
 
     await submit(user);
 
@@ -967,74 +1184,59 @@ describe("the finished-video tray can make a row with nothing attached", () => {
   });
 
   /**
-   * The day cap counts rows with a video. Charging a row that carries nothing
-   * would refuse an empty week's plan on quota it never consumes.
+   * The day cap counts videos that carry a file. Charging one that carries
+   * nothing would refuse an empty week's plan on quota it never consumes.
    */
-  it("rows with nothing attached do not spend the day cap", async () => {
+  it("videos with nothing attached do not spend the day cap", async () => {
     access.remainingPostsToday = 1;
     const user = userEvent.setup();
-    await toTray(user);
+    await toFinished(user, 3);
 
-    await user.click(screen.getByTestId("batch-plan-new-row"));
-    await user.click(screen.getByTestId("batch-plan-new-row"));
-    await user.click(screen.getByTestId("batch-plan-new-row"));
-
-    // Three rows, one post left, and no refusal: none of them costs anything.
-    expect(screen.queryByTestId("batch-plan-blocked")).toBeNull();
+    // Three planned videos, one post left, and no refusal.
+    expect(screen.queryByTestId("batch-finished-blocked")).toBeNull();
     expect(advance()).not.toBeDisabled();
   });
 
   /**
    * ⚠️ FOUND BY PRESSING THROUGH TO THE LAST STEP. The one control that commits
-   * the batch offered "Schedule 2 videos" for two rows holding no video at all.
+   * the batch used to offer "Schedule 2 videos" for two rows holding no video
+   * at all, and was then fixed to say "rows" — which the owner could not read
+   * either: *"you use the language 'new row' but no one knows what a row is"*.
+   *
+   * Both are settled by the count screen: every item IS a video the creator
+   * asked for, whether or not a file is on it yet.
    */
-  it("the submit button says rows when there are no videos", async () => {
+  it("the submit button says videos, and never says rows", async () => {
     const user = userEvent.setup();
-    await toTray(user);
-    await user.click(screen.getByTestId("batch-plan-new-row"));
-    await user.click(screen.getByTestId("batch-plan-new-row"));
+    await toFinished(user, 2);
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms
     await user.click(advance()); // -> schedule
-    expect(advance().textContent).toContain("Schedule 2 rows");
-  });
-
-  it("the submit button still says videos when every row has one", async () => {
-    const user = userEvent.setup();
-    await toTray(user);
-    fireEvent.change(screen.getByTestId("batch-plan-file-input"), {
-      target: { files: [videoFile("a.mp4"), videoFile("b.mp4")] },
-    });
-    await user.click(advance());
-    await user.click(advance());
-    await user.click(advance());
     expect(advance().textContent).toContain("Schedule 2 videos");
+    expect(document.body.textContent?.toLowerCase()).not.toMatch(/\brows?\b/);
   });
 
-  it("the picker does not offer MORE videos before there is one", async () => {
+  it("the picker does not offer MORE before there is one", async () => {
     const user = userEvent.setup();
-    await toTray(user);
-    await user.click(screen.getByTestId("batch-plan-new-row"));
+    await toFinished(user, 2);
 
-    const tray = screen.getByTestId("batch-plan-source").textContent ?? "";
-    expect(tray).toContain("Choose videos");
-    expect(tray).not.toContain("Add more videos");
+    const body = screen.getByTestId("batch-finished").textContent ?? "";
+    expect(body).toContain("Choose finished videos");
+    expect(body).not.toContain("Add more");
   });
 
-  it("the count line stops calling an empty row a staged video", async () => {
+  it("the count line says how many are planned and how many carry a video", async () => {
     const user = userEvent.setup();
-    await toTray(user);
-
-    fireEvent.change(screen.getByTestId("batch-plan-file-input"), {
-      target: { files: [videoFile("a.mp4"), videoFile("b.mp4")] },
-    });
-    expect(screen.getByTestId("batch-plan-source").textContent).toContain(
-      "2 videos staged.",
+    await toFinished(user, 3);
+    expect(screen.getByTestId("batch-finished").textContent).toContain(
+      "3 videos planned. You can skip this and add the videos later.",
     );
 
-    await user.click(screen.getByTestId("batch-plan-new-row"));
-    expect(screen.getByTestId("batch-plan-source").textContent).toContain(
-      "3 rows staged, 1 to fill in later.",
+    fireEvent.change(screen.getByTestId("batch-finished-file-input"), {
+      target: { files: [videoFile("a.mp4")] },
+    });
+    expect(screen.getByTestId("batch-finished").textContent).toContain(
+      "1 of 3 have a video on them. The rest wait in your planner.",
     );
   });
 });

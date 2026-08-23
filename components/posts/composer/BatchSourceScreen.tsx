@@ -70,9 +70,16 @@ export interface StagedItem {
   readonly driveFileId?: string;
 }
 
-/** What one staged item is called on screen. Rows are numbered from 1. */
+/**
+ * What one staged item is called on screen. Numbered from 1.
+ *
+ * ⚠️ "Video", NOT "Row" — owner, 2026-08-23: *"you use the language 'new row'
+ * but no one knows what a row is"*. A creator has videos they are planning.
+ * The TYPE and the variables keep saying `row` where that is what the code
+ * means; only the words a creator reads changed.
+ */
 export const stagedItemLabel = (item: StagedItem, index: number): string =>
-  item.filename.trim() || `Row ${index + 1}`;
+  item.filename.trim() || `Video ${index + 1}`;
 
 let refSeq = 0;
 /** A fresh staged-item key. Unique across drops within one session. */
@@ -85,7 +92,8 @@ export interface BatchSourceScreenProps {
   readonly items: readonly StagedItem[];
   readonly onAddFiles: (files: FileList | null) => void;
   /**
-   * Adds one row with nothing attached, to fill in later. See `StagedItem.source`.
+   * Plans one more video with nothing attached, to fill in later. See
+   * `StagedItem.source`.
    *
    * ⛳ OPTIONAL, AND ITS ABSENCE IS MEANINGFUL — the same rule as `onNext`
    * below. A caller that cannot carry an item without a video (the ask-proposal
@@ -213,8 +221,8 @@ export function BatchSourceScreen({
 
         {/* ⛳ THE STEP IS OPTIONAL, AND THIS IS WHAT MAKES IT TRUE HERE.
             OUTSIDE the tablist on purpose: those two tabs answer "where does
-            the video come from", and this row has no video to come from. Named
-            for what it makes, matching the planner's own "+ New row". */}
+            the video come from", and this one has no video to come from. Named
+            for what it makes, matching the planner's own "+ New video". */}
         {onAddEmptyRow && (
         <button
           type="button"
@@ -223,7 +231,7 @@ export function BatchSourceScreen({
           className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-themed px-3 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] hover:text-themed"
         >
           <Plus className="h-3.5 w-3.5" aria-hidden />
-          New row
+          New video
         </button>
         )}
       </div>
@@ -380,10 +388,10 @@ export function BatchSourceScreen({
             : items.every((it) => it.source)
               ? `${items.length} video${items.length === 1 ? "" : "s"} staged.`
               : /* Counting these as "videos staged" would be a lie about the
-                   rows that hold nothing. */
-                `${items.length} row${items.length === 1 ? "" : "s"} staged, ${
+                   ones that hold nothing. */
+                `${items.length} video${items.length === 1 ? "" : "s"} planned, ${
                   items.filter((it) => !it.source).length
-                } to fill in later.`}
+                } with nothing added yet.`}
         </span>
         {onNext && (
           <Button

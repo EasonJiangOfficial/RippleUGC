@@ -286,8 +286,13 @@ const videoFile = (name: string) =>
   new File(["x"], name, { type: "video/mp4" });
 
 /**
- * Plan → Many at once → auto-editing OFF → two finished cuts staged → submit.
- * The exact flow the retired third card used to own.
+ * Plan → Many at once → a count of two → two finished cuts attached → submit.
+ *
+ * ⚠️ RETARGETED 2026-08-23. The auto-editing toggle that used to select this
+ * body is gone: the material step split into `clips` and `finished`, so the
+ * step you stand on says which kind of material you are adding. The idempotency
+ * this file exists for is untouched by that — the claim is still
+ * `(userId, flow, batchRunId, ref)` written in the row's own transaction.
  */
 async function stageTwoFinishedVideos(
   user: ReturnType<typeof userEvent.setup>,
@@ -295,12 +300,16 @@ async function stageTwoFinishedVideos(
   renderComposer();
   await user.click(screen.getByRole("button", { name: /^Plan/ }));
   await user.click(screen.getByRole("button", { name: /^Many at once/ }));
-  await user.click(advance()); // reference → material
-  await user.click(screen.getByTestId("composer-batch-auto-editing")); // OFF
-  fireEvent.change(screen.getByTestId("batch-plan-file-input"), {
+  fireEvent.change(screen.getByLabelText("How many videos?"), {
+    target: { value: "2" },
+  });
+  await user.click(screen.getByTestId("composer-plan-count-continue"));
+  await user.click(advance()); // reference → clips
+  await user.click(advance()); // clips → finished
+  fireEvent.change(screen.getByTestId("batch-finished-file-input"), {
     target: { files: [videoFile("one.mp4"), videoFile("two.mp4")] },
   });
-  await user.click(advance()); // material → caption
+  await user.click(advance()); // finished → caption
   await user.click(advance()); // caption → platforms
   await user.click(advance()); // platforms → schedule
   await user.click(advance()); // submit

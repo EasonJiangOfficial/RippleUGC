@@ -542,7 +542,7 @@ export function batchHandoffSummaryLine(summary: BatchHandoffSummary): string {
   }
   // Nothing was sent because nothing was ATTACHED. Planning, not failing.
   if (summary.handoffSkipped === summary.total) {
-    return `All ${summary.total} are in your planner. Add the footage on each row when you have it.`;
+    return `All ${summary.total} are in your planner. Add the footage on each one when you have it.`;
   }
   if (summary.handedOff === summary.total) {
     return `All ${summary.total} sent to your editor.`;

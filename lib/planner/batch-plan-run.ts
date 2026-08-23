@@ -365,7 +365,7 @@ export async function runBatchPlan(
     }
 
     let planned: readonly BatchOutcome[] | null = null;
-    let planError = "Couldn't create the planner rows.";
+    let planError = "Couldn't plan these videos.";
     /**
      * ⛳ DID THE REQUEST DEMONSTRABLY NOT COMMIT?
      *
@@ -415,7 +415,7 @@ export async function runBatchPlan(
           // per-item report whenever it committed, so this is a lost or
           // malformed BODY — the rows may exist. Not a refusal.
           planError =
-            "The rows were submitted but the server didn't confirm them. Retry is safe: it won't create a second copy.";
+            "These were submitted but the server didn't confirm them. Retry is safe: it won't create a second copy.";
         }
       } else {
         // ⚠️ A REFUSED BATCH IS EVERY ITEM'S FAILURE, WITH THE SERVER'S OWN

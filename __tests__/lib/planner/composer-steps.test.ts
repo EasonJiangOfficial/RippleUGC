@@ -17,6 +17,8 @@
 import { describe, it, expect } from "vitest";
 import {
   PLAN_STEPS,
+  COMPOSER_STEP_HINTS,
+  COMPOSER_STEP_TITLES,
   POST_STEPS,
   blockedReason,
   canAdvance,
@@ -59,16 +61,18 @@ describe("the two paths", () => {
     ]);
   });
 
-  it("Plan swaps the video step for a reference step, and adds clips", () => {
-    // `PLAN_STEPS` is the FULL plan shape. The `clips` step is data-dependent
-    // (owner 2026-08-18: *"for the plan flow I still dont see the page for
-    // uploading clips for auto editing"*) and `stepsForPath` drops it for a
-    // creator who cannot hand off — so the walked flow is still the old
-    // five-step one for everyone else. See composer-clips-step.test.ts.
+  it("Plan swaps the video step for a reference step, and has TWO material steps", () => {
+    // `PLAN_STEPS` is the FULL plan shape. Owner, 2026-08-23: *"have two
+    // separate steps for uploading clips for sending to the editor for the
+    // video and then also a final video upload. They should not be a part of
+    // the same step"*. `clips` is data-dependent and `stepsForPath` drops it
+    // for a creator who cannot hand off — the standing "no editor, no clips
+    // surface" rule. `finished` is NOT: anyone can be holding a finished cut.
     expect(PLAN_STEPS).toEqual([
       "campaign",
       "reference",
       "clips",
+      "finished",
       "caption",
       "platforms",
       "schedule",
@@ -76,11 +80,25 @@ describe("the two paths", () => {
     expect(stepsForPath("plan", MANY)).toEqual([
       "campaign",
       "reference",
+      "finished",
       "caption",
       "platforms",
       "schedule",
     ]);
-    expect(stepsForPath("plan", MANY).length).toBe(POST_STEPS.length);
+    // A creator WITH an editor walks both material steps, in this order.
+    expect(stepsForPath("plan", { ...MANY, autoEditingAvailable: true })).toEqual([
+      "campaign",
+      "reference",
+      "clips",
+      "finished",
+      "caption",
+      "platforms",
+      "schedule",
+    ]);
+    // The Plan flow is one step longer than the Post flow either way: the Post
+    // path's single video step answers both questions at once, because a post
+    // is by definition already made.
+    expect(stepsForPath("plan", MANY).length).toBe(POST_STEPS.length + 1);
   });
 
   it("the CAMPAIGN is the first decision on BOTH paths", () => {
@@ -161,6 +179,17 @@ describe("canAdvance", () => {
   it("blocks the video step until a file is uploaded", () => {
     expect(canAdvance("video", EMPTY)).toBe(false);
     expect(canAdvance("video", { ...EMPTY, videoId: "v1" })).toBe(true);
+  });
+
+  it("NEVER blocks EITHER material step — the count screen made the videos, not an upload", () => {
+    // Owner, 2026-08-23: *"If it's disabled I should be able to continue"* and
+    // *"Uploading videos and clips for the editor is optional for the planning
+    // flow"*. Both steps are walked with nothing on them and the creator still
+    // gets every video they asked for.
+    expect(canAdvance("clips", EMPTY)).toBe(true);
+    expect(canAdvance("finished", EMPTY)).toBe(true);
+    expect(blockedReason("clips", EMPTY)).toBeNull();
+    expect(blockedReason("finished", EMPTY)).toBeNull();
   });
 
   it("NEVER blocks the reference step — optional, by decision", () => {
@@ -287,6 +316,43 @@ describe("blockedReason", () => {
   });
 });
 
+describe("every step says what it is and, when it is optional, that it can be skipped", () => {
+  it("has a title and a hint for every step id", () => {
+    for (const step of PLAN_STEPS) {
+      expect(COMPOSER_STEP_TITLES[step]).toBeTruthy();
+      expect(COMPOSER_STEP_HINTS[step]).toBeTruthy();
+    }
+    for (const step of POST_STEPS) {
+      expect(COMPOSER_STEP_TITLES[step]).toBeTruthy();
+      expect(COMPOSER_STEP_HINTS[step]).toBeTruthy();
+    }
+  });
+
+  /**
+   * ⛳ THE COPY HAS TO SAY IT BEFORE THEY GO HUNTING FOR FILES.
+   *
+   * Owner, 2026-08-23: *"Uploading videos and clips for the editor is optional
+   * for the planning flow"*. A step that never blocks but does not SAY so
+   * sends a creator looking for footage they do not have.
+   */
+  it("both material steps say plainly that they can be skipped", () => {
+    for (const step of ["clips", "finished"] as const) {
+      expect(COMPOSER_STEP_HINTS[step]).toContain("Optional");
+      expect(COMPOSER_STEP_HINTS[step]).toContain("skip");
+    }
+  });
+
+  /** Owner: *"you use the language 'new row' but no one knows what a row is"*. */
+  it("never says 'row' to a creator", () => {
+    for (const copy of [
+      ...Object.values(COMPOSER_STEP_TITLES),
+      ...Object.values(COMPOSER_STEP_HINTS),
+    ]) {
+      expect(copy.toLowerCase()).not.toMatch(/\brows?\b/);
+    }
+  });
+});
+
 describe("navigation", () => {
   it("walks forward to the end and stops", () => {
     expect(nextStep("post", "campaign", MANY)).toBe("video");
@@ -296,7 +362,15 @@ describe("navigation", () => {
     expect(nextStep("post", "caption", MANY)).toBe("platforms");
     expect(nextStep("post", "schedule", MANY)).toBeNull();
     expect(nextStep("plan", "campaign", MANY)).toBe("reference");
-    expect(nextStep("plan", "reference", MANY)).toBe("caption");
+    // No editor, so `clips` is not in this flow at all — `reference` goes
+    // straight to the finished-video step, which everyone gets.
+    expect(nextStep("plan", "reference", MANY)).toBe("finished");
+    expect(nextStep("plan", "finished", MANY)).toBe("caption");
+    // With an editor, both material steps are walked, clips first.
+    const WITH_EDITOR = { ...MANY, autoEditingAvailable: true };
+    expect(nextStep("plan", "reference", WITH_EDITOR)).toBe("clips");
+    expect(nextStep("plan", "clips", WITH_EDITOR)).toBe("finished");
+    expect(nextStep("plan", "finished", WITH_EDITOR)).toBe("caption");
   });
 
   it("walks backward to the start and stops", () => {
@@ -314,7 +388,9 @@ describe("navigation", () => {
 
   it("indexes a step within its own path", () => {
     expect(stepIndex("post", "platforms", MANY)).toBe(3);
-    expect(stepIndex("plan", "platforms", MANY)).toBe(3);
+    // One later than the Post path's: the Plan path has `reference` AND
+    // `finished` where Post has one `video` step.
+    expect(stepIndex("plan", "platforms", MANY)).toBe(4);
     // …and one lower when the campaign step was dropped.
     expect(stepIndex("post", "platforms", ONE)).toBe(2);
     // "video" does not exist on the Plan path.

@@ -698,7 +698,7 @@ export function BatchPlanPanel({
                               ? "Already planned"
                               : "Planned"
                           : p?.phase === "planning"
-                            ? "Making the row"
+                            ? "Planning it"
                             : p?.pct !== undefined
                               ? `${Math.round(p.pct)}%`
                               : "Waiting"}
