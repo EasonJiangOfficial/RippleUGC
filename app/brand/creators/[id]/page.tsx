@@ -153,7 +153,7 @@ function PlatformGlyph({
   if (platform === "FACEBOOK") {
     return (
       <span role="img" aria-label="Facebook" className="inline-flex">
-        <FacebookIcon className={`${className} text-[#1877F2]`} />
+        <FacebookIcon className={`${className} text-[var(--chart-facebook)]`} />
       </span>
     );
   }
