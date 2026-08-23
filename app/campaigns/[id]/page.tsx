@@ -2165,6 +2165,16 @@ export default function CampaignDetailPage() {
         })}
       </div>
 
+      {/* Connected Accounts — FOUR PEER BUTTONS, ONE LOOK.
+          The header "Connect" on each platform card does the same job on all
+          four cards, so it wears the same neutral hairline button on all four.
+          It used to be accent-blue on Instagram and Facebook, neutral on
+          TikTok and RED on YouTube: three colours for one action, and a red
+          that read as an error on a card where nothing had gone wrong. Brand
+          colour belongs to the platform GLYPH, which still carries it; the
+          action next to it is not the brand. The inline "Connect <platform> →"
+          fallbacks are LINKS and all now take --link, which the language
+          already reserves for links. */}
       {/* Connected Accounts */}
       {/* (removed: the "Link All Sessions" trigger + its BatchLinkCookiesModal —
           engagement-bot cookie linking existed only for auto-warmup, which is
