@@ -24,12 +24,12 @@ export function formatDateTime(iso: string | null | undefined): string {
 }
 
 const ENTRY_TYPE_STYLES: Record<string, string> = {
-  DEPOSIT: "bg-[var(--color-success)]/15 text-[var(--color-success)]",
+  DEPOSIT: "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]",
   DEPOSIT_FEE: "bg-[var(--surface-secondary)] text-themed-muted",
   PAYOUT: "bg-[var(--surface-secondary)] text-themed-muted",
   PAYOUT_FEE: "bg-[var(--surface-secondary)] text-themed-muted",
-  REFUND_TO_BRAND: "bg-[var(--color-warning)]/15 text-[var(--color-warning)]",
-  ADJUSTMENT: "bg-[var(--color-warning)]/15 text-[var(--color-warning)]",
+  REFUND_TO_BRAND: "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]",
+  ADJUSTMENT: "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]",
 };
 
 export function EntryTypeBadge({ type }: { type: string }) {
@@ -48,8 +48,8 @@ export function StatusBadge({ status }: { status: "ACTIVE" | "FROZEN" }) {
     <span
       className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
         status === "ACTIVE"
-          ? "bg-[var(--color-success)]/15 text-[var(--color-success)]"
-          : "bg-[var(--color-danger)]/15 text-[var(--color-danger)]"
+          ? "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]"
+          : "bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)]"
       }`}
     >
       {status}

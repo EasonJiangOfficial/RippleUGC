@@ -2,18 +2,19 @@
 @tailwind components;
 @tailwind utilities;
 
-/* ── shadcn/ui token bridge (R0 redesign — ADDITIVE ONLY) ─────────────
+/* ── shadcn/ui token bridge ───────────────────────────────────────────
    Maps shadcn's semantic color slots onto the app's EXISTING theme tokens
-   so shadcn primitives render native to TODAY's palette. Every value derives
+   so shadcn primitives render native to the palette. Every value derives
    from a flip-aware token (--surface, --color-*, --glass-*), so this single
    :root definition auto-adapts under `.dark` with no duplicate block — a
    custom property's value is substituted at the USE site, where the
-   underlying token has already flipped. Direct-value convention (no hsl()
-   wrapper) matches the app's existing `--background`/tailwind usage.
-   NOTE: the visual-language pass (redesign plan §§1–3 — new blue/paper
-   palette, fonts, poster styling) is DEFERRED by owner directive. These
-   are bridge tokens to today's look, not the new language. `--radius` is
-   the one radius token (see tailwind.config borderRadius lg/md). */
+   underlying token has already flipped.
+
+   RIPPLE x LINEAR redesign (docs/design/RIPPLE-LINEAR-SPEC.md): the values
+   behind these names changed; the names did not. `--accent` stays shadcn's
+   HOVER SURFACE (what its dropdown/command/ghost primitives mean by it) and
+   is deliberately NOT the spec's blue accent — the spec's `--accent` is this
+   repo's `--color-primary`, which 400+ call sites already consume. */
 @layer base {
   :root {
     --card: var(--surface);
@@ -33,100 +34,361 @@
     --border: var(--glass-border);
     --input: var(--input-border);
     --ring: var(--color-primary);
+
+    /* ── Radius vocabulary (spec §4) ────────────────────────
+       Five values, theme-independent, and NOTHING else:
+         cards 12 · buttons 8 · inputs 8 · badges 4 · pills 9999.
+       Buttons and inputs moved 6px -> 8px per docs/design/NOTION-LAYER.md
+       ("Radius"): the one shape change the Notion layer asks for. Cards stay
+       12, badges 4, pills full — the vocabulary is still five values.
+       `--radius` is the CONTROL radius (8px) because every shadcn primitive
+       that reads it is a control (button/input/select/dropdown item). Cards
+       come from `rounded-xl` (see tailwind.config borderRadius, clamped to
+       the same five values). */
     --radius: 0.5rem;
+    --radius-card: 0.75rem;
+    --radius-control: 0.5rem;
+    --radius-badge: 0.25rem;
+    --radius-pill: 9999px;
+
+    /* Motion — one duration/easing pair for state changes. Exposed to
+       Tailwind as `duration-state` / `ease-state` (tailwind.config), which
+       components/layout/JoinDiscordCard.tsx already applies.
+
+       200ms / ease per docs/design/NOTION-LAYER.md ("Motion"): Notion is
+       springy where Linear is restrained, and the owner asked for
+       playfulness, so the default hover/state transition slows from
+       Linear's 140ms cubic-bezier to Notion's 200ms ease. Zeroed under
+       `prefers-reduced-motion` at the bottom of this file, which is why the
+       duration is a TOKEN and not a literal at each call site. */
+    --duration-state: 200ms;
+    --ease-state: ease;
+
+    /* Alias: components/workspace/dashboard/WorkspaceTrendChart.tsx and
+       WorkspaceDistributionChart.tsx set `fontFamily: "var(--font-geist-mono),
+       ui-monospace, monospace"` inline against a name nothing ever defined,
+       so both silently fell through to ui-monospace. There is no Geist in
+       this repo; point the name at the one mono face (app/layout.tsx). */
+    --font-geist-mono: var(--font-mono);
   }
 }
 
 @layer base {
-  /* ── Light mode (default) ───────────────────────────────── */
+  /* ── Light mode (default) ─────────────────────────────────
+     Ripple's own translation of the Linear language, NOT an inversion of
+     dark. Dark elevates by getting LIGHTER; light elevates by getting
+     WHITER, so white has to be the TOP rung with room beneath it — not the
+     second rung with nowhere to go but back down. */
   :root,
   .light {
-    --background: #f7f7f8;
-    --foreground: #111111;
+    /* Tells the browser which theme its OWN chrome belongs to: scrollbars,
+       form-control internals, and — the reason this is here — the default
+       :focus-visible outline. Without it the UA picked light-mode #005fcc
+       for every element we had not styled. */
+    color-scheme: light;
+    /* ── Surface ladder 0-3 ───────────────────────────────
+       0 page canvas · 1 cards + nav containers · 2 elevated/nested panels ·
+       3 interactive tint layered ON a rung, not a rung itself. The OLD
+       names carry the literal hex (components and
+       __tests__/design/palette-contrast.test.ts read them); the spec's
+       --surface-N names alias them.
 
-    /* surface system — solid cards instead of glass-everywhere */
-    --surface: #ffffff;
-    --surface-secondary: #f0f0f2;
-    --surface-hover: #eaeaed;
+       The first draft ran #fcfcfd -> #ffffff -> #f7f8f9 -> #eef0f2: up 1,
+       then down, down. Two defects fell out of that. Canvas to card was 3
+       values out of 255 — invisible, so a card had no body, only a
+       hairline. And the ladder REVERSED direction between themes, so one
+       nested panel read raised in dark and sunken in light. Both are fixed
+       by moving white to the top and dropping the canvas to #f1f2f4. Each
+       light step is now 7/255, the same step dark takes
+       (#08090a -> #0f1011 -> #161718).
+
+       WARMED for the Notion layer (docs/design/NOTION-LAYER.md, conflict 3).
+       The SHAPE is unchanged and is not up for renegotiation — canvas below,
+       white on top, --surface-3 still an interaction tint rather than a
+       fourth rung. Only the TEMPERATURE moved, from a cool grey to Notion's
+       paper:
+
+         was  #f1f2f4 -> #f8f9fa -> #ffffff   R-B  -3, -2  (blue-cast grey)
+         now  #f4f2ef -> #faf9f7 -> #ffffff   R-B  +5, +3  (warm paper)
+
+       Notion's own canvas is #f6f5f4 (R-B +2). Ours carries a little more
+       warmth than that because ours sits LOWER — the canvas has to be dark
+       enough to leave room for two rungs beneath white, and a warm cast
+       reads weaker as a value darkens, so +5 at #f4f2ef is about the same
+       apparent warmth as Notion's +2 at #f6f5f4.
+
+       Lightness is deliberately a wash: L* 95.47 -> 95.57 canvas, 97.88 ->
+       97.95 card. Nothing about the ladder's contrast maths changes, the
+       steps stay 6/255 and 5/255 (were 7 and 7), and every semantic token
+       tuned against the old canvas still clears its floor (re-derived by
+       __tests__/design/palette-contrast.test.ts: the trio's worst case
+       improves 4.68 -> 4.69). The page background is NOT pure white and
+       must never become it. */
+    --background: #f4f2ef;
+    --surface: #faf9f7;
+    --surface-secondary: #ffffff;
+    /* Interaction tint, not a rung: translucent so it composites correctly
+       on WHICHEVER rung it lands on (dark's opaque #23252a only works
+       because every dark rung it sits on is near-black). */
+    --surface-hover: rgba(9, 9, 11, 0.05);
+    /* Floating overlays are the spec's "elevated panels" — rung 2. */
     --surface-solid: #ffffff;
+    --surface-0: var(--background);
+    --surface-1: var(--surface);
+    --surface-2: var(--surface-secondary);
+    --surface-3: var(--surface-hover);
 
-    /* glass tokens — reserved for sidebar, modals, overlays */
-    /* Near-opaque (matches dark's 0.92) so modals over a bg-black/60 backdrop
-       read as solid white — at 0.75 the darkened page bled through the blur
-       and every .glass-panel modal rendered as a washed-out grey card. */
-    --glass-bg: rgba(255, 255, 255, 0.92);
-    --glass-border: rgba(0, 0, 0, 0.07);
-    --glass-highlight: rgba(255, 255, 255, 0.5);
-    --glass-hover: rgba(0, 0, 0, 0.04);
-    --glass-text: #111111;
-    --glass-text-muted: #6b7280;
-    --glass-text-dim: #9ca3af;
+    /* ── Borders — elevation comes from these, not from shadows (spec §5) */
+    --glass-border: rgba(9, 9, 11, 0.10);
+    --border-hairline: var(--glass-border);
+    /* --hairline was consumed by components/workspace/dashboard/** and
+       components/layout/JoinDiscordCard.tsx while being defined NOWHERE, so
+       every `border-[var(--hairline)]` silently rendered an inherited border
+       colour. Defining it here fixes those call sites as a side effect. */
+    --hairline: var(--glass-border);
+    --border-strong: rgba(9, 9, 11, 0.16);
+
+    /* ── Text ladder — primary / body / muted / faint ─────
+       Contrast on --background: body 9.70:1, muted 4.94:1, faint 2.69:1.
+       Faint is the DECORATIVE tier (disabled, timestamps beside a labelled
+       value); it is deliberately below AA and must never carry the only
+       copy of a fact.
+
+       The three sub-primary tiers were cool slate (#3d434c / #666d7b /
+       #9299a3 — all B > R). Warming the canvas without warming these leaves
+       blue-grey type on paper, which is the specific pairing that reads
+       dirty rather than warm: the eye takes the type's blue cast as the
+       reference neutral and the ground goes yellow behind it. Each is the
+       same tier re-cast warm (R > B), and each got slightly DARKER doing it,
+       so every contrast number went up rather than down (body 8.90 -> 9.70,
+       muted 4.64 -> 4.94, faint 2.57 -> 2.69).
+
+       --foreground stays #08090a. At that value a cast is not perceptible,
+       and it is shared with the dark theme's ink measurements. */
+    --foreground: #08090a;
+    --glass-text: #08090a;
+    --glass-text-muted: #6d6862;
+    --glass-text-dim: #9a948c;
+    --text-primary: var(--foreground);
+    --text-body: #3f3d39;
+    --text-muted: var(--glass-text-muted);
+    --text-faint: var(--glass-text-dim);
+
+    /* ── Overlay surfaces ─────────────────────────────────
+       Opaque, not glass: V2.1 depth is structural (opaque surfaces,
+       hairlines, frames), never a blur or a translucent plate. --glass-bg
+       keeps its name because ~5 call sites and .glass-panel consume it. */
+    --glass-bg: #ffffff;
+    --glass-highlight: rgba(9, 9, 11, 0.06);
+    --glass-hover: rgba(9, 9, 11, 0.04);
+    /* The ONE real drop shadow in the system: elements that genuinely float
+       (dropdown, popover, modal, toast). Never on a card, never coloured. */
+    --shadow-overlay: 0 10px 32px -8px rgba(9, 9, 11, 0.14),
+      0 2px 6px -1px rgba(9, 9, 11, 0.07);
 
     /* platform colors */
     --color-instagram: #E1306C;
     --color-tiktok: #010101;
     --color-tiktok-accent: #6366f1;
 
-    /* semantic */
-    --color-primary: #2563eb;
-    --color-primary-hover: #1d4ed8;
-    /* Readable text ON --color-primary. Matches the default blue primary
-       (dark enough that white reads fine) and mirrors the luminance-based
-       switch lib/brand-theme.ts computes at runtime (primaryColorCss()):
-       dark ink on a light/cream brand primary, white on a dark one. Only
-       emitted here as a fallback for when NO brand theme is injected — a
-       themed brand/community overrides this same var client-side. */
+    /* ── The accent — the ONLY chromatic colour in the system ──
+       Spec §6: one filled blue element per view, plus active nav, focus
+       ring, selected state and links. The spec calls this `--accent`; in
+       this repo it has always been --color-primary and 400+ call sites say
+       so, and shadcn already owns the NAME `--accent` for its hover surface.
+       So --color-primary IS the spec's accent and --color-primary-foreground
+       IS its --accent-fg.
+
+       ONE value, both themes. It used to step UP the Tailwind scale in dark
+       (blue-600 -> blue-500) so it would stay visible on the near-black
+       canvas, and that step is exactly what dropped white-on-accent to
+       3.68:1 — below the AA floor — for every filled button in dark mode.
+       A single value cannot be solved by swapping; it has to be CHOSEN, and
+       the band is narrow: white label >= 4.5:1 caps luminance from above,
+       and >= 3:1 against #08090a floors it from below.
+
+       #0a66ed is oklch(0.55 0.22 260) — the same blue family the owner
+       asked to keep, hue moved 3deg off blue-600's 263 and chroma pushed to
+       the sRGB edge, which drains the red channel (0x25 -> 0x0a) and gives a
+       purer cobalt rather than Tailwind's slightly indigo blue. It is in no
+       framework palette. Measured (both themes, one value):
+         white label            5.08   (blue-600 5.17, blue-500 3.68 FAIL)
+         on dark  --background  3.93
+         on light --background  4.53
+       Guarded by __tests__/design/palette-contrast.test.ts, which now
+       covers the primary-on-white pair that stayed green through the whole
+       blue-500 failure. */
+    --color-primary: #0a66ed;
+    /* Hover darkens in BOTH themes — oklch(0.47 0.22 260). Lightening on
+       dark would push white-on-accent back under AA (L .62 -> 3.74:1). */
+    --color-primary-hover: #0251c2;
+    /* Readable text ON --color-primary. Mirrors the luminance-based switch
+       lib/brand-theme.ts computes at runtime (primaryColorCss()): dark ink
+       on a light/cream brand primary, white on a dark one. Only emitted here
+       as a fallback for when NO brand theme is injected — a themed
+       brand/community overrides this same var client-side. */
     --color-primary-foreground: #ffffff;
-    /* AA contrast pass (2026-08-13): same hues as before, only darkened.
-       Worst realistic case is a token used as its OWN 15%-opacity badge
-       plate (e.g. `bg-[var(--color-danger)]/15 text-[var(--color-danger)]`
-       in app/admin/escrow/**, components/va/**) — that composite is always
-       harder to clear than plain --background/--surface text, so every
-       value below is picked against that, not the easier bare-background
-       case. Computed WCAG 2.x relative-luminance ratios, re-derived by
+
+    /* ── Semantic status trio (spec §2) ───────────────────
+       State only, never decoration or emphasis. The spec's light values
+       (#16803c / #dc2626 / #b45309) each land at 3.7-4.0:1 in the worst
+       real case and FAIL the AA floor, so each is the same hue darkened
+       ~10% until it clears it — palette fixed, guard untouched, per the
+       redesign brief. Worst case is the token used as its OWN 15%-opacity
+       badge plate (`bg-[var(--color-danger)]/15 text-[var(--color-danger)]`
+       in app/admin/escrow/**, components/va/**), which is strictly harder
+       than plain text on --background or --surface. Ratios re-derived by
        __tests__/design/palette-contrast.test.ts:
-         warning  #d97706 -> #965204   worst-case (15% self-tint/surface) 2.71 -> 4.82
-         success  #059669 -> #04714f   worst-case 3.14 -> 4.83
-         danger   #dc2626 -> #bd1f1f   worst-case 3.82 -> 4.83
-       See --link below for the same pass on link text. */
-    --color-success: #04714f;
-    --color-warning: #965204;
-    --color-danger: #bd1f1f;
+         success  #16803c -> #136c33   worst-case 4.00 -> 4.69
+         danger   #dc2626 -> #b31e1e   worst-case 3.73 -> 4.68
+         warning  #b45309 -> #984608   worst-case 3.99 -> 4.68
+       Each darkened once more when the canvas dropped from #fcfcfd to
+       #f1f2f4: a darker ground darkens the 15% self-tint plate with it,
+       which pulls the plate TOWARD the ink and costs ~0.3 of ratio. */
+    --color-success: #136c33;
+    --color-warning: #984608;
+    --color-danger: #b31e1e;
     /* Fixed link/focus blue — deliberately NOT --color-primary, which
        lib/brand-theme.ts overrides per brand/community at runtime; a link
-       color needs to stay AA no matter what brand is active, so it is its
-       own token (same hue as the default --color-primary, darkened for
-       contrast). Only consumer today is the focus ring in
-       components/layout/JoinDiscordCard.tsx, which had been referencing an
-       undefined variable. Worst-case (15% self-tint/surface) 3.93 -> 4.50. */
-    --link: #1556e4;
+       colour needs to stay AA no matter what brand is active. Same hue as
+       the accent, darkened: the accent itself only reaches 4.09 as its own
+       15% self-tint plate, which is exactly why this token exists.
+       Worst-case 4.74. */
+    --link: #1350d6;
 
-    /* ── Data-viz palette (dashboard charts) ──────────────────
-       Monochromatic blue ramp (palette consolidation, redesign finishing
-       round item 3 — owner: "just different shades of blue"). Every
-       DECORATIVE series color is a shade of the brand blue scale (Tailwind
-       blue-200 through blue-900), varied by lightness only so adjacent
-       series stay distinct. Used across all 16 dashboard visuals via
-       --chart-N instead of recharts defaults. --chart-positive/-negative
-       stay green/red — SEMANTIC (trend up/down), not decorative — see
-       docs/DESIGN_SYSTEM.md. */
-    --chart-1: #2563eb; /* blue-600 — primary anchor */
-    --chart-2: #3b82f6; /* blue-500 */
-    --chart-3: #1d4ed8; /* blue-700 */
-    --chart-4: #60a5fa; /* blue-400 */
-    --chart-5: #1e40af; /* blue-800 */
-    --chart-6: #93c5fd; /* blue-300 */
-    --chart-7: #1e3a8a; /* blue-900 */
-    --chart-8: #bfdbfe; /* blue-200 */
+    /* ── The accent cast (docs/design/NOTION-LAYER.md) ────
+       SURFACES AND PILLS ONLY. Never a button fill, never a focus ring,
+       never an active nav indicator, never a link. Blue (--color-primary
+       #0a66ed) remains the only ACTION accent and is untouched by this
+       block; Notion's own rule says the same thing from the other side —
+       "colour variety belongs in card backgrounds". A hue here is not a
+       substitute for semantic colour either: a coral panel never means
+       "error", the status trio above still owns state.
+
+       Light values are the reference's, used verbatim — MINUS the
+       reference's --accent-signal #097fe8, which is dropped on purpose. See
+       the note under the token list below.
+
+       Each carries a companion --accent-NAME-ink, because "black or white
+       depending on the fill" is a decision that must be made ONCE, here,
+       where it can be measured — not guessed at each call site. Six of the
+       seven take black ink; midnight is the one dark-bodied panel and takes
+       white.
+
+       Measured on the canvas #f4f2ef (guarded by
+       __tests__/design/accent-cast-contrast.test.ts, which re-derives all
+       of this at run time and asserts FLOORS, not these exact numbers):
+
+         name        hex      L*    C*   ink     ink:1  vs canvas  chromaDE
+         marigold    #ffb110  77.7  81.0 black   11.55    1.63       79.3
+         coral       #f64932  56.7  82.1 black    5.92    3.18       81.0
+         saffron     #e89d01  70.4  76.7 black    9.25    2.03       75.1
+         vermillion  #e32d14  49.8  87.8 black    4.65    4.04       86.6
+         sky         #62aef0  68.9  40.3 black    8.83    2.13       42.0
+         midnight    #02093a   4.6  35.2 white   19.04   17.04       36.6
+         mocha       #b18164  58.0  27.4 black    6.19    3.03       25.9
+
+       chromaDE is CIE76 with the LIGHTNESS TERM REMOVED. That is the column
+       that matters: a plain contrast ratio says a panel is visible, and
+       says nothing about whether it still reads as a COLOUR. It is the
+       measurement that catches a hue which survives on paper and dies on
+       near-black, which is exactly the failure the dark cast below was
+       derived to avoid.
+
+       vermillion sits at 4.65:1 with black ink — real headroom over the 4.5
+       floor, but not much. If it is ever nudged, the guard goes red rather
+       than the panel going illegible. That is the intended behaviour. */
+    --accent-marigold: #ffb110;
+    --accent-marigold-ink: #000000;
+    --accent-coral: #f64932;
+    --accent-coral-ink: #000000;
+    --accent-saffron: #e89d01;
+    --accent-saffron-ink: #000000;
+    --accent-vermillion: #e32d14;
+    --accent-vermillion-ink: #000000;
+    /* The reference's --accent-signal #097fe8 is NOT here, and must not be
+       re-added from it. Measured against the action blue #0a66ed with the
+       lightness term removed it is 22.2 apart in light and 31.8 in dark —
+       far closer than any other member of the cast, whose nearest is
+       midnight at 44.7 and 42.9. Rendered, a signal-filled panel reads as a
+       giant primary button, which breaks the one rule this whole system
+       rests on: blue means action.
+
+       That was first written up as a warning comment telling authors to
+       "prefer sky or sky-tint near an action". Documented hazards get
+       missed — this project already shipped that exact failure once, with
+       primary actions wearing --secondary while toggles wore blue. So the
+       hazard is removed rather than managed, and
+       __tests__/design/accent-cast-contrast.test.ts now enforces a minimum
+       separation from --color-primary so it cannot come back quietly.
+       sky and sky-tint already cover the blue-family surface need. */
+    --accent-sky: #62aef0;
+    --accent-sky-ink: #000000;
+    --accent-midnight: #02093a;
+    --accent-midnight-ink: #ffffff;
+    --accent-mocha: #b18164;
+    --accent-mocha-ink: #000000;
+    /* The ghost/secondary wash. Deliberately almost the canvas (1.01:1), so
+       it is the ONE member of the cast with no body of its own and no ink
+       token — it carries ordinary --foreground body text at 17.67:1 and is
+       held apart from the ground by its cool cast (chromaDE 8.8 against
+       warm paper) plus a hairline, not by a value step. Do not "fix" its
+       contrast; a wash that gains a body stops being a wash. */
+    --accent-sky-tint: #e6f3fe;
+
+    /* ── Data-viz palette (dashboard charts) ──────────────
+       EIGHT HUES AT ONE LIGHTNESS. A categorical series is told apart by
+       HUE, not by lightness: in a 2px stroke the eye reads "which colour",
+       and a colour that has been darkened until it clears a big contrast
+       number against the card has had its hue taken away.
+
+       This block previously held four hues at two lightness steps each, and
+       the deep step of teal, amber and blue sat at L* 19.2, 25.7 and 14.9.
+       All three rendered as the same near-black line. They passed every
+       guard: the guard measured each series against the BACKGROUND (12.02,
+       9.73, 13.60) which is the wrong axis for a categorical set, and it
+       measured neighbour ΔE, which counts lightness, so three blacks scored
+       "far apart" while looking identical. Read the guard test for what
+       replaced those checks.
+
+       The four-family structure cannot be rescued in the light theme. Every
+       series must clear 3:1 on white, which caps a light series at about
+       L* 61.6, and the accent pins the other end at L* 46.6. Teal reaches
+       only about C* 30 in that band, so a teal PAIR has nothing but ~15 L*
+       to separate it, which is not enough. The dark theme can keep families
+       because its band is 30 L* wide. Light gets one series per hue instead.
+
+       Order stays deliberately interleaved rather than walking the hue
+       wheel: this is a CATEGORICAL set, so adjacent series must be far
+       apart. Do not "fix" it into ascending order.
+       --chart-1 IS --color-primary; the accent still leads the set.
+
+       Series 6 and 8 are an emerald and a terracotta, NOT the semantic
+       success/danger pair: --chart-positive/-negative stay green/red
+       because they signal trend direction, and they never share a chart
+       with the categorical ramp. See docs/DESIGN_SYSTEM.md.
+
+       Measured (see the guard test): L* 46.6 to 56.9, a 10.3 band; every
+       series C* 28.6 or more; every pair 28.8 CIE76 ΔE apart and 28.4 apart
+       in CHROMA ALONE; every series clears 3:1 on #ffffff, --surface and
+       --background. */
+    --chart-1: #0a66ed; /* blue      L* 46.6  C* 79.5  h 291  4.53:1 worst bg */
+    --chart-2: #0e8188; /* teal      L* 49.0  C* 28.6  h 205  4.15:1 */
+    --chart-3: #a46bd3; /* violet    L* 55.2  C* 61.8  h 313  3.33:1 */
+    --chart-4: #a76a0c; /* amber     L* 50.2  C* 57.8  h  72  3.98:1 */
+    --chart-5: #038ecd; /* azure     L* 55.9  C* 42.1  h 258  3.26:1 */
+    --chart-6: #039c69; /* emerald   L* 56.9  C* 50.2  h 160  3.14:1, floor of the set */
+    --chart-7: #c8389e; /* magenta   L* 49.0  C* 69.8  h 340  4.15:1 */
+    --chart-8: #d66039; /* terracotta L* 55.0 C* 62.2  h  45  3.35:1 */
 
     /* Semantic series accents (single-series charts + deltas). */
-    --chart-views: #3b82f6; /* blue-500 */
-    --chart-videos: #1d4ed8; /* blue-700 */
-    --chart-earnings: #1e40af; /* blue-800 */
-    --chart-members: #2563eb; /* blue-600 */
-    --chart-positive: #059669; /* semantic success (trend up) — kept green */
-    --chart-negative: #e11d48; /* semantic danger (trend down) — kept red */
-    --chart-neutral: #94a3b8;
+    --chart-views: #317fff; /* L .62 */
+    --chart-videos: #0053c9; /* L .48 */
+    --chart-earnings: #0142a2; /* L .41 */
+    --chart-members: #0a66ed; /* L .55 — the accent */
+    --chart-positive: #136c33; /* semantic success (trend up) */
+    --chart-negative: #b31e1e; /* semantic danger (trend down) */
+    --chart-neutral: #9299a3;
 
     /* Platform hues — evoke each brand, tuned for chart legibility
        (TikTok uses a deep slate-cyan, not its neon, to avoid glare). */
@@ -135,111 +397,219 @@
     --chart-youtube: #ef4444;
     --chart-facebook: #1877f2;
 
-    /* Chart chrome — subtle, theme-driven. */
-    --chart-grid: rgba(0, 0, 0, 0.06);
-    --chart-axis: #9ca3af;
+    /* Chart chrome — hairline grid, muted axis. */
+    --chart-grid: rgba(9, 9, 11, 0.10);
+    --chart-axis: #9299a3;
 
-    /* input */
-    --input-bg: #ffffff;
-    --input-border: rgba(0, 0, 0, 0.12);
-    --input-focus-border: #2563eb;
-    --input-text: #111111;
-    --input-placeholder: #9ca3af;
+    /* ── Input ───────────────────────────────────────────
+       An input is defined by its EDGE, not by a fill: the plate matches the
+       card it sits on (--surface) and only the border reads. That is why
+       the border is the STRONG hairline rather than the plain one. */
+    --input-bg: #faf9f7;
+    --input-border: var(--border-strong);
+    /* A disabled field must RECEDE, and it needs its own token to do that.
+       It used to borrow --surface-3, the INTERACTION tint: that token
+       darkens in light and lightens in dark, which is right for hover
+       (hover advances) and backwards for disabled. In dark it made the
+       disabled plate ~3.8x brighter than the enabled one, so the dead
+       field became the loudest thing in the row. These two values are
+       both darker than --input-bg in their own theme, so the plate sinks
+       toward the page ground in BOTH themes. */
+    --field-disabled-bg: #ebe8e4;
+    --input-focus-border: var(--color-primary);
+    --input-text: var(--foreground);
+    --input-placeholder: var(--glass-text-dim);
   }
 
-  /* ── Dark mode (must come after :root so it overrides) ──── */
+  /* ── Dark mode (must come after :root so it overrides) ────
+     Linear's own values, unchanged. Darkness is the substrate: geometry and
+     hairlines do the work shadows usually do. */
   .dark {
-    --background: #09090b;
-    --foreground: #f4f4f5;
+    color-scheme: dark;
+    /* ── Surface ladder 0-3 ───────────────────────────────
+       Every level is OPAQUE. A translucent --surface let the page bleed
+       through floating overlays (dropdowns, popovers, the notifications
+       panel) and made every nested tint a function of whatever sat under
+       it, which is the exact defect
+       __tests__/design/inspiration-niche-bar-legibility.test.ts pins. */
+    --background: #08090a;
+    --surface: #0f1011;
+    --surface-secondary: #161718;
+    --surface-hover: #23252a;
+    --surface-solid: #0f1011;
+    --surface-0: var(--background);
+    --surface-1: var(--surface);
+    --surface-2: var(--surface-secondary);
+    --surface-3: var(--surface-hover);
 
-    /* surface system */
-    /* Opaque in dark mode: --surface is the shared background for every overlay
-       (.surface-card, bg-[var(--surface)] dropdowns/popovers/the notifications
-       panel). A translucent value let the page bleed through floating overlays.
-       #18181b ≈ the exact color rgba(255,255,255,0.06) rendered over the
-       #09090b page, so on-page cards look unchanged while overlays go solid. */
-    --surface: #18181b;
-    --surface-secondary: rgba(255, 255, 255, 0.03);
-    --surface-hover: rgba(255, 255, 255, 0.10);
-    --surface-solid: #18181b;
+    /* ── Borders ─────────────────────────────────────────── */
+    --glass-border: #23252a;
+    --border-hairline: var(--glass-border);
+    --hairline: var(--glass-border);
+    --border-strong: #383b3f;
 
-    /* glass tokens */
-    /* Near-opaque so blur-backed modals (.glass-panel → Modal) read as solid,
-       not see-through. backdrop-filter blur still applies on top. */
-    --glass-bg: rgba(24, 24, 27, 0.92);
-    --glass-border: rgba(255, 255, 255, 0.08);
-    --glass-highlight: rgba(255, 255, 255, 0.04);
-    --glass-hover: rgba(255, 255, 255, 0.08);
-    --glass-text: #f4f4f5;
-    --glass-text-muted: #a1a1aa;
-    --glass-text-dim: #71717a;
+    /* ── Text ladder ──────────────────────────────────────
+       Contrast on --background: body 13.64:1, muted 6.13:1, faint 3.45:1.
+       Faint is the decorative tier — see the note in the light block. */
+    --foreground: #ffffff;
+    --glass-text: #ffffff;
+    --glass-text-muted: #8a8f98;
+    --glass-text-dim: #62666d;
+    --text-primary: var(--foreground);
+    --text-body: #d0d6e0;
+    --text-muted: var(--glass-text-muted);
+    --text-faint: var(--glass-text-dim);
+
+    /* ── Overlay surfaces — opaque, no blur ──────────────── */
+    --glass-bg: #0f1011;
+    --glass-highlight: rgba(255, 255, 255, 0.05);
+    --glass-hover: rgba(255, 255, 255, 0.06);
+    --shadow-overlay: 0 10px 32px -8px rgba(0, 0, 0, 0.64),
+      0 2px 6px -1px rgba(0, 0, 0, 0.48);
 
     /* platform colors */
     --color-instagram: #E1306C;
     --color-tiktok: #ffffff;
     --color-tiktok-accent: #6366f1;
 
-    /* semantic */
-    --color-primary: #3b82f6;
-    --color-primary-hover: #2563eb;
-    /* Same fallback as :root — the foreground color follows the brand
-       primary's own luminance, not light/dark mode (see note above). */
+    /* ── The accent — IDENTICAL to light. See the light block: the old
+       600/500 swap is the defect, not the feature. ── */
+    --color-primary: #0a66ed;
+    --color-primary-hover: #0251c2;
     --color-primary-foreground: #ffffff;
-    /* AA contrast pass (2026-08-13) — mirrors the :root block above.
-       Warning/success already cleared 4.5:1 at the worst realistic case
-       (a 15%-opacity self-tint badge plate) and are untouched; only danger
-       and link needed lightening. Same worst-case methodology, re-derived
-       by __tests__/design/palette-contrast.test.ts:
-         warning  #f59e0b   worst-case (15% self-tint/surface) 6.31 — already AA, unchanged
-         success  #10b981   worst-case 5.54 — already AA, unchanged
-         danger   #ef4444 -> #f15d5d   worst-case 4.03 -> 4.52 */
-    --color-success: #10b981;
-    --color-warning: #f59e0b;
-    --color-danger: #f15d5d;
-    /* See --link in :root — same fixed link/focus blue, lightened here for
-       the dark ground. Worst-case (15% self-tint/surface) 4.02 -> 4.53. */
+
+    /* ── Semantic status trio (spec §2) ───────────────────
+       The spec's dark values used verbatim: all three already clear the AA
+       floor at the worst real case (the token as its own 15% self-tint
+       plate over --surface): success 5.00, danger 4.66, warning 6.38.
+       Re-derived by __tests__/design/palette-contrast.test.ts. */
+    --color-success: #27a644;
+    --color-warning: #d99e2b;
+    --color-danger: #eb5757;
+    /* See --link in :root — same fixed link/focus blue, lightened for the
+       dark ground. Worst-case 4.97; the accent itself only reaches 4.39. */
     --link: #4f8ff7;
 
-    /* ── Data-viz palette (dark) — monochromatic blue ramp, lifted for
-       luminance on the near-black surface so series stay vivid.
-       --chart-positive/-negative stay green/red — semantic, not decorative. */
-    --chart-1: #60a5fa; /* blue-400 */
-    --chart-2: #93c5fd; /* blue-300 */
-    --chart-3: #3b82f6; /* blue-500 */
-    --chart-4: #bfdbfe; /* blue-200 */
-    --chart-5: #2563eb; /* blue-600 */
-    --chart-6: #dbeafe; /* blue-100 */
-    --chart-7: #1d4ed8; /* blue-700 */
-    --chart-8: #eff6ff; /* blue-50 */
+    /* ── The accent cast (dark) — DERIVED, not given ──────
+       docs/design/NOTION-LAYER.md conflict 4: the Notion reference is
+       light-only, so there is no dark cast to copy. These seven were
+       derived from the light values and then measured. (The reference lists
+       an eighth, --accent-signal; it is dropped from the system entirely —
+       see the light block.)
 
-    --chart-views: #93c5fd; /* blue-300 */
-    --chart-videos: #3b82f6; /* blue-500 */
-    --chart-earnings: #2563eb; /* blue-600 */
-    --chart-members: #60a5fa; /* blue-400 */
-    --chart-positive: #34d399; /* semantic success (trend up) — kept green */
-    --chart-negative: #fb7185; /* semantic danger (trend down) — kept red */
-    --chart-neutral: #64748b;
+       Method: convert each light hue to CIE Lab, hold the HUE ANGLE fixed,
+       re-target L* for the near-black substrate, and take the most chroma
+       that still fits sRGB at that lightness. Hue drift light-to-dark is
+       under 0.4 degrees for all eight, so a marigold panel is recognisably
+       the same marigold across a theme flip.
+
+       The L* targets are NOT uniform, and that is the point. The cast is
+       really four families with a bright and a deep member each — marigold
+       over saffron, coral over vermillion. Flattening every hue to one
+       lightness (the obvious derivation) collapses both pairs into a single
+       colour: at a uniform L* 34 marigold lands #6d4900 and saffron #6e4800,
+       one value apart. So each pair keeps its light-theme spacing instead.
+
+         name        hex      L*    C*   ink     ink:1  vs canvas  chromaDE
+         marigold    #8d5f00  44.0  53.2 white    5.57    3.58       53.7
+         coral       #ce010a  43.0  87.0 white    5.78    3.45       87.4
+         saffron     #654200  31.0  41.8 white    9.00    2.21       42.3
+         vermillion  #910a00  30.0  67.0 white    9.34    2.13       67.4
+         sky         #0385ca  53.0  44.3 BLACK    4.95    4.95       43.8
+         midnight    #33336b  24.1  37.0 white   11.50    1.73       36.6
+         mocha       #8c3e00  36.0  55.7 white    7.49    2.66       56.1
+
+       Two of them needed a judgement rather than a formula:
+
+       sky is the only member that keeps BLACK ink in dark. It is the airy
+       pale blue of the cast, and the thing that makes it airy is being
+       light; pulling it down to L* 47 so white ink would clear 4.5:1 both
+       drains that and parks it on top of signal. Left at L* 53 it stays a
+       bright panel with dark type, which is what it is in light too, and
+       the ink token means no call site has to know.
+
+       midnight cannot stay near-black — #02093a on #08090a is 1.10:1 and is
+       simply not there. Lifted to L* 24 it becomes a deep indigo panel that
+       still reads as the darkest thing in the cast. Its chroma is pulled
+       back to about 55 percent of what sRGB allows at that lightness,
+       because the full-chroma derivation lands on #2242c0, a vivid royal
+       blue that competes directly with the action blue. midnight is a
+       ground, not a signal.
+
+       Everything here is a SURFACE colour. The dark CHART palette below is
+       a separate, already-correct set and is not touched by this pass. */
+    --accent-marigold: #8d5f00;
+    --accent-marigold-ink: #ffffff;
+    --accent-coral: #ce010a;
+    --accent-coral-ink: #ffffff;
+    --accent-saffron: #654200;
+    --accent-saffron-ink: #ffffff;
+    --accent-vermillion: #910a00;
+    --accent-vermillion-ink: #ffffff;
+    /* No --accent-signal here either. See the light block. */
+    --accent-sky: #0385ca;
+    --accent-sky-ink: #08090a;
+    --accent-midnight: #33336b;
+    --accent-midnight-ink: #ffffff;
+    --accent-mocha: #8c3e00;
+    --accent-mocha-ink: #ffffff;
+    /* The wash, same job as in light: no body of its own (1.24:1 on the
+       canvas), held apart by cast (chromaDE 8.4) and a hairline, carrying
+       ordinary --foreground text at 16.03:1. */
+    --accent-sky-tint: #15232d;
+
+    /* ── Data-viz palette (dark) — the SAME four-hue set (blue, teal,
+       violet, amber) lifted for the near-black canvas. Same interleaved
+       categorical order, same index-to-hue mapping as light, so a series
+       keeps its identity across themes.
+       Measured against --surface-secondary #161718 (the LIGHTEST dark
+       surface, the worst case): every series clears 3:1 there and on the
+       two darker grounds; the closest pair in the set is 27.2 CIE76 ΔE
+       apart and no adjacent pair is under 43. */
+    --chart-1: #317fff; /* blue mid    — the accent, lifted for dark, 4.80:1 */
+    --chart-2: #14919f; /* teal mid    — 4.77:1 */
+    --chart-3: #d49cf5; /* violet pale — 8.44:1 */
+    --chart-4: #c98a1e; /* amber mid   — 6.10:1 */
+    --chart-5: #8ab4ff; /* blue pale   — 8.59:1 */
+    --chart-6: #7fe3ee; /* teal pale   — 12.07:1 */
+    --chart-7: #9c62d9; /* violet mid  — 4.41:1, the floor of the set */
+    --chart-8: #ffd9a0; /* amber pale  — 13.41:1 */
+
+    --chart-views: #5796fe; /* L .68 */
+    --chart-videos: #106af1; /* L .56 */
+    --chart-earnings: #0058d4; /* L .50 */
+    --chart-members: #317fff; /* L .62 */
+    --chart-positive: #27a644; /* semantic success (trend up) */
+    --chart-negative: #eb5757; /* semantic danger (trend down) */
+    --chart-neutral: #62666d;
 
     --chart-instagram: #f0588f;
     --chart-tiktok: #22d3ee;
     --chart-youtube: #f87171;
     --chart-facebook: #5e9bf7;
 
-    --chart-grid: rgba(255, 255, 255, 0.06);
-    --chart-axis: #71717a;
+    --chart-grid: #23252a;
+    --chart-axis: #62666d;
 
-    /* input */
-    --input-bg: rgba(255, 255, 255, 0.05);
-    --input-border: rgba(255, 255, 255, 0.1);
-    --input-focus-border: #3b82f6;
-    --input-text: #f4f4f5;
-    --input-placeholder: #71717a;
+    /* ── Input ───────────────────────────────────────────── */
+    --input-bg: #0f1011;
+    --input-border: var(--border-strong);
+    /* See --field-disabled-bg in :root. Darker than --input-bg #0f1011 and
+       just above the page ground #08090a, so it sinks instead of glowing. */
+    --field-disabled-bg: #0a0b0c;
+    --input-focus-border: var(--color-primary);
+    --input-text: var(--foreground);
+    --input-placeholder: var(--glass-text-dim);
   }
 
-  /* Fluid root font size — scales proportionally with viewport width.
-     16px at 1024px → 20px at 2560px. Everything rem-based scales with it. */
+  /* Root size is FIXED at 16px. It used to be
+     `clamp(16px, calc(14px + 0.4vw), 20px)`, which resolved to 19.76px at
+     1440px and scaled every rem-based size up with it — `text-sm` landed at
+     17.3px, nowhere near the 12-16px band this design language is built on.
+     The type scale below is specified in px, so the root has to be 16px for
+     any of those numbers to mean what they say. */
   html {
-    font-size: clamp(16px, calc(14px + 0.4vw), 20px);
+    font-size: 16px;
     overflow-x: clip;
   }
 
@@ -248,30 +618,189 @@
     color: var(--foreground);
     min-height: 100vh;
     font-family: var(--font-inter), 'Inter', ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+    /* Inter's alternate glyphs. Not optional and not decorative: the
+       single-storey shapes and the slashed zero are a large part of why this
+       type reads the way it does. Tailwind preflight gives form controls
+       `font-feature-settings: inherit`, so inputs and buttons pick these up
+       from here too. */
+    font-feature-settings: "cv01" on, "ss03" on, "zero" on;
     transition: none;
     overflow-x: clip;
   }
 }
 
 @layer utilities {
-  /* Solid surface card — default for most content */
+  /* ── Table horizontal-overflow affordance ────────────────
+     macOS hides overlay scrollbars, so a table wider than its wrapper
+     dropped whole columns SILENTLY: at 390 the wrapper is 308px and the
+     table 422px, which put the VIEWS column entirely off-screen and sliced
+     the STATUS badge mid-word. It scrolled, but nothing said so.
+
+     Two affordances, both pure CSS and both self-hiding when there is
+     nothing to scroll:
+     1. The two `local` gradients scroll WITH the content and mask the two
+        `scroll` shadows at whichever edge is already reached, so a fade
+        appears only on a side that genuinely has more table.
+     2. Styling ::-webkit-scrollbar opts this element out of macOS overlay
+        scrollbars, so the track is drawn permanently while the content
+        overflows. */
+  .table-scroll {
+    background:
+      linear-gradient(to right, var(--surface) 75%, transparent) 0 0 / 32px 100% no-repeat local,
+      linear-gradient(to left, var(--surface) 75%, transparent) 100% 0 / 32px 100% no-repeat local,
+      linear-gradient(to right, color-mix(in srgb, var(--foreground) 18%, transparent), transparent) 0 0 / 22px 100% no-repeat scroll,
+      linear-gradient(to left, color-mix(in srgb, var(--foreground) 18%, transparent), transparent) 100% 0 / 22px 100% no-repeat scroll;
+  }
+  .table-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+  .table-scroll::-webkit-scrollbar {
+    -webkit-appearance: none; /* the macOS opt-out from OVERLAY scrollbars */
+    height: 8px;
+  }
+  .table-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .table-scroll::-webkit-scrollbar-thumb {
+    background: var(--border-strong);
+    border-radius: 4px;
+  }
+
+  /* ══ Type scale (spec §3, amended by NOTION-LAYER.md §5) ═
+     Eleven roles, size + weight + line-height + tracking in one class.
+
+     THE 590 CEILING NOW HAS ONE EXCEPTION, and it is bounded by SIZE:
+     display roles at 40px and up may reach 700; everything else — UI,
+     labels, body, nav, buttons, table text — is still capped at 590. Three
+     classes qualify: .text-display (72), .text-hero (64), .text-heading-1
+     (48). .text-heading-2 is 32px and stays at 400.
+
+     The cap is enforced in two places that cannot disagree, because they
+     work in opposite directions. tailwind.config.ts still clamps the whole
+     `font-` weight scale at 590, so no utility — not font-bold, not
+     font-black — can put 700 on anything. 700 exists ONLY as a literal
+     inside the three display classes below, which carry their own size. So
+     "weight above 590 appears only at 40px and up" is true by construction
+     rather than by review.
+
+     Tracking at display sizes tightens to Notion's, which is a large part
+     of why that type reads confident rather than airy. The reference table
+     gives 96/-0.048, 72/-0.028, 54/-0.035, 42/-0.036, 22/-0.011; the three
+     display classes take 72 -> -0.028, 64 -> -0.030 (between the 72 and 54
+     rows) and 48 -> -0.035 (the 54 row). Body and every size under 40px
+     keep the tracking they had. Do not track-tighten small text.
+     `.text-heading-3`, `.text-body-sm`, `.text-control`, `.text-micro` and
+     `.text-mono-data` were already being applied by
+     components/workspace/dashboard/** and JoinDiscordCard while having NO
+     definition anywhere — those call sites were inheriting their size. */
+  .text-display {
+    font-size: 4.5rem;      /* 72 */
+    line-height: 1;
+    letter-spacing: -0.028em;
+    font-weight: 700;
+  }
+  .text-hero {
+    font-size: 4rem;        /* 64 */
+    line-height: 1;
+    letter-spacing: -0.030em;
+    font-weight: 700;
+  }
+  .text-heading-1 {
+    font-size: 3rem;        /* 48 */
+    line-height: 1;
+    letter-spacing: -0.035em;
+    font-weight: 700;
+  }
+  .text-heading-2 {
+    font-size: 2rem;        /* 32 */
+    line-height: 1.13;
+    letter-spacing: -0.022em;
+    font-weight: 400;
+  }
+  .text-heading-3 {
+    font-size: 1.5rem;      /* 24 */
+    line-height: 1.33;
+    letter-spacing: -0.012em;
+    font-weight: 400;
+  }
+  .text-body-lg {
+    font-size: 1.25rem;     /* 20 — body emphasis */
+    line-height: 1.33;
+    letter-spacing: -0.012em;
+    font-weight: 590;
+  }
+  .text-body {
+    font-size: 1rem;        /* 16 */
+    line-height: 1.5;
+    letter-spacing: 0;
+    font-weight: 400;
+  }
+  .text-body-sm {
+    font-size: 0.9375rem;   /* 15 */
+    line-height: 1.6;
+    letter-spacing: -0.011em;
+    font-weight: 400;
+  }
+  .text-caption {
+    font-size: 0.8125rem;   /* 13 */
+    line-height: 1.2;
+    letter-spacing: 0;
+    font-weight: 400;
+  }
+  /* Control text: buttons, nav items, chips, inline links — caption size
+     with a hair of tracking so it holds its shape at 13px. */
+  .text-control {
+    font-size: 0.8125rem;   /* 13 */
+    line-height: 1.23;
+    letter-spacing: -0.006em;
+    font-weight: 400;
+  }
+  .text-label {
+    font-size: 0.75rem;     /* 12 */
+    line-height: 1.4;
+    letter-spacing: 0;
+    font-weight: 400;
+  }
+  .text-micro {
+    font-size: 0.625rem;    /* 10 */
+    line-height: 1.5;
+    letter-spacing: 0.02em;
+    font-weight: 510;
+  }
+  /* IDs, keyboard shortcuts, technical metadata and metric readouts. The
+     mono face is for these ONLY — never headings, never marketing copy. */
+  .text-mono-data {
+    font-size: 0.8125rem;   /* 13 */
+    line-height: 1.2;
+    letter-spacing: 0;
+    font-variant-numeric: tabular-nums lining-nums;
+    font-feature-settings: "tnum" 1, "lnum" 1, "zero" on;
+  }
+
+  /* ══ Surfaces ════════════════════════════════════════════
+     Elevation is the surface ladder plus a hairline. No drop shadow on
+     anything that does not genuinely float. */
   .surface-card {
     background: var(--surface);
     border: 1px solid var(--glass-border);
-    border-radius: 0.875rem;
+    border-radius: var(--radius-card);
   }
   .surface-secondary {
     background: var(--surface-secondary);
-    border-radius: 0.75rem;
+    border-radius: var(--radius-control);
   }
-  /* Glass panel — reserved for sidebar, modals, overlays */
+  /* Sidebar, modals, overlays. Opaque and framed — the blur and the inner
+     highlight it used to carry are gone: depth here is structural. */
   .glass-panel {
     background: var(--glass-bg);
-    backdrop-filter: blur(24px);
-    -webkit-backdrop-filter: blur(24px);
     border: 1px solid var(--glass-border);
-    box-shadow: inset 0 1px 1px var(--glass-highlight);
-    border-radius: 1rem;
+    border-radius: var(--radius-card);
+  }
+  /* The one real drop shadow in the system — for elements that float above
+     the page (dropdown, popover, modal, toast) and nothing else. */
+  .overlay-shadow {
+    box-shadow: var(--shadow-overlay);
   }
   /* Modal.tsx panel height cap. Mirrors the overlay's own vertical padding
      (`p-4 sm:p-6`) exactly so the panel can never exceed the viewport — a
@@ -294,14 +823,14 @@
       max-height: calc(100dvh - 3rem);
     }
   }
-  /* Editorial: flat solid input — no backdrop blur (glass is reserved for
-     true overlays: modals, sidebar, popovers). */
+  /* Flat solid input — defined by its edge, not by a fill. */
   .glass-input {
     background: var(--input-bg);
     border: 1px solid var(--input-border);
-    border-radius: 0.75rem;
+    border-radius: var(--radius-control);
     color: var(--input-text);
-    transition: all 0.15s;
+    transition: border-color var(--duration-state) var(--ease-state),
+      box-shadow var(--duration-state) var(--ease-state);
   }
   .glass-input::placeholder {
     color: var(--input-placeholder);
@@ -310,80 +839,56 @@
     border-color: var(--input-focus-border);
     box-shadow: 0 0 0 1px var(--input-focus-border);
   }
-  /* Editorial: flat solid secondary button — no blur, no inner highlight. */
+  /* Ghost / secondary button: transparent-ish fill plus a hairline. Never
+     the second filled blue on a view. */
   .glass-button {
-    @apply relative overflow-hidden rounded-xl transition-all active:scale-95;
+    @apply relative overflow-hidden rounded-md transition-all duration-state ease-state;
     background: var(--surface-secondary);
     border: 1px solid var(--glass-border);
   }
   .glass-button:hover {
     background: var(--surface-hover);
   }
-  /* Editorial: flat solid primary button — the blue→blue gradient + blur is a
-     classic "slop" tell; use one solid brand color (matches the light variant
-     + the admin editorial look). */
+  /* THE filled accent button — one per view. Flat, never a gradient. */
   .glass-button-primary {
-    @apply relative overflow-hidden bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] border border-transparent rounded-xl transition-all active:scale-95;
+    @apply relative overflow-hidden bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] border border-transparent rounded-md transition-all duration-state ease-state;
     /* Contrast-aware: --color-primary-foreground is set theme-independently
        (see lib/brand-theme.ts primaryColorCss, applied to :root/.dark/.dark:root)
-       so this base (dark-theme) rule must react to it too, not just the
-       .light override below — dark ink on a light/cream brand primary, white
-       on a dark one, in BOTH page themes. Falls back to white when no brand
-       color is injected (the default blue primary). */
+       so this base rule must react to it too, not just the .light override
+       below — dark ink on a light/cream brand primary, white on a dark one,
+       in BOTH page themes. Falls back to white when no brand colour is
+       injected (the default blue accent). */
     color: var(--color-primary-foreground, #ffffff);
   }
   .glass-button-primary:disabled {
-    background: rgba(156, 163, 175, 0.4);
+    background: var(--surface-hover);
     background-image: none;
-    color: rgba(255, 255, 255, 0.5);
-    border-color: rgba(255, 255, 255, 0.1);
+    color: var(--glass-text-dim);
+    border-color: var(--glass-border);
     box-shadow: none;
-  }
-  .light .glass-button-primary:disabled {
-    background: rgba(156, 163, 175, 0.3);
-    color: rgba(0, 0, 0, 0.35);
-    border-color: rgba(0, 0, 0, 0.08);
   }
   .light .glass-button-primary:not(:disabled) {
     background-color: var(--color-primary);
     background-image: none;
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-    /* Contrast-aware: dark ink on a light brand color (e.g. cream), white on a
-       dark one. Set by BrandThemeInjector; falls back to white when no brand
-       color is injected (the default blue primary). */
     color: var(--color-primary-foreground, #ffffff);
-    border-color: rgba(255, 255, 255, 0.15);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.08);
+    border-color: transparent;
   }
   .light .glass-button-primary:not(:disabled):hover {
     background-color: var(--color-primary-hover);
   }
 
-  /* ── Dashboard chart-card elevation ──────────────────────
-     A subtly lifted variant of .surface-card for the analytics
-     grid: same token system, just a touch more presence (soft
-     shadow + crisper hover) so the dashboard reads as deliberate
-     rather than flat. */
+  /* ── Dashboard chart card ────────────────────────────────
+     Same surface ladder as every other card. The soft drop shadows it used
+     to carry were decorative elevation, which this language does not use;
+     presence comes from the hairline and an accent-tinted hover edge. */
   .chart-card {
     background: var(--surface);
     border: 1px solid var(--glass-border);
-    border-radius: 1rem;
-    box-shadow:
-      0 1px 2px rgba(0, 0, 0, 0.04),
-      0 8px 24px -16px rgba(0, 0, 0, 0.18);
-    transition: box-shadow 0.25s ease, border-color 0.25s ease;
+    border-radius: var(--radius-card);
+    transition: border-color var(--duration-state) var(--ease-state);
   }
   .chart-card:hover {
-    border-color: color-mix(in srgb, var(--color-primary) 24%, var(--glass-border));
-    box-shadow:
-      0 1px 2px rgba(0, 0, 0, 0.05),
-      0 14px 36px -18px rgba(0, 0, 0, 0.28);
-  }
-  .dark .chart-card {
-    box-shadow:
-      0 1px 2px rgba(0, 0, 0, 0.25),
-      0 12px 32px -18px rgba(0, 0, 0, 0.6);
+    border-color: color-mix(in srgb, var(--color-primary) 28%, var(--glass-border));
   }
 
   /* Tabular, lining numerals for confident metric readouts. */
@@ -394,10 +899,12 @@
 
   /* Themed text utilities */
   .text-themed { color: var(--glass-text); }
+  .text-themed-body { color: var(--text-body); }
   .text-themed-muted { color: var(--glass-text-muted); }
   .text-themed-dim { color: var(--glass-text-dim); }
   .bg-themed-hover:hover { background: var(--glass-hover); }
   .border-themed { border-color: var(--glass-border); }
+  .border-themed-strong { border-color: var(--border-strong); }
 
   /* Ask agent answers (components/inspiration/AskPanel.tsx#citationComponents):
      the `code` renderer applies a small "inline chip" look (pill background +
@@ -419,13 +926,14 @@
   .bg-instagram { background-color: var(--color-instagram); }
   .bg-tiktok { background-color: var(--color-tiktok); }
 
-  /* ── Flat primary tint ─────────────────────────────────────
+  /* ── Flat accent tint ───────────────────────────────────
    * One on-palette replacement for the recurring decorative
    * "bg-gradient-to-br from-blue-…/30 to-cyan-…/30" avatar / icon-chip
    * gradient. A FLAT --color-primary surface at ~10% alpha (tracks the
-   * theme: blue-600 light / blue-500 dark). Use .bg-primary-tint for the
-   * fill, .text-primary for an on-tint glyph, .border-primary-tint for the
-   * matching hairline. Replaces blue→cyan chip gradients with one solid token. */
+   * theme). Use .bg-primary-tint for the fill, .text-primary for an on-tint
+   * glyph, .border-primary-tint for the matching hairline.
+   * NOTE Tailwind 3.4: `bg-[var(--x)]/NN` compiles to ZERO CSS silently —
+   * color-mix() is the only way to put alpha on a token. */
   .bg-primary-tint {
     background-color: color-mix(in srgb, var(--color-primary) 10%, transparent);
   }
@@ -469,11 +977,14 @@
 
   /* ── Fluid heading size ─────────────────────────────────── */
   .text-fluid-heading {
-    font-size: clamp(1.8rem, 3.5vw, 3.5rem);
-    line-height: 1.15;
+    font-size: clamp(2rem, 3.2vw + 1rem, 4.5rem);
+    line-height: 1.04;
+    letter-spacing: -0.022em;
   }
 
-  /* ── Shimmer gradient on accent text ──────────────────── */
+  /* ── Shimmer gradient on accent text ────────────────────
+     Marketing-only. Kept, but every stop now derives from --color-primary
+     so it flips with the theme instead of pinning three hardcoded blues. */
   @keyframes shimmer {
     0%   { background-position: -200% center; }
     100% { background-position: 200% center; }
@@ -481,11 +992,9 @@
   .text-shimmer {
     background: linear-gradient(
       90deg,
-      #2563eb 0%,
-      #3b82f6 25%,
-      #93c5fd 50%,
-      #3b82f6 75%,
-      #2563eb 100%
+      var(--color-primary) 0%,
+      color-mix(in srgb, var(--color-primary) 70%, white) 50%,
+      var(--color-primary) 100%
     );
     background-size: 200% auto;
     -webkit-background-clip: text;
@@ -498,7 +1007,8 @@
     display: inline-block;
   }
 
-  /* ── Conic gradient border on hover ─────────────────── */
+  /* ── Conic gradient border on hover ───────────────────
+     Marketing-only. Retoned to the accent so it stays monochromatic. */
   @keyframes conic-spin {
     0%   { --conic-angle: 0deg; }
     100% { --conic-angle: 360deg; }
@@ -517,10 +1027,12 @@
     position: absolute;
     inset: 0;
     border-radius: inherit;
-    border: 2px solid transparent;
+    border: 1px solid transparent;
     background: conic-gradient(
       from var(--conic-angle),
-      #93c5fd, #3b82f6, #1d4ed8, #6366f1, #3b82f6, #93c5fd
+      color-mix(in srgb, var(--color-primary) 20%, transparent),
+      var(--color-primary),
+      color-mix(in srgb, var(--color-primary) 20%, transparent)
     ) border-box;
     -webkit-mask:
       linear-gradient(#fff 0 0) padding-box,
@@ -615,12 +1127,23 @@
        .spotlight-flash above doesn't have this problem: a running CSS
        animation's box-shadow wins over a static declaration regardless of
        specificity, but a plain class rule does not). */
-    box-shadow: 0 0 0 3px var(--color-primary) !important;
+    box-shadow: 0 0 0 2px var(--color-primary) !important;
     border-radius: inherit;
   }
 
-  /* ── Reduced motion ───────────────────────────────────── */
+  /* ── Reduced motion ─────────────────────────────────────
+     Zeroing --duration-state here is what makes the new 200ms default safe
+     to hand to every hover and state transition in the app at once: the
+     duration is a token, so a single override switches all of them off,
+     and no component has to remember to ask. The class list below is the
+     older, per-animation opt-out and still stands. */
   @media (prefers-reduced-motion: reduce) {
+    :root,
+    .light,
+    .dark {
+      --duration-state: 0ms;
+    }
+
     .animate-scroll,
     .animate-blob {
       animation: none !important;
@@ -636,7 +1159,41 @@
     }
     .spotlight-flash {
       animation: none !important;
-      box-shadow: 0 0 0 3px var(--color-primary) !important;
+      box-shadow: 0 0 0 2px var(--color-primary) !important;
     }
+  }
+}
+
+/* ── The focus floor ───────────────────────────────────────────
+   The audit found SEVEN focus idioms in the rendered product against a
+   contract that allows two. The worst was not one of ours at all: interactive
+   divs, cards and table rows carry no focus style, so keyboard users got the
+   browser's own `outline: auto 1px #005fcc` on the largest targets in the app.
+
+   This is that floor, written as the contract's idiom 1 — a detached 2px
+   --color-primary halo with a 2px gap. It is wrapped in :where() so it has
+   ZERO specificity: every component that already declares its own correct
+   focus treatment (the sidebar nav, the field edge on inputs, the shadcn
+   button's ring-offset) still wins without needing !important or an override.
+   The halo is drawn with box-shadow rather than outline so it follows
+   border-radius on every browser and so `outline: none` from a component
+   cannot half-remove it.
+
+   Scoped to things that are actually operable. Bare [tabindex="0"] is
+   included on purpose — that is exactly the campaign card and the planner
+   row that had nothing. */
+@layer base {
+  /* Deliberately NOT an element list. The first draft named a[href], button,
+     [role=...] and [tabindex] — and still missed a live case: Chromium makes
+     a SCROLLABLE div keyboard-focusable with no tabindex and no role at all,
+     which is how a dashboard chart's month axis was still handing keyboard
+     users `outline: auto 1px`. Anything the browser is willing to focus gets
+     the halo. Text fields are the one exclusion: they own idiom 2, the field
+     edge, and must not wear both. */
+  :where(:not(input, textarea, select, [contenteditable])):focus-visible {
+    outline: none;
+    box-shadow:
+      0 0 0 2px var(--background),
+      0 0 0 4px var(--color-primary);
   }
 }

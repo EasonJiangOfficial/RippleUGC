@@ -16,16 +16,13 @@ import {
 } from "@/lib/editor/send-clips-copy";
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
 import { useHasEditAssets } from "@/components/posts/ClipsHandoffPanel";
-
-function canHandOffPhase(phase: string | null | undefined): boolean {
-  if (!phase) return true;
-  return phase === "FILMING" || phase === "NOT_STARTED";
-}
+import { canSendClipsToEditor } from "@/lib/posts/editor-hold";
 
 export function SendClipsToEditorButton({
   postId,
   videoIdToAttach,
   ensurePostId,
+  status,
   creativePhase,
   hasVideo,
   brandId,
@@ -35,6 +32,11 @@ export function SendClipsToEditorButton({
   readonly postId: string | null;
   readonly videoIdToAttach?: string | null;
   readonly ensurePostId?: () => Promise<string | null>;
+  /**
+   * `ScheduledPost.status`. Omit ONLY where no row exists yet (the New video
+   * composer, the /editing submit panel) — see `canSendClipsToEditor`.
+   */
+  readonly status?: string | null;
   readonly creativePhase?: string | null;
   readonly hasVideo: boolean;
   /**
@@ -164,8 +166,12 @@ export function SendClipsToEditorButton({
   // ── WHAT RENDERS, AND WHAT DOES NOT ───────────────────────────────────────
   //
   // Returns null for:
-  //   · the post is PAST hand-off (already EDITING/FEEDBACK/DONE) — offering
-  //     it again would be a lie about where the post is, not a refusal;
+  //   · the post is PAST hand-off (already EDITING/FEEDBACK/DONE), OR its
+  //     status means what it publishes can no longer change (PUBLISHED,
+  //     PUBLISHING, PARTIALLY_PUBLISHED, CANCELLED) — offering it again would
+  //     be a lie about where the post is, not a refusal. Both halves are ONE
+  //     predicate in lib/posts/editor-hold.ts, which owns the editor round
+  //     trip's relationship to the post lifecycle;
   //   · the access fetch has not landed yet — a one-tick flicker, not a state;
   //   · no assigned editor, or auto-editing switched off (owner 2026-08-21 —
   //     see the guard below, and lib/editor/send-clips-copy.ts).
@@ -176,7 +182,7 @@ export function SendClipsToEditorButton({
   // (lib/planner/composer-steps.ts), so a planned row has NO video and every
   // surface returned null. A creator WITH an editor and no clips yet still gets
   // a DISABLED control that says what to do next.
-  if (!canHandOffPhase(creativePhase)) return null;
+  if (!canSendClipsToEditor({ status, creativePhase })) return null;
   if (access.status === "loading") return null;
 
   // ⚠️ NO ASSIGNED EDITOR RENDERS NOTHING. Owner, 2026-08-21: *"make sure if
@@ -264,7 +270,7 @@ export function SendClipsToEditorButton({
           </span>
         ) : null}
         {error ? (
-          <span className="text-xs text-red-600 dark:text-red-400">{error}</span>
+          <span className="text-xs text-[var(--color-danger)]">{error}</span>
         ) : null}
       </div>
     );
@@ -281,12 +287,12 @@ export function SendClipsToEditorButton({
         title={reason ?? undefined}
         onClick={() => void run()}
         data-testid="send-clips-to-editor"
-        className="inline-flex items-center gap-1 rounded-md bg-blue-500/15 px-2 py-1 text-[11px] font-medium text-blue-700 hover:bg-blue-500/25 disabled:opacity-50 dark:text-blue-300"
+        className="inline-flex items-center gap-1 rounded-md bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] px-2 py-1 text-[11px] font-medium text-[var(--link)] hover:bg-[color-mix(in_srgb,var(--color-primary)_25%,transparent)] disabled:opacity-50 dark:text-[var(--link)]"
       >
         <Send className="h-3 w-3" aria-hidden />
         {label}
       </button>
-      {error ? <span className="text-[10px] text-red-600">{error}</span> : null}
+      {error ? <span className="text-[10px] text-[var(--color-danger)]">{error}</span> : null}
     </div>
   );
 }

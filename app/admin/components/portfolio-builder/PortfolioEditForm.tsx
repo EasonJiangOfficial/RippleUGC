@@ -86,7 +86,7 @@ export default function PortfolioEditForm({
       <div className="space-y-4">
         <BackBtn onCancel={onCancel} />
         <div className="mx-auto max-w-md px-6 py-16 text-center">
-          <AlertTriangle className="mx-auto h-10 w-10 text-amber-500" />
+          <AlertTriangle className="mx-auto h-6 w-6 text-[var(--color-warning)]" />
           <p className="mt-3 text-sm text-themed-muted">{error}</p>
         </div>
       </div>
@@ -97,7 +97,7 @@ export default function PortfolioEditForm({
     <div className="space-y-4">
       <BackBtn onCancel={onCancel} />
       <div className="mx-auto max-w-xl px-1">
-        <p className="text-xs uppercase tracking-wide text-blue-500">
+        <p className="text-xs uppercase tracking-wide text-[var(--color-primary)]">
           Admin · edit full settings
         </p>
         <p className="mt-1 text-sm text-themed-muted">

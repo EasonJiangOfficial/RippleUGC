@@ -54,6 +54,14 @@ export interface EditingQueueRow {
   readonly editStartedAt: string | null;
   readonly editorDeliveredAt: string | null;
   readonly videoId: string | null;
+  /**
+   * `ScheduledPost.status`. The row block feeds it to
+   * `SendClipsToEditorButton`, which refuses to offer a hand-off on a post
+   * that can no longer publish anything new (lib/posts/editor-hold.ts). This
+   * page can list such a row: the prefilter matches on staged edit assets, so
+   * clips a creator dropped on a post that later published are still here.
+   */
+  readonly status: string;
   readonly editedVideo: { id: string; filename: string } | null;
   readonly editedVideoUrl: string | null;
 }
@@ -166,6 +174,7 @@ export async function GET() {
   ): EditingQueueRow => ({
     id: p.id,
     state,
+    status: p.status,
     description: p.description,
     scheduledAt: p.scheduledAt.toISOString(),
     campaignName: p.campaign?.name ?? null,

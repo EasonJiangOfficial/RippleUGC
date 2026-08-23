@@ -223,7 +223,7 @@ describe("Sidebar · Referrals lives in the account dropdown, not the nav", () =
     const links = Array.from(nav.querySelectorAll("a")).map((a) => a.textContent);
     const autoPosterIdx = links.findIndex((t) => t?.includes("Auto Poster"));
     const inspirationIdx = links.findIndex((t) => t?.includes("Inspiration"));
-    const analyticsIdx = links.findIndex((t) => t?.includes("Analytics"));
+    const analyticsIdx = links.findIndex((t) => t?.includes("Dashboard"));
 
     expect(autoPosterIdx).toBeGreaterThanOrEqual(0);
     expect(inspirationIdx).toBe(autoPosterIdx + 1);

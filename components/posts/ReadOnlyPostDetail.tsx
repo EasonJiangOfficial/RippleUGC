@@ -51,15 +51,15 @@ export interface ReadOnlyPostDetailProps {
 const STATE_LABEL: Record<ViewerEditorState, { label: string; className: string }> = {
   NOT_STARTED: {
     label: "Not started editing",
-    className: "bg-slate-500/15 text-slate-600 dark:text-slate-300",
+    className: "bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] text-[var(--text-muted)]",
   },
   IN_PROGRESS: {
     label: "Editing",
-    className: "bg-blue-500/15 text-blue-600 dark:text-blue-300",
+    className: "bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--link)]",
   },
   DONE: {
     label: "Done",
-    className: "bg-green-500/15 text-green-600 dark:text-green-300",
+    className: "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]",
   },
 };
 
@@ -166,7 +166,7 @@ export function ReadOnlyPostDetail({
         {/* Caption (read-only). */}
         <div>
           <SectionLabel>Caption</SectionLabel>
-          <p className="whitespace-pre-wrap rounded-lg border border-themed bg-black/5 p-3 text-sm text-themed dark:bg-white/5">
+          <p className="whitespace-pre-wrap rounded-lg border border-themed bg-[var(--surface-secondary)] p-3 text-sm text-themed">
             {post.description?.trim() || "No caption."}
           </p>
         </div>
@@ -179,7 +179,7 @@ export function ReadOnlyPostDetail({
               Script
             </span>
           </SectionLabel>
-          <p className="whitespace-pre-wrap rounded-lg border border-themed bg-black/5 p-3 text-sm text-themed-muted dark:bg-white/5">
+          <p className="whitespace-pre-wrap rounded-lg border border-themed bg-[var(--surface-secondary)] p-3 text-sm text-themed-muted">
             {post.script?.trim() || "No script yet."}
           </p>
         </div>
@@ -201,7 +201,7 @@ export function ReadOnlyPostDetail({
               )}
             </div>
           ) : (
-            <p className="rounded-lg border border-themed bg-black/5 p-3 text-xs text-themed-dim dark:bg-white/5">
+            <p className="rounded-lg border border-themed bg-[var(--surface-secondary)] p-3 text-xs text-themed-dim">
               No reference video linked.
             </p>
           )}

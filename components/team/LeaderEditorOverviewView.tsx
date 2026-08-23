@@ -94,7 +94,6 @@ export function LeaderEditorOverviewView({
         email: e.email,
         image: e.image,
         href: `${pageBase}/${e.userId}`,
-        accentColor: "#6366f1",
         stats: [
           { label: "in editing", value: e.inEditingNow, icon: Film },
           { label: "edited", value: e.videosEdited, icon: Video },
@@ -122,7 +121,7 @@ export function LeaderEditorOverviewView({
         className="flex flex-wrap items-center justify-between gap-4"
       >
         {hideHeader && (
-          <h2 className="text-sm font-semibold text-themed">Editor activity</h2>
+          <h2 className="text-caption text-themed">Editor activity</h2>
         )}
         {!hideHeader && (
           <div>
@@ -133,7 +132,7 @@ export function LeaderEditorOverviewView({
               {" / "}
               <span className="text-themed">Editor overview</span>
             </p>
-            <h1 className="mt-1 text-2xl font-bold text-themed">
+            <h1 className="mt-1 text-heading-3 text-themed">
               Editor overview
             </h1>
             <p className="mt-1 text-sm text-[var(--glass-text-muted)]">

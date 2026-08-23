@@ -621,7 +621,7 @@ export function CadenceCard({
             type="button"
             aria-pressed={cadenceView === "calendar"}
             onClick={() => setCadenceView("calendar")}
-            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] ${
               cadenceView === "calendar"
                 ? "bg-[var(--surface)] text-themed shadow-sm"
                 : "text-themed-muted hover:text-themed"
@@ -633,7 +633,7 @@ export function CadenceCard({
             type="button"
             aria-pressed={cadenceView === "bars"}
             onClick={() => setCadenceView("bars")}
-            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] ${
               cadenceView === "bars"
                 ? "bg-[var(--surface)] text-themed shadow-sm"
                 : "text-themed-muted hover:text-themed"
@@ -769,16 +769,20 @@ interface SectionHeadingProps {
 export function SectionHeading({ eyebrow, title, action }: SectionHeadingProps) {
   return (
     <div className="flex items-center gap-3">
+      {/* The eyebrow is a LABEL, not an action. It used to carry the accent
+          on both the rule and the text, which made a decorative section header
+          louder than the page's real button. Neutral hairline + muted mono
+          caps — the same typographic status idiom `/editing` uses. */}
       <span
         aria-hidden
         className="h-8 w-1 rounded-full"
-        style={{ background: "var(--color-primary)" }}
+        style={{ background: "var(--border-strong)" }}
       />
       <div>
-        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-600 dark:text-blue-400">
+        <p className="font-mono text-[11px] font-medium uppercase tracking-[0.16em] text-themed-dim">
           {eyebrow}
         </p>
-        <h2 className="text-xl font-bold leading-tight tracking-tight text-themed">
+        <h2 className="text-body-sm text-themed">
           {title}
         </h2>
       </div>

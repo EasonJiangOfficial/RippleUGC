@@ -261,7 +261,7 @@ function CampaignLeaderboard({ entries }: CampaignLeaderboardProps) {
               <span
                 className={`nums inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-xs font-bold ${
                   isPodium
-                    ? "bg-[color-mix(in_srgb,var(--chart-5)_16%,transparent)] text-amber-600 dark:text-amber-400"
+                    ? "bg-[color-mix(in_srgb,var(--chart-5)_16%,transparent)] text-[var(--color-warning)]"
                     : "bg-[var(--surface-secondary)] text-themed-dim"
                 }`}
               >

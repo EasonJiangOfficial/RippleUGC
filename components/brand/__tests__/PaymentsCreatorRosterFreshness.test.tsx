@@ -7,7 +7,7 @@
  *  - the banner rolls up the OLDEST (min) viewsSyncedAt across creators WITH
  *    connected accounts; a creator with accounts but a null watermark forces
  *    the STALE state (never-stamped == unknown freshness);
- *  - >6h old (or any null) → amber stale styling + "refresh before you
+ *  - >6h old (or any null) → warning-toned stale styling + "refresh before you
  *    snapshot" warning; ≤6h → neutral styling, no warning;
  *  - creators with NO connected accounts contribute nothing and, when nobody
  *    has an account, the banner is absent entirely;
@@ -164,8 +164,11 @@ describe("PaymentsCreatorRoster — view-freshness banner", () => {
     // rollup is legible (Bob holds the min watermark).
     expect(within(el).getByText(/views last refreshed 2h ago/i)).toBeInTheDocument();
     expect(within(el).getByText(/\(oldest: Bob\)/i)).toBeInTheDocument();
-    // Not stale: no amber styling, no "refresh before you snapshot" warning.
-    expect(el.className).not.toContain("amber");
+    // Not stale: no warning tone, no "refresh before you snapshot" warning.
+    // RIPPLE x LINEAR redesign: the stale tone is the --color-warning token
+    // now (it was a raw Tailwind amber that never flipped with the theme).
+    // Same property under test, token vocabulary.
+    expect(el.className).not.toContain("color-warning");
     expect(screen.queryByText(/refresh before you snapshot/i)).toBeNull();
     expect(refreshBtn()).toBeEnabled();
   });
@@ -188,7 +191,7 @@ describe("PaymentsCreatorRoster — view-freshness banner", () => {
     expect(within(el).getByText(/views last refreshed 10h ago/i)).toBeInTheDocument();
     expect(within(el).getByText(/\(oldest: Bob\)/i)).toBeInTheDocument();
     expect(within(el).queryByText(/1h ago/i)).toBeNull();
-    expect(el.className).toContain("amber");
+    expect(el.className).toContain("color-warning");
     expect(within(el).getByText(/refresh before you snapshot/i)).toBeInTheDocument();
   });
 
@@ -202,7 +205,7 @@ describe("PaymentsCreatorRoster — view-freshness banner", () => {
 
     const el = await screen.findByTestId("views-freshness");
     expect(within(el).getByText(/views haven't been refreshed yet/i)).toBeInTheDocument();
-    expect(el.className).toContain("amber");
+    expect(el.className).toContain("color-warning");
     expect(within(el).getByText(/refresh before you snapshot/i)).toBeInTheDocument();
   });
 
@@ -220,7 +223,7 @@ describe("PaymentsCreatorRoster — view-freshness banner", () => {
     const el = await screen.findByTestId("views-freshness");
     // oldest is the fresh 10m (null contributes no timestamp) but sawNull → stale.
     expect(within(el).getByText(/views last refreshed 10m ago/i)).toBeInTheDocument();
-    expect(el.className).toContain("amber");
+    expect(el.className).toContain("color-warning");
     expect(within(el).getByText(/refresh before you snapshot/i)).toBeInTheDocument();
   });
 

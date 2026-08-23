@@ -124,13 +124,13 @@ function pfmFailureCopy(
   if (detail === "cancelled") return "Connection was cancelled.";
   if (detail === "no_valid_accounts") {
     if (platform === "facebook") {
-      return "No connectable Facebook Page was found — make sure this Facebook login manages a Facebook Page and grant Page access during login.";
+      return "No connectable Facebook Page was found. Make sure this Facebook login manages a Facebook Page and grant Page access during login.";
     }
     if (platform === "instagram") {
-      return "No professional Instagram account was found — reconnect using an Instagram Business or Creator account, then grant permission during login.";
+      return "No professional Instagram account was found. Reconnect using an Instagram Business or Creator account, then grant permission during login.";
     }
     if (platform === "tiktok") {
-      return "No TikTok account could be linked — please try connecting again.";
+      return "No TikTok account could be linked. Please try connecting again.";
     }
     return "No connectable account was found for that login. Please try again.";
   }
@@ -165,7 +165,7 @@ function connectErrorMessage(
  */
 const CONNECT_NOTICE_MESSAGES: Readonly<Record<string, string>> = {
   trial_recycled:
-    "This account was used on a previous RippleUGC account, so your free trial doesn't carry over — you're on the Free plan. Upgrade anytime to unlock Pro/Max.",
+    "This account was used on a previous RippleUGC account, so your free trial doesn't carry over, so you're on the Free plan. Upgrade anytime to unlock Pro/Max.",
 };
 
 function connectNoticeMessage(code: string | null | undefined): string | null {
@@ -674,19 +674,19 @@ export function JoinStepConnect({
       title: "TikTok",
       icon: <TikTokIcon className="h-4 w-4" />,
       buttonClass:
-        "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-tiktok text-white dark:text-black opacity-95 hover:opacity-100 shadow-md shadow-black/25 transition-all duration-200 disabled:opacity-60",
+        "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-tiktok text-white dark:text-black opacity-95 hover:opacity-100 shadow-black/25 transition-all duration-200 disabled:opacity-60",
     },
     youtube: {
       title: "YouTube",
       icon: <YouTubeIcon className="h-4 w-4" />,
       buttonClass:
-        "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-[var(--chart-youtube)] text-white opacity-95 hover:opacity-100 shadow-md shadow-black/15 transition-all duration-200 disabled:opacity-60",
+        "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-[var(--chart-youtube)] text-white opacity-95 hover:opacity-100 shadow-black/15 transition-all duration-200 disabled:opacity-60",
     },
     facebook: {
       title: "Facebook",
       icon: <FacebookIcon className="h-4 w-4" />,
       buttonClass:
-        "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-[var(--chart-facebook)] text-white opacity-95 hover:opacity-100 shadow-md shadow-black/15 transition-all duration-200 disabled:opacity-60",
+        "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-[var(--chart-facebook)] text-white opacity-95 hover:opacity-100 shadow-black/15 transition-all duration-200 disabled:opacity-60",
     },
   };
 
@@ -705,7 +705,7 @@ export function JoinStepConnect({
               <h3 className="font-semibold text-themed">{title}</h3>
             </div>
             {linked.length > 0 && (
-              <span className="flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400 font-medium">
+              <span className="flex items-center gap-1 text-xs text-[var(--color-success)] font-medium">
                 <CheckCircle2 className="h-3.5 w-3.5" /> Connected
               </span>
             )}
@@ -716,7 +716,7 @@ export function JoinStepConnect({
                 key={a.id}
                 className="p-3 rounded-xl surface-secondary border border-themed flex items-center gap-2"
               >
-                <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400" />
+                <div className="w-1.5 h-1.5 rounded-full bg-[var(--color-success)]" />
                 <span className="text-sm text-themed-muted">{formatHandle(a.username)}</span>
               </div>
             ))}
@@ -755,19 +755,19 @@ export function JoinStepConnect({
         icon={Share2}
         kicker="Step 5"
         title="Connect accounts"
-        sub="Link the accounts this campaign posts from. Connect now and they attach to your campaign the moment you finish — or skip and connect later."
+        sub="Link the accounts this campaign posts from. Connect now and they attach to your campaign the moment you finish, or skip and connect later."
       />
 
       {errorMsg && (
         <div
           role="alert"
-          className="mt-4 flex items-start gap-3 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-500/40 dark:bg-red-500/10 dark:text-red-300"
+          className="mt-4 flex items-start gap-3 rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-4 py-3 text-sm text-[var(--color-danger)]"
         >
           <span className="flex-1">{errorMsg}</span>
           <button
             type="button"
             onClick={() => setErrorMsg(null)}
-            className="shrink-0 font-medium text-red-700 hover:underline dark:text-red-300"
+            className="shrink-0 font-medium text-[var(--color-danger)] hover:underline"
           >
             Dismiss
           </button>
@@ -781,14 +781,14 @@ export function JoinStepConnect({
       {noticeMsg && (
         <div
           role="status"
-          className="mt-4 flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-300"
+          className="mt-4 flex items-start gap-3 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-4 py-3 text-sm text-[var(--color-warning)]"
           data-testid="connect-notice"
         >
           <span className="flex-1">{noticeMsg}</span>
           <button
             type="button"
             onClick={() => setNoticeMsg(null)}
-            className="shrink-0 font-medium text-amber-800 hover:underline dark:text-amber-300"
+            className="shrink-0 font-medium text-[var(--color-warning)] hover:underline"
           >
             Dismiss
           </button>
@@ -800,7 +800,7 @@ export function JoinStepConnect({
       </div>
 
       <p className="mt-4 text-xs text-themed-dim">
-        Connecting is optional — you can add or remove accounts anytime later
+        Connecting is optional. You can add or remove accounts anytime later
         from the campaign page.
       </p>
 

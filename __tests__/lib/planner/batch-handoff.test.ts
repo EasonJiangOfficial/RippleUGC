@@ -214,10 +214,20 @@ describe("assembly problems, reported LAST", () => {
     expect(offer.offered && offer.blocked?.detail).toContain("Take out 3");
   });
 
-  it("refuses a video with nothing in it", () => {
+  /**
+   * ⚠️ RETARGETED 2026-08-23, NOT WEAKENED. This asserted
+   * `VIDEO_WITHOUT_MATERIAL` — the gate that refused a batch until every video
+   * had a clip in it. That gate is gone (owner: *"for batching flow dont make
+   * the person uplaod a videos or a video"*), so the same board must now be
+   * ALLOWED, and this test pins the new contract exactly as strictly as it
+   * pinned the old one. The reasoning is in `lib/planner/batch-handoff.ts` at
+   * the removal site, and the merge it enabled is in
+   * `__tests__/lib/planner/batch-merge.test.ts`.
+   */
+  it("ALLOWS a video with nothing in it — an unfilmed row is the point of planning", () => {
     const { videos, material } = board(2);
     videos.push({ id: "video-3", materialPaths: [] });
-    expect(reasonOf(OPEN, videos, material)).toBe("VIDEO_WITHOUT_MATERIAL");
+    expect(reasonOf(OPEN, videos, material)).toBeNull();
   });
 
   it("refuses one clip filed under two videos", () => {
@@ -276,6 +286,29 @@ describe("results — partial failure is the normal case", () => {
       retryable: 1,
       handedOff: 1,
       handoffFailed: 1,
+      handoffSkipped: 0,
+    });
+  });
+
+  /**
+   * ⛳ A ROW WITH NOTHING TO SEND IS NEITHER SENT NOR FAILED. Counting it as
+   * `handedOff` makes the screen say "All 3 sent to your editor" about a batch
+   * that sent zero files.
+   */
+  it("a row with no material is skipped, not counted as sent", () => {
+    expect(
+      summarizeBatchHandoff([
+        { ref: "a", status: "created", postId: "p1" },
+        { ref: "b", status: "created", postId: "p2", handoffSkipped: true },
+      ]),
+    ).toEqual({
+      total: 2,
+      created: 2,
+      failed: 0,
+      retryable: 0,
+      handedOff: 1,
+      handoffFailed: 0,
+      handoffSkipped: 1,
     });
   });
 
@@ -314,7 +347,22 @@ describe("results — partial failure is the normal case", () => {
           { ref: "c", status: "failed", phase: "post", code: "ROW_FAILED", message: "x" },
         ]),
       ),
-    ).toBe("None sent to your editor: all 1 failed.");
+      // The ROW is the thing that did not land here, and the line says so.
+    ).toBe("None were created: all 1 failed.");
+
+    // ⛳ AND A BATCH WHOSE ROWS ALL LANDED IS NEVER "all N failed". Every row
+    // in a hand-off batch may legitimately be empty since the material step
+    // became optional; the old line called that a total failure.
+    expect(
+      batchHandoffSummaryLine(
+        summarizeBatchHandoff([
+          { ref: "a", status: "created", postId: "p1", handoffSkipped: true },
+          { ref: "b", status: "created", postId: "p2", handoffSkipped: true },
+        ]),
+      ),
+    ).toBe(
+      "All 2 are in your planner. Add the footage on each one when you have it.",
+    );
   });
 });
 

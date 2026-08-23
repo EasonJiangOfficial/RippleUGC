@@ -88,10 +88,10 @@ export function EditorOrgApplicationsPanel({
 
   return (
     <GlassCard>
-      <div className="mb-4 flex items-center gap-3 border-b border-themed pb-4">
-        <UserPlus className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+      <div className="mb-4 flex items-start gap-2.5 border-b border-themed pb-4">
+        <UserPlus className="mt-0.5 shrink-0 h-4 w-4 text-themed-dim" />
         <div>
-          <h2 className="text-base font-semibold text-themed">
+          <h2 className="text-body-sm text-themed">
             Editor applications
           </h2>
           <p className="text-xs text-themed-muted">
@@ -102,7 +102,7 @@ export function EditorOrgApplicationsPanel({
       </div>
 
       {error && (
-        <p className="mb-3 text-sm text-red-500 dark:text-red-400">{error}</p>
+        <p className="mb-3 text-sm text-[var(--color-danger)]">{error}</p>
       )}
 
       {applications.length === 0 ? (

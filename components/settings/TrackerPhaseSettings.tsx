@@ -228,13 +228,17 @@ export function TrackerPhaseSettings({
             }}
             className="flex-1"
           />
+          {/* shrink-0: the label is `whitespace-nowrap`, so flex shrinking this
+              button beside the flex-1 Input clipped it (9px at 390) instead of
+              reflowing it. The Input gives up the width instead. */}
           <Button
             variant="primary"
             size="sm"
+            className="shrink-0"
             isLoading={isAdding}
             onClick={handleAdd}
           >
-            <Plus className="h-4 w-4 mr-1" />
+            <Plus className="h-4 w-4 mr-1 shrink-0" />
             Add
           </Button>
         </div>

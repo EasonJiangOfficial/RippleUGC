@@ -1580,7 +1580,7 @@ const SURFACES: Surface[] = [
     // The locked reason ("Locked — Open your planner to unlock") only paints
     // on screen via the toast Sidebar fires on click of a locked item — the
     // title-attribute tooltip and sr-only span are both invisible in a
-    // screenshot. Driven through a real click on the real "Analytics" link.
+    // screenshot. Driven through a real click on the real "Dashboard" nav link.
     slug: "onboarding-plan-step-locked-nav-reason",
     path: "/review/harness/onboarding-plan-step-locked-nav",
     settleMs: 400,
@@ -1589,7 +1589,7 @@ const SURFACES: Surface[] = [
       // disabled state; it stays a clickable <a> with an onClick that
       // preventDefault()s and fires the toast), which Playwright's
       // actionability check otherwise refuses to click.
-      await page.getByRole("link", { name: /Analytics/i }).click({ force: true });
+      await page.getByRole("link", { name: /Dashboard/i }).first().click({ force: true });
       await page.waitForTimeout(300);
     },
   },

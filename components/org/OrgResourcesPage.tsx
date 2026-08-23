@@ -11,7 +11,6 @@ import {
   FileText,
   Image as ImageIcon,
   Link2,
-  Loader2,
   Pencil,
   Plus,
   Trash2,
@@ -20,6 +19,7 @@ import {
   ExternalLink,
   ChevronRight,
 } from "lucide-react";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 type ResourceKind = "IMAGE" | "PDF" | "VIDEO" | "LINK";
 
@@ -339,7 +339,7 @@ export default function OrgResourcesPage() {
     <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
       <div className="mb-8 flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
+          <h1 className="flex items-center gap-2 text-heading-3">
             <FolderOpen className="h-6 w-6" />
             Resources
           </h1>
@@ -508,8 +508,8 @@ export default function OrgResourcesPage() {
       )}
 
       {loading ? (
-        <div className="flex items-center gap-2 py-16 text-sm text-muted-foreground">
-          <Loader2 className="h-4 w-4 animate-spin" />
+        <div className="text-caption flex items-center gap-2 py-16 text-themed-muted">
+          <RippleLoader variant="inline" size={16} hideLabel color="current" />
           Loading…
         </div>
       ) : !contents ? null : (

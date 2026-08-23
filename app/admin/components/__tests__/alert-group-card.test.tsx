@@ -11,8 +11,12 @@
  *   1. one incident renders as ONE row that states how many alerts it folds;
  *   2. a CRITICAL group is visually distinguishable from an ERROR one — the
  *      group list sorts worst-severity-first, so if CRITICAL renders
- *      identically to ERROR (it used to: same icon, same
- *      `text-red-600 bg-red-500/10`) that ranking is invisible.
+ *      identically to ERROR (it used to: same icon, same tinted danger
+ *      plate) that ranking is invisible. Retargeted for the RIPPLE x LINEAR
+ *      redesign: the chips now carry --color-danger via a token, so the
+ *      assertions name the token, not a Tailwind palette shade. The property
+ *      under test (CRITICAL filled, ERROR tinted, the two never equal) is
+ *      unchanged.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
@@ -162,8 +166,8 @@ describe("AlertGroupCard", () => {
     expect(criticalClass).not.toBe(errorClass);
     // CRITICAL is the only FILLED chip in the scale — a solid background
     // rather than the /10 tint every other severity uses.
-    expect(criticalClass).toMatch(/bg-red-600/);
-    expect(errorClass).toMatch(/bg-red-500\/10/);
+    expect(criticalClass).toMatch(/bg-\[var\(--color-danger\)\]/);
+    expect(errorClass).toMatch(/bg-\[color-mix\([^\]]*--color-danger/);
   });
 
   it("marks a fully-resolved group resolved and dims it", () => {

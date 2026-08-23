@@ -13,10 +13,10 @@ export const metadata = {
 
 export default function DashboardProfilePage() {
   return (
-    <div className="mx-auto max-w-3xl px-4 py-8 sm:px-6">
+    <div className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6">
       <header className="mb-6">
-        <h1 className="text-2xl font-bold text-themed">Marketplace profile</h1>
-        <p className="mt-1 text-themed/70">
+        <h1 className="text-heading-3 text-themed">Marketplace profile</h1>
+        <p className="mt-1.5 text-body-sm text-themed-muted">
           Edit how you appear to brands and opt into the public creator
           directory.
         </p>

@@ -78,7 +78,7 @@ export function MemberStatusPicker({
       <Link
         href={settingsHref}
         onClick={(e) => e.stopPropagation()}
-        className="inline-flex w-fit items-center text-xs font-medium text-blue-600 transition hover:underline dark:text-blue-400"
+        className="inline-flex w-fit items-center text-xs font-medium text-[var(--color-primary)] transition hover:underline"
       >
         Set up statuses…
       </Link>

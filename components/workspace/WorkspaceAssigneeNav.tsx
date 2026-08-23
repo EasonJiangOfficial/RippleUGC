@@ -111,7 +111,7 @@ export function WorkspaceAssigneeNav({
                 className={cn(
                   "block truncate rounded-md px-2 py-1 text-xs font-medium transition-colors",
                   isActive
-                    ? "bg-blue-500/10 text-blue-700 dark:text-blue-300"
+                    ? "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]"
                     : "text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed",
                 )}
                 title={labelFor(row)}

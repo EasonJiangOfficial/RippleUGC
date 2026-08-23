@@ -204,9 +204,11 @@ describe("CampaignDetailPage — brand theme on creator surface", () => {
     expect(style).toBeTruthy();
     expect(style!.textContent).toContain("--color-primary: #ff0066");
     expect(style!.textContent).toContain("--background: #101820");
-    // Dark/light parity — same selectors the brand-side login theming uses.
-    expect(style!.textContent).toContain(":root, .dark:root, .dark");
-    expect(style!.textContent).toContain(":root, .light, .dark");
+    // Light and dark get SEPARATE blocks. A single block serving both (the
+    // old `:root, .light, .dark`) is what made the theme toggle inert on
+    // every branded surface — see __tests__/design/brand-ladder-monotonic.
+    expect(style!.textContent).not.toContain(":root, .light, .dark");
+    expect(style!.textContent).toContain(":root.dark");
 
     // NO logo swap: the page injects THEME CSS ONLY. No logo element renders
     // in the page tree and the CSS never references the brand's own logo

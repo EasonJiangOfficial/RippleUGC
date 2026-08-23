@@ -22,6 +22,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { fullLogout } from "@/lib/auth/logout";
 import { Card } from "@/components/shadcn/card";
+import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -414,11 +415,11 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <div className="grid items-start grid-cols-1 gap-4 lg:grid-cols-2">
       {/* ── Program Details ────────────────────────────────────────── */}
       <Card className="p-4">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Building2 className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+          <Building2 className="h-5 w-5 text-[var(--color-primary)]" />
           <h2 className="text-base font-semibold text-themed">Program Details</h2>
           {disabled && <OwnerOnlyBadge className="ml-auto" />}
         </div>
@@ -488,16 +489,16 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
                   className="hidden"
                 />
                 <div className="h-20 w-20 rounded-xl overflow-hidden surface-card border border-themed flex items-center justify-center">
-                  {logoPreview ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={logoPreview}
-                      alt="Brand logo"
-                      className="h-full w-full object-contain"
-                    />
-                  ) : (
-                    <ImageIcon className="h-8 w-8 text-themed-dim" />
-                  )}
+                  {/* /api/brand/logo 404s once a logo is removed, and a
+                      broken img paints its alt text — which ignores the
+                      frame's radius and clip. Fall back to the same glyph the
+                      no-logo branch renders. */}
+                  <ImageWithFallback
+                    src={logoPreview}
+                    alt="Brand logo"
+                    className="h-full w-full object-contain"
+                    fallback={<ImageIcon className="h-8 w-8 text-themed-dim" />}
+                  />
                 </div>
                 <div className="absolute inset-0 rounded-xl bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                   <Upload className="h-5 w-5 text-white" />
@@ -520,7 +521,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
                     type="button"
                     onClick={handleLogoDelete}
                     disabled={disabled}
-                    className="mt-2 text-xs text-red-500 hover:text-red-400 disabled:opacity-50 disabled:hover:text-red-500 disabled:cursor-not-allowed"
+                    className="mt-2 text-xs text-[var(--color-danger)] hover:text-[color-mix(in_srgb,var(--color-danger)_80%,var(--foreground))] disabled:opacity-50 disabled:hover:text-[var(--color-danger)] disabled:cursor-not-allowed"
                   >
                     Remove logo
                   </button>
@@ -569,7 +570,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
               return (
                 <p
                   className={`mt-1 text-xs ${
-                    overLimit ? "text-red-500" : "text-themed-dim"
+                    overLimit ? "text-[var(--color-danger)]" : "text-themed-dim"
                   }`}
                 >
                   {tagCount}/5 hashtags · used on every creator post in this program
@@ -617,7 +618,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
       {/* ── Brand Colors ───────────────────────────────────────────── */}
       <Card className="p-4">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Palette className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+          <Palette className="h-5 w-5 text-[var(--color-primary)]" />
           <h2 className="text-base font-semibold text-themed">Brand Colors</h2>
           {disabled && <OwnerOnlyBadge className="ml-auto" />}
         </div>
@@ -723,7 +724,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
                 type="button"
                 onClick={() => setColors({ ...colors, background: "#0B1020" })}
                 disabled={disabled}
-                className="w-full rounded-xl border border-dashed border-themed px-4 py-3 text-sm text-themed-muted hover:text-themed hover:border-blue-500/50 transition-colors disabled:cursor-not-allowed disabled:hover:text-themed-muted disabled:hover:border-themed"
+                className="w-full rounded-xl border border-dashed border-themed px-4 py-3 text-sm text-themed-muted hover:text-themed hover:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] transition-colors disabled:cursor-not-allowed disabled:hover:text-themed-muted disabled:hover:border-themed"
               >
                 + Use a custom background
               </button>
@@ -751,15 +752,15 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
                 className={`flex items-center gap-4 ${colors.background ? "" : "p-0"}`}
               >
                 <div
-                  className="h-10 w-10 rounded-lg shadow-md border border-white/20"
+                  className="h-10 w-10 rounded-lg shadow-md border border-themed-strong"
                   style={{ backgroundColor: colors.primary }}
                 />
                 <div
-                  className="h-10 w-10 rounded-lg shadow-md border border-white/20"
+                  className="h-10 w-10 rounded-lg shadow-md border border-themed-strong"
                   style={{ backgroundColor: colors.secondary }}
                 />
                 <div
-                  className="h-10 flex-1 rounded-lg shadow-md border border-white/20"
+                  className="h-10 flex-1 rounded-lg shadow-md border border-themed-strong"
                   style={{
                     background: `linear-gradient(135deg, ${colors.primary}, ${colors.secondary})`,
                   }}
@@ -793,7 +794,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
       </Card>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid items-start grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
       {/* ── Payout Cycle ───────────────────────────────────────────── */}
       {/* Manager-OK: PATCH /api/brand/campaign uses requireBrandSession (owner
           OR manager) — no owner-only field gate. */}
@@ -847,10 +848,10 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
       </div>
 
       {/* ── Danger Zone ────────────────────────────────────────────── */}
-      <Card className="p-4 border-red-500/20">
+      <Card className="p-4 border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)]">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Shield className="h-5 w-5 text-red-500 dark:text-red-400" />
-          <h2 className="text-base font-semibold text-red-500 dark:text-red-300/90">
+          <Shield className="h-5 w-5 text-[var(--color-danger)]" />
+          <h2 className="text-base font-semibold text-[var(--color-danger)]">
             Danger Zone
           </h2>
           {disabled && <OwnerOnlyBadge className="ml-auto" />}

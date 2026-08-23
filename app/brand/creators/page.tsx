@@ -280,12 +280,12 @@ export default function BrandCreatorsPage() {
     <div className="space-y-10">
       {/* Header */}
       <div>
-        <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-600 dark:text-blue-400">
+        <p className="mb-1 text-micro uppercase text-themed-dim">
           Brand roster
         </p>
-        <h1 className="text-3xl sm:text-4xl font-bold leading-[1.05] tracking-tight text-themed">
+        <h1 className="text-heading-2 text-themed">
           Your{" "}
-          <span className="font-display italic text-blue-600 dark:text-blue-400">
+          <span className="text-themed-muted">
             creators
           </span>
         </h1>
@@ -401,7 +401,7 @@ export default function BrandCreatorsPage() {
         <GlassCard>
           <div className="flex flex-col items-center justify-center py-12 text-center">
             <Users className="h-10 w-10 text-themed-dim mb-3" />
-            <h2 className="text-base font-semibold text-themed mb-1">
+            <h2 className="text-body-sm text-themed mb-1">
               No creators yet
             </h2>
             <p className="text-sm text-themed-muted mb-4 max-w-md">

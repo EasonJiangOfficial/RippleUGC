@@ -134,11 +134,25 @@ export async function POST(req: NextRequest) {
     const { userId, error } = await requireSession();
     if (error) return error;
 
-    // One batch is up to 50 rows, so the budget is per-BATCH and much tighter
-    // than the draft route's 60 single rows/min. 20/hour is ~1,000 planned rows
-    // an hour — far beyond any real creator, far below a runaway script.
+    /**
+     * ⛳ THE BUDGET IS PER ROW, BECAUSE THE CALLER SENDS ONE ROW PER REQUEST.
+     *
+     * ⚠️ FIXED 2026-08-23, FOUND BY PRESSING THE BUTTON. This was `maxRequests:
+     * 20` with a comment reading "one batch is up to 50 rows, so the budget is
+     * per-BATCH … ~1,000 planned rows an hour". The intent was right and the
+     * number was wrong: the route accepts up to 50 items, but the composer
+     * submits ONE item per request on purpose, so it can report and retry each
+     * video on its own. So the real budget was 20 VIDEOS an hour, and a plan of
+     * three came back "2 of 3 are in your planner" with the third refused
+     * "Too many batches" — a rate limit the creator had no way to read as one.
+     *
+     * 1,000/hour is the number the original comment already intended, applied
+     * to the unit the caller actually spends: 20 batches of 50. The day cap
+     * still counts real posts per row, and `HARD_ITEM_CEILING` still bounds one
+     * request, so nothing about the runaway-script floor changed.
+     */
     const rl = await checkRateLimit(`posts:batch-plan:${userId}`, {
-      maxRequests: 20,
+      maxRequests: 1000,
       windowSec: 3600,
     });
     if (!rl.allowed) {

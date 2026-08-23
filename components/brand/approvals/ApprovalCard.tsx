@@ -124,7 +124,7 @@ export function ApprovalCard({ post, onApprove, onReject }: ApprovalCardProps) {
             {creator}
           </span>
           {post.campaign && (
-            <span className="inline-flex items-center rounded-md bg-blue-500/15 text-blue-700 dark:text-blue-300 px-2 py-0.5 text-xs font-medium">
+            <span className="inline-flex items-center rounded-md bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)] px-2 py-0.5 text-xs font-medium">
               {post.campaign.name}
             </span>
           )}

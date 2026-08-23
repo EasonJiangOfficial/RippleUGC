@@ -439,7 +439,11 @@ describe("AdminInspirationTab — Popular Creators campaign select shows the der
 
     const [campaignSelect] = rowSelects();
     expect(campaignSelect.value).toBe("camp-food");
-    expect(campaignSelect.className).toContain("border-blue-500/40");
+    // RIPPLE x LINEAR redesign: the "auto-derived" edge is a --color-primary
+    // color-mix now (Tailwind 3.4 compiles `[var(--x)]/NN` to zero CSS).
+    expect(campaignSelect.className).toContain(
+      "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]",
+    );
     expect(campaignSelect.title).toMatch(/auto-derived/i);
   });
 
@@ -473,7 +477,9 @@ describe("AdminInspirationTab — Popular Creators campaign select shows the der
 
     const [campaignSelect] = rowSelects();
     expect(campaignSelect.value).toBe("camp-fit");
-    expect(campaignSelect.className).not.toContain("border-blue-500/40");
+    expect(campaignSelect.className).not.toContain(
+      "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]",
+    );
   });
 });
 

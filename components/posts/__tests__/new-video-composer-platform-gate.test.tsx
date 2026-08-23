@@ -259,7 +259,14 @@ const heading = () =>
 const advanceButton = () =>
   screen.getByRole("button", { name: /Continue|Schedule it/ });
 
-/** Plan path, single campaign: reference → caption → platforms. */
+/**
+ * Plan path, single campaign: reference → finished video → caption → platforms.
+ *
+ * ⚠️ ONE STEP LONGER SINCE 2026-08-23. The Plan path gained an optional
+ * finished-video step (owner: *"have two separate steps … Both of them should
+ * be there though and both of them should be optional"*). It never blocks, so
+ * the walk just passes through it.
+ */
 async function toPlatforms(
   user: ReturnType<typeof userEvent.setup>,
   campaign: ComposerCampaign,
@@ -268,7 +275,8 @@ async function toPlatforms(
   await user.click(screen.getByRole("button", { name: /^Plan/ }));
   // The count screen: this walk is the SINGLE flow.
   await user.click(screen.getByRole("button", { name: /^Just one/ }));
-  await user.click(advanceButton()); // reference → caption
+  await user.click(advanceButton()); // reference → finished
+  await user.click(advanceButton()); // finished → caption
   await user.click(advanceButton()); // caption → platforms
   expect(heading()).toBe("Where should it post?");
 }
@@ -383,7 +391,8 @@ describe("YouTube fails the same way, so it is gated the same way", () => {
     await user.click(screen.getByRole("button", { name: /^Plan/ }));
     // The count screen: this walk is the SINGLE flow.
     await user.click(screen.getByRole("button", { name: /^Just one/ }));
-    await user.click(advanceButton()); // reference → caption
+    await user.click(advanceButton()); // reference → finished
+    await user.click(advanceButton()); // finished → caption
     fireEvent.change(screen.getByLabelText("Caption"), {
       target: { value: "morning routine" },
     });
@@ -409,8 +418,9 @@ describe("the late guard in handleFinish no longer strands anyone", () => {
     await user.click(screen.getByRole("button", { name: /^Plan/ }));
     // The count screen: this walk is the SINGLE flow.
     await user.click(screen.getByRole("button", { name: /^Just one/ }));
-    await user.click(advanceButton());
-    await user.click(advanceButton());
+    await user.click(advanceButton()); // reference → finished
+    await user.click(advanceButton()); // finished → caption
+    await user.click(advanceButton()); // caption → platforms
     await user.click(screen.getByRole("button", { name: /@writingwitheason/ }));
     await user.click(screen.getByRole("button", { name: "options loaded" }));
     await user.click(advanceButton());

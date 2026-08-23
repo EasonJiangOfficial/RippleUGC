@@ -146,11 +146,11 @@ export function PostingCalendarSection({
           used to repeat — keeping both was redundant AND the biggest single
           contributor to this card's oversized footprint (owner: "the
           calendar component also does not have to be that big"). */}
-      <h4 className="mb-2 text-sm font-semibold text-themed">{title}</h4>
+      <h4 className="mb-2 text-caption text-themed">{title}</h4>
 
       {error ? (
         <div className="flex flex-col items-center justify-center py-10 text-center">
-          <AlertOctagon className="mb-2 h-8 w-8 text-red-400" />
+          <AlertOctagon className="mb-2 h-8 w-8 text-[var(--color-danger)]" />
           <p className="text-sm text-themed-muted">{error}</p>
           <button
             type="button"
@@ -179,7 +179,7 @@ export function PostingCalendarSection({
           {navError && (
             <div
               role="alert"
-              className="mb-3 flex flex-wrap items-center justify-center gap-2 rounded-lg border border-red-500/20 bg-red-500/5 px-3 py-2 text-center"
+              className="mb-3 flex flex-wrap items-center justify-center gap-2 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-center"
             >
               <span className="text-xs text-themed-muted">
                 Couldn&apos;t load {formatMonthHeading(navError.month)}:{" "}

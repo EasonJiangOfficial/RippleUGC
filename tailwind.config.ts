@@ -29,6 +29,19 @@ const config: Config = {
   				'Libre Caslon Display',
   				'Georgia',
   				'serif'
+  			],
+  			// Mono is for IDs, keyboard shortcuts, technical metadata and
+  			// metric readouts ONLY (spec §3) — never headings, never
+  			// marketing copy. Wired in app/layout.tsx; `--font-geist-mono`
+  			// is aliased to the same face in app/globals.css because two
+  			// workspace charts already reference that (previously undefined)
+  			// name in inline styles.
+  			mono: [
+  				'var(--font-mono)',
+  				'ui-monospace',
+  				'SFMono-Regular',
+  				'Menlo',
+  				'monospace'
   			]
   		},
   		colors: {
@@ -110,9 +123,97 @@ const config: Config = {
   		divideColor: {
   			DEFAULT: 'var(--border)'
   		},
+  		// The ENTIRE radius vocabulary is five values (spec §4, amended by
+  		// docs/design/NOTION-LAYER.md "Radius"): cards 12 · buttons 8 ·
+  		// inputs 8 · badges 4 · pills 9999. Clamping the scale
+  		// here rather than editing call sites retunes every `rounded-*` in
+  		// the app at once — `rounded-lg`/`rounded-md`/`rounded` (1442 uses)
+  		// become the 8px control radius, `rounded-xl`/`2xl`/`3xl` (818) the
+  		// 12px card radius, `rounded-sm` the 4px badge radius. No 16px+ on
+  		// a card is then true by construction.
   		borderRadius: {
+  			none: '0px',
+  			sm: 'var(--radius-badge)',
+  			DEFAULT: 'var(--radius-control)',
+  			md: 'var(--radius-control)',
   			lg: 'var(--radius)',
-  			md: 'calc(var(--radius) - 2px)'
+  			xl: 'var(--radius-card)',
+  			'2xl': 'var(--radius-card)',
+  			'3xl': 'var(--radius-card)',
+  			full: 'var(--radius-pill)'
+  		},
+  		// "Nothing above weight 590" (spec §3), amended by
+  		// docs/design/NOTION-LAYER.md §5 to allow 700 at DISPLAY SIZES ONLY
+  		// (40px and up). This cap stays exactly where it was, and it is what
+  		// makes that size condition enforceable rather than a convention:
+  		// 700 lives only as a literal inside the .text-display /
+  		// .text-hero / .text-heading-1 classes in app/globals.css, which
+  		// carry their own font-size. So no weight UTILITY can put 700 on
+  		// small text however it is combined. Raising this scale to 700
+  		// would break that; to make a heading heavier, use a display class.
+  		// Inter is loaded as a VARIABLE font (app/layout.tsx passes no
+  		// `weight`), so 510/538/590 render as real weights, not synthesised.
+  		fontWeight: {
+  			thin: '400',
+  			extralight: '400',
+  			light: '400',
+  			normal: '400',
+  			medium: '510',
+  			semibold: '538',
+  			bold: '590',
+  			extrabold: '590',
+  			black: '590'
+  		},
+  		// Tailwind's default fontSize entries carry no tracking at all.
+  		// Sizes are unchanged (changing them would reflow 654 components);
+  		// what changes is the optical treatment — the tight negative
+  		// tracking and low line-heights of spec §3, which only ever make a
+  		// line narrower, so nothing can overflow because of this. The exact
+  		// px roles from the spec live as named classes in app/globals.css
+  		// (.text-display … .text-micro) for surfaces that want them.
+  		fontSize: {
+  			xs: ['0.75rem', { lineHeight: '1.4', letterSpacing: '0' }],
+  			sm: ['0.875rem', { lineHeight: '1.45', letterSpacing: '-0.006em' }],
+  			base: ['1rem', { lineHeight: '1.5', letterSpacing: '0' }],
+  			lg: ['1.125rem', { lineHeight: '1.45', letterSpacing: '-0.011em' }],
+  			xl: ['1.25rem', { lineHeight: '1.33', letterSpacing: '-0.012em' }],
+  			'2xl': ['1.5rem', { lineHeight: '1.33', letterSpacing: '-0.012em' }],
+  			'3xl': ['1.875rem', { lineHeight: '1.2', letterSpacing: '-0.018em' }],
+  			'4xl': ['2.25rem', { lineHeight: '1.1', letterSpacing: '-0.022em' }],
+  			// 40px and up take Notion's tighter display tracking
+  			// (NOTION-LAYER.md §5). 4xl is 36px and stays at -0.022em with
+  			// everything below it: body and small text keep their tracking.
+  			'5xl': ['3rem', { lineHeight: '1', letterSpacing: '-0.035em' }],
+  			'6xl': ['3.75rem', { lineHeight: '1', letterSpacing: '-0.030em' }],
+  			'7xl': ['4.5rem', { lineHeight: '1', letterSpacing: '-0.028em' }],
+  			'8xl': ['4.5rem', { lineHeight: '1', letterSpacing: '-0.028em' }],
+  			'9xl': ['4.5rem', { lineHeight: '1', letterSpacing: '-0.028em' }]
+  		},
+  		// DEFAULT is the whole point, not `state`.
+  		//
+  		// The redesign added `duration-state`/`ease-state` as opt-in utilities
+  		// and then had to be typed onto every control by hand. It wasn't:
+  		// a live census of /dashboard, /campaigns, the planner and /editing
+  		// found 272 reachable controls still running Tailwind's stock 150ms
+  		// cubic-bezier(.4,0,.2,1) against 116 on the contract's 200ms ease —
+  		// 239 of them in the planner alone, five class strings repeated across
+  		// 57 rows. Every one of those is a bare `transition-colors` /
+  		// `transition-opacity` / `transition-all`, i.e. the DEFAULT.
+  		//
+  		// So move the default instead of chasing call sites. Overriding
+  		// DEFAULT makes every undurated `transition-*` in the app the contract
+  		// automatically, and — because the value is the token, not a number —
+  		// it also drags them all into `prefers-reduced-motion`, where
+  		// app/globals.css already zeroes --duration-state. Opting OUT is still
+  		// possible per element (`duration-75`), which is the right direction
+  		// for a default to fail in.
+  		transitionDuration: {
+  			DEFAULT: 'var(--duration-state)',
+  			state: 'var(--duration-state)'
+  		},
+  		transitionTimingFunction: {
+  			DEFAULT: 'var(--ease-state)',
+  			state: 'var(--ease-state)'
   		},
   		animation: {
   			blob: 'blob 10s infinite',

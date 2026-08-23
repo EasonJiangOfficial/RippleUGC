@@ -81,15 +81,15 @@ export function PasswordSection() {
   return (
     <Card className="p-4" data-tutorial="settings-password">
       <div className="flex items-center gap-3 mb-6">
-        <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-600 dark:text-blue-400">
+        <div className="p-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] text-themed-muted">
           <KeyRound className="h-5 w-5" />
         </div>
-        <h2 className="text-lg font-semibold text-themed">Password</h2>
+        <h2 className="text-body-sm font-medium text-themed">Password</h2>
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && (
-          <div className="p-3 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm">
+          <div className="flex items-center gap-2 rounded-md border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,var(--surface))] p-3 text-caption leading-relaxed text-[var(--color-danger)]">
             <AlertCircle size={16} className="shrink-0" />
             <p>{error}</p>
           </div>
@@ -140,7 +140,7 @@ export function PasswordSection() {
 
         <Button
           type="submit"
-          variant="secondary"
+          variant="primary"
           size="sm"
           isLoading={isSaving}
           disabled={!currentPassword || !newPassword || !confirmPassword}

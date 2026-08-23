@@ -204,10 +204,14 @@ describe("the affordance is not hover-only", () => {
     // specificity coin-toss.
     await renderTable();
     const cls = phaseTrigger().className;
-    expect(cls).toContain("hover:bg-black/[0.05]");
-    expect(cls).toContain("focus-visible:bg-black/[0.05]");
-    expect(cls).toContain("dark:hover:bg-white/[0.07]");
-    expect(cls).toContain("dark:focus-visible:bg-white/[0.07]");
+    // Ripple x Linear redesign (docs/design/RIPPLE-LINEAR-SPEC.md): this used
+    // to pin the two raw alpha halves of the shift, `hover:bg-black/[0.05]`
+    // plus `dark:hover:bg-white/[0.07]`. That pair IS a theme flip written by
+    // hand — one token now says it once, and says it on the surface ladder
+    // rather than 5% one way and 7% the other. Same claim: hover AND focus
+    // both shift the trigger's background.
+    expect(cls).toContain("hover:bg-[var(--surface-hover)]");
+    expect(cls).toContain("focus-visible:bg-[var(--surface-hover)]");
     // …and never on a locked pill.
     expect(cls).toContain("disabled:hover:bg-transparent");
   });

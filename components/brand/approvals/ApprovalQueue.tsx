@@ -131,7 +131,7 @@ export function ApprovalQueue() {
   if (state === "error") {
     return (
       <div className="surface-card border border-themed rounded-2xl p-10 flex flex-col items-center justify-center text-center gap-3">
-        <AlertCircle className="w-8 h-8 text-red-500" />
+        <AlertCircle className="w-8 h-8 text-[var(--color-danger)]" />
         <p className="text-sm text-themed-muted">
           Couldn&apos;t load the approval queue.
         </p>
@@ -148,7 +148,7 @@ export function ApprovalQueue() {
         data-testid="approval-empty"
         className="surface-card border border-themed rounded-2xl p-12 flex flex-col items-center justify-center text-center gap-3"
       >
-        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-300">
+        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]">
           <ShieldCheck className="w-7 h-7" />
         </div>
         <h2 className="text-base font-semibold text-themed">All caught up</h2>

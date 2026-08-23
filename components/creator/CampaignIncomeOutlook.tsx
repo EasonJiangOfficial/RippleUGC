@@ -73,7 +73,7 @@ export function CampaignIncomeOutlook({ campaignId }: { campaignId: string }) {
   const line = data?.line ?? null;
 
   return (
-    <div className="mt-6 bg-black/[0.03] dark:bg-white/[0.03] border border-themed rounded-xl p-4">
+    <div className="mt-6 bg-[var(--surface-secondary)] border border-themed rounded-xl p-4">
       <div className="flex items-center justify-between mb-3">
         <h3 className="text-xs text-themed-dim uppercase tracking-wider">
           Income outlook: this month
@@ -84,13 +84,13 @@ export function CampaignIncomeOutlook({ campaignId }: { campaignId: string }) {
       </div>
 
       {error ? (
-        <p className="text-sm text-themed-dim italic">{error}</p>
+        <p className="text-sm text-themed-dim">{error}</p>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {/* Current — exactly the canonical month earnings */}
           <div className="rounded-lg surface-secondary border border-themed p-3">
             <p className="text-xs text-themed-dim mb-1">Current</p>
-            <p className="text-lg font-bold text-emerald-400 tabular-nums">
+            <p className="text-lg font-medium text-themed tabular-nums">
               {data ? fmtMoney(data.current) : "-"}
             </p>
             <p className="text-[11px] text-themed-dim mt-0.5">Earned so far</p>
@@ -99,7 +99,7 @@ export function CampaignIncomeOutlook({ campaignId }: { campaignId: string }) {
           {/* Projected — max posts × base pay (lib/finances/projection.ts) */}
           <div className="rounded-lg surface-secondary border border-themed p-3">
             <p className="text-xs text-themed-dim mb-1">Projected</p>
-            <p className="text-lg font-bold text-blue-400 tabular-nums">
+            <p className="text-lg font-medium text-themed-muted tabular-nums">
               {line ? fmtMoney(line.projected) : "-"}
             </p>
             <p className="text-[11px] text-themed-dim mt-0.5">

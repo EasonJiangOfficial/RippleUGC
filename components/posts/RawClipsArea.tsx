@@ -167,13 +167,13 @@ export function RawClipsArea({
   return (
     <section
       data-testid="raw-clips-area"
-      className="mt-4 rounded-2xl border border-themed p-4"
+      className="mt-3 rounded-md border border-themed p-3"
     >
-      <h3 className="flex items-center gap-2 text-sm font-semibold text-themed">
-        <Scissors className="h-4 w-4 text-blue-500 dark:text-blue-400" />
+      <h3 className="flex items-center gap-2 text-[13px] font-medium text-themed">
+        <Scissors className="h-3.5 w-3.5 text-themed-muted" />
         {RAW_CLIPS_AREA_TITLE}
       </h3>
-      <p className="mt-0.5 mb-2 text-xs text-themed-dim">
+      <p className="mt-0.5 mb-2 text-[12px] text-themed-dim">
         {/* With SEVERAL editors assigned there is no single name to put here:
             the choice is the picker below, and naming one editor in the
             heading while the picker names another is the contradiction this

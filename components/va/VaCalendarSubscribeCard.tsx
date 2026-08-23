@@ -59,8 +59,8 @@ export function VaCalendarSubscribeCard() {
   return (
     <GlassCard className="space-y-3">
       <div className="flex items-center gap-2">
-        <CalendarPlus className="h-5 w-5 text-[var(--color-primary)]" />
-        <h2 className="text-sm font-semibold text-themed">Sync to your calendar</h2>
+        <CalendarPlus className="h-4 w-4 text-themed-dim" />
+        <h2 className="text-caption text-themed">Sync to your calendar</h2>
       </div>
       <p className="text-xs text-[var(--glass-text-muted)]">
         Subscribe once and every warmup block appears in Google or Apple Calendar,
@@ -71,7 +71,7 @@ export function VaCalendarSubscribeCard() {
         <button
           type="button"
           onClick={reveal}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition-opacity hover:opacity-90"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition-opacity hover:bg-[var(--color-primary-hover)]"
         >
           <CalendarPlus className="h-3.5 w-3.5" />
           Set up calendar sync
@@ -104,7 +104,7 @@ export function VaCalendarSubscribeCard() {
             href={state.urls.googleAddUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition-opacity hover:opacity-90"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition-opacity hover:bg-[var(--color-primary-hover)]"
           >
             <ExternalLink className="h-3.5 w-3.5" />
             Add to Google Calendar
@@ -112,13 +112,13 @@ export function VaCalendarSubscribeCard() {
 
           <div className="space-y-1.5">
             <div className="flex items-center gap-2">
-              <code className="flex-1 truncate rounded-md border border-[var(--glass-border)] bg-black/20 px-2 py-1.5 text-[11px] text-[var(--glass-text-muted)]">
+              <code className="flex-1 truncate rounded-md border border-[var(--glass-border)] bg-[var(--surface-hover)] px-2 py-1.5 text-[11px] text-[var(--glass-text-muted)]">
                 {state.urls.webcalUrl}
               </code>
               <button
                 type="button"
                 onClick={() => copy(state.urls.webcalUrl)}
-                className="inline-flex items-center gap-1 rounded-md border border-[var(--glass-border)] px-2 py-1.5 text-xs font-medium text-themed transition-colors hover:bg-white/5"
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--glass-border)] px-2 py-1.5 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)]"
               >
                 {copied ? (
                   <Check className="h-3.5 w-3.5 text-[var(--color-success)]" />

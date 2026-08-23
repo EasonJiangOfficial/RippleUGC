@@ -341,7 +341,8 @@ describe("CommunityCreatorsPage · CreatorCard progress-log freshness", () => {
     ]);
     render(<CommunityCreatorsPage />);
     const chip = await screen.findByText(/Last update 5d ago/i);
-    expect(chip.className).toMatch(/amber/);
+    // RIPPLE x LINEAR redesign: the stale tone is --color-warning now.
+    expect(chip.className).toMatch(/color-warning/);
   });
 
   it("renders nothing when the member has never posted", async () => {

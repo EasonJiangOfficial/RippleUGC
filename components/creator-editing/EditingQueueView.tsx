@@ -141,7 +141,7 @@ function TabBar({
       role="tablist"
       aria-label="Editing jobs"
       data-testid="editing-tabs"
-      className="mt-8 inline-flex rounded-xl border border-themed p-1"
+      className="mt-6 inline-flex rounded-md border border-themed bg-[var(--surface)] p-0.5"
     >
       {EDITING_TABS.map((tab) => {
         const on = tab === active;
@@ -154,9 +154,11 @@ function TabBar({
             data-testid={`editing-tab-${tab}`}
             onClick={() => onPick(tab)}
             className={[
-              "rounded-lg px-3 py-1.5 text-sm font-medium transition-colors",
+              "min-h-11 rounded-md px-3 text-control font-medium sm:min-h-8",
+              "transition-colors duration-state ease-state",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
               on
-                ? "bg-[var(--surface-secondary)] text-themed"
+                ? "bg-[var(--surface-secondary)] text-themed shadow-[inset_0_0_0_1px_var(--glass-border)]"
                 : "text-themed-muted hover:text-themed",
             ].join(" ")}
           >
@@ -225,7 +227,7 @@ function WithdrawButton({
       onClick={() => void run()}
       disabled={busy}
       data-testid="editing-withdraw"
-      className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-themed-dim transition-colors hover:text-[var(--color-danger)] disabled:opacity-50"
+      className="relative mt-3 inline-flex items-center gap-1.5 text-label font-medium text-themed-dim transition-colors duration-state ease-state hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] disabled:opacity-50 after:content-[\'\'] max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-3"
     >
       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
       {WITHDRAW_LABEL}
@@ -254,7 +256,7 @@ function Block({
       data-post-id={row.id}
       data-state={row.state}
       className={[
-        "rounded-2xl border border-themed bg-[var(--surface-secondary)] p-4",
+        "rounded-xl border border-themed bg-[var(--surface)] p-4",
         // The attention edge restates the "Waiting on you" heading above it, so
         // no meaning is carried by colour alone.
         attention ? "shadow-[inset_2px_0_0_var(--color-warning)]" : "",
@@ -265,23 +267,23 @@ function Block({
         <Link
           href={`/posts/${row.id}`}
           data-testid="editing-block-post-link"
-          className="shrink-0 text-xs font-medium text-[var(--link)] hover:underline"
+          className="shrink-0 text-label font-medium text-[var(--link)] hover:underline"
         >
           Open the post
         </Link>
       </div>
 
-      <p className="mt-2 text-sm font-medium text-themed">{rowLabel(row)}</p>
-      <p className="mt-1 text-sm leading-relaxed text-themed-muted">
+      <p className="mt-2 text-body-sm font-medium text-themed">{rowLabel(row)}</p>
+      <p className="mt-1 text-caption leading-relaxed text-themed-muted">
         {stateNote(row.state, row)}
       </p>
       {meta ? (
-        <p className="mt-1 font-mono text-[11px] text-themed-dim">{meta}</p>
+        <p className="text-mono-data mt-1.5 text-themed-dim">{meta}</p>
       ) : null}
 
       {impersonating ? (
         <p
-          className="mt-3 text-xs text-themed-dim"
+          className="mt-3 text-label leading-relaxed text-themed-dim"
           data-testid="editing-impersonation-notice"
         >
           You are viewing this account read only, so the choice has to be made
@@ -304,6 +306,7 @@ function Block({
             <div className="mt-1">
               <SendClipsToEditorButton
                 postId={row.id}
+                status={row.status}
                 creativePhase="FILMING"
                 hasVideo={Boolean(row.videoId)}
                 size="panel"
@@ -382,12 +385,12 @@ function AskForEditorCard({ orgs }: { orgs: QueuePayload["orgs"] }) {
   return (
     <section
       data-testid="editing-no-editor"
-      className="mt-6 rounded-2xl border border-themed bg-[var(--surface-secondary)] p-5"
+      className="mt-6 rounded-xl border border-themed bg-[var(--surface)] p-5"
     >
-      <h2 className="text-sm font-semibold text-themed">
+      <h2 className="text-body-sm font-medium text-themed">
         You do not have an editor yet
       </h2>
-      <p className="mt-1.5 text-sm leading-relaxed text-themed-muted">
+      <p className="mt-1.5 max-w-prose text-caption leading-relaxed text-themed-muted">
         {who
           ? `${who}. Your org assigns one to you, so ask and they will pair you up. Once you have an editor you can send clips from right here.`
           : "Your org assigns editors, so ask and they will pair you up. Once you have an editor you can send clips from right here."}
@@ -395,7 +398,7 @@ function AskForEditorCard({ orgs }: { orgs: QueuePayload["orgs"] }) {
       {asked ? (
         <p
           data-testid="editing-no-editor-asked"
-          className="mt-3 text-sm text-[var(--color-success)]"
+          className="mt-3 text-caption text-[var(--color-success)]"
         >
           Asked. You will see the send controls here as soon as someone is
           assigned to you.
@@ -404,6 +407,7 @@ function AskForEditorCard({ orgs }: { orgs: QueuePayload["orgs"] }) {
         <Button
           type="button"
           size="sm"
+          className="mt-4"
           isLoading={busy}
           disabled={busy}
           onClick={() => void ask()}
@@ -512,7 +516,7 @@ function SubmitPanel({
         type="button"
         onClick={() => setOpen(true)}
         data-testid="editing-submit-open"
-        className="mt-6 flex w-full items-center gap-2 rounded-2xl border border-dashed border-themed bg-[var(--surface-secondary)] p-3 text-sm text-themed-muted transition-colors hover:border-[var(--color-primary)] hover:text-themed"
+        className="mt-6 flex min-h-11 w-full items-center gap-2 rounded-xl border border-dashed border-themed-strong bg-[var(--surface)] px-4 text-body-sm text-themed-muted transition-colors duration-state ease-state hover:border-[var(--color-primary)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
       >
         <Scissors className="h-4 w-4 shrink-0" aria-hidden="true" />
         {editorName
@@ -524,21 +528,20 @@ function SubmitPanel({
 
   return (
     <section className="mt-6" data-testid="editing-submit">
-      <div className="rounded-2xl border border-themed p-4">
-        <h3 className="flex items-center gap-2 text-sm font-semibold text-themed">
-          <UploadCloud
-            className="h-4 w-4 text-blue-500 dark:text-blue-400"
-            aria-hidden="true"
-          />
+      <div className="rounded-xl border border-themed bg-[var(--surface)] p-4">
+        <h3 className="flex items-center gap-2 text-body-sm font-medium text-themed">
+          {/* Neutral, not blue: the one accent on this view is the send
+              button inside RawClipsArea below (spec §6). */}
+          <UploadCloud className="h-4 w-4 text-themed-dim" aria-hidden="true" />
           The video to edit
         </h3>
-        <p className="mt-0.5 text-xs text-themed-dim">
+        <p className="mt-1 text-caption leading-relaxed text-themed-muted">
           The main file your editor cuts. Add extra clips, photos and sounds
           below.
         </p>
 
         {videoId ? (
-          <p className="mt-3 flex flex-wrap items-center gap-2 text-xs text-themed">
+          <p className="mt-3 flex flex-wrap items-center gap-2 text-caption text-themed">
             <span
               data-testid="editing-submit-video-name"
               className="truncate font-medium"
@@ -551,7 +554,7 @@ function SubmitPanel({
                 setVideoId(null);
                 setVideoName("");
               }}
-              className="text-themed-dim hover:text-[var(--color-danger)]"
+              className="relative text-label font-medium text-themed-dim transition-colors duration-state ease-state hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] after:content-[\'\'] max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-3"
             >
               Remove
             </button>
@@ -559,7 +562,7 @@ function SubmitPanel({
         ) : (
           <label
             htmlFor={inputId}
-            className="mt-3 inline-flex min-h-9 cursor-pointer items-center rounded-lg border border-themed px-3 text-xs font-medium text-themed hover:bg-[var(--surface-secondary)]"
+            className="mt-3 inline-flex min-h-11 cursor-pointer items-center rounded-md border border-themed-strong px-3 text-control font-medium text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] sm:min-h-9"
           >
             Choose a video
           </label>
@@ -578,7 +581,7 @@ function SubmitPanel({
         />
         {pct !== null ? (
           <p
-            className="mt-2 text-xs text-themed-dim"
+            className="text-mono-data mt-2 text-themed-muted"
             data-testid="editing-submit-progress"
           >
             {`Uploading ${pct}%`}
@@ -607,7 +610,7 @@ function SubmitPanel({
       <button
         type="button"
         onClick={() => setOpen(false)}
-        className="mt-2 text-xs text-themed-dim hover:text-themed"
+        className="relative mt-2 text-label font-medium text-themed-dim transition-colors duration-state ease-state hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] after:content-[\'\'] max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-3"
       >
         Cancel
       </button>
@@ -655,9 +658,12 @@ export function EditingQueueView() {
 
   return (
     <SendClipsAccessProvider>
-      <div className="mx-auto max-w-3xl px-4 py-8" data-testid="editing-page">
-        <h1 className="text-2xl font-semibold text-themed">Editing</h1>
-        <p className="mt-1 text-sm text-themed-muted">
+      <div
+        className="mx-auto w-full max-w-3xl px-4 py-8"
+        data-testid="editing-page"
+      >
+        <h1 className="text-heading-3 text-themed">Editing</h1>
+        <p className="mt-1.5 max-w-prose text-body-sm text-themed-muted">
           {data.hasAssignedEditor
             ? `Send clips to ${who}, and follow every job here: who has it, what they are doing with it, and the finished cut the moment it comes back.`
             : "Send clips for editing and follow every job here: who has it, what they are doing with it, and the finished cut the moment it comes back."}
@@ -675,16 +681,16 @@ export function EditingQueueView() {
         {rows.length === 0 ? (
           <section
             data-testid="editing-empty"
-            className="mt-8 rounded-2xl border border-themed bg-[var(--surface-secondary)] p-8 text-center"
+            className="mt-8 rounded-xl border border-themed bg-[var(--surface)] p-8 text-center"
           >
             <Scissors
-              className="mx-auto h-6 w-6 text-themed-dim"
+              className="mx-auto h-5 w-5 text-themed-dim"
               aria-hidden="true"
             />
-            <h2 className="mt-3 text-sm font-semibold text-themed">
+            <h2 className="mt-3 text-body-sm font-medium text-themed">
               Nothing is with your editor right now
             </h2>
-            <p className="mx-auto mt-2 max-w-md text-sm text-themed-muted">
+            <p className="mx-auto mt-2 max-w-md text-caption leading-relaxed text-themed-muted">
               {data.hasAssignedEditor
                 ? `Drop your clips in above and send them to ${who}. You will see who has it, how long they have had it, and the finished cut the moment it comes back.`
                 : "You do not have an editor right now. Once your org assigns you one, send your clips from here and follow every job on this page."}
@@ -692,7 +698,7 @@ export function EditingQueueView() {
             <Link
               href="/posts/create"
               data-testid="editing-empty-cta"
-              className="mt-4 inline-block text-sm font-medium text-[var(--link)] hover:underline"
+              className="mt-4 inline-flex min-h-11 items-center text-control font-medium text-[var(--link)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] sm:min-h-0"
             >
               Go to your planner
             </Link>
@@ -706,7 +712,7 @@ export function EditingQueueView() {
         {rows.length > 0 && counts[activeTab] === 0 ? (
           <p
             data-testid="editing-tab-empty"
-            className="mt-6 rounded-2xl border border-themed bg-[var(--surface-secondary)] p-6 text-sm text-themed-muted"
+            className="mt-6 rounded-xl border border-themed bg-[var(--surface)] p-6 text-caption leading-relaxed text-themed-muted"
           >
             {activeTab === "DONE"
               ? "No finished jobs yet. A job lands here once you use the cut your editor sent back."
@@ -731,11 +737,13 @@ export function EditingQueueView() {
               className="mt-8"
               data-testid={`editing-${section.key}`}
             >
-              <h2 className="text-sm font-semibold text-themed">
+              <h2 className="text-body-sm font-medium text-themed">
                 {section.heading(items.length)}
               </h2>
-              <p className="mt-1 text-sm text-themed-muted">{section.blurb}</p>
-              <ul className="mt-4 space-y-4">
+              <p className="mt-1 max-w-prose text-caption leading-relaxed text-themed-muted">
+                {section.blurb}
+              </p>
+              <ul className="mt-3 space-y-3">
                 {items.map((row) => (
                   <Block
                     key={row.id}

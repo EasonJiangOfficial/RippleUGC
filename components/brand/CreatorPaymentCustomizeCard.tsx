@@ -102,7 +102,7 @@ function SectionToggle({
         onClick={() => onChange(true)}
         className={`rounded-md px-2 py-1 transition-colors ${
           custom
-            ? "bg-amber-500/15 text-amber-500 font-medium"
+            ? "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)] font-medium"
             : "text-themed-dim hover:text-themed-muted"
         }`}
       >
@@ -567,7 +567,7 @@ export function CreatorPaymentCustomizeCard({
                     }
                     aria-label="Remove CPM tier"
                   >
-                    <Trash2 size={16} className="text-red-400" />
+                    <Trash2 size={16} className="text-[var(--color-danger)]" />
                   </Button>
                 </div>
               ))}
@@ -619,7 +619,7 @@ export function CreatorPaymentCustomizeCard({
                       value={mode}
                       checked={bonusMode === mode}
                       onChange={() => setBonusMode(mode)}
-                      className="accent-blue-500"
+                      className="accent-[var(--color-primary)]"
                     />
                     <span className="text-sm text-themed">
                       {mode === "REPLACE"
@@ -675,7 +675,7 @@ export function CreatorPaymentCustomizeCard({
                     }
                     aria-label="Remove bonus tier"
                   >
-                    <Trash2 size={16} className="text-red-400" />
+                    <Trash2 size={16} className="text-[var(--color-danger)]" />
                   </Button>
                 </div>
               ))}
@@ -730,11 +730,11 @@ export function CreatorPaymentCustomizeCard({
 
 function Header({ hasOverride }: { hasOverride: boolean }) {
   return (
-    <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-      <DollarSign className="h-5 w-5 text-amber-500 dark:text-amber-400" />
+    <div className="flex items-start gap-2.5 mb-6 pb-4 border-b border-themed">
+      <DollarSign className="h-5 w-5 text-[var(--color-warning)]" />
       <h2 className="text-base font-semibold text-themed">Customize Payment</h2>
       {hasOverride && (
-        <span className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-500">
+        <span className="inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-warning)]">
           Custom deal active
         </span>
       )}

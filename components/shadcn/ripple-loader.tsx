@@ -3,68 +3,95 @@
 import * as React from "react"
 
 import { cn } from "@/lib/utils"
-import {
-  acquireRippleOverlay,
-  RO_CALM_MS,
-  RO_CREST_DELAYS_MS,
-  RO_CREST_FINAL_SCALE,
-  RO_CREST_PEAK_OPACITY,
-  RO_CREST_TRAVEL_MS,
-  RO_DROP_FALL_MS,
-  RO_IDLE_AT_MS,
-  RO_IMPACT_MS,
-  RO_SPLASH_MS,
-  RO_WOBBLE_MS,
-} from "@/components/shadcn/ripple-overlay"
+import { acquireRippleOverlay } from "@/components/shadcn/ripple-overlay"
 
 /**
- * RippleLoader — the redesign's loading motif (owner spec v3, 2026-07-17):
- * a water-drop whose final ripple *is* the page reveal.
+ * RippleLoader — the app's single loading mark.
  *
- * `variant="drop"` has two modes:
+ * ── What this is, and what it deliberately is NOT ──────────────────────────
  *
- *  - MANAGED (default for full-screen use — route `loading.tsx` files,
- *    AppLayout/TrialGate/ReconcileGate): the component renders only a plain
- *    white veil in-tree (so SSR paints calm water) and delegates the whole
- *    animation to the module-level overlay in `ripple-overlay.ts`, mounted
- *    under document.body. Because Suspense yanks fallbacks the moment content
- *    resolves, an in-tree animation can never finish — the managed overlay
- *    OUTLIVES the React unmount and always completes. v4 (owner storyboard
- *    2026-07-17): white screen → a center dot merges into the background →
- *    a blue particle field driven by a real 2D wave-equation sim carries
- *    multiple ripples to the screen edges → everything fades in (~1.25s).
+ * There are two ripple animations in this product and they do different jobs.
+ * Owner, 2026-08-20: *"redo the loading animation for loading components, not
+ * the realistic ripple page switching on … for ex the one when you switch to
+ * post planner from new video tab, that animation looks like shit."*
  *
- *  - BOUNDED (any call site passing `className="absolute"`, or explicit
- *    `bounded`): a self-contained, pure-CSS one-shot of the same choreography
- *    inside the positioned parent — design-lab previews and section-level
- *    gates. No timers, no overlay; the parent controls its lifetime.
+ *  - THE PAGE SWITCHING ON stays exactly as it is. `variant="drop"` in its
+ *    MANAGED mode still delegates to `ripple-overlay.ts` — the body-mounted,
+ *    lit-water wave-equation reveal that plays over a whole route change. The
+ *    owner likes it; nothing below touches it. It also has to stay imperative
+ *    and body-mounted because Suspense yanks fallbacks the moment content
+ *    resolves, so an in-tree animation could never finish.
+ *  - THE LOADING MARK — every inline spot, every section-level gate, every
+ *    bounded `loading.tsx` — is what changed. It used to be a falling droplet
+ *    whose crests topped out at a measured 0.19 alpha: a faint pale circle.
  *
- * The wave physics both modes share: three crests (not a stamped stack) —
- * trailing crests launch later, travel slower, and die sooner (dispersion +
- * 1/r amplitude decay), each an asymmetric slim ridge (steep leading face,
- * long tail), never a thick glowing band. A small damped wobble marks the
- * impact point. Nothing eases out like a UI element; wavefronts run at
- * near-constant speed with only viscous decay.
+ * ── The mark: an instrument and a signal ("techno scan") ───────────────────
  *
- * `variant="inline"` (owner direction, 2026-07-29: "there are multiple
- * different ripple animations… there should only be one"): an 18px slot for
- * buttons and small loading spots. It is NOT a different animation — it is
- * the exact drop→impact→wave-train choreography above, replayed on a loop
- * (`RL_INLINE_CYCLE_MS`) instead of once. The three-concentric-ring pulse
- * this replaced was the "different ripple" the owner was complaining about;
- * `InlineMini` now shares testids (`ripple-drop`, `ripple-crest`) and the
- * `crestBackground` ridge texture with the bounded drop so the two variants
- * read as one family, just scaled.
+ * A fixed, cold lattice of concentric hairline rings is the INSTRUMENT. It is
+ * always faintly visible, perfectly even, and never moves. A wave packet is
+ * the SIGNAL: a crest front is born at the emitter node and expands smoothly
+ * to the rim, thinning and dying — created out of nothing, exactly the way a
+ * ring in `components/auth/RippleField.tsx` is created by a drop rather than
+ * lit up in place. Its radius is continuous, not snapped to the lattice, so
+ * the motion survives at sizes whose lattice has collapsed to two rings (12px
+ * and 14px are ~100 of the call sites).
  *
- * `prefers-reduced-motion: reduce` → no droplet, no crests; a plain quick
- * fade (component) / plain veil + fade-out (overlay). A CSS @media guard
- * (.rl-motion) additionally suppresses every animated element before
- * hydration resolves the JS preference.
+ * The lattice keeps its job: each ring brightens as the front crosses it, and
+ * both run off the same distance-over-speed timing, so the ring that lights is
+ * always the ring the crest is passing. A detector array responding to a
+ * passing front is an instrument — that coherence is the whole idea.
+ *
+ * Three properties are lifted from RippleField, which is the bar:
+ *
+ *  1. It is a cosine wave packet, not a gradient band. A gradient can only add
+ *     ink, so it can never make a TROUGH. cos() alternates crest/trough/crest,
+ *     which is the single biggest reason the field reads as water. Here a
+ *     trough is a ring that goes dark.
+ *  2. The envelope is asymmetric: steep leading face (sigma 115ms), long
+ *     trailing tail (sigma 255ms, about 2.2x). Real surface waves do this. It
+ *     is what makes a front feel like it ARRIVES rather than fades up.
+ *  3. Geometric spreading: amplitude falls as 1/sqrt(r), so outer rings are
+ *     dimmer than the core without ever being clipped off.
+ *
+ * What is deliberately NOT from RippleField: irregularity. The field spawns
+ * drops at random intervals with randomised amplitude and damping — that is
+ * water. This is an instrument, so the period is exact, the speed constant,
+ * the lattice evenly spaced, and nothing is random. Exactness is the "techno".
+ *
+ * ── Cost ──────────────────────────────────────────────────────────────────
+ *
+ * Zero JavaScript frames. Every lattice ring is one element animating opacity
+ * only, off ONE shared keyframe, differing solely by animation-delay (a pure
+ * travelling wave is the same waveform delayed by distance over speed) and by
+ * a static border colour carrying its 1/sqrt(r) amplitude. Each front animates
+ * opacity plus transform; its size enters only through the `--ts-r0` custom
+ * property, so no keyframe is regenerated per size. Opacity and transform are
+ * the two properties that run entirely on the compositor, so there is no rAF
+ * loop to stop and a hidden loader produces no paint.
+ *
+ * ── Motion policy ─────────────────────────────────────────────────────────
+ *
+ * A loader is not a 200ms state change and it is not a spring: it is a steady
+ * periodic readout that a user sees dozens of times an hour. It is linear and
+ * exactly periodic on purpose — a spring or an ease would make the same mark
+ * read differently on every glance, and an ease-in-out loop pulses like a
+ * heartbeat, which reads as a status (alarm) rather than as "working". The
+ * 200ms ease default still governs the mark's own APPEARANCE (`ts-appear`).
+ *
+ * `prefers-reduced-motion: reduce` is honoured in pure CSS below, so it is
+ * correct BEFORE hydration too. Reduce kills the animation and each element
+ * falls back to its inline opacity/transform, which is one frozen instant of a
+ * real packet caught mid-lattice — computed by the same signal()/crest()
+ * functions, not a hand-picked stub. Reduced motion means no motion, not no
+ * indicator and not a worse picture.
  */
 
 // Effect-based detection (starts false, resolves after mount) so SSR and the
 // hydrated client agree — no hydration mismatch — while RTL still flushes the
 // swap inside act(). Tests drive this by overriding window.matchMedia.
+// NOTE: this only stamps `data-reduced` for tests and tooling, and is exported
+// for other components (PlannerUndoSnackbar, the design-lab candidates). The
+// loader's VISUAL reduced behaviour is the @media rule in STYLES.
 export function usePrefersReducedMotion(): boolean {
   const [reduced, setReduced] = React.useState(false)
 
@@ -82,6 +109,184 @@ export function usePrefersReducedMotion(): boolean {
   return reduced
 }
 
+/* ------------------------------------------------------------------ */
+/* Wave parameters. Every one of these is a real physical quantity.    */
+/* ------------------------------------------------------------------ */
+
+/** One emission cycle. Exact and machine-like on purpose. */
+export const LOOP_MS = 1400
+/** Temporal period of the carrier at a fixed radius: crest, trough, crest. */
+const WAVE_MS = 300
+/** Steep leading face of the packet envelope. */
+const SIGMA_LEAD_MS = 115
+/** Long trailing tail. About 2.2x the lead, matching RippleField. */
+const SIGMA_TRAIL_MS = 255
+/** Resting lattice level: the instrument is visible even with no signal.
+ *  Tuned against a dark capture — at 0.13 the lattice was legible on paper
+ *  and effectively invisible on the near-black substrate, which is the
+ *  standard ink-on-dark asymmetry. 0.20 holds in both. */
+export const FLOOR = 0.2
+/** Fraction of the cycle the packet takes to cross the whole lattice. */
+const CROSS_FRAC = 0.55
+/** Where in the cycle the crest reaches the innermost ring. */
+const ARRIVE_FRAC = 0.16
+/**
+ * Peak ink at the innermost ring. RippleField's crest hits alpha 0.92; the
+ * loader this replaces topped out at a measured 0.19, which is why it read as
+ * "a faint pale circle". Bright is not the same as busy.
+ */
+const PEAK = 0.9
+/** Phase of the still frame used under prefers-reduced-motion. */
+const STILL_U = 0.53
+/** Radial fade-in of a newborn front, as a fraction of its travel. Short: a
+ *  drop's ring appears abruptly, it does not swell into being. */
+const BIRTH_FRAC = 0.1
+/** Radial fade-out as the front dissipates into the rim. Long, so the wave
+ *  dies by spreading rather than by being switched off at the edge. */
+const DEATH_FRAC = 0.34
+/**
+ * Fronts in flight at once, evenly spaced around the loop.
+ *
+ * A single front crosses in CROSS_FRAC (0.55) of the cycle, leaving a 45%
+ * interval with nothing travelling — a "dead beat" where the mark sits static
+ * and dim. Two fronts cover the cycle in the sense that one always EXISTS, but
+ * not in the sense that one is always VISIBLE: at the handover the outgoing
+ * front is deep in its death fade and the incoming one has barely been born,
+ * so the dimmest beat still fell to 0.119 ink.
+ *
+ * Measured over the loop, the brightest front at the worst phase is:
+ *
+ *     2 fronts -> 0.119     3 fronts -> 0.552     4 fronts -> 0.612
+ *
+ * Three is the knee: it lifts the dimmest beat 4.6x, and it does NOT make the
+ * mark busier, because at most two fronts are ever visible at once at either
+ * count. A fourth buys 0.06 and costs another element on every call site.
+ */
+export const CRESTS = 3
+
+/** One wave packet sampled at time offset x (ms) from its own crest. */
+function pulse(x: number): number {
+  const sigma = x < 0 ? SIGMA_LEAD_MS : SIGMA_TRAIL_MS
+  const envelope = Math.exp(-(x * x) / (2 * sigma * sigma))
+  const carrier = Math.cos((2 * Math.PI * x) / WAVE_MS)
+  // Negative half cycles clamp to zero: that is the trough, and a dark ring
+  // is how a trough is drawn when ink can only be added.
+  return Math.max(0, carrier) * envelope
+}
+
+/** Opacity of the innermost ring at phase u in [0,1). Seamless across the
+ *  loop boundary because neighbouring cycles are folded in. */
+export function signal(u: number): number {
+  let v = 0
+  for (let k = -1; k <= 1; k++) {
+    v = Math.max(v, pulse((u + k - ARRIVE_FRAC) * LOOP_MS))
+  }
+  return FLOOR + (1 - FLOOR) * v
+}
+
+function wrap01(u: number): number {
+  return u - Math.floor(u)
+}
+
+/**
+ * Travel progress of a crest front at cycle phase u: 0 at the emitter node,
+ * 1 at the rim. Outside [0,1] the front does not exist yet, or no longer does.
+ * Linear in time because the wave speed is constant — that is the physics, and
+ * it is also why the radius keyframe needs only its two endpoints.
+ */
+export function travel(u: number): number {
+  return (wrap01(u) - ARRIVE_FRAC) / CROSS_FRAC
+}
+
+/**
+ * Ink of a crest front at travel progress p. Geometric spreading (1/sqrt(r),
+ * the same law the lattice uses) times a short birth ramp and a long death
+ * fade. Returning exactly 0 outside the window is what makes this a wave
+ * PACKET rather than a rotating band: between packets there is nothing there.
+ */
+export function crest(p: number): number {
+  if (p <= 0 || p >= 1) return 0
+  const spread = 1 / Math.sqrt(1 + 2.2 * p)
+  const birth = Math.min(1, p / BIRTH_FRAC)
+  const death = Math.min(1, (1 - p) / DEATH_FRAC)
+  return PEAK * spread * birth * death
+}
+
+/* The keyframe is generated once, at module load, from signal() above — the
+ * physics is real, it is simply baked so the browser can run it without us. */
+const WAVE_KEYFRAMES = (() => {
+  const stops: string[] = []
+  for (let p = 0; p <= 100; p += 2) {
+    stops.push(`${p}%{opacity:${signal(p / 100).toFixed(3)}}`)
+  }
+  return `@keyframes ts-wave{${stops.join("")}}`
+})()
+
+/* The travelling front. Two keyframes, both size-independent:
+ *  - ts-crest-o carries the amplitude envelope, sampled from crest() above.
+ *  - ts-crest-r carries the radius. It needs only its two endpoints because a
+ *    constant wave speed is linear in time; the element's own birth radius
+ *    arrives as the custom property --ts-r0, which is why one shared keyframe
+ *    serves every size. Outside the travel window the radius is held rather
+ *    than reset, and opacity is 0 there, so nothing is drawn mid-rewind. */
+const CREST_KEYFRAMES = (() => {
+  const stops: string[] = []
+  for (let p = 0; p <= 100; p += 2) {
+    stops.push(`${p}%{opacity:${crest(travel(p / 100)).toFixed(3)}}`)
+  }
+  const born = (ARRIVE_FRAC * 100).toFixed(1)
+  const died = ((ARRIVE_FRAC + CROSS_FRAC) * 100).toFixed(1)
+  return (
+    `@keyframes ts-crest-o{${stops.join("")}}` +
+    `@keyframes ts-crest-r{0%,${born}%{transform:scale(var(--ts-r0))}` +
+    `${died}%,100%{transform:scale(1)}}`
+  )
+})()
+
+/** Every animated class this component emits. The reduced-motion guard has to
+ *  name all of them, and the guard test asserts exactly that — a new animated
+ *  class that forgets to join this list is the way reduce silently rots. */
+export const ANIMATED_CLASSES = ["ts-node", "ts-crest", "ts-appear"] as const
+
+const STYLES = `
+${WAVE_KEYFRAMES}
+${CREST_KEYFRAMES}
+@keyframes ts-appear{from{opacity:0}to{opacity:1}}
+.ts-node{
+  animation-name:ts-wave;
+  animation-duration:${LOOP_MS}ms;
+  animation-timing-function:linear;
+  animation-iteration-count:infinite;
+  will-change:opacity;
+}
+.ts-crest{
+  animation-name:ts-crest-r,ts-crest-o;
+  animation-duration:${LOOP_MS}ms,${LOOP_MS}ms;
+  animation-timing-function:linear,linear;
+  animation-iteration-count:infinite,infinite;
+  will-change:transform,opacity;
+}
+@media (prefers-reduced-motion: reduce){
+  .ts-node{animation:none !important;will-change:auto;}
+  .ts-crest{animation:none !important;will-change:auto;}
+  .ts-appear{animation:none !important;}
+}
+`
+
+/** Lattice resolution by size. Below about 22px only three rings plus the
+ *  emitter node are separable; past that more rings read as more resolution
+ *  rather than more noise. */
+export function ringCount(size: number): number {
+  // Below 16px three rings crowd into a 6px radius and the lattice collapses
+  // into a donut; two rings plus the emitter still show a three-beat
+  // propagation and stay separable. Verified at 1x, both themes.
+  if (size < 16) return 2
+  if (size < 30) return 3
+  if (size < 52) return 4
+  if (size < 80) return 6
+  return 9
+}
+
 interface RippleLoaderProps {
   variant?: "drop" | "inline"
   label?: string
@@ -89,482 +294,164 @@ interface RippleLoaderProps {
   /** Force bounded (in-tree) mode. Defaults to true when className contains
    *  "absolute" — those call sites position the loader inside a container. */
   bounded?: boolean
-  /** inline variant only: omit the visible uppercase text caption (icon
-   *  only). The aria-label still carries `label` for screen readers. Use
-   *  this when the loader sits beside its own text — e.g. inside a
-   *  <Button> that already renders the action label. */
+  /** Omit the visible uppercase text caption (icon only). The surrounding
+   *  control keeps the accessible name; see the a11y note on the component. */
   hideLabel?: boolean
-  /** inline variant only: "current" makes the droplet/splash/wave-train use
-   *  currentColor instead of the brand primary, so the loader matches
-   *  whatever foreground color it's placed in (e.g. a <Button>'s text color
-   *  on primary/destructive/ghost backgrounds, in both themes) — the same
-   *  role `text-current` played on the retired Loader2 icon. Defaults to
-   *  "primary", matching every existing standalone call site. */
+  /** "current" makes the mark use currentColor instead of the brand primary,
+   *  so it matches whatever foreground colour it is placed in (a Button's text
+   *  on primary/destructive/ghost backgrounds, in both themes) — the same role
+   *  `text-current` played on the retired Loader2 icon. Defaults to "primary",
+   *  matching every existing standalone call site. */
   color?: "primary" | "current"
-  /** inline variant only: visual size in px (default 18, the established
-   *  inline geometry). Applied as a `transform: scale()` on the icon box, so
-   *  every proportion — droplet, fall distance, splash, wave train — scales
-   *  uniformly and it stays the exact same animation at any size, from a
-   *  12px in-button spinner up to a 64px panel placeholder slot. */
+  /** Visual size in px of the mark (default 18, the established inline
+   *  geometry). This is a REAL layout box, not a transform: the lattice
+   *  re-resolves with it, so 12px is a legible two-ring mark rather than a
+   *  shrunken nine-ring smudge. */
   size?: number
 }
 
-/* Keyframes for the in-tree modes (bounded drop + inline). The managed
- * overlay carries its own copy in ripple-overlay.ts. */
-const keyframes = `
-@keyframes rl-drop-fall {
-  0%   { transform: translateY(-42vh) scale(0.9, 1.25); opacity: 0; }
-  16%  { opacity: 1; }
-  88%  { transform: translateY(-2vh) scale(0.94, 1.18); }
-  100% { transform: translateY(0) scale(1, 1); opacity: 1; }
-}
-@keyframes rl-splash {
-  0%   { transform: scale(1, 1); opacity: 0.9; }
-  40%  { transform: scale(1.5, 0.4); opacity: 0.65; }
-  100% { transform: scale(0.3, 0.3); opacity: 0; }
-}
-@keyframes rl-rebound {
-  0%   { transform: translateY(0) scale(0.45); opacity: 0; }
-  28%  { transform: translateY(-1.9rem) scale(0.75); opacity: 0.75; }
-  100% { transform: translateY(0) scale(0.3); opacity: 0; }
-}
-@keyframes rl-crest {
-  0%   { transform: scale(0.04); opacity: 0; }
-  6%   { opacity: var(--rl-peak); }
-  40%  { opacity: calc(var(--rl-peak) * 0.55); }
-  75%  { opacity: calc(var(--rl-peak) * 0.28); }
-  100% { transform: scale(var(--rl-final, 1)); opacity: 0; }
-}
-@keyframes rl-wobble {
-  0%   { transform: scale(0.2); opacity: 0.3; }
-  30%  { transform: scale(0.55); opacity: 0.18; }
-  55%  { transform: scale(0.4); opacity: 0.1; }
-  80%  { transform: scale(0.5); opacity: 0.05; }
-  100% { transform: scale(0.45); opacity: 0; }
-}
-@keyframes rl-breath {
-  0%   { transform: scale(0.1); opacity: 0; }
-  35%  { opacity: 0.09; }
-  100% { transform: scale(0.55); opacity: 0; }
-}
-@keyframes rl-fade-in {
-  from { opacity: 0; }
-  to   { opacity: 1; }
-}
-/*
- * Inline drop-loop — variant="inline" is the SAME fall-then-ripple animation
- * as variant="drop", just scaled to an 18px slot and looping (owner spec,
- * 2026-07-29: the two variants must read as one animation family, not a
- * generic pulse). Each element's keyframes span the FULL loop period
- * (RL_INLINE_CYCLE_MS) with the visible action placed at the percentage
- * matching the drop choreography's timing; the rest of the cycle holds the
- * element invisible. That is what lets animation-iteration-count: infinite
- * repeat the whole calm-fall-impact-ripple sequence cleanly (a plain
- * delay+infinite loop only offers a constant phase shift, it can't express a
- * "pause, then act, then pause again" cycle on its own).
- *
- * Percentages are tuned so the FADE-OUT tail of the last crest (crest2, ~99%)
- * overlaps almost exactly with the next cycle's droplet fading back IN
- * (~2%) — caught via visual verification: an earlier cut (droplet visible
- * only 9%-27%, crest2 fading out by 92%) left a ~270ms fully-invisible gap
- * every 1600ms cycle, which reads as a stutter/freeze on a continuous
- * loading indicator, not a deliberate pause. The remaining gap here is ~50ms
- * (3% of the cycle) and lands while crest2 is still fading toward zero, not
- * a hard cut to nothing.
- */
-@keyframes rl-inline-drop {
-  0%   { opacity: 0; transform: translateY(-6px) scale(0.85, 1.3); }
-  1%   { opacity: 0; }
-  2%   { opacity: 1; transform: translateY(-6px) scale(0.85, 1.3); }
-  13%  { transform: translateY(-0.6px) scale(0.92, 1.15); }
-  16%  { opacity: 1; transform: translateY(0) scale(1, 1); }
-  18%  { opacity: 0; }
-  100% { opacity: 0; }
-}
-@keyframes rl-inline-splash {
-  0%, 15% { opacity: 0; transform: scale(0.3); }
-  16%     { opacity: 0.85; transform: scale(0.5); }
-  30%     { opacity: 0; transform: scale(1.5); }
-  100%    { opacity: 0; }
-}
-@keyframes rl-inline-crest1 {
-  0%, 15% { transform: scale(0.05); opacity: 0; }
-  17%     { opacity: var(--rl-peak); transform: scale(0.1); }
-  40%     { opacity: calc(var(--rl-peak) * 0.55); }
-  65%     { opacity: calc(var(--rl-peak) * 0.22); }
-  72%     { transform: scale(var(--rl-final, 1)); opacity: 0; }
-  100%    { opacity: 0; }
-}
-@keyframes rl-inline-crest2 {
-  0%, 20% { transform: scale(0.05); opacity: 0; }
-  23%     { opacity: var(--rl-peak); transform: scale(0.12); }
-  50%     { opacity: calc(var(--rl-peak) * 0.5); }
-  90%     { opacity: calc(var(--rl-peak) * 0.18); }
-  99%     { transform: scale(var(--rl-final, 1)); opacity: 0; }
-  100%    { opacity: 0; }
-}
-/*
- * Pre-hydration reduced-motion guard. usePrefersReducedMotion() starts false
- * and only resolves in an effect after mount, so SSR / the first client paint
- * would otherwise render animated elements for a prefers-reduced-motion user.
- * This @media branch ships in the markup and suppresses every animated element
- * (marked .rl-motion) BEFORE hydration — the !important beats the inline
- * animation styles. The JS reduced branch remains the post-hydration source of
- * truth (it drops the animated markup entirely).
- */
-@media (prefers-reduced-motion: reduce) {
-  .rl-motion { animation: none !important; opacity: 0 !important; }
-}
-`
+/** The established inline geometry, and the `size` default. */
+const INLINE_BASE_PX = 18
+/** The mark's size in a full-panel / bounded-drop gate. */
+export const PANEL_PX = 96
 
-/* Wavefronts travel at near-constant speed with a whisper of viscous decay. */
-const WAVE_EASING = "cubic-bezier(0.25, 0.45, 0.6, 0.98)"
+/** The mark itself: emitter node, concentric detector lattice, travelling
+ *  crest fronts. Shared verbatim by both variants — inline and the bounded
+ *  drop are the SAME animation at two sizes, never two different marks. */
+function ScanMark({
+  size,
+  colorVar,
+  reduced,
+}: {
+  size: number
+  colorVar: string
+  reduced: boolean
+}) {
+  const n = ringCount(size)
+  // Hairline, and deliberately sub-linear in size: a lattice that thickens
+  // with scale stops reading as an instrument and starts reading as a donut.
+  const stroke = Math.min(2, Math.max(0.85, (size / n) * 0.16))
+  const node = Math.max(2.5, size * 0.09)
 
-/* One full calm→fall→impact→ripple cycle for the inline variant. All inline
- * elements share this exact animation-duration and loop `infinite`, with each
- * element's own keyframes placing its visible action at the matching
- * percentage — see the rl-inline-* keyframes above for why. */
-const RL_INLINE_CYCLE_MS = 1600
+  // The lattice starts partway out, not at the centre: packing rings all the
+  // way in fills the middle with ink and the mark reads as a dark disc rather
+  // than a lattice. Caught on the first capture pass, at 24px.
+  const innerFrac = n <= 2 ? 0.58 : 0.4
 
-function tint(strength: number, colorVar = "var(--color-primary)"): string {
-  return `color-mix(in oklab, ${colorVar} ${strength}%, transparent)`
-}
+  const rings = Array.from({ length: n }, (_, i) => {
+    const progress = n === 1 ? 0 : i / (n - 1)
+    // 1/sqrt(r) geometric spreading — the wave loses amplitude to the
+    // circumference it has to fill, exactly as in RippleField.
+    const amplitude = 1 / Math.sqrt(1 + 2.2 * progress)
+    return {
+      i,
+      diameter: `${((innerFrac + (1 - innerFrac) * progress) * 100).toFixed(3)}%`,
+      ink: `color-mix(in oklab, ${colorVar} ${(PEAK * amplitude * 100).toFixed(1)}%, transparent)`,
+      // A travelling wave is one waveform delayed by distance over speed.
+      // Negative delays start already advanced, so there is no dead interval
+      // on the first cycle — the old loader showed nothing for its first
+      // 560ms and that is most of a typical tab switch.
+      delay: `${((progress * CROSS_FRAC - 1) * LOOP_MS).toFixed(0)}ms`,
+      still: signal(wrap01(STILL_U - progress * CROSS_FRAC)).toFixed(3),
+    }
+  })
 
-/* Asymmetric slim ridge — steep leading face, long trailing tail. Thin enough
- * (≈2% of radius) that it stays a fine line even fully expanded. */
-function crestBackground(strength: number, colorVar = "var(--color-primary)"): string {
-  return `radial-gradient(circle,
-    transparent 57.4%,
-    ${tint(Math.round(strength * 0.4), colorVar)} 58.2%,
-    ${tint(strength, colorVar)} 58.8%,
-    ${tint(Math.round(strength * 0.28), colorVar)} 59.6%,
-    transparent 60.4%)`
-}
+  // The emitter fires a touch before the innermost ring receives it.
+  const nodeDelay = `${((-0.3 * CROSS_FRAC - 1) * LOOP_MS).toFixed(0)}ms`
+  const nodeStill = signal(wrap01(STILL_U + 0.3 * CROSS_FRAC)).toFixed(3)
 
-/** One crest of the bounded drop's wave train. */
-function Crest({ index }: { index: number }) {
+  // The travelling fronts. Each is a full-size ring scaled down to the emitter
+  // at birth, so the wave is CREATED at the drop and grows out of nothing
+  // rather than being lit up in place. Because scale is continuous, the motion
+  // survives at sizes whose lattice has collapsed to two rings.
+  const r0 = node / size
+  // A scaled element scales its border too, so the base is set for the stroke
+  // to read as a hairline around mid-travel; the front therefore broadens
+  // slightly as it dies, which is how a real crest dissipates.
+  const crestStroke = Math.max(1, stroke * 1.4)
+  const fronts = Array.from({ length: CRESTS }, (_, i) => {
+    const offset = i / CRESTS
+    const p = travel(STILL_U + offset)
+    return {
+      i,
+      // Negative delay starts this front already advanced, so the fronts are
+      // evenly spread around the loop and one is always in flight.
+      delay: `${(-offset * LOOP_MS).toFixed(0)}ms`,
+      stillInk: crest(p).toFixed(3),
+      stillScale: (p > 0 && p < 1 ? r0 + (1 - r0) * p : 1).toFixed(4),
+    }
+  })
+
   return (
     <span
-      data-testid="ripple-crest"
-      data-crest-index={index}
+      data-testid={reduced ? "ripple-still" : "ripple-scan"}
+      data-mark-size={size}
       aria-hidden
-      className="rl-motion absolute rounded-full"
-      style={
-        {
-          width: "200%",
-          height: "200%",
-          background: crestBackground(Math.round(RO_CREST_PEAK_OPACITY[index] * 100)),
-          "--rl-peak": String(RO_CREST_PEAK_OPACITY[index]),
-          "--rl-final": String(RO_CREST_FINAL_SCALE[index]),
-          animationName: "rl-crest",
-          animationDuration: `${RO_CREST_TRAVEL_MS[index]}ms`,
-          animationTimingFunction: WAVE_EASING,
-          animationDelay: `${RO_IMPACT_MS + RO_CREST_DELAYS_MS[index]}ms`,
-          animationIterationCount: 1,
-          animationFillMode: "both",
-          opacity: 0,
-        } as React.CSSProperties
-      }
-    />
-  )
-}
-
-/** Bounded (in-tree) drop: the full choreography as a pure-CSS one-shot —
- *  no timers, no overlay. After the crest train, late-starting breathing
- *  swells loop for as long as the parent keeps it mounted. */
-function BoundedDrop({ label, reduced }: { label: string; reduced: boolean }) {
-  if (reduced) {
-    return (
-      <div
-        data-testid="ripple-fade"
-        data-reduced="true"
-        className="flex flex-col items-center justify-center gap-3"
-        style={{ animation: "rl-fade-in 200ms ease-out both" }}
-      >
-        <span className="text-xs font-medium uppercase tracking-[0.2em] text-muted-foreground">
-          {label}
-        </span>
-      </div>
-    )
-  }
-
-  return (
-    <div className="relative flex h-full w-full items-center justify-center">
-      {/* the falling droplet — gravity easing, slight in-flight elongation */}
-      <span
-        data-testid="ripple-drop"
-        aria-hidden
-        className="rl-motion absolute h-3.5 w-3.5 rounded-full bg-[var(--color-primary)]"
-        style={{
-          animationName: "rl-drop-fall, rl-splash",
-          animationDuration: `${RO_DROP_FALL_MS}ms, ${RO_SPLASH_MS}ms`,
-          animationTimingFunction: "cubic-bezier(0.55, 0, 0.9, 0.6), ease-out",
-          animationDelay: `${RO_CALM_MS}ms, ${RO_IMPACT_MS}ms`,
-          animationIterationCount: "1, 1",
-          animationFillMode: "both, both",
-          opacity: 0,
-        }}
-      />
-      {/* one damped rebound bead — the "plip" */}
-      <span
-        data-testid="ripple-rebound"
-        aria-hidden
-        className="rl-motion absolute h-[7px] w-[7px] rounded-full bg-[var(--color-primary)]"
-        style={{
-          animationName: "rl-rebound",
-          animationDuration: `${RO_SPLASH_MS + 120}ms`,
-          animationTimingFunction: "cubic-bezier(0.2, 0.7, 0.4, 1)",
-          animationDelay: `${RO_IMPACT_MS + 30}ms`,
-          animationIterationCount: 1,
-          animationFillMode: "both",
-          opacity: 0,
-        }}
-      />
-      {/* dispersing crest train */}
-      {RO_CREST_DELAYS_MS.map((_, i) => (
-        <Crest key={i} index={i} />
-      ))}
-      {/* damped after-wobble at the impact point */}
-      <span
-        data-testid="ripple-wobble"
-        aria-hidden
-        className="rl-motion absolute rounded-full"
-        style={{
-          width: "14%",
-          height: "14%",
-          background: `radial-gradient(circle, transparent 52%, ${tint(14)} 57%, transparent 63%)`,
-          animationName: "rl-wobble",
-          animationDuration: `${RO_WOBBLE_MS}ms`,
-          animationTimingFunction: "ease-out",
-          animationDelay: `${RO_IMPACT_MS}ms`,
-          animationIterationCount: 1,
-          animationFillMode: "both",
-          opacity: 0,
-        }}
-      />
-      {/* calm breathing swells for long waits — start late, loop forever */}
-      {[0, 1750].map((breathDelay, i) => (
+      className="relative inline-flex shrink-0 items-center justify-center"
+      style={{ width: size, height: size }}
+    >
+      {rings.map((r) => (
         <span
-          key={i}
-          data-testid="ripple-breath"
-          aria-hidden
-          className="rl-motion absolute rounded-full"
+          key={r.i}
+          data-testid="ripple-crest"
+          data-crest-index={r.i}
+          className="ts-node absolute rounded-full"
+          style={{
+            width: r.diameter,
+            height: r.diameter,
+            borderWidth: stroke,
+            borderStyle: "solid",
+            borderColor: r.ink,
+            animationDelay: r.delay,
+            opacity: Number(r.still),
+          }}
+        />
+      ))}
+      {fronts.map((f) => (
+        <span
+          key={`front-${f.i}`}
+          data-testid="ripple-front"
+          data-front-index={f.i}
+          className="ts-crest absolute rounded-full"
           style={
             {
-              width: "120%",
-              height: "120%",
-              background: `radial-gradient(circle, transparent 55%, ${tint(9)} 58.5%, transparent 62%)`,
-              animationName: "rl-breath",
-              animationDuration: "3500ms",
-              animationTimingFunction: WAVE_EASING,
-              animationDelay: `${RO_IDLE_AT_MS + breathDelay}ms`,
-              animationIterationCount: "infinite",
-              animationFillMode: "both",
-              opacity: 0,
+              width: "100%",
+              height: "100%",
+              borderWidth: crestStroke,
+              borderStyle: "solid",
+              // Full-strength ink: the amplitude envelope is carried by the
+              // opacity keyframe, so the front can actually reach PEAK.
+              borderColor: colorVar,
+              "--ts-r0": r0.toFixed(4),
+              animationDelay: `${f.delay},${f.delay}`,
+              opacity: Number(f.stillInk),
+              transform: `scale(${f.stillScale})`,
             } as React.CSSProperties
           }
         />
       ))}
-    </div>
+      <span
+        data-testid="ripple-drop"
+        className="ts-node absolute rounded-full"
+        style={{
+          width: node,
+          height: node,
+          background: colorVar,
+          animationDelay: nodeDelay,
+          opacity: Number(nodeStill),
+        }}
+      />
+    </span>
   )
 }
 
 /** Managed drop: a plain in-tree veil (SSR paints calm water) + an acquire on
  *  the body-mounted overlay, which survives this component's unmount and
- *  finishes the reveal on its own. */
+ *  finishes the reveal on its own. THIS is "the realistic ripple page
+ *  switching on" — unchanged, by owner direction. */
 function ManagedDrop() {
   React.useEffect(() => acquireRippleOverlay(), [])
   return null
-}
-
-/** One crest of the inline drop-loop's mini wave train — same crestBackground
- *  ridge texture as the bounded drop's Crest, timed against RL_INLINE_CYCLE_MS
- *  instead of a one-shot delay so it can loop. */
-function InlineCrest({
-  index,
-  keyframeName,
-  peakOpacity,
-  finalScale,
-  colorVar,
-}: {
-  index: number
-  keyframeName: string
-  peakOpacity: number
-  finalScale: number
-  colorVar: string
-}) {
-  return (
-    <span
-      data-testid="ripple-crest"
-      data-crest-index={index}
-      aria-hidden
-      className="rl-motion absolute rounded-full"
-      style={
-        {
-          width: "220%",
-          height: "220%",
-          background: crestBackground(Math.round(peakOpacity * 100), colorVar),
-          "--rl-peak": String(peakOpacity),
-          "--rl-final": String(finalScale),
-          animationName: keyframeName,
-          animationDuration: `${RL_INLINE_CYCLE_MS}ms`,
-          animationTimingFunction: WAVE_EASING,
-          animationIterationCount: "infinite",
-          opacity: 0,
-        } as React.CSSProperties
-      }
-    />
-  )
-}
-
-/** Inline variant — the SAME falling-droplet-then-ripple choreography as
- *  variant="drop" (see file header, Decision 1), scaled to an 18px slot and
- *  looping. A literal 3D droplet reads fine at this size (verified visually);
- *  nothing was simplified away — droplet, impact splash, and a two-crest wave
- *  train, all on one shared loop timeline. */
-const INLINE_BASE_PX = 18
-
-function InlineMini({
-  label,
-  reduced,
-  hideLabel,
-  color,
-  size,
-}: {
-  label: string
-  reduced: boolean
-  hideLabel: boolean
-  color: "primary" | "current"
-  size: number
-}) {
-  const colorVar = color === "current" ? "currentColor" : "var(--color-primary)"
-  const dropClassName =
-    color === "current"
-      ? "rl-motion absolute h-1 w-1 rounded-full bg-current"
-      : "rl-motion absolute h-1 w-1 rounded-full bg-[var(--color-primary)]"
-
-  const scale = size / INLINE_BASE_PX
-
-  if (reduced) {
-    // REDUCE MOTION MEANS NO MOTION, NOT NO INDICATOR.
-    //
-    // This branch used to render the caption and nothing else, so with
-    // `hideLabel` — which every migrated Spinner and every Button in its
-    // isLoading state passes — it produced a literally EMPTY span. The
-    // media query only resolves after mount, so a reduced-motion user watched
-    // the page's sole loading indicator appear and then VANISH, leaving a blank
-    // area with no signal that anything was still happening (reproduced on the
-    // portfolio editor via PortfolioEditView's hideLabel). App-wide regression
-    // from #1175/#1179, found 2026-07-30 (review E2).
-    //
-    // The fallback is a static ripple mark: the same two concentric rings and
-    // centre droplet the animation settles into, painted once and never moved.
-    // It carries no animationName at all — the CSS `.rl-motion` guard is about
-    // suppressing animation, and there is nothing here to suppress. `scale` is
-    // applied exactly as in the animated branch so `size` keeps working.
-    return (
-      <span
-        data-testid="ripple-fade"
-        data-reduced="true"
-        className="inline-flex items-center gap-2"
-        style={{ animation: "rl-fade-in 200ms ease-out both" }}
-      >
-        <span
-          data-testid="ripple-still"
-          aria-hidden
-          className="relative inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center"
-          style={scale !== 1 ? { transform: `scale(${scale})` } : undefined}
-        >
-          {/* outer ring — the dispersed crest.
-              Plain `border-color` + `opacity` rather than the tint()
-              color-mix() the animated branch uses: this element must survive in
-              the widest possible set of renderers (and be assertable in jsdom),
-              and there is no gradient here for color-mix to buy anything on. */}
-          <span
-            className="absolute rounded-full"
-            style={{
-              width: "100%",
-              height: "100%",
-              border: "1.5px solid",
-              borderColor: colorVar,
-              opacity: 0.4,
-            }}
-          />
-          {/* inner ring — the second crest */}
-          <span
-            className="absolute rounded-full"
-            style={{
-              width: "58%",
-              height: "58%",
-              border: "1.5px solid",
-              borderColor: colorVar,
-              opacity: 0.65,
-            }}
-          />
-          {/* the droplet at rest */}
-          <span
-            className={
-              color === "current"
-                ? "absolute h-1 w-1 rounded-full bg-current"
-                : "absolute h-1 w-1 rounded-full bg-[var(--color-primary)]"
-            }
-          />
-        </span>
-        {!hideLabel && (
-          <span className="text-[10px] font-medium uppercase tracking-[0.18em] text-muted-foreground">
-            {label}
-          </span>
-        )}
-      </span>
-    )
-  }
-
-
-  return (
-    <span className="inline-flex items-center gap-2">
-      <span
-        className="relative inline-flex h-[18px] w-[18px] items-center justify-center overflow-visible"
-        style={scale !== 1 ? { transform: `scale(${scale})` } : undefined}
-      >
-        {/* the falling droplet */}
-        <span
-          data-testid="ripple-drop"
-          aria-hidden
-          className={dropClassName}
-          style={{
-            animationName: "rl-inline-drop",
-            animationDuration: `${RL_INLINE_CYCLE_MS}ms`,
-            animationTimingFunction: "linear",
-            animationIterationCount: "infinite",
-            opacity: 0,
-          }}
-        />
-        {/* impact splash */}
-        <span
-          data-testid="ripple-splash"
-          aria-hidden
-          className="rl-motion absolute rounded-full"
-          style={{
-            width: "60%",
-            height: "60%",
-            background: `radial-gradient(circle, ${tint(60, colorVar)} 0%, ${tint(20, colorVar)} 55%, transparent 72%)`,
-            animationName: "rl-inline-splash",
-            animationDuration: `${RL_INLINE_CYCLE_MS}ms`,
-            animationIterationCount: "infinite",
-            opacity: 0,
-          }}
-        />
-        {/* two-crest wave train, dispersing like the bounded drop's */}
-        <InlineCrest index={0} keyframeName="rl-inline-crest1" peakOpacity={0.55} finalScale={1} colorVar={colorVar} />
-        <InlineCrest index={1} keyframeName="rl-inline-crest2" peakOpacity={0.32} finalScale={0.85} colorVar={colorVar} />
-      </span>
-      {!hideLabel && (
-        <span className="text-[10px] font-medium uppercase tracking-[0.18em] text-muted-foreground">
-          {label}
-        </span>
-      )}
-    </span>
-  )
 }
 
 export function RippleLoader({
@@ -577,6 +464,7 @@ export function RippleLoader({
   size = INLINE_BASE_PX,
 }: RippleLoaderProps) {
   const reduced = usePrefersReducedMotion()
+  const colorVar = color === "current" ? "currentColor" : "var(--color-primary)"
 
   if (variant === "drop") {
     const isBounded = bounded ?? (className?.includes("absolute") ?? false)
@@ -589,12 +477,25 @@ export function RippleLoader({
         data-managed={isBounded ? "false" : "true"}
         data-reduced={reduced ? "true" : "false"}
         className={cn(
-          "pointer-events-none fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-background text-[color:var(--color-primary)]",
+          "pointer-events-none fixed inset-0 z-50 flex flex-col items-center justify-center gap-5 overflow-hidden bg-background text-[color:var(--color-primary)]",
           className
         )}
       >
-        <style>{keyframes}</style>
-        {isBounded ? <BoundedDrop label={label} reduced={reduced} /> : <ManagedDrop />}
+        <style>{STYLES}</style>
+        {isBounded ? (
+          <>
+            <span className="ts-appear" style={{ animation: "ts-appear 200ms ease both" }}>
+              <ScanMark size={PANEL_PX} colorVar="var(--color-primary)" reduced={reduced} />
+            </span>
+            {!hideLabel && (
+              <span className="text-[11px] font-medium uppercase tracking-[0.22em] text-muted-foreground">
+                {label}
+              </span>
+            )}
+          </>
+        ) : (
+          <ManagedDrop />
+        )}
       </div>
     )
   }
@@ -617,10 +518,19 @@ export function RippleLoader({
       data-testid="ripple-loader"
       data-variant="inline"
       data-reduced={reduced ? "true" : "false"}
-      className={cn(color === "current" ? "text-current" : "text-[color:var(--color-primary)]", className)}
+      className={cn(
+        "inline-flex items-center gap-2 align-middle",
+        color === "current" ? "text-current" : "text-[color:var(--color-primary)]",
+        className
+      )}
     >
-      <style>{keyframes}</style>
-      <InlineMini label={label} reduced={reduced} hideLabel={hideLabel} color={color} size={size} />
+      <style>{STYLES}</style>
+      <ScanMark size={size} colorVar={colorVar} reduced={reduced} />
+      {!hideLabel && (
+        <span className="text-[10px] font-medium uppercase tracking-[0.18em] text-muted-foreground">
+          {label}
+        </span>
+      )}
     </span>
   )
 }

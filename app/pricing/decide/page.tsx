@@ -3,14 +3,19 @@
 import { useCallback, useEffect, useState } from "react";
 import { TRIAL_ENDED_HEADLINE } from "@/app/trial-copy";
 import { useRouter, useSearchParams } from "next/navigation";
-import { motion } from "framer-motion";
-import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { Toggle } from "@/components/ui/Toggle";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
-import { PRICING, UGC_VIDEO_RATE, vidsForPrice } from "@/lib/pricing-display";
-import { Check, X, Crown, Rocket, Timer } from "lucide-react";
+import {
+  PLAN_CARD_HIGHLIGHTS,
+  PLAN_CARD_TAGLINES,
+  PRICING,
+  UGC_VIDEO_RATE,
+  vidsForPrice,
+} from "@/lib/pricing-display";
+import { cn } from "@/lib/utils";
+import { AlertCircle, Check, X } from "lucide-react";
 
 type Interval = "monthly" | "yearly";
 type Action = "free" | "pro" | "max" | null;
@@ -22,6 +27,27 @@ type Action = "free" | "pro" | "max" | null;
  * Keep Max (checkout), Downgrade to Pro (checkout), or Downgrade to Free.
  * The card is never charged until they pick a paid tier. TrialGate routes
  * expired-trial users here and blocks the rest of the app until they decide.
+ *
+ * ═══ RIPPLE x LINEAR redesign ══════════════════════════════════════════════
+ * Three filled blue buttons stood side by side here, which is spec §6 broken
+ * three times over. Only ONE choice is being recommended — Max, the plan the
+ * user is already on and the one the badge calls out — so Max keeps the filled
+ * accent and Pro and Free become neutral ghosts. Every button still fires the
+ * same handler it did before.
+ *
+ * ⚠️ A REAL COPY DEFECT, not a restyle: this page hand-wrote its own
+ * CARD_HIGHLIGHTS and advertised Max as including "AI Video Feedback" and a
+ * "Free portfolio website". Both of those feature UIs are DISABLED (see the
+ * commented-out blocks the app/__tests__/landing-no-ai-feedback.test.ts guard
+ * pins), so the one screen a user must pay from was promising two things they
+ * could not then use. The local copies are deleted; both the taglines and the
+ * highlights now come from lib/pricing-display.ts, the same source the landing
+ * cards read, which lists shipped features only and derives its numbers from
+ * PLAN_LIMITS.
+ *
+ * The comparison grid also stops striping rows in tinted blue. A price table
+ * is not an action, so it gets no accent (spec §6); the columns are separated
+ * by hairlines, which is what carries structure in this language.
  */
 export default function PricingDecidePage() {
   const router = useRouter();
@@ -113,9 +139,11 @@ export default function PricingDecidePage() {
 
   if (confirming) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center gap-4 px-4">
+      <div className="flex min-h-screen flex-col items-center justify-center gap-4 px-4">
         <Spinner size="lg" />
-        <p className="text-themed-muted text-sm">Confirming your subscription...</p>
+        <p className="text-[13px] text-[var(--text-muted)]">
+          Confirming your subscription...
+        </p>
       </div>
     );
   }
@@ -126,348 +154,263 @@ export default function PricingDecidePage() {
       key: "free" as const,
       label: "Free",
       price: null,
-      accent: "text-themed-dim",
-      accentBorder: "border-themed",
-      btn: "border border-themed hover:bg-[var(--surface-hover)] !text-themed !bg-transparent",
       badge: "",
-      icon: null,
       cta: "Downgrade to Free",
       onClick: chooseFree,
-      tierCol: "free" as const,
-      highlighted: false,
+      /** The ONE filled accent on this view (spec §6). */
+      primary: false,
     },
     {
       key: "pro" as const,
       label: "Pro",
       price: PRICING.pro,
-      accent: "text-blue-500",
-      accentBorder: "border-blue-500/30",
-      btn: "bg-blue-600 hover:bg-blue-500",
       badge: "",
-      icon: Crown,
       cta: "Downgrade to Pro",
       onClick: () => choosePaid("pro"),
-      tierCol: "pro" as const,
-      highlighted: false,
+      primary: false,
     },
     {
       key: "max" as const,
       label: "Max",
       price: PRICING.max,
-      accent: "text-blue-500",
-      accentBorder: "border-blue-500/50",
-      btn: "bg-blue-600 hover:bg-blue-500",
-      badge: "Your trial plan · Recommended",
-      icon: Rocket,
+      badge: "Your trial plan",
       cta: "Keep Max",
       onClick: () => choosePaid("max"),
-      tierCol: "max" as const,
-      highlighted: true,
+      primary: true,
     },
   ];
 
-  const CARD_TAGLINE: Record<"free" | "pro" | "max", string> = {
-    free: "Essentials only: no inspiration or research agent.",
-    pro: "For creators scaling real output.",
-    max: "Maximum reach & the AI research agent.",
-  };
-  const CARD_HIGHLIGHTS: Record<"free" | "pro" | "max", string[]> = {
-    free: ["1 campaign", "3 posts / day", "Manual upload only"],
-    pro: ["3 campaigns", "10 posts / day", "Video inspiration scraper"],
-    max: ["AI Video Feedback", "40 posts / day", "Free portfolio website"],
-  };
+  const yearly = interval === "yearly";
 
   return (
-    <div className="min-h-screen w-full flex flex-col items-center px-4 py-14">
-      <div className="w-full max-w-6xl">
-
-        {/* ── Hero header ────────────────────────────────────────── */}
-        <motion.div
-          className="text-center mb-10"
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4, ease: "easeOut" }}
-        >
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-amber-500/10 border border-amber-500/25 text-amber-600 dark:text-amber-400 text-xs font-semibold mb-5 tracking-wide">
-            <Timer className="w-3.5 h-3.5" />
-            {TRIAL_ENDED_HEADLINE}
-          </div>
-
-          <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold text-themed tracking-tight leading-tight">
-            Choose your <span className="font-display italic font-normal text-shimmer">plan</span>
-          </h1>
-          <p className="mt-3 text-base text-themed-muted max-w-md mx-auto leading-relaxed">
-            You&apos;ve been on Max during your trial. Keep it, step down to Pro,
-            or continue on Free.{" "}
-            <span className="text-themed font-medium">No charge until you pick a paid plan.</span>
-          </p>
-        </motion.div>
-
-        {/* ── Error banner ───────────────────────────────────────── */}
-        {error && (
-          <motion.div
-            className="mb-6 rounded-xl bg-red-500/10 border border-red-500/20 px-4 py-3 text-sm text-red-600 dark:text-red-400 text-center"
-            initial={{ opacity: 0, y: -8 }}
-            animate={{ opacity: 1, y: 0 }}
-          >
-            {error}
-          </motion.div>
-        )}
-
-        {/* ── Billing toggle ─────────────────────────────────────── */}
-        <div className="flex items-center justify-center gap-3 mb-8">
-          <span className={`text-sm font-medium transition-colors ${interval === "monthly" ? "text-themed" : "text-themed-dim"}`}>
-            Monthly
+    <div className="mx-auto w-full max-w-[1080px] px-6 py-12 sm:py-16">
+      {/* ── One focal heading, left-aligned ─────────────────────────── */}
+      <div className="max-w-[620px]">
+        <p className="text-[13px] text-[var(--color-warning)]">
+          {TRIAL_ENDED_HEADLINE}
+        </p>
+        <h1 className="mt-3 text-[32px] font-normal leading-[1.13] tracking-[-0.022em] text-[var(--text-primary)]">
+          Choose your plan
+        </h1>
+        <p className="mt-3 text-[15px] leading-[1.6] tracking-[-0.011em] text-[var(--text-muted)]">
+          You&apos;ve been on Max during your trial. Keep it, step down to Pro,
+          or continue on Free.{" "}
+          <span className="text-[var(--text-body)]">
+            No charge until you pick a paid plan.
           </span>
-          <Toggle
-            checked={interval === "yearly"}
-            onChange={(next) => setInterval(next ? "yearly" : "monthly")}
-            ariaLabel="Toggle yearly billing"
-            tone="blue"
-          />
-          <span className={`text-sm font-medium transition-colors ${interval === "yearly" ? "text-themed" : "text-themed-dim"}`}>
-            Yearly
-            <span className="ml-2 text-xs text-emerald-500 font-bold bg-emerald-500/10 px-2 py-0.5 rounded-full">
-              Save up to 29%
-            </span>
-          </span>
-        </div>
-
-        {/* ── Tier cards (Free / Pro / Max) ──────────────────────────── */}
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 mb-6 items-start">
-          {cards.map((c, i) => {
-            const Icon = c.icon;
-            return (
-              <motion.div
-                key={c.key}
-                className="relative"
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.4, ease: "easeOut", delay: i * 0.07 }}
-              >
-                {/* Recommended badge — floats above card */}
-                {c.badge && (
-                  <div className="absolute -top-3.5 inset-x-0 flex justify-center z-10">
-                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold tracking-wide px-4 py-1.5 rounded-full bg-blue-600 text-white whitespace-nowrap shadow-lg shadow-blue-500/30">
-                      <Rocket className="w-3 h-3" />
-                      {c.badge}
-                    </span>
-                  </div>
-                )}
-
-                {/* Card — mirrors the landing pricing card */}
-                <div
-                  className={[
-                    "surface-card rounded-3xl flex flex-col h-full p-8 lg:p-6 xl:p-8",
-                    c.highlighted
-                      ? "border-2 border-blue-500/60"
-                      : `border ${c.accentBorder}`,
-                  ].join(" ")}
-                >
-                  {/* Plan name */}
-                  <h3
-                    className={`text-2xl font-bold leading-none ${
-                      c.key === "free" ? "text-themed" : c.accent
-                    }`}
-                  >
-                    {c.label}
-                  </h3>
-                  <p className="text-sm text-themed-dim mt-2 mb-6">
-                    {CARD_TAGLINE[c.tierCol]}
-                  </p>
-
-                  {/* Price — framed in UGC videos, math below */}
-                  {c.price ? (
-                    <>
-                      <div className="flex items-baseline">
-                        <span className="text-5xl xl:text-6xl font-extrabold text-themed leading-none tracking-tight">
-                          {vidsForPrice(interval === "yearly" ? c.price.yearlyMonthly : c.price.monthly)}
-                        </span>
-                        <span className="ml-2 text-lg font-bold text-themed">
-                          UGC videos<span className="text-sm font-medium text-themed-dim"> /mo</span>
-                        </span>
-                      </div>
-                      <p className="text-sm text-themed-dim mt-2">
-                        ${interval === "yearly" ? c.price.yearlyMonthly : c.price.monthly}/mo — the price of{" "}
-                        {vidsForPrice(interval === "yearly" ? c.price.yearlyMonthly : c.price.monthly)} UGC videos at ${UGC_VIDEO_RATE} each
-                      </p>
-                      {interval === "yearly" ? (
-                        <p className="text-sm text-emerald-500 mt-1">
-                          ${c.price.yearlyTotal}/year billed annually
-                        </p>
-                      ) : (
-                        <p className="text-sm text-themed-dim mt-1">
-                          Billed monthly. Cancel anytime.
-                        </p>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      <div className="flex items-baseline">
-                        <span className="text-6xl lg:text-5xl xl:text-6xl font-extrabold text-themed leading-none tracking-tight">
-                          $0
-                        </span>
-                        <span className="text-themed-muted text-sm ml-2">/forever</span>
-                      </div>
-                      <p className="text-sm text-themed-dim mt-2">
-                        Free forever after your trial.
-                      </p>
-                    </>
-                  )}
-
-                  {/* Earnings — same potential-income badge as landing */}
-                  {c.key !== "free" ? (
-                    <PlanEarningsBadge
-                      plan={c.key}
-                      variant="themed"
-                      className="mt-3"
-                    />
-                  ) : (
-                    <div className="mt-3 h-5" />
-                  )}
-
-                  {/* Highlight features (full comparison in the table below) */}
-                  <ul className="flex flex-col gap-3 text-sm text-themed-muted mt-8 mb-8">
-                    {CARD_HIGHLIGHTS[c.tierCol].map((item) => (
-                      <li key={item} className="flex items-center gap-2.5">
-                        <Check
-                          className={`w-4 h-4 shrink-0 ${
-                            c.key === "free" ? "text-themed-dim" : c.accent
-                          }`}
-                        />
-                        {item}
-                      </li>
-                    ))}
-                  </ul>
-
-                  {/* CTA button */}
-                  <button
-                    onClick={c.onClick}
-                    disabled={action !== null}
-                    className={[
-                      "mt-auto w-full py-3.5 rounded-xl text-sm font-bold text-white",
-                      "disabled:opacity-60 transition-all duration-200",
-                      "flex items-center justify-center gap-2",
-                      c.btn,
-                    ].join(" ")}
-                  >
-                    {action === c.key ? (
-                      <>
-                        <Spinner size="sm" />
-                        {c.key === "free" ? "Switching..." : "Redirecting..."}
-                      </>
-                    ) : (
-                      <>
-                        {Icon && <Icon className="w-4 h-4" />}
-                        {c.cta}
-                      </>
-                    )}
-                  </button>
-                </div>
-              </motion.div>
-            );
-          })}
-
-        </div>
-
-        {/* ── Feature comparison table ────────────────────────────── */}
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4, ease: "easeOut", delay: 0.25 }}
-        >
-          <GlassCard className="p-0 overflow-hidden">
-            {/* Table header */}
-            <div className="grid grid-cols-[2fr_1fr_1fr_1fr]">
-              {/* Feature column header */}
-              <div className="px-5 py-4 border-b border-themed">
-                <span className="text-xs font-bold uppercase tracking-widest text-themed-dim">
-                  Compare plans
-                </span>
-              </div>
-
-              {/* Free column header */}
-              <div className="px-3 py-4 border-b border-themed text-center">
-                <div className="flex flex-col items-center gap-1.5">
-                  <span className="text-xs font-bold text-themed-muted">Free</span>
-                  <div className="w-8 h-0.5 rounded-full bg-[var(--glass-border)]" />
-                </div>
-              </div>
-
-              {/* Pro column header */}
-              <div className="px-3 py-4 border-b border-themed text-center bg-blue-500/[0.04]">
-                <div className="flex flex-col items-center gap-1.5">
-                  <span className="inline-flex items-center gap-1 text-xs font-bold text-blue-600 dark:text-blue-400">
-                    <Crown className="w-3 h-3" />
-                    Pro
-                  </span>
-                  <div className="w-8 h-0.5 rounded-full bg-blue-500/50" />
-                </div>
-              </div>
-
-              {/* Max column header */}
-              <div className="px-3 py-4 border-b border-themed text-center bg-blue-500/[0.05]">
-                <div className="flex flex-col items-center gap-1.5">
-                  <span className="inline-flex items-center gap-1 text-xs font-bold text-blue-600 dark:text-blue-400">
-                    <Rocket className="w-3 h-3" />
-                    Max
-                  </span>
-                  <div className="w-8 h-0.5 rounded-full bg-blue-500/60" />
-                </div>
-              </div>
-
-              {/* Feature rows */}
-              {PLAN_FEATURES.map((feature, i) => (
-                <FeatureRow
-                  key={feature.name}
-                  feature={feature}
-                  last={i === PLAN_FEATURES.length - 1}
-                  odd={i % 2 === 1}
-                />
-              ))}
-            </div>
-          </GlassCard>
-        </motion.div>
-
-        <p className="text-center text-xs text-themed-dim mt-6">
-          You can upgrade or downgrade anytime from Settings.
         </p>
       </div>
+
+      {error && (
+        <div className="mt-6 flex max-w-[620px] items-start gap-2 rounded-md border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_14%,transparent)] p-2.5 text-[13px] leading-[1.45] text-[var(--color-danger)]">
+          <AlertCircle size={15} className="mt-[1px] shrink-0" />
+          <p>{error}</p>
+        </div>
+      )}
+
+      {/* ── Billing interval ────────────────────────────────────────── */}
+      <div className="mt-8 flex items-center gap-3">
+        <span
+          className={cn(
+            "text-[13px] transition-colors duration-state ease-state",
+            yearly ? "text-[var(--text-muted)]" : "text-[var(--text-primary)]",
+          )}
+        >
+          Monthly
+        </span>
+        <Toggle
+          checked={yearly}
+          onChange={(next) => setInterval(next ? "yearly" : "monthly")}
+          ariaLabel="Toggle yearly billing"
+          tone="blue"
+        />
+        <span
+          className={cn(
+            "text-[13px] transition-colors duration-state ease-state",
+            yearly ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]",
+          )}
+        >
+          Yearly
+        </span>
+        {/* Neutral, not the success token: a discount label is a LABEL, not
+            state (spec §2). The single "money goes up" signal on this view is
+            PlanEarningsBadge. */}
+        <span className="text-[13px] text-[var(--text-faint)]">
+          Save up to 29%
+        </span>
+      </div>
+
+      {/* ── The three choices ───────────────────────────────────────── */}
+      <div className="mt-8 grid grid-cols-1 items-stretch gap-4 md:grid-cols-3">
+        {cards.map((c) => {
+          const monthly = c.price
+            ? yearly
+              ? c.price.yearlyMonthly
+              : c.price.monthly
+            : 0;
+          const videos = c.price ? vidsForPrice(monthly) : 0;
+          return (
+            <div
+              key={c.key}
+              className={cn(
+                "flex flex-col rounded-xl border bg-[var(--surface)] p-6",
+                c.primary
+                  ? "border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
+                  : "border-[var(--glass-border)]",
+              )}
+            >
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-[15px] font-medium text-[var(--text-primary)]">
+                  {c.label}
+                </h2>
+                {c.badge && (
+                  <span className="inline-flex h-5 shrink-0 items-center rounded-sm border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] px-1.5 text-[12px] leading-none text-[var(--link)]">
+                    {c.badge}
+                  </span>
+                )}
+              </div>
+              <p className="mt-1.5 text-[13px] leading-[1.45] text-[var(--text-muted)]">
+                {PLAN_CARD_TAGLINES[c.key]}
+              </p>
+
+              {c.price ? (
+                <>
+                  <div className="mt-6 flex items-baseline gap-2">
+                    <span className="nums text-[44px] font-medium leading-none tracking-[-0.022em] text-[var(--text-primary)]">
+                      {videos}
+                    </span>
+                    <span className="text-[15px] text-[var(--text-body)]">
+                      UGC videos
+                      <span className="text-[13px] text-[var(--text-muted)]">
+                        {" "}
+                        /mo
+                      </span>
+                    </span>
+                  </div>
+                  <p className="mt-2 text-[13px] leading-[1.45] text-[var(--text-muted)]">
+                    ${monthly}/mo, the price of {videos} UGC videos at $
+                    {UGC_VIDEO_RATE} each
+                  </p>
+                  <p className="mt-1 text-[13px] text-[var(--text-faint)]">
+                    {yearly
+                      ? `$${c.price.yearlyTotal}/year billed annually`
+                      : "Billed monthly. Cancel anytime."}
+                  </p>
+                  <PlanEarningsBadge plan={c.key} className="mt-4" />
+                </>
+              ) : (
+                <>
+                  <div className="mt-6 flex items-baseline gap-2">
+                    <span className="nums text-[44px] font-medium leading-none tracking-[-0.022em] text-[var(--text-primary)]">
+                      $0
+                    </span>
+                    <span className="text-[13px] text-[var(--text-muted)]">
+                      /forever
+                    </span>
+                  </div>
+                  <p className="mt-2 text-[13px] leading-[1.45] text-[var(--text-muted)]">
+                    Free forever after your trial.
+                  </p>
+                  {/* Reserves the row the paid cards give PlanEarningsBadge, so
+                      the three feature lists start on the same baseline. */}
+                  <div className="mt-1 h-[13px]" aria-hidden />
+                  <div className="mt-4 h-5" aria-hidden />
+                </>
+              )}
+
+              <ul className="mt-6 flex flex-1 flex-col gap-2.5 border-t border-[var(--glass-border)] pt-6 text-[13px] leading-[1.45] text-[var(--text-body)]">
+                {PLAN_CARD_HIGHLIGHTS[c.key].map((item) => (
+                  <li key={item} className="flex items-start gap-2.5">
+                    <Check
+                      className={cn(
+                        "mt-px h-3.5 w-3.5 shrink-0",
+                        c.key === "free"
+                          ? "text-[var(--text-faint)]"
+                          : "text-[var(--color-primary)]",
+                      )}
+                    />
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+
+              <button
+                onClick={c.onClick}
+                disabled={action !== null}
+                className={cn(
+                  "relative mt-6 flex h-9 w-full items-center justify-center gap-2 rounded-md text-[13px] font-medium transition-colors duration-state ease-state",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--surface)]",
+                  "disabled:pointer-events-none disabled:opacity-60",
+                  "after:content-[''] max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-1",
+                  c.primary
+                    ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)]"
+                    : "border border-[var(--border-strong)] text-[var(--text-body)] hover:bg-[var(--surface-hover)]",
+                )}
+              >
+                {action === c.key ? (
+                  <>
+                    <Spinner size="sm" />
+                    {c.key === "free" ? "Switching..." : "Redirecting..."}
+                  </>
+                ) : (
+                  c.cta
+                )}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* ── Full comparison ─────────────────────────────────────────── */}
+      <div className="mt-10 overflow-hidden rounded-xl border border-[var(--glass-border)] bg-[var(--surface)]">
+        <div className="grid grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))]">
+          <div className="border-b border-[var(--glass-border)] px-5 py-3 text-[12px] text-[var(--text-faint)]">
+            Compare plans
+          </div>
+          {(["Free", "Pro", "Max"] as const).map((label) => (
+            <div
+              key={label}
+              className="border-b border-l border-[var(--glass-border)] px-3 py-3 text-center text-[12px] font-medium text-[var(--text-body)]"
+            >
+              {label}
+            </div>
+          ))}
+
+          {PLAN_FEATURES.map((feature, i) => (
+            <FeatureRow
+              key={feature.name}
+              feature={feature}
+              last={i === PLAN_FEATURES.length - 1}
+            />
+          ))}
+        </div>
+      </div>
+
+      <p className="mt-4 text-[13px] text-[var(--text-faint)]">
+        You can upgrade or downgrade anytime from Settings.
+      </p>
     </div>
   );
 }
 
-function Cell({
-  value,
-  tone,
-  last,
-  odd,
-}: {
-  value: string | boolean;
-  tone: "" | "blue";
-  last: boolean;
-  odd: boolean;
-}) {
-  const border = last ? "" : "border-b border-themed";
-  const bg =
-    tone === "blue"
-      ? odd
-        ? "bg-blue-500/[0.06]"
-        : "bg-blue-500/[0.03]"
-      : odd
-      ? "bg-[var(--surface-secondary)]"
-      : "";
-  const checkColor = tone === "blue" ? "text-blue-500" : "text-themed-dim";
+function Cell({ value, last }: { value: string | boolean; last: boolean }) {
   return (
     <div
-      className={`px-3 py-3.5 flex items-center justify-center text-center ${bg} ${border}`}
+      className={cn(
+        "flex items-center justify-center border-l border-[var(--glass-border)] px-3 py-3 text-center",
+        last ? "" : "border-b",
+      )}
     >
       {value === false ? (
-        <X className="w-4 h-4 text-red-400/50 shrink-0" />
+        /* "Not in this plan" is a LABEL, not a failure — neutral, never the
+           danger token (spec §2). */
+        <X className="h-3.5 w-3.5 shrink-0 text-[var(--text-faint)]" />
       ) : value === true ? (
-        <Check className={`w-4 h-4 shrink-0 ${checkColor}`} />
+        <Check className="h-3.5 w-3.5 shrink-0 text-[var(--color-primary)]" />
       ) : (
-        <span className="text-xs text-themed font-medium leading-tight">{value}</span>
+        <span className="text-[12px] leading-tight text-[var(--text-body)]">
+          {value}
+        </span>
       )}
     </div>
   );
@@ -476,24 +419,23 @@ function Cell({
 function FeatureRow({
   feature,
   last,
-  odd,
 }: {
   feature: PlanFeature;
   last: boolean;
-  odd: boolean;
 }) {
-  const border = last ? "" : "border-b border-themed";
-  const rowBg = odd ? "bg-[var(--surface-secondary)]" : "";
   return (
     <>
       <div
-        className={`px-5 py-3.5 text-sm text-themed-muted ${border} ${rowBg}`}
+        className={cn(
+          "px-5 py-3 text-[13px] leading-[1.45] text-[var(--text-muted)]",
+          last ? "" : "border-b border-[var(--glass-border)]",
+        )}
       >
         {feature.name}
       </div>
-      <Cell value={feature.free} tone="" last={last} odd={odd} />
-      <Cell value={feature.pro} tone="blue" last={last} odd={odd} />
-      <Cell value={feature.max} tone="blue" last={last} odd={odd} />
+      <Cell value={feature.free} last={last} />
+      <Cell value={feature.pro} last={last} />
+      <Cell value={feature.max} last={last} />
     </>
   );
 }

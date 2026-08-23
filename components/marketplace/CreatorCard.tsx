@@ -39,7 +39,7 @@ export function CreatorCard({ creator, saved, onToggleSave }: CreatorCardProps) 
     <div className="relative">
       <Link
         href={`/creators/${creator.slug}`}
-        className="group flex flex-col rounded-2xl surface-card p-5 transition hover:-translate-y-0.5 hover:border-[var(--color-primary)]/40 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+        className="group flex flex-col rounded-2xl surface-card p-5 transition hover:-translate-y-0.5 hover:border-[var(--color-primary)]/40 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
       >
         <div className="flex items-center gap-3">
           <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl surface-secondary text-sm font-medium text-themed-muted ring-1 ring-[var(--glass-border)]">
@@ -102,7 +102,7 @@ export function CreatorCard({ creator, saved, onToggleSave }: CreatorCardProps) 
           aria-pressed={!!saved}
           aria-label={saved ? "Remove from shortlist" : "Save to shortlist"}
           title={saved ? "Saved — click to remove" : "Save creator"}
-          className={`absolute right-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-full border transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 ${
+          className={`absolute right-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-full border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] ${
             saved
               ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
               : "border-themed surface-card text-themed-muted hover:border-themed hover:text-themed"

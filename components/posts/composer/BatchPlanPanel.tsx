@@ -340,7 +340,16 @@ export function BatchPlanPanel({
    */
   const buildRunItems = useCallback(
     (): readonly BatchRunItem[] =>
-      items.map((item, i) => ({
+      // ⛳ `StagedItem.source` became optional so the composer's tray can hold
+      // a row with nothing attached (see that type). THIS panel cannot: every
+      // item it holds came from a file picker or a Drive scan, and it does not
+      // render the "New row" control that would make one. The filter states
+      // that rather than assuming it.
+      items
+        .filter((it): it is StagedItem & { source: BatchSource } =>
+          Boolean(it.source),
+        )
+        .map((item, i) => ({
         ref: item.ref,
         source: item.source,
         file: item.file,
@@ -461,7 +470,7 @@ export function BatchPlanPanel({
                 // walk forward through it again.
                 () => setScreen(screen === "run" ? "review" : "source")
           }
-          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-themed-muted transition-colors hover:bg-black/5 hover:text-themed disabled:opacity-40 dark:hover:bg-white/5"
+          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-40"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           Back
@@ -471,7 +480,7 @@ export function BatchPlanPanel({
         </span>
       </div>
 
-      <Card className="p-5 sm:p-6">
+      <Card className="p-4 sm:p-5">
         {screen === "source" && (
           <BatchSourceScreen
             source={source}
@@ -491,12 +500,12 @@ export function BatchPlanPanel({
         )}
 
         {screen === "review" && (
-          <div className="space-y-5" data-testid="batch-plan-review">
+          <div className="space-y-4" data-testid="batch-plan-review">
             <div>
-              <h2 className="text-base font-semibold text-themed">
+              <h2 className="text-[15px] font-medium text-themed">
                 When should these go out?
               </h2>
-              <p className="mt-1 text-sm text-themed-muted">
+              <p className="mt-0.5 text-[13px] text-themed-muted">
                 They land in your planner as rows. You pick the accounts and
                 publish them from there, whenever you are ready.
               </p>
@@ -511,7 +520,7 @@ export function BatchPlanPanel({
                   value={campaignId}
                   onChange={(e) => setCampaignId(e.target.value)}
                   aria-label="UGC Deal"
-                  className="w-full rounded-xl border border-themed bg-transparent px-3 py-2 text-sm text-themed"
+                  className="w-full min-h-11 sm:min-h-0 rounded-md border border-[var(--input-border)] bg-[var(--input-bg)] px-2.5 py-1.5 text-[13px] text-themed"
                 >
                   <option value="">No UGC Deal</option>
                   {campaigns.map((c) => (
@@ -552,13 +561,13 @@ export function BatchPlanPanel({
                 live controls. */}
             <ul
               data-testid="batch-plan-times"
-              className="max-h-72 overflow-y-auto rounded-xl border border-themed sm:max-h-[26rem]"
+              className="max-h-72 overflow-y-auto rounded-md border border-themed sm:max-h-[26rem]"
             >
               {items.map((item, i) => (
                 <li
                   key={item.ref}
                   data-testid={`batch-plan-time-${item.ref}`}
-                  className="flex items-baseline gap-2 border-b border-themed px-3 py-2 last:border-b-0"
+                  className="flex items-baseline gap-2 border-b border-themed px-2.5 py-1.5 last:border-b-0"
                 >
                   <span className="w-6 shrink-0 text-xs tabular-nums text-themed-dim">
                     {i + 1}
@@ -577,10 +586,10 @@ export function BatchPlanPanel({
               <p
                 role="status"
                 data-testid="batch-plan-review-blocked"
-                className="rounded-xl border border-amber-500/40 px-3 py-2 text-xs text-themed"
+                className="rounded-md border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] px-3 py-2 text-[12px] text-themed"
                 style={{
                   backgroundColor:
-                    "color-mix(in srgb, #f59e0b 10%, transparent)",
+                    "color-mix(in srgb, var(--color-warning) 10%, transparent)",
                 }}
               >
                 {blocked}
@@ -604,11 +613,11 @@ export function BatchPlanPanel({
         {screen === "run" && (
           <div className="space-y-4" data-testid="batch-plan-run-screen">
             <div>
-              <h2 className="text-base font-semibold text-themed">
+              <h2 className="text-[15px] font-medium text-themed">
                 {running ? "Planning your batch" : "Batch finished"}
               </h2>
               <p
-                className="mt-1 text-sm text-themed-muted"
+                className="mt-0.5 text-[13px] text-themed-muted"
                 data-testid="batch-plan-summary"
               >
                 {running
@@ -627,7 +636,7 @@ export function BatchPlanPanel({
               <p
                 role="status"
                 data-testid="batch-plan-shared-failure"
-                className="rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_35%,transparent)] px-3 py-2 text-xs text-themed"
+                className="rounded-md border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] px-3 py-2 text-[12px] text-themed"
                 style={{
                   backgroundColor:
                     "color-mix(in srgb, var(--color-danger) 8%, transparent)",
@@ -637,7 +646,7 @@ export function BatchPlanPanel({
               </p>
             )}
 
-            <ul className="max-h-80 overflow-y-auto rounded-xl border border-themed sm:max-h-[28rem]">
+            <ul className="max-h-80 overflow-y-auto rounded-md border border-themed sm:max-h-[28rem]">
               {items.map((item) => {
                 const outcome = outcomes.find((o) => o.ref === item.ref);
                 const p = progress[item.ref];
@@ -646,7 +655,7 @@ export function BatchPlanPanel({
                   <li
                     key={item.ref}
                     data-testid={`batch-plan-result-${item.ref}`}
-                    className="border-b border-themed px-3 py-2.5 last:border-b-0"
+                    className="border-b border-themed px-2.5 py-2 last:border-b-0"
                   >
                     <div className="flex items-center gap-2">
                       {isFailed ? (
@@ -656,7 +665,7 @@ export function BatchPlanPanel({
                         />
                       ) : outcome ? (
                         <Check
-                          className="h-3.5 w-3.5 shrink-0 text-emerald-500"
+                          className="h-3.5 w-3.5 shrink-0 text-[var(--color-success)]"
                           aria-hidden
                         />
                       ) : p ? (
@@ -689,7 +698,7 @@ export function BatchPlanPanel({
                               ? "Already planned"
                               : "Planned"
                           : p?.phase === "planning"
-                            ? "Making the row"
+                            ? "Planning it"
                             : p?.pct !== undefined
                               ? `${Math.round(p.pct)}%`
                               : "Waiting"}
@@ -697,7 +706,7 @@ export function BatchPlanPanel({
                     </div>
 
                     {!outcome && p?.phase === "sourcing" && p.pct !== undefined && (
-                      <div className="mt-2 ml-6 h-1 overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+                      <div className="mt-2 ml-6 h-1 overflow-hidden rounded-full bg-[var(--surface-hover)]">
                         <div
                           className="h-full rounded-full bg-[var(--color-primary)] transition-all"
                           style={{

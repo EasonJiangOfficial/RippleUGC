@@ -207,7 +207,13 @@ describe("copy rules", () => {
       { id: "a2", platform: "TIKTOK", tokenExpired: true },
     ]);
     render(<ReconnectAccountsBanner />);
-    const text = (await screen.findByTestId(TESTID)).textContent ?? "";
+    // The MESSAGE, not the whole row. Ripple x Linear redesign: the shared
+    // banner row (components/layout/BannerRow.tsx) puts controls beside the
+    // copy — a dismiss X and, below `sm`, a "More" toggle — and a control
+    // label butted against the last word reads to this regex exactly like a
+    // stripped space. The rule being guarded is about COPY, so it reads copy.
+    const text =
+      (await screen.findByTestId(`${TESTID}-message`)).textContent ?? "";
     // A lowercase letter or digit immediately followed by an uppercase
     // letter is the signature of a stripped space between two interpolated
     // words. Brand names are legitimately camel-cased, so drop them first —

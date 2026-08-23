@@ -93,11 +93,11 @@ export default function CommunityLeaderboardPage() {
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-3">
-        <Trophy className="h-6 w-6 text-amber-500" />
+        <Trophy className="mt-0.5 shrink-0 h-4 w-4 text-themed-dim" />
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-themed">
+          <h1 className="text-heading-3 text-themed">
             Community{" "}
-            <span className="font-display italic text-blue-600 dark:text-blue-400">
+            <span className="text-themed-muted">
               leaderboard
             </span>
           </h1>
