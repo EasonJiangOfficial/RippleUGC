@@ -722,7 +722,7 @@ export function JoinStepConnect({
             ))}
             {linked.length === 0 && !busy && (
               <p className="text-sm text-themed-dim">
-                Connect the {title} account this campaign posts from.
+                Connect the {title} account this UGC deal posts from.
               </p>
             )}
             {busy && (
@@ -755,7 +755,7 @@ export function JoinStepConnect({
         icon={Share2}
         kicker="Step 5"
         title="Connect accounts"
-        sub="Link the accounts this campaign posts from. Connect now and they attach to your campaign the moment you finish, or skip and connect later."
+        sub="Link the accounts this UGC deal posts from. Connect now and they attach to your UGC deal the moment you finish, or skip and connect later."
       />
 
       {errorMsg && (
@@ -801,7 +801,7 @@ export function JoinStepConnect({
 
       <p className="mt-4 text-xs text-themed-dim">
         Connecting is optional. You can add or remove accounts anytime later
-        from the campaign page.
+        from the UGC deal page.
       </p>
 
       {/* While a desktop-popup connect is in flight the opener stays

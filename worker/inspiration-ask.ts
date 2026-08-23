@@ -665,6 +665,21 @@ interface ProposeToolContext {
    * {@link listRemovableRows}, which is the ONLY place the removal line lives.
    */
   plannerRows: RemovablePlannerRow[];
+  /**
+   * The deal the ROUTE already resolved from the question (`resolveAskCampaign`
+   * → `matchAskCampaign`), carried here on `AskRetrievalContext.campaignName`.
+   * Null when the question named none.
+   *
+   * ⛳ THIS IS THE DEFAULT, NOT AN OVERRIDE — the model's own `campaignName`
+   * still wins when it sends one. It exists because the answer and the write
+   * used to disagree: retrieval narrowed to "Phrasly", the model told the
+   * creator so, and then omitted `campaignName` from its tool call, so the six
+   * rows landed with no deal. Both now read the same value.
+   *
+   * It is still resolved to an id by the SAME owner-scoped name lookup below,
+   * so this cannot attach a deal the caller does not own.
+   */
+  campaignName: string | null;
 }
 
 /**
@@ -862,7 +877,10 @@ export async function executeProposeTool(
   const requestedCampaign =
     typeof args.campaignName === "string" && args.campaignName.trim().length > 0
       ? args.campaignName.trim()
-      : null;
+      : // ⛳ NEVER A GUESS. `ctx.campaignName` is null unless the QUESTION named
+        // a deal the caller owns, so a question naming none still plans rows
+        // with none — exactly as before.
+        ctx.campaignName;
   let campaignId: string | null = null;
   if (requestedCampaign) {
     const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
@@ -1453,11 +1471,31 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
     const plannerRows =
       job.data.canPropose === true ? await listRemovableRows(row.userId) : [];
 
+    /**
+     * ⛳ WHICH REFERENCED LINKS COULD NOT BE READ — IN THE PROMPT, not only
+     * appended to the finished answer.
+     *
+     * A referenced ask has no corpus behind it by design (`linkOnly`), so a
+     * link that failed to fetch or transcribe leaves the model with less
+     * evidence than the creator thinks it has. Told nothing, it writes a
+     * confident answer from whatever else is in the prompt and the failure
+     * shows up as a footnote underneath — which reads as the agent quietly
+     * substituting something else, the exact feel the owner reported. Built
+     * here (it needs only `failures` + `excessVideoLinkCount`, both known
+     * before the LLM call) so the model can say so in its own words, and
+     * STILL appended to the answer below as the deterministic receipt.
+     */
+    const linkNote = buildLinkNote(
+      videoResolution.failures,
+      excessVideoLinkCount ?? 0,
+    );
+
     const contextNote =
       [
         context.scopeNote ?? undefined,
         linkOnly ? ASK_LINK_ONLY_NOTE : undefined,
         corpusEmpty ? ASK_EMPTY_CORPUS_NOTE : undefined,
+        linkNote ?? undefined,
         formatPlannerRowsNote(plannerRows),
       ]
         .filter(Boolean)
@@ -1502,6 +1540,7 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
             citations: askCitations,
             links: videoResolution.items,
             plannerRows,
+            campaignName: context.campaignName ?? null,
           }
         : null;
 
@@ -1514,10 +1553,6 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
     );
     let answer = conversation.answer;
 
-    const linkNote = buildLinkNote(
-      videoResolution.failures,
-      excessVideoLinkCount ?? 0,
-    );
     if (linkNote) {
       answer = `${answer}\n\n${linkNote}`;
     }

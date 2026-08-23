@@ -123,7 +123,7 @@ describe("InspirationSection creator filters", () => {
       within(select).getByRole("option", { name: "All tracked creators" }),
     ).toBeInTheDocument();
     expect(
-      within(select).getByRole("option", { name: "Same campaign" }),
+      within(select).getByRole("option", { name: "Same UGC deal" }),
     ).toBeInTheDocument();
     expect(
       within(select).getByRole("option", { name: "Same niche" }),

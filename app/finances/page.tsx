@@ -10,6 +10,7 @@ import {
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
+import { MeaningIcon } from "@/components/ui/MeaningIcon";
 import { VideoLinks } from "@/components/ui/VideoLinks";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import {
@@ -305,8 +306,8 @@ function ProjectionBySummary({
   return (
     <Card className="p-5">
       <h2 className="text-lg font-semibold text-themed mb-1 flex items-center gap-2">
-        <TrendingUp className="w-5 h-5 text-[var(--color-primary)]" />
-        Projected by Campaign
+        <MeaningIcon meaning="performance" icon={TrendingUp} className="w-5 h-5" />
+        Projected by UGC Deal
       </h2>
       <p className="text-xs text-themed-dim mb-4">
         Projection: max posts × base pay for the selected period. Display only.
@@ -363,8 +364,8 @@ function BrandEarningsSummary({
   return (
     <Card className="p-5">
       <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
-        <DollarSign className="w-5 h-5 text-[var(--color-primary)]" />
-        Earnings by Campaign
+        <MeaningIcon meaning="money" icon={DollarSign} className="w-5 h-5" />
+        Earnings by UGC Deal
       </h2>
       <div className="space-y-3">
         {brandSummaries.map((s) => (
@@ -815,7 +816,7 @@ export default function FinancesPage() {
 
   const selectedCampaignName = campaignFilter
     ? data.campaigns.find((c) => c.id === campaignFilter)?.name ?? "Unknown"
-    : "All Campaigns";
+    : "All UGC Deals";
 
   const selectedTimeName = timePeriod === "custom" && (customStart || customEnd)
     ? `${customStart ? format(new Date(customStart), "MMM d") : "..."} to ${customEnd ? format(new Date(customEnd), "MMM d") : "..."}`
@@ -835,18 +836,18 @@ export default function FinancesPage() {
   const stats =
     incomeView === "current"
       ? [
-          { label: "Total Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, color: "text-[var(--color-primary)]" },
+          { label: "Total Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, meaning: "money" as const },
           // The API anchors summary.thisMonth to the window's effective end —
           // for a historical custom range the card shows the window's most
           // recent month, so relabel it (see lib/finances/earnings-report.ts).
-          { label: monthSummaryLabel(timePeriod, customEnd), value: fmtMoney(filteredSummary.thisMonth), icon: Calendar, color: "text-[var(--color-primary)]" },
-          { label: "Avg per Video", value: fmtMoney(filteredSummary.avgPerVideo), icon: TrendingUp, color: "text-[var(--color-primary)]" },
-          { label: "Total Videos", value: filteredSummary.totalVideos.toString(), icon: VideoIcon, color: "text-[var(--color-primary)]" },
+          { label: monthSummaryLabel(timePeriod, customEnd), value: fmtMoney(filteredSummary.thisMonth), icon: Calendar, meaning: "schedule" as const },
+          { label: "Avg per Video", value: fmtMoney(filteredSummary.avgPerVideo), icon: TrendingUp, meaning: "performance" as const },
+          { label: "Total Videos", value: filteredSummary.totalVideos.toString(), icon: VideoIcon, meaning: "content" as const },
         ]
       : [
-          { label: "Projected Earnings", value: projection ? fmtMoney(projection.totals.projected) : "-", icon: TrendingUp, color: "text-[var(--color-primary)]" },
-          { label: "Current Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, color: "text-[var(--color-primary)]" },
-          { label: "Max Posts", value: projection ? projection.totals.maxPosts.toLocaleString() : "-", icon: VideoIcon, color: "text-[var(--color-primary)]" },
+          { label: "Projected Earnings", value: projection ? fmtMoney(projection.totals.projected) : "-", icon: TrendingUp, meaning: "performance" as const },
+          { label: "Current Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, meaning: "money" as const },
+          { label: "Max Posts", value: projection ? projection.totals.maxPosts.toLocaleString() : "-", icon: VideoIcon, meaning: "content" as const },
           {
             label: "Avg Base Pay / Post",
             value:
@@ -854,7 +855,7 @@ export default function FinancesPage() {
                 ? fmtMoney(projection.totals.projected / projection.totals.maxPosts)
                 : "-",
             icon: DollarSign,
-            color: "text-[var(--color-primary)]",
+            meaning: "money" as const,
           },
         ];
 
@@ -866,7 +867,7 @@ export default function FinancesPage() {
           <h1 className="text-2xl font-bold text-themed">
             Finances
           </h1>
-          <p className="mt-2 text-themed-muted">Track your earnings across campaigns.</p>
+          <p className="mt-2 text-themed-muted">Track your earnings across UGC deals.</p>
         </div>
         <div className="flex items-center gap-2">
           <Button variant="secondary" size="sm" onClick={handleRefreshViews} isLoading={isRefreshing} disabled={isRefreshing}>
@@ -911,9 +912,14 @@ export default function FinancesPage() {
           >
             <Card className="p-5 min-w-0">
               <div className="flex items-center gap-3 mb-3 min-w-0">
-                <div className={`p-2 rounded-xl surface-secondary shrink-0 ${stat.color}`}>
-                  <stat.icon className="w-4 h-4" />
-                </div>
+                <MeaningIcon
+                  meaning={stat.meaning}
+                  icon={stat.icon}
+                  tile
+                  tileSize={32}
+                  className="w-4 h-4"
+                  tileClassName="rounded-xl"
+                />
                 <span className="text-xs text-themed-dim truncate">{stat.label}</span>
               </div>
               <p
@@ -1009,7 +1015,7 @@ export default function FinancesPage() {
                   !campaignFilter ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]" : "text-themed hover:bg-black/5 dark:hover:bg-white/5"
                 }`}
               >
-                All Campaigns
+                All UGC Deals
               </button>
               {data.campaigns.map((c) => (
                 <button
@@ -1032,7 +1038,7 @@ export default function FinancesPage() {
             onClick={() => { setShowTimeDropdown(!showTimeDropdown); setShowCampaignDropdown(false); setShowSortDropdown(false); }}
             className="flex items-center gap-2 px-4 py-2 rounded-xl glass-panel text-sm text-themed hover:border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] transition-colors"
           >
-            <Calendar className="w-3.5 h-3.5 text-themed-dim" />
+            <MeaningIcon meaning="schedule" icon={Calendar} className="w-3.5 h-3.5" />
             {selectedTimeName}
             <ChevronDown className="w-3.5 h-3.5 text-themed-dim" />
           </button>
@@ -1175,7 +1181,7 @@ export default function FinancesPage() {
               onClick={() => runBulkAction("default")}
               disabled={isBulkApplying}
               isLoading={isBulkApplying}
-              title="Reset selected payments to the campaign-computed amount and clear any custom override"
+              title="Reset selected payments to the UGC deal-computed amount and clear any custom override"
             >
               <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
               Use default pay
@@ -1228,7 +1234,7 @@ export default function FinancesPage() {
         <Card className="p-12 text-center">
           <DollarSign className="w-12 h-12 mx-auto mb-4 text-themed-dim" />
           <p className="text-lg text-themed-dim">No earnings yet.</p>
-          <p className="text-sm text-themed-dim mt-1">Videos posted on accounts linked to campaigns with payment settings will show here.</p>
+          <p className="text-sm text-themed-dim mt-1">Videos posted on accounts linked to UGC deals with payment settings will show here.</p>
         </Card>
       ) : (
         <Card className="overflow-hidden">
@@ -1291,7 +1297,7 @@ export default function FinancesPage() {
                   </th>
                   <th className="hidden text-left px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Date</th>
                   <th className="hidden text-left px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Video</th>
-                  <th className="hidden text-left px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Campaign</th>
+                  <th className="hidden text-left px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">UGC Deal</th>
                   <th className="hidden text-right px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Views</th>
                   <th className="hidden text-right px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Base</th>
                   <th className="hidden text-right px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Tier / Bonus</th>

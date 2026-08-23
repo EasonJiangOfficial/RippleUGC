@@ -245,7 +245,7 @@ function CreatorRow({
 
               {row.videos.length === 0 ? (
                 <p className="text-xs text-themed-dim">
-                  No videos on this campaign yet.
+                  No videos on this UGC deal yet.
                 </p>
               ) : (
                 <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2">
@@ -333,7 +333,7 @@ export function CampaignCreatorLeaderboard({
         </span>
         <div className="flex-1 text-left min-w-0">
           <h3 className="text-[15px] font-semibold tracking-tight text-themed">
-            Campaign leaderboard
+            UGC Deal leaderboard
           </h3>
           <p className="text-xs text-themed-dim mt-0.5">
             How you rank vs the other {data.totalCreators} creators here

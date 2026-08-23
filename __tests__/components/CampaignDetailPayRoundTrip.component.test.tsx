@@ -203,8 +203,11 @@ async function renderPageAndEdit() {
       <CampaignDetailPage />
     </ToastProvider>,
   );
-  await screen.findByLabelText("Base pay per video");
+  // Wait on the CARD, not on a pay input: the read-only state is a summary
+  // now, so the inputs only exist once Edit has been clicked.
+  await screen.findByRole("heading", { name: "Revenue Tracking" });
   fireEvent.click(editButton());
+  await screen.findByLabelText("Base pay per video");
 }
 
 beforeEach(() => {

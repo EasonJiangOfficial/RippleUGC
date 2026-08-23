@@ -11,6 +11,7 @@ import {
 } from "@/lib/planner/reference-video";
 import { getPlatformPostUrl, formatHandle } from "@/lib/platform-display";
 import { Badge } from "@/components/ui/Badge";
+import { MeaningIcon } from "@/components/ui/MeaningIcon";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -2843,17 +2844,17 @@ export function PlannerSlideout({
         {existingPost.totalViews > 0 && (
           <div className="grid grid-cols-3 gap-2">
             <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
-              <Eye className="w-4 h-4 mx-auto mb-1 text-[var(--link)]" />
+              <MeaningIcon meaning="performance" icon={Eye} className="w-4 h-4 mx-auto mb-1" />
               <p className="text-[15px] font-medium text-themed">{fmtNumber(existingPost.totalViews)}</p>
               <p className="text-[10px] text-themed-dim">Views</p>
             </div>
             <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
-              <Heart className="w-4 h-4 mx-auto mb-1 text-[var(--link)]" />
+              <MeaningIcon meaning="performance" icon={Heart} className="w-4 h-4 mx-auto mb-1" />
               <p className="text-[15px] font-medium text-themed">{fmtNumber(totalLikes)}</p>
               <p className="text-[10px] text-themed-dim">Likes</p>
             </div>
             <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
-              <MessageCircle className="w-4 h-4 mx-auto mb-1 text-[var(--link)]" />
+              <MeaningIcon meaning="performance" icon={MessageCircle} className="w-4 h-4 mx-auto mb-1" />
               <p className="text-[15px] font-medium text-themed">{fmtNumber(totalComments)}</p>
               <p className="text-[10px] text-themed-dim">Comments</p>
             </div>
@@ -2864,7 +2865,7 @@ export function PlannerSlideout({
         {existingPost.revenue && existingPost.revenue.total > 0 && (
           <div className="rounded-xl bg-[color-mix(in_srgb,var(--color-success)_5%,transparent)] border border-[color-mix(in_srgb,var(--color-success)_20%,transparent)] p-4">
             <div className="flex items-center gap-2 mb-3">
-              <DollarSign className="w-4 h-4 text-[var(--color-success)]" />
+              <MeaningIcon meaning="money" icon={DollarSign} className="w-4 h-4" />
               <span className="text-xs font-semibold text-themed">Revenue</span>
             </div>
             {/* CPM column renders only when the deal has a CPM component, so
@@ -3027,7 +3028,7 @@ export function PlannerSlideout({
             className="flex items-start gap-2 rounded-xl surface-secondary border border-themed p-3"
             data-testid="format-context-section"
           >
-            <Sparkles className="w-4 h-4 text-[var(--link)] shrink-0 mt-0.5" aria-hidden="true" />
+            <MeaningIcon meaning="idea" icon={Sparkles} className="w-4 h-4 shrink-0 mt-0.5" />
             <div className="min-w-0">
               <p className="text-xs font-medium text-themed">{formatContext.name}</p>
               {formatContext.whyThisWorks && (
@@ -3120,7 +3121,7 @@ export function PlannerSlideout({
         {/* Schedule info */}
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2 text-sm text-themed-muted">
-            <CalendarDays className="w-4 h-4 text-[var(--link)]" />
+            <MeaningIcon meaning="schedule" icon={CalendarDays} className="w-4 h-4" />
             <span>{format(new Date(existingPost.scheduledAt), "MMM d, yyyy · h:mm a")}</span>
           </div>
           {existingPost.createdAt && (
@@ -3795,7 +3796,7 @@ export function PlannerSlideout({
           (!campaignId || postableCampaigns.length > 1) ? (
             <div>
               <label className="block text-sm font-medium text-themed-muted mb-2">
-                Campaign
+                UGC Deal
               </label>
               <Select
                 value={selectedCampaignId || undefined}
@@ -3814,7 +3815,7 @@ export function PlannerSlideout({
                 }}
               >
                 <SelectTrigger className="w-full max-w-full">
-                  <SelectValue placeholder="Select a campaign">
+                  <SelectValue placeholder="Select a UGC deal">
                     {selectedCampaignId && (
                       <span className="flex items-center gap-2 min-w-0">
                         <span
@@ -3841,7 +3842,7 @@ export function PlannerSlideout({
                 </SelectContent>
               </Select>
               {!selectedCampaignId && (
-                <p className="text-xs text-[var(--color-warning)] mt-2">Select a campaign to continue</p>
+                <p className="text-xs text-[var(--color-warning)] mt-2">Select a UGC deal to continue</p>
               )}
             </div>
           ) : campaignId ? (
@@ -3857,7 +3858,7 @@ export function PlannerSlideout({
                 {campaignName}
               </Badge>
               <p className="text-xs text-themed-dim mt-2">
-                No other campaigns available to switch to
+                No other UGC deals available to switch to
               </p>
             </div>
           ) : null}
@@ -4142,7 +4143,7 @@ export function PlannerSlideout({
             className="flex items-start gap-2 rounded-xl surface-secondary border border-themed p-3"
             data-testid="format-context-section"
           >
-            <Sparkles className="w-4 h-4 text-[var(--link)] shrink-0 mt-0.5" aria-hidden="true" />
+            <MeaningIcon meaning="idea" icon={Sparkles} className="w-4 h-4 shrink-0 mt-0.5" />
             <div className="min-w-0">
               <p className="text-xs font-medium text-themed">{formatContext.name}</p>
               {formatContext.whyThisWorks && (

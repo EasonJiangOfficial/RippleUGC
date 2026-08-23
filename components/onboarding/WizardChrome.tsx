@@ -82,7 +82,7 @@ export function WizardShell({ step, children, onSkip, skipping }: WizardShellPro
       <div className="sticky top-0 z-40 border-b border-themed bg-gray-50/80 dark:bg-[var(--background)]/80 backdrop-blur-md">
         <div className="mx-auto max-w-3xl px-4 sm:px-6 py-4 flex items-center justify-between gap-4">
           <span className="text-sm font-semibold text-themed hidden sm:inline">
-            Set up your first campaign
+            Set up your first UGC deal
           </span>
           <ProgressRail current={step} />
           <span className="text-xs text-themed-dim whitespace-nowrap">

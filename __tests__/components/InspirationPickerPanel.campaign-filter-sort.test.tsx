@@ -178,7 +178,7 @@ describe("InspirationPickerPanel — This campaign filter/sort", () => {
       within(filter).getByRole("option", { name: "All tracked creators" }),
     ).toBeInTheDocument();
     expect(
-      within(filter).getByRole("option", { name: "Same campaign" }),
+      within(filter).getByRole("option", { name: "Same UGC deal" }),
     ).toBeInTheDocument();
     expect(
       within(filter).getByRole("option", { name: "Same niche" }),

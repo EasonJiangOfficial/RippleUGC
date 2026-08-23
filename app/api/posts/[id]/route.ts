@@ -1873,7 +1873,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     // brandId. Reject with the SAME 404 as not-found (no enumeration signal).
     // Mirrors the create-path guard in posts/route.ts.
     if (!campaign || isOrgRootBrandCampaign(campaign)) {
-      return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+      return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
     }
   }
 

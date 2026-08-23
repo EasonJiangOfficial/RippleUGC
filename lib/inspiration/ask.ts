@@ -25,23 +25,28 @@ import { EMBEDDING_DIMENSIONS, embedText, hasOpenAIKey } from "./openai";
 import { toVectorLiteral } from "./format-description-embedding";
 import {
   allowedEntityKinds,
+  ASK_MAX_REQUESTED_COUNT,
   classifyAskEntityIntent,
   describeAskScope,
   isCorpusAnswerableAsk,
   isPopularityRankedAsk,
   isScriptAsk,
+  parseAskRequestedCount,
   tokenizeAskQuestion,
   tokenizeAskQuestionForNames,
   type AskIntent,
+  type AskRequestedCount,
 } from "./ask-intent";
 import { parseAskTimeWindow, type AskTimeWindow } from "./ask-time";
 
 export type { AskEntityIntent, AskIntent } from "./ask-intent";
 export {
+  ASK_MAX_REQUESTED_COUNT,
   classifyAskEntityIntent,
   isCorpusAnswerableAsk,
   isPopularityRankedAsk,
   isScriptAsk,
+  parseAskRequestedCount,
 } from "./ask-intent";
 export {
   ASK_TIME_WINDOW_NONE,
@@ -55,11 +60,22 @@ export {
 } from "./ask-time";
 import { formatHandle } from "@/lib/platform-display";
 
-/** Top-K entities retrieved as grounding context. */
+/**
+ * Top-K entities retrieved as grounding context when the question names NO
+ * number of its own.
+ *
+ * ⚠️ A DEFAULT, NOT A CAP — changed 2026-08-23. This was a hard pin, so "find
+ * me 12 videos" retrieved eight and nothing anywhere said the number had been
+ * changed. A stated count now drives retrieval up to
+ * {@link ASK_MAX_REQUESTED_COUNT} (./ask-intent.ts#parseAskRequestedCount),
+ * and the ceiling is DECLARED in the scope note when it binds. This constant
+ * still governs every question that asked for no particular number, which is
+ * almost all of them.
+ */
 export const RETRIEVAL_K = 8;
-/** Cap on creator citations added to the context. */
+/** Creator citations added to the context when no count is stated. */
 export const CREATOR_RETRIEVAL_K = 5;
-/** Cap on format citations added to the context. */
+/** Format citations added to the context when no count is stated. */
 export const FORMAT_RETRIEVAL_K = 5;
 
 /**
@@ -626,6 +642,23 @@ export interface AskRetrievalContext {
    * reads as the pre-change behaviour ("not widened"); treat it as a boolean.
    */
   widened: boolean;
+  /**
+   * The campaign this retrieval was narrowed to, EXACTLY as it is named in the
+   * caller's own `Campaign.name` — or null when the question named none.
+   *
+   * ⛳ THE SAME VALUE THE ANSWER PROSE USES. `scopeNote` already tells the model
+   * "restricted to your Phrasly deal", and the model then says so to the
+   * creator. Before this existed the resolved campaign died inside
+   * `app/api/inspiration/ask/route.ts` and never reached the worker, so
+   * `propose_planner_rows` could only attach a deal when the MODEL chose to
+   * repeat the name back in its tool arguments. It usually did not, and the
+   * rows landed with no deal under an answer that had just promised one. The
+   * claim and the write now come from one value.
+   *
+   * Optional on the wire because a job enqueued before this shipped won't
+   * carry it; absent reads as "no campaign", which is the old behaviour.
+   */
+  campaignName?: string | null;
 }
 
 /**
@@ -1082,6 +1115,7 @@ function detectWeakCaptionMatch(
 export async function searchCreators(
   question: string,
   filters: AskRetrievalFilters = {},
+  limit: number = CREATOR_RETRIEVAL_K,
 ): Promise<AskSearchOutcome<AskCreatorCitation>> {
   // Name columns are substring-matched, so use the stricter 4-character floor.
   // With the old 3-character floor and the old stop list, the token "now"
@@ -1132,7 +1166,7 @@ export async function searchCreators(
         _count: { select: { videos: true } },
       },
       orderBy: [{ followerCount: "desc" }, { popularRank: "asc" }],
-      take: CREATOR_RETRIEVAL_K,
+      take: limit,
     });
 
   let rows = await runQuery(true);
@@ -1312,6 +1346,7 @@ async function searchFormatsSemantic(
 export async function searchFormats(
   question: string,
   filters: AskRetrievalFilters = {},
+  limit: number = FORMAT_RETRIEVAL_K,
 ): Promise<AskSearchOutcome<AskFormatCitation>> {
   // Name is substring-matched (strict floor); description is free prose.
   const consumed = new Set(filters.consumedTokens ?? []);
@@ -1355,18 +1390,21 @@ export async function searchFormats(
       },
       include: askFormatInclude,
       orderBy: [{ sortOrder: "asc" }],
-      take: FORMAT_CANDIDATE_POOL,
+      // The candidate pool must never be smaller than what will be sliced off
+      // it, or a stated count above the pool would be clipped by the pool
+      // instead of by the ceiling — the same silent clip, one layer down.
+      take: Math.max(FORMAT_CANDIDATE_POOL, limit),
     });
 
   let rows: AskFormatRow[] = await runQuery(true);
   let widenedTokens: string[] | null = null;
 
   // Layer 2 — semantic top-up when the keyword layer ran short.
-  if (tokenOr.length > 0 && rows.length < FORMAT_RETRIEVAL_K) {
+  if (tokenOr.length > 0 && rows.length < limit) {
     const semantic = await searchFormatsSemantic(question, {
       nicheIds,
       excludeIds: rows.map((r) => r.id),
-      limit: FORMAT_RETRIEVAL_K,
+      limit,
     });
     rows = [...rows, ...semantic];
   }
@@ -1388,7 +1426,7 @@ export async function searchFormats(
       )
     : rows;
 
-  const items = ranked.slice(0, FORMAT_RETRIEVAL_K).map<AskFormatCitation>(
+  const items = ranked.slice(0, limit).map<AskFormatCitation>(
     (r, i) => ({
       kind: "format" as const,
       index: i + 1,
@@ -1509,10 +1547,11 @@ async function retrieveVideosOnce(
   filters: AskRetrievalFilters,
   intent: AskIntent,
   scope: VideoRetrievalScope,
+  limit: number,
 ): Promise<VideoRetrievalResult> {
   const videoSearchResults = await searchTrendVideos(question, {
     nicheId: filters.nicheId,
-    limit: RETRIEVAL_K,
+    limit,
     // The popular-creator gate, applied in SQL by the same predicate
     // the Trending Now feed uses — never as a post-filter.
     popularCreatorsOnly: true,
@@ -1566,7 +1605,7 @@ async function retrieveVideosOnce(
   const fallback = await popularCreatorVideoSearch(
     question,
     filters,
-    RETRIEVAL_K,
+    limit,
     scope,
   );
   return {
@@ -1642,6 +1681,7 @@ async function retrieveVideosWithRelaxations(
   filters: AskRetrievalFilters,
   intent: AskIntent,
   want: VideoRetrievalScope,
+  limit: number,
 ): Promise<VideoRetrievalOutcome> {
   const attempts: VideoRetrievalScope[] = [want];
   if (want.requireTranscript) {
@@ -1653,7 +1693,7 @@ async function retrieveVideosWithRelaxations(
 
   let last: VideoRetrievalResult = EMPTY_VIDEO_RETRIEVAL;
   for (const attempt of attempts) {
-    last = await retrieveVideosOnce(question, filters, intent, attempt);
+    last = await retrieveVideosOnce(question, filters, intent, attempt, limit);
     if (last.rankedVideos.length === 0) continue;
     return {
       ...last,
@@ -1744,13 +1784,30 @@ export async function retrieveAskContext(
   // A script question wants the spoken words, so prefer rows that HAVE them.
   const scriptMode = isScriptAsk(question);
 
+  // ─── How many ────────────────────────────────────────────────────────────
+  // "Find me 12 videos" used to retrieve eight, because RETRIEVAL_K was a pin
+  // rather than a default. The stated count now drives every retrieval path —
+  // videos, creators AND formats — because "show me 12 creators" was clipped
+  // by CREATOR_RETRIEVAL_K in exactly the same silent way, and fixing only the
+  // path the report named would leave its two siblings broken.
+  //
+  // `requestedCount` is threaded to the scope note ONLY when the ceiling
+  // bound; an honoured count needs no announcement.
+  const requestedCount = parseAskRequestedCount(question);
+  const videoLimit = requestedCount?.resolved ?? RETRIEVAL_K;
+  const creatorLimit = requestedCount?.resolved ?? CREATOR_RETRIEVAL_K;
+  const formatLimit = requestedCount?.resolved ?? FORMAT_RETRIEVAL_K;
+
   // Run the enabled retrieval paths in parallel — they share no state.
   const [videoOutcome, creatorOutcome, formatOutcome] = await Promise.all([
     wantVideos
-      ? retrieveVideosWithRelaxations(question, filters, intent, {
-          timeWindow,
-          requireTranscript: scriptMode,
-        })
+      ? retrieveVideosWithRelaxations(
+          question,
+          filters,
+          intent,
+          { timeWindow, requireTranscript: scriptMode },
+          videoLimit,
+        )
       : Promise.resolve({
           ...EMPTY_VIDEO_RETRIEVAL,
           appliedTimeWindow: null,
@@ -1758,16 +1815,20 @@ export async function retrieveAskContext(
           widenedScripts: false,
         }),
     wantCreators
-      ? searchCreators(question, filters)
+      ? searchCreators(question, filters, creatorLimit)
       : Promise.resolve(emptyOutcome),
     wantFormats
-      ? searchFormats(question, {
-          ...filters,
-          nicheIds:
-            formatNicheScope && formatNicheScope.nicheIds.length > 0
-              ? formatNicheScope.nicheIds
-              : filters.nicheIds,
-        })
+      ? searchFormats(
+          question,
+          {
+            ...filters,
+            nicheIds:
+              formatNicheScope && formatNicheScope.nicheIds.length > 0
+                ? formatNicheScope.nicheIds
+                : filters.nicheIds,
+          },
+          formatLimit,
+        )
       : Promise.resolve(emptyOutcome),
   ]);
   const creators = creatorOutcome.items;
@@ -1825,6 +1886,7 @@ export async function retrieveAskContext(
     // announced as a widening the answer must open by admitting.
     timeWindow: videoOutcome.appliedTimeWindow,
     widenedTimeWindow: videoOutcome.widenedTimeWindow,
+    requestedCount,
     scriptMode: scriptMode && !videoOutcome.widenedScripts,
     widenedScripts: videoOutcome.widenedScripts,
     formatNicheSource:
@@ -1848,6 +1910,7 @@ export async function retrieveAskContext(
       // `corpusEmpty` flag (app/api/inspiration/ask/route.ts) is what routes
       // this case to the web tier.
       widened: false,
+      campaignName: filters.campaignName ?? null,
     };
   }
 
@@ -1897,6 +1960,7 @@ export async function retrieveAskContext(
     intent,
     scopeNote,
     widened,
+    campaignName: filters.campaignName ?? null,
   };
 }
 
@@ -1994,7 +2058,7 @@ export const ASK_EMPTY_CORPUS_NOTE =
  * Context note threaded into the prompt when the route SKIPPED retrieval
  * because the ask was about the pasted links and nothing else — see
  * lib/queue.ts#InspirationAskJobData's `linkOnly` and
- * lib/agent/ripple-agent-route.ts#isLinkOnlyAsk.
+ * lib/agent/ripple-agent-route.ts#referencesSpecificVideos.
  *
  * It exists because `buildAskUserPrompt` renders an empty context as
  * "(no items were retrieved for this question)", which on this path is TRUE
@@ -2009,9 +2073,13 @@ export const ASK_EMPTY_CORPUS_NOTE =
  * FENCES it off because the evidence is complete.
  */
 export const ASK_LINK_ONLY_NOTE =
-  "This question is about the user-provided video(s) below and nothing else, " +
-  "so no corpus retrieval was performed and there are no [N] citations to " +
-  "make. Answer only from the provided transcripts. Do not apologise for a " +
-  "lack of retrieved items, do not compare against trends or other creators, " +
-  "and do not pad the answer with general advice that the transcripts do not " +
-  "support. If the ask is for a transcript, give the transcript.";
+  "This question REFERENCES specific videos, so those videos are the only " +
+  "sources: no corpus retrieval was performed and there are no [N] citations " +
+  "to make. Answer only from the provided transcripts. Do not compare against " +
+  "trends or other creators, do not name or describe any video that is not " +
+  "provided below, and do not pad the answer with general advice the " +
+  "transcripts do not support. If the ask is for a transcript, give the " +
+  "transcript. If the question asks for a comparison the provided videos " +
+  "cannot support, say plainly that the answer is scoped to the videos the " +
+  "user referenced. If a note below says a referenced link could not be " +
+  "processed, SAY SO in the answer and do not answer as if you had read it.";

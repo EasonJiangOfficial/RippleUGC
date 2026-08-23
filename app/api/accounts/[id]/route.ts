@@ -57,7 +57,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       where: { id: campaignId, userId: userId! },
     });
     if (!campaign) {
-      return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+      return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
     }
 
     // Enforce 1 account per platform per campaign

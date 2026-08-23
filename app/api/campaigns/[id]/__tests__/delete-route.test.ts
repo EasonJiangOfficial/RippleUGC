@@ -169,7 +169,7 @@ describe("DELETE /api/campaigns/[id]", () => {
     expect(res.status).toBe(500);
 
     const body = await res.json();
-    expect(body.error).toBe("Failed to delete campaign");
+    expect(body.error).toBe("Failed to delete UGC deal");
     // The raw DB error must not leak to the client.
     expect(JSON.stringify(body)).not.toContain("FK violation");
   });

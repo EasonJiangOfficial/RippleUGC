@@ -180,7 +180,7 @@ describe("notifyCampaignPayUpdated — fan-out + email pref + money-safety", () 
 
     const body = lastCreateData().body as string;
     expect(body).toBe(
-      'The pay terms for "Summer Drop $500 CPM 1M views" were updated. Open the campaign to review your earnings terms.',
+      'The pay terms for "Summer Drop $500 CPM 1M views" were updated. Open the UGC deal to review your earnings terms.',
     );
     expect(body).not.toMatch(/\$\d+\.\d{2}/);
     expect(body).not.toMatch(/\bCPM\s*[:=]\s*\d/i);

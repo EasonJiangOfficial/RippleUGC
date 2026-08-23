@@ -27,6 +27,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { useToast } from "@/lib/toast-context";
+import { AdminPublicCreatorsCard } from "./AdminPublicCreatorsCard";
 import { AllCreatorsSection } from "@/components/inspiration/AllCreatorsSection";
 import { useExampleVideoPolling } from "@/lib/hooks/useExampleVideoPolling";
 import {
@@ -313,6 +314,13 @@ export default function AdminInspirationTab() {
       animate={{ opacity: 1, y: 0 }}
       className="space-y-6"
     >
+      {/* Public-creator corpus tools — MOVED here from the admin Stats tab
+          (owner ask 2026-08-20). Above the switcher rather than as a sixth
+          sub-view: the counters describe the whole corpus that every sub-view
+          below slices, and "Add Public Creator" belongs to none of them.
+          See app/admin/components/AdminPublicCreatorsCard.tsx. */}
+      <AdminPublicCreatorsCard />
+
       {/* Sub-view switcher */}
       <div className="flex flex-wrap gap-1 surface-secondary rounded-xl p-1 w-fit">
         {(
@@ -335,9 +343,19 @@ export default function AdminInspirationTab() {
           >
             <v.icon className="w-4 h-4 inline mr-1.5" />
             {v.label}
+            {/* Count badge. It used to be `bg-[var(--color-warning)]` with
+                `text-black`, which is black ink on the LIGHT theme's warning
+                token #984608 — a dark brown chosen to be readable AS TEXT on a
+                light ground, never to be a plate. Black on it measures 3.21:1,
+                which is why the owner reported it "barely visible". It is now
+                the same 15%-self-tint plate the rest of the app uses for a
+                status token, the exact worst case
+                __tests__/design/palette-contrast.test.ts already pins at
+                4.96:1 light / 6.38:1 dark. Guarded for this badge specifically
+                by __tests__/design/review-badge-contrast.test.ts. */}
             {v.id === "review" && reviewCount > 0 && (
               <span
-                className="ml-1.5 inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-[var(--color-warning)] px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-black"
+                className="ml-1.5 inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-[var(--color-warning)]"
                 aria-label={`${reviewCount} creators waiting for review`}
               >
                 {reviewCount}
@@ -683,7 +701,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
   ) => {
     const effectiveNiche = popularNicheId ?? creator.derivedNicheId ?? null;
     if (!effectiveNiche) {
-      toast.error("Pick a niche — there is no campaign-derived one to fall back on.");
+      toast.error("Pick a niche — there is no UGC deal-derived one to fall back on.");
       return;
     }
     setBusyId(creator.id);
@@ -826,7 +844,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
           creator.popularNicheId ?? creator.derivedNicheId ?? null;
         if (!nicheToKeep) {
           throw new Error(
-            "Pick a niche first — clearing the campaign still needs one so they stay on Inspiration.",
+            "Pick a niche first — clearing the UGC deal still needs one so they stay on Inspiration.",
           );
         }
         body.popularNicheId = nicheToKeep;
@@ -875,13 +893,13 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
       );
       if (!nextCampaignId) {
         toast.success(
-          `${formatHandle(creator.username)} unassigned from campaign — still popular under their niche.`,
+          `${formatHandle(creator.username)} unassigned from UGC deal — still popular under their niche.`,
         );
         return;
       }
       const camp = campaigns.find((x) => x.id === nextCampaignId);
       toast.success(
-        `${formatHandle(creator.username)} now inspires ${camp?.name ?? "the campaign"}${
+        `${formatHandle(creator.username)} now inspires ${camp?.name ?? "the UGC deal"}${
           camp?.nicheName ? ` (niche: ${camp.nicheName})` : ""
         }. Its members will see them automatically.`,
       );
@@ -936,7 +954,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
         ? `${bulkAssignSkipped.manualNiche} with a manually-set niche`
         : null,
       bulkAssignSkipped.campaignNotJoinable > 0
-        ? `${bulkAssignSkipped.campaignNotJoinable} whose derived campaign isn't assignable here`
+        ? `${bulkAssignSkipped.campaignNotJoinable} whose derived UGC deal isn't assignable here`
         : null,
     ].filter((s): s is string => s !== null);
     const skipSummary =
@@ -944,12 +962,12 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
 
     if (failed.length > 0) {
       toast.error(
-        `Assigned ${assigned} of ${bulkAssignEligible.length} creators to their derived campaign.${skipSummary} ${failed.length} failed: ${failed.join("; ")}`,
+        `Assigned ${assigned} of ${bulkAssignEligible.length} creators to their derived UGC deal.${skipSummary} ${failed.length} failed: ${failed.join("; ")}`,
       );
       return;
     }
     toast.success(
-      `Assigned ${assigned} creator${assigned === 1 ? "" : "s"} to ${assigned === 1 ? "its" : "their"} derived campaign.${skipSummary}`,
+      `Assigned ${assigned} creator${assigned === 1 ? "" : "s"} to ${assigned === 1 ? "its" : "their"} derived UGC deal.${skipSummary}`,
     );
   };
 
@@ -1172,7 +1190,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
             {bulkAssignEligible.length}
           </span>{" "}
           promoted creator{bulkAssignEligible.length === 1 ? "" : "s"} already{" "}
-          {bulkAssignEligible.length === 1 ? "has" : "have"} a derived campaign
+          {bulkAssignEligible.length === 1 ? "has" : "have"} a derived UGC deal
           and {bulkAssignEligible.length === 1 ? "isn't" : "aren't"} assigned
           yet.
           {bulkAssignSkipped.notPromoted +
@@ -1183,7 +1201,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                 bulkAssignSkipped.notPromoted +
                 bulkAssignSkipped.manualNiche +
                 bulkAssignSkipped.campaignNotJoinable
-              } more have a derived campaign but are excluded — not promoted, a manual niche, or the campaign isn't currently open.)`
+              } more have a derived UGC deal but are excluded — not promoted, a manual niche, or the UGC deal isn't currently open.)`
             : ""}
         </p>
         <button
@@ -1191,8 +1209,8 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
           disabled={bulkAssignEligible.length === 0 || bulkAssigning}
           title={
             bulkAssignEligible.length === 0
-              ? "No promoted creator currently has an unassigned, open derived campaign."
-              : "Assign every eligible creator to the campaign Ripple already derived for them — same as picking it by hand in the campaign dropdown."
+              ? "No promoted creator currently has an unassigned, open derived UGC deal."
+              : "Assign every eligible creator to the UGC deal Ripple already derived for them — same as picking it by hand in the UGC deal dropdown."
           }
           className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
         >
@@ -1201,7 +1219,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
           ) : (
             <Wand2 className="h-3.5 w-3.5" />
           )}
-          Assign {bulkAssignEligible.length} derived campaign
+          Assign {bulkAssignEligible.length} derived UGC deal
           {bulkAssignEligible.length === 1 ? "" : "s"}
         </button>
       </div>
@@ -1314,13 +1332,13 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                       }`}
                       title={
                         c.derivedCampaignKind === "COMMUNITY"
-                          ? `Already tracked by the community programme "${c.derivedCampaignName}". A community is not a campaign — this does NOT assign the creator to anything. Use the campaign dropdown for that.`
-                          : `This handle's connected account is attached to open campaign "${c.derivedCampaignName}". Auto-assign uses only that attachment — not other campaigns the same Ripple user joined.`
+                          ? `Already tracked by the community programme "${c.derivedCampaignName}". A community is not a UGC deal — this does NOT assign the creator to anything. Use the UGC deal dropdown for that.`
+                          : `This handle's connected account is attached to open UGC deal "${c.derivedCampaignName}". Auto-assign uses only that attachment — not other UGC deals the same Ripple user joined.`
                       }
                     >
                       {c.derivedCampaignKind === "COMMUNITY"
                         ? "Community"
-                        : "Campaign"}
+                        : "UGC Deal"}
                       :&nbsp;{c.derivedCampaignName}
                     </span>
                   ) : null}
@@ -1345,16 +1363,16 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                         disabled={busyId === c.id || !c.isPopular}
                         title={
                           !c.isPopular
-                            ? "Promote this creator first, then assign a campaign."
+                            ? "Promote this creator first, then assign a UGC deal."
                             : derived
-                              ? "Campaign auto-derived from this creator's inspiration link — not yet persisted. Pick it (or another) to save the assignment."
-                              : "Assign a campaign (sets niche from it) or No campaign to clear — they stay popular under their niche"
+                              ? "UGC Deal auto-derived from this creator's inspiration link — not yet persisted. Pick it (or another) to save the assignment."
+                              : "Assign a UGC deal (sets niche from it) or No UGC deal to clear — they stay popular under their niche"
                         }
                         className={`surface-secondary border rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)] ${
                           derived ? "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]" : "border-themed"
                         }`}
                       >
-                        <option value="">No campaign</option>
+                        <option value="">No UGC deal</option>
                         {campaigns.map((cp) => (
                           <option key={cp.id} value={cp.id}>
                             {cp.name}
@@ -1371,7 +1389,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                     !c.isPopular
                       ? "Promote this creator first — the niche only decides who sees them on the Inspiration page."
                       : !c.popularNicheId && c.derivedNicheId
-                        ? "Niche auto-derived from the campaign this creator inspires. Pick a niche to override."
+                        ? "Niche auto-derived from the UGC deal this creator inspires. Pick a niche to override."
                         : undefined
                   }
                   className={`surface-secondary border rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)] ${
@@ -1388,7 +1406,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                     {!c.popularNicheId && c.derivedNicheId
                       ? `Auto: ${
                           niches.find((n) => n.id === c.derivedNicheId)?.name ??
-                          "campaign niche"
+                          "UGC deal niche"
                         }`
                       : "No niche"}
                   </option>

@@ -391,7 +391,7 @@ describe("Resume is not offered when it cannot possibly succeed", () => {
 
     expect(button).toBeDisabled();
     expect(
-      screen.getByText(/no Drive folder is saved for this campaign/i),
+      screen.getByText(/no Drive folder is saved for this UGC deal/i),
     ).toBeInTheDocument();
   });
 
@@ -421,7 +421,7 @@ describe("Resume is not offered when it cannot possibly succeed", () => {
     const button = await openPanel(watchConfig({ isActive: false }));
     expect(button).not.toBeDisabled();
     expect(
-      screen.queryByText(/no Drive folder is saved for this campaign/i),
+      screen.queryByText(/no Drive folder is saved for this UGC deal/i),
     ).not.toBeInTheDocument();
   });
 });

@@ -5,9 +5,9 @@
  * Owner (2026-07-17): "This section shouldn't be on the community page
  * because there are multiple campaigns that a creator in the community is
  * linked to. Not just one campaign." → the community "Program performance" /
- * "Campaign performance — Views per campaign across all members (top 8)"
+ * "UGC Deal performance — Views per UGC deal across all members (top 8)"
  * band is REMOVED from the community dashboard. The brand dashboard's
- * single-campaign band ("Your campaign") is untouched — it reuses the same
+ * single-campaign band ("Your UGC deal") is untouched — it reuses the same
  * `<DashboardCharts variant="brand">` composition and must keep rendering.
  *
  * TrendsSection/CreatorsSection/ContentSection are stubbed (self-fetching,
@@ -120,9 +120,9 @@ describe("DashboardCharts — Campaigns band variant gate", () => {
       />,
     );
     expect(screen.queryByText("Program performance")).not.toBeInTheDocument();
-    expect(screen.queryByText("Campaign performance")).not.toBeInTheDocument();
+    expect(screen.queryByText("UGC Deal performance")).not.toBeInTheDocument();
     expect(
-      screen.queryByText("Views per campaign across all members (top 8)"),
+      screen.queryByText("Views per UGC deal across all members (top 8)"),
     ).not.toBeInTheDocument();
     // The other bands are untouched.
     expect(screen.getByTestId("trends")).toBeInTheDocument();
@@ -142,7 +142,7 @@ describe("DashboardCharts — Campaigns band variant gate", () => {
         variant="brand"
       />,
     );
-    expect(screen.getByText("Your campaign")).toBeInTheDocument();
+    expect(screen.getByText("Your UGC deal")).toBeInTheDocument();
     expect(screen.queryByText("Program performance")).not.toBeInTheDocument();
   });
 

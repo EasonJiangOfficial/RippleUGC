@@ -976,7 +976,7 @@ describe("POST /api/admin/campaigns/[id]/absorb — standalone-target side effec
 // ─── m1: `isMaster` is required on BOTH target shapes. The brand-linked
 // branch used to check only (brandId !== null && userId === brandId), so a
 // brand-OWNED non-master row was accepted and written to while the error
-// string claimed "Target must be an active master campaign." It is reachable
+// string claimed "Target must be an active master UGC deal." It is reachable
 // from the UI: app/api/admin/campaigns/route.ts surfaces
 // `isMaster || (brandId !== null && userId === brandId)` as "masters".
 describe("POST /api/admin/campaigns/[id]/absorb — isMaster required on BOTH target shapes (m1)", () => {
@@ -992,7 +992,7 @@ describe("POST /api/admin/campaigns/[id]/absorb — isMaster required on BOTH ta
     const res = await call({ targetMasterId: "tgt-1" });
     expect(res.status).toBe(400);
     const json = await res.json();
-    expect(json.error).toMatch(/Target must be an active master campaign/);
+    expect(json.error).toMatch(/Target must be an active master UGC deal/);
     assertNoWrites();
   });
 
@@ -1003,7 +1003,7 @@ describe("POST /api/admin/campaigns/[id]/absorb — isMaster required on BOTH ta
     const res = await call({ targetMasterId: "tgt-1" }, "src-2");
     expect(res.status).toBe(400);
     const json = await res.json();
-    expect(json.error).toMatch(/Target must be an active master campaign/);
+    expect(json.error).toMatch(/Target must be an active master UGC deal/);
     assertNoWrites();
   });
 

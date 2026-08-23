@@ -29,6 +29,8 @@ export interface LeaderOpp {
   deadline: string | null;
   slots: number | null;
   externalLink: string | null;
+  /** Route URL for the poster-attached image, or null. See MemberOpp. */
+  imageUrl: string | null;
   kind: OpportunityKind;
   status: OpportunityStatus;
   closeReason: CloseReason;
@@ -82,6 +84,13 @@ export interface MemberOpp {
   deadline: string | null;
   slots: number | null;
   externalLink: string | null;
+  /**
+   * The poster-attached image, as OUR route URL
+   * (`/api/community/opportunities/<id>/image`) — never a signed bucket link,
+   * so the client never holds a URL that expires while the page is open. Null
+   * when no image was attached; the UI renders a monogram tile, not a gap.
+   */
+  imageUrl: string | null;
   kind: OpportunityKind;
   status: OpportunityStatus;
   createdAt: string;
@@ -119,6 +128,7 @@ export interface MyApplication {
     deadline: string | null;
     slots: number | null;
     externalLink: string | null;
+    imageUrl: string | null;
     kind: OpportunityKind;
     status: OpportunityStatus;
     createdAt: string;
@@ -246,6 +256,72 @@ function usd(raw: string): string {
   const n = Number(raw.replace(/,/g, ""));
   if (!Number.isFinite(n)) return `$${raw}`;
   return `$${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Bonuses + video type — free text that is USUALLY structured                 */
+/* -------------------------------------------------------------------------- */
+
+/** One "reach this threshold, earn this payout" row parsed out of `bonuses`. */
+export interface BonusTier {
+  /** Left of the separator, e.g. "10.0K views". */
+  label: string;
+  /** Right of the separator, e.g. "$60". */
+  value: string;
+}
+
+/**
+ * The separators a poster actually types between a threshold and its payout.
+ * A line is a tier when it carries ONE of these with text on both sides; the
+ * FIRST occurrence in the line splits it, so "10.0K views -> $60" splits at the
+ * arrow rather than anywhere later.
+ */
+const BONUS_TIER_LINE = /^(.+?)\s*(?:→|->|=>|:|—|–)\s*(.+)$/;
+
+/**
+ * Read a `bonuses` blob as a LIST of tiers, or `null` when it is genuinely
+ * prose.
+ *
+ * `bonuses` is one free-text column, but posters overwhelmingly fill it with a
+ * newline-separated payout ladder ("10.0K views → $60"). Rendering that ladder
+ * as a paragraph is what the owner saw as a run-on wall; rendering it as one
+ * pill per tier is what they asked for.
+ *
+ * The test is SHAPE, not the field: EVERY non-empty line must parse as
+ * `<something> <sep> <something>`. One prose line ("and a free product") makes
+ * the whole value prose again, so a mixed blob is never half-pills-half-text.
+ */
+export function parseBonusTiers(
+  bonuses: string | null | undefined,
+): BonusTier[] | null {
+  if (!bonuses) return null;
+  const lines = bonuses
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (lines.length === 0) return null;
+
+  const tiers: BonusTier[] = [];
+  for (const line of lines) {
+    const match = BONUS_TIER_LINE.exec(line);
+    if (!match) return null;
+    tiers.push({ label: match[1].trim(), value: match[2].trim() });
+  }
+  return tiers;
+}
+
+/**
+ * `videoType` is a comma-separated set in practice ("Talking head, Skits, Text
+ * on Screen"), so it renders as pills like niches rather than as one sentence.
+ */
+export function splitVideoTypes(videoType: string | null | undefined): string[] {
+  if (!videoType) return [];
+  return videoType
+    .split(",")
+    // A poster writing an Oxford list ("Reaction, Listicle, Skit, and Tutorial")
+    // would otherwise get a pill that literally reads "and Tutorial".
+    .map((value) => value.trim().replace(/^and\s+/i, ""))
+    .filter((value) => value.length > 0);
 }
 
 /* -------------------------------------------------------------------------- */

@@ -96,7 +96,7 @@ describe("PayNowModal — detached payment fallbacks", () => {
     expect(screen.getByText("Alice Creator")).toBeInTheDocument();
     expect(screen.getByText("UGC Program")).toBeInTheDocument();
     expect(screen.queryByText("Deleted creator")).not.toBeInTheDocument();
-    expect(screen.queryByText("Deleted campaign")).not.toBeInTheDocument();
+    expect(screen.queryByText("Deleted UGC deal")).not.toBeInTheDocument();
   });
 
   it("detached payment with a snapshot: shows the deleted*Name, NOT the generic label", () => {
@@ -111,7 +111,7 @@ describe("PayNowModal — detached payment fallbacks", () => {
     expect(screen.getByText("Bygone Creator")).toBeInTheDocument();
     expect(screen.queryByText("Deleted creator")).not.toBeInTheDocument();
     // Campaign has no snapshot field → generic label.
-    expect(screen.getByText("Deleted campaign")).toBeInTheDocument();
+    expect(screen.getByText("Deleted UGC deal")).toBeInTheDocument();
   });
 
   it("fully detached payment (no snapshot): renders the generic labels, does NOT crash", () => {
@@ -123,7 +123,7 @@ describe("PayNowModal — detached payment fallbacks", () => {
       deletedCreatorEmail: null,
     });
     expect(screen.getByText("Deleted creator")).toBeInTheDocument();
-    expect(screen.getByText("Deleted campaign")).toBeInTheDocument();
+    expect(screen.getByText("Deleted UGC deal")).toBeInTheDocument();
   });
 
   it("detached payment falls back to the snapshot EMAIL when no snapshot name", () => {

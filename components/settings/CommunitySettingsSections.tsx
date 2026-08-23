@@ -43,6 +43,11 @@ import {
   Save,
   User,
 } from "lucide-react";
+import {
+  SettingsPair,
+  SettingsStack,
+} from "@/components/settings/SettingsLayout";
+import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -103,7 +108,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
     name: "",
     brandWebsite: "",
     brandLogo: "",
-    brandColors: { primary: "#3B82F6", secondary: "#06B6D4" },
+    brandColors: { primary: "#0a66ed", secondary: "#06B6D4" },
   });
 
   // Color editing (separate from profile to allow independent save)
@@ -111,7 +116,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
     primary: string;
     secondary: string;
     background: string | null;
-  }>({ primary: "#3B82F6", secondary: "#06B6D4", background: null });
+  }>({ primary: "#0a66ed", secondary: "#06B6D4", background: null });
 
   // Logo upload
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
@@ -131,7 +136,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
         brandWebsite: raw.brandWebsite ?? "",
         brandLogo: raw.brandLogo ?? "",
         brandColors: raw.brandColors ?? {
-          primary: "#3B82F6",
+          primary: "#0a66ed",
           secondary: "#06B6D4",
         },
       };
@@ -308,16 +313,16 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
   // ── Render ────────────────────────────────────────────────────────────
 
   return (
-    <div className="space-y-4">
-      <div className="grid items-start grid-cols-1 gap-4 lg:grid-cols-2">
+    <SettingsStack>
+      {/* Rule 2 — two form peers. */}
+      <SettingsPair>
       {/* ── Community Profile ──────────────────────────────────────── */}
       <Card className="p-4">
-        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Building2 className="h-5 w-5 text-[var(--color-primary)]" />
-          <h2 className="text-base font-semibold text-themed">
-            Community Profile
-          </h2>
-        </div>
+        <SettingsCardHeader
+          icon={Building2}
+          meaning="brand"
+          title="Community Profile"
+        />
 
         <div className="space-y-4">
           {/* Community Name */}
@@ -444,10 +449,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
 
       {/* ── Brand Colors ───────────────────────────────────────────── */}
       <Card className="p-4">
-        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Palette className="h-5 w-5 text-[var(--color-primary)]" />
-          <h2 className="text-base font-semibold text-themed">Brand Colors</h2>
-        </div>
+        <SettingsCardHeader icon={Palette} meaning="brand" title="Brand Colors" />
 
         <div className="space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -472,7 +474,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
                   onChange={(e) =>
                     setColors({ ...colors, primary: e.target.value })
                   }
-                  placeholder="#3B82F6"
+                  placeholder="#0a66ed"
                   className="font-mono text-sm"
                 />
               </div>
@@ -608,12 +610,9 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
           </div>
         </div>
       </Card>
-      </div>
+      </SettingsPair>
 
-      <div
-        data-testid="settings-copy-card-stack"
-        className="grid grid-cols-1 gap-4"
-      >
+      <SettingsStack data-testid="settings-copy-card-stack">
       {/* Discord (daily digest + alert routing) moved to the Alerts page,
           where alert routing now lives. */}
 
@@ -627,7 +626,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
           NOT in the community route's owner-only field allowlist (leader-wide),
           unlike the BRAND mount — no `disabled` passed. */}
       <VisibilitySettingsCard endpoint="/api/community/settings" />
-      </div>
+      </SettingsStack>
 
       {/* ── What people see (Creators | Members) ─────────────────────── */}
       {/* One card, inner tabs. Owner-only: hiddenNavItems, member-dashboard
@@ -638,21 +637,10 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
         disabled={disabled}
       />
 
-      {/* Creator status and Tracker phases are BOTH FULL WIDTH, and they used
-          to be a paired row.
-
-          The pairing looked safe: two list editors of the same structural
-          class. It was not, because their heights are DATA-driven — this org
-          has 8 statuses and ZERO phases, and the row left a 363.7px dead
-          column at 1440. `items-start` (the standing ruling: a gap beats a
-          stretched hollow card) stopped the shell, not the void.
-
-          A row is only a valid pairing if the two cards are PEERS, and two
-          cards whose height is set by row COUNT are never guaranteed peers —
-          the empty variant is the one to measure, and it is unbounded. So
-          rule 1 applies instead: a row list goes full width. One column
-          cannot end early, whatever the data does, and the wider rows wrap
-          less text so each card is also shorter than it was. */}
+      {/* Rule 1 — BOTH FULL WIDTH. Two list editors are never peers: their
+          heights come from ROW COUNT, i.e. the org's data. Paired, this org
+          (8 statuses, 0 phases) left a 363.7px dead column at 1440. See
+          components/settings/SettingsLayout.tsx for the rule. */}
       {/* ── Creator status (custom card statuses) ─────────────────── */}
       {/* Manager-OK: /api/org/member-statuses uses requireOrgSession (owner OR
           manager) with no owner-only field gate. */}
@@ -660,6 +648,6 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
 
       {/* ── Tracker phases (creator progress-tracker phases) ───────── */}
       <TrackerPhaseSettings orgKind="community" />
-    </div>
+    </SettingsStack>
   );
 }

@@ -116,14 +116,14 @@ beforeEach(() => {
 });
 
 function campaignSelect(): HTMLSelectElement {
-  return screen.getByLabelText("Choose campaign") as HTMLSelectElement;
+  return screen.getByLabelText("Choose UGC deal") as HTMLSelectElement;
 }
 
 describe("CampaignInspirationPanel campaign selector", () => {
   it("fetches campaigns with excludeCommunities=1 (not programs / communities)", async () => {
     render(<CampaignInspirationPanel />);
     await waitFor(() => {
-      expect(screen.getByLabelText("Choose campaign")).toBeInTheDocument();
+      expect(screen.getByLabelText("Choose UGC deal")).toBeInTheDocument();
     });
     const campaignListCalls = fetchMock.mock.calls
       .map((c) => String(c[0]))
@@ -135,7 +135,7 @@ describe("CampaignInspirationPanel campaign selector", () => {
   it("lists campaign names/ids — not the community UGC Program", async () => {
     render(<CampaignInspirationPanel />);
     await waitFor(() => {
-      expect(screen.getByLabelText("Choose campaign")).toBeInTheDocument();
+      expect(screen.getByLabelText("Choose UGC deal")).toBeInTheDocument();
     });
     const select = campaignSelect();
     const labels = Array.from(select.options).map((o) => o.textContent);
@@ -154,7 +154,7 @@ describe("CampaignInspirationPanel campaign selector", () => {
     expect(screen.getByText("@alice_on_a")).toBeInTheDocument();
     expect(screen.queryByText("@community_only_member")).not.toBeInTheDocument();
     expect(screen.queryByText("community-only video")).not.toBeInTheDocument();
-    expect(screen.getByText("Same-Campaign Creators")).toBeInTheDocument();
+    expect(screen.getByText("Same-UGC Deal Creators")).toBeInTheDocument();
 
     const inspirationUrls = fetchMock.mock.calls
       .map((c) => String(c[0]))
@@ -191,11 +191,11 @@ describe("CampaignInspirationPanel campaign selector", () => {
     });
     render(<CampaignInspirationPanel />);
     await waitFor(() => {
-      expect(screen.getByText("No campaigns yet")).toBeInTheDocument();
+      expect(screen.getByText("No UGC deals yet")).toBeInTheDocument();
     });
-    const create = screen.getByRole("link", { name: "Create campaign" });
+    const create = screen.getByRole("link", { name: "Create UGC deal" });
     expect(create).toHaveAttribute("href", "/campaigns/new");
-    expect(screen.queryByLabelText("Choose campaign")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Choose UGC deal")).not.toBeInTheDocument();
     expect(
       screen.queryByText("Creator Catalyst UGC Program"),
     ).not.toBeInTheDocument();

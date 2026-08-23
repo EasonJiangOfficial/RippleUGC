@@ -76,9 +76,55 @@ import {
  * rejecting (a deleted account, a name that trips a server rule, a guild at the
  * 500-channel ceiling) would otherwise consume the tick's whole rate-limit
  * budget every 10 minutes, forever, starving members who WOULD succeed.
- * Parking is reversible: any successful provision resets the counter to 0.
+ *
+ * ⚠️ PARKING IS ONE-WAY UNLESS THE ROW GETS ANOTHER ATTEMPT. The reset to 0
+ * lives in the SUCCESS path, which the park check returns before reaching, so
+ * a parked row can only be freed by not being parked in the first place. That
+ * is why `isGuildWideFailureKind` matters so much: it is the only thing
+ * standing between one operator mistake and a permanently parked guild.
  */
 export const MAX_PROVISION_ATTEMPTS = 5;
+
+/**
+ * ⛔ A GUILD-WIDE FAILURE IS NOT THE MEMBER'S FAULT, SO IT MUST NOT SPEND THE
+ * MEMBER'S RETRY BUDGET.
+ *
+ * `failedAttempts` exists for rejections that are ABOUT ONE MEMBER — a deleted
+ * account, a display name that trips a server rule, a guild at the 500-channel
+ * ceiling. Those genuinely will not fix themselves, so parking the row stops it
+ * burning the tick's rate-limit budget forever.
+ *
+ * A 401/403 is a different animal entirely: the bot token is wrong, or the bot
+ * is missing MANAGE_CHANNELS / MANAGE_ROLES in the guild. EVERY member fails
+ * it identically, and `runDiscordMemberProvisioning` already ends the whole
+ * tick on it ("bot is misconfigured"). Counting it against each member walked
+ * the entire guild into a permanent park five ticks at a time — and because
+ * `failedAttempts` is only ever reset inside the SUCCESS path, which the park
+ * check returns before reaching, fixing the bot's permissions in Discord would
+ * have changed nothing. The rows stay parked and there is no route, script or
+ * decay that unparks them. Observed 2026-08-23: 13 of 13 guild members parked
+ * at exactly 5 attempts, all with `forbidden`, and 65 ops alerts nobody could
+ * have acted on because acting on them would not have helped.
+ *
+ * So guild-wide kinds are recorded but NOT counted, and a row already parked on
+ * one is un-parked on sight — which self-heals the rows the old behaviour
+ * stranded, with no migration and no manual data fix.
+ */
+export function isGuildWideFailureKind(kind: string | null | undefined): boolean {
+  return kind === "unauthorized" || kind === "forbidden";
+}
+
+/**
+ * The `kind` prefix `recordFailure` writes into `lastError` (`"<kind>: <msg>"`),
+ * or null when the column is empty or shaped unexpectedly. Parsing our own
+ * format rather than adding a column keeps this a pure behaviour fix.
+ */
+export function failureKindOf(lastError: string | null | undefined): string | null {
+  if (typeof lastError !== "string") return null;
+  const i = lastError.indexOf(":");
+  if (i <= 0) return null;
+  return lastError.slice(0, i).trim() || null;
+}
 
 /**
  * Cap on how many members one tick will provision. A first run against an
@@ -172,6 +218,7 @@ interface ProvisionRow {
   editingChannelId: string | null;
   provisionedAt: Date | null;
   failedAttempts: number;
+  lastError: string | null;
 }
 
 /**
@@ -442,6 +489,7 @@ export async function provisionMemberChannels(
       editingChannelId: true,
       provisionedAt: true,
       failedAttempts: true,
+      lastError: true,
     },
   })) as ProvisionRow;
 
@@ -501,7 +549,13 @@ export async function provisionMemberChannels(
     return { status: "already", editorRoleGranted, roleWrites: roleResult.writes };
   }
 
-  if (row.failedAttempts >= MAX_PROVISION_ATTEMPTS) {
+  // See `isGuildWideFailureKind`: a row parked on a 401/403 is un-parked the
+  // moment we look at it, so fixing the bot's guild permissions is all the
+  // operator has to do.
+  if (
+    row.failedAttempts >= MAX_PROVISION_ATTEMPTS &&
+    !isGuildWideFailureKind(failureKindOf(row.lastError))
+  ) {
     return {
       status: "skipped",
       reason: `parked after ${row.failedAttempts} failed attempts`,
@@ -620,7 +674,11 @@ async function recordFailure(rowId: string, failure: DiscordFailure): Promise<vo
     await prisma.discordMemberProvision.update({
       where: { id: rowId },
       data: {
-        failedAttempts: { increment: 1 },
+        // Recorded either way — the operator needs to see WHY. Counted only
+        // when it is this member's own problem; see `isGuildWideFailureKind`.
+        ...(isGuildWideFailureKind(failure.kind)
+          ? {}
+          : { failedAttempts: { increment: 1 } }),
         lastError: `${failure.kind}: ${failure.message}`.slice(0, 500),
       },
     });

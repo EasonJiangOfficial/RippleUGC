@@ -7030,6 +7030,14 @@ model CommunityOpportunity {
   deadline          DateTime?
   slots             Int?
   externalLink      String?                          @db.VarChar(2048)
+  /// Optional poster-attached image. Holds a STORAGE PATH (the shape
+  /// `POST .../opportunities/[id]/image` writes, mirroring `Campaign.logo`) or
+  /// an absolute http(s) URL; the serve route signs the former and redirects to
+  /// the latter. Deliberately `String?` with NO `@default` — same reasoning as
+  /// `User.creatorRequireApproval`: a default would retro-fill every existing
+  /// row rather than leaving them opted out. Guarded by
+  /// prisma/__tests__/opportunity-image-optional.test.ts.
+  imageUrl          String?                          @db.VarChar(2048)
   kind              CommunityOpportunityKind
   status            CommunityOpportunityStatus       @default(PENDING)
   closeReason       CommunityOpportunityCloseReason?

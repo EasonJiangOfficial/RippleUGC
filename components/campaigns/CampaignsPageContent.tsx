@@ -47,6 +47,7 @@ import { categorizeCampaigns } from "@/lib/campaign-categories";
 import { formatHandle } from "@/lib/platform-display";
 import { readableForeground } from "@/lib/brand-theme";
 import { campaignEdgeColors } from "@/lib/campaign-edge-color";
+import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 
 type TimeRange = "7d" | "30d" | "90d";
 type ChartPlatform = "ALL" | "instagram" | "tiktok";
@@ -194,7 +195,7 @@ function CampaignCard({
             exit={{ opacity: 0, scale: 0.7 }}
             transition={{ duration: 0.15 }}
             onClick={(e) => { e.stopPropagation(); onDeleteRequest(campaign); }}
-            aria-label="Delete campaign"
+            aria-label="Delete UGC deal"
             className="absolute -top-2 -right-2 z-50 w-7 h-7 rounded-full bg-[var(--color-danger)] hover:bg-[color-mix(in_srgb,var(--color-danger)_86%,black)] border-2 border-[var(--background)] flex items-center justify-center transition-colors"
           >
             <X className="w-3.5 h-3.5 text-[var(--destructive-foreground)]" />
@@ -258,18 +259,16 @@ function CampaignCard({
               The colour dot that used to stand in for it is gone: the top edge
               already carries the same colour, and two marks of one colour on a
               124px card is one too many. */}
-          {campaign.logoUrl ? (
-            <img
-              src={campaign.logoUrl}
-              alt={`${campaign.name} logo`}
-              className="w-10 h-10 rounded-lg shrink-0 object-contain ring-1 ring-[var(--glass-border)]"
-              onError={(e) => {
-                // Signed URL expired / storage hiccup — hide the broken image
-                // gracefully rather than showing a torn-image glyph.
-                (e.currentTarget as HTMLImageElement).style.display = "none";
-              }}
-            />
-          ) : null}
+          {/* ImageWithFallback, not a bare <img> + onError: a dead signed URL
+              paints its ALT TEXT, which ignores border-radius and object-fit
+              and spills across the card title. The card's colour top edge is
+              already the campaign's mark, so the fallback here is nothing. */}
+          <ImageWithFallback
+            src={campaign.logoUrl}
+            alt={`${campaign.name} logo`}
+            className="w-10 h-10 rounded-lg shrink-0 object-contain ring-1 ring-[var(--glass-border)]"
+            fallback={null}
+          />
         </div>
 
         <div className="flex-1 space-y-2">
@@ -535,7 +534,7 @@ export function CampaignsPageContent({
         }
       })
       .catch(() => {
-        toast.error("Failed to load campaigns");
+        toast.error("Failed to load UGC deals");
       })
       .finally(() => setIsLoading(false));
   }, []);
@@ -563,13 +562,13 @@ export function CampaignsPageContent({
       const res = await fetch(`/api/campaigns/${campaignToDelete.id}`, { method: "DELETE" });
       if (res.ok) {
         setCampaigns((prev) => prev.filter((c) => c.id !== campaignToDelete.id));
-        toast.success("Campaign deleted");
+        toast.success("UGC Deal deleted");
       } else {
         const d = await res.json().catch(() => ({}));
-        toast.error(d.error || "Failed to delete campaign");
+        toast.error(d.error || "Failed to delete UGC deal");
       }
     } catch {
-      toast.error("Failed to delete campaign");
+      toast.error("Failed to delete UGC deal");
     } finally {
       setIsDeleting(false);
       setCampaignToDelete(null);
@@ -601,10 +600,10 @@ export function CampaignsPageContent({
         {!hideHeading && (
           <div>
             <h1 className="text-2xl font-bold text-themed">
-              Campaigns
+              UGC Deals
             </h1>
             <p className="mt-2 text-themed-muted">
-              Track your posts and manage your campaigns.
+              Track your posts and manage your UGC deals.
             </p>
           </div>
         )}
@@ -620,12 +619,12 @@ export function CampaignsPageContent({
             disabled={atCampaignLimit}
             title={
               atCampaignLimit
-                ? "Campaign limit reached. Upgrade your plan to add more"
+                ? "UGC Deal limit reached. Upgrade your plan to add more"
                 : undefined
             }
           >
             <Plus className="w-4 h-4 mr-2 shrink-0" />
-            New Campaign
+            New UGC Deal
           </Button>
         </div>
       </div>
@@ -633,7 +632,7 @@ export function CampaignsPageContent({
       {/* Campaign count */}
       <div className="flex items-center gap-2 text-xs text-themed-muted">
         <span className={`font-medium ${atCampaignLimit ? "text-[var(--color-danger)]" : ""}`}>
-          {campaigns.length}/{campaignLimit ?? "∞"} campaigns used
+          {campaigns.length}/{campaignLimit ?? "∞"} UGC deals used
         </span>
         {campaignsRemaining === 1 && (
           <span className="text-[var(--color-warning)]">(1 remaining)</span>
@@ -648,17 +647,17 @@ export function CampaignsPageContent({
           was removed here per owner directive, UI cleanup batch 2.) */}
       {campaigns.length === 0 ? (
         <div>
-          <h2 className="mb-3 text-[11px] font-medium uppercase tracking-[0.14em] text-themed-dim">Your campaigns</h2>
+          <h2 className="mb-3 text-[11px] font-medium uppercase tracking-[0.14em] text-themed-dim">Your UGC deals</h2>
           <div data-tutorial="campaign-list" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             <div className="col-span-full py-12 text-center text-themed-dim border border-dashed border-themed rounded-xl surface-secondary">
               <Folders className="w-5 h-5 mx-auto mb-3 text-themed-dim" />
-              <p className="text-sm font-medium text-themed">No campaigns yet.</p>
+              <p className="text-sm font-medium text-themed">No UGC deals yet.</p>
               <p className="text-[13px] mt-1">Create one to organize your posts and accounts.</p>
               <button
                 onClick={() => setShowCreate(true)}
                 className="inline-block mt-3 text-[13px] text-[var(--link)] hover:text-[var(--color-primary)] transition-colors"
               >
-                Create your first campaign →
+                Create your first UGC deal →
               </button>
             </div>
           </div>
@@ -670,7 +669,7 @@ export function CampaignsPageContent({
               has no OWN campaigns (only communities / partnered brands). */}
           {own.length > 0 && (
             <CampaignSection
-              title="Campaigns"
+              title="UGC Deals"
               campaigns={own}
               onDeleteRequest={setCampaignToDelete}
             />
@@ -725,7 +724,7 @@ export function CampaignsPageContent({
                     <TriangleAlert className="w-6 h-6 text-[var(--color-danger)]" />
                   </div>
                   <div>
-                    <h2 className="text-lg font-bold text-themed">Delete Campaign?</h2>
+                    <h2 className="text-lg font-bold text-themed">Delete UGC Deal?</h2>
                     <p className="text-themed-muted text-sm mt-2">
                       <span className="font-semibold text-themed">&ldquo;{campaignToDelete.name}&rdquo;</span> will be permanently deleted.
                     </p>
@@ -785,7 +784,7 @@ export function CampaignsPageContent({
               ref={createModalRef}
               role="dialog"
               aria-modal="true"
-              aria-label="New Campaign"
+              aria-label="New UGC Deal"
               initial={{ opacity: 0, scale: 0.95, y: 10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 10 }}
@@ -794,7 +793,7 @@ export function CampaignsPageContent({
             >
               <Card className="p-6 max-h-[90vh] overflow-y-auto">
                 <div className="flex items-center justify-between mb-6">
-                  <h2 className="text-xl font-bold text-themed">New Campaign</h2>
+                  <h2 className="text-xl font-bold text-themed">New UGC Deal</h2>
                   <button
                     onClick={() => setShowCreate(false)}
                     aria-label="Close"
@@ -810,7 +809,7 @@ export function CampaignsPageContent({
                 <div className="flex gap-1 p-1 rounded-xl bg-[var(--surface-hover)] mb-6">
                   {(
                     [
-                      ["join", "Join a campaign"],
+                      ["join", "Join a UGC deal"],
                       ["create", "Create your own"],
                     ] as const
                   ).map(([key, label]) => (
@@ -836,22 +835,22 @@ export function CampaignsPageContent({
                         type="search"
                         value={joinSearch}
                         onChange={(e) => setJoinSearch(e.target.value)}
-                        placeholder="Search by campaign, brand, or niche…"
+                        placeholder="Search by UGC deal, brand, or niche…"
                         className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:border-[var(--color-primary)]"
                       />
                     )}
                     {joinableLoading ? (
                       <p className="text-sm text-themed-dim text-center py-6">
-                        Loading open campaigns…
+                        Loading open UGC deals…
                       </p>
                     ) : joinable.length === 0 ? (
                       <div className="text-center py-6 space-y-2">
                         <p className="text-sm text-themed-muted">
-                          No open campaigns right now.
+                          No open UGC deals right now.
                         </p>
                         <p className="text-xs text-themed-dim">
                           Have an invite code from a brand? Use &ldquo;Join brand
-                          campaign&rdquo; instead, or create your own.
+                          UGC deal&rdquo; instead, or create your own.
                         </p>
                       </div>
                     ) : (() => {
@@ -867,7 +866,7 @@ export function CampaignsPageContent({
                       if (filtered.length === 0) {
                         return (
                           <p className="text-sm text-themed-dim text-center py-6">
-                            No campaigns match &ldquo;{joinSearch.trim()}&rdquo;.
+                            No UGC deals match &ldquo;{joinSearch.trim()}&rdquo;.
                           </p>
                         );
                       }
@@ -878,21 +877,19 @@ export function CampaignsPageContent({
                         >
                           <div className="flex items-center gap-3">
                             {/* Logo block (falls back to the color dot) */}
-                            {j.logoUrl ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
-                                src={j.logoUrl}
-                                alt=""
-                                className="w-9 h-9 rounded-lg object-cover shrink-0 border border-themed"
-                              />
-                            ) : (
-                              <span
-                                className="w-9 h-9 rounded-lg shrink-0 flex items-center justify-center text-sm font-semibold"
-                                style={{ backgroundColor: j.color, color: readableForeground(j.color) }}
-                              >
-                                {j.name.charAt(0).toUpperCase()}
-                              </span>
-                            )}
+                            <ImageWithFallback
+                              src={j.logoUrl}
+                              alt=""
+                              className="w-9 h-9 rounded-lg object-cover shrink-0 border border-themed"
+                              fallback={
+                                <span
+                                  className="w-9 h-9 rounded-lg shrink-0 flex items-center justify-center text-sm font-semibold"
+                                  style={{ backgroundColor: j.color, color: readableForeground(j.color) }}
+                                >
+                                  {j.name.charAt(0).toUpperCase()}
+                                </span>
+                              }
+                            />
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-2">
                                 <p className="text-sm font-medium text-themed truncate">
@@ -961,7 +958,7 @@ export function CampaignsPageContent({
                     </div>
                     <div className="space-y-1.5">
                       <p className="text-sm font-medium text-themed">
-                        Set up your campaign step by step
+                        Set up your UGC deal step by step
                       </p>
                       <p className="text-xs text-themed-dim max-w-sm mx-auto">
                         Name and color, default hashtags, daily posting cadence,
@@ -1024,7 +1021,7 @@ export function CampaignsPageContent({
                   </button>
                 </div>
                 <p className="text-sm text-themed-muted mb-4">
-                  Enter the invite code shared by your brand or community to link their campaign.
+                  Enter the invite code shared by your brand or community to link their UGC deal.
                 </p>
                 <form
                   onSubmit={async (e) => {
@@ -1059,7 +1056,7 @@ export function CampaignsPageContent({
                       setInviteCode("");
                       setJoinMessage("");
                     } catch (err: any) {
-                      setJoinMessage(err.message || "Failed to join campaign");
+                      setJoinMessage(err.message || "Failed to join UGC deal");
                     } finally {
                       setJoinLoading(false);
                     }
@@ -1081,7 +1078,7 @@ export function CampaignsPageContent({
                     </p>
                   )}
                   <Button type="submit" variant="primary" className="w-full" isLoading={joinLoading}>
-                    Join Campaign
+                    Join UGC Deal
                   </Button>
                 </form>
               </Card>

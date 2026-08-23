@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { useToast } from "@/lib/toast-context";
 import { KeyRound, Lock, AlertCircle } from "lucide-react";
+import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 
 /** Pull a human-readable message out of either error shape the API returns:
  *  a plain string, or zod's flattened `{ field: ["msg"] }` map. */
@@ -80,12 +81,7 @@ export function PasswordSection() {
 
   return (
     <Card className="p-4" data-tutorial="settings-password">
-      <div className="flex items-center gap-3 mb-6">
-        <div className="p-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] text-themed-muted">
-          <KeyRound className="h-5 w-5" />
-        </div>
-        <h2 className="text-body-sm font-medium text-themed">Password</h2>
-      </div>
+      <SettingsCardHeader icon={KeyRound} title="Password" />
 
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && (

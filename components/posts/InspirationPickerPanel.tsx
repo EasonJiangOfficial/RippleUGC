@@ -132,8 +132,46 @@ import { InspirationGridControls } from "@/components/inspiration/InspirationGri
 
 // ─── Props ──────────────────────────────────────────────────────────────────
 
+/**
+ * ⛳ A REFERENCE CHOSEN BEFORE THE POST EXISTS.
+ *
+ * The batch Plan flow picks a reference PER PLANNED VIDEO, and at that moment
+ * no post exists: rows are minted at submit by `POST /api/posts/batch-plan`, so
+ * that its `(userId, flow, batchRunId, ref)` claim is what makes a double
+ * submit safe. Minting a draft just to hold a reference would put those rows
+ * back on the un-claimed `/api/posts/draft` route and reintroduce the exact
+ * duplication that claim exists to stop.
+ *
+ * So in pick-only mode the panel performs NO attach. It hands back everything
+ * needed to replay the same request later, against the row the batch really
+ * creates. Two kinds, because the two tabs attach through two routes:
+ *
+ *   catalogue  PATCH /api/posts/[id]/reference-video      {type, referenceVideoId}
+ *   from-url   POST  /api/posts/[id]/reference-video/from-url {url}
+ *
+ * The snapshot is the LOCAL one, for rendering the choice immediately. The
+ * server still resolves the canonical snapshot when the attach really runs — a
+ * client snapshot is never trusted as the record.
+ */
+export type PendingReference =
+  | {
+      readonly kind: "catalogue";
+      readonly type: ReferenceVideoType;
+      readonly referenceVideoId: string;
+      readonly snapshot: ReferenceVideoSnapshot;
+    }
+  | {
+      readonly kind: "from-url";
+      readonly url: string;
+      readonly snapshot: ReferenceVideoSnapshot;
+    };
+
 export interface InspirationPickerPanelProps {
-  readonly postId: string;
+  /**
+   * The post the pick attaches to, or `null` in pick-only mode — see
+   * {@link PendingReference} and `onPickOnly`.
+   */
+  readonly postId: string | null;
   readonly open: boolean;
   readonly onClose: () => void;
   readonly onPicked: (update: {
@@ -156,6 +194,13 @@ export interface InspirationPickerPanelProps {
    * attached reference (codex-review-pass-3-2).
    */
   readonly onPendingChange?: (postId: string, pending: boolean) => void;
+  /**
+   * Pick-only mode. When present the panel attaches NOTHING and reports the
+   * choice instead, for the caller to replay once a post exists. `postId` is
+   * null in this mode and the paste-a-link input is not rendered: it scrapes
+   * server-side onto a post, so there is nothing for it to scrape onto yet.
+   */
+  readonly onPickOnly?: (picked: PendingReference) => void;
   /**
    * The post's campaign id. When set, the "This campaign" and "Niche" tabs are
    * shown FIRST — the first browses the campaign's own scraped inspiration
@@ -232,7 +277,7 @@ const TABS: ReadonlyArray<{ id: CatalogueTab; label: string }> = [
 
 /** The campaign-scoped tabs, in front of the catalogue ones. */
 const CAMPAIGN_TABS: ReadonlyArray<{ id: PickerTab; label: string }> = [
-  { id: "campaign", label: "This campaign" },
+  { id: "campaign", label: "This UGC deal" },
   { id: "niche", label: "Niche" },
 ];
 
@@ -242,9 +287,9 @@ const CAMPAIGN_TABS: ReadonlyArray<{ id: PickerTab; label: string }> = [
  * names it instead.
  */
 const TAB_HINTS: Record<PickerTab, string> = {
-  campaign: "Videos scraped from the inspiration accounts added to this campaign.",
+  campaign: "Videos scraped from the inspiration accounts added to this UGC deal.",
   niche:
-    "Everything in the library that shares this campaign's niche — not only the accounts it tracks.",
+    "Everything in the library that shares this UGC deal's niche — not only the accounts it tracks.",
   all: "Everything in the inspiration library, newest first and spread across creators.",
   trend:
     "The fastest-moving videos right now — ranked by views per hour, same as Trending Now on the Inspiration page.",
@@ -252,7 +297,7 @@ const TAB_HINTS: Record<PickerTab, string> = {
 
 /** The hint once the campaign's niche is known — says WHICH niche, by name. */
 export function nicheHint(nicheName: string): string {
-  return `Everything in the library tagged “${nicheName}” — this campaign's niche, not only the accounts it tracks.`;
+  return `Everything in the library tagged “${nicheName}” — this UGC deal's niche, not only the accounts it tracks.`;
 }
 
 const PAGE_SIZE = 24;
@@ -265,6 +310,7 @@ const CAMPAIGN_PAGE_SIZE = 12;
 
 export function InspirationPickerPanel({
   postId,
+  onPickOnly,
   open,
   onClose,
   onPicked,
@@ -379,7 +425,7 @@ export function InspirationPickerPanel({
         const res = await fetch(`/api/campaigns/${campaignId}/inspiration`);
         if (mySeq !== campaignFetchSeq.current) return; // stale
         if (!res.ok) {
-          let msg = "Failed to load campaign inspiration.";
+          let msg = "Failed to load UGC deal inspiration.";
           try {
             const eb = (await res.json()) as { error?: string };
             if (eb?.error) msg = eb.error;
@@ -471,6 +517,27 @@ export function InspirationPickerPanel({
       submittingKeyRef.current = card.id;
       setSubmittingKey(card.id);
       const mySeq = ++submitSeq.current;
+      // ⛳ PICK-ONLY: keep the URL the route would have scraped, and replay the
+      // same POST once the batch's row exists.
+      if (onPickOnly || !postId) {
+        submittingKeyRef.current = null;
+        setSubmittingKey(null);
+        if (onPickOnly) {
+          onPickOnly({
+            kind: "from-url",
+            url: body.url,
+            snapshot: {
+              title: card.caption,
+              thumbnailUrl: card.thumbnailUrl,
+              videoUrl: null,
+              postUrl: card.postUrl,
+              platform: card.platform,
+              createdAt: new Date().toISOString(),
+            },
+          });
+        }
+        return;
+      }
       onPendingChange?.(postId, true);
       try {
         const res = await fetch(
@@ -545,7 +612,7 @@ export function InspirationPickerPanel({
         onPendingChange?.(postId, false);
       }
     },
-    [postId, toast, onPicked, onPendingChange],
+    [postId, toast, onPicked, onPendingChange, onPickOnly],
   );
 
   // Use a campaign video's transcript (fills the planner Script field).
@@ -738,6 +805,20 @@ export function InspirationPickerPanel({
       // Mark the post as having a pending mutation so a stale 15s poll
       // resolving after our PATCH commits doesn't clobber the newly
       // attached reference (codex-review-pass-3-2).
+      // ⛳ PICK-ONLY: no post yet, so no attach. Report and stop.
+      if (onPickOnly || !postId) {
+        submittingKeyRef.current = null;
+        setSubmittingKey(null);
+        if (onPickOnly) {
+          onPickOnly({
+            kind: "catalogue",
+            type: card.type,
+            referenceVideoId: card.id,
+            snapshot: snapshotFromCard(card),
+          });
+        }
+        return;
+      }
       onPendingChange?.(postId, true);
       try {
         const res = await fetch(
@@ -814,7 +895,7 @@ export function InspirationPickerPanel({
         onPendingChange?.(postId, false);
       }
     },
-    [postId, toast, onPicked, onPendingChange],
+    [postId, toast, onPicked, onPendingChange, onPickOnly],
   );
 
   // ─── Paste-a-link attach (POST .../reference-video/from-url) ─────────────
@@ -1028,11 +1109,11 @@ export function InspirationPickerPanel({
             // the choice, ask for it HERE instead of naming a control the user
             // has not reached yet.
             <PickerNotice
-              title="No campaign picked yet"
+              title="No UGC deal picked yet"
               body={
                 campaignChooser
                   ? "Pick it here and this tab fills with the videos its inspiration accounts have posted."
-                  : "Choose this post's campaign and this tab fills with the videos its inspiration accounts have posted."
+                  : "Choose this post's UGC deal and this tab fills with the videos its inspiration accounts have posted."
               }
               chooser={campaignChooser}
               onBrowseAll={() => setTab("all")}
@@ -1040,11 +1121,11 @@ export function InspirationPickerPanel({
           )
         ) : tab === "niche" && !campaignId ? (
           <PickerNotice
-            title="No campaign picked yet"
+            title="No UGC deal picked yet"
             body={
               campaignChooser
-                ? "A campaign's niche is what scopes this tab. Pick one here and every library video in that niche shows up."
-                : "A campaign's niche is what scopes this tab. Choose one and every library video in that niche shows up here."
+                ? "A UGC deal's niche is what scopes this tab. Pick one here and every library video in that niche shows up."
+                : "A UGC deal's niche is what scopes this tab. Choose one and every library video in that niche shows up here."
             }
             chooser={campaignChooser}
             onBrowseAll={() => setTab("all")}
@@ -1054,8 +1135,8 @@ export function InspirationPickerPanel({
           // its brand's same-name master — all three resolved server-side).
           // Nothing the picker can fix, so it says who can and moves on.
           <PickerNotice
-            title="This campaign has no niche yet"
-            body="A niche is set on the campaign itself. Once it has one, every video tagged to that niche lands here."
+            title="This UGC deal has no niche yet"
+            body="A niche is set on the UGC deal itself. Once it has one, every video tagged to that niche lands here."
             onBrowseAll={() => setTab("all")}
           />
         ) : (
@@ -1076,17 +1157,23 @@ export function InspirationPickerPanel({
         {/* Paste-a-link — scrape + attach a video that isn't in the library
          * yet. On success the panel closes via the same onPicked path as
          * picking an existing card. */}
-        <div>
-          <ReferenceFromUrlInput
-            postId={postId}
-            onAttached={handleAttachedFromUrl}
-            onPendingChange={onPendingChange}
-            compact
-          />
-          <p className="text-[10px] text-themed-dim mt-1">
-            Or paste a link to a video that isn&apos;t listed below.
-          </p>
-        </div>
+        {/* ⚠️ NOT IN PICK-ONLY MODE. This input scrapes a link server-side ONTO
+            a post, and in a batch no post exists yet. Rendering it dead, or
+            rendering it and letting it 404, would both be worse than the tab's
+            own catalogue, which works here. */}
+        {postId && !onPickOnly && (
+          <div>
+            <ReferenceFromUrlInput
+              postId={postId}
+              onAttached={handleAttachedFromUrl}
+              onPendingChange={onPendingChange}
+              compact
+            />
+            <p className="text-[10px] text-themed-dim mt-1">
+              Or paste a link to a video that isn&apos;t listed below.
+            </p>
+          </div>
+        )}
 
         {/* Grid — semantically a list of selectable items, visually a 2-col
          * CSS grid. We use role="list" + role="listitem" on the container
@@ -1229,7 +1316,7 @@ function PickerNotice({
             htmlFor="picker-notice-campaign"
             className="block text-xs font-medium text-themed-muted"
           >
-            Campaign
+            UGC Deal
           </label>
           <div className="relative mt-1.5">
             <select
@@ -1241,7 +1328,7 @@ function PickerNotice({
               }}
               className="w-full appearance-none rounded-xl border border-themed bg-[var(--surface-secondary)] py-2.5 pl-3 pr-9 text-sm text-themed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
             >
-              <option value="">Select a campaign…</option>
+              <option value="">Select a UGC deal…</option>
               {chooser.options.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
@@ -1755,7 +1842,7 @@ function CampaignTabContent({
       {shown.length > 0 && (
         <div
           role="list"
-          aria-label="Campaign inspiration videos"
+          aria-label="UGC Deal inspiration videos"
           className="grid grid-cols-2 gap-3"
         >
           {shown.map((card) => (

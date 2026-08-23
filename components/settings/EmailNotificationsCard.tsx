@@ -19,6 +19,7 @@
  */
 import { Card } from "@/components/shadcn/card";
 import { Bell } from "lucide-react";
+import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 
 export type EmailPrefKey =
   | "emailOnPostSuccess"
@@ -39,12 +40,7 @@ export function EmailNotificationsCard({
 }: EmailNotificationsCardProps) {
   return (
     <Card className="p-4" data-tutorial="settings-email-notifications">
-      <div className="flex items-center gap-3 mb-4">
-        <div className="p-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] text-themed-muted">
-          <Bell className="h-5 w-5" />
-        </div>
-        <h2 className="text-body-sm font-medium text-themed">Email notifications</h2>
-      </div>
+      <SettingsCardHeader icon={Bell} title="Email notifications" />
 
       <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
         <div className="flex min-h-11 items-start justify-between gap-3 rounded-lg border border-themed px-2.5 py-2">

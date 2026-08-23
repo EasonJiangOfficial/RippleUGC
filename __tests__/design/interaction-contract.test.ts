@@ -80,8 +80,6 @@ describe("the shared Button carries the contract, not just the harness one", () 
   });
 });
 
-const LANDING_HELD_BACK = join("app", "page.tsx");
-
 describe("no focus ring is painted in a hardcoded palette colour", () => {
   // A focus ring is the one place the system has exactly one legal colour.
   // A literal `blue-500` there is by definition the retired blue, since the
@@ -96,14 +94,6 @@ describe("no focus ring is painted in a hardcoded palette colour", () => {
       // `/review/[token]` is the brand's public link page: a standalone,
       // deliberately un-themed surface outside the app shell.
       if (f.includes(join("review", "[token]"))) continue;
-      // `app/page.tsx` is the marketing landing page, deliberately HELD BACK
-      // at production's version while the owner redesigns it directly. It is
-      // pre-redesign code by intent, not by oversight: it uses zero design
-      // tokens (339 raw palette classes, 51 hex literals), so it cannot
-      // satisfy a contract written for the token layer. The exemption is
-      // pinned below so it cannot quietly grow, and it MUST be deleted the
-      // moment that page is redesigned.
-      if (f === LANDING_HELD_BACK) continue;
       const src = read(f);
       src.split("\n").forEach((line, i) => {
         if (/focus(-visible)?:ring-(blue|sky|indigo|violet|red|rose|emerald|amber)-\d{2,3}/.test(line)) {
@@ -112,18 +102,6 @@ describe("no focus ring is painted in a hardcoded palette colour", () => {
       });
     }
     expect(offenders).toEqual([]);
-  });
-
-  it("exempts exactly one held-back file, and it still needs the exemption", () => {
-    // If this fails because the landing page no longer offends, the redesign
-    // has reached it: delete the exemption and this test together.
-    const src = read(LANDING_HELD_BACK);
-    const offends = src
-      .split("\n")
-      .some((line) =>
-        /focus(-visible)?:ring-(blue|sky|indigo|violet|red|rose|emerald|amber)-\d{2,3}/.test(line),
-      );
-    expect(offends).toBe(true);
   });
 });
 

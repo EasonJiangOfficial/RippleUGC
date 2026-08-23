@@ -63,6 +63,7 @@ import {
   type DiscordLinkNotice,
   type DiscordLinkNoticeTone,
 } from "@/lib/discord/link-status";
+import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 
 /** Mirrors `DiscordLinkStatusPayload` from app/api/discord/link/route.ts. */
 export interface LinkStatus {
@@ -160,19 +161,16 @@ export function DiscordConnectionCardView({
   })();
 
   return (
-    <Card className="p-5" data-testid="discord-connection-card">
-      <div className="mb-5 flex items-center gap-3">
-        <div className="rounded-xl border border-themed bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] p-2.5 text-[var(--color-primary)]">
-          <DiscordIcon className="h-5 w-5" />
-        </div>
-        <div>
-          <h2 className="text-lg font-semibold text-themed">Discord</h2>
-          <p className="text-xs text-themed-dim">
-            Connect your Discord account so the Ripple bot knows who you are when
-            you use /remind and /note.
-          </p>
-        </div>
-      </div>
+    <Card className="p-4" data-testid="discord-connection-card">
+      {/* The tile used to be a --color-primary wash. Blue means ACTION, and a
+          card's own subject glyph is not one — the same rule that keeps a
+          coloured icon from looking pressable. Neutral well, like every other
+          settings card. */}
+      <SettingsCardHeader
+        icon={DiscordIcon}
+        title="Discord"
+        description="Connect your Discord account so the Ripple bot knows who you are when you use /remind and /note."
+      />
 
       <div className="space-y-4">
         {notice && (

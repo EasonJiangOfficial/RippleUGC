@@ -21,12 +21,13 @@ import {
   AnswerWithCitations,
   AskEscalateButton,
   AskFailureNotice,
-  AskSuggestionChip,
+  AskStarters,
   AskWaitingBubble,
   SourcesRail,
   ASK_STILL_RUNNING_NOTICE,
   relativeTime,
   buildAskSuggestions,
+  buildAskActionSuggestions,
   type ChatTurn,
   type HistoryItem,
 } from "./ask-shared";
@@ -41,7 +42,7 @@ import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 // import lib/inspiration/ask-links, which would drag Prisma into the browser).
 import {
   classifyRippleAgentRoute,
-  isLinkOnlyAsk,
+  referencesSpecificVideos,
   type RippleAgentAccess,
   type RippleAgentRoute,
 } from "@/lib/agent/ripple-agent-route";
@@ -232,7 +233,7 @@ export function AskPanel({
    * The ask being waited on is LINK-ONLY — retrieval was skipped, so the wait
    * bubble must not claim to be researching the corpus for several minutes.
    * Derived from the same pure classifier the server uses
-   * (lib/agent/ripple-agent-route.ts#isLinkOnlyAsk), so the copy can never
+   * (lib/agent/ripple-agent-route.ts#referencesSpecificVideos), so the copy can never
    * disagree with what the route actually did. Defaults false on a RESUMED
    * ask, whose question this component never saw — the honest fallback is the
    * generic research copy, not a guess.
@@ -375,6 +376,19 @@ export function AskPanel({
   const suggestions = useMemo(
     () =>
       buildAskSuggestions({
+        campaigns: suggestionCampaigns,
+        niches: suggestionNiches,
+      }),
+    [suggestionCampaigns, suggestionNiches],
+  );
+
+  /**
+   * The WRITE starters, off the SAME two fetches. Computed here for the same
+   * reason `suggestions` is: one list, one fallback moment, both surfaces.
+   */
+  const actionSuggestions = useMemo(
+    () =>
+      buildAskActionSuggestions({
         campaigns: suggestionCampaigns,
         niches: suggestionNiches,
       }),
@@ -927,7 +941,7 @@ export function AskPanel({
     setNotice(null);
     setInput("");
     setTurns((prev) => [...prev, { role: "user", text: trimmed }]);
-    setLinkOnlyWait(isLinkOnlyAsk(trimmed));
+    setLinkOnlyWait(referencesSpecificVideos(trimmed));
     setLoading(true);
 
     let start: AskStartResponse;
@@ -1301,12 +1315,16 @@ export function AskPanel({
               </p>
             )}
 
-            {/* Suggestion starters — shown until the first question. */}
-            {!hasConversation && (
-              <div className="mt-3 flex flex-wrap gap-2">
-                {suggestions.map((s) => (
-                  <AskSuggestionChip key={s} question={s} onSelect={submit} />
-                ))}
+            {/* Suggestion starters — shown until the first question. Same
+                block as the takeover renders, so the inline console teaches
+                the same capabilities. */}
+            {!hasConversation && canResearch && (
+              <div className="mt-3">
+                <AskStarters
+                  actions={actionSuggestions}
+                  questions={suggestions}
+                  onSelect={submit}
+                />
               </div>
             )}
           </form>
@@ -1327,6 +1345,7 @@ export function AskPanel({
         linkOnlyWait={linkOnlyWait}
         input={input}
         suggestions={suggestions}
+        actionSuggestions={actionSuggestions}
         access={access}
         busy={busy}
         canEscalate={canResearch && !busy}

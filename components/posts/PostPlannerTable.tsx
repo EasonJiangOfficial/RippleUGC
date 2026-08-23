@@ -44,7 +44,6 @@ import {
   ChevronDown,
   Type as TypeIcon,
   CalendarDays,
-  Plus,
   Search,
   Inbox,
   Image as ImageIcon,
@@ -329,6 +328,33 @@ function matchesQuery(
   const q = query.toLowerCase();
   if (brandLabel.includes(q)) return true;
   return (post.description ?? "").toLowerCase().includes(q);
+}
+
+/**
+ * The campaign an "Add video" click in a SECTION should attach to.
+ *
+ * ⛳ DERIVED, NEVER GUESSED. It is the campaign every row already in that
+ * section shares — nothing else. A section whose rows sit on two different
+ * deals, or on none, yields "" and the row is planned with no deal, which is
+ * exactly what must happen: `campaignId` decides which accounts a post may
+ * publish to and which hashtags it inherits, so a row on the WRONG deal is
+ * worse than a row on none.
+ *
+ * This used to live inline in `BrandTable` and applied only there. The
+ * section footers used `addRowCampaignId` instead — the creator's campaign
+ * only when they have exactly ONE — so on a creator with several deals the
+ * big footer bar minted rows carrying no deal while the compact control
+ * inside the group got it right (owner report, 2026-08-23). One rule now,
+ * every organize view.
+ */
+function unanimousCampaignId(
+  posts: ReadonlyArray<{ campaignId?: string | null }>,
+): string {
+  const ids = new Set<string>();
+  for (const p of posts) if (p.campaignId) ids.add(p.campaignId);
+  if (ids.size !== 1) return "";
+  const only = ids.values().next().value;
+  return typeof only === "string" ? only : "";
 }
 
 export function PostPlannerTable({
@@ -1534,7 +1560,7 @@ export function PostPlannerTable({
           // Same phase, different campaign: there is no move to make (DnD
           // never changes a post's campaign), so the row just snaps back.
           // Tell the user why rather than reading as a broken drop.
-          toast.info("Drag-and-drop can't move posts between campaigns.");
+          toast.info("Drag-and-drop can't move posts between UGC deals.");
           return;
         }
         const destRows = sectionRowsFor(overPhase, fromCampaign);
@@ -1751,6 +1777,10 @@ export function PostPlannerTable({
           placeholderScheduledAt(args.date, 0, 1),
           -placeholderClickCounterRef.current,
           coerceCreativePhase(post.creativePhase),
+          // Opt IN — this is the only caller that does. Clicking a row opens
+          // that row; see `openAfterCreate`. Every ADD affordance leaves this
+          // alone and therefore stays closed.
+          true,
         ).finally(() => {
           pendingPlaceholderClicksRef.current.delete(post.id);
         });
@@ -1904,9 +1934,8 @@ export function PostPlannerTable({
    *      so the table reflects the click without waiting on the network.
    *   2. POST /api/posts/draft. On 201, reconcile temp→real id so the row
    *      is wired to the DB (no duplicate, no flicker).
-   *   3. Open the slideout in EDIT mode with the real post id, ready for
-   *      optional editing. Closing without changes keeps the row — it's
-   *      already in the DB.
+   *   3. Leave the slide-out SHUT. Adding a video creates a row and nothing
+   *      else (see `openAfterCreate`); only a row CLICK opens the panel.
    *   4. On error, roll back the optimistic row and toast the user.
    *
    * The two entry points (per-phase "+ Add" footer / placeholder, and
@@ -1925,18 +1954,28 @@ export function PostPlannerTable({
       /**
        * Open the slide-out on the new row once it has a real id?
        *
-       * TRUE for the click paths that mean "I want to work on a post now" — an
-       * empty date cell, the quick-add on a row. FALSE for the "Add row"
-       * button, because the owner's whole point there is BACK-TO-BACK adds
-       * (2026-08-10: "when u add a new ropw it shpuldnt trigger the slideout
-       * the user should be able to add new roles back to back"). A slide-out
-       * that steals focus after every click makes laying out a week a
-       * click-close-click-close chore.
+       * ⛔ **DEFAULTS TO `false`, AND ADDING A VIDEO MUST NEVER FLIP IT.**
        *
-       * Defaulted to true so every existing caller keeps its behaviour and only
-       * the Add-row path opts out.
+       * Owner, repeatedly — 2026-08-10 ("when u add a new ropw it shpuldnt
+       * trigger the slideout the user should be able to add new roles back to
+       * back") and again: *"I've told you this multiple times now but when a
+       * person adds a video to their planner, it should not automatically
+       * trigger the slide out"*. Creating the row is the whole of what an add
+       * button does; the creator stays where they are and opens the row
+       * themselves if they want it.
+       *
+       * THE DEFAULT IS THE FIX. It used to be `true`, which is why every
+       * add-a-video affordance except "Add a video" auto-opened: each new call
+       * site inherited the wrong behaviour by saying nothing. Now silence means
+       * "don't open", so a future add button cannot regress this by omission.
+       *
+       * The ONE caller that passes `true` is `handleRowClick`'s placeholder
+       * branch — and that is a ROW CLICK, not an add. The creator clicked a
+       * dashed template row that was already on screen; minting the real draft
+       * is an implementation detail of opening it, and swallowing the slide-out
+       * there would make clicking a row look broken.
        */
-      openAfterCreate = true,
+      openAfterCreate = false,
     ): Promise<void> => {
       // In-flight guard: a single + Add button is keyed by its
       // (campaignId, slotIndex) so the user can click into different
@@ -2038,15 +2077,10 @@ export function PostPlannerTable({
         // touched by the polling preservation pass.
         pendingDraftRef.current.delete(tempId);
 
-        // 4. Open the slideout in EDIT mode with the REAL post id. The
-        //    slideout will fetch /api/posts/[id] and pre-load the draft
-        //    for the user to fill in. Closing without saving is fine —
-        //    the row is already persisted.
-        //
-        //    Skipped for the Add-row button (see `openAfterCreate`): the row is
-        //    already committed by this point, so not opening loses nothing. The
-        //    creator gets a row they can click when they are ready, and can
-        //    press Add row again immediately.
+        // 4. Open the slide-out — ONLY if this call opted in (a row click).
+        //    Every add-a-video affordance does not, so it stops here: the row
+        //    is already committed, so not opening loses nothing, and the
+        //    creator can press the button again immediately.
         if (openAfterCreate) {
           onRowClick(campaignId, scheduledAtIso.slice(0, 10), realPost.id, slotIndex);
         }
@@ -2105,6 +2139,9 @@ export function PostPlannerTable({
         today: format(new Date(), "yyyy-MM-dd"),
         scheduledAtIsos: posts.map((p) => p.scheduledAt),
       });
+      // No `openAfterCreate` argument — "+ New video" is an ADD, so it takes
+      // the `false` default and leaves the slide-out shut. This is the exact
+      // call that used to inherit `true` and pop the panel open on every click.
       void createDraftRef.current(
         campaignId,
         slot.scheduledAt,
@@ -2340,7 +2377,18 @@ export function PostPlannerTable({
                   variant="footer"
                   section={{ key: section.key, label: section.label }}
                   isPending={addRowPending}
-                  onAdd={() => handleAddToPhase("NOT_STARTED")}
+                  /* Seeded from THIS date's rows. A date section routinely
+                     mixes deals, and when it does `unanimousCampaignId`
+                     returns "" and the row gets none — see its docblock.
+                     `addRowCampaignId` is the fallback and not a guess: it is
+                     non-empty only when the creator has exactly one campaign,
+                     in which case there was never a second answer. */
+                  onAdd={() =>
+                    handleNewInBrand(
+                      unanimousCampaignId(section.posts) || addRowCampaignId,
+                      "NOT_STARTED",
+                    )
+                  }
                 />
               )}
             </DateSection>
@@ -2416,7 +2464,6 @@ export function PostPlannerTable({
                       handleToggleBrand(phaseGroup.phase, brand.key)
                     }
                     onRowClick={handleRowClick}
-                    onNewInBrand={handleNewInBrand}
                     onPhaseChange={handlePhaseChange}
                     onScheduleChange={handleInlineReschedule}
                     onFootageUpdate={handleFootageUpdate}
@@ -2430,11 +2477,31 @@ export function PostPlannerTable({
                     }
                   />
                 ))}
+                {/* ── THE ONE ADD CONTROL, AT THE SECTION LEVEL ────────
+                    Owner, 2026-08-23: "theres only one now but I wanted the
+                    other bigger version", and "it should be standard across
+                    all organzie views".
+
+                    One bar per ORGANIZE SECTION — not one per brand group
+                    nested inside it. A "Not started" phase holding seven brand
+                    groups showed seven bars; the section is the unit the
+                    creator is looking at, and the flat view has always ended
+                    its date sections this way. Both modes now end the same. */}
                 <EmptyStatusRow
                   phase={phaseGroup.phase}
                   variant="footer"
                   isPending={addRowPending}
-                  onAdd={() => handleAddToPhase(phaseGroup.phase)}
+                  /* Campaign-aware, over EVERY row in the section — the fix
+                     that the compact per-group button used to be the only one
+                     to carry. Mixed deals resolve to none, never to a pick. */
+                  onAdd={() =>
+                    handleNewInBrand(
+                      unanimousCampaignId(
+                        phaseGroup.brandGroups.flatMap((g) => g.posts),
+                      ) || addRowCampaignId,
+                      phaseGroup.phase,
+                    )
+                  }
                 />
               </>
             )}
@@ -2662,7 +2729,6 @@ interface BrandTableProps {
   expanded: boolean;
   onToggle: () => void;
   onRowClick: (post: ApiPost) => void;
-  onNewInBrand: (campaignId: string, phase: CreativePhase) => void;
   onPhaseChange: (postId: string, next: CreativePhase) => void;
   /** Inline reschedule from a row's DATE cell (local `YYYY-MM-DDTHH:MM`). */
   onScheduleChange: (postId: string, nextLocalValue: string) => void;
@@ -2687,7 +2753,6 @@ function BrandTable({
   expanded,
   onToggle,
   onRowClick,
-  onNewInBrand,
   onPhaseChange,
   onScheduleChange,
   onFootageUpdate,
@@ -2698,20 +2763,6 @@ function BrandTable({
   isShowAll: isShowAllProp,
   onToggleShowAll,
 }: BrandTableProps) {
-  // `phase` is now forwarded into onNewInBrand so + Add inside a non-default
-  // section creates the draft directly under that phase.
-  const seedCampaignId = useMemo(() => {
-    const ids = new Set<string>();
-    for (const p of brand.posts) {
-      if (p.campaignId) ids.add(p.campaignId);
-    }
-    if (ids.size === 1) {
-      const only = ids.values().next().value;
-      return typeof only === "string" ? only : "";
-    }
-    return "";
-  }, [brand.posts]);
-
   return (
     <div>
       <button
@@ -2821,30 +2872,9 @@ function BrandTable({
                 );
               })()}
 
-              {/* Quiet, LEFT-aligned and tight to the rows it appends to.
-                  It used to be a full-width centred band with 8px above and
-                  16px below it, so every group ended in ~54px of near-empty
-                  space. `!mt-1` halves the wrapper's `space-y-2` gap (the plain
-                  utility loses to `space-y-*`, which also writes margin-top) and
-                  `py-0.5` takes the control itself from 30px to 22px.
-
-                  COPY: "New page" was Notion's noun, not ours, and "New row"
-                  (which replaced it) was ours and not the creator's — owner,
-                  2026-08-23: "no one knows what a row is". This creates the
-                  same planner row the flat view's control makes; the LABEL now
-                  says what the creator gets. See `EmptyStatusRow`'s docblock
-                  for the full copy history. */}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onNewInBrand(seedCampaignId, phase);
-                }}
-                className="!mt-1 w-full flex min-h-11 sm:min-h-0 items-center justify-start gap-1.5 px-3 py-0.5 text-[12px] text-themed-dim hover:text-[var(--link)] hover:bg-[var(--surface-hover)] transition-colors rounded-md"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                New video
-              </button>
+              {/* No add control inside the brand group. The ONE bar lives at
+                  the bottom of the section this group sits in — see the note at
+                  that call site. */}
             </div>
           </motion.div>
         )}

@@ -250,15 +250,47 @@ export function CommunityOpportunitiesBoard() {
     return data.error ?? "request_failed";
   }
 
-  async function handleFormSubmit(values: OpportunityFormValues) {
+  /**
+   * The image does NOT travel in the JSON body: the upload route needs a row
+   * id, so a CREATE has to land first and the image goes up second. A failed
+   * image never rolls the post back — the post is the valuable half, and the
+   * poster can retry the image by editing. Hence a warning, not an error.
+   */
+  async function saveImage(id: string, image: File | "remove" | null): Promise<boolean> {
+    if (image === null) return true;
+    try {
+      if (image === "remove") {
+        const res = await fetch(`/api/community/opportunities/${id}/image`, {
+          method: "DELETE",
+        });
+        return res.ok;
+      }
+      const body = new FormData();
+      body.append("file", image);
+      const res = await fetch(`/api/community/opportunities/${id}/image`, {
+        method: "POST",
+        body,
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  async function handleFormSubmit(
+    values: OpportunityFormValues,
+    image: File | "remove" | null,
+  ) {
     setSaving(true);
     try {
+      let imageTargetId: string | null = null;
       if (editing) {
         const err = await patchBody(editing.id, buildOpportunityBody(values, { includeKind: false }));
         if (err) {
           toast.error(err === "invalid_body" ? "Please check the form and try again." : "Couldn't save changes.");
           return;
         }
+        imageTargetId = editing.id;
         toast.success("Post updated.");
       } else {
         const res = await fetch("/api/community/opportunities", {
@@ -275,7 +307,12 @@ export function CommunityOpportunitiesBoard() {
           return;
         }
         if (!res.ok) throw new Error(String(res.status));
+        const created = (await res.json().catch(() => ({}))) as { opportunity?: { id?: string } };
+        imageTargetId = created.opportunity?.id ?? null;
         toast.success("Opportunity posted.");
+      }
+      if (imageTargetId && !(await saveImage(imageTargetId, image))) {
+        toast.warning("The post saved, but the image didn't. Edit the post to try again.");
       }
       setFormOpen(false);
       setEditing(null);
@@ -520,6 +557,8 @@ export function CommunityOpportunitiesBoard() {
         isSaving={saving}
         title={editing ? "Edit post" : "Post an opportunity"}
         submitLabel={editing ? "Save changes" : "Post"}
+        showImage
+        initialImageUrl={editing?.imageUrl ?? null}
         onClose={() => {
           if (saving) return;
           setFormOpen(false);

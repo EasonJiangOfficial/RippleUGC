@@ -71,7 +71,7 @@ export function PoolsSection() {
               Earnings view
             </h3>
             <p className="mt-2.5 text-[15px] leading-relaxed text-[#8A94A8]">
-              Per-video rates, campaign totals and payouts in one ledger,
+              Per-video rates, UGC deal totals and payouts in one ledger,
               exportable to CSV any time.
             </p>
           </article>
@@ -80,10 +80,10 @@ export function PoolsSection() {
           <article className="rounded-[20px] border border-white/10 bg-[#0A0E1A] p-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] md:col-span-4 md:min-h-[220px]">
             <Megaphone aria-hidden="true" size={22} strokeWidth={1.5} className="text-[#4AE8C8]" />
             <h3 className="fable-display mt-5 text-xl font-bold tracking-tight text-[#EEF2F7]">
-              Campaigns
+              UGC Deals
             </h3>
             <p className="mt-2.5 text-[15px] leading-relaxed text-[#8A94A8]">
-              Brand campaigns with briefs and approvals, so nothing ships
+              Brand UGC deals with briefs and approvals, so nothing ships
               before everyone signs off.
             </p>
           </article>

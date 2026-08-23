@@ -351,6 +351,12 @@ export default function BrandCreatorsPage() {
                 setPendingRemove(creators.find((c) => c.id === id) ?? null)
               }
               removingId={removingId}
+              // Phase — the org's own TrackerPhase rows, set by ORG STAFF. The
+              // picker is hidden for a read-only (view-as) session; the real
+              // gate is the server's `requireOrgSession` on
+              // PATCH /api/org/members/[creatorId]/tracker.
+              phaseOptions={phaseOptions}
+              canEditPhase={!readOnly}
             />
           ) : (
             <CreatorTracker

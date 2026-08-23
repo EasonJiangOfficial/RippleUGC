@@ -16,6 +16,7 @@
  *  - `ChartEmpty` — tasteful empty state inside a chart body
  *  - `Avatar` / `DeltaPill` / `RankedRow` — list-visual building blocks
  */
+import { isValidElement } from "react";
 import type { ReactNode, ComponentType } from "react";
 import { motion } from "framer-motion";
 import {
@@ -254,13 +255,38 @@ export function ChartCard({
   cardKey,
   children,
 }: ChartCardProps) {
+  // A chart with nothing to plot must not reserve a screenful of scroll to say
+  // so (owner: a ~630px card holding one line of text). When the WHOLE body is
+  // a `ChartEmpty`, the card drops its minimum body height and stops stretching
+  // to its grid row, collapsing to a compact strip. It still renders: the
+  // creator needs to know the panel exists and why it has nothing.
+  //
+  // Detected from `children` synchronously, so there is no tall-then-short
+  // reflow, and no call site has to opt in — every one of the empty states in
+  // this family gets it. A body that only PARTLY empties (the cadence card,
+  // whose calendar keeps rendering) is correctly not detected and stays tall.
+  const collapsed = isValidElement(children) && children.type === ChartEmpty;
+  // Reuse the EXISTING `"auto"` branch rather than adding a third mode: the
+  // body wrapper's tree shape must never change between renders (see the long
+  // note below), and "auto" is already the no-minimum path.
+  const bodyHeight = collapsed ? "auto" : height;
   return (
     <motion.div
       initial={{ opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1], delay }}
-      className={className}
+      className={
+        collapsed
+          // `h-full` is how the share-card band equalises a row; on a collapsed
+          // card it would resolve against the (still stretched) grid area and
+          // undo the collapse, so it is dropped alongside adding `self-start`.
+          ? `self-start ${(className ?? "").replace(/\bh-full\b/g, "")}`
+              .replace(/\s+/g, " ")
+              .trim()
+          : className
+      }
       data-dashboard-card={cardKey}
+      data-chart-collapsed={collapsed ? "true" : undefined}
     >
       <div className="chart-card flex h-full flex-col p-4 sm:p-5">
         <div className="mb-4 flex shrink-0 items-center gap-2">
@@ -310,11 +336,15 @@ export function ChartCard({
           // class/style props differ between modes, never the tree shape.
           <div
             className={
-              height === "auto" ? undefined : "relative min-h-0 flex-1"
+              bodyHeight === "auto" ? undefined : "relative min-h-0 flex-1"
             }
-            style={height === "auto" ? undefined : { minHeight: height }}
+            style={
+              bodyHeight === "auto" ? undefined : { minHeight: bodyHeight }
+            }
           >
-            <div className={height === "auto" ? undefined : "absolute inset-0"}>
+            <div
+              className={bodyHeight === "auto" ? undefined : "absolute inset-0"}
+            >
               {children}
             </div>
           </div>
@@ -327,28 +357,44 @@ export function ChartCard({
 // ─────────────────────────────── empty state ────────────────────────────
 
 interface ChartEmptyProps {
-  icon: ComponentType<{ className?: string }>;
+  /**
+   * The card's own glyph. Accepted (every call site names it, and it documents
+   * which series the state belongs to) but NOT rendered: `ChartCard` already
+   * shows the identical icon two lines above, and spec §8 removes ornament
+   * that repeats the label beside it. Leaving it unrendered also keeps this
+   * component out of the way of the icon-colour system.
+   */
+  icon?: ComponentType<{ className?: string }>;
+  /** One short line. Say WHICH dates when the dates are the reason. */
   message: string;
+  /**
+   * One supporting line: the fact behind the blank, then the next move. Every
+   * call site should pass one. An empty state that does not explain itself
+   * reads as a broken feature, which is exactly how this component earned its
+   * rewrite (owner asked twice why a correct chart was blank).
+   */
   hint?: string;
 }
 
-/** Centered empty state used inside a chart body when there's no data yet. */
-export function ChartEmpty({ icon: Icon, message, hint }: ChartEmptyProps) {
+/**
+ * Empty state for a chart body: a compact LEFT-ALIGNED strip, not a centred
+ * poster.
+ *
+ * It used to be a 48px round glyph over centred text with a 160px floor, which
+ * with the card chrome reserved most of a viewport to say nothing. The strip
+ * carries the same two lines in roughly a tenth of the height, and `ChartCard`
+ * collapses its shell around it (see `collapsed` there).
+ *
+ * Every colour is a token, so both themes flip together, and the state carries
+ * no glyph of its own: the icon-colour system landing separately owns what
+ * colour a money glyph is, and a hardcoded one here would fight it.
+ */
+export function ChartEmpty({ message, hint }: ChartEmptyProps) {
   return (
-    <div className="flex h-full min-h-[160px] flex-col items-center justify-center px-6 text-center">
-      <span
-        aria-hidden
-        className="mb-3 inline-flex h-12 w-12 items-center justify-center rounded-full"
-        style={{
-          background: "var(--surface-secondary)",
-          border: "1px solid var(--glass-border)",
-        }}
-      >
-        <Icon className="h-5 w-5 text-themed-dim" />
-      </span>
-      <p className="text-sm font-medium text-themed-muted">{message}</p>
+    <div className="min-w-0 py-1 text-left" data-chart-empty="true">
+      <p className="text-body-sm text-themed-muted">{message}</p>
       {hint && (
-        <p className="mt-1 max-w-[26ch] text-xs leading-relaxed text-themed-dim">
+        <p className="text-label mt-1 max-w-[56ch] leading-relaxed text-themed-dim">
           {hint}
         </p>
       )}

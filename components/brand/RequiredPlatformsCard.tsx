@@ -29,6 +29,7 @@ import {
   REQUIRED_PLATFORM_OPTIONS,
   type RequiredPlatform,
 } from "@/lib/campaign/required-platforms";
+import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 
 interface CampaignRequiredPlatformsResponse {
   requiredPlatforms?: unknown;
@@ -112,10 +113,7 @@ export function RequiredPlatformsCard() {
 
   return (
     <GlassCard>
-      <div className="flex items-start gap-2.5 mb-6 pb-4 border-b border-themed">
-        <Radio className="h-5 w-5 text-[var(--color-success)]" />
-        <h2 className="text-base font-semibold text-themed">Required platforms</h2>
-      </div>
+      <SettingsCardHeader icon={Radio} title="Required platforms" />
 
       <div className="space-y-4">
         <p className="text-sm text-themed-muted">

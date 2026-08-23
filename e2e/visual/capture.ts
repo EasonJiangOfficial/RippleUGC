@@ -594,7 +594,7 @@ const SURFACES: Surface[] = [
     path: "/review/harness/auto-poster",
     settleMs: 700,
     action: async (page) => {
-      await page.getByRole("tab", { name: "Campaigns" }).click();
+      await page.getByRole("tab", { name: "UGC Deals" }).click();
       await page.waitForTimeout(1500);
     },
   },
@@ -1744,7 +1744,7 @@ const SURFACES: Surface[] = [
     path: "/review/harness/inspiration-picker-preview?case=no-campaign",
     settleMs: 600,
     action: async (page) => {
-      await page.getByRole("tab", { name: "This campaign" }).click();
+      await page.getByRole("tab", { name: "This UGC deal" }).click();
       await page.waitForTimeout(400);
     },
   },
@@ -1765,7 +1765,7 @@ const SURFACES: Surface[] = [
     path: "/review/harness/inspiration-picker-preview?case=no-campaign",
     settleMs: 600,
     action: async (page) => {
-      await page.getByRole("tab", { name: "This campaign" }).click();
+      await page.getByRole("tab", { name: "This UGC deal" }).click();
       await page.waitForTimeout(300);
       await page
         .getByTestId("picker-notice-campaign")

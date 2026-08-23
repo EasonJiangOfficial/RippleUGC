@@ -84,7 +84,7 @@ export function JoinStepBasics({
         icon={Folders}
         kicker="Step 1"
         title="Name & color"
-        sub="This campaign was seeded from the group you're joining. Rename it or pick a different color if you'd like. It's yours to edit."
+        sub="This UGC deal was seeded from the group you're joining. Rename it or pick a different color if you'd like. It's yours to edit."
       />
 
       <motion.div variants={stepItemVariants}>
@@ -94,7 +94,7 @@ export function JoinStepBasics({
               htmlFor="join-campaign-name"
               className="block text-sm font-medium text-themed-muted mb-2"
             >
-              Campaign name
+              UGC Deal name
             </label>
             <input
               id="join-campaign-name"

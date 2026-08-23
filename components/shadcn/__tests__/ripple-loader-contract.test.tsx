@@ -36,10 +36,11 @@ import { render, screen } from "@testing-library/react"
 
 import {
   ANIMATED_CLASSES,
-  CRESTS,
   PANEL_PX,
-  ringCount,
+  R0,
+  RINGS,
   RippleLoader,
+  strokePx,
 } from "@/components/shadcn/ripple-loader"
 
 const REPO_ROOT = path.resolve(process.cwd())
@@ -160,7 +161,7 @@ describe("GUARD 2 — prefers-reduced-motion is honoured", () => {
       const used = new Set<string>()
       for (const node of Array.from(container.querySelectorAll("[class]"))) {
         for (const c of String(node.className).split(/\s+/)) {
-          if (c.startsWith("ts-")) used.add(c)
+          if (c.startsWith("rp-")) used.add(c)
         }
       }
       expect(used.size).toBeGreaterThan(0)
@@ -176,8 +177,7 @@ describe("GUARD 2 — prefers-reduced-motion is honoured", () => {
     setReducedMotion(true)
     render(<RippleLoader hideLabel size={24} />)
     expect(screen.getByTestId("ripple-still")).toBeInTheDocument()
-    expect(screen.getAllByTestId("ripple-crest")).toHaveLength(ringCount(24))
-    expect(screen.getAllByTestId("ripple-front")).toHaveLength(CRESTS)
+    expect(screen.getAllByTestId("ripple-crest")).toHaveLength(RINGS)
   })
 })
 
@@ -262,12 +262,16 @@ describe("GUARD 3 — the public API surface is intact", () => {
   it("color=current swaps the brand token for currentColor throughout the mark", () => {
     const { container } = render(<RippleLoader variant="inline" color="current" hideLabel />)
     expect(container.innerHTML).toMatch(/currentcolor/i)
-    expect(screen.getByTestId("ripple-drop").style.background).toMatch(/currentcolor/i)
+    for (const ring of screen.getAllByTestId("ripple-crest")) {
+      expect(ring.style.borderColor).toMatch(/currentcolor/i)
+    }
   })
 
   it("color defaults to primary and every colour comes from a token, never a hex", () => {
     const { container } = render(<RippleLoader variant="inline" hideLabel />)
-    expect(screen.getByTestId("ripple-drop").style.background).toContain("var(--color-primary)")
+    for (const ring of screen.getAllByTestId("ripple-crest")) {
+      expect(ring.style.borderColor).toContain("var(--color-primary)")
+    }
     // A hardcoded hex is a bug even when it looks right in one theme.
     expect(container.innerHTML).not.toMatch(/#[0-9a-f]{3,8}\b/i)
   })
@@ -276,17 +280,30 @@ describe("GUARD 3 — the public API surface is intact", () => {
     // Every distinct `size=` literal at a real call site, plus the default.
     for (const px of [10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 64]) {
       const { unmount } = render(<RippleLoader variant="inline" size={px} hideLabel />)
-      const mark = screen.getByTestId("ripple-scan")
+      const mark = screen.getByTestId("ripple-mark")
       expect(mark).toHaveStyle({ width: `${px}px`, height: `${px}px` })
-      // and it re-resolves the lattice rather than scaling one fixed mark
-      expect(screen.getAllByTestId("ripple-crest")).toHaveLength(ringCount(px))
+      expect(mark.style.transform).toBe("")
+      // …and the DRAWING re-resolves with it rather than one fixed mark being
+      // scaled down. A transform:scale(12/96) would carry a 0.17px hairline;
+      // these floors are why 12px is still a legible ring.
+      const { birth, rim } = strokePx(px)
+      expect(rim).toBeGreaterThanOrEqual(1)
+      expect(birth).toBeGreaterThan(rim)
+      // the newborn crest is a solid disc (the drop's footprint), never a
+      // hollow ring and never a clamped square: its two border walls meet
+      // exactly in the middle of its own diameter
+      expect(2 * birth).toBeCloseTo(R0 * px, 6)
+      for (const ring of screen.getAllByTestId("ripple-crest")) {
+        expect(ring.style.getPropertyValue("--rp-w0")).toBe(`${birth}px`)
+        expect(ring.style.getPropertyValue("--rp-w1")).toBe(`${rim}px`)
+      }
       unmount()
     }
   })
 
   it("the drop gate always paints the panel-size mark, whatever size is passed", () => {
     render(<RippleLoader variant="drop" className="absolute" size={12} />)
-    expect(screen.getByTestId("ripple-scan")).toHaveStyle({
+    expect(screen.getByTestId("ripple-mark")).toHaveStyle({
       width: `${PANEL_PX}px`,
       height: `${PANEL_PX}px`,
     })
@@ -331,7 +348,7 @@ describe("GUARD 4 — every route-level loading.tsx paints the right thing", () 
     expect(loader).toHaveAttribute("data-variant", "drop")
     expect(loader).toHaveAttribute("data-managed", "true")
     // managed means the animation lives in the overlay, not in this tree
-    expect(loader.querySelector('[data-testid="ripple-scan"]')).toBeNull()
+    expect(loader.querySelector('[data-testid="ripple-mark"]')).toBeNull()
   })
 
   it.each(BOUNDED_ROUTES)("%s paints the panel mark in-tree", async (_name, load) => {
@@ -339,12 +356,11 @@ describe("GUARD 4 — every route-level loading.tsx paints the right thing", () 
     render(<Loading />)
     const loader = screen.getByTestId("ripple-loader")
     expect(loader).toHaveAttribute("data-managed", "false")
-    expect(screen.getByTestId("ripple-scan")).toHaveStyle({
+    expect(screen.getByTestId("ripple-mark")).toHaveStyle({
       width: `${PANEL_PX}px`,
       height: `${PANEL_PX}px`,
     })
-    expect(screen.getAllByTestId("ripple-crest")).toHaveLength(ringCount(PANEL_PX))
-    expect(screen.getAllByTestId("ripple-front")).toHaveLength(CRESTS)
+    expect(screen.getAllByTestId("ripple-crest")).toHaveLength(RINGS)
     expect(screen.getByText("LOADING")).toBeInTheDocument()
   })
 
@@ -352,6 +368,6 @@ describe("GUARD 4 — every route-level loading.tsx paints the right thing", () 
     const { Spinner } = await import("@/components/ui/Spinner")
     render(<Spinner size="lg" />)
     expect(screen.getByTestId("ripple-loader")).toHaveAttribute("data-variant", "inline")
-    expect(screen.getByTestId("ripple-scan")).toHaveStyle({ width: "48px", height: "48px" })
+    expect(screen.getByTestId("ripple-mark")).toHaveStyle({ width: "48px", height: "48px" })
   })
 })

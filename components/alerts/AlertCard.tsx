@@ -141,7 +141,7 @@ export function AlertCard({
               ? `/brand/creators/${alert.creatorId}`
               : `/community/creators/${alert.creatorId}`,
           label: "View Creator →",
-          unknownName: "Unknown campaign",
+          unknownName: "Unknown UGC deal",
           ariaKind: "campaign",
         };
       default:

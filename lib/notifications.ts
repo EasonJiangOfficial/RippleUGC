@@ -204,7 +204,7 @@ function renderTrialBudgetHtml(postsLeft: number): {
 
   const body = isSpent
     ? `Your free trial covered ${TRIAL_FREE_POSTS} posted videos and they are all out. Choose a plan to keep scheduling and publishing posts.`
-    : "Choose a plan now to keep full access to scheduling, campaigns, and publishing without a break.";
+    : "Choose a plan now to keep full access to scheduling, UGC deals, and publishing without a break.";
 
   return {
     subject,

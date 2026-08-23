@@ -125,7 +125,7 @@ describe("AdminCampaignsTab — add to an existing master", () => {
     expect(modeSelect.value).toBe("new");
     expect(screen.getByLabelText("Master name")).toBeInTheDocument();
     expect(screen.getByLabelText("Group under brand")).toBeInTheDocument();
-    expect(screen.getByLabelText("Master campaign color")).toBeInTheDocument();
+    expect(screen.getByLabelText("Master UGC deal color")).toBeInTheDocument();
     expect(screen.queryByLabelText("Add to existing master")).toBeNull();
   });
 
@@ -143,7 +143,7 @@ describe("AdminCampaignsTab — add to an existing master", () => {
 
     expect(screen.queryByLabelText("Master name")).toBeNull();
     expect(screen.queryByLabelText("Group under brand")).toBeNull();
-    expect(screen.queryByLabelText("Master campaign color")).toBeNull();
+    expect(screen.queryByLabelText("Master UGC deal color")).toBeNull();
 
     const targetSelect = screen.getByLabelText("Add to existing master") as HTMLSelectElement;
     expect(
@@ -154,7 +154,7 @@ describe("AdminCampaignsTab — add to an existing master", () => {
     ).toBeInTheDocument();
 
     // Rename checkbox still present and CHECKED by default in this mode too.
-    const rename = screen.getByLabelText(/Rename creators.*campaigns to the master name/i);
+    const rename = screen.getByLabelText(/Rename creators.*UGC deals to the master name/i);
     expect(rename).toBeChecked();
 
     // Submit disabled until a target is chosen.
@@ -207,7 +207,7 @@ describe("AdminCampaignsTab — add to an existing master", () => {
     expect(body).not.toHaveProperty("color");
 
     await waitFor(() => {
-      expect(screen.getByText(/Grouped 1 campaigns into one master\./)).toBeInTheDocument();
+      expect(screen.getByText(/Grouped 1 UGC deals into one master\./)).toBeInTheDocument();
     });
     expect(screen.getByText(/1 empty duplicate archived/)).toBeInTheDocument();
     expect(screen.getByText(/1 skipped — Creator Z: 1 account\(s\) and 2 post\(s\)/)).toBeInTheDocument();

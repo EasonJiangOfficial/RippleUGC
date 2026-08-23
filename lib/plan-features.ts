@@ -69,11 +69,11 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     max: true,
   },
   {
-    feature: "Campaigns",
-    name: "Campaigns",
-    free: `${PLAN_LIMITS.free.campaigns} campaign`,
-    pro: `${PLAN_LIMITS.pro.campaigns} campaigns`,
-    max: `${PLAN_LIMITS.max.campaigns} campaigns`,
+    feature: "UGC Deals",
+    name: "UGC Deals",
+    free: `${PLAN_LIMITS.free.campaigns} UGC deal`,
+    pro: `${PLAN_LIMITS.pro.campaigns} UGC deals`,
+    max: `${PLAN_LIMITS.max.campaigns} UGC deals`,
   },
   {
     feature: "Posts per day",

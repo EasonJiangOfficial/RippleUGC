@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { Card } from "@/components/shadcn/card";
+import { MeaningIcon } from "@/components/ui/MeaningIcon";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -1172,7 +1173,7 @@ export default function PostDetailPage() {
               {/* Time info */}
               <div className="flex flex-wrap items-center gap-4 pt-3 border-t border-themed">
                 <div className="flex items-center gap-2 text-sm text-themed-muted">
-                  <CalendarDays className="w-4 h-4 text-[var(--link)]" />
+                  <MeaningIcon meaning="schedule" icon={CalendarDays} className="w-4 h-4" />
                   <span>Scheduled: {format(new Date(post.scheduledAt), "MMM d, yyyy · h:mm a")}</span>
                 </div>
                 <div className="flex items-center gap-2 text-sm text-themed-muted">
@@ -1382,7 +1383,7 @@ export default function PostDetailPage() {
       {post.revenue && post.revenue.total > 0 && (
         <Card className="p-5">
           <div className="flex items-center gap-2 mb-4">
-            <DollarSign className="w-5 h-5 text-[var(--color-success)]" />
+            <MeaningIcon meaning="money" icon={DollarSign} className="w-5 h-5" />
             <h3 className="text-sm font-semibold text-themed">Estimated Revenue</h3>
           </div>
           {/* CPM column renders only when the deal has a CPM component, so

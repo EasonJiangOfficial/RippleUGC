@@ -37,6 +37,7 @@ import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { PLANNER_OPTIMISTIC_DRAFTS } from "@/lib/feature-flags";
+import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import { EDITOR_HOLD_PHASE } from "@/lib/posts/editor-hold";
 
@@ -133,7 +134,7 @@ export async function POST(req: NextRequest) {
       // 404 as not-found/archived (no enumeration signal). Mirrors POST /api/posts.
       if (!campaign || isOrgRootBrandCampaign(campaign)) {
         return NextResponse.json(
-          { error: "Campaign not found or is archived" },
+          { error: "UGC Deal not found or is archived" },
           { status: 404 },
         );
       }
@@ -162,6 +163,16 @@ export async function POST(req: NextRequest) {
           creativePhase === EDITOR_HOLD_PHASE
             ? "FILMING"
             : (creativePhase ?? "NOT_STARTED"),
+        // ─── Approval defaults ON for a brand-new row (owner directive) ──
+        // THE reason the planner slide-out's toggle used to render OFF: with
+        // PLANNER_OPTIMISTIC_DRAFTS on (it is, by default) this endpoint mints
+        // the row FIRST and the slide-out then opens on an EXISTING post, so it
+        // reads the persisted column — which was NULL, i.e. "off". Writing the
+        // value here is what makes the control and the data agree.
+        //
+        // Written EXPLICITLY, never via a column `@default` — see
+        // NEW_POST_REQUIRE_APPROVAL. Existing NULL rows are untouched.
+        creatorRequireApproval: NEW_POST_REQUIRE_APPROVAL,
         // Explicit sortOrder so drafts never inherit the 0 sentinel from
         // the column default — see lib/planner/sort-order.ts.
         //

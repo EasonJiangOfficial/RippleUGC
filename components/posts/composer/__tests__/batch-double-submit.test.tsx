@@ -286,7 +286,7 @@ const videoFile = (name: string) =>
   new File(["x"], name, { type: "video/mp4" });
 
 /**
- * Plan → Many at once → a second planned video → two finished cuts → submit.
+ * Plan → Many at once → a second planned video → submit.
  *
  * ⚠️ RETARGETED 2026-08-23. The auto-editing toggle that used to select this
  * body is gone: the material step split into `clips` and `finished`, so the
@@ -300,15 +300,12 @@ async function stageTwoFinishedVideos(
   renderComposer();
   await user.click(screen.getByRole("button", { name: /^Plan/ }));
   await user.click(screen.getByRole("button", { name: /^Many at once/ }));
-  await user.click(advance()); // reference → clips
-  // Nobody is asked how many: the batch starts at one and "+ New video" is the
-  // only way it grows.
-  await user.click(screen.getByTestId("batch-organise-new-video"));
-  await user.click(advance()); // clips → finished
-  fireEvent.change(screen.getByTestId("batch-finished-file-input"), {
-    target: { files: [videoFile("one.mp4"), videoFile("two.mp4")] },
-  });
-  await user.click(advance()); // finished → caption
+  // ⛳ THE LIST IS ITS OWN STEP NOW. The batch opens holding one video and
+  // "+ New video" grows it — no count question, no campaign step.
+  await user.click(screen.getByTestId("composer-videos-add"));
+  await user.click(advance()); // videos → clips
+  await user.click(advance()); // clips → reference (nothing goes to an editor)
+  await user.click(advance()); // reference → caption
   await user.click(advance()); // caption → platforms
   await user.click(advance()); // platforms → schedule
   await user.click(advance()); // submit

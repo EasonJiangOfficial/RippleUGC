@@ -42,7 +42,7 @@ export async function GET(req: NextRequest) {
     select: { id: true, brandId: true, userId: true, masterCampaignId: true },
   });
   if (!campaign) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
   // Impersonation scope (TENANT-BOUND): tag assignments are the acting user's
@@ -51,7 +51,7 @@ export async function GET(req: NextRequest) {
   // (`scopeOrgId`) — never a campaign M owns under another brand. 404 (this
   // route's not-owned style). No-op off-impersonation → self-access byte-identical.
   if (impersonating && !(await sessionControlsCampaign(scopeOrgId!, campaign))) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
   const assignments = await listCampaignTagAssignments(userId!, parsed.data.campaignId);
