@@ -8,12 +8,17 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { recordAlertMock } = vi.hoisted(() => ({
+const { recordAlertMock, noteAlertRecoveryMock } = vi.hoisted(() => ({
   recordAlertMock: vi.fn(),
+  noteAlertRecoveryMock: vi.fn(),
 }));
 
 vi.mock("../record", () => ({
   recordAlert: recordAlertMock,
+}));
+
+vi.mock("../recovery", () => ({
+  noteAlertRecovery: noteAlertRecoveryMock,
 }));
 
 // Imports after vi.mock
@@ -427,5 +432,119 @@ describe("withRouteAlerts", () => {
     const resp = await wrapped("hello", 7);
     expect(handler).toHaveBeenCalledWith("hello", 7);
     expect(await resp.text()).toBe("hello-7");
+  });
+});
+
+// ─── The CLOSE half — see lib/alerts/recovery.ts ────────────────────────────
+// Every wrapper that files an alert on failure must file the paired recovery
+// on success, at the SAME seam. That symmetry is the whole point: 263
+// recordAlert call sites against 14 resolveAlert call sites is how the error
+// board filled with conditions that ended weeks ago.
+
+describe("wrappers close what they open", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    recordAlertMock.mockResolvedValue(undefined);
+    noteAlertRecoveryMock.mockResolvedValue(0);
+  });
+
+  it("withWorkerAlerts notes recovery for its own code on success", async () => {
+    const wrapped = withWorkerAlerts(
+      { source: ALERT_SOURCES.DRIVE_WATCH, code: ALERT_CODES.WORKER_JOB_FAILED },
+      (async () => "done") as unknown as (
+        job: import("bullmq").Job<unknown>,
+      ) => Promise<string>,
+    );
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await wrapped(makeJob() as any);
+
+    expect(noteAlertRecoveryMock).toHaveBeenCalledWith({
+      source: ALERT_SOURCES.DRIVE_WATCH,
+      code: ALERT_CODES.WORKER_JOB_FAILED,
+    });
+  });
+
+  it("withWorkerAlerts defaults the recovery code to the one its catch block uses", async () => {
+    const wrapped = withWorkerAlerts(
+      { source: ALERT_SOURCES.DRIVE_WATCH },
+      (async () => "done") as unknown as (
+        job: import("bullmq").Job<unknown>,
+      ) => Promise<string>,
+    );
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await wrapped(makeJob() as any);
+
+    expect(noteAlertRecoveryMock).toHaveBeenCalledWith({
+      source: ALERT_SOURCES.DRIVE_WATCH,
+      code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+    });
+  });
+
+  it("withWorkerAlerts notes NO recovery when the processor throws", async () => {
+    const wrapped = withWorkerAlerts(
+      { source: ALERT_SOURCES.DRIVE_WATCH },
+      (async () => {
+        throw new Error("boom");
+      }) as unknown as (job: import("bullmq").Job<unknown>) => Promise<unknown>,
+    );
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await expect(wrapped(makeJob() as any)).rejects.toThrow("boom");
+    expect(noteAlertRecoveryMock).not.toHaveBeenCalled();
+  });
+
+  it("attachWorkerEventAlerts closes WORKER_JOB_FAILED + WORKER_STALLED on `completed`", () => {
+    const listeners: Record<string, (...args: unknown[]) => void> = {};
+    const on = vi.fn((event: string, fn: (...args: unknown[]) => void) => {
+      listeners[event] = fn;
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    attachWorkerEventAlerts({ on } as any, ALERT_SOURCES.EMAIL_OUTBOX);
+
+    expect(listeners.completed).toBeTypeOf("function");
+    listeners.completed();
+
+    const codes = noteAlertRecoveryMock.mock.calls.map((c) => c[0].code);
+    expect(codes).toEqual([
+      ALERT_CODES.WORKER_JOB_FAILED,
+      ALERT_CODES.WORKER_STALLED,
+      ALERT_CODES.WORKER_UNHANDLED_ERROR,
+    ]);
+  });
+
+  it("attachWorkerEventAlerts does NOT close WORKER_JOB_FAILED it never opens (skipFailedAlert)", () => {
+    const listeners: Record<string, (...args: unknown[]) => void> = {};
+    const on = vi.fn((event: string, fn: (...args: unknown[]) => void) => {
+      listeners[event] = fn;
+    });
+    attachWorkerEventAlerts(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      { on } as any,
+      ALERT_SOURCES.SCRAPE_CREATOR,
+      { skipFailedAlert: true },
+    );
+    listeners.completed();
+
+    const codes = noteAlertRecoveryMock.mock.calls.map((c) => c[0].code);
+    expect(codes).toEqual([
+      ALERT_CODES.WORKER_STALLED,
+      ALERT_CODES.WORKER_UNHANDLED_ERROR,
+    ]);
+  });
+
+  it("withRouteAlerts notes recovery on a 2xx but not on a handler-returned 500", async () => {
+    const ok = withRouteAlerts(
+      { source: ALERT_SOURCES.API_REFERENCE_ATTACH },
+      async () => new Response("ok", { status: 200 }),
+    );
+    await ok();
+    expect(noteAlertRecoveryMock).toHaveBeenCalledTimes(1);
+
+    noteAlertRecoveryMock.mockClear();
+    const bad = withRouteAlerts(
+      { source: ALERT_SOURCES.API_REFERENCE_ATTACH },
+      async () => new Response("nope", { status: 500 }),
+    );
+    await bad();
+    expect(noteAlertRecoveryMock).not.toHaveBeenCalled();
   });
 });

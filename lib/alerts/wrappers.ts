@@ -28,6 +28,7 @@
 import type { Worker, Job } from "bullmq";
 import { NextResponse } from "next/server";
 import { recordAlert } from "./record";
+import { noteAlertRecovery } from "./recovery";
 import {
   ALERT_CODES,
   type AlertCode,
@@ -59,9 +60,18 @@ export function withWorkerAlerts<TData, TReturn>(
   options: WithWorkerAlertsOptions<TData>,
   processor: (job: Job<TData>) => Promise<TReturn>,
 ): (job: Job<TData>) => Promise<TReturn> {
+  const successCode = options.code ?? ALERT_CODES.WORKER_UNHANDLED_ERROR;
   return async (job: Job<TData>): Promise<TReturn> => {
     try {
-      return await processor(job);
+      const result = await processor(job);
+      // The CLOSE half — see lib/alerts/recovery.ts. This job just proved the
+      // exact (source, code) path the catch below files under still works, so
+      // if that row has ALSO been quiet long enough it is retired. Only the
+      // wrapper's own code is closed, never a `mapError` code: those are
+      // per-entity classes where one entity succeeding says nothing about the
+      // one that failed.
+      void noteAlertRecovery({ source: options.source, code: successCode });
+      return result;
     } catch (err) {
       const mapped = options.mapError?.(err, job);
       await recordAlert({
@@ -143,6 +153,26 @@ export function attachWorkerEventAlerts(
     });
   }
 
+  // Symmetric close for the two event-sourced alerts above: a completed job is
+  // direct evidence both that the queue drains (WORKER_STALLED) and that the
+  // processor finishes (WORKER_JOB_FAILED). WORKER_JOB_FAILED is only closed
+  // when this wiring is the thing that opens it.
+  worker.on("completed", () => {
+    if (!options.skipFailedAlert) {
+      void noteAlertRecovery({ source, code: ALERT_CODES.WORKER_JOB_FAILED });
+    }
+    void noteAlertRecovery({ source, code: ALERT_CODES.WORKER_STALLED });
+    // WORKER_UNHANDLED_ERROR is what these workers' own processor catch blocks
+    // file (`withWorkerAlerts` has no production call site yet), and it is
+    // consistently the twin of the WORKER_JOB_FAILED row above — drive-watch
+    // carried 329 occurrences of each. Same evidence, same seam: a completed
+    // job proves the processor path runs to the end.
+    void noteAlertRecovery({
+      source,
+      code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+    });
+  });
+
   worker.on("stalled", (jobId) => {
     void recordAlert({
       severity: "WARN",
@@ -194,9 +224,16 @@ export function withRouteAlerts<Args extends unknown[]>(
   options: WithRouteAlertsOptions,
   handler: RouteHandler<Args>,
 ): RouteHandler<Args> {
+  const successCode = options.code ?? ALERT_CODES.ROUTE_UNHANDLED_ERROR;
   return async (...args: Args): Promise<Response> => {
     try {
-      return await handler(...args);
+      const res = await handler(...args);
+      // Only a 2xx is evidence. A handler that returns its own 4xx/5xx has
+      // NOT demonstrated the failing path recovered.
+      if (res.ok) {
+        void noteAlertRecovery({ source: options.source, code: successCode });
+      }
+      return res;
     } catch (err) {
       await recordAlert({
         severity: options.severity ?? "ERROR",

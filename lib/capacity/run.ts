@@ -19,7 +19,7 @@
  * + recordAlert (never crashing the worker).
  */
 import { prisma } from "@/lib/prisma";
-import { recordAlert } from "@/lib/alerts/record";
+import { recordAlert, resolveAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { providerLimits, type ProviderLimit } from "./limits";
 import { collectAll } from "./collectors";
@@ -81,6 +81,17 @@ export async function runCapacityCheck(
 
     // 6. Mirror into System Health (best-effort; never blocks the run).
     await fileCapacitySystemAlert(findings, summary).catch(() => {});
+  } else {
+    // The paired CLOSE. This run re-evaluated every provider against its limit
+    // and found nothing actionable, so the condition the alert describes is
+    // now demonstrably false — not merely quiet. That is stronger evidence
+    // than any staleness timer, so it closes the row outright (a later
+    // near-limit run reopens it as a fresh incident via recordAlert's
+    // ON CONFLICT). Best-effort, exactly like the record above.
+    await resolveAlert({
+      source: ALERT_SOURCES.CRON_CAPACITY_CHECK,
+      code: ALERT_CODES.CAPACITY_NEAR_LIMIT,
+    }).catch(() => {});
   }
 
   return {

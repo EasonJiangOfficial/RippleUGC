@@ -28,6 +28,7 @@ const mockResolveAlert = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/alerts/record", () => ({
   recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
   resolveAlert: (...a: unknown[]) => mockResolveAlert(...a),
+  resolveAlertClass: vi.fn().mockResolvedValue(0),
 }));
 
 import {
