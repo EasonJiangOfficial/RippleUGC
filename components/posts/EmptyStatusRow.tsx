@@ -1,19 +1,24 @@
 "use client";
 
 /**
- * EmptyStatusRow — the planner's "Add row" affordance, rendered inside the
+ * EmptyStatusRow — the planner's "add a video" affordance, rendered inside the
  * section whose rows it adds to. (Component name retained for legacy import
  * sites; it used to live inside PostStatus sections.)
  *
  * Two variants:
- *   1. `variant="empty"` — section is empty. Reads "Add your first row".
- *   2. `variant="footer"` — section has rows. Reads "Add row".
+ *   1. `variant="empty"` — section is empty. Reads "Plan your first video".
+ *   2. `variant="footer"` — section has rows. Reads "Add a video".
  *
- * WHY "row" AND NOT "post" (2026-08-09). The owner asked for this control by
- * name — "on the planner page what happened to add row button" — and a
- * planner row is not yet a post: it has no video and no targets, and it is
- * only a post once it is filled in. Naming the button after the thing it
- * actually creates is also what makes it findable.
+ * COPY HISTORY — "row" WAS the label, and is not any more.
+ *   2026-08-09: labelled "Add row". The owner asked for the control by that
+ *   name ("on the planner page what happened to add row button"), and the
+ *   argument was that a planner row is not yet a post — no video, no targets
+ *   — so naming the button after the thing it creates made it findable.
+ *   2026-08-23 — REVERSED by the owner: "you use the language 'new row' but
+ *   no one knows what a row is". "row" is our word for the record, not the
+ *   creator's word for the work. A creator plans VIDEOS. The internal names
+ *   below (component, props, testids) still say row on purpose; only the
+ *   words a creator reads changed.
  *
  * Click invokes onAdd(); copy is generic because the slideout doesn't
  * accept a phase prefill (new rows always land in NOT_STARTED).
@@ -54,15 +59,15 @@ export function emptyStatusRowLabel(
   _phase: CreativePhase,
   variant: EmptyStatusRowVariant,
 ): string {
-  if (variant === "empty") return "Add your first row";
-  return "Add row";
+  if (variant === "empty") return "Plan your first video";
+  return "Add a video";
 }
 
 export function emptyStatusRowAriaLabel(
   phase: CreativePhase,
   sectionLabel?: string,
 ): string {
-  return `Add row in ${sectionLabel ?? PHASE_PILL_STYLES[phase].label} section`;
+  return `Add a video in ${sectionLabel ?? PHASE_PILL_STYLES[phase].label} section`;
 }
 
 export function EmptyStatusRow({

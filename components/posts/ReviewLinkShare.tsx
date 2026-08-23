@@ -605,8 +605,8 @@ export function ReviewLinkShare({
         </span>
         {!compact && (
           <p className="text-xs text-themed-dim">
-            A reviewer link is created automatically when a video is attached to
-            this row. This one hasn&apos;t been given one yet.
+            A reviewer link is created automatically when a video is attached.
+            This one hasn&apos;t been given one yet.
           </p>
         )}
         {!compact && regenerate}

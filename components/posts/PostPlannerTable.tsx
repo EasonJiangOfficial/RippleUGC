@@ -1462,7 +1462,7 @@ export function PostPlannerTable({
             ? coerceCreativePhase(overForPhase.creativePhase)
             : fromPhase;
         if (targetPhase !== fromPhase) {
-          toast.info("Open the row to change its phase.");
+          toast.info("Open the video to change its phase.");
           return;
         }
       }
@@ -2014,7 +2014,7 @@ export function PostPlannerTable({
             typeof (body as { error: unknown }).error === "string" &&
             (body as { error: string }).error.trim()
               ? (body as { error: string }).error
-              : "Couldn't add a draft row.";
+              : "Couldn't add a video.";
           toast.error(serverMessage);
           return;
         }
@@ -2061,7 +2061,7 @@ export function PostPlannerTable({
         toast.error(
           err instanceof Error
             ? err.message
-            : "Network error: couldn't add a draft row.",
+            : "Network error: couldn't add a video.",
         );
       } finally {
         // Always release the click guard — even on error paths — so the
@@ -2828,10 +2828,12 @@ function BrandTable({
                   utility loses to `space-y-*`, which also writes margin-top) and
                   `py-0.5` takes the control itself from 30px to 22px.
 
-                  COPY: "New page" was Notion's noun, not ours. This creates a
-                  planner ROW — no video, no targets — which is the same thing
-                  the flat view's "Add row" makes, and `EmptyStatusRow`'s own
-                  docblock already argues why "row" is the honest word. */}
+                  COPY: "New page" was Notion's noun, not ours, and "New row"
+                  (which replaced it) was ours and not the creator's — owner,
+                  2026-08-23: "no one knows what a row is". This creates the
+                  same planner row the flat view's control makes; the LABEL now
+                  says what the creator gets. See `EmptyStatusRow`'s docblock
+                  for the full copy history. */}
               <button
                 type="button"
                 onClick={(e) => {
@@ -2841,7 +2843,7 @@ function BrandTable({
                 className="!mt-1 w-full flex min-h-11 sm:min-h-0 items-center justify-start gap-1.5 px-3 py-0.5 text-[12px] text-themed-dim hover:text-[var(--link)] hover:bg-[var(--surface-hover)] transition-colors rounded-md"
               >
                 <Plus className="w-3.5 h-3.5" />
-                New row
+                New video
               </button>
             </div>
           </motion.div>
