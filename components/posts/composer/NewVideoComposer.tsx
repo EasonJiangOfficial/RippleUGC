@@ -124,22 +124,13 @@ import {
   type BatchQueueItem,
 } from "@/components/posts/composer/BatchVideoQueue";
 import { BatchResults } from "@/components/posts/composer/BatchResults";
-import {
-  BatchFinishedScreen,
-  type FinishedPick,
-} from "@/components/posts/composer/BatchFinishedScreen";
-import {
-  evaluateBatchPlan,
-  MAX_BATCH_ITEMS,
-  newBatchRunId,
-  type BatchPlanGate,
-  type BatchSource,
-} from "@/lib/planner/batch-plan";
-import { resolveItemSource } from "@/lib/planner/batch-plan-run";
+import { VideosStep } from "@/components/posts/composer/VideosStep";
+import { newBatchRunId } from "@/lib/planner/batch-plan";
 import {
   assignMaterial,
   dropMaterial,
   MAX_BATCH_HANDOFF_ITEMS,
+  MAX_MATERIAL_VIDEOS,
   newMaterialVideo,
   removeMaterialVideo,
   type MaterialVideo,
@@ -333,10 +324,6 @@ export function NewVideoComposer({
    * posting-paused gate are the same code on both answers.
    */
   const [countFor, setCountFor] = useState<ComposerPath | null>(null);
-  /** True once "Many at once" has been pressed on the PLAN count screen and the
-   *  number question has replaced the two cards. */
-  const [countPending, setCountPending] = useState(false);
-  const [plannedCount, setPlannedCount] = useState(3);
   const [batch, setBatch] = useState(false);
 
   /**
@@ -447,17 +434,6 @@ export function NewVideoComposer({
   const pinnedTimesRef = useRef<Set<string>>(new Set());
 
   /**
-   * THE FINISHED CUTS, keyed by the planned video they belong to.
-   *
-   * A map rather than a list because the VIDEOS are the list: `board` is
-   * canonical and shared with the clips step, so a finished cut is an
-   * attribute of a video, exactly as its clips are.
-   */
-  const [finishedById, setFinishedById] = useState<
-    Readonly<Record<string, FinishedPick>>
-  >({});
-
-  /**
    * ⛳ THE BATCH'S IDENTITY, MINTED ONCE AND NEVER CHANGED.
    *
    * With each item's `ref` it forms `(userId, flow, batchRunId, ref)` — the
@@ -470,11 +446,6 @@ export function NewVideoComposer({
    * `resetAll` clears it, which is correct: that is a different batch.
    */
   const batchRunIdRef = useRef<string>("");
-
-  const [planSource, setPlanSource] = useState<BatchSource>("upload");
-  const [folderUrl, setFolderUrl] = useState("");
-  const [scanning, setScanning] = useState(false);
-  const [scanError, setScanError] = useState("");
 
   /**
    * THE POST BATCH — finished videos, one post each.
@@ -574,9 +545,26 @@ export function NewVideoComposer({
    * default from the campaign step. One function, so no site can read the
    * default where the override was meant.
    */
+  /**
+   * The UGC deal a planned video is on.
+   *
+   * ⚠️ NO BATCH-WIDE DEFAULT ANY MORE. Owner: *"it shouldnt make me select a
+   * campaign for the first step becuase each video can be a different ugc
+   * deal"*. On a batch each row answers for itself and an unanswered row means
+   * NO DEAL — never a guess, because the deal decides which accounts the video
+   * may reach and which hashtags it carries, so a wrong one is worse than none.
+   *
+   * ⛳ THE ONE EXCEPTION IS NOT A GUESS. A creator with exactly one deal has
+   * nothing to choose between, and the same "a picker with one option is a
+   * speed bump" rule that drops the campaign step for them applies per video.
+   *
+   * On a SINGLE video `campaignId` is the campaign step's own answer.
+   */
   const campaignForRef = useCallback(
-    (ref: string) => campaignByRef[ref] ?? campaignId,
-    [campaignByRef, campaignId],
+    (ref: string) =>
+      campaignByRef[ref] ??
+      (batch ? (campaigns.length === 1 ? campaigns[0]!.id : "") : campaignId),
+    [batch, campaignByRef, campaignId, campaigns],
   );
 
   /**
@@ -802,8 +790,12 @@ export function NewVideoComposer({
           clipsAccess.hasAssignedEditor,
           clipsAccess.autoEditingEnabled,
         ),
+      // Swaps the `campaign` step for the `videos` step — see
+      // `ComposerFlowOptions.batch`.
+      batch,
     }),
     [
+      batch,
       campaigns.length,
       clipsAccess.status,
       clipsAccess.hasAssignedEditor,
@@ -832,10 +824,19 @@ export function NewVideoComposer({
    * same things and quotes the same sentences. Rebuilding that arithmetic for
    * "the other kind of batch" is how two batches end up with two refusal rules.
    */
+  /**
+   * ⛳ ONE LIST FOR BOTH PATHS. The `videos` step owns `board`, and a Post
+   * video's file is an attribute of a board entry keyed by its id — so the
+   * gate, the schedule and the results all count the same things whichever
+   * path they came from.
+   */
   const batchVideos = useMemo<readonly MaterialVideo[]>(
     () =>
       path === "post"
-        ? queue.map((q) => ({ id: q.key, materialPaths: [q.key] }))
+        ? board.map((v) => ({
+            id: v.id,
+            materialPaths: queue.find((q) => q.key === v.id) ? [v.id] : [],
+          }))
         : board,
     [path, queue, board],
   );
@@ -933,49 +934,6 @@ export function NewVideoComposer({
   );
 
   /**
-   * The day cap for the finished-video half of the batch, in the shape
-   * `evaluateBatchPlan` wants.
-   *
-   * Read off the SAME `useSendClipsAccess` fetch every other allowance on this
-   * surface reads, rather than a second endpoint: one number, one door. `null`
-   * while it is in flight, which is `GATE_UNKNOWN` and fails CLOSED — the panel
-   * offers no run button until it knows.
-   */
-  const planBatchGate = useMemo<BatchPlanGate | null>(
-    () =>
-      clipsAccess.status === "ready"
-        ? { remainingPostsToday: clipsAccess.remainingPostsToday }
-        : null,
-    [clipsAccess.status, clipsAccess.remainingPostsToday],
-  );
-
-  /** An upload that is still running, or one that never landed. */
-  const queueUploading = queue.some((q) => q.progress !== null);
-  const queueBroken = queue.some((q) => q.progress === null && !q.videoId);
-
-  /**
-   * The finished-video half's own refusal, from the rule the retired third card
-   * already used. A different ceiling (`MAX_BATCH_ITEMS`, 50) because a row
-   * carrying a finished cut sends nothing to an editor: the 10-video bound
-   * exists for the editor's sake and does not apply here.
-   */
-  const planOffer = useMemo(
-    () =>
-      evaluateBatchPlan(
-        planBatchGate,
-        // ⛳ ONLY A ROW THAT CARRIES A VIDEO COSTS QUOTA. `countPostsCreatedToday`
-        // counts rows with a non-null `videoId`, so a row staged with nothing
-        // attached is free — and it has to stay free, or planning an empty
-        // week would be refused by a cap it never consumes.
-        // ⛳ THE BOARD IS THE BATCH. Every planned video is one item whether
-        // or not a finished cut is attached to it, because the count screen
-        // made it, not an upload.
-        board.map((v) => ({ ref: v.id, hasVideo: Boolean(finishedById[v.id]) })),
-      ),
-    [planBatchGate, board, finishedById],
-  );
-
-  /**
    * ⛳ THE WHOLE BATCH, REFUSED AS ONE THING, BEFORE ANYTHING IS CREATED.
    *
    * One sentence, shown next to the control it blocks. Never N-1 refusals after
@@ -990,6 +948,10 @@ export function NewVideoComposer({
    * refusal shown on the wrong screen says "take some clips out" to someone
    * looking at a list of finished videos.
    */
+  /** An upload that is still running, or one that never landed. */
+  const queueUploading = queue.some((q) => q.progress !== null);
+  const queueBroken = queue.some((q) => q.progress === null && !q.videoId);
+
   /** The POST batch, on its `video` step. Still requires a file: a post with
    *  nothing in it can never publish, which is not the same as a PLAN with
    *  nothing in it yet. */
@@ -1000,6 +962,20 @@ export function NewVideoComposer({
         ? batchOffer.detail
         : batchOffer.videoCount === 0
           ? "Add at least one video."
+          : // ⛳ POST CANNOT PUBLISH NOTHING. Every video on the list has to
+            // carry a file, and the ones that do not are NAMED rather than
+            // counted, so the fix is a specific one. On Plan an empty video is
+            // the whole point and nothing like this exists.
+            board.some((v) => !queue.find((q) => q.key === v.id))
+            ? (() => {
+                const gaps = board
+                  .map((v, i) => ({ v, i }))
+                  .filter(({ v }) => !queue.find((q) => q.key === v.id))
+                  .map(({ i }) => `Video ${i + 1}`);
+                const which =
+                  gaps.length <= 3 ? gaps.join(", ") : `${gaps.length} videos`;
+                return `${which} ${gaps.length === 1 ? "has" : "have"} no video file yet. Add ${gaps.length === 1 ? "it" : "them"}, or take ${gaps.length === 1 ? "it" : "them"} off the list.`;
+              })()
           : (batchOffer.blocked?.detail ??
             (queueUploading
               ? "Wait for the uploads to finish."
@@ -1023,15 +999,6 @@ export function NewVideoComposer({
         ? batchOffer.detail
         : (batchOffer.blocked?.detail ?? null);
 
-  /** The finished step's refusal: the item ceiling and the day cap, nothing
-   *  about emptiness. */
-  const finishedBlocked: string | null =
-    !batch || path !== "plan"
-      ? null
-      : !planOffer.offered
-        ? planOffer.detail
-        : (planOffer.blocked?.detail ?? null);
-
   const batchItems = useMemo(() => {
     if (path === "post") {
       return queue.map((q) => ({
@@ -1039,12 +1006,6 @@ export function NewVideoComposer({
         label: q.filename,
         videoId: q.videoId,
         files: [] as readonly File[],
-        // Declared so all three branches are ONE shape, as the note below
-        // promises. A Post batch is finished videos by definition, so it never
-        // carries a tray source.
-        source: undefined as BatchSource | undefined,
-        file: undefined as File | undefined,
-        driveFileId: undefined as string | undefined,
       }));
     }
     // ⛳ ONE PLANNED VIDEO, BOTH KINDS OF MATERIAL. The board is the batch, and
@@ -1055,7 +1016,6 @@ export function NewVideoComposer({
     // step forked by a toggle never could.
     const fileByPath = new Map(staged.map((m) => [m.storagePath, m.file]));
     return board.map((v, i) => {
-      const cut = finishedById[v.id];
       return {
         ref: v.id,
         label: `Video ${i + 1}`,
@@ -1063,12 +1023,9 @@ export function NewVideoComposer({
         files: v.materialPaths
           .map((pth) => fileByPath.get(pth))
           .filter((f): f is File => Boolean(f)),
-        source: cut?.source,
-        file: cut?.file,
-        driveFileId: cut?.driveFileId,
       };
     });
-  }, [path, queue, staged, board, finishedById]);
+  }, [path, queue, staged, board]);
 
   /** Every planned video carries a real time. A cleared box is the only way
    *  this is false, and it is a real reason to hold the batch. */
@@ -1361,15 +1318,10 @@ export function NewVideoComposer({
     setYoutubeByAccount({});
     setInstagramByAccount({});
     setCountFor(null);
-    setCountPending(false);
-    setPlannedCount(3);
     setBatch(false);
     setQueue([]);
     setStaged([]);
     setBoard([]);
-    // The finished cuts go with the videos they were on.
-    setFinishedById({});
-    setPlanSource("upload");
     // Back to ON, because that is the DEFAULT and not the last answer: a
     // creator who switched auto editing off for one batch is not switching it
     // off for every batch after it.
@@ -1380,8 +1332,6 @@ export function NewVideoComposer({
     setPickerForRef(null);
     setTimesByRef({});
     pinnedTimesRef.current = new Set();
-    setFolderUrl("");
-    setScanError("");
     setGapHours(24);
     setOutcomes(null);
     // ⛳ A FRESH BATCH IS A FRESH IDENTITY. Every staged item is gone, so the
@@ -1436,21 +1386,43 @@ export function NewVideoComposer({
     [],
   );
 
+  /**
+   * ⛳ FILES FILL THE PLANNED VIDEOS, THEY DO NOT CREATE THEM.
+   *
+   * The `videos` step owns the list on BOTH paths now, so a Post file attaches
+   * to a video that already exists — the same rule the Plan side uses for
+   * clips, so one mental model covers both.
+   *
+   * ⚠️ EXTRA FILES STILL ADD VIDEOS, and that is deliberate. "Drop ten files,
+   * get ten posts" is the whole ergonomics of a Post batch, and forcing ten
+   * clicks on the previous step before ten drops would be a step tax with no
+   * gain. Files past the last empty slot extend the list, exactly as the
+   * retired finished-video tray did.
+   */
   const addQueueFiles = useCallback(
     (files: readonly File[]) => {
       // The cap is the batch gate's own, so the queue can never build a batch
       // `evaluateBatchHandoff` would then refuse for a reason the creator
       // watched themselves create.
-      const room = MAX_BATCH_HANDOFF_ITEMS - queue.length;
+      const filled = new Set(queue.map((q) => q.key));
+      const free = board.filter((v) => !filled.has(v.id)).map((v) => v.id);
+      const room = MAX_MATERIAL_VIDEOS - queue.length;
       if (room <= 0) return;
       if (files.length > room) {
         toast.error(
-          `One batch carries at most ${MAX_BATCH_HANDOFF_ITEMS} videos. The first ${room} went in.`,
+          `One batch carries at most ${MAX_MATERIAL_VIDEOS} videos. The first ${room} went in.`,
         );
       }
-      for (const file of files.slice(0, room)) {
-        stagedKeyRef.current += 1;
-        const key = `queued-${stagedKeyRef.current}`;
+      let board2 = board;
+      const chosen = files.slice(0, room);
+      for (let i = 0; i < chosen.length; i += 1) {
+        const file = chosen[i]!;
+        let key = free[i];
+        if (!key) {
+          const made = newMaterialVideo(board2);
+          board2 = [...board2, made];
+          key = made.id;
+        }
         setQueue((prev) => [
           ...prev,
           {
@@ -1483,8 +1455,9 @@ export function NewVideoComposer({
           }
         })();
       }
+      setBoard(board2);
     },
-    [patchQueue, queue.length, toast],
+    [board, patchQueue, queue, toast],
   );
 
   const removeQueueItem = useCallback(
@@ -1543,135 +1516,29 @@ export function NewVideoComposer({
    *
    * ⚠️ NEVER DOWN TO ZERO, and that is what keeps Continue unblocked. The
    * board is the batch, so an empty board is a batch of nothing — the exact
-   * state the count screen exists to make impossible. The organiser disables
-   * the control at one rather than letting it happen and then refusing the
-   * step, because a gate you can walk into is worse than a control you cannot
-   * press. Its finished cut goes with it: the video is gone.
+   * state the `videos` step exists to make impossible. The control is hidden
+   * at one rather than letting it happen and then refusing the step: a gate
+   * you can walk into is worse than a control you cannot press.
+   *
+   * ⛳ EVERYTHING THE VIDEO OWNED GOES WITH IT. Its UGC deal, its reference,
+   * its scheduled time and its pinned-time flag are all keyed by this id, and
+   * a downstream step renders one block per BOARD entry — so a leftover here
+   * would be an orphan no screen could show and no creator could delete. Its
+   * clips are returned to the pile rather than binned (`removeMaterialVideo`),
+   * because losing footage to a mis-click is the worse failure.
    */
   const removeBoardVideo = useCallback(
     (videoId: string) =>
       setBoard((prev) => {
         if (prev.length <= 1) return prev;
-        setFinishedById(({ [videoId]: _gone, ...rest }) => rest);
+        setCampaignByRef(({ [videoId]: _c, ...rest }) => rest);
+        setReferenceByRef(({ [videoId]: _r, ...rest }) => rest);
+        setTimesByRef(({ [videoId]: _t, ...rest }) => rest);
+        pinnedTimesRef.current.delete(videoId);
         return removeMaterialVideo(prev, videoId);
       }),
     [],
   );
-
-  // ─── Batch: the finished cuts ─────────────────────────────────────────────
-
-  /**
-   * Fill the planned videos that have nothing on them yet, IN ORDER.
-   *
-   * ⛳ FILES DO NOT MAKE VIDEOS ANY MORE, they land on videos that already
-   * exist. Extra files past the last empty video plan MORE videos rather than
-   * being dropped: a creator who picked eight cuts for a plan of three meant
-   * eight, and silently discarding five is the failure this deliberately
-   * avoids. The ceiling is enforced as ONE refusal on this step instead
-   * (`finishedBlocked`), where the fix is.
-   */
-  const attachFinished = useCallback(
-    (picks: readonly FinishedPick[]) => {
-      if (picks.length === 0) return;
-      let nextBoard = board;
-      const nextFinished = { ...finishedById };
-      for (const pick of picks) {
-        // ⛳ SKIPS A VIDEO THAT ALREADY HAS CLIPS ON IT. That one is going to
-        // the editor to be cut; it is not an empty slot waiting for a finished
-        // file, and dropping a cut on top of it would give one video both jobs.
-        let target = nextBoard.find(
-          (v) => !nextFinished[v.id] && v.materialPaths.length === 0,
-        );
-        if (!target) {
-          target = newMaterialVideo(nextBoard);
-          nextBoard = [...nextBoard, target];
-        }
-        nextFinished[target.id] = pick;
-      }
-      setBoard(nextBoard);
-      setFinishedById(nextFinished);
-    },
-    [board, finishedById],
-  );
-
-  const addFinishedFiles = useCallback(
-    (files: FileList | null) => {
-      if (!files || files.length === 0) return;
-      attachFinished(
-        Array.from(files).map((file) => ({
-          source: "upload" as const,
-          filename: file.name,
-          file,
-        })),
-      );
-    },
-    [attachFinished],
-  );
-
-  /** Take the cut off this video. The video stays planned — that is the whole
-   *  difference between this step and a tray of files. */
-  const clearFinished = useCallback(
-    (videoId: string) =>
-      setFinishedById(({ [videoId]: _gone, ...rest }) => rest),
-    [],
-  );
-
-  /**
-   * ONE-TIME Drive folder scan — not the watched folder, which lives in
-   * Accounts. Kept through the two-step split so the capability survives.
-   */
-  const scanFolder = useCallback(async () => {
-    setScanError("");
-    setScanning(true);
-    try {
-      const res = await fetch("/api/videos/from-drive-folder", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ folderUrl }),
-      });
-      const body = (await res.json().catch(() => ({}))) as {
-        files?: { id: string; name: string }[];
-        truncated?: boolean;
-        error?: unknown;
-      };
-      if (!res.ok) {
-        setScanError(
-          typeof body.error === "string"
-            ? body.error
-            : "Couldn't read that folder. Make sure it is shared with anyone who has the link.",
-        );
-        return;
-      }
-      const found = body.files ?? [];
-      if (found.length === 0) {
-        setScanError("No videos in that folder.");
-        return;
-      }
-      // ⚠️ THE SCAN IS CAPPED AND A HAND-PICKED UPLOAD IS NOT. 51 files chosen
-      // one by one is a mistake worth naming; a shared folder holding 300 cuts
-      // is not a mistake, it is a folder.
-      attachFinished(
-        found.slice(0, MAX_BATCH_ITEMS).map((f) => ({
-          source: "drive" as const,
-          filename: f.name,
-          driveFileId: f.id,
-        })),
-      );
-      if (body.truncated) {
-        toast.warning(
-          "That folder is very large, so only the first pages were read.",
-        );
-      } else if (found.length > MAX_BATCH_ITEMS) {
-        toast.warning(
-          `That folder has ${found.length} videos. The first ${MAX_BATCH_ITEMS} were used.`,
-        );
-      }
-    } catch {
-      setScanError("Network error reading that folder.");
-    } finally {
-      setScanning(false);
-    }
-  }, [attachFinished, folderUrl, toast]);
 
   // ─── Batch: the run ───────────────────────────────────────────────────────
 
@@ -1835,53 +1702,16 @@ export function NewVideoComposer({
       item: {
         readonly ref: string;
         readonly files: readonly File[];
-        readonly source?: BatchSource;
-        readonly file?: File;
-        readonly driveFileId?: string;
       },
       at: Date,
     ): Promise<BatchHandoffOutcome> => {
       /**
-       * ⛳ SOURCE FIRST, ROW SECOND — the finished-video branch only.
-       *
-       * A row is committed the moment `POST /api/posts/draft` answers, and from
-       * there this function may never report `failed` again. So a finished cut
-       * has to become a `videoId` BEFORE the row exists: an upload that dies
-       * after the row was minted would otherwise leave an empty planner row
-       * with no way to report it as a failure. This is the same phase order the
-       * retired third card used, and the same shared resolver, so an upload and
-       * a Drive import behave identically here and there.
+       * ⚠️ NO "SOURCE FIRST" PHASE ANY MORE — removed 2026-08-23 with the
+       * finished-video step. A Plan row never carries a finished cut now
+       * (*"this shouldnt be on planning flow otherwise the creator would just
+       * choose posting flow"*), so there is nothing to upload before the row
+       * exists and the first thing that happens is the claim.
        */
-      let finishedVideoId: string | null = null;
-      if (item.source) {
-        const sourced = await resolveItemSource(
-          { source: item.source, file: item.file, driveFileId: item.driveFileId },
-          {
-            uploadVideo: (file, onProgress, signal) =>
-              uploadVideoFile(file, { onProgress, signal }),
-            fetch: (...a: Parameters<typeof fetch>) => fetch(...a),
-            isCancelled: isUploadCancelled,
-          },
-          () => {},
-          undefined,
-        );
-        if (!sourced.ok) {
-          return {
-            ref: item.ref,
-            status: "failed",
-            phase: "upload",
-            code:
-              sourced.code === "RATE_LIMITED"
-                ? "RATE_LIMITED"
-                : sourced.code === "CANCELLED"
-                  ? "CANCELLED"
-                  : "UPLOAD_FAILED",
-            message: sourced.message,
-          };
-        }
-        finishedVideoId = sourced.videoId;
-      }
-
       let id: string;
       try {
         /**
@@ -1922,13 +1752,9 @@ export function NewVideoComposer({
                 // creation so the row is scoped from the moment it exists —
                 // the batch-level field would apply one campaign to all of
                 // them.
-                // Set AT CREATION rather than by the PATCH below, so the row
-                // never exists without its video: the day cap counts rows that
-                // carry one, and a PATCH that failed used to lose it.
                 ...(campaignForRef(item.ref)
                   ? { campaignId: campaignForRef(item.ref) }
                   : {}),
-                ...(finishedVideoId ? { videoId: finishedVideoId } : {}),
               },
             ],
           }),
@@ -2378,35 +2204,21 @@ export function NewVideoComposer({
    * Post batch takes no count: there, the files ARE the posts, and you cannot
    * publish a video you do not have.
    */
+  /**
+   * Enter a path on ITS first step — `videos` for a batch, `campaign` for a
+   * single video with more than one deal, otherwise the first real step.
+   *
+   * ⛳ THE BATCH STARTS WITH ONE VIDEO. The `videos` step grows it from there,
+   * so the batch is never empty and nothing downstream has to block on
+   * emptiness. Both paths, because both now have a `videos` step.
+   */
   const startPath = useCallback(
-    (p: ComposerPath, many: boolean, count = 1) => {
+    (p: ComposerPath, many: boolean) => {
       setPath(p);
       setBatch(many);
       setCountFor(null);
-      setCountPending(false);
-      /**
-       * ⛳ THE COUNT IS BACK, AND FOR A DIFFERENT REASON THAN IT LEFT.
-       *
-       * It was removed on 2026-08-23 as a duplicate of "+ New video" — right
-       * for the shape at the time. It is not a duplicate any more: each planned
-       * video now gets its OWN campaign and its OWN reference, and there is
-       * nothing to offer those on until the videos exist. Owner: *"also add
-       * back the how many videos step toward the beggining so then each video
-       * allows me to attach a refernce video"*.
-       *
-       * "+ New video" stays on both material steps. The count seeds the list;
-       * the add control still grows it, so a creator who realises they need one
-       * more never has to walk backwards.
-       */
-      if (many && p === "plan") {
-        setBoard(
-          Array.from({ length: Math.max(1, count) }, (_unused, i) => ({
-            id: `video-${i + 1}`,
-            materialPaths: [] as readonly string[],
-          })),
-        );
-      }
-      setStep(stepsForPath(p, flowOptions)[0]);
+      if (many) setBoard([{ id: "video-1", materialPaths: [] }]);
+      setStep(stepsForPath(p, { ...flowOptions, batch: many })[0]);
     },
     [flowOptions],
   );
@@ -2417,28 +2229,12 @@ export function NewVideoComposer({
 
   if (path === null && countFor !== null) {
     const many = countFor === "post";
-    /**
-     * ⛳ THE PLAN BATCH'S CEILING, AND WHY IT MOVES.
-     *
-     * A creator with an editor gets the clips step, whose organiser board is
-     * bounded by the hand-off rule (10 videos). Letting them plan 40 and then
-     * refusing that step with "take 30 out" would be a dead end, because the
-     * count is not editable from there. A creator with no editor never sees the
-     * step, so their ceiling is the planner's own (50), which is what a Drive
-     * folder scan can fill. Capping the QUESTION is how neither walks into a
-     * wall.
-     */
-    const maxPlanned = flowOptions.autoEditingAvailable
-      ? MAX_BATCH_HANDOFF_ITEMS
-      : MAX_BATCH_ITEMS;
     return (
       <div className="mx-auto w-full max-w-md py-4 sm:py-8">
         <div className="mb-2.5 flex items-center gap-3">
           <button
             type="button"
-            onClick={() =>
-              countPending ? setCountPending(false) : setCountFor(null)
-            }
+            onClick={() => setCountFor(null)}
             className="inline-flex min-h-11 sm:min-h-0 items-center gap-1 rounded-md px-2 py-1 text-[12px] font-medium text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
@@ -2474,76 +2270,27 @@ export function NewVideoComposer({
             subtitle="One video, step by step"
             onClick={() => startPath(countFor, false)}
           />
-          {/* ⛳ THE NUMBER, ASKED AGAIN — 2026-08-23, second ruling.
-              It was removed as a duplicate of "+ New video" and brought back
-              for a reason that did not exist then: *"add back the how many
-              videos step toward the beggining so then each video allows me to
-              attach a refernce video"*. Each planned video now carries its own
-              campaign and its own reference, and there is nothing to offer
-              those on until the videos exist.
+          {/* ⛳ THE NUMBER QUESTION IS GONE FROM HERE — 2026-08-23, and this
+              is its THIRD and last move. It was removed as a duplicate of
+              "+ New video", brought back because a per-video reference needs
+              the videos to exist first, and has now become a step of its own:
+              *"adding videos should be a different step entirely along with the
+              editing and finsihed video step"*.
 
-              ⚠️ THE POST ANSWER STILL DOES NOT ASK. There the files ARE the
-              posts, so the count is the upload and a second question would
-              contradict it. */}
-          {!many && countPending ? (
-            <div
-              data-testid="composer-plan-count"
-              className="rounded-xl border border-themed p-3"
-            >
-              <label
-                htmlFor="composer-planned-count"
-                className="block text-[13px] font-medium text-themed"
-              >
-                How many videos?
-              </label>
-              <p className="mt-0.5 text-[12px] text-themed-muted">
-                Each one gets its own campaign, reference and time. You can add
-                more later. Up to {maxPlanned} at a time.
-              </p>
-              <div className="mt-2.5 flex items-center gap-2">
-                <input
-                  id="composer-planned-count"
-                  type="number"
-                  inputMode="numeric"
-                  min={2}
-                  max={maxPlanned}
-                  value={plannedCount}
-                  onChange={(e) => setPlannedCount(Number(e.target.value))}
-                  className="w-20 rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-sm tabular-nums text-themed focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
-                />
-                <Button
-                  type="button"
-                  variant="primary"
-                  data-testid="composer-plan-count-continue"
-                  // Clamped rather than refused: a number field can hold 0 or
-                  // 500, and a disabled Continue with a number in the box is
-                  // the block this whole flow exists to delete.
-                  onClick={() =>
-                    startPath(
-                      countFor,
-                      true,
-                      Math.min(Math.max(2, plannedCount || 2), maxPlanned),
-                    )
-                  }
-                >
-                  Continue
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <PathCard
-              icon={<Layers className="h-4 w-4" />}
-              title="Many at once"
-              subtitle={
-                many
-                  ? "Upload finished videos and space them out"
-                  : "Several videos in one go. Add the footage now, later, or never."
-              }
-              onClick={() =>
-                many ? startPath(countFor, true) : setCountPending(true)
-              }
-            />
-          )}
+              A step that owns the list is the answer all three rulings were
+              circling. It survives a material step being deleted, it holds the
+              per-video UGC deal the campaign step used to front-load, and it
+              is one control rather than a number here and a button there. */}
+          <PathCard
+            icon={<Layers className="h-4 w-4" />}
+            title="Many at once"
+            subtitle={
+              many
+                ? "Several videos in one go. Add each one's file next."
+                : "Several videos in one go. Add the footage now, later, or never."
+            }
+            onClick={() => startPath(countFor, true)}
+          />
           {/* ⛳ THE THIRD CARD IS GONE — 2026-08-23.
               It read "Videos I already have" and it was deleted on the owner's
               instruction: *"what does videos I already have mean isnt that just
@@ -2634,8 +2381,6 @@ export function NewVideoComposer({
       ? postBatchBlocked
       : step === "clips"
         ? clipsBlocked
-        : step === "finished"
-          ? finishedBlocked
           : // ⛳ EVERY VIDEO NEEDS A TIME, and this is the step that holds the
             // control. Only reachable by clearing a box: they arrive filled.
             step === "schedule" && !everyTimeSet
@@ -2647,7 +2392,7 @@ export function NewVideoComposer({
   const batchTitle = !batch
     ? null
     : step === "video"
-      ? "Add your videos"
+      ? "Add each video's file"
       : step === "clips"
         ? "Sort your clips into videos"
         : step === "reference"
@@ -2660,23 +2405,29 @@ export function NewVideoComposer({
   const batchHint = !batch
     ? null
     : step === "video"
-      ? "One post per file. Ripple spaces them out for you."
+      ? "One post per video. Drop several at once and Ripple adds the videos for you."
       : step === "clips"
         ? // ⛳ SAYS "SKIP" IN THE FIRST FIVE WORDS. Owner: *"Uploading videos
           // and clips for the editor is optional for the planning flow"*, and a
           // creator who has to reach the bottom of a screen to learn it can be
           // skipped has already started hunting for files.
           "Optional, so you can skip this. Drop everything you shot, then say which clips belong to which video."
-        : step === "finished"
-          ? "Optional, so you can skip this. Add the cuts that are already done. The rest stay in your planner until they are."
-          : step === "schedule"
+        : step === "schedule"
             ? // ⚠️ NOT "the rest follow the gap you pick" any more. The gap
               // FILLS the blocks and every one of them is then editable, so a
               // sentence describing the old derived-times rule would be a lie
               // about a control the creator can see.
               "Every video gets its own time. Fill them all at once, then change any of them."
             : step === "reference"
-              ? "Each one can have its own campaign and its own reference."
+              ? // ⚠️ THE EDITOR IS ONLY NAMED TO SOMEONE WHO HAS ONE. The
+                // standing rule is "no assignment, no editor language on any
+                // surface", and a hint is a surface. Without one the
+                // requirement cannot arise either, so there is nothing to warn
+                // about and the sentence would be a mention of a feature that
+                // does not exist for them.
+                batchCanHandOff
+                ? "A video going to your editor needs a reference to cut toward."
+                : "Optional. Pick a video to model each one on, or skip it."
             : step === "platforms"
               ? // ⛳ SAYS THE STEP IS OPTIONAL, because as of the batch merge it
                 // is — `ComposerState.batch` drops the "pick at least one" rule
@@ -3028,64 +2779,42 @@ export function NewVideoComposer({
             </div>
           )}
 
-          {/* ⛳ MATERIAL STEP ②: THE CUTS THAT ARE ALREADY DONE.
-              Present for EVERY creator on the Plan path, with or without an
-              editor, because anyone can be holding a finished video. Optional
-              like its neighbour: the planned videos came from the count screen,
-              so walking past this with nothing added still plans all of them. */}
-          {step === "finished" && batch && (
-            <BatchFinishedScreen
-              videos={board}
-              finished={finishedById}
-              source={planSource}
-              onSource={setPlanSource}
-              onAddFiles={addFinishedFiles}
-              onClear={clearFinished}
-              onRemoveVideo={removeBoardVideo}
-              canRemoveVideo={board.length > 1}
-              onNewVideo={addBoardVideo}
-              canAddVideo={
-                board.length <
-                (flowOptions.autoEditingAvailable
-                  ? MAX_BATCH_HANDOFF_ITEMS
-                  : MAX_BATCH_ITEMS)
-              }
-              folderUrl={folderUrl}
-              onFolderUrl={setFolderUrl}
-              scanning={scanning}
-              scanError={scanError}
-              onScan={() => void scanFolder()}
-              blocked={batchBlockHere}
-              onOpenDriveAutoPost={onConnectAccounts}
-            />
-          )}
+          {/* ⛳ THE LIST OF VIDEOS — its own step, batch only.
+              Owner, 2026-08-23: *"adding videos should be a different step
+              entirely along with the editing and finsihed video step"*.
 
-          {/* The SINGLE Plan flow's second material step. Same promise as the
-              batch's: one video, already cut, and skipping it is the normal
-              case on a path whose whole premise is that you have not filmed it
-              yet. This is the answer to the owner's 2026-08-03 report that the
-              Plan flow had "no step for me to upload the video" — it has one
-              now, and it never blocks. */}
-          {step === "finished" && !batch && (
-            <UploadArea
-              testId="composer-finished-step-area"
-              title={FINAL_VIDEO_AREA_TITLE}
-              hint={FINAL_VIDEO_AREA_HINT}
-            >
-              <VideoStep
-                videoId={videoId}
-                videoName={videoName}
-                uploading={uploading}
-                uploadPct={uploadPct}
-                fileInputRef={fileInputRef}
-                onPick={(f) => void handleFile(f)}
-                onCancel={() => uploadAbortRef.current?.abort()}
-                onClear={() => {
-                  setVideoId(null);
-                  setVideoName("");
-                }}
-              />
-            </UploadArea>
+              It replaced BOTH the count screen's number question and the
+              per-material "+ New video" buttons. Those were the same decision
+              in three places, and two of them sat on steps that later
+              corrections deleted — a Plan batch was one instruction away from
+              having no way to grow its list at all.
+
+              It also replaced the campaign step for batches: *"it shouldnt
+              make me select a campaign for the first step becuase each video
+              can be a different ugc deal"*. The deal picker is on the row. */}
+          {step === "videos" && (
+            <VideosStep
+              videos={board}
+              campaigns={campaigns}
+              campaignFor={campaignForRef}
+              onCampaign={(id, campaignId) =>
+                setCampaignByRef((prev) => ({ ...prev, [id]: campaignId }))
+              }
+              onAdd={addBoardVideo}
+              onRemove={removeBoardVideo}
+              canAdd={board.length < MAX_MATERIAL_VIDEOS}
+              max={MAX_MATERIAL_VIDEOS}
+              /* ⛳ POST ONLY. You cannot publish nothing, so a Post video with
+                 no file is named here and blocks on its own step. On Plan an
+                 empty video is the entire point, so nothing is named. */
+              missingFiles={
+                path === "post"
+                  ? board
+                      .filter((v) => !queue.find((q) => q.key === v.id)?.videoId)
+                      .map((v) => v.id)
+                  : undefined
+              }
+            />
           )}
 
           {step === "clips" && !batch && (
@@ -3139,7 +2868,6 @@ export function NewVideoComposer({
                 {batchItems.map((item, i) => {
                   const picked = referenceByRef[item.ref];
                   const needed = referenceGaps.includes(item.label);
-                  const mine = campaignForRef(item.ref);
                   return (
                     <li
                       key={item.ref}
@@ -3163,26 +2891,13 @@ export function NewVideoComposer({
                           </span>
                         )}
                       </span>
-                      {campaigns.length > 1 && (
-                        <select
-                          value={mine}
-                          onChange={(e) =>
-                            setCampaignByRef((prev) => ({
-                              ...prev,
-                              [item.ref]: e.target.value,
-                            }))
-                          }
-                          aria-label={`Campaign for ${item.label}`}
-                          data-testid={`composer-video-campaign-${item.ref}`}
-                          className="min-h-8 max-w-[10rem] shrink-0 rounded-md border border-themed bg-transparent px-2 py-1 text-xs text-themed"
-                        >
-                          {campaigns.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name}
-                            </option>
-                          ))}
-                        </select>
-                      )}
+                      {/* ⚠️ THE DEAL PICKER MOVED TO THE `videos` STEP.
+                          It lived here while the campaign step was the batch
+                          default and this was the only per-video list. The
+                          list has its own step now and owns the deal, so a
+                          second picker here would be two controls for one
+                          decision — the exact thing the campaign step was
+                          removed for. */}
                       <button
                         type="button"
                         onClick={() => setPickerForRef(item.ref)}
@@ -3305,6 +3020,16 @@ export function NewVideoComposer({
               accountCampaigns={
                 batchSpansCampaigns
                   ? (id) => campaignsForAccount(id).join(", ") || null
+                  : undefined
+              }
+              /* ⛳ NO DEAL, NO ACCOUNTS TO OFFER — and it says why rather than
+                 showing an empty list. The deal is what authorises an account,
+                 so with none chosen anywhere there is genuinely nothing to
+                 show. It does NOT block: the step is optional in a batch and
+                 the accounts can be set on each video later. */
+              emptyNote={
+                batch && batchCampaignIds.length === 0
+                  ? "Each video posts to the accounts its own UGC deal allows. Pick a deal on the videos step, or choose the accounts later on each video."
                   : undefined
               }
               staleAccounts={staleAccounts}
@@ -3990,6 +3715,7 @@ function PlatformsStep({
   hasCampaigns,
   accounts,
   accountCampaigns,
+  emptyNote,
   staleAccounts,
   accountIds,
   onToggleAccount,
@@ -4013,6 +3739,9 @@ function PlatformsStep({
    * there is nothing worth saying (one campaign in the batch, or one post).
    */
   readonly accountCampaigns?: (accountId: string) => string | null;
+  /** Shown INSTEAD of the generic empty state when the reason is "no UGC deal
+   *  has been picked yet" — a different and more actionable fact. */
+  readonly emptyNote?: string;
   /** Cannot publish. Rendered disabled, with the reason and a way out. */
   readonly staleAccounts: ReadonlyArray<ComposerAccount>;
   readonly accountIds: ReadonlyArray<string>;
@@ -4049,27 +3778,35 @@ function PlatformsStep({
       {accounts.length === 0 ? (
         <div className="rounded-xl border border-dashed border-themed px-4 py-8 text-center">
           <p className="text-sm text-themed-muted">
-            {staleAccounts.length > 0
-              ? staleAccounts.length === 1
-                ? "This campaign's account needs to be reconnected before Ripple can publish to it."
-                : `All ${staleAccounts.length} accounts on this campaign need to be reconnected before Ripple can publish to them.`
-              : hasCampaigns
-                ? "No live accounts on this campaign yet."
-                : "Create a campaign first, then connect an account to it."}
+            {/* ⛳ "NO DEAL PICKED" IS A DIFFERENT FACT from "no accounts", and
+                the fix is different too, so it gets its own sentence and no
+                Connect button. Offering "Connect an account" to someone whose
+                real problem is an unset deal is a false affordance. */}
+            {emptyNote
+              ? emptyNote
+              : staleAccounts.length > 0
+                ? staleAccounts.length === 1
+                  ? "This UGC deal's account needs to be reconnected before Ripple can publish to it."
+                  : `All ${staleAccounts.length} accounts on this UGC deal need to be reconnected before Ripple can publish to them.`
+                : hasCampaigns
+                  ? "No live accounts on this UGC deal yet."
+                  : "Create a UGC deal first, then connect an account to it."}
           </p>
           {/* Connecting an account IS the fix in both branches now: the
               campaign is chosen before this screen exists, so the old
               "pick a campaign above" case — where offering a connect would
               have been a false affordance (§2.1) — can no longer occur. */}
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            className="mt-3"
-            onClick={onConnectAccounts}
-          >
-            {staleAccounts.length > 0 ? "Reconnect" : "Connect an account"}
-          </Button>
+          {!emptyNote && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="mt-3"
+              onClick={onConnectAccounts}
+            >
+              {staleAccounts.length > 0 ? "Reconnect" : "Connect an account"}
+            </Button>
+          )}
         </div>
       ) : (
         <div className="space-y-2">

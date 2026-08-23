@@ -9,9 +9,13 @@ import { formatHandle } from "@/lib/platform-display";
  *
  * Two paths, forked by one question — "do you already have the video?" (D2):
  *
- *   Post → ① campaign  ② video      ③ caption + hashtags  ④ platforms  ⑤ schedule
- *   Plan → ① campaign  ② clips  ③ finished  ④ reference  ⑤ caption + hashtags
- *          ⑥ platforms  ⑦ schedule  (② only when this creator has an editor)
+ *   Post → ① videos  ② video  ③ caption + hashtags  ④ platforms  ⑤ schedule
+ *   Plan → ① videos  ② clips  ③ reference  ④ caption + hashtags  ⑤ platforms
+ *          ⑥ schedule
+ *
+ * ① `videos` is BATCH ONLY; a single flow gets the `campaign` step in its place
+ *   (and only when there is more than one campaign to choose between).
+ * ② `clips` is PLAN ONLY, and only when this creator has an editor.
  *
  * ── Why the campaign comes FIRST (owner, 2026-08-02) ───────────────────────
  * *"since the flow is different when you plan a video or make it, the first
@@ -54,10 +58,30 @@ export type ComposerPath = "post" | "plan";
 
 export type ComposerStepId =
   | "campaign"
+  /**
+   * ⛳ THE LIST OF VIDEOS THIS BATCH IS FOR — its own step, batch only.
+   *
+   * Owner, 2026-08-23: *"adding videos should be a different step entirely
+   * along with the editing and finsihed video step"*.
+   *
+   * It owns how many there are, adding one, removing one, and each video's own
+   * UGC deal. Everything downstream — clips, reference, schedule — renders one
+   * block per entry in THIS list, so there is exactly one place a video is
+   * created or destroyed and nothing downstream can be orphaned.
+   *
+   * ⚠️ IT ALSO FIXED A HOLE THE OTHER TWO CORRECTIONS OPENED. "+ New video"
+   * used to live on the finished-video step (Plan) and inside the queue (Post).
+   * Removing the finished step from Plan would have left a Plan batch with no
+   * way to grow its list at all. A step that owns the list cannot be removed by
+   * a decision about material.
+   *
+   * ⚠️ NOT ON A SINGLE FLOW. A list of exactly one, with the count fixed at
+   * one, is a screen that asks nothing.
+   */
+  | "videos"
   | "video"
   | "reference"
   | "clips"
-  | "finished"
   | "caption"
   | "platforms"
   | "schedule";
@@ -71,40 +95,53 @@ const POST_TAIL: ReadonlyArray<ComposerStepId> = [
 ];
 
 /**
- * ── Why the Plan path has TWO material steps ───────────────────────────────
+ * ── ONE RULE DECIDES WHICH PATH A STEP BELONGS TO ─────────────────────────
  *
- * Owner, 2026-08-23: *"Also have two separate steps for uploading clips for
- * sending to the editor for the video and then also a final video upload. They
- * should not be a part of the same step. Both of them should be there though
- * and both of them should be optional. In the planning flow"*.
+ * **Post is for work that is finished. Plan is for work that does not exist
+ * yet.** Every step sits on exactly one side of that, or on both:
  *
- * They are two different jobs and they were one step forked by a toggle:
+ *   only meaningful UNFINISHED → Plan.  Clips for an editor. A reference to
+ *                                       cut toward.
+ *   only meaningful FINISHED   → Post.  The final video file.
+ *   meaningful either way      → both.  The list of videos, the caption, the
+ *                                       accounts, the schedule.
  *
- *   `clips`    RAW FOOTAGE that goes to the editor, who sends the cut back.
- *   `finished` A cut that is ALREADY DONE and only needs scheduling.
+ * Three owner corrections on 2026-08-23 are all this one rule, and each was a
+ * step sitting on the wrong side:
  *
- * A creator can do both in one plan — footage for one video, a finished cut for
- * another, and a third with nothing on it yet. One step forked by a toggle
- * could only ever express one of those at a time, which is why the toggle is
- * gone: the step you are standing on says which kind of material you are
- * adding, so there is nothing left for a switch to decide.
+ *   1. *"this shouldnt be on planning flow otherwise the creator would just
+ *      choose posting flow"* — a `finished` step existed here, built on the
+ *      owner's own earlier instruction to have both. The later reasoning wins,
+ *      because it is about what the PATHS mean: a Plan flow that accepts a
+ *      finished cut leaves Post with nothing to be, and makes "how many are
+ *      you planning?" a question about videos you already have.
+ *   2. *"posting flow shouldnt have the editor step"* — the Post path's video
+ *      step carried a raw-clips hand-off area. Offering an editor a finished
+ *      cut can only mean "throw away what you made".
+ *   3. *"it shouldnt make me select a campaign for the first step becuase each
+ *      video can be a different ugc deal"* — the campaign step is per BATCH
+ *      and the deal is per video, so on a batch it front-loads a decision that
+ *      does not apply and is then overridden anyway.
  *
- * NEITHER BLOCKS. On the Plan path the footage usually does not exist yet —
- * that is what planning means. The number of videos comes from the count
- * screen, not from what happened to be uploaded, so both steps can be walked
- * past with nothing added and the creator still gets the videos they asked for.
+ * The same collapse in both directions: each path was taking the other's job.
  *
- * ⚠️ `clips` is STILL data-dependent, and that is the standing rule, not an
+ * `clips` STAYS on Plan, and the line is the owner's own: raw footage you have
+ * not cut yet IS planning. You are planning a video you will film and have
+ * edited. The finished cut is the thing that belongs to Post.
+ *
+ * IT NEVER BLOCKS. On the Plan path the footage usually does not exist yet —
+ * that is what planning means. The videos come from the `videos` step, not from
+ * what happened to be uploaded, so `clips` can be walked past with nothing on
+ * it and the creator still gets every video on the list.
+ *
+ * ⚠️ `clips` is data-dependent, and that is the standing rule, not an
  * optimisation: a creator with no editor assigned must see no clips hand-off on
- * any surface. For them the step is ABSENT rather than present-and-empty — a
- * screen titled "Clips for your editor" that then says "you have no editor" is
- * a mention of a surface that does not exist for them, which is exactly what
- * was deleted from the count screen on 2026-08-21. `finished` has no such
- * dependency: everyone can hold a finished cut.
+ * any surface. For them the step is ABSENT rather than present-and-empty, and
+ * with correction 2 it is now absent from Post for EVERYONE regardless of
+ * editors.
  */
 const PLAN_TAIL: ReadonlyArray<ComposerStepId> = [
   "clips",
-  "finished",
   "reference",
   "caption",
   "platforms",
@@ -170,6 +207,25 @@ export interface ComposerFlowOptions {
    * shows today's flow rather than a step that leads nowhere.
    */
   readonly autoEditingAvailable?: boolean;
+  /**
+   * Is this a BATCH?
+   *
+   * ⛳ IT SWAPS ONE STEP FOR ANOTHER, and both halves are the owner's.
+   *
+   *   batch  → `videos` (the list: how many, add, remove, each one's UGC deal)
+   *   single → `campaign` (one video, one deal, asked once — and only when
+   *            there is more than one to choose between)
+   *
+   * *"for the planning multiple videos and posting multiple videos it shouldnt
+   * make me select a campaign for the first step becuase each video can be a
+   * different ugc deal"*. On a batch the campaign step front-loads a decision
+   * that does not apply to the batch and is then overridden per video anyway;
+   * each video's own picker on the `videos` step is the real control.
+   *
+   * On a SINGLE video one deal is the whole answer, so the step earns its
+   * place — and a list step would be a screen showing one fixed row.
+   */
+  readonly batch?: boolean;
 }
 
 /**
@@ -183,18 +239,29 @@ export function stepsForPath(
   path: ComposerPath,
   options: ComposerFlowOptions,
 ): ReadonlyArray<ComposerStepId> {
-  const full = path === "post" ? POST_STEPS : PLAN_STEPS;
-  const withCampaign = options.campaignCount > 1 ? full : full.slice(1);
-  if (options.autoEditingAvailable) return withCampaign;
-  return withCampaign.filter((step) => step !== "clips");
+  const tail = path === "post" ? POST_TAIL : PLAN_TAIL;
+  // The first step is the batch's list, or the single video's deal — never
+  // both, and the deal step only when choosing one is a real decision.
+  const head: ReadonlyArray<ComposerStepId> = options.batch
+    ? ["videos"]
+    : options.campaignCount > 1
+      ? ["campaign"]
+      : [];
+  const steps = [...head, ...tail];
+  // ⚠️ `clips` IS PLAN-ONLY AND EDITOR-ONLY. It is not in POST_TAIL at all, so
+  // the filter only ever bites on Plan; the redundancy is deliberate, because
+  // "no editor, no clips surface" is a standing rule and belongs in the one
+  // place that decides what a creator walks.
+  if (options.autoEditingAvailable && path === "plan") return steps;
+  return steps.filter((step) => step !== "clips");
 }
 
 export const COMPOSER_STEP_TITLES: Record<ComposerStepId, string> = {
-  campaign: "Which campaign is this for?",
+  campaign: "Which UGC deal is this for?",
   video: "Add your video",
   reference: "Start from a reference",
+  videos: "Which videos are you making?",
   clips: "Clips for your editor",
-  finished: "Videos that are already finished",
   caption: "What does this post say?",
   platforms: "Where should it post?",
   schedule: "When should it go out?",
@@ -205,10 +272,10 @@ export const COMPOSER_STEP_HINTS: Record<ComposerStepId, string> = {
     "It decides which accounts you can post to, and fills in your default hashtags.",
   video: "Upload the file you want Ripple to post for you.",
   reference: "Optional. Pick a video to model this one on, or skip it.",
+  videos:
+    "Add one for each video in this batch. Each gets its own UGC deal, and its own time.",
   clips:
     "Optional, so you can skip this. Add the raw footage your editor will cut, now or once you have filmed it.",
-  finished:
-    "Optional, so you can skip this. Add a cut that is ready to post. Anything you leave empty waits in your planner.",
   caption: "The caption, and the hashtags that go under it. Both are editable later.",
   platforms: "Pick the accounts this video publishes to.",
   schedule: "Pick a time in the future. Ripple posts it for you.",
@@ -395,8 +462,13 @@ export function canAdvance(step: ComposerStepId, state: ComposerState): boolean 
      */
     case "reference":
       return (state.referenceGaps?.length ?? 0) === 0;
+    /**
+     * ⛳ THE LIST IS NEVER EMPTY, so there is nothing here to block on. It is
+     * seeded with one video and the remove control is hidden at one — a
+     * control you cannot press beats a gate you can walk into.
+     */
+    case "videos":
     case "clips":
-    case "finished":
     case "caption":
       return true;
   }
@@ -410,7 +482,7 @@ export function blockedReason(
   if (canAdvance(step, state)) return null;
   switch (step) {
     case "campaign":
-      return "Pick a campaign to continue.";
+      return "Pick a UGC deal to continue.";
     case "video":
       return "Upload a video to continue.";
     case "platforms":

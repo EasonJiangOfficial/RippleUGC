@@ -181,7 +181,7 @@ describe("the campaign is the FIRST step on both paths", () => {
     renderComposer(TWO);
     await choosePath(user, "Post");
 
-    expect(stepHeading()).toBe("Which campaign is this for?");
+    expect(stepHeading()).toBe("Which UGC deal is this for?");
     // The thing it must come BEFORE.
     expect(screen.queryByText("Choose a video file")).toBeNull();
     // Both campaigns are offered, with what each one scopes.
@@ -194,7 +194,7 @@ describe("the campaign is the FIRST step on both paths", () => {
     renderComposer(TWO);
     await choosePath(user, "Plan");
 
-    expect(stepHeading()).toBe("Which campaign is this for?");
+    expect(stepHeading()).toBe("Which UGC deal is this for?");
     expect(screen.queryByText("Choose a reference video")).toBeNull();
   });
 
@@ -204,17 +204,17 @@ describe("the campaign is the FIRST step on both paths", () => {
     await choosePath(user, "Plan");
 
     expect(continueButton().hasAttribute("disabled")).toBe(true);
-    expect(screen.getByText("Pick a campaign to continue.")).toBeTruthy();
+    expect(screen.getByText("Pick a UGC deal to continue.")).toBeTruthy();
 
     await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
     expect(continueButton().hasAttribute("disabled")).toBe(false);
 
     await user.click(continueButton());
-    // ⚠️ THE CAMPAIGN NOW LEADS INTO THE MATERIAL STEPS. `reference` moved
-    // behind them on 2026-08-23 so "required when this video goes to an editor"
-    // is decidable where it is enforced. This creator has no editor, so `clips`
-    // is not in their flow either.
-    expect(stepHeading()).toBe("Videos that are already finished");
+    // ⚠️ THE DEAL STEP LEADS INTO THE MATERIAL STEPS. `reference` moved behind
+    // them on 2026-08-23 so "required when this video goes to an editor" is
+    // decidable where it is enforced, and the finished-video step was removed
+    // from Plan entirely. This creator has no editor, so `clips` is absent too.
+    expect(stepHeading()).toBe("Start from a reference");
   });
 
   it("the Post path reaches the uploader only AFTER the campaign", async () => {
@@ -253,15 +253,14 @@ describe("neither the one-campaign nor the no-campaign creator is trapped", () =
 
     // Straight to the real first decision — a step with a single option is
     // friction, not a decision.
-    expect(stepHeading()).toBe("Videos that are already finished");
+    expect(stepHeading()).toBe("Start from a reference");
     expect(screen.queryByRole("radiogroup", { name: "Campaign" })).toBeNull();
     // ⚠️ 1/5 SINCE 2026-08-23, not 1/4. The Plan path gained an optional
     // finished-video step, so the rail and the counter had to move with it on
     // EVERY branch. Pinned exactly, because a stale counter is the defect.
-    expect(screen.getByText("1/5")).toBeTruthy();
+    expect(screen.getByText("1/4")).toBeTruthy();
 
     // …and the flow is still SCOPED: the campaign's defaults seeded.
-    await user.click(continueButton()); // → finished
     await user.click(continueButton()); // → caption
     expect(
       (screen.getByLabelText("Hashtags") as HTMLInputElement).value,
@@ -273,18 +272,17 @@ describe("neither the one-campaign nor the no-campaign creator is trapped", () =
     renderComposer([]);
     await choosePath(user, "Plan");
 
-    expect(stepHeading()).toBe("Videos that are already finished");
+    expect(stepHeading()).toBe("Start from a reference");
     expect(screen.queryByRole("radiogroup", { name: "Campaign" })).toBeNull();
     // Blocked by nothing at all here — a first step with no options would be
     // a dead end, so there isn't one.
     expect(continueButton().hasAttribute("disabled")).toBe(false);
 
-    await user.click(continueButton()); // → finished
     await user.click(continueButton()); // → caption
     await user.click(continueButton()); // → platforms
     expect(stepHeading()).toBe("Where should it post?");
     expect(
-      screen.getByText("Create a campaign first, then connect an account to it."),
+      screen.getByText("Create a UGC deal first, then connect an account to it."),
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Connect an account" })).toBeTruthy();
   });
@@ -296,7 +294,7 @@ describe("neither the one-campaign nor the no-campaign creator is trapped", () =
     const user = userEvent.setup();
     const { rerender } = renderComposer(TWO);
     await choosePath(user, "Post");
-    expect(stepHeading()).toBe("Which campaign is this for?");
+    expect(stepHeading()).toBe("Which UGC deal is this for?");
 
     rerender(
       <NewVideoComposer
@@ -318,7 +316,6 @@ describe("caption and hashtags are ONE step", () => {
     await choosePath(user, "Plan");
     await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
     await user.click(continueButton()); // → reference
-    await user.click(continueButton()); // → finished
     await user.click(continueButton()); // → caption + hashtags
 
     expect(stepHeading()).toBe("What does this post say?");
@@ -339,15 +336,15 @@ describe("caption and hashtags are ONE step", () => {
    * EXACT: what this test guards is that hashtags never gets a screen of its
    * own, and that nothing else has quietly appeared either.
    */
-  it("the whole Plan flow is six screens, and hashtags is not one of them", async () => {
+  it("the whole Plan flow is five screens, and hashtags is not one of them", async () => {
     const user = userEvent.setup();
     renderComposer(TWO);
     await choosePath(user, "Plan");
     const seen: string[] = [];
     await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 4; i++) {
       seen.push(stepHeading()!);
-      if (i === 4) {
+      if (i === 3) {
         // platforms blocks until an account is picked
         await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
       }
@@ -355,8 +352,7 @@ describe("caption and hashtags are ONE step", () => {
     }
     seen.push(stepHeading()!);
     expect(seen).toEqual([
-      "Which campaign is this for?",
-      "Videos that are already finished",
+      "Which UGC deal is this for?",
       "Start from a reference",
       "What does this post say?",
       "Where should it post?",
@@ -364,7 +360,7 @@ describe("caption and hashtags are ONE step", () => {
     ]);
     expect(seen).not.toContain("Add hashtags");
     // The rail agrees with the walk on every branch.
-    expect(screen.getByText("6/6")).toBeTruthy();
+    expect(screen.getByText("5/5")).toBeTruthy();
   });
 });
 
@@ -375,7 +371,6 @@ describe("the platforms step keeps the accounts and loses the campaign control",
     await choosePath(user, "Plan");
     await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
     await user.click(continueButton()); // → reference
-    await user.click(continueButton()); // → finished
     await user.click(continueButton()); // → caption
     await user.click(continueButton()); // → platforms
 
@@ -393,7 +388,6 @@ describe("the platforms step keeps the accounts and loses the campaign control",
     await choosePath(user, "Plan");
     await user.click(screen.getByRole("radio", { name: /Northbound Coffee/ }));
     await user.click(continueButton()); // → reference
-    await user.click(continueButton()); // → finished
     await user.click(continueButton()); // → caption
     await user.click(continueButton()); // → platforms
 
@@ -410,7 +404,6 @@ describe("campaign default hashtags still seed, and still never overwrite typing
     await choosePath(user, "Plan");
     await user.click(screen.getByRole("radio", { name: campaignName }));
     await user.click(continueButton()); // → reference
-    await user.click(continueButton()); // → finished
     await user.click(continueButton()); // → caption
   }
 
@@ -432,12 +425,10 @@ describe("campaign default hashtags still seed, and still never overwrite typing
     fireEvent.change(box, { target: { value: "#mine #only" } });
 
     // Back to step ① and switch campaigns — the seeding effect re-runs.
-    await user.click(screen.getByRole("button", { name: /Back/ })); // → finished
     await user.click(screen.getByRole("button", { name: /Back/ })); // → reference
     await user.click(screen.getByRole("button", { name: /Back/ })); // → campaign
     await user.click(screen.getByRole("radio", { name: /Northbound Coffee/ }));
     await user.click(continueButton()); // → reference
-    await user.click(continueButton()); // → finished
     await user.click(continueButton()); // → caption
 
     expect(
@@ -455,7 +446,6 @@ describe("campaign default hashtags still seed, and still never overwrite typing
     await choosePath(user, "Plan");
     await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
     await user.click(continueButton()); // → reference
-    await user.click(continueButton()); // → finished
     await user.click(continueButton()); // → caption
     await user.click(continueButton()); // → platforms
     await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
@@ -471,7 +461,6 @@ describe("campaign default hashtags still seed, and still never overwrite typing
 
     await choosePath(user, "Plan");
     await user.click(continueButton()); // campaign is remembered → reference
-    await user.click(continueButton()); // → finished
     await user.click(continueButton()); // → caption
     expect(
       (screen.getByLabelText("Hashtags") as HTMLInputElement).value,
@@ -486,14 +475,12 @@ describe("campaign default hashtags still seed, and still never overwrite typing
       (screen.getByLabelText("Hashtags") as HTMLInputElement).value,
     ).toBe("#glowskincare #grwm");
 
-    await user.click(screen.getByRole("button", { name: /Back/ })); // → finished
     await user.click(screen.getByRole("button", { name: /Back/ })); // → reference
     await user.click(screen.getByRole("button", { name: /Back/ })); // → campaign
     // Northbound has no defaults — leaving Glow's tags behind would silently
     // publish the wrong campaign's hashtags.
     await user.click(screen.getByRole("radio", { name: /Northbound Coffee/ }));
     await user.click(continueButton()); // → reference
-    await user.click(continueButton()); // → finished
     await user.click(continueButton()); // → caption
 
     expect((screen.getByLabelText("Hashtags") as HTMLInputElement).value).toBe("");
@@ -528,7 +515,7 @@ describe("the draft row is minted with a campaign now that one is always chosen 
 /**
  * ⛳ EACH CAMPAIGN ROW CARRIES ITS OWN IDENTITY.
  *
- * Owner, 2026-08-23, on the "Which campaign is this for?" step: *"this is kinda
+ * Owner, 2026-08-23, on the "Which UGC deal is this for?" step: *"this is kinda
  * bland, show the camapign lgoo and the color somewhere on each component"*.
  * The campaign already had both in the data and the row rendered neither.
  */
@@ -557,7 +544,7 @@ describe("the campaign step shows each campaign's colour and logo", () => {
   async function toCampaignStep(user: ReturnType<typeof userEvent.setup>) {
     renderComposer(WITH_IDENTITY);
     await choosePath(user, "Plan");
-    expect(stepHeading()).toBe("Which campaign is this for?");
+    expect(stepHeading()).toBe("Which UGC deal is this for?");
   }
 
   it("renders the campaign's logo when it has one", async () => {
@@ -619,8 +606,11 @@ describe("the caption field starts small and grows", () => {
     const user = userEvent.setup();
     renderComposer([GLOW]);
     await choosePath(user, "Plan");
-    await user.click(continueButton()); // reference -> finished
-    await user.click(continueButton()); // finished -> caption
+    // Walk to the caption step by its heading rather than a fixed number of
+    // clicks: the flow's LENGTH is data-dependent and nothing may assume it.
+    while (stepHeading() !== "What does this post say?") {
+      await user.click(continueButton());
+    }
 
     const box = screen.getByLabelText("Caption") as HTMLTextAreaElement;
     expect(box.rows).toBe(1);
