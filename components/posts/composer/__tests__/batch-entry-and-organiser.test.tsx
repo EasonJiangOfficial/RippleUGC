@@ -1024,6 +1024,39 @@ describe("the schedule step", () => {
 
 // ═══════════════════════════════════════════════════════════════════════════
 /**
+ * ⛳ NAMING IS ONE IMPLEMENTATION, NOT TWO. `stepsForPath` heads EVERY batch
+ * with the `videos` step, Plan and Post alike, so the same input serves both —
+ * owner: *"allow naming videos for both batch flows"*, *"planning and
+ * posting"*. This is the Plan half; the Post half is asserted below.
+ */
+describe("the Plan batch names its videos too", () => {
+  it("carries the name onto the reference and schedule steps", async () => {
+    const user = userEvent.setup();
+    await enter(user, "Plan", "Many at once", 2);
+    await user.type(
+      screen.getByTestId("composer-videos-name-video-1"),
+      "Coffee morning",
+    );
+    await user.click(advance()); // videos -> clips
+    await user.click(advance()); // -> reference
+    expect(
+      screen.getByTestId("composer-video-setup-video-1").textContent,
+    ).toContain("Coffee morning");
+    // The unnamed one still reads by position, so nothing is forced.
+    expect(
+      screen.getByTestId("composer-video-setup-video-2").textContent,
+    ).toContain("Video 2");
+    await user.click(advance()); // -> caption
+    await user.click(advance()); // -> platforms
+    await user.click(advance()); // -> schedule
+    expect(
+      screen.getByTestId("composer-batch-time-video-1").textContent,
+    ).toContain("Coffee morning");
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
  * ⛳ POST STILL PUBLISHES A FINISHED VIDEO, and creates no hand-off. This is
  * the path most likely to have been disturbed by the editor-step removal and
  * by the list moving onto its own step.
@@ -1070,6 +1103,152 @@ describe("the Post batch still publishes", () => {
       ),
     ).toHaveLength(0);
     expect(uploadEditAssetFile).not.toHaveBeenCalled();
+  });
+
+  /**
+   * ⛳ THE BUG. Owner, 2026-08-23: *"you can upload final video files to the
+   * flow but you cant assign it to the video"* and *"it shouldnt go by order"*.
+   *
+   * Files landed in drop order and that order WAS the binding. This walks the
+   * non-sequential case: two files dropped in one order, bound in the other,
+   * and each post has to carry the video the creator chose — not the one the
+   * browser happened to hand over first.
+   */
+  it("binds a file to the video the creator picks, not the one it landed in", async () => {
+    const user = userEvent.setup();
+    await enter(user, "Post", "Many at once", 2);
+    await user.click(advance()); // videos -> the file step
+    fireEvent.change(screen.getByTestId("batch-video-input"), {
+      target: { files: [videoFile("a.mp4"), videoFile("b.mp4")] },
+    });
+    // The fast path first: dropped in order, filled in order.
+    await waitFor(() =>
+      expect(screen.getByTestId("batch-queue-when-video-2")).toBeTruthy(),
+    );
+
+    // …now say a.mp4 is actually the SECOND video. The file already there
+    // takes a.mp4's old slot rather than being displaced into nothing.
+    fireEvent.change(screen.getByTestId("batch-queue-assign-video-1"), {
+      target: { value: "video-2" },
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("batch-queue-when-video-2").textContent,
+      ).toContain("Video 2"),
+    );
+    expect(
+      (screen.getByTestId("batch-queue-assign-video-2") as HTMLSelectElement)
+        .value,
+    ).toBe("video-2");
+
+    await user.click(advance()); // -> caption
+    await user.click(advance()); // -> platforms
+    await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
+    await user.click(advance()); // -> schedule
+    await user.click(screen.getByRole("button", { name: /Schedule 2 videos/ }));
+    await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());
+
+    const bodies = fetchMock.mock.calls
+      .filter(
+        (c) =>
+          String(c[0]) === "/api/posts" &&
+          (c[1] as RequestInit)?.method === "POST",
+      )
+      .map((c) => JSON.parse(String((c[1] as RequestInit).body)));
+    // Video 1 got b.mp4's upload and Video 2 got a.mp4's — the REVERSE of the
+    // drop order, which is the whole point. Order is the default, not the rule.
+    expect(bodies.map((b) => b.videoId)).toEqual(["vid-2", "vid-1"]);
+  });
+
+  /**
+   * ⛳ NAMING, ON BOTH BATCH PATHS — owner: *"when the person adds the video
+   * they should be able to name it"*, *"allow naming videos for both batch
+   * flows"*. One input on the shared `videos` step, so this asserts the name
+   * survives Continue → Back and reaches the screens that list the batch.
+   */
+  it("names each video once, and every later screen uses that name", async () => {
+    const user = userEvent.setup();
+    await enter(user, "Post", "Many at once", 2);
+    await user.type(screen.getByTestId("composer-videos-name-video-2"), "Hook v2");
+    // Blank rows keep the positional fallback — naming never becomes a chore.
+    expect(
+      (screen.getByTestId("composer-videos-name-video-1") as HTMLInputElement)
+        .placeholder,
+    ).toBe("Video 1");
+    expect(advance()).not.toBeDisabled();
+
+    await user.click(advance()); // -> the file step
+    fireEvent.change(screen.getByTestId("batch-video-input"), {
+      target: { files: [videoFile("a.mp4"), videoFile("b.mp4")] },
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("batch-queue-when-video-2").textContent,
+      ).toContain("Hook v2"),
+    );
+    // The assignment picker names it too — that is why naming was asked for.
+    expect(
+      screen.getByTestId("batch-queue-assign-video-1").textContent,
+    ).toContain("Hook v2");
+
+    await user.click(screen.getByRole("button", { name: /^Back/ }));
+    expect(
+      (screen.getByTestId("composer-videos-name-video-2") as HTMLInputElement)
+        .value,
+    ).toBe("Hook v2");
+
+    await user.click(advance());
+    await user.click(advance()); // -> caption
+    await user.click(advance()); // -> platforms
+    await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
+    await user.click(advance()); // -> schedule
+    await user.click(screen.getByRole("button", { name: /Schedule 2 videos/ }));
+    await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());
+
+    // With no caption typed, the name is what the planner row will be called:
+    // `derivePostTitle` reads `description` first and there is no title column.
+    const bodies = fetchMock.mock.calls
+      .filter(
+        (c) =>
+          String(c[0]) === "/api/posts" &&
+          (c[1] as RequestInit)?.method === "POST",
+      )
+      .map((c) => JSON.parse(String((c[1] as RequestInit).body)));
+    expect(bodies.map((b) => b.description)).toEqual(["Video 1", "Hook v2"]);
+  });
+
+  /** Taking a video off the list takes its file with it — never an orphan. */
+  it("removing a video removes the file bound to it", async () => {
+    const user = userEvent.setup();
+    await enter(user, "Post", "Many at once", 2);
+    await user.click(advance());
+    fireEvent.change(screen.getByTestId("batch-video-input"), {
+      target: { files: [videoFile("a.mp4"), videoFile("b.mp4")] },
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("batch-queue-video-2")).toBeTruthy(),
+    );
+    await user.click(screen.getByRole("button", { name: /^Back/ }));
+    await user.click(screen.getByTestId("composer-videos-remove-video-1"));
+    await user.click(advance());
+    expect(screen.queryByTestId("batch-queue-video-1")).toBeNull();
+    expect(screen.getByTestId("batch-queue-video-2")).toBeTruthy();
+    // One video, one file — nothing is being held for a slot that is gone.
+    expect(screen.queryByTestId("batch-queue-blocked")).toBeNull();
+  });
+
+  /**
+   * ⚠️ Owner: *"get rid of needs a video file thats literally the next step"*.
+   * The list step never nags about a file it has not asked for; the FILE step's
+   * own sentence is a different predicate and is asserted right below.
+   */
+  it("says nothing about missing files on the list step", async () => {
+    const user = userEvent.setup();
+    await enter(user, "Post", "Many at once", 3);
+    expect(screen.getByTestId("composer-videos-step").textContent).not.toContain(
+      "needs a video file",
+    );
+    expect(advance()).not.toBeDisabled();
   });
 
   /** You cannot publish nothing, so a listed video with no file is named. */

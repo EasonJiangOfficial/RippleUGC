@@ -400,6 +400,19 @@ export function NewVideoComposer({
   >({});
 
   /**
+   * ⛳ PER-VIDEO NAME. Owner, 2026-08-23: *"when the person adds the video they
+   * should be able to name it"*, *"allow naming videos for both batch flows"*.
+   *
+   * Sparse on purpose, exactly like `campaignByRef`: it holds only the videos
+   * the creator actually named, so the fallback stays "Video N" by position and
+   * a video added later needs no entry to be labelled. Empty for every batch
+   * nobody names, which is most of them.
+   */
+  const [nameByRef, setNameByRef] = useState<Readonly<Record<string, string>>>(
+    {},
+  );
+
+  /**
    * ⛳ PER-VIDEO REFERENCE, CHOSEN BEFORE ANY ROW EXISTS.
    *
    * Owner: *"for plannign mutlipel videos each video should get a refernce
@@ -568,6 +581,25 @@ export function NewVideoComposer({
   );
 
   /**
+   * ⛳ THE ONE PLACE A VIDEO GETS ITS LABEL, for BOTH batch paths.
+   *
+   * Every screen that lists the batch — the file step, the reference step, the
+   * schedule step, the refusals and the results — reads this, so a name typed
+   * on the `videos` step is the name everywhere and a blank one is "Video N" by
+   * position everywhere. Two labelling rules is how "Video 2" on one screen
+   * comes to mean a different video than "Video 2" on the next.
+   */
+  const nameFor = useCallback(
+    (ref: string) => {
+      const typed = nameByRef[ref]?.trim();
+      if (typed) return typed;
+      const i = board.findIndex((v) => v.id === ref);
+      return `Video ${(i < 0 ? 0 : i) + 1}`;
+    },
+    [board, nameByRef],
+  );
+
+  /**
    * Every campaign this batch actually touches, in board order.
    *
    * Derived from `board` rather than `batchItems` because the account list has
@@ -576,7 +608,19 @@ export function NewVideoComposer({
    * back to the single chosen campaign.
    */
   const batchCampaignIds = useMemo(() => {
-    if (!batch || path !== "plan") return campaignId ? [campaignId] : [];
+    /**
+     * ⚠️ EVERY BATCH, NOT JUST PLAN — 2026-08-23.
+     *
+     * This read the per-video deals on the Plan path only, and fell back to the
+     * batch-wide `campaignId` otherwise. That was true while the campaign STEP
+     * answered once for a Post batch; it stopped being true when the step was
+     * replaced by the per-row picker on `videos`, which BOTH paths now use. The
+     * fallback was then always `""`, so a Post batch offered NO accounts on the
+     * platforms step, every row was created with `accountIds: []`, and
+     * `POST /api/posts` refused all of them with "Select at least one account".
+     * Found by walking the flow against a real database.
+     */
+    if (!batch) return campaignId ? [campaignId] : [];
     const ids: string[] = [];
     for (const v of board) {
       const id = campaignByRef[v.id] ?? campaignId;
@@ -604,7 +648,10 @@ export function NewVideoComposer({
    */
   const availableAccounts = useMemo(() => {
     const pool =
-      batch && path === "plan"
+      // ⚠️ ANY BATCH — see `batchCampaignIds`. Both paths pick a deal per video
+      // on the `videos` step, so both need the union across those deals; the
+      // Plan-only test here left a Post batch with an empty account list.
+      batch
         ? batchCampaignIds.flatMap(
             (id) => campaignById.get(id)?.connectedAccounts ?? [],
           )
@@ -617,7 +664,7 @@ export function NewVideoComposer({
       out.push(a);
     }
     return out;
-  }, [batch, path, batchCampaignIds, campaignById, campaign]);
+  }, [batch, batchCampaignIds, campaignById, campaign]);
 
   /** Which campaigns offer a given account — only needed, and only shown, when
    *  the batch spans more than one. */
@@ -969,9 +1016,8 @@ export function NewVideoComposer({
             board.some((v) => !queue.find((q) => q.key === v.id))
             ? (() => {
                 const gaps = board
-                  .map((v, i) => ({ v, i }))
-                  .filter(({ v }) => !queue.find((q) => q.key === v.id))
-                  .map(({ i }) => `Video ${i + 1}`);
+                  .filter((v) => !queue.find((q) => q.key === v.id))
+                  .map((v) => nameFor(v.id));
                 const which =
                   gaps.length <= 3 ? gaps.join(", ") : `${gaps.length} videos`;
                 return `${which} ${gaps.length === 1 ? "has" : "have"} no video file yet. Add ${gaps.length === 1 ? "it" : "them"}, or take ${gaps.length === 1 ? "it" : "them"} off the list.`;
@@ -1001,10 +1047,23 @@ export function NewVideoComposer({
 
   const batchItems = useMemo(() => {
     if (path === "post") {
-      return queue.map((q) => ({
-        ref: q.key,
-        label: q.filename,
-        videoId: q.videoId,
+      /**
+       * ⛳ THE BOARD IS THE BATCH ON THIS PATH TOO — 2026-08-23.
+       *
+       * This used to map the QUEUE, so the batch's order, count and labels were
+       * the order the files happened to be dropped in. Once a file can be
+       * re-pointed at a different video that is simply wrong: the schedule step
+       * would list the batch in upload order while the times are keyed by video
+       * id, and a file bound to Video 1 would sit under whatever "Video 2" the
+       * queue's own index invented. The list step owns the list; this reads it.
+       *
+       * `postBatchBlocked` already refuses the step while any board video has
+       * no file, so by submit every item here carries a real `videoId`.
+       */
+      return board.map((v) => ({
+        ref: v.id,
+        label: nameFor(v.id),
+        videoId: queue.find((q) => q.key === v.id)?.videoId ?? null,
         files: [] as readonly File[],
       }));
     }
@@ -1015,17 +1074,17 @@ export function NewVideoComposer({
     // video with clips, one already cut, one still to film — which a single
     // step forked by a toggle never could.
     const fileByPath = new Map(staged.map((m) => [m.storagePath, m.file]));
-    return board.map((v, i) => {
+    return board.map((v) => {
       return {
         ref: v.id,
-        label: `Video ${i + 1}`,
+        label: nameFor(v.id),
         videoId: null as string | null,
         files: v.materialPaths
           .map((pth) => fileByPath.get(pth))
           .filter((f): f is File => Boolean(f)),
       };
     });
-  }, [path, queue, staged, board]);
+  }, [path, queue, staged, board, nameFor]);
 
   /** Every planned video carries a real time. A cleared box is the only way
    *  this is false, and it is a real reason to hold the batch. */
@@ -1328,6 +1387,7 @@ export function NewVideoComposer({
     setAutoEditing(true);
     setPickedEditorId(null);
     setCampaignByRef({});
+    setNameByRef({});
     setReferenceByRef({});
     setPickerForRef(null);
     setTimesByRef({});
@@ -1465,6 +1525,36 @@ export function NewVideoComposer({
     [],
   );
 
+  /**
+   * ⛳ POINT THIS FILE AT THAT VIDEO — the fix for *"you cant assign it to the
+   * video"* / *"it shouldnt go by order"* (owner, 2026-08-23).
+   *
+   * A queue item's `key` IS the board video it fills, so re-binding is a rename
+   * of that key and nothing else has to move: the deal, the reference and the
+   * time all belong to the VIDEO and stay exactly where they were. What changes
+   * is which file lands on it.
+   *
+   * ⚠️ IT SWAPS. Two files may never claim one video — `batchVideos` looks a
+   * video's file up by id, so the loser would become invisible while still
+   * counting against the batch cap — and a displaced file must never be
+   * silently binned. So the file already in the target takes this one's old
+   * slot, which is always free by definition.
+   */
+  const assignQueueItem = useCallback(
+    (key: string, videoId: string) =>
+      setQueue((prev) => {
+        if (key === videoId || !prev.some((q) => q.key === key)) return prev;
+        return prev.map((q) =>
+          q.key === key
+            ? { ...q, key: videoId }
+            : q.key === videoId
+              ? { ...q, key }
+              : q,
+        );
+      }),
+    [],
+  );
+
   // ─── Batch: the PLAN path's tray and board ────────────────────────────────
 
   const addStagedFiles = useCallback(
@@ -1532,6 +1622,12 @@ export function NewVideoComposer({
       setBoard((prev) => {
         if (prev.length <= 1) return prev;
         setCampaignByRef(({ [videoId]: _c, ...rest }) => rest);
+        setNameByRef(({ [videoId]: _n, ...rest }) => rest);
+        // ⛳ AND ITS FILE, on the Post path. A queue item keyed to a video that
+        // no longer exists is an orphan: `batchItems` reads the board, so it
+        // would render nowhere, be removable nowhere, and still count against
+        // the batch cap. Its slot is gone, so the file goes with it.
+        setQueue((qs) => qs.filter((q) => q.key !== videoId));
         setReferenceByRef(({ [videoId]: _r, ...rest }) => rest);
         setTimesByRef(({ [videoId]: _t, ...rest }) => rest);
         pinnedTimesRef.current.delete(videoId);
@@ -1577,8 +1673,25 @@ export function NewVideoComposer({
     (ref: string): Record<string, unknown> => {
       const tags = hashtagsForRef(ref);
       const body: Record<string, unknown> = {
-        description: caption,
-        hashtags: tags ? tags : null,
+        /**
+         * ⛳ THE NAME BECOMES THE ROW'S TITLE WHEN THERE IS NO CAPTION.
+         *
+         * `ScheduledPost` has no title column and none is being added; the
+         * planner's row title is `derivePostTitle`, whose first signal is
+         * `description`. One caption is shared by the whole batch, so ten rows
+         * with an empty caption would otherwise all read the same placeholder —
+         * naming them would end at the composer's own screens.
+         *
+         * ⚠️ IT NEVER OVERWRITES A CAPTION THE CREATOR WROTE. This is the same
+         * `caption || filename` rule the single Post path has used since the
+         * uploader was written: fill the empty one, touch nothing else.
+         */
+        description: batch && !caption.trim() ? nameFor(ref) : caption,
+        // ⚠️ OMITTED WHEN EMPTY, NEVER `null`. `POST /api/posts` types this
+        // `z.string().optional()`, so a null is a 400 on every row of a batch
+        // whose deal carries no default hashtags — a second reason the Post
+        // batch could not create a post at all.
+        ...(tags ? { hashtags: tags } : {}),
       };
       const cid = campaignForRef(ref);
       if (cid) body.campaignId = cid;
@@ -1606,9 +1719,11 @@ export function NewVideoComposer({
     },
     [
       accountsForRef,
+      batch,
       campaignForRef,
       caption,
       hashtagsForRef,
+      nameFor,
       instagramByAccount,
       instagramSelected,
       resolveYouTube,
@@ -2497,13 +2612,26 @@ export function NewVideoComposer({
     return `${stamps.length} videos, ${nice(first)} to ${nice(last)}.`;
   })();
 
-  /** `Sun 24 Aug, 09:00` for the video that will publish then. */
-  const batchTimeLabel = (index: number): string | null => {
-    const start = new Date(scheduledAt);
+  /**
+   * `Sun 24 Aug, 09:00` for the video that will publish then.
+   *
+   * ⚠️ INDEXED BY THE VIDEO'S PLACE ON THE LIST, never by the file's place in
+   * the queue — those stopped being the same number the moment a file could be
+   * re-pointed, and a slot showing another slot's date is exactly the
+   * mis-binding this whole change exists to make visible.
+   *
+   * A time the creator set by hand on the schedule step wins over the
+   * start-plus-gap guess, so walking Back does not show them a date they
+   * already overrode.
+   */
+  const batchTimeLabel = (index: number, ref?: string): string | null => {
+    const pinned = ref ? new Date(timesByRef[ref] ?? "") : null;
+    const start =
+      pinned && !Number.isNaN(pinned.getTime())
+        ? pinned
+        : new Date(new Date(scheduledAt).getTime() + index * gapHours * 3_600_000);
     if (Number.isNaN(start.getTime())) return null;
-    return new Date(
-      start.getTime() + index * gapHours * 3_600_000,
-    ).toLocaleString(undefined, {
+    return start.toLocaleString(undefined, {
       weekday: "short",
       day: "numeric",
       month: "short",
@@ -2625,12 +2753,23 @@ export function NewVideoComposer({
                   been. */}
               {batch ? (
                 <BatchVideoQueue
-                  items={queue.map((q, i) => ({
+                  items={queue.map((q) => ({
                     ...q,
-                    goesOut: batchTimeLabel(i),
+                    goesOut: batchTimeLabel(
+                      board.findIndex((v) => v.id === q.key),
+                      q.key,
+                    ),
+                  }))}
+                  videos={board.map((v) => ({
+                    id: v.id,
+                    label: nameFor(v.id),
+                    dealName:
+                      campaigns.find((c) => c.id === campaignForRef(v.id))
+                        ?.name ?? null,
                   }))}
                   onAdd={addQueueFiles}
                   onRemove={removeQueueItem}
+                  onAssign={assignQueueItem}
                   blocked={batchBlockHere}
                 />
               ) : (
@@ -2822,20 +2961,18 @@ export function NewVideoComposer({
               onCampaign={(id, campaignId) =>
                 setCampaignByRef((prev) => ({ ...prev, [id]: campaignId }))
               }
+              /* ⛳ NAMING, ON BOTH BATCH PATHS FROM ONE PLACE. `stepsForPath`
+                 heads every batch with this step, Plan and Post alike, so the
+                 owner's *"allow naming videos for both batch flows"* is one
+                 pair of props rather than two implementations to drift. */
+              nameFor={(id) => nameByRef[id] ?? ""}
+              onName={(id, name) =>
+                setNameByRef((prev) => ({ ...prev, [id]: name }))
+              }
               onAdd={addBoardVideo}
               onRemove={removeBoardVideo}
               canAdd={board.length < MAX_MATERIAL_VIDEOS}
               max={MAX_MATERIAL_VIDEOS}
-              /* ⛳ POST ONLY. You cannot publish nothing, so a Post video with
-                 no file is named here and blocks on its own step. On Plan an
-                 empty video is the entire point, so nothing is named. */
-              missingFiles={
-                path === "post"
-                  ? board
-                      .filter((v) => !queue.find((q) => q.key === v.id)?.videoId)
-                      .map((v) => v.id)
-                  : undefined
-              }
             />
           )}
 
