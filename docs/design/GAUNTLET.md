@@ -58,7 +58,37 @@ carries the same systemic flaw.
 | 7 | Auth canvas + landing cleanup | build only | — | — |
 | 8 | SIGNED-IN SURFACES, 9 routes, both themes, 1440 + 390 | **Reference still wins, "but only on one axis now: what is allowed to have colour."** | The accent mapping is inverted: `--primary` is spent on toggles and nav states while primary ACTIONS use `--secondary` | yes, round 9 |
 | 9 | Accent given back to actions | build only | — | — |
-| 10 | Accent verification + plateau check, 4 routes, both themes | **Reference still wins, "but the margin is now one page, not the whole app."** | The campaign-detail post list is 154px bordered cards while the planner is already 50px hairline rows | in progress |
+| 10 | Accent verification + plateau check, 4 routes, both themes | **Reference still wins, "but the margin is now one page, not the whole app."** | The campaign-detail post list is 154px bordered cards while the planner is already 50px hairline rows | yes, round 11 |
+| 11 | List treatment propagated | build only | — | — |
+
+### Round 11 build
+
+**Campaign post list: 154px -> 45px pitch. All 13 posts on ONE 900px screen.
+Pagination removed entirely** (page size 5 -> 25). One `rounded-xl border`
+container with `divide-y`, matching the planner's `[28px][name][status][date]`
+grid.
+
+It **matched** the planner rather than reusing its component, and explained why:
+`PostPlannerTable`'s `Row` is unexported and welded to dnd-kit (`useSortable`
+needs a `SortableContext` ancestor) plus five mutation callbacks the campaign
+page has neither handlers nor permission for.
+
+**The fourth stat tile is a peer now.** The period toggle shared the label's line
+and wrapped in a 174px cell, which was the actual cause. Moved to its own line;
+all four tiles now measure identically: icon@26, label@17, value@34, height 116.
+
+**One reported defect was not a defect.** The "sidebar avatar 1px from the name"
+is the **Next.js dev-tools indicator** - a 36px circle in the `nextjs-portal`
+shadow root painted over the avatar. The real element has a **10px gap**. It does
+not ship. A round would have been wasted chasing it.
+
+**Editing vs Filming separated by SHAPE, not a second hue.** Editing gains a 1px
+`--link` outline, Filming stays a flat wash. `outline` rather than `border` or
+`ring`, so there is no layout shift and no clash with the row's
+`ring-transparent`. The two inline actions moved inline with the status chip
+instead of stacking under it: 78px -> 58px and 60px -> 58px.
+
+**Gate fully green:** 2243 files, 28,632 passed, 0 failed, no flakes hit.
 
 ### Round 10 detail — the accent is fixed, measured not guessed
 
@@ -588,7 +618,17 @@ Things that are true and unflattering go here, so the morning read is real:
 - Its script hit a **login rate limit after ~8 logins** and never recovered, so
   the "peers look like peers" claim rests on 1x and 2x pixels rather than
   computed styles.
-- Hover, pressed and focus states remain unjudged after TEN rounds.
+- **The Ripple orb still overlaps the content column by 8px at every scroll
+  position.** Round 11 moved it from 1px to 9px clearance but flagged the real
+  cause honestly: the layout reserves no gutter for a persistent FAB. At xl the
+  content box ends 56px from the viewport edge and the orb needs 72px. Closing it
+  fully means adding a right gutter to `AppLayout`'s scroll wrapper, which shifts
+  every page. The builder deliberately did not make that call.
+- **A third set of edits was swept into another agent's commit** (`3a71cfdc1`).
+  The code is correct and on the branch, just not under its author's message. As
+  that builder put it, `git status` before committing is not enough when another
+  agent commits between your edit and your commit.
+- Hover, pressed and focus states remain unjudged after ELEVEN rounds.
 - Login trap worth knowing: `getByRole('button', {name:/Sign In/i})` matches
   "Sign in with Google" FIRST and redirects to an OAuth notice. Use
   `button[type=submit]`.
