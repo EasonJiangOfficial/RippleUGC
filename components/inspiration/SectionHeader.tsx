@@ -21,11 +21,25 @@ import type { LucideIcon } from "lucide-react";
  * deliberate rotating grid of feature panels". /inspiration is four stacked
  * browse sections over ~7,600px of scroll; at most two chips are ever in the
  * viewport together, so the cast reads as wayfinding, not confetti. The four
- * are picked to be far apart in hue (yellow / blue / brown / navy) and the
- * red family (coral, vermillion) is deliberately NOT used — a red chip next
- * to real status colour would read as an error even though rule 4 says it
- * must not. `saffron` is skipped for the same reason in reverse: it is
- * marigold's neighbour and would halve the separation.
+ * are picked by MEASUREMENT, not by eye. Every 4-subset of the seven-hue
+ * cast was scored on its worst pair in the a*b* plane, both themes, and the
+ * red family (coral, vermillion) was excluded first — a red chip beside real
+ * status colour reads as an error however firmly rule 4 says it must not.
+ *
+ * Of the no-red subsets only ONE clears 20, the separation floor this repo
+ * already uses for "still reads as a distinct colour":
+ *
+ *     saffron + sky + midnight + mocha    21.2   <- chosen
+ *     marigold + sky + midnight + mocha   19.0   fails: Night marigold/mocha
+ *     anything pairing marigold+saffron    4.5   they are neighbours
+ *
+ * Marigold was the first pick for "Trending now" and lost it on the numbers:
+ * dark marigold #8d5f00 and dark mocha #8c3e00 are 19.0 apart, which is two
+ * near-identical amber squares on the near-black substrate. Saffron sits
+ * 21.2 from mocha and takes the slot. 22.5 is the hard ceiling for ANY
+ * 4-subset — Day sky/midnight — so 21.2 is close to the best available.
+ *
+ * `__tests__/design/inspiration-section-accents.test.ts` pins this.
  */
 export type SectionAccent = "blue" | "amber" | "red" | "orange" | "violet";
 
@@ -45,7 +59,7 @@ export const SECTION_ACCENT: Record<
   SectionAccent,
   { fill: string; ink?: string }
 > = {
-  orange: { fill: "--accent-marigold", ink: "--accent-marigold-ink" },
+  orange: { fill: "--accent-saffron", ink: "--accent-saffron-ink" },
   blue: { fill: "--accent-sky", ink: "--accent-sky-ink" },
   amber: { fill: "--accent-mocha", ink: "--accent-mocha-ink" },
   violet: { fill: "--accent-midnight", ink: "--accent-midnight-ink" },

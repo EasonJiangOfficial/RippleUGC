@@ -49,6 +49,68 @@ const THEMES = [
   ["Night", block("  .dark {")],
 ] as const;
 
+type RGB = readonly [number, number, number];
+
+function parseHex(hex: string): RGB {
+  const m = /^#([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex.trim());
+  if (!m) throw new Error(`not a hex value: ${hex}`);
+  return [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)];
+}
+
+const srgb = (c: number) => {
+  const x = c / 255;
+  return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+};
+
+function lab([r, g, b]: RGB): [number, number, number] {
+  const [R, G, B] = [srgb(r), srgb(g), srgb(b)];
+  const X = (0.4124 * R + 0.3576 * G + 0.1805 * B) / 0.95047;
+  const Y = 0.2126 * R + 0.7152 * G + 0.0722 * B;
+  const Z = (0.0193 * R + 0.1192 * G + 0.9505 * B) / 1.08883;
+  const t = (v: number) => (v > 0.008856 ? Math.cbrt(v) : 7.787 * v + 16 / 116);
+  return [116 * t(Y) - 16, 500 * (t(X) - t(Y)), 200 * (t(Y) - t(Z))];
+}
+
+/** CIE76 dE with the L* term dropped — the technique
+ *  `accent-cast-contrast.test.ts` uses, and for the same reason. A plain
+ *  dE counts lightness, so it scores two hues that read identically once
+ *  they sit at similar brightness as comfortably far apart. The a*b* plane
+ *  is the axis a hue actually lives on. */
+const chromaticDeltaE = (x: RGB, y: RGB): number => {
+  const [, a1, b1] = lab(x);
+  const [, a2, b2] = lab(y);
+  return Math.hypot(a1 - a2, b1 - b2);
+};
+
+/**
+ * Minimum separation between any two SECTION fills, in the a*b* plane,
+ * in either theme.
+ *
+ * 20 is not reverse-engineered from what currently passes — it is the value
+ * `accent-cast-contrast.test.ts` already uses (its CHROMATIC_DE_FLOOR) for
+ * "this is still a distinct colour and not the thing behind it". The same
+ * question is being asked here about two chips instead of a chip and its
+ * ground, so it takes the same answer.
+ *
+ * WHAT IT COST TO SET IT HONESTLY. All 35 four-subsets of the seven-hue
+ * cast were scored on their worst pair across both themes before this
+ * number was written down. The first-chosen set — marigold, sky, mocha,
+ * midnight — came in at 19.0 (Night marigold #8d5f00 vs Night mocha
+ * #8c3e00) and FAILS this floor. It was swapped rather than the floor
+ * lowered to fit it. Of the subsets that use no red-family hue, exactly one
+ * clears 20:
+ *
+ *     saffron + sky + midnight + mocha    21.2
+ *     marigold + sky + midnight + mocha   19.0
+ *     any subset pairing marigold+saffron  4.5
+ *
+ * The margin is thin on purpose. 22.5 is the hard CEILING for any four of
+ * these hues (Day sky vs midnight), so there is no comfortable set to move
+ * to; the honest floor sits just under the best available, and this test is
+ * what stops a later token tweak from quietly eating the 1.2 that is left.
+ */
+const SECTION_SEPARATION_FLOOR = 20;
+
 /** Every identity in the map. `red` is the SEMANTIC danger slot, not a
  *  member of the decorative cast, so it is excluded from the distinctness
  *  and cast-membership rules — but not from the "token must exist" rule. */
@@ -109,6 +171,29 @@ describe("every /inspiration section carries its own identity", () => {
       for (const k of IDENTITIES) {
         const { fill, ink } = SECTION_ACCENT[k];
         if (ink) expect(ink, `${k}`).toBe(`${fill}-ink`);
+      }
+    });
+  }
+
+  for (const [themeName, theme] of THEMES) {
+    it(`${themeName}: no two section fills read as the same colour (>= ${SECTION_SEPARATION_FLOOR} in hue alone)`, () => {
+      /* The distinctness case above only proves the fills are different
+         TOKENS. Two different tokens can still be the same colour on
+         screen — which is the failure this catches, and the one that was
+         actually present: dark marigold and dark mocha are two different
+         tokens and 19.0 apart, i.e. two amber squares. */
+      const fills = DECORATIVE.map((k) => SECTION_ACCENT[k].fill);
+      for (let i = 0; i < fills.length; i++) {
+        for (let j = i + 1; j < fills.length; j++) {
+          const a = theme[fills[i]];
+          const b = theme[fills[j]];
+          expect(a, `${themeName} ${fills[i]}`).toBeDefined();
+          expect(b, `${themeName} ${fills[j]}`).toBeDefined();
+          expect(
+            chromaticDeltaE(parseHex(a), parseHex(b)),
+            `${themeName} ${fills[i]} vs ${fills[j]}`
+          ).toBeGreaterThanOrEqual(SECTION_SEPARATION_FLOOR);
+        }
       }
     });
   }
