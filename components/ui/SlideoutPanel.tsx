@@ -31,6 +31,20 @@ interface SlideoutPanelProps {
   layer?: SlideoutLayer;
 }
 
+/**
+ * How long the panel's slide-OUT takes, in ms.
+ *
+ * Exported because a consumer that conditionally MOUNTS its slideout
+ * (`{open && <Panel/>}`) destroys this component — and its `AnimatePresence`
+ * — before the exit can play, so the panel vanishes instead of sliding back
+ * to the edge. Such a consumer must keep the child mounted for at least this
+ * long after flipping `open` to false; see `app/posts/create/page.tsx`.
+ *
+ * The exit is a fixed-duration tween rather than the enter's spring for that
+ * reason too: a spring has no single "done" moment to hand a caller.
+ */
+export const SLIDEOUT_EXIT_MS = 220;
+
 /** Backdrop + panel z-index classes for one stacking layer. */
 export interface SlideoutLayer {
   readonly backdrop: string;
@@ -153,7 +167,14 @@ export function SlideoutPanel({
             className={`fixed inset-y-0 right-0 ${layer.panel} w-full ${width} flex flex-col bg-white/95 dark:bg-[var(--background)] backdrop-blur-xl border-l border-themed`}
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
-            exit={{ x: "100%" }}
+            exit={{
+              x: "100%",
+              transition: {
+                type: "tween",
+                duration: SLIDEOUT_EXIT_MS / 1000,
+                ease: "easeIn",
+              },
+            }}
             transition={{ type: "spring", damping: 30, stiffness: 300 }}
           >
             {/* Header */}

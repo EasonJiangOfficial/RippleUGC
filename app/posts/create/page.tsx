@@ -66,7 +66,7 @@
  * here with its `?success=` toast instead of on a 404.
  */
 
-import { useState, useEffect, useCallback, Suspense } from "react";
+import { useState, useEffect, useCallback, useRef, Suspense } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -78,6 +78,7 @@ import { PlannerViewMenu } from "@/components/posts/PlannerViewMenu";
 import { AccountsModal } from "@/components/posts/AccountsModal";
 import { NewVideoComposer } from "@/components/posts/composer/NewVideoComposer";
 import { SendClipsAccessProvider } from "@/components/posts/SendClipsAccess";
+import { SLIDEOUT_EXIT_MS } from "@/components/ui/SlideoutPanel";
 import {
   FirstRunChecklist,
   TrendingInspirationStrip,
@@ -275,6 +276,50 @@ function AutoPosterPageInner() {
   const [slideoutSlotIndex, setSlideoutSlotIndex] = useState<number>(0);
   const [plannerKey, setPlannerKey] = useState(0);
 
+  /**
+   * MOUNTED is not the same thing as OPEN.
+   *
+   * `slideoutOpen` used to be both, via `{slideoutOpen && <PlannerSlideout/>}`.
+   * That destroyed the panel — and the `AnimatePresence` inside
+   * `SlideoutPanel` that owns its slide-out — in the same commit that set
+   * `open` to false, so the exit animation never had a component to play on
+   * and the panel just disappeared (owner, 2026-08-23: *"when I click off of
+   * it theres no animation that goes back into the side of the screen"*).
+   *
+   * So: `slideoutOpen` drives the animation, `slideoutMounted` outlives it by
+   * the exit's duration. The panel is still NOT mounted before its first open
+   * — it owns a live EventSource and a mount-time plan fetch, neither of
+   * which should run on a planner the user never opened a row on.
+   */
+  const [slideoutMounted, setSlideoutMounted] = useState(false);
+  const slideoutExitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearSlideoutExitTimer = () => {
+    if (slideoutExitTimer.current !== null) {
+      clearTimeout(slideoutExitTimer.current);
+      slideoutExitTimer.current = null;
+    }
+  };
+
+  const openSlideout = useCallback(() => {
+    // Re-opening inside the exit window cancels the pending unmount, so a fast
+    // click → dismiss → click never tears down a panel that is open again.
+    clearSlideoutExitTimer();
+    setSlideoutMounted(true);
+    setSlideoutOpen(true);
+  }, []);
+
+  const closeSlideout = useCallback(() => {
+    setSlideoutOpen(false);
+    clearSlideoutExitTimer();
+    slideoutExitTimer.current = setTimeout(() => {
+      slideoutExitTimer.current = null;
+      setSlideoutMounted(false);
+    }, SLIDEOUT_EXIT_MS + 60);
+  }, []);
+
+  useEffect(() => clearSlideoutExitTimer, []);
+
   useEffect(() => {
     const handler = () => setPlannerKey((k) => k + 1);
     window.addEventListener("ripple:planner-refresh", handler);
@@ -368,8 +413,17 @@ function AutoPosterPageInner() {
     </div>
   ) : (
     <div data-tutorial="post-planner">
+      {/*
+        NO `key={plannerKey}` here. It used to sit beside `refreshKey` and the
+        two did the same job by opposite means: `refreshKey` asks the mounted
+        table to refetch and MERGE, while `key` threw the table away and built
+        a new one — which reset `posts` to [], collapsed the page to a fraction
+        of its height for a frame, and let the browser clamp the window's
+        scroll to 0. That is the second half of the owner's report ("it goes to
+        the top of the planner ... it should stay put"). The refetch is not
+        lost: PostPlannerTable watches `refreshKey` and calls `fetchData()`.
+      */}
       <PostPlannerTable
-        key={plannerKey}
         refreshKey={plannerKey}
         onViewChange={setPlannerView}
         onRowClick={(campaignId, date, postId, slotIndex) => {
@@ -377,7 +431,7 @@ function AutoPosterPageInner() {
           setSlideoutDate(date);
           setSlideoutPostId(postId);
           setSlideoutSlotIndex(slotIndex ?? 0);
-          setSlideoutOpen(true);
+          openSlideout();
         }}
       />
       {/* The "Your editors" roster cards used to hang HERE, below the planner
@@ -637,15 +691,35 @@ function AutoPosterPageInner() {
 
       {/* Row slide-out — everything that left the table (platforms, reference,
           per-platform settings) is adjustable in here. */}
-      {slideoutOpen && (() => {
+      {slideoutMounted && (() => {
         const campaign = slideoutCampaignId
           ? campaigns.find((c) => c.id === slideoutCampaignId)
           : null;
         return (
+          /*
+            Its OWN Suspense boundary, and this is the first half of the
+            "it goes to the top of the planner" bug.
+
+            The whole page already sits under one Suspense (see the default
+            export — `useSearchParams` needs it). The slide-out subtree pulls
+            `next/dynamic` chunks (the inspiration picker, the reference-video
+            cell). When one of those suspends, React hides EVERY node inside
+            the nearest boundary with `display: none !important` and swaps in
+            the fallback. With the page-level boundary as the nearest one that
+            meant the planner — 1,200px of it — went to `display: none` for a
+            frame, the document collapsed to the viewport height, and the
+            browser clamped `window.scrollY` to 0. The content came back; the
+            scroll position did not.
+
+            Catching the suspension here keeps it inside the portal-rendered
+            panel. `fallback={null}` because the panel animates in over the
+            page anyway — there is nothing to hold a place for.
+          */
+          <Suspense fallback={null}>
           <PlannerSlideout
             open={slideoutOpen}
             onClose={() => {
-              setSlideoutOpen(false);
+              closeSlideout();
               // Bump plannerKey so the table refetches in case a post was
               // edited but the user dismissed instead of saving (the
               // ripple:planner-refresh event fires only on explicit changes).
@@ -688,13 +762,14 @@ function AutoPosterPageInner() {
             existingPostId={slideoutPostId}
             slotIndex={slideoutSlotIndex}
             onPostCreated={() => {
-              setSlideoutOpen(false);
+              closeSlideout();
               setPlannerKey((k) => k + 1);
             }}
             onPostUpdated={() => {
               setPlannerKey((k) => k + 1);
             }}
           />
+          </Suspense>
         );
       })()}
 
