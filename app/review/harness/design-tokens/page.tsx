@@ -232,7 +232,7 @@ export default function DesignTokensHarness() {
               {TYPE.map((t) => (
                 <div key={t.cls} className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
                   <span className={`${t.cls} text-themed`}>Ripple</span>
-                  <span className="font-mono text-micro text-themed-dim">.{t.cls} — {t.label}</span>
+                  <span className="font-mono text-micro text-themed-dim">.{t.cls} · {t.label}</span>
                 </div>
               ))}
               <div className="border-t border-themed pt-4">
@@ -249,7 +249,7 @@ export default function DesignTokensHarness() {
             <div className="space-y-2">
               {WEIGHTS.map((w) => (
                 <p key={w.cls} className={`text-body ${w.cls} text-themed`}>
-                  {w.label} — the quick brown fox
+                  {w.label} · the quick brown fox
                 </p>
               ))}
             </div>
