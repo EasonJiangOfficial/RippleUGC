@@ -18,7 +18,7 @@ const Table = React.forwardRef<HTMLTableElement, TableProps>(
         <table
           ref={ref}
           data-density={dense ? "dense" : "default"}
-          className={cn("w-full caption-bottom text-sm", className)}
+          className={cn("w-full caption-bottom border-collapse text-[13px] tracking-[-0.006em]", className)}
           {...props}
         />
       </div>
@@ -31,7 +31,7 @@ const TableHeader = React.forwardRef<
   HTMLTableSectionElement,
   React.HTMLAttributes<HTMLTableSectionElement>
 >(({ className, ...props }, ref) => (
-  <thead ref={ref} className={cn("[&_tr]:border-b", className)} {...props} />
+  <thead ref={ref} className={cn("[&_tr]:border-b [&_tr]:border-[var(--glass-border)]", className)} {...props} />
 ))
 TableHeader.displayName = "TableHeader"
 
@@ -54,7 +54,7 @@ const TableFooter = React.forwardRef<
   <tfoot
     ref={ref}
     className={cn(
-      "border-t bg-muted/50 font-medium [&>tr]:last:border-b-0",
+      "border-t border-[var(--glass-border)] bg-[var(--surface-secondary)] font-medium [&>tr]:last:border-b-0",
       className
     )}
     {...props}
@@ -71,7 +71,7 @@ const TableRow = React.forwardRef<
     <tr
       ref={ref}
       className={cn(
-        "border-b transition-colors hover:bg-muted/50 data-[state=selected]:bg-muted",
+        "border-b border-[var(--glass-border)] transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] data-[state=selected]:bg-[color-mix(in_srgb,var(--color-primary)_8%,transparent)]",
         dense && "h-8",
         className
       )}
@@ -90,7 +90,7 @@ const TableHead = React.forwardRef<
     <th
       ref={ref}
       className={cn(
-        "h-10 px-2 text-left align-middle font-medium text-muted-foreground [&:has([role=checkbox])]:pr-0 [&>[role=checkbox]]:translate-y-[2px]",
+        "h-9 px-3 text-left align-middle text-[11px] font-medium uppercase tracking-[0.06em] text-[var(--text-faint)] [&:has([role=checkbox])]:pr-0 [&>[role=checkbox]]:translate-y-[2px]",
         dense && "h-8 py-1",
         className
       )}
@@ -109,7 +109,7 @@ const TableCell = React.forwardRef<
     <td
       ref={ref}
       className={cn(
-        "p-2 align-middle [&:has([role=checkbox])]:pr-0 [&>[role=checkbox]]:translate-y-[2px]",
+        "px-3 py-2 align-middle text-[var(--text-body)] [&:has([role=checkbox])]:pr-0 [&>[role=checkbox]]:translate-y-[2px]",
         dense && "py-1",
         className
       )}
@@ -125,7 +125,7 @@ const TableCaption = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <caption
     ref={ref}
-    className={cn("mt-4 text-sm text-muted-foreground", className)}
+    className={cn("mt-3 text-[12px] text-[var(--text-muted)]", className)}
     {...props}
   />
 ))

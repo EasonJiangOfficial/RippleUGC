@@ -2,6 +2,16 @@ import * as React from "react"
 
 import { cn } from "@/lib/utils"
 
+/**
+ * RIPPLE x LINEAR redesign (spec §5). Elevation is the surface ladder plus a
+ * hairline; the `shadow` this used to carry is gone. Radius is 12
+ * (`rounded-xl` -> --radius-card), the ceiling for a card.
+ *
+ * Padding is the spec's 24px card padding. A dense panel (12px) is a call
+ * site passing `className="p-3"` on the parts it wants tightened — no prop,
+ * no context: `Card` is rendered from Server Components all over the app and
+ * `React.createContext` cannot run in one.
+ */
 const Card = React.forwardRef<
   HTMLDivElement,
   React.HTMLAttributes<HTMLDivElement>
@@ -9,7 +19,7 @@ const Card = React.forwardRef<
   <div
     ref={ref}
     className={cn(
-      "rounded-xl border bg-card text-card-foreground shadow",
+      "rounded-xl border border-[var(--glass-border)] bg-card text-card-foreground",
       className
     )}
     {...props}
@@ -23,7 +33,7 @@ const CardHeader = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <div
     ref={ref}
-    className={cn("flex flex-col space-y-1.5 p-6", className)}
+    className={cn("flex flex-col space-y-1 p-6", className)}
     {...props}
   />
 ))
@@ -35,7 +45,10 @@ const CardTitle = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <div
     ref={ref}
-    className={cn("font-semibold leading-none tracking-tight", className)}
+    className={cn(
+      "text-[15px] font-medium leading-tight tracking-[-0.011em] text-foreground",
+      className
+    )}
     {...props}
   />
 ))
@@ -47,7 +60,7 @@ const CardDescription = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <div
     ref={ref}
-    className={cn("text-sm text-muted-foreground", className)}
+    className={cn("text-[13px] text-[var(--text-muted)]", className)}
     {...props}
   />
 ))
@@ -67,7 +80,7 @@ const CardFooter = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <div
     ref={ref}
-    className={cn("flex items-center p-6 pt-0", className)}
+    className={cn("flex items-center gap-2 p-6 pt-0", className)}
     {...props}
   />
 ))
