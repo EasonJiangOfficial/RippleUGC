@@ -96,6 +96,7 @@ vi.mock("@/components/posts/InstagramPostSettings", () => ({
   DEFAULT_INSTAGRAM_SETTINGS: {},
 }));
 
+import { campaignEdgeColors } from "@/lib/campaign-edge-color";
 import {
   NewVideoComposer,
   type ComposerCampaign,
@@ -516,5 +517,118 @@ describe("the draft row is minted with a campaign now that one is always chosen 
       expect(draft).toBeTruthy();
       expect(String((draft![1] as RequestInit).body)).toContain("camp-glow");
     });
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * ⛳ EACH CAMPAIGN ROW CARRIES ITS OWN IDENTITY.
+ *
+ * Owner, 2026-08-23, on the "Which campaign is this for?" step: *"this is kinda
+ * bland, show the camapign lgoo and the color somewhere on each component"*.
+ * The campaign already had both in the data and the row rendered neither.
+ */
+describe("the campaign step shows each campaign's colour and logo", () => {
+  const WITH_IDENTITY: ComposerCampaign[] = [
+    {
+      id: "camp-a",
+      name: "Glow Skincare",
+      color: "#ff5a5f",
+      logoUrl: "https://example.test/glow.png",
+      defaultHashtags: "#glow",
+      connectedAccounts: [],
+    },
+    {
+      id: "camp-b",
+      name: "Northbound Coffee",
+      // ⚠️ NEAR-WHITE ON PURPOSE. Rendered raw it vanishes into the light card,
+      // which is the exact defect `campaignEdgeColors` was written to fix.
+      color: "#fffdfa",
+      logoUrl: null,
+      defaultHashtags: null,
+      connectedAccounts: [],
+    },
+  ];
+
+  async function toCampaignStep(user: ReturnType<typeof userEvent.setup>) {
+    renderComposer(WITH_IDENTITY);
+    await choosePath(user, "Plan");
+    expect(stepHeading()).toBe("Which campaign is this for?");
+  }
+
+  it("renders the campaign's logo when it has one", async () => {
+    const user = userEvent.setup();
+    await toCampaignStep(user);
+    const row = screen.getByRole("radio", { name: /Glow Skincare/ });
+    const img = row.querySelector("img");
+    expect(img?.getAttribute("src")).toBe("https://example.test/glow.png");
+  });
+
+  /** No logo is a real state, not a failure: the tile keeps the campaign's own
+   *  colour and shows its initial. */
+  it("falls back to the initial, never to a broken image", async () => {
+    const user = userEvent.setup();
+    await toCampaignStep(user);
+    const row = screen.getByRole("radio", { name: /Northbound Coffee/ });
+    expect(row.querySelector("img")).toBeNull();
+    expect(row.textContent).toContain("N");
+  });
+
+  /**
+   * ⛳ THROUGH THE CLAMP, NEVER RAW. `campaignEdgeColors` moves a colour that
+   * cannot clear 3:1 against the card surface; reading `campaign.color`
+   * directly would put a near-white campaign's edge back into the light card
+   * where nobody can see it. There is a guard test on the helper itself; this
+   * one pins that this surface actually calls it.
+   */
+  it("paints the colour through the contrast clamp, per theme", async () => {
+    const user = userEvent.setup();
+    await toCampaignStep(user);
+
+    const clamped = campaignEdgeColors("#fffdfa");
+    const row = screen.getByRole("radio", { name: /Northbound Coffee/ });
+    expect(row.style.getPropertyValue("--campaign-edge")).toBe(clamped.light);
+    expect(row.style.getPropertyValue("--campaign-edge-dark")).toBe(clamped.dark);
+    // The stored value is NOT what is painted — that is the whole point.
+    expect(row.style.getPropertyValue("--campaign-edge")).not.toBe("#fffdfa");
+
+    // A colour that already clears the floor is passed through untouched.
+    const strong = campaignEdgeColors("#ff5a5f");
+    expect(
+      screen
+        .getByRole("radio", { name: /Glow Skincare/ })
+        .style.getPropertyValue("--campaign-edge"),
+    ).toBe(strong.light);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * ⛳ THE CAPTION IS THE HASHTAG FIELD'S SIBLING.
+ *
+ * Owner, 2026-08-23: *"caption field should be like the hashtag one it should
+ * be smaller"*. It was `rows={6}`, so a one-line caption reserved six lines and
+ * the two fields did not read as a pair.
+ */
+describe("the caption field starts small and grows", () => {
+  it("starts at one row, like the hashtag input, and is capped rather than endless", async () => {
+    const user = userEvent.setup();
+    renderComposer([GLOW]);
+    await choosePath(user, "Plan");
+    await user.click(continueButton()); // reference -> finished
+    await user.click(continueButton()); // finished -> caption
+
+    const box = screen.getByLabelText("Caption") as HTMLTextAreaElement;
+    expect(box.rows).toBe(1);
+    // It grows with the text rather than reserving the space up front, so the
+    // handle that let a creator drag it is gone.
+    expect(box.className).toContain("resize-none");
+    expect(box.className).toContain("max-h-52");
+    // The two fields share their shape.
+    const tags = screen.getByLabelText("Hashtags") as HTMLInputElement;
+    for (const cls of ["rounded-xl", "px-4", "py-3", "text-sm"]) {
+      expect(box.className).toContain(cls);
+      expect(tags.className).toContain(cls);
+    }
   });
 });

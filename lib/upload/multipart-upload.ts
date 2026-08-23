@@ -195,9 +195,32 @@ export function resolveDeps(deps?: Partial<UploadDeps>): UploadDeps {
   };
 }
 
+/**
+ * Server sentences that name no failure and offer no next step. They are what
+ * a route says when it caught something it did not expect, so passing them
+ * through hands the creator a string that is true and useless.
+ */
+const OPAQUE_SERVER_ERROR =
+  /^(internal server error|internal error|server error|unknown error|error)\.?$/i;
+
+/**
+ * The server's message when it says something, the caller's designed sentence
+ * when it does not.
+ *
+ * ⚠️ AN UNCAUGHT 500 RENDERED AS A BARE "Internal server error" ON THE UPLOAD
+ * SURFACES — no explanation, no next step, on screens the design contract says
+ * must have designed error states. This is the one place every uploader reads
+ * its errors, so the guard belongs here rather than in each of them.
+ *
+ * It does NOT invent a diagnosis. The caller's fallback says what the creator
+ * was trying to do and what they can do about it; nothing here claims to know
+ * why the server failed.
+ */
 export async function readError(res: Response, fallback: string): Promise<string> {
   const data = (await res.json().catch(() => ({}))) as { error?: unknown };
-  return typeof data.error === "string" ? data.error : fallback;
+  const message = typeof data.error === "string" ? data.error.trim() : "";
+  if (!message || OPAQUE_SERVER_ERROR.test(message)) return fallback;
+  return message;
 }
 
 /**

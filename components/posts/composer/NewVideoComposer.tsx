@@ -152,6 +152,8 @@ import {
 } from "@/lib/planner/batch-handoff";
 import { uploadEditAssetFile } from "@/lib/upload/edit-asset-upload";
 import { safeJson } from "@/lib/safe-json";
+import { campaignEdgeColors } from "@/lib/campaign-edge-color";
+import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { formatHandle } from "@/lib/platform-display";
 import {
   COMPOSER_STEP_HINTS,
@@ -213,6 +215,16 @@ export interface ComposerCampaign {
   readonly id: string;
   readonly name: string;
   readonly defaultHashtags?: string | null;
+  /**
+   * The campaign's stored colour. ⚠️ NEVER RENDERED RAW — always through
+   * `campaignEdgeColors`, which clamps it to a 3:1 contrast floor per theme so
+   * a near-white or near-black campaign colour is still visible. There is a
+   * guard test on that helper; reading this field directly reintroduces the
+   * exact defect it was written to fix.
+   */
+  readonly color?: string | null;
+  /** Signed display URL for `Campaign.logo`, or null. */
+  readonly logoUrl?: string | null;
   readonly connectedAccounts: ReadonlyArray<ComposerAccount>;
 }
 
@@ -244,7 +256,16 @@ function PlatformGlyph({ platform }: { readonly platform: string }) {
 
 /** `YYYY-MM-DDTHH:MM` for `<DateTimePicker />`, `minutes` from now. */
 function localDatetimeIn(minutes: number): string {
-  const d = new Date(Date.now() + minutes * 60_000);
+  return localDatetimeAt(Date.now() + minutes * 60_000);
+}
+
+/**
+ * An epoch millisecond as the local `YYYY-MM-DDTHH:mm` an `<input
+ * type="datetime-local">` reads and writes. LOCAL, never `toISOString` — that
+ * would shift every filled time by the creator's offset.
+ */
+function localDatetimeAt(ms: number): string {
+  const d = new Date(ms);
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
     d.getHours(),
@@ -309,44 +330,84 @@ export function NewVideoComposer({
    * posting-paused gate are the same code on both answers.
    */
   const [countFor, setCountFor] = useState<ComposerPath | null>(null);
-  /** True once "Many at once" has been pressed on the PLAN count screen and the
-   *  number question has replaced the two cards. */
-  const [countPending, setCountPending] = useState(false);
   const [batch, setBatch] = useState(false);
 
   /**
-   * ⛳ HOW MANY VIDEOS THIS PLAN IS FOR — ASKED, NEVER INFERRED.
+   * ⛳ THE PLAN BATCH STARTS WITH ONE VIDEO, AND NOBODY IS ASKED HOW MANY.
    *
-   * Owner, 2026-08-23: *"If it's disabled I should be able to continue"* and
-   * *"Uploading videos and clips for the editor is optional for the planning
-   * flow"*.
+   * Owner, 2026-08-23: *"If it's disabled I should be able to continue"*, then
+   * *"dont make me choose how many videos at this step if the user needs more
+   * videos they'll just add more at this step... or this step"*.
    *
-   * Continue used to be disabled with *"Add at least one video, or make a row
-   * to fill in later"*, and simply enabling it would have created a batch of
-   * ZERO. The videos came only from what happened to be staged, so "continue
-   * with nothing staged" literally meant "make no videos". The block was a
-   * symptom; the missing question was the cause.
+   * The first instruction was about a Continue disabled with *"Add at least one
+   * video, or make a row to fill in later"*. The videos came ONLY from what
+   * happened to be staged, so "continue with nothing staged" meant "create
+   * zero", and enabling the button would have shipped an empty batch. A count
+   * screen that asked for a number was tried and rejected: BOTH material steps
+   * already carry "+ New video", so asking up front duplicated a control two
+   * steps later and forced a decision before the creator knew the answer.
    *
-   * The count screen was already titled "How many are you planning?" and then
-   * only offered one-versus-many. It now asks for a real number, and that
-   * number seeds `board` — the one list of planned videos that BOTH material
-   * steps address. Everything follows from it:
-   *   - the count comes from an explicit question, not from an upload;
-   *   - both material steps are genuinely optional, because the videos already
-   *     exist without them;
-   *   - Continue never blocks on emptiness anywhere in the Plan flow;
-   *   - a creator who uploads nothing gets exactly the number they asked for.
-   *
-   * ⚠️ THE AUTO-EDITING TOGGLE IS GONE — 2026-08-23. It existed to say WHICH
-   * kind of material you were adding, because clips and finished cuts shared
-   * one step. They are two steps now, so the step you are standing on answers
-   * that, and a switch that decides nothing is a control to delete. It could
-   * also only ever express ONE answer per batch, which made the owner's mix
-   * (one video with clips, one finished, one empty) unreachable. Whether a
-   * video reaches an editor is now a fact about the video: it has clips on it,
-   * and this creator has an editor. See `batchCanHandOff`.
+   * Seeding the board with ONE video answers all of it. The batch can never be
+   * empty, so nothing has to block on emptiness; the list IS the count; and
+   * "+ New video" on either material step is the only way it grows, which is
+   * enough. Skip both steps and you get the one video, waiting in your planner.
    */
-  const [plannedCount, setPlannedCount] = useState(3);
+
+  /**
+   * ⛳ AUTO EDITING — ON BY DEFAULT, AND IT DECIDES ONE THING.
+   *
+   * Owner, 2026-08-23: *"for this step I already told you mutliple times there
+   * should be a toggle for auto editing turn it on by defualt but allow the
+   * user to turn it off"*, and earlier *"add auto editing step too with a
+   * toggle thats on by defualt"*.
+   *
+   * ⚠️ IT NO LONGER PICKS WHICH BODY RENDERS. That was its old job, and it was
+   * the wrong one: clips and finished cuts are two steps now, so the step you
+   * stand on already says which kind of material you are adding. What is left
+   * is the only question a switch can answer here, and it is a real one:
+   *
+   *   ON   each planned video that has clips on it is HANDED OFF. The editor
+   *        gets those clips and sends the finished cut back.
+   *   OFF  the clips still upload and still sit on the planned video in your
+   *        planner. Nothing is handed to anyone, and you can send it later
+   *        from the video itself.
+   *
+   * So OFF is not cosmetic and it is not a way to lose work — the difference
+   * is exactly the `PATCH { footageAction: "HAND_OFF" }` at the end of
+   * `runPlanItem`, and the copy on the toggle says that in those words.
+   *
+   * ⚠️ ONLY EVER OFFERED TO A CREATOR WHO HAS AN EDITOR. `batchHandsOff` ANDs
+   * this with `canSeeAutoEditingUi`, and the clips STEP is absent for them
+   * anyway, so there is no toggle, no picker and no editor language on any
+   * surface. The standing rule, unchanged.
+   */
+  const [autoEditing, setAutoEditing] = useState(true);
+
+  /**
+   * WHICH editor these clips go to. `null` means "whatever the server
+   * pre-selected", derived rather than copied into state so a late access
+   * payload needs no sync effect and cannot leave a stale id selected — the
+   * same shape `SendClipsToEditorButton` uses, because it is the same choice.
+   */
+  const [pickedEditorId, setPickedEditorId] = useState<string | null>(null);
+
+  /**
+   * ⛳ ONE DATE AND TIME PER PLANNED VIDEO, keyed by its ref.
+   *
+   * Owner, 2026-08-23: *"for this step there should be a block for each video
+   * and a time and date selector for each one"*. The schedule step used to be
+   * one start time plus a gap, and every other video's time was derived and
+   * invisible: a creator could see and set when the FIRST one went out, and
+   * nothing else.
+   *
+   * `pinnedTimesRef` is the refs whose time the creator typed themselves.
+   * Re-filling from the start time and the gap deliberately SKIPS those — see
+   * `fillTimes`.
+   */
+  const [timesByRef, setTimesByRef] = useState<Readonly<Record<string, string>>>(
+    {},
+  );
+  const pinnedTimesRef = useRef<Set<string>>(new Set());
 
   /**
    * THE FINISHED CUTS, keyed by the planned video they belong to.
@@ -427,11 +488,22 @@ export function NewVideoComposer({
   } | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
 
+  // Re-measure whenever the text or the step changes: the box is unmounted
+  // between steps, so its height has to be set again on the way back in.
+  useEffect(() => {
+    const el = captionRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [caption, step]);
+
   const [uploading, setUploading] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  /** The caption box grows with its content — see the field for why. */
+  const captionRef = useRef<HTMLTextAreaElement>(null);
   const uploadAbortRef = useRef<AbortController | null>(null);
   // The REF is the real lock — two fast clicks both pass a state-only guard.
   const submittingRef = useRef(false);
@@ -660,6 +732,24 @@ export function NewVideoComposer({
       clipsAccess.hasAssignedEditor,
       clipsAccess.autoEditingEnabled,
     );
+
+  /**
+   * Does THIS batch end at an editor? `batchCanHandOff` AND the creator left
+   * auto editing on. It gates exactly one request — the HAND_OFF PATCH at the
+   * end of `runPlanItem` — and nothing about which screen renders.
+   */
+  const batchHandsOff = batchCanHandOff && autoEditing;
+
+  /** The editor these clips go to. Same source of truth as the single flow's
+   *  picker: the one `useSendClipsAccess` fetch, never a second list. */
+  const editorId =
+    pickedEditorId &&
+    clipsAccess.editors.some((e) => e.userId === pickedEditorId)
+      ? pickedEditorId
+      : clipsAccess.defaultEditorUserId;
+  const editorName =
+    clipsAccess.editors.find((e) => e.userId === editorId)?.name ??
+    clipsAccess.editorName;
 
   const batchGate = useMemo<BatchHandoffGate | null>(() => {
     if (!batch) return null;
@@ -977,17 +1067,20 @@ export function NewVideoComposer({
     setYoutubeByAccount({});
     setInstagramByAccount({});
     setCountFor(null);
-    setCountPending(false);
     setBatch(false);
     setQueue([]);
     setStaged([]);
     setBoard([]);
-    // The finished cuts go with the videos they were on. The count goes back
-    // to the DEFAULT, not the last answer: a creator who planned ten once is
-    // not planning ten every time.
+    // The finished cuts go with the videos they were on.
     setFinishedById({});
-    setPlannedCount(3);
     setPlanSource("upload");
+    // Back to ON, because that is the DEFAULT and not the last answer: a
+    // creator who switched auto editing off for one batch is not switching it
+    // off for every batch after it.
+    setAutoEditing(true);
+    setPickedEditorId(null);
+    setTimesByRef({});
+    pinnedTimesRef.current = new Set();
     setFolderUrl("");
     setScanError("");
     setGapHours(24);
@@ -1328,6 +1421,70 @@ export function NewVideoComposer({
     });
   }, [path, queue, staged, board, finishedById]);
 
+  /** Every planned video carries a real time. A cleared box is the only way
+   *  this is false, and it is a real reason to hold the batch. */
+  const everyTimeSet =
+    batchItems.length > 0 && batchItems.every((i) => timesByRef[i.ref]);
+
+  /**
+   * ⛳ THE BULK FILL, AND WHAT IT REFUSES TO TOUCH.
+   *
+   * Start time plus gap POPULATES every planned video's date and time. It is
+   * demoted from the rule to a convenience: setting ten times by hand is
+   * exactly the tedium it exists to prevent, so it stays.
+   *
+   * ⚠️ IT SKIPS EVERY TIME THE CREATOR TYPED THEMSELVES. Changing the gap after
+   * hand-setting a video is a genuine conflict, and silently overwriting a
+   * hand-set time is the worst answer: the creator would watch a deliberate
+   * decision disappear with no message. So a hand-set time is PINNED, the fill
+   * flows around it, and the step says how many are pinned with one control to
+   * release them. Nothing is ever lost without being asked.
+   */
+  const fillTimes = useCallback(
+    (start: string, gap: number) => {
+      const base = new Date(start).getTime();
+      if (Number.isNaN(base)) return;
+      setTimesByRef((prev) => {
+        const next = { ...prev };
+        batchItems.forEach((item, i) => {
+          if (pinnedTimesRef.current.has(item.ref)) return;
+          next[item.ref] = localDatetimeAt(base + i * gap * 3_600_000);
+        });
+        return next;
+      });
+    },
+    [batchItems],
+  );
+
+  /** Keep the list filled as videos are added or the batch is entered. Only
+   *  ever writes a time that is MISSING, so it can never clobber a choice. */
+  useEffect(() => {
+    if (!batch || step !== "schedule") return;
+    const base = new Date(scheduledAt).getTime();
+    if (Number.isNaN(base)) return;
+    setTimesByRef((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      batchItems.forEach((item, i) => {
+        if (next[item.ref]) return;
+        next[item.ref] = localDatetimeAt(base + i * gapHours * 3_600_000);
+        changed = true;
+      });
+      return changed ? next : prev;
+    });
+  }, [batch, step, batchItems, scheduledAt, gapHours]);
+
+  const setOneTime = useCallback((ref: string, value: string) => {
+    pinnedTimesRef.current.add(ref);
+    setTimesByRef((prev) => ({ ...prev, [ref]: value }));
+  }, []);
+
+  /** Give the fill back the videos it was told to leave alone. */
+  const releasePinnedTimes = useCallback(() => {
+    pinnedTimesRef.current = new Set();
+    fillTimes(scheduledAt, gapHours);
+  }, [fillTimes, gapHours, scheduledAt]);
+
   /**
    * Does this batch actually reach an editor?
    *
@@ -1337,7 +1494,7 @@ export function NewVideoComposer({
    * hand-off that never happens.
    */
   const batchSendsClips =
-    batchCanHandOff && batchItems.some((i) => i.files.length > 0);
+    batchHandsOff && batchItems.some((i) => i.files.length > 0);
 
   const batchLabels = useMemo(
     () => Object.fromEntries(batchItems.map((i) => [i.ref, i.label])),
@@ -1672,10 +1829,11 @@ export function NewVideoComposer({
         );
       }
 
-      // ⛳ NO EDITOR, NO HAND-OFF — the standing rule, and the only thing left
-      // of the deleted toggle. With the clips step absent for this creator
-      // `item.files` is empty anyway, so this is belt and braces.
-      if (!batchCanHandOff) return landed();
+      // ⛳ NO EDITOR, NO HAND-OFF — the standing rule. And no hand-off when the
+      // creator switched auto editing OFF, which is the whole meaning of that
+      // toggle: the clips above ARE already uploaded and attached to this
+      // planned video, and only this last request is skipped.
+      if (!batchHandsOff) return landed();
       /**
        * ⛳ NO CLIPS, NO HAND-OFF. Since the material step became optional a
        * board video may hold nothing, and `PATCH { footageAction: "HAND_OFF" }`
@@ -1692,7 +1850,13 @@ export function NewVideoComposer({
         const res = await fetch(`/api/posts/${id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ footageAction: "HAND_OFF" }),
+          body: JSON.stringify({
+            footageAction: "HAND_OFF",
+            // ⚠️ THE EDITOR THE CREATOR PICKED, not the server's default. The
+            // server re-checks it against the EditorAssignment row and
+            // notifies ONLY them. Omitted when there is nothing to name.
+            ...(editorId ? { handOffEditorUserId: editorId } : {}),
+          }),
         });
         if (!res.ok) {
           const body = await safeJson<{ error?: unknown }>(res);
@@ -1709,7 +1873,7 @@ export function NewVideoComposer({
       }
       return landed();
     },
-    [accountIds, batchCommonBody, batchCanHandOff, campaignId],
+    [accountIds, batchCommonBody, batchHandsOff, campaignId, editorId],
   );
 
   /**
@@ -1732,15 +1896,28 @@ export function NewVideoComposer({
         const start = new Date(scheduledAt).getTime();
         const results: BatchHandoffOutcome[] = [];
         for (const item of items) {
-          // The SPACING IS KEYED TO THE ITEM'S PLACE IN THE BATCH, not to its
-          // place in this run: a retry of item 4 must land on slot 4's time,
-          // not on the start time.
+          /**
+           * ⛳ THE TIME ON THE VIDEO'S OWN BLOCK, not a rule re-derived here.
+           *
+           * Every planned video carries its own date and time on the schedule
+           * step, filled from the start time and the gap and then editable one
+           * by one. Re-computing `start + slot * gap` at submit would throw
+           * away every time the creator set by hand, on the one press that
+           * commits them.
+           *
+           * The slot fallback stays for the case the map has no entry — a
+           * retry of a batch whose state was rebuilt, say. It is keyed to the
+           * item's place in the BATCH, never its place in this run: a retry of
+           * item 4 must land on slot 4's time, not on the start time.
+           */
           const slot = batchItems.findIndex((b) => b.ref === item.ref);
+          const chosen = new Date(timesByRef[item.ref] ?? "").getTime();
+          const wanted = Number.isNaN(chosen)
+            ? start + slot * gapHours * 3_600_000
+            : chosen;
           // A long batch can outlive its own start time. The floor keeps the
           // server's "must be in the future" rule from failing the tail.
-          const at = new Date(
-            Math.max(start + slot * gapHours * 3_600_000, Date.now() + 5 * 60_000),
-          );
+          const at = new Date(Math.max(wanted, Date.now() + 5 * 60_000));
           results.push(
             path === "post"
               ? await runPostItem(item, at)
@@ -1761,7 +1938,7 @@ export function NewVideoComposer({
         setRunning(false);
       }
     },
-    [batchItems, gapHours, path, runPlanItem, runPostItem, scheduledAt],
+    [batchItems, gapHours, path, runPlanItem, runPostItem, scheduledAt, timesByRef],
   );
 
   // ─── Reference picker ─────────────────────────────────────────────────────
@@ -1922,18 +2099,15 @@ export function NewVideoComposer({
    * publish a video you do not have.
    */
   const startPath = useCallback(
-    (p: ComposerPath, many: boolean, count = 1) => {
+    (p: ComposerPath, many: boolean) => {
       setPath(p);
       setBatch(many);
       setCountFor(null);
-      setCountPending(false);
+      // ⛳ ONE PLANNED VIDEO, AND "+ New video" grows the list from there. The
+      // batch is therefore never empty, which is what lets every step after
+      // this one be optional and never block.
       if (many && p === "plan") {
-        setBoard(
-          Array.from({ length: Math.max(1, count) }, (_unused, i) => ({
-            id: `video-${i + 1}`,
-            materialPaths: [] as readonly string[],
-          })),
-        );
+        setBoard([{ id: "video-1", materialPaths: [] }]);
       }
       setStep(stepsForPath(p, flowOptions)[0]);
     },
@@ -1946,28 +2120,12 @@ export function NewVideoComposer({
 
   if (path === null && countFor !== null) {
     const many = countFor === "post";
-    /**
-     * ⛳ THE PLAN BATCH'S CEILING, AND WHY IT MOVES.
-     *
-     * A creator with an editor gets the clips step, whose organiser board is
-     * bounded by the hand-off rule (10 videos). Letting them plan 40 and then
-     * refusing the clips step with "take 30 out" would be a dead end: the count
-     * is not editable from there. A creator with no editor never sees that
-     * step, so their ceiling is the planner's own (50), which is what the Drive
-     * folder scan can fill. Capping the QUESTION is how neither of them can
-     * walk into a wall.
-     */
-    const maxPlanned = flowOptions.autoEditingAvailable
-      ? MAX_BATCH_HANDOFF_ITEMS
-      : MAX_BATCH_ITEMS;
     return (
       <div className="mx-auto w-full max-w-md py-4 sm:py-8">
         <div className="mb-2.5 flex items-center gap-3">
           <button
             type="button"
-            onClick={() =>
-              countPending ? setCountPending(false) : setCountFor(null)
-            }
+            onClick={() => setCountFor(null)}
             className="inline-flex min-h-11 sm:min-h-0 items-center gap-1 rounded-md px-2 py-1 text-[12px] font-medium text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
@@ -2003,72 +2161,13 @@ export function NewVideoComposer({
             subtitle="One video, step by step"
             onClick={() => startPath(countFor, false)}
           />
-          {/* ⛳ THE PLAN ANSWER ASKS FOR A REAL NUMBER — 2026-08-23.
-              Owner: *"If it's disabled I should be able to continue"*.
-
-              Continue was disabled on the material step with "Add at least one
-              video, or make a row to fill in later", and the videos came ONLY
-              from what was staged. So "continue with nothing staged" meant
-              "make no videos", and just enabling the button would have shipped
-              a batch of zero. The block was the symptom. The cause was that
-              this screen said "How many are you planning?" and then never
-              asked.
-
-              It asks now, and everything downstream follows: both material
-              steps are optional because the videos already exist without them,
-              and a creator who uploads nothing gets exactly the number they
-              asked for, waiting in the planner.
-
-              ⚠️ THE POST ANSWER STILL DOES NOT ASK, and that is not an
-              oversight. On the Post path the files ARE the posts — you cannot
-              publish a video you do not have — so the count is the upload and
-              a second question would contradict it. */}
-          {!many && countPending ? (
-            <div
-              data-testid="composer-plan-count"
-              className="rounded-xl border border-themed p-3"
-            >
-              <label
-                htmlFor="composer-planned-count"
-                className="block text-[13px] font-medium text-themed"
-              >
-                How many videos?
-              </label>
-              <p className="mt-0.5 text-[12px] text-themed-muted">
-                They all get planned, even the ones you have not filmed. Up to{" "}
-                {maxPlanned} at a time.
-              </p>
-              <div className="mt-2.5 flex items-center gap-2">
-                <input
-                  id="composer-planned-count"
-                  type="number"
-                  inputMode="numeric"
-                  min={2}
-                  max={maxPlanned}
-                  value={plannedCount}
-                  onChange={(e) => setPlannedCount(Number(e.target.value))}
-                  className="w-20 rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-sm tabular-nums text-themed focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
-                />
-                <Button
-                  type="button"
-                  variant="primary"
-                  data-testid="composer-plan-count-continue"
-                  // Clamped rather than refused: a number field can hold 0 or
-                  // 500 and a disabled Continue with a number in the box is the
-                  // block this whole change exists to delete.
-                  onClick={() =>
-                    startPath(
-                      countFor,
-                      true,
-                      Math.min(Math.max(2, plannedCount || 2), maxPlanned),
-                    )
-                  }
-                >
-                  Continue
-                </Button>
-              </div>
-            </div>
-          ) : (
+          {/* ⛳ NO NUMBER IS ASKED FOR — 2026-08-23. Owner: *"dont make me
+              choose how many videos at this step if the user needs more videos
+              they'll just add more at this step... or this step"*, naming both
+              material steps. Each of them carries "+ New video", so a count
+              screen asking for a number was a second control for the same
+              decision, taken before the creator could know the answer. A Plan
+              batch simply starts with one planned video. */}
           <PathCard
             icon={<Layers className="h-4 w-4" />}
             title="Many at once"
@@ -2077,11 +2176,8 @@ export function NewVideoComposer({
                 ? "Upload finished videos and space them out"
                 : "Several videos in one go. Add the footage now, later, or never."
             }
-            onClick={() =>
-              many ? startPath(countFor, true) : setCountPending(true)
-            }
+            onClick={() => startPath(countFor, true)}
           />
-          )}
           {/* ⛳ THE THIRD CARD IS GONE — 2026-08-23.
               It read "Videos I already have" and it was deleted on the owner's
               instruction: *"what does videos I already have mean isnt that just
@@ -2174,7 +2270,11 @@ export function NewVideoComposer({
         ? clipsBlocked
         : step === "finished"
           ? finishedBlocked
-          : null;
+          : // ⛳ EVERY VIDEO NEEDS A TIME, and this is the step that holds the
+            // control. Only reachable by clearing a box: they arrive filled.
+            step === "schedule" && !everyTimeSet
+            ? "Give every video a date and time."
+            : null;
 
   /** Batch mode re-words two steps. Everything else reads the same on both
    *  answers, which is the point of riding the same step machine. */
@@ -2202,7 +2302,11 @@ export function NewVideoComposer({
         : step === "finished"
           ? "Optional, so you can skip this. Add the cuts that are already done. The rest stay in your planner until they are."
           : step === "schedule"
-            ? "The first one goes out at this time. The rest follow the gap you pick."
+            ? // ⚠️ NOT "the rest follow the gap you pick" any more. The gap
+              // FILLS the blocks and every one of them is then editable, so a
+              // sentence describing the old derived-times rule would be a lie
+              // about a control the creator can see.
+              "Every video gets its own time. Fill them all at once, then change any of them."
             : step === "platforms"
               ? // ⛳ SAYS THE STEP IS OPTIONAL, because as of the batch merge it
                 // is — `ComposerState.batch` drops the "pick at least one" rule
@@ -2211,6 +2315,44 @@ export function NewVideoComposer({
                 // not say why, reads as a bug.
                 "Optional. Pick the accounts now, or leave it and choose them on each video later."
               : null;
+
+  const pinnedCount = batchItems.filter((i) =>
+    pinnedTimesRef.current.has(i.ref),
+  ).length;
+
+  /**
+   * One true sentence about when this batch goes out, at EVERY count.
+   *
+   * Read off the real per-video times rather than the start-plus-gap rule, so
+   * it stays true after a hand edit; and sorted, because a hand edit can put
+   * video 3 before video 1 and "from … to …" must name the actual ends.
+   */
+  const batchScheduleSummary = (() => {
+    const stamps = batchItems
+      .map((i) => new Date(timesByRef[i.ref] ?? "").getTime())
+      .filter((t) => !Number.isNaN(t))
+      .sort((a, b) => a - b);
+    const nice = (ms: number) =>
+      new Date(ms).toLocaleString(undefined, {
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    // ⚠️ NEVER COUNTS ONLY THE FILLED ONES. "1 video, going out …" for a batch
+    // of two with one box cleared is a lie about how many are going out.
+    if (stamps.length < batchItems.length)
+      return "Pick a date and time for each one.";
+    if (stamps.length === 0) return "Pick a date and time for each one.";
+    if (stamps.length === 1) return `1 video, going out ${nice(stamps[0]!)}.`;
+    const first = stamps[0]!;
+    const last = stamps[stamps.length - 1]!;
+    // Everything on one instant is a real answer, and it is not a range.
+    if (first === last)
+      return `${stamps.length} videos, all going out ${nice(first)}.`;
+    return `${stamps.length} videos, ${nice(first)} to ${nice(last)}.`;
+  })();
 
   /** `Sun 24 Aug, 09:00` for the video that will publish then. */
   const batchTimeLabel = (index: number): string | null => {
@@ -2294,7 +2436,7 @@ export function NewVideoComposer({
                  planned two videos and filmed neither needs to be told to add
                  the footage, which is the sentence this selects. Whether the
                  clips actually went is per video and already on each line. */
-              handsOff={batchCanHandOff}
+              handsOff={batchHandsOff}
               retrying={running}
               /* ⚠️ THE SAME SET THE BUTTON COUNTED. `BatchResults` renders
                  "Try the N that failed again" from `retryableHandoffRefs`;
@@ -2430,16 +2572,90 @@ export function NewVideoComposer({
               the standing rule and it is enforced in the step list, which is
               the only place that cannot be forgotten at a call site. */}
           {step === "clips" && batch && (
-            <BatchOrganiseScreen
-              material={staged}
-              videos={board}
-              onAdd={addStagedFiles}
-              onRemove={removeStagedFile}
-              onAssign={assignStagedFile}
-              onNewVideo={addBoardVideo}
-              onRemoveVideo={removeBoardVideo}
-              blocked={batchBlockHere}
-            />
+            <div className="space-y-4">
+              {/* ── AUTO EDITING, ON BY DEFAULT ──────────────────────────
+                  Owner, 2026-08-23: *"for this step I already told you
+                  mutliple times there should be a toggle for auto editing turn
+                  it on by defualt but allow the user to turn it off"*.
+
+                  OFF is not cosmetic: the clips still upload and still sit on
+                  each planned video, and only the hand-off is skipped. The
+                  description says exactly that, so the state is legible
+                  without pressing anything.
+
+                  ⚠️ ABSENT, NOT DISABLED, for a creator with nobody assigned —
+                  and for them this whole STEP is absent too, so there is no
+                  editor language anywhere on their flow. */}
+              {batchCanHandOff && (
+                <div className="space-y-2">
+                  <Toggle
+                    checked={autoEditing}
+                    onChange={setAutoEditing}
+                    tone="blue"
+                    size="sm"
+                    className="rounded-xl border border-themed px-3 py-2.5 !mx-0"
+                    testId="composer-batch-auto-editing"
+                    label={
+                      editorName
+                        ? `Send these clips to ${editorName}`
+                        : "Send these clips to my editor"
+                    }
+                    description={
+                      autoEditing
+                        ? "On: every video that has clips on it goes to your editor. They cut it and send the finished video back."
+                        : "Off: your clips still upload and stay on these videos in your planner. Nothing goes to your editor until you send it from the video."
+                    }
+                  />
+                  {/* ⛳ THE EDITOR SELECTOR. Owner: *"also why is there no
+                      editor selector"* — the single-video clips step had one
+                      and the split lost it. Same source of truth as that one
+                      (`useSendClipsAccess`), never a second list.
+
+                      Only when the toggle is ON: choosing who receives clips
+                      that are not being sent is noise. With exactly one editor
+                      it still SAYS who, rather than making them guess. */}
+                  {autoEditing && (
+                    <div className="flex items-center gap-2 rounded-xl border border-themed px-3 py-2">
+                      <span className="text-xs font-medium text-themed-muted">
+                        Editor
+                      </span>
+                      {clipsAccess.editors.length > 1 ? (
+                        <select
+                          value={editorId ?? ""}
+                          onChange={(e) => setPickedEditorId(e.target.value)}
+                          aria-label="Choose the editor"
+                          data-testid="composer-batch-editor-picker"
+                          className="min-h-8 flex-1 rounded-md border border-themed bg-transparent px-2 py-1 text-xs text-themed"
+                        >
+                          {clipsAccess.editors.map((e) => (
+                            <option key={e.userId} value={e.userId}>
+                              {e.name ?? "Your editor"}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span
+                          className="text-xs text-themed"
+                          data-testid="composer-batch-editor-only"
+                        >
+                          {editorName ?? "Your editor"}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+              <BatchOrganiseScreen
+                material={staged}
+                videos={board}
+                onAdd={addStagedFiles}
+                onRemove={removeStagedFile}
+                onAssign={assignStagedFile}
+                onNewVideo={addBoardVideo}
+                onRemoveVideo={removeBoardVideo}
+                blocked={batchBlockHere}
+              />
+            </div>
           )}
 
           {/* ⛳ MATERIAL STEP ②: THE CUTS THAT ARE ALREADY DONE.
@@ -2545,15 +2761,27 @@ export function NewVideoComposer({
                 >
                   Caption
                 </label>
+                {/* ⛳ THE SAME SIZE AS THE HASHTAG FIELD, THEN IT GROWS.
+                    Owner, 2026-08-23: *"caption field should be like the
+                    hashtag one it should be smaller"*. It was `rows={6}`, so a
+                    one-line caption reserved six lines of the screen and the
+                    two fields did not read as a pair.
+
+                    It starts at one row — the hashtag input's height, the same
+                    padding, the same radius — and grows with what is typed, so
+                    the space is spent only once there is something in it. The
+                    cap keeps a 40-line caption from taking the whole step;
+                    past that it scrolls. */}
                 <textarea
                   id="composer-caption"
+                  ref={captionRef}
                   value={caption}
                   onChange={(e) => setCaption(e.target.value)}
-                  rows={6}
+                  rows={1}
                   maxLength={2200}
                   placeholder="Say something about this video…"
                   aria-label="Caption"
-                  className="w-full resize-y rounded-xl border border-themed bg-[var(--surface-secondary)] px-4 py-3 text-sm text-themed placeholder:text-themed-dim transition-all focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
+                  className="max-h-52 w-full resize-none overflow-y-auto rounded-xl border border-themed bg-[var(--surface-secondary)] px-4 py-3 text-sm text-themed placeholder:text-themed-dim transition-all focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
                 />
               </div>
 
@@ -2615,27 +2843,53 @@ export function NewVideoComposer({
 
           {step === "schedule" && (
             <div className="space-y-3">
-              <DateTimePicker
-                value={scheduledAt}
-                onChange={setScheduledAt}
-                min={localDatetimeIn(5)}
-              />
-              {/* ⛳ ONE GAP, NOT N DATES. A batch of ten asked for ten
-                  date pickers is the long form this composer replaced; the
-                  creator picks when the first one goes and how far apart the
-                  rest sit, and every row shows the time it landed on. */}
-              {batch && (
+              {/* ⛳ THE START TIME. For ONE post it is the time. For a batch it
+                  is the top of the bulk fill below, and the videos' own blocks
+                  are what actually publish. */}
+              <div className="space-y-1.5">
+                {batch && (
+                  <label className="block text-xs font-medium text-themed-muted">
+                    Start at
+                  </label>
+                )}
+                <DateTimePicker
+                  value={scheduledAt}
+                  onChange={(v) => {
+                    setScheduledAt(v);
+                    if (batch) fillTimes(v, gapHours);
+                  }}
+                  min={localDatetimeIn(5)}
+                />
+              </div>
+              {/* ⛳ THE GAP IS A BULK FILL NOW, NOT THE RULE — 2026-08-23.
+                  Owner: *"for this step there should be a block for each video
+                  and a time and date selector for each one"*. It used to be
+                  the ONLY control, and every video's time after the first was
+                  derived and invisible.
+
+                  It is kept and demoted rather than deleted: setting ten times
+                  by hand is exactly the tedium it prevents. Pressing it FILLS
+                  the blocks below, and every one of them is then editable on
+                  its own.
+
+                  ⚠️ HIDDEN AT ONE VIDEO. With nothing to space out, a control
+                  offering "1 week apart" acts on nothing. */}
+              {batch && batchItems.length > 1 && (
                 <div className="space-y-1.5">
                   <label
                     htmlFor="composer-batch-gap"
                     className="block text-xs font-medium text-themed-muted"
                   >
-                    Gap between them
+                    Fill them this far apart
                   </label>
                   <select
                     id="composer-batch-gap"
                     value={gapHours}
-                    onChange={(e) => setGapHours(Number(e.target.value))}
+                    onChange={(e) => {
+                      const gap = Number(e.target.value);
+                      setGapHours(gap);
+                      fillTimes(scheduledAt, gap);
+                    }}
                     data-testid="composer-batch-gap"
                     className="w-full rounded-xl border border-themed bg-[var(--surface-secondary)] px-4 py-3 text-sm text-themed"
                   >
@@ -2647,11 +2901,98 @@ export function NewVideoComposer({
                     <option value={48}>2 days apart</option>
                     <option value={168}>1 week apart</option>
                   </select>
-                  <p className="text-xs text-themed-dim">
-                    {batchItems.length > 0
-                      ? `${batchItems.length === 1 ? "1 video" : `${batchItems.length} videos`}, from ${batchTimeLabel(0) ?? "your start time"} to ${batchTimeLabel(batchItems.length - 1) ?? "the end"}.`
-                      : "Nothing to space out yet."}
+                </div>
+              )}
+
+              {/* ⛳ ONE BLOCK PER PLANNED VIDEO, and the names match the two
+                  material steps exactly — Video 1 is Video 1 all the way
+                  through. A 40px row, not a card: N date pickers must not turn
+                  this step into a page of tall boxes (RIPPLE-LINEAR-SPEC
+                  density). */}
+              {batch && batchItems.length > 0 && (
+                <div className="space-y-1.5">
+                  <ul
+                    data-testid="composer-batch-times"
+                    className="max-h-72 overflow-y-auto rounded-md border border-themed sm:max-h-96"
+                  >
+                    {batchItems.map((item, i) => {
+                      const pinned = pinnedTimesRef.current.has(item.ref);
+                      return (
+                        <li
+                          key={item.ref}
+                          data-testid={`composer-batch-time-${item.ref}`}
+                          className="flex flex-wrap items-center gap-2 border-b border-themed px-2.5 py-1.5 last:border-b-0"
+                        >
+                          <span className="w-6 shrink-0 text-xs tabular-nums text-themed-dim">
+                            {i + 1}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate text-xs text-themed">
+                            {item.label}
+                            {pinned && (
+                              <span className="ml-2 text-themed-dim">
+                                you set this
+                              </span>
+                            )}
+                          </span>
+                          <input
+                            type="datetime-local"
+                            value={timesByRef[item.ref] ?? ""}
+                            min={localDatetimeIn(5)}
+                            onChange={(e) => setOneTime(item.ref, e.target.value)}
+                            aria-label={`Date and time for ${item.label}`}
+                            className="min-h-8 shrink-0 rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-xs tabular-nums text-themed"
+                          />
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {/* ⛳ THE CONFLICT, NAMED RATHER THAN RESOLVED SILENTLY. A
+                      hand-set time survives a later change to the start time or
+                      the gap; this says so, and offers the one control that
+                      undoes it. */}
+                  {pinnedCount > 0 && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="flex-1 text-xs text-themed-dim">
+                        {pinnedCount === 1
+                          ? "1 of these has a time you set by hand. Filling them again leaves it alone."
+                          : `${pinnedCount} of these have times you set by hand. Filling them again leaves them alone.`}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={releasePinnedTimes}
+                        data-testid="composer-batch-times-reset"
+                        className="rounded-md border border-themed px-2 py-1 text-xs font-medium text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed"
+                      >
+                        Fill them all again
+                      </button>
+                    </div>
+                  )}
+                  {/* ⚠️ TRUE AT EVERY COUNT, INCLUDING ONE. This used to read
+                      "1 video, from Sun, Aug 23, 12:17 PM to Sun, Aug 23,
+                      12:17 PM" — a range whose two ends are the same instant.
+                      It also quoted the DERIVED times, so after a hand edit it
+                      described a schedule that was not going to happen. Both
+                      are read off the real per-video times now. */}
+                  <p className="text-xs text-themed-dim" data-testid="composer-batch-span">
+                    {batchScheduleSummary}
                   </p>
+                  {/* ⛳ THE REASON LIVES ON THE STEP THAT OWNS THE CONTROL. A
+                      disabled Continue whose reason is nowhere near the boxes
+                      that fix it is the shape this composer already had to fix
+                      once, on the platforms step. */}
+                  {batchBlockHere && (
+                    <p
+                      role="status"
+                      data-testid="composer-batch-times-blocked"
+                      className="rounded-md border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] px-3 py-2 text-[12px] text-themed"
+                      style={{
+                        backgroundColor:
+                          "color-mix(in srgb, var(--color-warning) 10%, transparent)",
+                      }}
+                    >
+                      {batchBlockHere}
+                    </p>
+                  )}
                 </div>
               )}
               <p className="text-xs text-themed-dim">
@@ -3036,6 +3377,8 @@ function CampaignStep({
     >
       {campaigns.map((c) => {
         const selected = c.id === campaignId;
+        // ⚠️ THROUGH THE HELPER, NEVER `c.color` RAW — see `ComposerCampaign`.
+        const edge = campaignEdgeColors(c.color);
         // The SAME predicate the platforms step selects with, so this count
         // can never promise accounts the next screen refuses to offer.
         const live = c.connectedAccounts.filter(
@@ -3049,12 +3392,54 @@ function CampaignStep({
             role="radio"
             aria-checked={selected}
             onClick={() => onCampaignChange(c.id)}
-            className={`flex w-full items-center gap-3 rounded-xl border px-4 py-3 text-left transition-all ${
+            style={
+              {
+                "--campaign-edge": edge.light,
+                "--campaign-edge-dark": edge.dark,
+              } as React.CSSProperties
+            }
+            className={`relative flex w-full items-center gap-3 overflow-hidden rounded-xl border py-3 pl-4 pr-4 text-left transition-all ${
               selected
                 ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]"
                 : "border-themed bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)]"
             }`}
           >
+            {/* ⛳ THE CAMPAIGN'S OWN COLOUR, AS DATA. Owner, 2026-08-23: *"this
+                is kinda bland, show the camapign lgoo and the color somewhere
+                on each component"*.
+
+                A 3px bled edge, the SAME treatment and the same clamped tokens
+                the campaigns list already uses on its cards
+                (CampaignsPageContent) — turned to the left because these are
+                rows rather than cards. Not a third way of showing a campaign's
+                colour, and not the blue accent: colour here says WHICH
+                campaign, which is the documented exemption (NOTION-LAYER
+                conflict 2). */}
+            <span
+              aria-hidden
+              className="absolute inset-y-0 left-0 w-[3px] bg-[var(--campaign-edge)] dark:bg-[var(--campaign-edge-dark)]"
+            />
+            {/* The logo, 28px, inside the row's existing height so this adds
+                identity and not height. NO LOGO IS A REAL STATE, not a
+                failure: the tile keeps the campaign's own colour and shows its
+                initial, so it reads as this campaign rather than as a broken
+                image. `ImageWithFallback` covers the dead-URL case too, where
+                a raw <img> paints its alt text and ignores border-radius. */}
+            <span
+              className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-md bg-[var(--surface-hover)]"
+              style={{ color: "var(--campaign-edge)" }}
+            >
+              <ImageWithFallback
+                src={c.logoUrl}
+                alt=""
+                className="h-full w-full object-cover"
+                fallback={
+                  <span className="text-[11px] font-semibold uppercase text-[var(--campaign-edge)] dark:text-[var(--campaign-edge-dark)]">
+                    {c.name.trim().charAt(0) || "?"}
+                  </span>
+                }
+              />
+            </span>
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-medium text-themed">
                 {c.name}

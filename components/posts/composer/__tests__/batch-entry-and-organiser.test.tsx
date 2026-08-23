@@ -103,8 +103,11 @@ const access = {
   hasAssignedEditor: true,
   editorName: "Mia",
   label: "Send clips to Mia",
-  editors: [],
-  defaultEditorUserId: null,
+  editors: [{ userId: "u-mia", name: "Mia" }] as {
+    userId: string;
+    name: string | null;
+  }[],
+  defaultEditorUserId: "u-mia" as string | null,
   autoEditingEnabled: true,
   remainingPostsToday: null as number | null,
 };
@@ -173,6 +176,8 @@ beforeEach(() => {
   access.allowed = true;
   access.hasAssignedEditor = true;
   access.editorName = "Mia";
+  access.editors = [{ userId: "u-mia", name: "Mia" }] as typeof access.editors;
+  access.defaultEditorUserId = "u-mia";
   fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
     // `POST /api/posts/batch-plan` answers ONE outcome per submitted item, in
     // the submitted order — not `{ id }`. The Plan batch mints its rows there
@@ -221,48 +226,55 @@ const videoFile = (name: string) =>
   new File(["x"], name, { type: "video/mp4" });
 
 /**
- * ⛳ THE PLAN BATCH ASKS FOR A NUMBER — owner, 2026-08-23: *"If it's disabled I
- * should be able to continue"*. The videos come from this answer, not from what
- * happened to be uploaded, which is what makes both material steps skippable.
- * The Post batch does NOT ask: there the files ARE the posts.
+ * ⛳ NOBODY IS ASKED HOW MANY — owner, 2026-08-23: *"dont make me choose how
+ * many videos at this step if the user needs more videos they'll just add more
+ * at this step... or this step"*. A Plan batch starts with ONE planned video
+ * and both material steps carry "+ New video".
  */
 async function enter(
   user: ReturnType<typeof userEvent.setup>,
   path: "Post" | "Plan",
   count: "Just one" | "Many at once",
-  planned = 2,
 ) {
   renderComposer();
   await user.click(screen.getByRole("button", { name: new RegExp(`^${path}`) }));
   await user.click(screen.getByRole("button", { name: new RegExp(`^${count}`) }));
-  if (path === "Plan" && count === "Many at once") {
-    fireEvent.change(screen.getByLabelText("How many videos?"), {
-      target: { value: String(planned) },
-    });
-    await user.click(screen.getByTestId("composer-plan-count-continue"));
+}
+
+/**
+ * Plan -> Many at once -> past the reference step, standing on `clips`, with
+ * `planned` videos on the board. Anything past the first is added the only way
+ * a creator can add one: the step's own "+ New video".
+ */
+async function toClips(
+  user: ReturnType<typeof userEvent.setup>,
+  planned = 1,
+) {
+  await enter(user, "Plan", "Many at once");
+  await user.click(advance());
+  for (let i = 1; i < planned; i += 1) {
+    await user.click(screen.getByTestId("batch-organise-new-video"));
   }
 }
 
-/** Plan → Many at once → past the reference step, standing on `clips`. */
-async function toClips(
-  user: ReturnType<typeof userEvent.setup>,
-  planned = 2,
-) {
-  await enter(user, "Plan", "Many at once", planned);
-  await user.click(advance());
-}
-
-/** …and one step further, standing on `finished`. */
+/** ...and one step further, standing on `finished`. */
 async function toFinished(
   user: ReturnType<typeof userEvent.setup>,
-  planned = 2,
+  planned = 1,
   withEditor = true,
 ) {
-  await enter(user, "Plan", "Many at once", planned);
-  await user.click(advance()); // reference -> clips (or straight to finished)
-  // A creator with no editor has NO clips step at all, so `reference` already
-  // led here. That absence is the standing rule, enforced in the step list.
-  if (withEditor) await user.click(advance());
+  if (!withEditor) {
+    // A creator with no editor has NO clips step at all, so `reference` leads
+    // straight here and this step's own "+ New video" is the one they use.
+    await enter(user, "Plan", "Many at once");
+    await user.click(advance());
+    for (let i = 1; i < planned; i += 1) {
+      await user.click(screen.getByTestId("batch-finished-new-video"));
+    }
+    return;
+  }
+  await toClips(user, planned);
+  await user.click(advance());
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -286,53 +298,46 @@ describe("the count screen is on BOTH paths", () => {
   });
 
   /**
-   * ⛳ THE QUESTION THAT REPLACED A BLOCKED BUTTON.
+   * ⛳ NO NUMBER IS ASKED FOR.
    *
-   * Continue was disabled on the material step with *"Add at least one video,
-   * or make a row to fill in later"*, and the videos came ONLY from what was
-   * staged — so enabling the button would have shipped a batch of zero. The
-   * screen already said "How many are you planning?" and then never asked.
+   * ⚠️ RETARGETED, AND THE RETARGET IS THE OWNER'S SECOND RULING. A number
+   * field was tried here to fix the block they hit (*"If it's disabled I should
+   * be able to continue"*) and rejected: *"dont make me choose how many videos
+   * at this step if the user needs more videos they'll just add more at this
+   * step... or this step"*. Both material steps already carry "+ New video", so
+   * the question duplicated a control two steps later and forced a decision
+   * before the creator could know the answer.
+   *
+   * The batch starts at ONE instead, which answers the same zero-video problem
+   * with no question at all.
    */
-  it("the Plan batch answer asks for a real number", async () => {
+  it("the Plan batch answer asks nothing and starts with one video", async () => {
     const user = userEvent.setup();
     renderComposer();
     await user.click(screen.getByRole("button", { name: /^Plan/ }));
     await user.click(screen.getByRole("button", { name: /^Many at once/ }));
 
-    const field = screen.getByLabelText("How many videos?") as HTMLInputElement;
-    expect(field.type).toBe("number");
-    // Bounded by the hand-off ceiling for a creator who HAS an editor, so the
-    // count can never plan more videos than the clips step can organise.
-    expect(field.max).toBe("10");
-
-    fireEvent.change(field, { target: { value: "4" } });
-    await user.click(screen.getByTestId("composer-plan-count-continue"));
+    expect(screen.queryByLabelText("How many videos?")).toBeNull();
+    // Straight into the flow: no extra Continue on the card.
     await user.click(advance()); // reference -> clips
+    expect(screen.getByTestId("batch-video-video-1")).toBeTruthy();
+    expect(screen.queryByTestId("batch-video-video-2")).toBeNull();
+  });
 
-    // Four videos, before a single file has been chosen.
-    for (const n of [1, 2, 3, 4]) {
+  it('"+ New video" on EITHER material step grows the list', async () => {
+    const user = userEvent.setup();
+    await toClips(user, 3);
+    for (const n of [1, 2, 3]) {
       expect(screen.getByTestId(`batch-video-video-${n}`)).toBeTruthy();
     }
-    expect(screen.queryByTestId("batch-video-video-5")).toBeNull();
-  });
 
-  it("the Post batch answer does NOT ask — the files are the posts", async () => {
-    const user = userEvent.setup();
-    renderComposer();
-    await user.click(screen.getByRole("button", { name: /^Post/ }));
-    await user.click(screen.getByRole("button", { name: /^Many at once/ }));
-    expect(screen.queryByLabelText("How many videos?")).toBeNull();
-    expect(heading()).toBe("Add your videos");
-  });
-
-  it("Back from the number question returns to the two answers", async () => {
-    const user = userEvent.setup();
-    renderComposer();
-    await user.click(screen.getByRole("button", { name: /^Plan/ }));
-    await user.click(screen.getByRole("button", { name: /^Many at once/ }));
-    await user.click(screen.getByRole("button", { name: /Back/ }));
-    expect(screen.getByRole("button", { name: /^Just one/ })).toBeTruthy();
-    expect(screen.queryByLabelText("How many videos?")).toBeNull();
+    await user.click(advance()); // -> finished
+    // The SAME videos, under the same names, on the next step.
+    for (const n of [1, 2, 3]) {
+      expect(screen.getByTestId(`batch-finished-video-${n}`)).toBeTruthy();
+    }
+    await user.click(screen.getByTestId("batch-finished-new-video"));
+    expect(screen.getByTestId("batch-finished-video-4")).toBeTruthy();
   });
 
   it("Back from the count screen returns to the fork", async () => {
@@ -393,18 +398,20 @@ describe('"Many at once" opens the right screen per path', () => {
    * step. Both of them should be there though and both of them should be
    * optional."*
    */
-  it("Plan walks clips THEN finished videos, and neither carries a toggle", async () => {
+  it("Plan walks clips THEN finished videos, and the toggle rides the clips step", async () => {
     const user = userEvent.setup();
     await toClips(user);
     expect(heading()).toBe("Sort your clips into videos");
-    // The switch that used to fork this one step is gone: the step you are on
-    // says which kind of material you are adding.
-    expect(screen.queryByTestId("composer-batch-auto-editing")).toBeNull();
+    // Owner: *"for this step I already told you mutliple times there should be
+    // a toggle for auto editing turn it on by defualt"*.
+    expect(screen.getByTestId("composer-batch-auto-editing")).toBeTruthy();
 
     await user.click(advance());
     expect(heading()).toBe("Videos that are already finished");
     expect(screen.getByTestId("batch-finished")).toBeTruthy();
     expect(screen.queryByTestId("batch-organise")).toBeNull();
+    // ⛳ THE TOGGLE BELONGS TO THE CLIPS STEP ONLY. Nothing on this step goes
+    // to an editor, so a switch about editors here would be noise.
     expect(screen.queryByTestId("composer-batch-auto-editing")).toBeNull();
 
     await user.click(advance());
@@ -862,31 +869,135 @@ describe("the merged batch answer: material is optional", () => {
    * not on batch for some reason"*.
    */
   /**
-   * ⚠️ RETARGETED 2026-08-23, NOT DELETED. This asserted the auto-editing
-   * toggle was present and ON by default. The toggle is GONE, and its removal
-   * is the assertion now: with `clips` and `finished` as two separate steps the
-   * switch decided nothing the screen did not already say, and it could only
-   * ever answer for the whole batch, which made a mixed batch impossible.
+   * ⛳ AUTO EDITING, ON BY DEFAULT, AND OFF MEANS SOMETHING.
    *
-   * What it really guarded — that a creator can send clips to a NAMED editor
-   * and can also plan finished cuts — is guarded harder by the two steps
-   * existing and by the submit button naming the editor when every video is
-   * going there.
+   * Owner: *"add auto editing step too with a toggle thats on by defualt"*,
+   * then *"for this step I already told you mutliple times there should be a
+   * toggle for auto editing turn it on by defualt but allow the user to turn
+   * it off"*.
+   *
+   * ⚠️ IT NO LONGER PICKS WHICH BODY RENDERS — that was its old job and the
+   * split took it. What it decides now is the hand-off, and OFF is not
+   * cosmetic: the clips still upload and still sit on the planned video, and
+   * only `PATCH { footageAction: "HAND_OFF" }` is skipped. The copy says so,
+   * and the run is asserted below.
    */
-  it("the toggle is gone, and both material bodies are reachable without it", async () => {
+  it("the clips step carries a Send-to-editor toggle, ON by default", async () => {
     const user = userEvent.setup();
     await toClips(user);
 
-    expect(screen.queryByTestId("composer-batch-auto-editing")).toBeNull();
-    expect(screen.queryByText("Send these to Mia")).toBeNull();
-    // The matcher is on its own step…
-    expect(screen.getByTestId("batch-organise")).toBeTruthy();
-    expect(screen.queryByTestId("batch-finished")).toBeNull();
+    const toggle = screen.getByTestId("composer-batch-auto-editing");
+    expect(toggle.getAttribute("role")).toBe("switch");
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    // Named, so the creator knows WHO before they leave it on.
+    expect(screen.getByText("Send these clips to Mia")).toBeTruthy();
+    expect(document.body.textContent).toContain(
+      "On: every video that has clips on it goes to your editor.",
+    );
 
-    // …and the finished cuts are on the next one. Neither hides the other.
-    await user.click(advance());
-    expect(screen.getByTestId("batch-finished")).toBeTruthy();
-    expect(screen.queryByTestId("batch-organise")).toBeNull();
+    // OFF says what it keeps, not only what it stops.
+    await user.click(toggle);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(document.body.textContent).toContain(
+      "Off: your clips still upload and stay on these videos in your planner.",
+    );
+    // The organiser is untouched by it: this is not a body switch any more.
+    expect(screen.getByTestId("batch-organise")).toBeTruthy();
+    // And it never blocks, in either position.
+    expect(advance()).not.toBeDisabled();
+  });
+
+  /**
+   * ⛳ THE EDITOR SELECTOR. Owner: *"also why is there no editor selector"* —
+   * the single-video clips step had one and the split lost it. Same source of
+   * truth (`useSendClipsAccess`), never a second list.
+   */
+  it("names the editor, and offers a picker only when there is a choice", async () => {
+    const user = userEvent.setup();
+    await toClips(user);
+
+    // ONE assigned editor is not a choice, but the creator still must not have
+    // to guess where their clips are going.
+    expect(screen.getByTestId("composer-batch-editor-only").textContent).toBe(
+      "Mia",
+    );
+    expect(screen.queryByTestId("composer-batch-editor-picker")).toBeNull();
+
+    // Picking an editor for clips that are not being sent is noise.
+    await user.click(screen.getByTestId("composer-batch-auto-editing"));
+    expect(screen.queryByTestId("composer-batch-editor-only")).toBeNull();
+    expect(screen.queryByTestId("composer-batch-editor-picker")).toBeNull();
+  });
+
+  it("offers a real picker to a creator with several editors, and sends to the one picked", async () => {
+    access.editors = [
+      { userId: "u-mia", name: "Mia" },
+      { userId: "u-theo", name: "Theo" },
+    ] as typeof access.editors;
+    access.defaultEditorUserId = "u-mia";
+
+    const user = userEvent.setup();
+    await toClips(user);
+    const picker = screen.getByTestId(
+      "composer-batch-editor-picker",
+    ) as HTMLSelectElement;
+    expect(picker.value).toBe("u-mia");
+    fireEvent.change(picker, { target: { value: "u-theo" } });
+
+    fireEvent.change(screen.getByTestId("batch-organise-input"), {
+      target: { files: [videoFile("a.mp4")] },
+    });
+    fireEvent.change(screen.getByTestId("batch-assign-staged-1"), {
+      target: { value: "video-1" },
+    });
+    await user.click(advance()); // -> finished
+    await user.click(advance()); // -> caption
+    await user.click(advance()); // -> platforms
+    await user.click(advance()); // -> schedule
+    await user.click(advance()); // submit
+    await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());
+
+    // ⛳ THE EDITOR THE CREATOR PICKED reaches the server, not the default.
+    const handoff = fetchMock.mock.calls.filter((c) =>
+      String((c[1] as RequestInit)?.body ?? "").includes("HAND_OFF"),
+    );
+    expect(handoff).toHaveLength(1);
+    expect(
+      JSON.parse(String((handoff[0]![1] as RequestInit).body))
+        .handOffEditorUserId,
+    ).toBe("u-theo");
+  });
+
+  /**
+   * ⛳ OFF IS NOT COSMETIC, AND IT IS NOT DESTRUCTIVE. The clips upload and
+   * attach exactly as they do with it on; only the hand-off is skipped.
+   */
+  it("auto editing OFF still uploads and attaches the clips, and hands nothing off", async () => {
+    const user = userEvent.setup();
+    await toClips(user);
+    await user.click(screen.getByTestId("composer-batch-auto-editing")); // OFF
+
+    fireEvent.change(screen.getByTestId("batch-organise-input"), {
+      target: { files: [videoFile("a.mp4")] },
+    });
+    fireEvent.change(screen.getByTestId("batch-assign-staged-1"), {
+      target: { value: "video-1" },
+    });
+    await user.click(advance()); // -> finished
+    await user.click(advance()); // -> caption
+    await user.click(advance()); // -> platforms
+    await user.click(advance()); // -> schedule
+    await user.click(advance()); // submit
+    await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());
+
+    // The clip DID upload and attach to the planned video…
+    expect(uploadEditAssetFile).toHaveBeenCalledTimes(1);
+    // …and nothing was handed to anyone.
+    expect(
+      fetchMock.mock.calls.filter((c) =>
+        String((c[1] as RequestInit)?.body ?? "").includes("HAND_OFF"),
+      ),
+    ).toHaveLength(0);
   });
 
   /**
@@ -1237,6 +1348,164 @@ describe("both material steps are optional, and the count is what makes them so"
     });
     expect(screen.getByTestId("batch-finished").textContent).toContain(
       "1 of 3 have a video on them. The rest wait in your planner.",
+    );
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * ⛳ ONE DATE AND TIME PER PLANNED VIDEO.
+ *
+ * Owner, 2026-08-23: *"for this step there should be a block for each video and
+ * a time and date selector for each one"*.
+ *
+ * The step was one start time plus a "Gap between them", and every video's time
+ * after the first was derived and invisible: the creator could see and set when
+ * the FIRST one went out and nothing else. The gap is KEPT and demoted to a
+ * bulk fill, because setting ten times by hand is the tedium it prevents.
+ */
+describe("the schedule step gives every video its own date and time", () => {
+  async function toSchedule(
+    user: ReturnType<typeof userEvent.setup>,
+    planned = 1,
+  ) {
+    await toFinished(user, planned);
+    await user.click(advance()); // -> caption
+    await user.click(advance()); // -> platforms
+    await user.click(advance()); // -> schedule
+    expect(heading()).toBe("When should they go out?");
+  }
+
+  const timeInput = (n: number) =>
+    screen.getByLabelText(`Date and time for Video ${n}`) as HTMLInputElement;
+
+  it("renders one block per planned video, named as on the material steps", async () => {
+    const user = userEvent.setup();
+    await toSchedule(user, 3);
+
+    const list = screen.getByTestId("composer-batch-times").textContent ?? "";
+    expect(list).toContain("Video 1");
+    expect(list).toContain("Video 2");
+    expect(list).toContain("Video 3");
+    // Every one arrives already filled, so the step is walkable without
+    // touching anything.
+    for (const n of [1, 2, 3]) expect(timeInput(n).value).toBeTruthy();
+  });
+
+  it("the gap FILLS the blocks rather than being the only rule", async () => {
+    const user = userEvent.setup();
+    await toSchedule(user, 3);
+
+    fireEvent.change(screen.getByTestId("composer-batch-gap"), {
+      target: { value: "1" },
+    });
+    const [a, b, c] = [1, 2, 3].map((n) => new Date(timeInput(n).value).getTime());
+    expect(b - a!).toBe(3_600_000);
+    expect(c - b!).toBe(3_600_000);
+  });
+
+  /** With one video there is nothing to space out. */
+  it("hides the gap control at one video", async () => {
+    const user = userEvent.setup();
+    await toSchedule(user, 1);
+    expect(screen.queryByTestId("composer-batch-gap")).toBeNull();
+    expect(timeInput(1).value).toBeTruthy();
+  });
+
+  /**
+   * ⛳ THE CONFLICT, NAMED RATHER THAN RESOLVED SILENTLY. Editing a time by
+   * hand and then changing the gap is a real disagreement; overwriting the
+   * hand-set time would make a deliberate decision vanish with no message.
+   */
+  it("a hand-set time survives a later fill, and the step says so", async () => {
+    const user = userEvent.setup();
+    await toSchedule(user, 3);
+
+    fireEvent.change(timeInput(2), { target: { value: "2030-01-01T09:00" } });
+    expect(screen.getByTestId("composer-batch-time-video-2").textContent).toContain(
+      "you set this",
+    );
+    expect(document.body.textContent).toContain(
+      "1 of these has a time you set by hand. Filling them again leaves it alone.",
+    );
+
+    fireEvent.change(screen.getByTestId("composer-batch-gap"), {
+      target: { value: "168" },
+    });
+    // Untouched, while its neighbours moved a week apart.
+    expect(timeInput(2).value).toBe("2030-01-01T09:00");
+    expect(
+      new Date(timeInput(3).value).getTime() -
+        new Date(timeInput(1).value).getTime(),
+    ).toBe(2 * 168 * 3_600_000);
+
+    // And there is one control that gives the fill back what it skipped.
+    await user.click(screen.getByTestId("composer-batch-times-reset"));
+    expect(timeInput(2).value).not.toBe("2030-01-01T09:00");
+    expect(document.body.textContent).not.toContain("you set this");
+  });
+
+  /**
+   * ⚠️ THE SUMMARY USED TO READ "1 video, from Sun, Aug 23, 12:17 PM to Sun,
+   * Aug 23, 12:17 PM" — a range whose two ends are the same instant. It also
+   * quoted the DERIVED times, so after a hand edit it described a schedule that
+   * was not going to happen.
+   */
+  it("says something true at every count, including one", async () => {
+    const user = userEvent.setup();
+    await toSchedule(user, 1);
+    const one = screen.getByTestId("composer-batch-span").textContent ?? "";
+    expect(one).toMatch(/^1 video, going out /);
+    expect(one).not.toContain(" to ");
+  });
+
+  it("reads the range off the REAL times, not the gap rule", async () => {
+    const user = userEvent.setup();
+    await toSchedule(user, 2);
+    fireEvent.change(timeInput(2), { target: { value: "2030-06-01T08:00" } });
+    expect(screen.getByTestId("composer-batch-span").textContent).toContain(
+      "2 videos,",
+    );
+    expect(screen.getByTestId("composer-batch-span").textContent).toContain(
+      "Jun",
+    );
+  });
+
+  /**
+   * ⛳ THE TIME ON THE BLOCK IS THE TIME THAT LANDS. Re-deriving
+   * `start + slot * gap` at submit would throw away every hand-set time on the
+   * one press that commits them.
+   */
+  it("submits the time each video's own block carries", async () => {
+    const user = userEvent.setup();
+    await toSchedule(user, 2);
+    fireEvent.change(timeInput(1), { target: { value: "2030-03-04T10:30" } });
+    fireEvent.change(timeInput(2), { target: { value: "2030-03-09T18:45" } });
+
+    await user.click(advance());
+    await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());
+
+    const sent = fetchMock.mock.calls
+      .filter((c) => String(c[0]) === "/api/posts/batch-plan")
+      .map((c) =>
+        new Date(
+          JSON.parse(String((c[1] as RequestInit).body)).items[0].scheduledAt,
+        ).getTime(),
+      );
+    expect(sent).toEqual([
+      new Date("2030-03-04T10:30").getTime(),
+      new Date("2030-03-09T18:45").getTime(),
+    ]);
+  });
+
+  it("holds the batch when a time is cleared, and says which control fixes it", async () => {
+    const user = userEvent.setup();
+    await toSchedule(user, 2);
+    fireEvent.change(timeInput(2), { target: { value: "" } });
+
+    expect(advance()).toBeDisabled();
+    expect(document.body.textContent).toContain(
+      "Give every video a date and time.",
     );
   });
 });

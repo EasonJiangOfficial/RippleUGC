@@ -114,6 +114,8 @@ interface Campaign {
   id: string;
   name: string;
   color: string | null;
+  /** Signed display URL for the campaign's own logo, from `/api/campaigns`. */
+  logoUrl?: string | null;
   dailyVideos?: number;
   defaultHashtags?: string | null;
   connectedAccounts: CampaignAccount[];
@@ -641,6 +643,12 @@ function AutoPosterPageInner() {
               campaigns={campaigns.map((c) => ({
                 id: c.id,
                 name: c.name,
+                // Owner, 2026-08-23: *"show the camapign lgoo and the color
+                // somewhere on each component"*. Both were already fetched and
+                // neither reached the composer, so its campaign step could
+                // only ever render a name.
+                color: c.color ?? null,
+                logoUrl: c.logoUrl ?? null,
                 defaultHashtags: c.defaultHashtags ?? null,
                 // `?? []` — the same guard the slide-out branch below has
                 // always had. `/api/campaigns` includes the relation today, so

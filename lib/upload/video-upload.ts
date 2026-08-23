@@ -93,7 +93,12 @@ async function uploadSinglePut(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ filename: file.name, contentType: file.type, sizeBytes: file.size }),
   });
-  if (!res.ok) throw new Error(await readError(res, "Failed to get upload URL"));
+  if (!res.ok) throw new Error(
+      await readError(
+        res,
+        "Ripple could not start this upload. Try again in a moment. If it keeps failing, take the file out and pick it again.",
+      ),
+    );
   const { videoId, uploadUrl } = (await res.json()) as { videoId: string; uploadUrl: string };
 
   await deps.put({
