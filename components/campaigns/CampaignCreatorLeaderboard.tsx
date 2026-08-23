@@ -172,7 +172,7 @@ function CreatorRow({
         aria-expanded={expanded}
         className={`w-full flex items-center gap-3 px-4 py-3 text-left transition-colors ${
           row.isViewer
-            ? "bg-[var(--primary)]/5 ring-1 ring-[var(--primary)]/40"
+            ? "bg-[color-mix(in_srgb,var(--primary)_5%,transparent)] ring-1 ring-[color-mix(in_srgb,var(--primary)_40%,transparent)]"
             : "hover:bg-themed-hover"
         } ${expanded ? "rounded-t-xl" : "rounded-xl"}`}
       >
@@ -184,7 +184,7 @@ function CreatorRow({
               {row.isViewer ? "You" : row.name ?? "Creator"}
             </p>
             {row.isViewer && (
-              <span className="rounded-full bg-[var(--primary)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+              <span className="rounded-full bg-[var(--primary)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--color-primary-foreground)]">
                 You
               </span>
             )}
@@ -327,7 +327,7 @@ export function CampaignCreatorLeaderboard({
       >
         <span
           aria-hidden
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/12 text-amber-500"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_14%,transparent)] text-[var(--color-warning)]"
         >
           <Trophy className="w-[18px] h-[18px]" />
         </span>

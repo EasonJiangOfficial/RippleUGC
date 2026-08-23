@@ -247,7 +247,7 @@ export default function CreateCampaignWizardPage() {
 
   if (phase === "capped") {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[var(--background)] px-4">
+      <div className="min-h-screen flex items-center justify-center bg-[var(--background)] px-4">
         <Card className="w-full max-w-md p-6 text-center space-y-4">
           <h1 className="text-xl font-bold text-themed">Campaign limit reached</h1>
           <p className="text-sm text-themed-muted">
@@ -352,7 +352,7 @@ export default function CreateCampaignWizardPage() {
             </div>
             {discardError && (
               <p
-                className="text-sm text-red-500 dark:text-red-400 text-center"
+                className="text-sm text-[var(--color-danger)] text-center"
                 role="alert"
               >
                 {discardError}

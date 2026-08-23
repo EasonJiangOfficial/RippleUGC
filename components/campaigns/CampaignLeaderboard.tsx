@@ -251,7 +251,7 @@ export function CampaignLeaderboard({
       >
         <span
           aria-hidden
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/12 text-amber-500"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_14%,transparent)] text-[var(--color-warning)]"
         >
           <Trophy className="w-[18px] h-[18px]" />
         </span>
@@ -609,7 +609,7 @@ function CreatorRowDetailed({
       </div>
       {showMoney && typeof entry.totalPaid === "number" && (
         <div className="flex items-center gap-1.5 text-sm text-themed tabular-nums">
-          <DollarSign className="w-3.5 h-3.5 text-emerald-500" />
+          <DollarSign className="w-3.5 h-3.5 text-[var(--color-success)]" />
           {fmtMoney(entry.totalPaid)}
         </div>
       )}

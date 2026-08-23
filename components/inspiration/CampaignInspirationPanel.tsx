@@ -85,7 +85,7 @@ export function CampaignInspirationPanel() {
             refocusPicker.current = true;
             setSelectedId(e.target.value);
           }}
-          className="appearance-none rounded-xl border border-themed surface-secondary py-2 pl-3 pr-9 text-sm font-medium text-themed transition-colors hover:bg-themed-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+          className="appearance-none rounded-xl border border-themed surface-secondary py-2 pl-3 pr-9 text-sm font-medium text-themed transition-colors hover:bg-themed-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
         >
           {campaigns.map((c) => (
             <option key={c.id} value={c.id}>
@@ -117,7 +117,7 @@ export function CampaignInspirationPanel() {
       {loading ? (
         <div className="h-40 animate-pulse rounded-[14px] surface-secondary" />
       ) : error ? (
-        <div className="flex items-center gap-2 rounded-[14px] border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-4 py-3 text-sm text-[var(--color-danger)]">
+        <div className="flex items-center gap-2 rounded-[14px] border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-4 py-3 text-sm text-[var(--color-danger)]">
           <AlertCircle className="h-4 w-4 shrink-0" />
           {error}
         </div>

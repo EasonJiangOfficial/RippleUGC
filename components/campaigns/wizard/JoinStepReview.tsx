@@ -79,7 +79,7 @@ interface ReviewRowProps {
 function ReviewRow({ icon, label, children }: ReviewRowProps) {
   return (
     <div className="flex items-start gap-3 py-3">
-      <div className="mt-0.5 text-blue-500 dark:text-blue-400 shrink-0">{icon}</div>
+      <div className="mt-0.5 text-[var(--link)] shrink-0">{icon}</div>
       <div className="min-w-0 flex-1">
         <p className="text-xs uppercase tracking-wide text-themed-dim">{label}</p>
         <div className="mt-0.5 text-sm text-themed">{children}</div>
@@ -157,7 +157,7 @@ export function JoinStepReview({
                 {hashtags.map((t, i) => (
                   <span
                     key={`${t}-${i}`}
-                    className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-blue-500/10 border border-blue-500/20 text-blue-500 dark:text-blue-400"
+                    className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] text-[var(--link)]"
                   >
                     {t}
                   </span>
@@ -194,7 +194,7 @@ export function JoinStepReview({
               onChange={(e) => setNotes(e.target.value)}
               rows={3}
               placeholder="Private notes for yourself — reminders, ideas, anything. Only you can see these."
-              className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-500/50 rounded-xl px-3 py-2 text-themed text-sm focus:outline-none transition-all resize-y"
+              className="w-full bg-[var(--surface-hover)] border border-themed focus:border-[var(--color-primary)] rounded-xl px-3 py-2 text-themed text-sm focus:outline-none transition-all resize-y"
             />
           </ReviewRow>
         </GlassCard>

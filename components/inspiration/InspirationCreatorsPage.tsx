@@ -132,7 +132,7 @@ export function InspirationCreatorsPage() {
       <header>
         <h1 className="text-2xl font-bold text-themed sm:text-3xl">
           Find your next{" "}
-          <span className="font-display text-[1.1em] font-normal italic text-blue-600 dark:text-blue-400">
+          <span className="font-display text-[1.1em] font-normal italic text-[var(--link)]">
             winning
           </span>{" "}
           idea
@@ -228,16 +228,16 @@ function ResearchAgentMaxGate() {
       <div className="relative overflow-hidden rounded-2xl border border-themed surface-card">
         <div className="relative p-6 sm:p-7">
           <div className="flex items-start gap-3.5">
-            <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-500/10">
+            <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)]">
               <Lock
-                className="h-5 w-5 text-blue-600 dark:text-blue-400"
+                className="h-5 w-5 text-[var(--link)]"
                 aria-hidden
               />
             </span>
             <div className="space-y-1">
-              <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-blue-600 dark:text-blue-400">
+              <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--link)]">
                 <span
-                  className="h-1.5 w-1.5 rounded-full bg-blue-500"
+                  className="h-1.5 w-1.5 rounded-full bg-[var(--color-primary)]"
                   aria-hidden
                 />
                 Research console
@@ -275,7 +275,7 @@ function ResearchAgentMaxGate() {
           <div className="mt-5">
             <Link
               href="/pricing"
-              className="inline-flex items-center justify-center rounded-xl bg-[var(--color-primary)] px-5 py-2.5 text-sm font-semibold text-[var(--color-primary-foreground)] transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+              className="inline-flex items-center justify-center rounded-xl bg-[var(--color-primary)] px-5 py-2.5 text-sm font-semibold text-[var(--color-primary-foreground)] transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
             >
               Upgrade to Max
             </Link>
@@ -322,12 +322,12 @@ function ProUpgradeGate() {
           transition={{ type: "spring", stiffness: 260, damping: 24 }}
         >
           <GlassCard variant="glass" className="max-w-md text-center !p-8">
-            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-blue-500/15">
-              <Lock className="h-6 w-6 text-blue-600 dark:text-blue-400" />
+            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)]">
+              <Lock className="h-6 w-6 text-[var(--link)]" />
             </div>
             <h2 className="text-lg font-semibold text-themed">
               Unlock the{" "}
-              <span className="font-display font-normal italic text-blue-600 dark:text-blue-400">
+              <span className="font-display font-normal italic text-[var(--link)]">
                 research
               </span>{" "}
               desk
@@ -338,7 +338,7 @@ function ProUpgradeGate() {
             </p>
             <Link
               href="/pricing"
-              className="mt-5 inline-flex items-center justify-center rounded-xl bg-[var(--color-primary)] px-5 py-2.5 text-sm font-semibold text-[var(--color-primary-foreground)] transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+              className="mt-5 inline-flex items-center justify-center rounded-xl bg-[var(--color-primary)] px-5 py-2.5 text-sm font-semibold text-[var(--color-primary-foreground)] transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
             >
               Upgrade to Pro
             </Link>

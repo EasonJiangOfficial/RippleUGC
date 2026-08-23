@@ -124,10 +124,10 @@ function PlatformGlyph({
   className?: string;
 }) {
   if (platform === "INSTAGRAM") {
-    return <Instagram className={`${className ?? ""} text-blue-400`} />;
+    return <Instagram className={`${className ?? ""} text-[var(--link)]`} />;
   }
   if (platform === "YOUTUBE") {
-    return <Youtube className={`${className ?? ""} text-red-500`} />;
+    return <Youtube className={`${className ?? ""} text-[var(--color-danger)]`} />;
   }
   return <TikTokIcon className={`${className ?? ""} fill-current text-themed`} />;
 }
@@ -153,7 +153,7 @@ function AccountRow({ account }: { account: ConnectedAccountSummary }) {
 
   return (
     <div className="flex items-center gap-3 surface-secondary border border-themed rounded-xl p-3">
-      <div className="relative w-10 h-10 shrink-0 rounded-full overflow-hidden border border-themed bg-white/5 flex items-center justify-center">
+      <div className="relative w-10 h-10 shrink-0 rounded-full overflow-hidden border border-themed bg-[var(--surface-hover)] flex items-center justify-center">
         {account.profilePictureUrl ? (
           <Image
             src={account.profilePictureUrl}
@@ -329,7 +329,7 @@ export function CampaignStatsCard({ campaignId }: CampaignStatsCardProps) {
                       onClick={() => setRange(r)}
                       className={`px-2 py-0.5 text-xs rounded-md transition-colors ${
                         range === r
-                          ? "bg-blue-600/20 text-blue-300"
+                          ? "bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] text-[var(--link)]"
                           : "text-themed-dim hover:text-themed"
                       }`}
                     >

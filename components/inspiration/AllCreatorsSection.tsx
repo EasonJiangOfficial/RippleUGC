@@ -331,7 +331,7 @@ export function AllCreatorsSection() {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search by handle or name…"
-                className="w-full rounded-xl border border-themed surface-secondary py-2 pl-9 pr-3 text-sm text-themed placeholder:text-themed-dim focus:border-blue-500/50 focus:outline-none"
+                className="w-full rounded-xl border border-themed surface-secondary py-2 pl-9 pr-3 text-sm text-themed placeholder:text-themed-dim focus:border-[var(--color-primary)] focus:outline-none"
               />
             </label>
 
@@ -341,7 +341,7 @@ export function AllCreatorsSection() {
                 value={sort}
                 onChange={(e) => setSort(e.target.value as CreatorSortKey)}
                 title={CREATOR_SORTS.find((s) => s.key === sort)?.hint}
-                className="rounded-xl border border-themed surface-secondary px-2.5 py-2 text-sm text-themed focus:border-blue-500/50 focus:outline-none"
+                className="rounded-xl border border-themed surface-secondary px-2.5 py-2 text-sm text-themed focus:border-[var(--color-primary)] focus:outline-none"
               >
                 {CREATOR_SORTS.map((option) => (
                   <option key={option.key} value={option.key}>
@@ -356,7 +356,7 @@ export function AllCreatorsSection() {
               onClick={handleRefreshBatch}
               disabled={batchBusy}
               title={`Enqueue a rescrape for the first ${BATCH_SIZE} refreshable creators in the current order.`}
-              className="flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-themed surface-secondary px-3 py-2 text-xs font-medium text-themed transition-colors hover:bg-black/[0.04] disabled:opacity-50 dark:hover:bg-white/[0.06]"
+              className="flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-themed surface-secondary px-3 py-2 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-50"
             >
               {batchBusy ? (
                 <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
@@ -475,7 +475,7 @@ function CreatorGroup({
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
                 disabled={page === 1}
                 aria-label={`Previous page of ${CREATOR_GROUP_LABEL[group]}`}
-                className="rounded-full surface-secondary p-2 text-themed-muted transition-colors hover:bg-black/[0.04] disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-white/[0.06]"
+                className="rounded-full surface-secondary p-2 text-themed-muted transition-colors hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
@@ -487,7 +487,7 @@ function CreatorGroup({
                 onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
                 disabled={page === pageCount}
                 aria-label={`Next page of ${CREATOR_GROUP_LABEL[group]}`}
-                className="rounded-full surface-secondary p-2 text-themed-muted transition-colors hover:bg-black/[0.04] disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-white/[0.06]"
+                className="rounded-full surface-secondary p-2 text-themed-muted transition-colors hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
@@ -523,7 +523,7 @@ function CreatorRow({
   const emptyCardWarning = promotionEmptyCardWarning(creator);
 
   return (
-    <div className="flex items-center gap-3 px-3 py-2.5 transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.02]">
+    <div className="flex items-center gap-3 px-3 py-2.5 transition-colors hover:bg-[var(--surface-hover)]">
       <span className="shrink-0 rounded border border-themed bg-[var(--surface-secondary)] px-1.5 py-0.5 text-[10px] font-bold uppercase text-themed-muted">
         {platformShortLabel(creator.platform)}
       </span>
@@ -578,8 +578,8 @@ function CreatorRow({
           disabled={busy}
           className={`shrink-0 flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors disabled:opacity-50 ${
             emptyCardWarning
-              ? "border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20"
-              : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
+              ? "border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_14%,transparent)] text-[var(--color-warning)] hover:bg-[color-mix(in_srgb,var(--color-warning)_14%,transparent)]"
+              : "border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-success)_14%,transparent)] text-[var(--color-success)] hover:bg-[color-mix(in_srgb,var(--color-success)_14%,transparent)]"
           }`}
           title={
             emptyCardWarning
@@ -600,7 +600,7 @@ function CreatorRow({
         type="button"
         onClick={() => onRefresh(creator.id)}
         disabled={busy || !refreshable}
-        className="shrink-0 rounded p-1 text-themed-muted transition-colors hover:bg-[var(--surface-secondary)] hover:text-blue-400 disabled:opacity-50"
+        className="shrink-0 rounded p-1 text-themed-muted transition-colors hover:bg-[var(--surface-secondary)] hover:text-[var(--color-primary)] disabled:opacity-50"
         title={
           refreshable
             ? `Refresh ${formatHandle(creator.username)}`
@@ -619,7 +619,7 @@ function CreatorRow({
         type="button"
         onClick={() => onDelete(creator)}
         disabled={busy}
-        className="shrink-0 rounded p-1 text-themed-muted transition-colors hover:bg-[var(--surface-secondary)] hover:text-red-400 disabled:opacity-50"
+        className="shrink-0 rounded p-1 text-themed-muted transition-colors hover:bg-[var(--surface-secondary)] hover:text-[var(--color-danger)] disabled:opacity-50"
         title={`Delete ${formatHandle(creator.username)}`}
         aria-label={`Delete ${formatHandle(creator.username)}`}
       >

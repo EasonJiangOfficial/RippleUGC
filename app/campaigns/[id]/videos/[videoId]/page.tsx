@@ -195,7 +195,7 @@ export default function PostedVideoDetailPage() {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* Video thumbnail */}
         <Card className="p-0 overflow-hidden md:col-span-1">
-          <div className="aspect-[9/16] bg-black/20 dark:bg-white/5 relative">
+          <div className="aspect-[9/16] bg-[var(--surface-hover)] relative">
             {healedThumbUrl && !thumbBroken ? (
               <img
                 src={healedThumbUrl}
@@ -228,7 +228,7 @@ export default function PostedVideoDetailPage() {
               <div className="flex flex-wrap items-center gap-4 pt-3 border-t border-themed">
                 {video.postedAt && (
                   <div className="flex items-center gap-2 text-sm text-themed-muted">
-                    <CalendarDays className="w-4 h-4 text-blue-500" />
+                    <CalendarDays className="w-4 h-4 text-[var(--link)]" />
                     <span>Posted: {format(new Date(video.postedAt), "MMM d, yyyy · h:mm a")}</span>
                   </div>
                 )}
@@ -253,17 +253,17 @@ export default function PostedVideoDetailPage() {
           {/* Stats overview */}
           <div className="grid grid-cols-3 gap-3">
             <Card className="p-4 text-center">
-              <Eye className="w-5 h-5 mx-auto mb-1.5 text-blue-500" />
+              <Eye className="w-5 h-5 mx-auto mb-1.5 text-[var(--link)]" />
               <p className="text-2xl font-bold text-themed">{fmtNumber(video.totalViews)}</p>
               <p className="text-xs text-themed-dim mt-0.5">Views</p>
             </Card>
             <Card className="p-4 text-center">
-              <Heart className="w-5 h-5 mx-auto mb-1.5 text-blue-400" />
+              <Heart className="w-5 h-5 mx-auto mb-1.5 text-[var(--link)]" />
               <p className="text-2xl font-bold text-themed">{fmtNumber(video.totalLikes)}</p>
               <p className="text-xs text-themed-dim mt-0.5">Likes</p>
             </Card>
             <Card className="p-4 text-center">
-              <MessageCircle className="w-5 h-5 mx-auto mb-1.5 text-blue-400" />
+              <MessageCircle className="w-5 h-5 mx-auto mb-1.5 text-[var(--link)]" />
               <p className="text-2xl font-bold text-themed">{fmtNumber(video.totalComments)}</p>
               <p className="text-xs text-themed-dim mt-0.5">Comments</p>
             </Card>
@@ -320,15 +320,15 @@ export default function PostedVideoDetailPage() {
                   {/* Metrics */}
                   <div className="flex items-center gap-5 ml-auto">
                     <div className="flex items-center gap-1 text-sm text-themed-muted">
-                      <Eye className="w-3.5 h-3.5 text-blue-500" />
+                      <Eye className="w-3.5 h-3.5 text-[var(--link)]" />
                       <span>{fmtNumber(post.viewCount)}</span>
                     </div>
                     <div className="flex items-center gap-1 text-sm text-themed-muted">
-                      <Heart className="w-3.5 h-3.5 text-blue-400" />
+                      <Heart className="w-3.5 h-3.5 text-[var(--link)]" />
                       <span>{fmtNumber(post.likeCount)}</span>
                     </div>
                     <div className="flex items-center gap-1 text-sm text-themed-muted">
-                      <MessageCircle className="w-3.5 h-3.5 text-blue-400" />
+                      <MessageCircle className="w-3.5 h-3.5 text-[var(--link)]" />
                       <span>{fmtNumber(post.commentCount)}</span>
                     </div>
                   </div>
@@ -339,7 +339,7 @@ export default function PostedVideoDetailPage() {
                       href={externalUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-themed-dim hover:text-blue-400 transition-colors shrink-0"
+                      className="text-themed-dim hover:text-[var(--color-primary)] transition-colors shrink-0"
                       title="View on platform"
                     >
                       <ExternalLink className="w-4 h-4" />

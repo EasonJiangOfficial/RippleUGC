@@ -265,7 +265,7 @@ export function AskProposalCard({ proposalId }: { proposalId: string }) {
         className="rounded-xl border border-themed surface-secondary p-3.5"
       >
         <p className="flex items-center gap-2 text-sm font-medium text-themed">
-          <Check className="h-4 w-4 text-emerald-600" aria-hidden />
+          <Check className="h-4 w-4 text-[var(--color-success)]" aria-hidden />
           Added {result.planned} {result.planned === 1 ? "row" : "rows"} to your
           planner
         </p>
@@ -279,7 +279,7 @@ export function AskProposalCard({ proposalId }: { proposalId: string }) {
         )}
         <a
           href="/posts"
-          className="mt-2.5 inline-flex items-center gap-1 text-sm font-medium text-blue-600 hover:underline"
+          className="mt-2.5 inline-flex items-center gap-1 text-sm font-medium text-[var(--link)] hover:underline"
         >
           Open the planner
           <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
@@ -293,7 +293,7 @@ export function AskProposalCard({ proposalId }: { proposalId: string }) {
   return (
     <div className="rounded-xl border border-themed surface-secondary p-3.5">
       <p className="flex items-center gap-2 text-sm font-medium text-themed">
-        <Sparkles className="h-4 w-4 text-blue-600" aria-hidden />
+        <Sparkles className="h-4 w-4 text-[var(--link)]" aria-hidden />
         Add {count} {count === 1 ? "row" : "rows"} to your planner
       </p>
 
@@ -369,7 +369,7 @@ export function AskProposalCard({ proposalId }: { proposalId: string }) {
       {data.blocked && (
         <p
           role="alert"
-          className="mt-3 rounded-lg border border-amber-500/40 px-3 py-2 text-sm text-themed"
+          className="mt-3 rounded-lg border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] px-3 py-2 text-sm text-themed"
           style={{
             backgroundColor:
               "color-mix(in srgb, var(--color-warning) 12%, transparent)",
@@ -382,7 +382,7 @@ export function AskProposalCard({ proposalId }: { proposalId: string }) {
       {error && (
         <p
           role="alert"
-          className="mt-3 rounded-lg border border-red-500/40 px-3 py-2 text-sm text-themed"
+          className="mt-3 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] px-3 py-2 text-sm text-themed"
           style={{
             backgroundColor:
               "color-mix(in srgb, var(--color-danger) 12%, transparent)",

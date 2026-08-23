@@ -538,7 +538,7 @@ export function PayStructureForm({
   };
 
   const inputCls =
-    "w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-lg px-2 py-1.5 text-themed text-xs focus:outline-none transition-all tabular-nums disabled:cursor-not-allowed disabled:text-themed-muted disabled:bg-black/[0.02] dark:disabled:bg-white/[0.02]";
+    "w-full bg-[var(--surface-hover)] border border-themed focus:border-[var(--color-primary)] rounded-lg px-2 py-1.5 text-themed text-xs focus:outline-none transition-all tabular-nums disabled:cursor-not-allowed disabled:text-themed-muted disabled:bg-black/[0.02]";
 
   /**
    * Segmented-control pill. A read-only or LOCKED lane must not read as an
@@ -551,8 +551,8 @@ export function PayStructureForm({
     `px-3 py-1 text-xs whitespace-nowrap transition-colors ${
       on
         ? frozen
-          ? "bg-black/10 dark:bg-white/15 text-themed font-medium"
-          : "bg-blue-600 text-white"
+          ? "bg-[var(--surface-hover)] text-themed font-medium"
+          : "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
         : frozen
           ? "text-themed-dim"
           : "text-themed-muted hover:text-themed"
@@ -709,8 +709,8 @@ export function PayStructureForm({
                       className={`text-xs px-2.5 py-1 rounded-lg border whitespace-nowrap transition-colors ${
                         draftCpmMode === value
                           ? readOnly
-                            ? "border-themed bg-black/10 dark:bg-white/15 text-themed font-medium"
-                            : "border-blue-500/60 bg-blue-500/15 text-blue-600 dark:text-blue-300 font-medium"
+                            ? "border-themed bg-[var(--surface-hover)] text-themed font-medium"
+                            : "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] text-[var(--link)] font-medium"
                           : "border-themed text-themed-muted hover:text-themed"
                       }`}
                     >
@@ -731,7 +731,7 @@ export function PayStructureForm({
                     onClick={() =>
                       setDraftCpmTiers((t) => [...t, { views: 0, ratePerUnit: 0 }])
                     }
-                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-blue-500 hover:text-blue-400 transition-colors"
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-[var(--link)] hover:text-[var(--color-primary)] transition-colors"
                   >
                     <Plus className="w-3 h-3 shrink-0" />
                     Add CPM tier
@@ -787,7 +787,7 @@ export function PayStructureForm({
                           setDraftCpmTiers((tiers) => tiers.filter((_, j) => j !== i))
                         }
                         aria-label="Remove CPM tier"
-                        className="text-themed-dim hover:text-red-400 transition-colors shrink-0"
+                        className="text-themed-dim hover:text-[var(--color-danger)] transition-colors shrink-0"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -831,9 +831,9 @@ export function PayStructureForm({
                       className={`text-left text-xs px-2.5 py-1.5 rounded-lg border transition-colors ${
                         draftTierEval === value
                           ? readOnly
-                            ? "border-themed bg-black/10 dark:bg-white/15"
-                            : "border-blue-500/60 bg-blue-500/15"
-                          : "border-themed hover:border-black/25 dark:hover:border-white/25"
+                            ? "border-themed bg-[var(--surface-hover)]"
+                            : "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)]"
+                          : "border-themed hover:border-[var(--border-strong)]"
                       }`}
                     >
                       <span
@@ -841,7 +841,7 @@ export function PayStructureForm({
                           draftTierEval === value
                             ? readOnly
                               ? "text-themed"
-                              : "text-blue-600 dark:text-blue-300"
+                              : "text-[var(--link)]"
                             : "text-themed-muted"
                         }`}
                       >
@@ -868,7 +868,7 @@ export function PayStructureForm({
             <span className="text-xs text-themed-dim">
               View bonuses — blank pay skips a tier
             </span>
-            <button type="button" onClick={() => setDraftTiers((t) => [...t, { views: 0, bonus: 0 }])} className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-blue-500 hover:text-blue-400 transition-colors">
+            <button type="button" onClick={() => setDraftTiers((t) => [...t, { views: 0, bonus: 0 }])} className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-[var(--link)] hover:text-[var(--color-primary)] transition-colors">
               <Plus className="w-3 h-3 shrink-0" />
               Add tier
             </button>
@@ -906,7 +906,7 @@ export function PayStructureForm({
                 <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-themed-dim text-xs">$</span>
                 <input inputMode="decimal" placeholder="Pay" aria-label="Bonus tier amount" value={tier.bonus || ""} onChange={(e) => setDraftTiers((tiers) => tiers.map((t, j) => (j === i ? { ...t, bonus: parseFloat(e.target.value) || 0 } : t)))} className={inputCls + " pl-6"} />
               </div>
-              <button type="button" onClick={() => setDraftTiers((tiers) => tiers.filter((_, j) => j !== i))} aria-label={`Remove ${fmtViews(tier.views)} views tier`} className="text-themed-dim hover:text-red-400 transition-colors shrink-0">
+              <button type="button" onClick={() => setDraftTiers((tiers) => tiers.filter((_, j) => j !== i))} aria-label={`Remove ${fmtViews(tier.views)} views tier`} className="text-themed-dim hover:text-[var(--color-danger)] transition-colors shrink-0">
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -1028,7 +1028,7 @@ export function PayStructureForm({
       </fieldset>
 
       {!readOnly && invalidMessage && (
-        <p className="text-xs text-amber-500" role="alert">
+        <p className="text-xs text-[var(--color-warning)]" role="alert">
           {invalidMessage}
         </p>
       )}
@@ -1045,7 +1045,7 @@ export function PayStructureForm({
               Cancel
             </button>
           )}
-          <button type="button" onClick={submit} disabled={saving} className="inline-flex items-center gap-1.5 text-xs text-emerald-400 hover:text-emerald-300 border border-emerald-500/30 hover:border-emerald-500/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50">
+          <button type="button" onClick={submit} disabled={saving} className="inline-flex items-center gap-1.5 text-xs text-[var(--color-success)] hover:text-[var(--color-success)] border border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] hover:border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50">
             <Check className="w-3.5 h-3.5" />
             {saving ? "Saving…" : "Save"}
           </button>
