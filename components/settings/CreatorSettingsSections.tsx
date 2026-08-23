@@ -599,7 +599,7 @@ export function CreatorSettingsSections() {
       </div>
 
       {/* ── Password ────────────────────────────────────────── */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <div className="grid items-start grid-cols-1 gap-4 md:grid-cols-2">
       <PasswordSection />
 
       {/* ── Appearance ──────────────────────────────────────── */}
@@ -645,7 +645,7 @@ export function CreatorSettingsSections() {
       </div>
 
       {/* ── Email Notifications ─────────────────────────────── */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <div className="grid items-start grid-cols-1 gap-4 lg:grid-cols-2">
       <EmailNotificationsCard
         prefs={{
           emailOnPostSuccess: profile?.emailOnPostSuccess ?? true,

@@ -308,7 +308,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <div className="grid items-start grid-cols-1 gap-4 lg:grid-cols-2">
       {/* ── Community Profile ──────────────────────────────────────── */}
       <Card className="p-4">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">

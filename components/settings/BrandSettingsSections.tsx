@@ -414,7 +414,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <div className="grid items-start grid-cols-1 gap-4 lg:grid-cols-2">
       {/* ── Program Details ────────────────────────────────────────── */}
       <Card className="p-4">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
@@ -793,7 +793,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
       </Card>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid items-start grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
       {/* ── Payout Cycle ───────────────────────────────────────────── */}
       {/* Manager-OK: PATCH /api/brand/campaign uses requireBrandSession (owner
           OR manager) — no owner-only field gate. */}

@@ -2187,7 +2187,7 @@ export default function CampaignDetailPage() {
           </span>
         </div>
       )}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4" data-tutorial="campaign-accounts">
+      <div className="grid items-start grid-cols-1 sm:grid-cols-2 gap-4" data-tutorial="campaign-accounts">
         {/* Instagram */}
         <Card className="p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
@@ -2709,7 +2709,7 @@ export default function CampaignDetailPage() {
           ) : null}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="grid items-start grid-cols-1 md:grid-cols-2 gap-6">
           {/* Settings */}
           <div className="space-y-4">
             {/* Campaign status — deactivate (soft-archive) / reactivate */}
