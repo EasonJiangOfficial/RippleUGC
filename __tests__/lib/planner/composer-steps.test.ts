@@ -70,17 +70,17 @@ describe("the two paths", () => {
     // surface" rule. `finished` is NOT: anyone can be holding a finished cut.
     expect(PLAN_STEPS).toEqual([
       "campaign",
-      "reference",
       "clips",
       "finished",
+      "reference",
       "caption",
       "platforms",
       "schedule",
     ]);
     expect(stepsForPath("plan", MANY)).toEqual([
       "campaign",
-      "reference",
       "finished",
+      "reference",
       "caption",
       "platforms",
       "schedule",
@@ -88,9 +88,9 @@ describe("the two paths", () => {
     // A creator WITH an editor walks both material steps, in this order.
     expect(stepsForPath("plan", { ...MANY, autoEditingAvailable: true })).toEqual([
       "campaign",
-      "reference",
       "clips",
       "finished",
+      "reference",
       "caption",
       "platforms",
       "schedule",
@@ -129,8 +129,13 @@ describe("the two paths", () => {
     expect(stepsForPath("plan", MANY)).toContain("reference");
     expect(stepsForPath("plan", ONE)).toContain("reference");
     expect(stepsForPath("plan", NONE)).toContain("reference");
-    // …and it is still the first thing after the campaign is settled.
-    expect(stepsForPath("plan", ONE)[0]).toBe("reference");
+    // ⚠️ NO LONGER THE FIRST THING AFTER THE CAMPAIGN — it moved behind the two
+    // material steps on 2026-08-23 so the "required when it goes to an editor"
+    // rule is decidable where it is enforced. It is still ALWAYS present, which
+    // is what this test guards, and still before the caption it pre-fills.
+    const plan = stepsForPath("plan", ONE);
+    expect(plan.indexOf("reference")).toBeLessThan(plan.indexOf("caption"));
+    expect(plan.indexOf("reference")).toBeGreaterThan(plan.indexOf("finished"));
   });
 
   it("neither path is a single screen — that is the whole point", () => {
@@ -151,7 +156,8 @@ describe("the campaign step only exists when it is a real decision", () => {
       "platforms",
       "schedule",
     ]);
-    expect(stepsForPath("plan", ONE)[0]).toBe("reference");
+    // No editor here, so the Plan flow opens on the finished-video step.
+    expect(stepsForPath("plan", ONE)[0]).toBe("finished");
   });
 
   it("is dropped for a creator with NO campaigns — a first step with no options is a dead end", () => {
@@ -190,6 +196,38 @@ describe("canAdvance", () => {
     expect(canAdvance("finished", EMPTY)).toBe(true);
     expect(blockedReason("clips", EMPTY)).toBeNull();
     expect(blockedReason("finished", EMPTY)).toBeNull();
+  });
+
+  /**
+   * ⛳ REQUIRED ONLY FOR A VIDEO GOING TO AN EDITOR.
+   *
+   * Owner, 2026-08-23: *"attaching a refernce video is optional unless theyre
+   * sending it to an editor, then it's required"*. An editor handed raw clips
+   * with no reference has nothing to cut toward.
+   */
+  it("blocks the reference step for the videos going to an editor, and names them", () => {
+    const gap = { ...EMPTY, referenceGaps: ["Video 2"] };
+    expect(canAdvance("reference", gap)).toBe(false);
+    expect(blockedReason("reference", gap)).toBe(
+      "Video 2 is going to your editor, so it needs a reference. Without one your editor has nothing to cut toward.",
+    );
+
+    const two = { ...EMPTY, referenceGaps: ["Video 1", "Video 3"] };
+    expect(blockedReason("reference", two)).toBe(
+      "Video 1, Video 3 are going to your editor, so they need a reference. Without one your editor has nothing to cut toward.",
+    );
+  });
+
+  /**
+   * ⛳ PER VIDEO, NEVER PER BATCH. A mixed batch is legitimate — two going to an
+   * editor, one already cut — and only the hand-offs may hold the step.
+   */
+  it("does NOT block when nothing is going to an editor", () => {
+    expect(canAdvance("reference", { ...EMPTY, referenceGaps: [] })).toBe(true);
+    // A creator with no editor never gets a gap computed at all, so the field
+    // is absent rather than empty. Absent must read the same as none.
+    expect(canAdvance("reference", EMPTY)).toBe(true);
+    expect(blockedReason("reference", EMPTY)).toBeNull();
   });
 
   it("NEVER blocks the reference step — optional, by decision", () => {
@@ -361,29 +399,33 @@ describe("navigation", () => {
     // between them any more.
     expect(nextStep("post", "caption", MANY)).toBe("platforms");
     expect(nextStep("post", "schedule", MANY)).toBeNull();
-    expect(nextStep("plan", "campaign", MANY)).toBe("reference");
-    // No editor, so `clips` is not in this flow at all — `reference` goes
+    expect(nextStep("plan", "campaign", MANY)).toBe("finished");
+    // No editor, so `clips` is not in this flow at all — the campaign leads
     // straight to the finished-video step, which everyone gets.
-    expect(nextStep("plan", "reference", MANY)).toBe("finished");
-    expect(nextStep("plan", "finished", MANY)).toBe("caption");
-    // With an editor, both material steps are walked, clips first.
+    expect(nextStep("plan", "campaign", MANY)).toBe("finished");
+    expect(nextStep("plan", "finished", MANY)).toBe("reference");
+    expect(nextStep("plan", "reference", MANY)).toBe("caption");
+    // With an editor, both material steps are walked, clips first, and the
+    // reference step follows BOTH of them.
     const WITH_EDITOR = { ...MANY, autoEditingAvailable: true };
-    expect(nextStep("plan", "reference", WITH_EDITOR)).toBe("clips");
+    expect(nextStep("plan", "campaign", WITH_EDITOR)).toBe("clips");
     expect(nextStep("plan", "clips", WITH_EDITOR)).toBe("finished");
-    expect(nextStep("plan", "finished", WITH_EDITOR)).toBe("caption");
+    expect(nextStep("plan", "finished", WITH_EDITOR)).toBe("reference");
+    expect(nextStep("plan", "reference", WITH_EDITOR)).toBe("caption");
   });
 
   it("walks backward to the start and stops", () => {
     expect(previousStep("post", "caption", MANY)).toBe("video");
     expect(previousStep("post", "video", MANY)).toBe("campaign");
     expect(previousStep("post", "campaign", MANY)).toBeNull();
-    expect(previousStep("plan", "reference", MANY)).toBe("campaign");
+    expect(previousStep("plan", "finished", MANY)).toBe("campaign");
+    expect(previousStep("plan", "reference", MANY)).toBe("finished");
   });
 
   it("skips the campaign step in BOTH directions when it does not exist", () => {
     expect(nextStep("post", "video", ONE)).toBe("caption");
     expect(previousStep("post", "video", ONE)).toBeNull();
-    expect(previousStep("plan", "reference", NONE)).toBeNull();
+    expect(previousStep("plan", "finished", NONE)).toBeNull();
   });
 
   it("indexes a step within its own path", () => {

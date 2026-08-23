@@ -112,6 +112,18 @@ async function openPickerOnPlanPath(campaigns: ReadonlyArray<ComposerCampaign>) 
     await user.click(screen.getByRole("button", { name: /Continue/i }));
   }
 
+  // ⚠️ THE REFERENCE STEP MOVED BEHIND THE MATERIAL STEPS (2026-08-23), so the
+  // walk passes through them to reach the picker. Neither blocks, and this
+  // creator has no editor in the picker fixtures, so `clips` is not in the
+  // flow at all — driven by the heading rather than a fixed number of clicks,
+  // because the flow's LENGTH is data-dependent.
+  const next = () => screen.getByRole("button", { name: /^Continue$/ });
+  while (
+    screen.queryByRole("heading", { name: "Start from a reference" }) === null
+  ) {
+    await user.click(next());
+  }
+
   await user.click(screen.getByRole("button", { name: /Choose a reference video/i }));
   return user;
 }

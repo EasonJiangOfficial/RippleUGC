@@ -10,8 +10,8 @@ import { formatHandle } from "@/lib/platform-display";
  * Two paths, forked by one question — "do you already have the video?" (D2):
  *
  *   Post → ① campaign  ② video      ③ caption + hashtags  ④ platforms  ⑤ schedule
- *   Plan → ① campaign  ② reference  ③ clips  ④ finished  ⑤ caption + hashtags
- *          ⑥ platforms  ⑦ schedule  (③ only when this creator has an editor)
+ *   Plan → ① campaign  ② clips  ③ finished  ④ reference  ⑤ caption + hashtags
+ *          ⑥ platforms  ⑦ schedule  (② only when this creator has an editor)
  *
  * ── Why the campaign comes FIRST (owner, 2026-08-02) ───────────────────────
  * *"since the flow is different when you plan a video or make it, the first
@@ -103,9 +103,9 @@ const POST_TAIL: ReadonlyArray<ComposerStepId> = [
  * dependency: everyone can hold a finished cut.
  */
 const PLAN_TAIL: ReadonlyArray<ComposerStepId> = [
-  "reference",
   "clips",
   "finished",
+  "reference",
   "caption",
   "platforms",
   "schedule",
@@ -116,6 +116,42 @@ export const POST_STEPS: ReadonlyArray<ComposerStepId> = ["campaign", ...POST_TA
 
 /** The FULL Plan flow — same, with the reference step in the video's place. */
 export const PLAN_STEPS: ReadonlyArray<ComposerStepId> = ["campaign", ...PLAN_TAIL];
+
+/**
+ * ── Why `reference` moved BEHIND the material steps (owner, 2026-08-23) ─────
+ *
+ * *"for plannign mutlipel videos each video should get a refernce video,
+ * attaching a refernce video is optional unless theyre sending it to an editor,
+ * then it's required, you might have to rearange some steps"*.
+ *
+ * The rearrangement is forced, not cosmetic. "Required because it is going to
+ * an editor" is a fact about ONE video, and it is only knowable once two
+ * earlier answers exist:
+ *
+ *   1. is auto editing on, and who is the editor  -> the `clips` step's toggle
+ *   2. does THIS video have clips on it           -> the `clips` organiser
+ *
+ * Both live on `clips`. With `reference` in front of it a creator could pass
+ * the reference step, switch the toggle on, and the requirement would have to
+ * appear on a screen they had already left, or worse at submit. The standing
+ * rule on this composer is that a blocking condition lives on the step that
+ * owns the control which fixes it, and nothing may be discovered as missing at
+ * the end.
+ *
+ * Moving `reference` behind `clips` and `finished` satisfies the whole chain in
+ * one direction, with no revisiting:
+ *
+ *   campaign (the batch default) -> clips (who edits, and which videos) ->
+ *   finished -> reference (per video: its own campaign, then its reference)
+ *
+ * ⚠️ IT MUST STILL COME BEFORE `caption`. Attaching a reference auto-fills an
+ * empty script and caption from it server-side, so a reference chosen AFTER the
+ * caption step would either overwrite what was typed or be silently dropped.
+ *
+ * The single-video Plan flow rides the same order and loses nothing: the
+ * reference is still shown, still optional, and Inspiration is still on the
+ * walked path, which is the whole reason it is a step rather than a field.
+ */
 
 /**
  * What the flow's shape depends on. Only the campaign count, today — but it is
@@ -168,7 +204,7 @@ export const COMPOSER_STEP_HINTS: Record<ComposerStepId, string> = {
   campaign:
     "It decides which accounts you can post to, and fills in your default hashtags.",
   video: "Upload the file you want Ripple to post for you.",
-  reference: "Optional — pick a video to model this one on, or skip it.",
+  reference: "Optional. Pick a video to model this one on, or skip it.",
   clips:
     "Optional, so you can skip this. Add the raw footage your editor will cut, now or once you have filmed it.",
   finished:
@@ -261,6 +297,23 @@ export interface ComposerState {
    * demands, because that control is on this step too.
    */
   readonly batch?: boolean;
+  /**
+   * The planned videos that are going to an editor and carry no reference yet,
+   * named as the creator sees them ("Video 2").
+   *
+   * ⛳ PER VIDEO, NEVER PER BATCH. Owner, 2026-08-23: *"attaching a refernce
+   * video is optional unless theyre sending it to an editor, then it's
+   * required"*. A mixed batch is legitimate — two videos going to an editor and
+   * one already cut — so only the ones actually being handed over are counted.
+   * A video with no clips on it, and every video belonging to a creator with no
+   * editor, never appears here and never sees the requirement.
+   *
+   * Computed by the composer rather than here, for the same reason
+   * `settingsGaps` is: the facts it needs (which videos carry clips, whether
+   * auto editing is on, whether an editor is assigned) belong to the clips
+   * step. What this module owns is WHERE the block happens.
+   */
+  readonly referenceGaps?: ReadonlyArray<string>;
 }
 
 /**
@@ -327,9 +380,23 @@ export function canAdvance(step: ComposerStepId, state: ComposerState): boolean 
     // these can be walked past with nothing added and the creator still gets
     // every video they asked for. A required upload here would make the flow
     // unfinishable for the exact creator it exists for.
+    /**
+     * ⛳ REQUIRED ONLY FOR A VIDEO GOING TO AN EDITOR.
+     *
+     * An editor handed raw clips with no reference has nothing to cut TOWARD,
+     * which is why the requirement exists here and nowhere else. Everything
+     * else on this step stays optional, and the gaps are per video, so one
+     * unreferenced hand-off never stops a video that is already cut from being
+     * planned.
+     *
+     * It can block HERE because `clips` runs first: by this step it is settled
+     * whether there is an editor, whether the toggle is on, and which videos
+     * carry clips. See the note above `PLAN_STEPS`.
+     */
+    case "reference":
+      return (state.referenceGaps?.length ?? 0) === 0;
     case "clips":
     case "finished":
-    case "reference":
     case "caption":
       return true;
   }
@@ -356,6 +423,14 @@ export function blockedReason(
         : null;
     case "schedule":
       return "Pick a date and time.";
+    case "reference": {
+      const gaps = state.referenceGaps ?? [];
+      if (gaps.length === 0) return null;
+      // Names the videos, so the fix is a specific one rather than a hunt.
+      const which = gaps.length <= 3 ? gaps.join(", ") : `${gaps.length} videos`;
+      const one = gaps.length === 1;
+      return `${which} ${one ? "is" : "are"} going to your editor, so ${one ? "it needs" : "they need"} a reference. Without one your editor has nothing to cut toward.`;
+    }
     default:
       return null;
   }

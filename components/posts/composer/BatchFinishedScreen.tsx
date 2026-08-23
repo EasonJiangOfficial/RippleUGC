@@ -34,7 +34,7 @@
  * translucent fill below is `color-mix(in srgb, …)`.
  */
 import { useRef } from "react";
-import { AlertCircle, FolderSearch, Plus, UploadCloud, X } from "lucide-react";
+import { AlertCircle, FolderSearch, Plus, Trash2, UploadCloud, X } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -63,6 +63,19 @@ export interface BatchFinishedScreenProps {
   readonly onAddFiles: (files: FileList | null) => void;
   /** Takes the cut off this video. The video itself stays planned. */
   readonly onClear: (videoId: string) => void;
+  /**
+   * Takes the whole planned video off the batch.
+   *
+   * ⛳ NEEDED HERE BECAUSE THIS IS THE ONLY PER-VIDEO LIST A CREATOR WITH NO
+   * EDITOR SEES. The organiser has its own delete, but that step does not
+   * exist for them, so without this the count screen's answer would be
+   * one-way: they could add videos and never take one back off.
+   *
+   * Never down to zero — the caller refuses the last one, for the same reason
+   * the organiser does: an empty board is a batch of nothing.
+   */
+  readonly onRemoveVideo: (videoId: string) => void;
+  readonly canRemoveVideo: boolean;
   /** Plans one more video. The same control the clips step offers. */
   readonly onNewVideo: () => void;
   readonly canAddVideo: boolean;
@@ -87,6 +100,8 @@ export function BatchFinishedScreen({
   onSource,
   onAddFiles,
   onClear,
+  onRemoveVideo,
+  canRemoveVideo,
   onNewVideo,
   canAddVideo,
   folderUrl,
@@ -281,6 +296,17 @@ export function BatchFinishedScreen({
                   className="shrink-0 rounded-md p-1.5 text-themed-dim transition-colors hover:bg-[var(--surface-hover)] hover:text-themed"
                 >
                   <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+              {canRemoveVideo && (
+                <button
+                  type="button"
+                  onClick={() => onRemoveVideo(video.id)}
+                  aria-label={`Take video ${i + 1} off the plan`}
+                  data-testid={`batch-finished-remove-${video.id}`}
+                  className="shrink-0 rounded-md p-1.5 text-themed-dim transition-colors hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] hover:text-[var(--color-danger)]"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
                 </button>
               )}
             </li>

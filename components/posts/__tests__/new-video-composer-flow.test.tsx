@@ -210,7 +210,11 @@ describe("the campaign is the FIRST step on both paths", () => {
     expect(continueButton().hasAttribute("disabled")).toBe(false);
 
     await user.click(continueButton());
-    expect(stepHeading()).toBe("Start from a reference");
+    // ⚠️ THE CAMPAIGN NOW LEADS INTO THE MATERIAL STEPS. `reference` moved
+    // behind them on 2026-08-23 so "required when this video goes to an editor"
+    // is decidable where it is enforced. This creator has no editor, so `clips`
+    // is not in their flow either.
+    expect(stepHeading()).toBe("Videos that are already finished");
   });
 
   it("the Post path reaches the uploader only AFTER the campaign", async () => {
@@ -249,7 +253,7 @@ describe("neither the one-campaign nor the no-campaign creator is trapped", () =
 
     // Straight to the real first decision — a step with a single option is
     // friction, not a decision.
-    expect(stepHeading()).toBe("Start from a reference");
+    expect(stepHeading()).toBe("Videos that are already finished");
     expect(screen.queryByRole("radiogroup", { name: "Campaign" })).toBeNull();
     // ⚠️ 1/5 SINCE 2026-08-23, not 1/4. The Plan path gained an optional
     // finished-video step, so the rail and the counter had to move with it on
@@ -269,7 +273,7 @@ describe("neither the one-campaign nor the no-campaign creator is trapped", () =
     renderComposer([]);
     await choosePath(user, "Plan");
 
-    expect(stepHeading()).toBe("Start from a reference");
+    expect(stepHeading()).toBe("Videos that are already finished");
     expect(screen.queryByRole("radiogroup", { name: "Campaign" })).toBeNull();
     // Blocked by nothing at all here — a first step with no options would be
     // a dead end, so there isn't one.
@@ -352,8 +356,8 @@ describe("caption and hashtags are ONE step", () => {
     seen.push(stepHeading()!);
     expect(seen).toEqual([
       "Which campaign is this for?",
-      "Start from a reference",
       "Videos that are already finished",
+      "Start from a reference",
       "What does this post say?",
       "Where should it post?",
       "When should it go out?",

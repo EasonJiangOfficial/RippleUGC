@@ -132,8 +132,46 @@ import { InspirationGridControls } from "@/components/inspiration/InspirationGri
 
 // ─── Props ──────────────────────────────────────────────────────────────────
 
+/**
+ * ⛳ A REFERENCE CHOSEN BEFORE THE POST EXISTS.
+ *
+ * The batch Plan flow picks a reference PER PLANNED VIDEO, and at that moment
+ * no post exists: rows are minted at submit by `POST /api/posts/batch-plan`, so
+ * that its `(userId, flow, batchRunId, ref)` claim is what makes a double
+ * submit safe. Minting a draft just to hold a reference would put those rows
+ * back on the un-claimed `/api/posts/draft` route and reintroduce the exact
+ * duplication that claim exists to stop.
+ *
+ * So in pick-only mode the panel performs NO attach. It hands back everything
+ * needed to replay the same request later, against the row the batch really
+ * creates. Two kinds, because the two tabs attach through two routes:
+ *
+ *   catalogue  PATCH /api/posts/[id]/reference-video      {type, referenceVideoId}
+ *   from-url   POST  /api/posts/[id]/reference-video/from-url {url}
+ *
+ * The snapshot is the LOCAL one, for rendering the choice immediately. The
+ * server still resolves the canonical snapshot when the attach really runs — a
+ * client snapshot is never trusted as the record.
+ */
+export type PendingReference =
+  | {
+      readonly kind: "catalogue";
+      readonly type: ReferenceVideoType;
+      readonly referenceVideoId: string;
+      readonly snapshot: ReferenceVideoSnapshot;
+    }
+  | {
+      readonly kind: "from-url";
+      readonly url: string;
+      readonly snapshot: ReferenceVideoSnapshot;
+    };
+
 export interface InspirationPickerPanelProps {
-  readonly postId: string;
+  /**
+   * The post the pick attaches to, or `null` in pick-only mode — see
+   * {@link PendingReference} and `onPickOnly`.
+   */
+  readonly postId: string | null;
   readonly open: boolean;
   readonly onClose: () => void;
   readonly onPicked: (update: {
@@ -156,6 +194,13 @@ export interface InspirationPickerPanelProps {
    * attached reference (codex-review-pass-3-2).
    */
   readonly onPendingChange?: (postId: string, pending: boolean) => void;
+  /**
+   * Pick-only mode. When present the panel attaches NOTHING and reports the
+   * choice instead, for the caller to replay once a post exists. `postId` is
+   * null in this mode and the paste-a-link input is not rendered: it scrapes
+   * server-side onto a post, so there is nothing for it to scrape onto yet.
+   */
+  readonly onPickOnly?: (picked: PendingReference) => void;
   /**
    * The post's campaign id. When set, the "This campaign" and "Niche" tabs are
    * shown FIRST — the first browses the campaign's own scraped inspiration
@@ -265,6 +310,7 @@ const CAMPAIGN_PAGE_SIZE = 12;
 
 export function InspirationPickerPanel({
   postId,
+  onPickOnly,
   open,
   onClose,
   onPicked,
@@ -471,6 +517,27 @@ export function InspirationPickerPanel({
       submittingKeyRef.current = card.id;
       setSubmittingKey(card.id);
       const mySeq = ++submitSeq.current;
+      // ⛳ PICK-ONLY: keep the URL the route would have scraped, and replay the
+      // same POST once the batch's row exists.
+      if (onPickOnly || !postId) {
+        submittingKeyRef.current = null;
+        setSubmittingKey(null);
+        if (onPickOnly) {
+          onPickOnly({
+            kind: "from-url",
+            url: body.url,
+            snapshot: {
+              title: card.caption,
+              thumbnailUrl: card.thumbnailUrl,
+              videoUrl: null,
+              postUrl: card.postUrl,
+              platform: card.platform,
+              createdAt: new Date().toISOString(),
+            },
+          });
+        }
+        return;
+      }
       onPendingChange?.(postId, true);
       try {
         const res = await fetch(
@@ -545,7 +612,7 @@ export function InspirationPickerPanel({
         onPendingChange?.(postId, false);
       }
     },
-    [postId, toast, onPicked, onPendingChange],
+    [postId, toast, onPicked, onPendingChange, onPickOnly],
   );
 
   // Use a campaign video's transcript (fills the planner Script field).
@@ -738,6 +805,20 @@ export function InspirationPickerPanel({
       // Mark the post as having a pending mutation so a stale 15s poll
       // resolving after our PATCH commits doesn't clobber the newly
       // attached reference (codex-review-pass-3-2).
+      // ⛳ PICK-ONLY: no post yet, so no attach. Report and stop.
+      if (onPickOnly || !postId) {
+        submittingKeyRef.current = null;
+        setSubmittingKey(null);
+        if (onPickOnly) {
+          onPickOnly({
+            kind: "catalogue",
+            type: card.type,
+            referenceVideoId: card.id,
+            snapshot: snapshotFromCard(card),
+          });
+        }
+        return;
+      }
       onPendingChange?.(postId, true);
       try {
         const res = await fetch(
@@ -814,7 +895,7 @@ export function InspirationPickerPanel({
         onPendingChange?.(postId, false);
       }
     },
-    [postId, toast, onPicked, onPendingChange],
+    [postId, toast, onPicked, onPendingChange, onPickOnly],
   );
 
   // ─── Paste-a-link attach (POST .../reference-video/from-url) ─────────────
@@ -1076,17 +1157,23 @@ export function InspirationPickerPanel({
         {/* Paste-a-link — scrape + attach a video that isn't in the library
          * yet. On success the panel closes via the same onPicked path as
          * picking an existing card. */}
-        <div>
-          <ReferenceFromUrlInput
-            postId={postId}
-            onAttached={handleAttachedFromUrl}
-            onPendingChange={onPendingChange}
-            compact
-          />
-          <p className="text-[10px] text-themed-dim mt-1">
-            Or paste a link to a video that isn&apos;t listed below.
-          </p>
-        </div>
+        {/* ⚠️ NOT IN PICK-ONLY MODE. This input scrapes a link server-side ONTO
+            a post, and in a batch no post exists yet. Rendering it dead, or
+            rendering it and letting it 404, would both be worse than the tab's
+            own catalogue, which works here. */}
+        {postId && !onPickOnly && (
+          <div>
+            <ReferenceFromUrlInput
+              postId={postId}
+              onAttached={handleAttachedFromUrl}
+              onPendingChange={onPendingChange}
+              compact
+            />
+            <p className="text-[10px] text-themed-dim mt-1">
+              Or paste a link to a video that isn&apos;t listed below.
+            </p>
+          </div>
+        )}
 
         {/* Grid — semantically a list of selectable items, visually a 2-col
          * CSS grid. We use role="list" + role="listitem" on the container

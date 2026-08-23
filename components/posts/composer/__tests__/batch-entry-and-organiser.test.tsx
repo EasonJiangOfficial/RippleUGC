@@ -125,8 +125,48 @@ vi.mock("@/components/posts/ClipsHandoffPanel", () => ({
 vi.mock("@/components/posts/SendClipsToEditorButton", () => ({
   SendClipsToEditorButton: () => <button type="button">Send clips</button>,
 }));
+/**
+ * ⛳ A FUNCTIONAL STUB, NOT `() => null`.
+ *
+ * The reference step is now per video and can BLOCK (a video going to an
+ * editor must carry a reference), so a walk has to be able to satisfy it. The
+ * real panel fetches three catalogues and is exercised by its own tests; what
+ * matters here is the contract the composer depends on — pick-only mode hands
+ * back a `PendingReference` and the composer replays it against the real row.
+ *
+ * The stub records the campaignId it was scoped to, which is how the per-video
+ * campaign scoping is asserted without rendering the real tabs.
+ */
+const pickerScopes: (string | null)[] = [];
 vi.mock("@/components/posts/InspirationPickerPanel", () => ({
-  InspirationPickerPanel: () => null,
+  InspirationPickerPanel: ({
+    open,
+    campaignId,
+    onPickOnly,
+  }: {
+    open: boolean;
+    campaignId: string | null;
+    onPickOnly?: (p: unknown) => void;
+  }) => {
+    if (!open) return null;
+    pickerScopes.push(campaignId);
+    return (
+      <button
+        type="button"
+        data-testid="stub-pick-reference"
+        onClick={() =>
+          onPickOnly?.({
+            kind: "catalogue",
+            type: "LIBRARY",
+            referenceVideoId: `ref-for-${campaignId ?? "none"}`,
+            snapshot: { title: `Ref ${campaignId ?? "none"}` },
+          })
+        }
+      >
+        Pick this reference
+      </button>
+    );
+  },
 }));
 vi.mock("@/components/ui/DateTimePicker", () => ({
   DateTimePicker: () => <div data-testid="datetime-picker" />,
@@ -169,6 +209,7 @@ let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  pickerScopes.length = 0;
   uploadCount = 0;
   access.remainingPostsToday = null;
   // Tests below flip these to prove the no-editor rule, so every test starts
@@ -222,38 +263,63 @@ const heading = () =>
 const advance = () =>
   screen.getByRole("button", { name: /Continue|Schedule|Send/ });
 
+/** Give one planned video a reference, through the composer's own controls. */
+async function pickReferenceFor(
+  user: ReturnType<typeof userEvent.setup>,
+  ref: string,
+) {
+  await user.click(screen.getByTestId(`composer-pick-reference-${ref}`));
+  await user.click(screen.getByTestId("stub-pick-reference"));
+}
+
 const videoFile = (name: string) =>
   new File(["x"], name, { type: "video/mp4" });
 
 /**
- * ⛳ NOBODY IS ASKED HOW MANY — owner, 2026-08-23: *"dont make me choose how
- * many videos at this step if the user needs more videos they'll just add more
- * at this step... or this step"*. A Plan batch starts with ONE planned video
- * and both material steps carry "+ New video".
+ * ⛳ THE PLAN BATCH ASKS HOW MANY, AGAIN — owner, 2026-08-23: *"also add back
+ * the how many videos step toward the beggining so then each video allows me to
+ * attach a refernce video"*. It was removed as a duplicate of "+ New video" and
+ * brought back for a reason that did not exist then: each planned video now
+ * carries its own campaign and its own reference, and there is nothing to offer
+ * those on until the videos exist.
+ *
+ * The Post batch still does not ask: there the files ARE the posts.
  */
 async function enter(
   user: ReturnType<typeof userEvent.setup>,
   path: "Post" | "Plan",
   count: "Just one" | "Many at once",
+  planned = 1,
 ) {
   renderComposer();
   await user.click(screen.getByRole("button", { name: new RegExp(`^${path}`) }));
   await user.click(screen.getByRole("button", { name: new RegExp(`^${count}`) }));
+  if (path === "Plan" && count === "Many at once") {
+    fireEvent.change(screen.getByLabelText("How many videos?"), {
+      target: { value: String(Math.max(2, planned)) },
+    });
+    await user.click(screen.getByTestId("composer-plan-count-continue"));
+  }
 }
 
 /**
- * Plan -> Many at once -> past the reference step, standing on `clips`, with
- * `planned` videos on the board. Anything past the first is added the only way
- * a creator can add one: the step's own "+ New video".
+ * Plan -> Many at once -> `planned` videos -> standing on `clips`.
+ *
+ * ⚠️ THE COUNT SCREEN CLAMPS TO 2, so a walk that wants exactly ONE planned
+ * video asks for two and deletes one on the board. That is the only way a
+ * creator gets to one as well, which is what makes it the right fixture.
  */
 async function toClips(
   user: ReturnType<typeof userEvent.setup>,
   planned = 1,
 ) {
-  await enter(user, "Plan", "Many at once");
-  await user.click(advance());
-  for (let i = 1; i < planned; i += 1) {
-    await user.click(screen.getByTestId("batch-organise-new-video"));
+  await enter(user, "Plan", "Many at once", Math.max(2, planned));
+  // This fixture has ONE campaign, so the campaign step is dropped and the
+  // count screen leads straight to `clips`. Guarded rather than assumed: the
+  // flow's LENGTH is data-dependent and nothing may hard-code it.
+  if (heading() === "Which campaign is this for?") await user.click(advance());
+  for (let i = 2; i > planned; i -= 1) {
+    await user.click(screen.getByRole("button", { name: /Delete video 2/ }));
   }
 }
 
@@ -264,16 +330,31 @@ async function toFinished(
   withEditor = true,
 ) {
   if (!withEditor) {
-    // A creator with no editor has NO clips step at all, so `reference` leads
-    // straight here and this step's own "+ New video" is the one they use.
-    await enter(user, "Plan", "Many at once");
-    await user.click(advance());
-    for (let i = 1; i < planned; i += 1) {
-      await user.click(screen.getByTestId("batch-finished-new-video"));
+    // A creator with no editor has NO clips step at all, so the campaign leads
+    // straight here.
+    await enter(user, "Plan", "Many at once", Math.max(2, planned));
+    if (heading() === "Which campaign is this for?") await user.click(advance());
+    // No clips step for them, so the finished step's own control is the one
+    // that trims the list.
+    for (let i = 2; i > planned; i -= 1) {
+      await user.click(
+        screen.getByRole("button", { name: /Take video 2 off the plan/ }),
+      );
     }
     return;
   }
   await toClips(user, planned);
+  await user.click(advance());
+}
+
+/** ...and one step further again, standing on `reference` — the per-video
+ *  campaign + reference blocks. */
+async function toReference(
+  user: ReturnType<typeof userEvent.setup>,
+  planned = 1,
+  withEditor = true,
+) {
+  await toFinished(user, planned, withEditor);
   await user.click(advance());
 }
 
@@ -311,17 +392,37 @@ describe("the count screen is on BOTH paths", () => {
    * The batch starts at ONE instead, which answers the same zero-video problem
    * with no question at all.
    */
-  it("the Plan batch answer asks nothing and starts with one video", async () => {
+  it("the Plan batch answer asks how many, and the answer seeds the list", async () => {
     const user = userEvent.setup();
     renderComposer();
     await user.click(screen.getByRole("button", { name: /^Plan/ }));
     await user.click(screen.getByRole("button", { name: /^Many at once/ }));
 
+    const field = screen.getByLabelText("How many videos?") as HTMLInputElement;
+    expect(field.type).toBe("number");
+    // Bounded by the hand-off ceiling for a creator who HAS an editor, so the
+    // count can never plan more videos than the clips step can organise.
+    expect(field.max).toBe("10");
+    // It says what the number is FOR — the reason it came back.
+    expect(document.body.textContent).toContain(
+      "Each one gets its own campaign, reference and time.",
+    );
+
+    fireEvent.change(field, { target: { value: "4" } });
+    await user.click(screen.getByTestId("composer-plan-count-continue"));
+    for (const n of [1, 2, 3, 4]) {
+      expect(screen.getByTestId(`batch-video-video-${n}`)).toBeTruthy();
+    }
+    expect(screen.queryByTestId("batch-video-video-5")).toBeNull();
+  });
+
+  it("the Post batch answer still does not ask — the files are the posts", async () => {
+    const user = userEvent.setup();
+    renderComposer();
+    await user.click(screen.getByRole("button", { name: /^Post/ }));
+    await user.click(screen.getByRole("button", { name: /^Many at once/ }));
     expect(screen.queryByLabelText("How many videos?")).toBeNull();
-    // Straight into the flow: no extra Continue on the card.
-    await user.click(advance()); // reference -> clips
-    expect(screen.getByTestId("batch-video-video-1")).toBeTruthy();
-    expect(screen.queryByTestId("batch-video-video-2")).toBeNull();
+    expect(heading()).toBe("Add your videos");
   });
 
   it('"+ New video" on EITHER material step grows the list', async () => {
@@ -360,11 +461,20 @@ describe('"Just one" is today\'s flow, unchanged', () => {
     expect(screen.queryByTestId("batch-organise")).toBeNull();
   });
 
-  it("Plan lands on the reference step, with no organiser", async () => {
+  it("Plan lands on the clips step, with no organiser", async () => {
+    // ⚠️ NOT the reference step any more: it moved behind both material steps
+    // on 2026-08-23. The single flow rides the same order and still SHOWS the
+    // reference step, which is what keeps Inspiration on the walked path.
     const user = userEvent.setup();
     await enter(user, "Plan", "Just one");
-    expect(heading()).toBe("Start from a reference");
+    expect(heading()).toBe("Clips for your editor");
     expect(screen.queryByTestId("batch-organise")).toBeNull();
+    // The single flow's clips step mounts the hand-off panel, whose own
+    // "Send clips" button also matches the nav regex — walk by the exact name.
+    const next = () => screen.getByRole("button", { name: /^Continue$/ });
+    await user.click(next()); // -> finished
+    await user.click(next()); // -> reference
+    expect(heading()).toBe("Start from a reference");
   });
 });
 
@@ -413,6 +523,13 @@ describe('"Many at once" opens the right screen per path', () => {
     // ⛳ THE TOGGLE BELONGS TO THE CLIPS STEP ONLY. Nothing on this step goes
     // to an editor, so a switch about editors here would be noise.
     expect(screen.queryByTestId("composer-batch-auto-editing")).toBeNull();
+
+    // ⛳ AND THE PER-VIDEO SET-UP FOLLOWS BOTH, which is what makes "a
+    // reference is required when this video goes to an editor" decidable on
+    // the step that enforces it.
+    await user.click(advance());
+    expect(heading()).toBe("Set up each video");
+    expect(screen.getByTestId("composer-video-setup")).toBeTruthy();
 
     await user.click(advance());
     expect(heading()).toBe("What does this post say?");
@@ -695,6 +812,14 @@ describe("the Plan batch run", () => {
     });
 
     await user.click(advance()); // → finished
+    await user.click(advance()); // → reference
+    // ⛳ BOTH ARE GOING TO THE EDITOR, so both are held until they have one.
+    expect(advance()).toBeDisabled();
+    expect(document.body.textContent).toContain("needs a reference");
+    await pickReferenceFor(user, "video-1");
+    await pickReferenceFor(user, "video-2");
+    expect(advance()).not.toBeDisabled();
+
     await user.click(advance()); // → caption
     await user.click(advance()); // → platforms
     await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
@@ -746,6 +871,20 @@ describe("the Plan batch run", () => {
     expect(screen.getByTestId("batch-finished-video-3").textContent).toContain(
       "Nothing added yet",
     );
+
+    await user.click(advance()); // → reference
+    // ⛳ ONLY video-1 IS GOING TO THE EDITOR. The other two are held by
+    // nothing: one carries a finished cut, one carries nothing at all.
+    expect(
+      screen.getByTestId("composer-reference-required-video-1"),
+    ).toBeTruthy();
+    expect(
+      screen.queryByTestId("composer-reference-required-video-2"),
+    ).toBeNull();
+    expect(
+      screen.queryByTestId("composer-reference-required-video-3"),
+    ).toBeNull();
+    await pickReferenceFor(user, "video-1");
 
     await user.click(advance()); // → caption
     await user.click(advance()); // → platforms
@@ -951,6 +1090,8 @@ describe("the merged batch answer: material is optional", () => {
       target: { value: "video-1" },
     });
     await user.click(advance()); // -> finished
+    await user.click(advance()); // -> reference
+    await pickReferenceFor(user, "video-1");
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms
     await user.click(advance()); // -> schedule
@@ -984,6 +1125,7 @@ describe("the merged batch answer: material is optional", () => {
       target: { value: "video-1" },
     });
     await user.click(advance()); // -> finished
+    await user.click(advance()); // -> reference
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms
     await user.click(advance()); // -> schedule
@@ -1042,11 +1184,12 @@ describe("the merged batch answer: material is optional", () => {
     access.editorName = null as unknown as string;
 
     const user = userEvent.setup();
-    await enter(user, "Plan", "Many at once");
-    await user.click(advance()); // reference -> …
+    await enter(user, "Plan", "Many at once", 2);
 
-    // ⛳ THE CLIPS STEP IS NOT IN THEIR FLOW AT ALL. `reference` leads straight
+    // ⛳ THE CLIPS STEP IS NOT IN THEIR FLOW AT ALL. The campaign leads straight
     // to the finished-video step, so there is no screen to hide a control on.
+    // (This fixture has one campaign, so that step is dropped too and the count
+    // screen lands here directly.)
     expect(heading()).toBe("Videos that are already finished");
     expect(screen.queryByTestId("composer-batch-auto-editing")).toBeNull();
     expect(screen.queryByTestId("batch-organise")).toBeNull();
@@ -1065,7 +1208,8 @@ describe("the merged batch answer: material is optional", () => {
     const user = userEvent.setup();
     await toFinished(user, 2);
 
-    await user.click(advance()); // finished -> caption
+    await user.click(advance()); // finished -> reference
+    await user.click(advance()); // reference -> caption
     await user.click(advance()); // caption -> platforms
     // NOTHING selected here. This is the step that used to make the merge
     // impossible.
@@ -1106,6 +1250,7 @@ describe("the merged batch answer: material is optional", () => {
   it("an accountless batch does not send an empty postToAccountIds", async () => {
     const user = userEvent.setup();
     await toFinished(user, 2);
+    await user.click(advance()); // -> reference
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms, NOTHING picked
     await user.click(advance()); // -> schedule
@@ -1133,6 +1278,7 @@ describe("the merged batch answer: material is optional", () => {
   it("a video with no clips in it is planned, never handed off", async () => {
     const user = userEvent.setup();
     await toFinished(user, 2);
+    await user.click(advance()); // -> reference
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms
     await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
@@ -1202,6 +1348,7 @@ describe("the merged batch answer: material is optional", () => {
 describe("both material steps are optional, and the count is what makes them so", () => {
   /** Walk from wherever we are to submit. */
   async function submit(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(advance()); // -> reference
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms
     await user.click(advance()); // -> schedule
@@ -1320,6 +1467,7 @@ describe("both material steps are optional, and the count is what makes them so"
   it("the submit button says videos, and never says rows", async () => {
     const user = userEvent.setup();
     await toFinished(user, 2);
+    await user.click(advance()); // -> reference
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms
     await user.click(advance()); // -> schedule
@@ -1370,6 +1518,7 @@ describe("the schedule step gives every video its own date and time", () => {
     planned = 1,
   ) {
     await toFinished(user, planned);
+    await user.click(advance()); // -> reference
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms
     await user.click(advance()); // -> schedule
@@ -1507,5 +1656,237 @@ describe("the schedule step gives every video its own date and time", () => {
     expect(document.body.textContent).toContain(
       "Give every video a date and time.",
     );
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * ⛳ CAMPAIGN AND REFERENCE ARE BOTH PER VIDEO, AND ONE SCOPES THE OTHER.
+ *
+ * Owner, 2026-08-23: *"each video should get a refernce video"* and *"for
+ * vdieos I can also choose different campaigns for different videos"*.
+ *
+ * They share ONE block because the picker's "This campaign" tab reads that
+ * campaign's own inspiration: split across two steps, a creator could pick a
+ * reference and then change the campaign, and be left holding another
+ * campaign's video — wrong in a way that never looks like a bug.
+ */
+describe("per-video campaign and reference", () => {
+  const GLOW2: ComposerCampaign = {
+    id: "camp-north",
+    name: "Northbound Coffee",
+    defaultHashtags: "#north",
+    connectedAccounts: [
+      {
+        id: "acc-yt",
+        platform: "YOUTUBE",
+        username: "north.bound",
+        tokenExpiresAt: null,
+      },
+    ],
+  };
+
+  function renderTwoCampaigns() {
+    return render(
+      <NewVideoComposer
+        campaigns={[GLOW, GLOW2]}
+        onCreated={vi.fn()}
+        onConnectAccounts={vi.fn()}
+      />,
+    );
+  }
+
+  /** Two campaigns, so the campaign step exists and sets the DEFAULT. */
+  async function toSetup(user: ReturnType<typeof userEvent.setup>, planned = 2) {
+    renderTwoCampaigns();
+    await user.click(screen.getByRole("button", { name: /^Plan/ }));
+    await user.click(screen.getByRole("button", { name: /^Many at once/ }));
+    fireEvent.change(screen.getByLabelText("How many videos?"), {
+      target: { value: String(planned) },
+    });
+    await user.click(screen.getByTestId("composer-plan-count-continue"));
+    expect(heading()).toBe("Which campaign is this for?");
+    await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
+    await user.click(advance()); // -> clips
+    await user.click(advance()); // -> finished
+    await user.click(advance()); // -> reference
+    expect(heading()).toBe("Set up each video");
+  }
+
+  it("every video starts on the batch default, and each can override it", async () => {
+    const user = userEvent.setup();
+    await toSetup(user, 2);
+
+    const one = screen.getByTestId(
+      "composer-video-campaign-video-1",
+    ) as HTMLSelectElement;
+    const two = screen.getByTestId(
+      "composer-video-campaign-video-2",
+    ) as HTMLSelectElement;
+    // ⛳ TEN VIDEOS ON ONE CAMPAIGN IS STILL ONE ANSWER. The campaign step set
+    // the default; these only record disagreement with it.
+    expect(one.value).toBe("camp-glow");
+    expect(two.value).toBe("camp-glow");
+
+    fireEvent.change(two, { target: { value: "camp-north" } });
+    expect(two.value).toBe("camp-north");
+    expect(one.value).toBe("camp-glow");
+  });
+
+  /**
+   * ⛳ THE PAIRING MOST LIKELY TO BE SILENTLY WRONG. Each video's picker must
+   * scope to THAT video's campaign, not the batch default.
+   */
+  it("scopes each video's reference picker to that video's own campaign", async () => {
+    const user = userEvent.setup();
+    await toSetup(user, 2);
+    fireEvent.change(screen.getByTestId("composer-video-campaign-video-2"), {
+      target: { value: "camp-north" },
+    });
+
+    await pickReferenceFor(user, "video-1");
+    await pickReferenceFor(user, "video-2");
+    expect(pickerScopes).toEqual(["camp-glow", "camp-north"]);
+  });
+
+  it("submits each video with ITS campaign and ITS reference", async () => {
+    const user = userEvent.setup();
+    await toSetup(user, 2);
+    fireEvent.change(screen.getByTestId("composer-video-campaign-video-2"), {
+      target: { value: "camp-north" },
+    });
+    await pickReferenceFor(user, "video-1");
+    await pickReferenceFor(user, "video-2");
+
+    await user.click(advance()); // -> caption
+    await user.click(advance()); // -> platforms
+    await user.click(advance()); // -> schedule
+    await user.click(advance()); // submit
+    await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());
+
+    // The row is stamped with its own campaign at creation.
+    const planned = fetchMock.mock.calls
+      .filter((c) => String(c[0]) === "/api/posts/batch-plan")
+      .map((c) => JSON.parse(String((c[1] as RequestInit).body)).items[0]);
+    expect(planned.map((i) => i.campaignId)).toEqual([
+      "camp-glow",
+      "camp-north",
+    ]);
+
+    // …and the reference attached to it is the one picked under that campaign.
+    const refs = fetchMock.mock.calls
+      .filter((c) => String(c[0]).includes("/reference-video"))
+      .map((c) => JSON.parse(String((c[1] as RequestInit).body)).referenceVideoId);
+    expect(refs).toEqual(["ref-for-camp-glow", "ref-for-camp-north"]);
+  });
+
+  /**
+   * ⛳ THE UNION IS OFFERED, THE CAMPAIGN IS ENFORCED.
+   *
+   * With per-video campaigns there is no single account set for the batch, so
+   * the step offers every campaign's accounts and says which is which. What
+   * each video is actually SENT to is narrowed back to its own campaign, or the
+   * server would refuse it and the creator would have aimed at the wrong
+   * audience.
+   */
+  it("offers the union of accounts, labels them, and sends each video only its own", async () => {
+    const user = userEvent.setup();
+    await toSetup(user, 2);
+    fireEvent.change(screen.getByTestId("composer-video-campaign-video-2"), {
+      target: { value: "camp-north" },
+    });
+    await pickReferenceFor(user, "video-1");
+    await pickReferenceFor(user, "video-2");
+    await user.click(advance()); // -> caption
+    await user.click(advance()); // -> platforms
+
+    // Both campaigns' accounts are offered…
+    const tiktok = screen.getByRole("button", { name: /@sunnyhaul/ });
+    const youtube = screen.getByRole("button", { name: /@north\.bound/ });
+    // …and each says which campaign it belongs to, because a union with no
+    // labels reads as "all of these apply to all of these videos".
+    expect(tiktok.textContent).toContain("Glow Skincare");
+    expect(youtube.textContent).toContain("Northbound Coffee");
+
+    await user.click(tiktok);
+    await user.click(youtube);
+    await user.click(advance()); // -> schedule
+    await user.click(advance()); // submit
+    await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());
+
+    const targets = fetchMock.mock.calls
+      .filter(
+        (c) =>
+          (c[1] as RequestInit)?.method === "PATCH" &&
+          String((c[1] as RequestInit).body).includes("postToAccountIds"),
+      )
+      .map((c) => JSON.parse(String((c[1] as RequestInit).body)).postToAccountIds);
+    // ⛳ NEITHER VIDEO GOT THE OTHER CAMPAIGN'S ACCOUNT.
+    expect(targets).toEqual([["acc-tiktok"], ["acc-yt"]]);
+  });
+
+  /**
+   * ⛳ NEVER ONE CAMPAIGN'S HASHTAGS ON ANOTHER CAMPAIGN'S VIDEO. This is the
+   * one that would ship looking completely fine.
+   */
+  it("resolves hashtags per campaign when the box is left blank", async () => {
+    const user = userEvent.setup();
+    await toSetup(user, 2);
+    fireEvent.change(screen.getByTestId("composer-video-campaign-video-2"), {
+      target: { value: "camp-north" },
+    });
+    await pickReferenceFor(user, "video-1");
+    await pickReferenceFor(user, "video-2");
+    await user.click(advance()); // -> caption
+
+    // The shared box is NOT seeded from the default campaign in a batch.
+    expect((screen.getByLabelText("Hashtags") as HTMLInputElement).value).toBe(
+      "",
+    );
+    // And the step says what blank means, rather than leaving it to be guessed.
+    expect(document.body.textContent).toContain(
+      "Leave it blank and each video uses its own campaign's hashtags.",
+    );
+
+    await user.click(advance()); // -> platforms
+    await user.click(advance()); // -> schedule
+    await user.click(advance()); // submit
+    await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());
+
+    const tags = fetchMock.mock.calls
+      .filter(
+        (c) =>
+          (c[1] as RequestInit)?.method === "PATCH" &&
+          String((c[1] as RequestInit).body).includes("hashtags"),
+      )
+      .map((c) => JSON.parse(String((c[1] as RequestInit).body)).hashtags);
+    expect(tags).toEqual(["#glow", "#north"]);
+  });
+
+  it("typed hashtags are a deliberate override and apply to every video", async () => {
+    const user = userEvent.setup();
+    await toSetup(user, 2);
+    fireEvent.change(screen.getByTestId("composer-video-campaign-video-2"), {
+      target: { value: "camp-north" },
+    });
+    await pickReferenceFor(user, "video-1");
+    await pickReferenceFor(user, "video-2");
+    await user.click(advance()); // -> caption
+    fireEvent.change(screen.getByLabelText("Hashtags"), {
+      target: { value: "#mine" },
+    });
+    await user.click(advance()); // -> platforms
+    await user.click(advance()); // -> schedule
+    await user.click(advance()); // submit
+    await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());
+
+    const tags = fetchMock.mock.calls
+      .filter(
+        (c) =>
+          (c[1] as RequestInit)?.method === "PATCH" &&
+          String((c[1] as RequestInit).body).includes("hashtags"),
+      )
+      .map((c) => JSON.parse(String((c[1] as RequestInit).body)).hashtags);
+    expect(tags).toEqual(["#mine", "#mine"]);
   });
 });
