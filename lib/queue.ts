@@ -634,6 +634,24 @@ export interface InspirationAskJobData {
    * previous always-retrieve behaviour.
    */
   linkOnly?: boolean;
+  /**
+   * ⛳ MAY THE AGENT OFFER TO ADD PLANNER ROWS FOR THIS ASK?
+   *
+   * Set by `POST /api/inspiration/ask`, which is guarded by `requireMaxUser()`
+   * — so this carries the SERVER'S OWN research gate onto the queue rather than
+   * asking the worker to re-decide entitlement from a userId. `isMax` is
+   * derived from `effectivePlan`, so an ACTIVE TRIAL collapses to MAX and gets
+   * this exactly as it gets every other MAX-tier feature. It is the same
+   * predicate `rippleAgentAccess` (lib/agent/ripple-agent-route.ts) mirrors on
+   * the client, and it is deliberately NOT wider: there is no PRO/LITE tiering
+   * on main and `lib/plan-entitlement.ts` does not exist here.
+   *
+   * Undefined on every job enqueued before this shipped, which is falsy and
+   * reads as "no propose tool" — the safe direction. The worker additionally
+   * requires something proposable to exist; see `propose` in
+   * worker/inspiration-ask.ts.
+   */
+  canPropose?: boolean;
 }
 
 // ─── Media-URL backfill queue (post-mortem #2) ──────────────────────────────

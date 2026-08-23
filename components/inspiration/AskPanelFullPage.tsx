@@ -18,6 +18,8 @@ import {
   type ChatTurn,
   type HistoryItem,
 } from "./ask-shared";
+// A leaf too — it imports neither panel, so the cycle guard stays green.
+import { AskProposalCard } from "./AskProposalCard";
 import { RippleMark } from "@/components/agent/RippleMark";
 import { AgentCommandMenu } from "@/components/agent/AgentCommandMenu";
 import type { RippleAgentAccess } from "@/lib/agent/ripple-agent-route";
@@ -490,6 +492,9 @@ export function AskPanelFullPage({
                               text={turn.text}
                               citations={turn.citations ?? []}
                             />
+                            {turn.proposalId && (
+                              <AskProposalCard proposalId={turn.proposalId} />
+                            )}
                             {turn.helpRouted &&
                               turn.sourceQuestion &&
                               canEscalate &&
