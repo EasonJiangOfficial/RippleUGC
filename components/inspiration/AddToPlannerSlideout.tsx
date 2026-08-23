@@ -298,7 +298,7 @@ function AddToPlannerBody({
         if (draftRes.status === 410) {
           toast.error("Planner drafts are temporarily disabled.");
         } else if (draftRes.status === 429) {
-          toast.error("Too many requests — wait a moment and try again.");
+          toast.error("Too many requests. Wait a moment and try again.");
         } else {
           let msg = "Failed to create the draft post.";
           try {
@@ -353,7 +353,7 @@ function AddToPlannerBody({
         typeof linked?.script === "string" && linked.script.trim().length > 0;
       toast.success(
         `Added to ${selectedCampaign.name}${
-          scriptFilled ? " — script auto-filled from the video" : ""
+          scriptFilled ? ". Script auto-filled from the video" : ""
         }`,
       );
       onClose();

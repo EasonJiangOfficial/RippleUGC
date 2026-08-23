@@ -130,12 +130,8 @@ export function InspirationCreatorsPage() {
           "Research desk" eyebrow (with its compass) and the paragraph under
           the title are gone; the title alone carries the page. */}
       <header>
-        <h1 className="text-2xl font-bold text-themed sm:text-3xl">
-          Find your next{" "}
-          <span className="font-display text-[1.1em] font-normal italic text-[var(--link)]">
-            winning
-          </span>{" "}
-          idea
+        <h1 className="text-2xl font-medium tracking-[-0.018em] text-themed sm:text-3xl">
+          Find your next winning idea
         </h1>
       </header>
 
@@ -228,29 +224,25 @@ function ResearchAgentMaxGate() {
       <div className="relative overflow-hidden rounded-2xl border border-themed surface-card">
         <div className="relative p-6 sm:p-7">
           <div className="flex items-start gap-3.5">
-            <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)]">
+            <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-themed bg-[var(--surface-hover)]">
               <Lock
-                className="h-5 w-5 text-[var(--link)]"
+                className="h-4 w-4 text-[var(--text-muted)]"
                 aria-hidden
               />
             </span>
             <div className="space-y-1">
-              <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--link)]">
+              <p className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--text-faint)]">
                 <span
-                  className="h-1.5 w-1.5 rounded-full bg-[var(--color-primary)]"
+                  className="h-1 w-1 rounded-full bg-[var(--text-faint)]"
                   aria-hidden
                 />
                 Research console
               </p>
               <h2
                 id="ask-heading-locked"
-                className="text-xl font-semibold leading-tight text-themed"
+                className="text-lg font-medium leading-tight tracking-[-0.012em] text-themed"
               >
-                Research agent is a{" "}
-                <span className="font-display italic font-normal text-[1.08em]">
-                  Max
-                </span>{" "}
-                feature
+                Research agent is a Max feature
               </h2>
               <p className="max-w-xl text-sm leading-relaxed text-themed-muted">
                 Ask the AI research agent anything. It answers grounded in
@@ -322,15 +314,11 @@ function ProUpgradeGate() {
           transition={{ type: "spring", stiffness: 260, damping: 24 }}
         >
           <GlassCard variant="glass" className="max-w-md text-center !p-8">
-            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)]">
-              <Lock className="h-6 w-6 text-[var(--link)]" />
+            <div className="mx-auto mb-4 flex h-10 w-10 items-center justify-center rounded-md border border-themed bg-[var(--surface-hover)]">
+              <Lock className="h-4 w-4 text-[var(--text-muted)]" />
             </div>
-            <h2 className="text-lg font-semibold text-themed">
-              Unlock the{" "}
-              <span className="font-display font-normal italic text-[var(--link)]">
-                research
-              </span>{" "}
-              desk
+            <h2 className="text-lg font-medium tracking-[-0.012em] text-themed">
+              Unlock the research desk
             </h2>
             <p className="mt-2 text-sm leading-relaxed text-themed-muted">
               The research agent, live trend feed, competitor tracking, and
@@ -338,7 +326,7 @@ function ProUpgradeGate() {
             </p>
             <Link
               href="/pricing"
-              className="mt-5 inline-flex items-center justify-center rounded-xl bg-[var(--color-primary)] px-5 py-2.5 text-sm font-semibold text-[var(--color-primary-foreground)] transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+              className="mt-5 inline-flex items-center justify-center rounded-md bg-[var(--color-primary)] px-4 py-2 text-[13px] font-medium text-[var(--color-primary-foreground)] transition-colors hover:bg-[var(--color-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
             >
               Upgrade to Pro
             </Link>

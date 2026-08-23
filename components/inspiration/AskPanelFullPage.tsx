@@ -450,13 +450,9 @@ export function AskPanelFullPage({
             <div ref={scrollRef} className="flex-1 overflow-y-auto">
               {!hasConversation ? (
                 <div className="flex h-full flex-col items-center justify-center px-4 text-center">
-                  <RippleMark className="mb-4 h-12 w-12 rounded-2xl" />
-                  <h2 className="text-xl font-semibold text-themed">
-                    Ask the{" "}
-                    <span className="font-display italic font-normal text-[1.08em]">
-                      Ripple
-                    </span>{" "}
-                    agent
+                  <RippleMark className="mb-4 h-10 w-10 rounded-md" />
+                  <h2 className="text-lg font-medium tracking-[-0.012em] text-themed">
+                    Ask the Ripple agent
                   </h2>
                   <p className="mt-1.5 max-w-md text-sm text-themed-muted">
                     {access === "full"

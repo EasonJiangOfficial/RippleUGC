@@ -268,7 +268,7 @@ export function formatAskElapsed(ms: number): string {
  * paid for and is still on its way. See lib/inspiration/ask-budgets.ts.
  */
 export const ASK_STILL_RUNNING_NOTICE =
-  "This is taking longer than usual, so we've stopped watching for it here. The research agent is still working — the answer will appear in History when it lands. No need to ask again.";
+  "This is taking longer than usual, so we've stopped watching for it here. The research agent is still working, and the answer will appear in History when it lands. No need to ask again.";
 
 /**
  * The honest wait state. Replaces a single static line ("Searching the trend
@@ -322,7 +322,7 @@ export function AskWaitingBubble({
         <p className="text-xs leading-relaxed text-themed-muted">
           {linkOnly
             ? "Only the video you pasted is being read, so the trend corpus is not searched. A video we have not seen before has to be transcribed first, which takes a little longer."
-            : "Deep research can take several minutes. You can leave this page — the answer is saved to History either way."}
+            : "Deep research can take several minutes. You can leave this page; the answer is saved to History either way."}
         </p>
       </div>
     </div>

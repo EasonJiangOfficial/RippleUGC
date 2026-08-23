@@ -227,7 +227,7 @@ function ExampleVideoThumb({
           source: "TRENDING_FORMAT_EXAMPLE",
           thumbnailUrl: video.thumbnailUrl,
           title: video.caption,
-          subtitle: `Example — ${formatName}`,
+          subtitle: `Example: ${formatName}`,
           postUrl: video.postUrl,
         })
       }

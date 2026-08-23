@@ -2065,6 +2065,9 @@ export default function CampaignDetailPage() {
           { label: "Published", value: publishedCount, icon: CheckCircle2, color: "text-[var(--color-success)]", bg: "bg-[color-mix(in_srgb,var(--color-success)_14%,transparent)]" },
           { label: "Scheduled", value: scheduledCount, icon: CalendarClock, color: "text-[var(--link)]", bg: "bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)]" },
           { label: "Failed", value: failedCount, icon: AlertOctagon, color: "text-[var(--color-danger)]", bg: "bg-[color-mix(in_srgb,var(--color-danger)_14%,transparent)]" },
+          // Each entry above declares the tone the tile wears WHEN IT HAS
+          // SOMETHING TO REPORT. `toneForValue` below decides whether it gets
+          // to wear it — see the note there.
           {
             label:
               earningsScope === "day"
@@ -2080,6 +2083,20 @@ export default function CampaignDetailPage() {
           },
         ].map((stat, i) => {
           const Icon = stat.icon;
+          // ── Status colour marks the VALUE, not the category ──────────────
+          // A campaign with nothing published showed a green tile; one with
+          // zero failures showed a RED one. Painting the tone on the CATEGORY
+          // means the red badge is always there, which teaches a creator to
+          // stop reading red — the exact opposite of why red exists. A tile
+          // with nothing to report is neutral, and earns its tone the moment
+          // it has a non-zero value. The label still says what the tile is,
+          // so nothing is carried by colour alone either way.
+          const hasValue =
+            typeof stat.value === "number"
+              ? stat.value > 0
+              : /[1-9]/.test(String(stat.value));
+          const toneColor = hasValue ? stat.color : "text-themed-muted";
+          const toneBg = hasValue ? stat.bg : "bg-[var(--surface-secondary)]";
           return (
             <motion.div key={stat.label} className="h-full" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.07 }}>
               {/* h-full: the grid row's default align-items:stretch already
@@ -2092,8 +2109,8 @@ export default function CampaignDetailPage() {
                   Earnings card (taller — it carries the period toggle)
                   visibly towers over its siblings. */}
               <Card className="flex items-center gap-4 p-5 min-w-0 h-full">
-                <div className={`p-3 rounded-xl ${stat.bg} border border-themed shrink-0`}>
-                  <Icon className={`w-5 h-5 ${stat.color}`} />
+                <div className={`p-3 rounded-xl ${toneBg} border border-themed shrink-0`}>
+                  <Icon className={`w-5 h-5 ${toneColor}`} />
                 </div>
                 <div className="min-w-0 flex-1">
                   {/* flex-wrap (not justify-between on a single nowrap line):
@@ -2172,7 +2189,7 @@ export default function CampaignDetailPage() {
               </div>
               <h3 className="font-semibold text-themed">Instagram</h3>
             </div>
-            <button onClick={() => startConnect("instagram")} className="flex items-center gap-1.5 text-xs text-[var(--link)] hover:text-[var(--color-primary)] transition-colors border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] hover:border-[color-mix(in_srgb,var(--color-primary)_52%,transparent)] rounded-lg px-2.5 py-1.5">
+            <button onClick={() => startConnect("instagram")} className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-[var(--border-strong)] rounded-lg px-2.5 py-1.5">
               <Plus className="w-3.5 h-3.5" />
               Connect
             </button>
@@ -2258,7 +2275,7 @@ export default function CampaignDetailPage() {
           {tiktokAccounts.length === 0 && connectingPlatform !== "TIKTOK" && !boundElsewhere.TIKTOK ? (
             <div className="py-5 text-center border border-dashed border-themed rounded-xl">
               <p className="text-sm text-themed-dim">No TikTok accounts linked</p>
-              <button onClick={() => startConnect("tiktok")} className="mt-2 text-xs text-themed-dim hover:text-themed-muted transition-colors">Connect TikTok →</button>
+              <button onClick={() => startConnect("tiktok")} className="mt-2 text-xs text-[var(--link)] hover:text-[var(--color-primary)] transition-colors">Connect TikTok →</button>
             </div>
           ) : (
             <div className="space-y-2">
@@ -2315,7 +2332,7 @@ export default function CampaignDetailPage() {
               </div>
               <h3 className="font-semibold text-themed">YouTube</h3>
             </div>
-            <button onClick={() => startConnect("youtube")} className="flex items-center gap-1.5 text-xs text-[var(--chart-youtube)] hover:opacity-80 transition-opacity border border-[color-mix(in_srgb,var(--chart-youtube)_20%,transparent)] hover:border-[color-mix(in_srgb,var(--chart-youtube)_40%,transparent)] rounded-lg px-2.5 py-1.5">
+            <button onClick={() => startConnect("youtube")} className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-[var(--border-strong)] rounded-lg px-2.5 py-1.5">
               <Plus className="w-3.5 h-3.5" />
               Connect
             </button>
@@ -2331,7 +2348,7 @@ export default function CampaignDetailPage() {
           {youtubeAccounts.length === 0 && connectingPlatform !== "YOUTUBE" && !boundElsewhere.YOUTUBE ? (
             <div className="py-5 text-center border border-dashed border-themed rounded-xl">
               <p className="text-sm text-themed-dim">No YouTube accounts linked</p>
-              <button onClick={() => startConnect("youtube")} className="mt-2 text-xs text-[var(--chart-youtube)] hover:opacity-80 transition-opacity">Connect YouTube →</button>
+              <button onClick={() => startConnect("youtube")} className="mt-2 text-xs text-[var(--link)] hover:text-[var(--color-primary)] transition-colors">Connect YouTube →</button>
             </div>
           ) : (
             <div className="space-y-2">
@@ -2382,7 +2399,7 @@ export default function CampaignDetailPage() {
               </div>
               <h3 className="font-semibold text-themed">Facebook</h3>
             </div>
-            <button onClick={() => startConnect("facebook")} className="flex items-center gap-1.5 text-xs text-[var(--link)] hover:text-[var(--color-primary)] transition-colors border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] hover:border-[color-mix(in_srgb,var(--color-primary)_52%,transparent)] rounded-lg px-2.5 py-1.5">
+            <button onClick={() => startConnect("facebook")} className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-[var(--border-strong)] rounded-lg px-2.5 py-1.5">
               <Plus className="w-3.5 h-3.5" />
               Connect
             </button>

@@ -18,11 +18,14 @@ const ACCENT: Record<
   "blue" | "red",
   { text: string; iconBg: string; icon: string; dot: string }
 > = {
+  // Neutral is the DEFAULT identity, not blue. A section label is a label;
+  // it does not tell anyone where to click, so it takes the greyscale ladder
+  // and leaves the accent for the one action on the view.
   blue: {
-    text: "text-[var(--link)]",
-    iconBg: "bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)]",
-    icon: "text-[var(--link)]",
-    dot: "bg-[var(--color-primary)]",
+    text: "text-[var(--text-muted)]",
+    iconBg: "bg-[var(--surface-hover)]",
+    icon: "text-[var(--text-muted)]",
+    dot: "bg-[var(--text-faint)]",
   },
   red: {
     text: "text-[var(--color-danger)]",
@@ -52,7 +55,7 @@ interface SectionHeaderProps {
    * screenshots never covered it and its label was not his to lose.
    */
   eyebrow?: string;
-  /** Section title. Wrap one word in <em> for the display-font emphasis. */
+  /** Section title. An <em> inside renders as plain text (see the h2). */
   title: React.ReactNode;
   /** One-line supporting copy. */
   description: string;
@@ -79,14 +82,14 @@ export function SectionHeader({
   const a = ACCENT[resolveAccent(accent)];
   return (
     <div className="flex items-start justify-between gap-4">
-      <div className="flex items-start gap-3.5 min-w-0">
+      <div className="flex items-start gap-3 min-w-0">
         <span
           className={cn(
-            "mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl",
+            "mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-themed",
             a.iconBg,
           )}
         >
-          <Icon className={cn("h-5 w-5", a.icon)} aria-hidden />
+          <Icon className={cn("h-4 w-4", a.icon)} aria-hidden />
         </span>
         <div className="min-w-0 space-y-1">
           {eyebrow && (
@@ -100,7 +103,7 @@ export function SectionHeader({
               {eyebrow}
             </p>
           )}
-          <h2 className="text-xl font-semibold leading-tight text-themed [&_em]:font-display [&_em]:italic [&_em]:font-normal [&_em]:text-[1.08em]">
+          <h2 className="text-lg font-medium leading-tight tracking-[-0.012em] text-themed [&_em]:not-italic [&_em]:font-normal">
             {title}
           </h2>
           <p className="text-sm leading-relaxed text-themed-muted max-w-xl">

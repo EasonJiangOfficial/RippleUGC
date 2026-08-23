@@ -952,22 +952,18 @@ export function AskPanel({
                 />
               </span>
               <div className="min-w-0 space-y-1">
-                <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--link)]">
+                <p className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--text-faint)]">
                   <span
-                    className="h-1.5 w-1.5 rounded-full bg-[var(--color-primary)]"
+                    className="h-1 w-1 rounded-full bg-[var(--text-faint)]"
                     aria-hidden
                   />
                   Research console
                 </p>
                 <h2
                   id="ask-heading"
-                  className="text-xl font-semibold leading-tight text-themed"
+                  className="text-lg font-medium leading-tight tracking-[-0.012em] text-themed"
                 >
-                  Ask the{" "}
-                  <span className="font-display italic font-normal text-[1.08em]">
-                    research
-                  </span>{" "}
-                  agent
+                  Ask the research agent
                 </h2>
                 <p className="max-w-xl text-sm leading-relaxed text-themed-muted">
                   Every answer is grounded in real trending videos, creators,
