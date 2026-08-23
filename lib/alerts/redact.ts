@@ -101,6 +101,15 @@ const BANNED_VALUE_PATTERNS: ReadonlyArray<RegExp> = [
   /\bmongodb(\+srv)?:\/\/[^\s"']+/i,
   // Postgres connection strings (rare in logs but contain passwords).
   /\bpostgres(ql)?:\/\/[^\s"']+/i,
+  // ANY http(s) URL carrying inline basic-auth credentials (`user:pass@host`).
+  // The mongodb/postgres patterns above only covered those two schemes, so a
+  // live rotating-proxy credential reached the production alert table in the
+  // clear via a yt-dlp command line echoed into an alert context:
+  //   `--proxy http://<user>:<password>_country-us@geo.iproyal.com:12321`
+  // Alert contexts are rendered into admin digest EMAILS, so this leaked out of
+  // the database too. Matching redacts the whole string, which is what we want
+  // for a command line that embeds a secret.
+  /\bhttps?:\/\/[^\s:/?#@]+:[^\s/?#@]+@/i,
   // Slack tokens (xoxb-, xoxa-, xoxp-, xoxc-, xoxr-, xoxs-, xoxe-).
   /\bxox[abcprse]-[A-Za-z0-9-]{10,}\b/,
   // Google OAuth refresh tokens.
