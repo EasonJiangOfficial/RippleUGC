@@ -171,15 +171,27 @@ export async function GET() {
           marketplaceHidden: true,
         },
       }),
-      // Route-specific DEALS query — MUST select `userId` (Campaign is
+      // Route-specific UGC DEALS query — MUST select `userId` (Campaign is
       // userId-keyed; without it rows can't be assigned to a creator, F9).
-      // Non-archived, brand-linked campaigns, EXCLUDING the community-as-brand.
+      // Non-archived, brand-linked campaigns whose brand is a real BRAND org.
+      //
+      // `brand.orgType: "BRAND"` is the whole predicate, and it REPLACES the
+      // narrower `NOT: { brandId: leader.communityId }` this query used to
+      // carry. Excluding only the VIEWING community was not enough: every
+      // community auto-creates one membership campaign per member (named
+      // "<Community> UGC Program", brandId = the community), so a member who
+      // also belongs to a SECOND community had that community's membership
+      // vehicle rendered as a deal chip on this roster — e.g. "Creator
+      // Catalyst UGC Program — Creator Catalyst" (owner, 2026-08-20: the
+      // community a creator is in is not a deal they are in). A community's
+      // own program campaign is never a UGC deal on any lens, so the rule is
+      // stated once, positively, on the brand's org type.
       prisma.campaign.findMany({
         where: {
           userId: { in: memberIds },
           brandId: { not: null },
           archivedAt: null,
-          NOT: { brandId: leader.communityId },
+          brand: { orgType: "BRAND" },
         },
         select: {
           userId: true,
