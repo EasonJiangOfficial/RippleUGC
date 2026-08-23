@@ -114,7 +114,7 @@ function renderSourceChip(
       className="flex items-center gap-2 surface-secondary border border-themed rounded-full px-3 py-1.5"
     >
       {source.platform === "INSTAGRAM" ? (
-        <Instagram className="w-3.5 h-3.5 text-[var(--link)]" />
+        <Instagram className="w-3.5 h-3.5 text-[var(--color-instagram)]" />
       ) : (
         <TikTokIcon className="w-3.5 h-3.5 text-themed" />
       )}

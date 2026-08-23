@@ -1178,9 +1178,9 @@ export function ManualMatchPanel({
           same number on the brand and creator lenses (and the same number the
           pay cycle pays). Rendered only when the earnings endpoint loaded. */}
       {earnings && (
-        <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-success)_14%,transparent)] px-4 py-3">
+        <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-themed bg-[var(--surface-secondary)] px-4 py-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <DollarSign className="w-4 h-4 text-[var(--color-success)] shrink-0" />
+            <DollarSign className="w-4 h-4 text-themed-dim shrink-0" />
             <div className="min-w-0">
               <p className="text-xs font-semibold text-themed">Total payout</p>
               <p className="text-[11px] text-themed-dim truncate">
@@ -1189,7 +1189,7 @@ export function ManualMatchPanel({
               </p>
             </div>
           </div>
-          <span className="text-base font-bold text-[var(--color-success)] tabular-nums shrink-0">
+          <span className="text-base font-medium text-themed tabular-nums shrink-0">
             {fmtMoney(earnings.totalEarnings)}
           </span>
         </div>
@@ -1202,7 +1202,7 @@ export function ManualMatchPanel({
           onClick={() => setTab("matched")}
           className={`flex-1 pb-2.5 text-xs font-medium transition-colors border-b-2 ${
             tab === "matched"
-              ? "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] text-[var(--link)]"
+              ? "border-[var(--color-primary)] text-[var(--link)]"
               : "border-transparent text-themed-dim hover:text-themed"
           }`}
         >
@@ -1214,7 +1214,7 @@ export function ManualMatchPanel({
           onClick={() => setTab("unmatched")}
           className={`flex-1 pb-2.5 text-xs font-medium transition-colors border-b-2 ${
             tab === "unmatched"
-              ? "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] text-[var(--link)]"
+              ? "border-[var(--color-primary)] text-[var(--link)]"
               : "border-transparent text-themed-dim hover:text-themed"
           }`}
         >

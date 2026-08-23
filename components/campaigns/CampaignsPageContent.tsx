@@ -277,7 +277,7 @@ function CampaignCard({
                     ) : platform === "YOUTUBE" ? (
                       <YouTubeIcon className="w-3 h-3 text-[var(--color-danger)]" />
                     ) : platform === "FACEBOOK" ? (
-                      <FacebookIcon className="w-3 h-3 text-[var(--link)]" />
+                      <FacebookIcon className="w-3 h-3 text-[var(--chart-facebook)]" />
                     ) : (
                       <TikTokIcon className="w-3 h-3 text-themed" />
                     )}
@@ -916,8 +916,8 @@ export function CampaignsPageContent({
                   // wizard (the STANDARD creator campaign-creation flow, owner
                   // feature #70) instead of the old one-shot name+color form.
                   <div className="space-y-5 py-2 text-center">
-                    <div className="mx-auto w-12 h-12 rounded-full bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] flex items-center justify-center">
-                      <Plus className="w-6 h-6 text-[var(--link)]" />
+                    <div className="mx-auto w-10 h-10 rounded-md bg-[var(--surface-hover)] border border-themed flex items-center justify-center">
+                      <Plus className="w-4 h-4 text-themed-dim" />
                     </div>
                     <div className="space-y-1.5">
                       <p className="text-sm font-medium text-themed">

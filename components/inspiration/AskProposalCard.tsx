@@ -293,7 +293,7 @@ export function AskProposalCard({ proposalId }: { proposalId: string }) {
   return (
     <div className="rounded-xl border border-themed surface-secondary p-3.5">
       <p className="flex items-center gap-2 text-sm font-medium text-themed">
-        <Sparkles className="h-4 w-4 text-[var(--link)]" aria-hidden />
+        <Sparkles className="h-4 w-4 text-themed-dim" aria-hidden />
         Add {count} {count === 1 ? "row" : "rows"} to your planner
       </p>
 

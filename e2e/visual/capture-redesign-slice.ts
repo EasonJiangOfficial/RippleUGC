@@ -14,7 +14,7 @@
  *   BASE_URL=http://localhost:3477 npx tsx e2e/visual/capture-redesign-slice.ts
  */
 import { chromium, type Page } from "playwright";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 
 const BASE_URL = process.env.BASE_URL ?? "http://localhost:3477";
@@ -118,6 +118,22 @@ const STATE_FILE = path.join(OUT, ".storage-state.json");
  * One login, reused as storageState, stays well inside the limit.
  */
 async function login(browser: Awaited<ReturnType<typeof chromium.launch>>) {
+  // Reuse a session from an earlier run before spending a login attempt.
+  // The limiter is per-account and lasts minutes, so a re-run that logs in
+  // unconditionally locks itself out of its own capture.
+  if (existsSync(STATE_FILE)) {
+    const probeCtx = await browser.newContext({ storageState: STATE_FILE });
+    const probe = await probeCtx.newPage();
+    await probe.goto(`${BASE_URL}/campaigns`, { waitUntil: "domcontentloaded" });
+    await probe.waitForTimeout(2500);
+    const stillIn = !new URL(probe.url()).pathname.startsWith("/login");
+    await probeCtx.close();
+    if (stillIn) {
+      console.log("reusing saved session");
+      return true;
+    }
+    console.log("saved session expired, logging in");
+  }
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
   for (let attempt = 1; attempt <= 3; attempt++) {

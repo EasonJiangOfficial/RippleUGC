@@ -110,7 +110,7 @@ type TimeRange = "7d" | "30d" | "90d";
 // Scheduled Posts list is paginated client-side (campaign.scheduledPosts is
 // already fully loaded with the campaign fetch — no separate limit/offset
 // endpoint to page against).
-const SCHEDULED_POSTS_PAGE_SIZE = 5;
+const SCHEDULED_POSTS_PAGE_SIZE = 25;
 
 interface PostTarget {
   id: string;
@@ -2194,10 +2194,10 @@ export default function CampaignDetailPage() {
         <Card className="p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div className="flex items-center gap-3">
-              <div className="p-2 rounded-xl bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] border border-themed">
-                <Instagram className="w-5 h-5 text-[var(--link)]" />
+              <div className="p-2 rounded-md bg-[color-mix(in_srgb,var(--color-instagram)_12%,transparent)] border border-themed">
+                <Instagram className="w-4 h-4 text-[var(--color-instagram)]" />
               </div>
-              <h3 className="font-semibold text-themed">Instagram</h3>
+              <h3 className="text-[15px] font-medium tracking-[-0.011em] text-themed">Instagram</h3>
             </div>
             <button onClick={() => startConnect("instagram")} className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-[var(--border-strong)] rounded-lg px-2.5 py-1.5">
               <Plus className="w-3.5 h-3.5" />
@@ -2264,10 +2264,10 @@ export default function CampaignDetailPage() {
         <Card className="p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div className="flex items-center gap-3">
-              <div className="p-2 rounded-xl bg-[var(--surface-hover)] border border-themed">
-                <TikTokIcon className="w-5 h-5 text-white" />
+              <div className="p-2 rounded-md bg-[var(--surface-hover)] border border-themed">
+                <TikTokIcon className="w-4 h-4 text-[var(--color-tiktok)]" />
               </div>
-              <h3 className="font-semibold text-themed">TikTok</h3>
+              <h3 className="text-[15px] font-medium tracking-[-0.011em] text-themed">TikTok</h3>
             </div>
             <button onClick={() => startConnect("tiktok")} className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-[var(--border-strong)] rounded-lg px-2.5 py-1.5">
               <Plus className="w-3.5 h-3.5" />
@@ -2337,10 +2337,10 @@ export default function CampaignDetailPage() {
         <Card className="p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div className="flex items-center gap-3">
-              <div className="p-2 rounded-xl bg-[color-mix(in_srgb,var(--chart-youtube)_15%,transparent)] border border-themed">
-                <Youtube className="w-5 h-5 text-[var(--chart-youtube)]" />
+              <div className="p-2 rounded-md bg-[color-mix(in_srgb,var(--chart-youtube)_12%,transparent)] border border-themed">
+                <Youtube className="w-4 h-4 text-[var(--chart-youtube)]" />
               </div>
-              <h3 className="font-semibold text-themed">YouTube</h3>
+              <h3 className="text-[15px] font-medium tracking-[-0.011em] text-themed">YouTube</h3>
             </div>
             <button onClick={() => startConnect("youtube")} className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-[var(--border-strong)] rounded-lg px-2.5 py-1.5">
               <Plus className="w-3.5 h-3.5" />
@@ -2404,10 +2404,10 @@ export default function CampaignDetailPage() {
         <Card className="p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div className="flex items-center gap-3">
-              <div className="p-2 rounded-xl bg-[color-mix(in_srgb,var(--chart-facebook)_15%,transparent)] border border-themed">
-                <FacebookIcon className="w-5 h-5 text-[var(--chart-facebook)]" />
+              <div className="p-2 rounded-md bg-[color-mix(in_srgb,var(--chart-facebook)_12%,transparent)] border border-themed">
+                <FacebookIcon className="w-4 h-4 text-[var(--chart-facebook)]" />
               </div>
-              <h3 className="font-semibold text-themed">Facebook</h3>
+              <h3 className="text-[15px] font-medium tracking-[-0.011em] text-themed">Facebook</h3>
             </div>
             <button onClick={() => startConnect("facebook")} className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-[var(--border-strong)] rounded-lg px-2.5 py-1.5">
               <Plus className="w-3.5 h-3.5" />
@@ -2489,7 +2489,7 @@ export default function CampaignDetailPage() {
         <Card className="p-4 h-full min-w-0">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <Hash className="w-4 h-4 text-[var(--link)]" />
+              <Hash className="w-4 h-4 text-themed-dim" />
               <span className="text-sm font-medium text-themed-muted">Default Hashtags</span>
             </div>
             {!editingHashtags && !brandControlled && (
@@ -2564,7 +2564,7 @@ export default function CampaignDetailPage() {
         <Card className="p-4 h-full min-w-0" data-testid="budget-target-card">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <VideoIcon className="w-4 h-4 text-[var(--link)]" />
+              <VideoIcon className="w-4 h-4 text-themed-dim" />
               <span className="text-sm font-medium text-themed-muted">Posting Target</span>
             </div>
             {!editingBudgetTarget && !brandControlled && (
@@ -2996,7 +2996,7 @@ export default function CampaignDetailPage() {
       {/* Scheduled Posts — moved below Posted Videos (owner request). Count
           badge always shows the TOTAL (sortedPosts.length), never the
           current page's count; the list itself renders only the current
-          page's 5 rows (pagedPosts). */}
+          page's SCHEDULED_POSTS_PAGE_SIZE rows (pagedPosts). */}
       <div data-tutorial="campaign-posts">
         <button
           onClick={() => setPostsOpen(!postsOpen)}
@@ -3042,9 +3042,14 @@ export default function CampaignDetailPage() {
                 </div>
               </div>
 
-              <div className="space-y-2">
+              {/* ONE outer border with hairline dividers between rows — the
+                  planner list's container, not a stack of bordered cards with
+                  a 12px gap. The last row's `border-b` is clipped by
+                  `overflow-hidden` + the container's own bottom border, so the
+                  list never ends on a doubled hairline. */}
+              <div className="divide-y divide-[var(--glass-border)] overflow-hidden rounded-xl border border-themed">
                 {sortedPosts.length === 0 ? (
-                  <div className="py-10 text-center text-themed-dim border border-dashed border-themed rounded-xl surface-secondary">
+                  <div className="py-10 text-center text-themed-dim">
                     <VideoIcon className="w-5 h-5 mx-auto mb-2.5 text-themed-dim" />
                     <p className="text-sm">No scheduled posts found.</p>
                     <Link href="/posts/create" className="inline-block mt-3 text-[var(--link)] hover:text-[var(--color-primary)] text-sm transition-colors">Schedule a post →</Link>
@@ -3053,9 +3058,9 @@ export default function CampaignDetailPage() {
                   pagedPosts.map((post, i) => (
                     <motion.div
                       key={post.id}
-                      initial={{ opacity: 0, x: -10 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      transition={{ delay: i * 0.04 }}
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      transition={{ delay: Math.min(i, 8) * 0.02 }}
                     >
                       <PostCard
                         id={post.id}
@@ -3063,6 +3068,7 @@ export default function CampaignDetailPage() {
                         status={post.status}
                         video={post.video}
                         targets={post.targets}
+                        scheduledAt={post.scheduledAt}
                         reviewLink={post.reviewLink}
                         campaignId={post.campaignId}
                         creativePhase={post.creativePhase}

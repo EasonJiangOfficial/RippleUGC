@@ -165,7 +165,7 @@ export function InspirationCard({
 
   const PlatformIcon =
     platform === "INSTAGRAM" ? (
-      <Instagram className="w-3.5 h-3.5 text-[var(--link)]" />
+      <Instagram className="w-3.5 h-3.5 text-[var(--color-instagram)]" />
     ) : (
       <TikTokIcon className="w-3 h-3 text-themed-muted" />
     );
@@ -390,7 +390,7 @@ export function InspirationCard({
                 <div className="grid grid-cols-3 gap-3">
                   {viewCount > 0 && (
                     <div className="flex flex-col items-center gap-1 surface-secondary rounded-xl p-3">
-                      <Eye className="w-5 h-5 text-[var(--link)]" />
+                      <Eye className="w-4 h-4 text-themed-dim" />
                       <span className="text-lg font-semibold text-themed">
                         {fmtCount(viewCount)}
                       </span>
@@ -409,7 +409,7 @@ export function InspirationCard({
                     </span>
                   </div>
                   <div className="flex flex-col items-center gap-1 surface-secondary rounded-xl p-3">
-                    <MessageCircle className="w-5 h-5 text-[var(--link)]" />
+                    <MessageCircle className="w-4 h-4 text-themed-dim" />
                     <span className="text-lg font-semibold text-themed">
                       {fmtCount(commentCount)}
                     </span>
