@@ -735,8 +735,8 @@ export function CreatorSettingsSections() {
           </div>
           <h2 className="text-body-sm font-medium text-themed">Setup Guide</h2>
         </div>
-        <div className="flex items-center justify-between">
-          <div>
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
             <p className="text-sm font-medium text-themed">Replay Setup Guide</p>
             <p className="text-xs text-themed-muted mt-0.5">
               Walk through the guided campaign setup again.
@@ -745,6 +745,7 @@ export function CreatorSettingsSections() {
           <Button
             variant="secondary"
             size="sm"
+            className="shrink-0"
             onClick={async () => {
               // Re-arm the flag BEFORE routing — the wizard bounces
               // already-onboarded visitors home, so this must land first.
@@ -776,8 +777,19 @@ export function CreatorSettingsSections() {
           </h2>
         </div>
 
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
+        {/* A right-aligned action beside left-aligned text is the shape that
+            clips at 390: the label is `whitespace-nowrap`, so flex shrinking
+            the button does not reflow it, it CUTS IT OFF — the owner's
+            "anage Subscriptio", 27px lost. `shrink-0` stops the squeeze;
+            `flex-wrap` decides WHERE the width comes from. With shrink-0
+            alone the sentence gives it all up and ribbons into four one-word
+            lines; wrapping drops the button onto its own line instead and is
+            both easier to read AND 13px SHORTER at 390 (5117px -> 5104px).
+            Nothing changes at 1440, where both already fit on one line.
+            The Setup Guide row below does NOT wrap — its label is short
+            enough that wrapping only adds height. */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
             <Badge
               variant={
                 profile?.plan === "PRO" ||
@@ -806,6 +818,7 @@ export function CreatorSettingsSections() {
             <Button
               variant="primary"
               size="sm"
+              className="shrink-0"
               onClick={async () => {
                 try {
                   const res = await fetch("/api/stripe/portal", {
@@ -829,6 +842,7 @@ export function CreatorSettingsSections() {
             <Button
               variant="primary"
               size="sm"
+              className="shrink-0"
               onClick={() => router.push("/pricing")}
             >
               Upgrade to PRO

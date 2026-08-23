@@ -638,12 +638,21 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
         disabled={disabled}
       />
 
-      {/* Creator status | Tracker phases: a same-class pair whose heights
-          are DATA-driven (8 statuses vs an empty phase list here), so the
-          stretched row rendered Tracker phases as a 450px empty shell.
-          items-start lets the shorter card end at its own content — the
-          standing ruling: a gap beats a stretched hollow card. */}
-      <div className="grid items-start grid-cols-1 gap-4 lg:grid-cols-2">
+      {/* Creator status and Tracker phases are BOTH FULL WIDTH, and they used
+          to be a paired row.
+
+          The pairing looked safe: two list editors of the same structural
+          class. It was not, because their heights are DATA-driven — this org
+          has 8 statuses and ZERO phases, and the row left a 363.7px dead
+          column at 1440. `items-start` (the standing ruling: a gap beats a
+          stretched hollow card) stopped the shell, not the void.
+
+          A row is only a valid pairing if the two cards are PEERS, and two
+          cards whose height is set by row COUNT are never guaranteed peers —
+          the empty variant is the one to measure, and it is unbounded. So
+          rule 1 applies instead: a row list goes full width. One column
+          cannot end early, whatever the data does, and the wider rows wrap
+          less text so each card is also shorter than it was. */}
       {/* ── Creator status (custom card statuses) ─────────────────── */}
       {/* Manager-OK: /api/org/member-statuses uses requireOrgSession (owner OR
           manager) with no owner-only field gate. */}
@@ -651,7 +660,6 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
 
       {/* ── Tracker phases (creator progress-tracker phases) ───────── */}
       <TrackerPhaseSettings orgKind="community" />
-      </div>
     </div>
   );
 }
