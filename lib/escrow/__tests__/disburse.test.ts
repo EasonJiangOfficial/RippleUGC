@@ -81,7 +81,11 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 const mockRecordAlert = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/alerts/record", () => ({ recordAlert: (...a: unknown[]) => mockRecordAlert(...a) }));
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
+  resolveAlert: vi.fn().mockResolvedValue(0),
+  resolveAlertClass: vi.fn().mockResolvedValue(0),
+}));
 
 const mockPostLedgerEntry = vi.hoisted(() => vi.fn());
 const mockPostLedgerEntryInTx = vi.hoisted(() => vi.fn());

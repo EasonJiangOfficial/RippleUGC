@@ -73,7 +73,7 @@
  * Both directions alert CRITICAL. An unreadable brake is itself an incident.
  */
 import { prisma } from "@/lib/prisma";
-import { recordAlert, resolveAlert } from "@/lib/alerts/record";
+import { recordAlert, resolveAlert, resolveAlertClass } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
 /** The singleton row id. There is only ever one. */
@@ -184,6 +184,15 @@ export async function readEscrowKillSwitch(): Promise<EscrowKillSwitchState> {
  *             scoping per (payCycle, rail) so repeated ticks DEDUPE through
  *             recordAlert's fingerprint throttle instead of flooding.
  */
+/**
+ * Throttle for the paired CLOSE below. A successful read happens on every
+ * payout attempt; the resolve only needs to run occasionally to retire a row.
+ * Deliberately NOT the `alertedStoreFailure` latch — that is per-process, so a
+ * replica that never saw the failure would never close the other replica's row.
+ */
+let lastUnreadableResolveAt = 0;
+const UNREADABLE_RESOLVE_INTERVAL_MS = 5 * 60 * 1000;
+
 export async function checkEscrowKillSwitch(ctx: {
   rail: string;
   entityType: string;
@@ -197,6 +206,22 @@ export async function checkEscrowKillSwitch(ctx: {
   } catch (err: unknown) {
     const storeError = err instanceof Error ? err.message : "unknown kill-switch store error";
     return handleStoreFailure(ctx, storeError);
+  }
+
+  // A successful read is ALSO the paired CLOSE for ESCROW_KILL_SWITCH_UNREADABLE
+  // — it re-evaluates that alert's exact condition ("the store cannot be read")
+  // and finds it false. Class-scoped because the alert fingerprints on the
+  // (payCycle, rail) that happened to be in flight when the read failed: a
+  // later success for a DIFFERENT entity can never name that fingerprint, so
+  // `resolveAlert` would leave the CRITICAL open forever. Closing a CRITICAL is
+  // legitimate on a measured condition; see lib/alerts/recovery.ts for why the
+  // weaker "a job succeeded" signal is not allowed to.
+  if (Date.now() - lastUnreadableResolveAt >= UNREADABLE_RESOLVE_INTERVAL_MS) {
+    lastUnreadableResolveAt = Date.now();
+    void resolveAlertClass({
+      source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+      code: ALERT_CODES.ESCROW_KILL_SWITCH_UNREADABLE,
+    });
   }
 
   // A successful read is authoritative in BOTH directions: it sets the latch

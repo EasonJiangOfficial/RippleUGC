@@ -26,7 +26,7 @@ import {
   attachWorkerEventAlerts,
 } from "@/lib/alerts/wrappers";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
-import { recordAlert } from "@/lib/alerts/record";
+import { recordAlert, resolveAlertClass } from "@/lib/alerts/record";
 import {
   assessYtDlpPinStaleness,
   YT_DLP_PIN_STALE_AFTER_DAYS,
@@ -135,6 +135,19 @@ function ensurePinnedYtDlp(): void {
  */
 function warnIfYtDlpPinStale(): void {
   const staleness = assessYtDlpPinStaleness(YT_DLP_VERSION, new Date());
+  // Close the class in BOTH branches. The alert fingerprints on the pinned
+  // version, so bumping the pin orphans the previous version's row: no call
+  // site can ever name that fingerprint again, because the code only knows the
+  // CURRENT pin. `YT_DLP_PIN_STALE` sat open on pin 2026.07.04 long after the
+  // pin moved to 2026.08.19 for exactly that reason. `resolveAlertClass` with
+  // `exceptEntityId` retires every superseded pin's row while leaving the
+  // current pin's row alone; when the current pin is fresh, nothing is
+  // excepted and the whole class closes.
+  void resolveAlertClass({
+    source: ALERT_SOURCES.SCRAPE_CREATOR,
+    code: ALERT_CODES.YT_DLP_PIN_STALE,
+    exceptEntityId: staleness.stale ? YT_DLP_VERSION : null,
+  });
   if (!staleness.stale) return;
   const ageLabel =
     staleness.ageDays === null ? "unparseable" : `${staleness.ageDays} days old`;
