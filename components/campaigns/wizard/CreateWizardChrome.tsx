@@ -26,8 +26,11 @@ import {
 
 function ProgressRail({ current }: { readonly current: number }) {
   return (
+    // Hidden below `sm`: the rail plus the "N/6 · Label" chip do not both fit
+    // in a 390px bar, and the chip was the half that got clipped. The chip
+    // carries the same progress in words, so the rail is the one to drop.
     <div
-      className="flex items-center gap-2"
+      className="hidden sm:flex items-center gap-2"
       aria-label={`Step ${current} of ${TOTAL_CREATE_STEPS}`}
     >
       {CREATE_WIZARD_STEPS.map((s, i) => {
