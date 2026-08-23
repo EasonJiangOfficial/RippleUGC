@@ -53,9 +53,14 @@ const TONE_TOKEN: Record<BannerTone, string> = {
 
 /**
  * A control inside a banner row: the Exit button every identity banner carries.
- * Ghost, never a second filled accent (spec §6). The `after:` pseudo-element is
- * the mobile hit area — spec §4 says pad the HIT area, not the visual box, so a
- * 24px control still answers a 44px thumb.
+ * Ghost, never a second filled accent (spec §6).
+ *
+ * `min-h-11` below `sm` is the 44px touch target. It is a real minimum height
+ * rather than a `::after` hit-area expansion because two of these controls can
+ * sit ~10px apart (the More toggle beside the dismiss X): overlapping invisible
+ * hit boxes would hand the seam between them to whichever came last in the DOM,
+ * which is exactly the mis-tap the rule exists to prevent. On a row whose text
+ * already wraps to two lines this costs no height at all.
  */
 export function BannerButton({
   className,
@@ -70,7 +75,7 @@ export function BannerButton({
         "transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--link)]",
         "disabled:cursor-not-allowed disabled:opacity-60",
-        "after:absolute after:-inset-[10px] after:content-[''] sm:after:hidden",
+        "min-h-11 sm:min-h-0",
         className,
       )}
     />
@@ -142,7 +147,7 @@ export function BannerRow({
           <button
             type="button"
             onClick={() => setExpanded((v) => !v)}
-            className="relative shrink-0 text-label font-medium text-[var(--link)] underline underline-offset-2 after:absolute after:-inset-[10px] after:content-[''] sm:hidden"
+            className="inline-flex min-h-11 shrink-0 items-center px-1 text-label font-medium text-[var(--link)] underline underline-offset-2 sm:hidden"
           >
             {expanded ? "Less" : "More"}
           </button>
@@ -153,7 +158,7 @@ export function BannerRow({
             type="button"
             onClick={onDismiss}
             aria-label={dismissLabel}
-            className="relative shrink-0 rounded-md p-0.5 text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--link)] after:absolute after:-inset-[10px] after:content-[''] sm:after:hidden"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--link)] sm:h-6 sm:w-6"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>

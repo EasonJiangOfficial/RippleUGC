@@ -16,8 +16,10 @@ const DISMISS_KEY = "ripple:joinDiscordDismissed";
  * account/profile footer. Shown for every role and org kind (brand,
  * community, creator) since it is a shared community invite, not
  * plan/role-gated content. Rendered in the V2.1 footer-card idiom — hairline
- * frame, Discord's brand colour as the inset accent edge, and a large faded
- * Discord mark clipped on the right (see the inline note at the anchor).
+ * frame, Discord's brand colour as the inset accent edge, and the 16px Discord
+ * glyph beside the label. The large faded mark it used to carry on the right is
+ * gone: at this card height an 8%-opacity logo read as a smudge behind the
+ * dismiss control, and spec §8 keeps no ornament that carries no information.
  *
  * Dismissible, PERMANENTLY (owner directive 2026-07-23): both the X and
  * following the "Join Discord" CTA itself hide the card for good, on every
@@ -150,9 +152,6 @@ export function JoinDiscordCard() {
         onClick={persistDismiss}
         className="group relative flex h-12 items-center overflow-hidden rounded-xl border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 shadow-[inset_2px_0_0_#5865F2] transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
       >
-        <DiscordIcon
-          className="pointer-events-none absolute -right-4 top-1/2 h-20 w-20 -translate-y-1/2 text-[#5865F2] opacity-[0.08] transition-opacity duration-state ease-state group-hover:opacity-[0.12]"
-        />
         <div className="relative z-10 flex items-center gap-2">
           <DiscordIcon className="h-4 w-4 shrink-0 text-[#5865F2]" />
           <span className="text-control font-medium text-themed">Join Discord</span>
