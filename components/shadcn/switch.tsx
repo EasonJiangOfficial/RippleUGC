@@ -24,7 +24,10 @@ const Switch = React.forwardRef<
       "transition-colors duration-state ease-state",
       "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
       "disabled:cursor-not-allowed disabled:opacity-50",
-      "data-[state=checked]:bg-primary data-[state=unchecked]:bg-[var(--border-strong)]",
+      // The OFF track is mixed from --text-faint rather than --border-strong:
+      // strong-hairline over white is #dfe0e2, and a white knob on that is a
+      // 1.2:1 smudge. Read by eye in the light 1440 capture.
+      "data-[state=checked]:bg-primary data-[state=unchecked]:bg-[color-mix(in_srgb,var(--text-faint)_60%,var(--surface-hover))]",
       "after:content-[''] max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-3",
       className
     )}

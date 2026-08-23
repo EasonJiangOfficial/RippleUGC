@@ -39,25 +39,32 @@ describe("CampaignStatsCard — R3-W2 shadcn swap", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders shadcn Skeleton placeholders (not the old animate-pulse divs) while loading", async () => {
+  it("renders shadcn Skeleton placeholders (not hand-rolled divs) while loading", async () => {
     // Never-resolving fetch keeps the component in its loading branch for
     // the duration of this assertion.
     global.fetch = vi.fn(() => new Promise(() => {})) as unknown as typeof fetch;
 
     const { container } = render(<CampaignStatsCard campaignId="camp-1" />);
 
-    // shadcn Skeleton (components/shadcn/skeleton.tsx) always renders
-    // `animate-pulse` + `bg-primary/10` on every placeholder div. The OLD
-    // hand-rolled skeleton wrapped everything in ONE parent animate-pulse
-    // div with `surface-secondary` children that had NO animate-pulse class
-    // of their own — so asserting animate-pulse on every individual block
-    // (not just a shared parent) is the load-bearing check.
+    // RIPPLE x LINEAR redesign (docs/design/RIPPLE-LINEAR-SPEC.md): this used
+    // to assert `animate-pulse` + `bg-primary/10`, which is what
+    // components/shadcn/skeleton.tsx rendered at the time. Both were
+    // replaced: `bg-primary/10` compiled to ZERO CSS in Tailwind 3.4 (no
+    // opacity modifier on a var-backed colour), so every skeleton was an
+    // invisible box, and the pulse became `.skeleton-shimmer`, which is the
+    // system's one loading texture AND honours prefers-reduced-motion.
+    //
+    // The load-bearing part of this test is unchanged: EVERY individual
+    // block must be its own shadcn Skeleton, not one shared animated parent
+    // wrapping unmarked children.
     const pulseBlocks = Array.from(
-      container.querySelectorAll('[class*="animate-pulse"]'),
+      container.querySelectorAll('[class*="skeleton-shimmer"]'),
     );
     expect(pulseBlocks.length).toBeGreaterThanOrEqual(9); // 1 title + 8 stat/chart blocks
     for (const block of pulseBlocks) {
-      expect(block.getAttribute("class") ?? "").toMatch(/bg-primary\/10/);
+      expect(block.getAttribute("class") ?? "").toMatch(
+        /bg-\[var\(--surface-secondary\)\]/,
+      );
     }
 
     // The retired hand-rolled skeleton background class must be gone.

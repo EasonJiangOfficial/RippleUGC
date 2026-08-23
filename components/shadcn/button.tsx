@@ -29,6 +29,11 @@ const buttonVariants = cva(
     // Focus is the blue, on every variant. Accessibility floor, not a style.
     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
     "disabled:pointer-events-none disabled:opacity-50",
+    // A loading button IS disabled (it must not fire twice) but it should
+    // not LOOK disabled — the loader is the signal. Two attribute selectors
+    // beat `:disabled` on specificity, so this wins deterministically
+    // rather than by class order.
+    "[&[aria-busy=true]:disabled]:opacity-100",
     "[&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
     // Mobile touch target (spec §4): pad the HIT AREA, not the visual box.
     // 36px + 2x6px = 48; the 32px compact size lands exactly on 44. Vertical
@@ -76,7 +81,9 @@ export interface ButtonProps
   asChild?: boolean
   /**
    * Shows the RippleLoader in the leading slot and blocks the click.
-   * `animate-spin` is banned repo-wide; this is the one loading motif.
+   * The rotating-arc spinner idiom is banned repo-wide (see
+   * app/__tests__/boot-path-ripple-loader.test.tsx); this is the one
+   * loading motif.
    * Ignored under `asChild` — Slot demands exactly one child.
    */
   loading?: boolean
@@ -97,16 +104,22 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         aria-busy={showLoader || undefined}
         {...props}
       >
+        {/* One expression, not two: under `asChild` Slot demands exactly ONE
+            child, and `{null}{children}` counts as two. */}
         {showLoader ? (
-          <RippleLoader
-            variant="inline"
-            size={14}
-            color="current"
-            hideLabel
-            className="shrink-0"
-          />
-        ) : null}
-        {children}
+          <>
+            <RippleLoader
+              variant="inline"
+              size={14}
+              color="current"
+              hideLabel
+              className="shrink-0"
+            />
+            {children}
+          </>
+        ) : (
+          children
+        )}
       </Comp>
     )
   }

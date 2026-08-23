@@ -31,9 +31,12 @@ const Toaster = ({ ...props }: ToasterProps) => {
             "group-[.toast]:rounded-md group-[.toast]:bg-primary group-[.toast]:text-[12px] group-[.toast]:font-medium group-[.toast]:text-primary-foreground",
           cancelButton:
             "group-[.toast]:rounded-md group-[.toast]:border group-[.toast]:border-[var(--border-strong)] group-[.toast]:bg-transparent group-[.toast]:text-[12px] group-[.toast]:text-[var(--text-body)]",
-          error: "group-[.toaster]:text-[var(--color-danger)]",
-          success: "group-[.toaster]:text-[var(--color-success)]",
-          warning: "group-[.toaster]:text-[var(--color-warning)]",
+          // Colour the ICON, not the whole toast: the plate stays neutral
+          // (spec 6) and the state reads from the one glyph.
+          error: "[&_[data-icon]]:text-[var(--color-danger)]",
+          success: "[&_[data-icon]]:text-[var(--color-success)]",
+          warning: "[&_[data-icon]]:text-[var(--color-warning)]",
+          info: "[&_[data-icon]]:text-[var(--link)]",
         },
       }}
       {...props}
