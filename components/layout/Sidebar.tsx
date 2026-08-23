@@ -122,7 +122,12 @@ const creatorCoreNavigation: CreatorNavItem[] = [
   // (was third, after Analytics) — order-only swap, route/icon/proOnly gate
   // and the onboarding-lock condition below are unchanged for both items.
   { name: "Inspiration", href: "/inspiration", icon: Sparkles, proOnly: true },
-  { name: "Analytics", href: "/dashboard", icon: LayoutDashboard },
+  // Labelled for the page it actually opens. It read "Analytics" while
+  // pointing at /dashboard, and /analytics does not exist — so the label was
+  // the dishonest half, not the link. The destination IS this account's
+  // dashboard (greeting, overview cards, consistency, engagement), and the
+  // icon already said so.
+  { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { name: "Finances", href: "/finances", icon: DollarSign },
 ];
 
@@ -1036,6 +1041,12 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                     className={cn(
                       "group relative flex items-center rounded-md text-control transition-colors duration-state ease-state",
                       "min-h-11 lg:min-h-0",
+                      // The kit's CONTROL focus idiom — a detached halo (the
+                      // same one Toggle uses). Fields get the blue edge
+                      // instead. These rows had neither and fell back to
+                      // Chrome's default outline, ~3.2:1 on the sidebar's own
+                      // surface, which is the whole keyboard path into the app.
+                      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
                       collapsed
                         ? "justify-center px-2 py-2"
                         : "gap-x-2.5 px-3 py-2",
