@@ -62,7 +62,7 @@ Everything below this section is the twelve round record. Every verdict is in it
 
 ---
 
-# The gauntlet — Ripple vs Linear
+# The gauntlet: Ripple vs Linear
 
 > Live trail. Every round: what changed, what the critic said, what is next.
 > Read this first in the morning. It is the honest record, including the rounds
