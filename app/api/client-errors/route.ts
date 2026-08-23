@@ -223,6 +223,23 @@ function parsePayload(raw: unknown): ClientErrorPayload | null {
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
   try {
+    // A `next dev` server must never file a production SystemAlert. This repo's
+    // .env.local points at the PRODUCTION database, so before this guard every
+    // developer's dev server beaconed its own half-finished-branch crashes
+    // straight into the live alert table: 9 of 11 open CLIENT_RENDER_CRASH rows
+    // and 4 of 6 open CLIENT_UNHANDLED_ERROR rows were ReferenceErrors from
+    // unmerged branch code, with `http://localhost:3477/...` right there in the
+    // stack. They are indistinguishable from real user crashes on the admin
+    // dashboard, and they crowd out the genuine ones.
+    //
+    // Gate on `development` specifically, NOT on `!== "production"`: vitest runs
+    // with NODE_ENV="test" (the route's own tests must still exercise ingest),
+    // and Vercel PREVIEW deploys run with NODE_ENV="production", where a real
+    // crash IS worth catching. Only the local dev server is dropped.
+    if (process.env.NODE_ENV === "development") {
+      return noContent();
+    }
+
     // Auth is optional — a logged-out user can still crash. Failures here must
     // not block ingest, so getServerSession is wrapped.
     let userId: string | null = null;
