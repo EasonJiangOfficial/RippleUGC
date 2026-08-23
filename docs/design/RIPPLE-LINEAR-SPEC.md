@@ -68,13 +68,13 @@ Same principles translated, NOT an inversion. Hairline borders instead of
 shadows. Tight tracking. Low weights. One accent.
 
 ```
---surface-0   #fcfcfd   page canvas, very slightly cool
---surface-1   #ffffff   cards, nav containers
---surface-2   #f7f8f9   elevated panels
---surface-3   #eef0f2   interactive tint
+--surface-0   #f1f2f4   page canvas
+--surface-1   #f8f9fa   cards, nav containers
+--surface-2   #ffffff   elevated panels  <- white is the TOP rung
+--surface-3   rgba(9,9,11,0.04)  interaction tint, not a fourth rung
 
---border-hairline  rgba(9,9,11,0.07)
---border-strong    rgba(9,9,11,0.13)
+--border-hairline  rgba(9,9,11,0.10)
+--border-strong    rgba(9,9,11,0.16)
 
 --text-primary  #08090a
 --text-body     #3d434c
@@ -85,9 +85,25 @@ shadows. Tight tracking. Low weights. One accent.
 --accent-fg     #ffffff
 ```
 
-**The light canvas is #fcfcfd, not #ffffff.** Cards are pure white and sit one
-step ABOVE the canvas, mirroring how dark cards sit above the void. Pure-white
-canvas with pure-white cards has no surface hierarchy at all.
+**White is the TOP of the light ladder, not the second rung.** This corrects an
+error in the first draft of this spec, caught by gauntlet round 1.
+
+The first draft said canvas `#fcfcfd` and cards `#ffffff`. That makes white rung
+1 of 4, so rungs 2 and 3 have nowhere to go but back DOWN. Measured:
+
+```
+dark    #08090A -> #0F1011 -> #161718 -> #23252A    strictly up
+light   #fcfcfd -> #ffffff -> #f7f8f9 -> #eef0f2    up 1, down 3, down 4
+```
+
+A nested panel therefore read **raised in dark and sunken in light** - one
+component with two opposite meanings, inherited by every surface built on it.
+Worse, rung 0 to rung 1 was 3 values out of 255, which is invisible: a card had
+no body at all, only a hairline, and that hairline was too faint to carry it.
+
+Dark elevates by getting lighter. Light elevates by getting **whiter**, and it
+needs room beneath white for every rung to fit. Hence a canvas at `#f1f2f4`.
+Treat `--surface-3` as an interaction tint layered ON a rung, not a rung itself.
 
 ### Semantic colours (both themes)
 

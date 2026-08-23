@@ -49,10 +49,46 @@ carries the same systemic flaw.
 
 | # | Piece | Verdict | Largest gap named | Closed? |
 |---|---|---|---|---|
-| — | — | awaiting the foundation build | — | — |
+| 1 | Token foundation + primitives | **Reference still wins.** Dark is close. Light loses. Primitives unjudgeable. | The light surface ladder inverts | in progress |
+
+### Round 1 detail
+
+**Verdict, verbatim:** *"Yes. The reference still wins. But not by much in dark.
+The dark half is a close, honest copy of the bar. The light half is where it
+loses, and the primitive kit could not be judged at all because it does not
+render."*
+
+**The gap.** Light rungs measured `#fcfcfd -> #ffffff -> #f7f8f9 -> #eef0f2`:
+up 1.1, down 2.9, down 3.5. Dark goes strictly up. So a nested panel reads
+raised in dark and sunken in light. Root cause: white was rung 1 of 4, leaving
+no room above it. Also rung 0 to 1 was 3/255, invisible, so a card had no body.
+
+**This was the spec's error, not the builder's.** The first draft of
+RIPPLE-LINEAR-SPEC.md specified that ladder. The spec has been corrected at
+source so no later surface inherits it.
+
+**What the critic said is genuinely good, keep it:** the dark substrate
+(`#08090A` is exactly the bar's black, steps +7/+7/+13 correctly spaced), the
+dark hairline `#23252A`, the type system (display 72 at weight 510, tracking
+-0.022em, and a hard 590 ceiling so `font-bold` cannot make anything heavy),
+and the muted grey `#8A8F98` which is the bar's own grey.
+
+**Deliberately deprioritised, not forgotten:** the blue is stock Tailwind
+600/500 and reads as a shadcn default rather than a brand; the 8-swatch chart
+ramp is the loudest object on the light page and fights "one blue per view".
+Both are real. Neither is the largest gap, so neither gets this round.
 
 ## Honesty log
 
 Things that are true and unflattering go here, so the morning read is real:
 
-- (nothing yet)
+- **Round 1 judged zero primitives.** `/review/harness/design-primitives` does
+  not render: it throws `Slot failed to slot onto its children` (a Radix
+  `asChild` misuse) and shows the error boundary. "Precision-machined or merely
+  small" is unanswered. That work is also uncommitted (`components/shadcn/button.tsx`
+  modified, harness dir untracked), so a live agent may still be in it. Not
+  touched this round to avoid a collision. Must be judged before the kit can be
+  called done.
+- Round 1 looked at desktop 1440 only, in static states. No 390px, no hover,
+  focus or pressed states, and only the `home` reference capture was used.
+- Band 2 of the light tokens page (type specimens in light) was not captured.
