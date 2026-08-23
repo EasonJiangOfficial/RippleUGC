@@ -131,8 +131,8 @@ export function JoinStepReview({
         title="Review &amp; finish"
         sub={
           brandControlled
-            ? "Here's the campaign you're joining. The brand sets the hashtags, daily limit, and pay above — add your own private notes below, then finish to start scheduling posts."
-            : "Here's your campaign. Everything is editable later from the campaign page — add any notes, then finish to start scheduling posts."
+            ? "Here's the campaign you're joining. The brand sets the hashtags, daily limit, and pay above. Add your own private notes below, then finish to start scheduling posts."
+            : "Here's your campaign. Everything is editable later from the campaign page. Add any notes, then finish to start scheduling posts."
         }
       />
 
@@ -193,7 +193,7 @@ export function JoinStepReview({
               maxLength={MAX_NOTES}
               onChange={(e) => setNotes(e.target.value)}
               rows={3}
-              placeholder="Private notes for yourself — reminders, ideas, anything. Only you can see these."
+              placeholder="Private notes for yourself: reminders, ideas, anything. Only you can see these."
               className="w-full bg-[var(--surface-hover)] border border-themed focus:border-[var(--color-primary)] rounded-xl px-3 py-2 text-themed text-sm focus:outline-none transition-all resize-y"
             />
           </ReviewRow>

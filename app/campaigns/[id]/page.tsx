@@ -2724,18 +2724,14 @@ export default function CampaignDetailPage() {
                   <p className="text-xs text-themed-dim mt-0.5">
                     {campaign?.archivedAt
                       ? "No new daily rows and hidden from active surfaces. Past posts and earnings are kept. Reactivate anytime."
-                      : "Deactivating stops new daily planner rows and hides this campaign from active surfaces. Earnings & past posts stay intact; it's reversible."}
+                      : "Deactivating stops new daily planner rows and hides this campaign from active surfaces. Earnings and past posts stay intact, and it is reversible."}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={campaign?.archivedAt ? handleReactivate : handleDeactivate}
                   disabled={togglingActive || !campaign}
-                  className={`shrink-0 text-xs font-semibold px-3 py-1.5 rounded-lg border transition-colors disabled:opacity-50 ${
-                    campaign?.archivedAt
-                      ? "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] text-[var(--link)] hover:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)]"
-                      : "border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] text-[var(--color-warning)] hover:bg-[color-mix(in_srgb,var(--color-warning)_14%,transparent)]"
-                  }`}
+                  className="shrink-0 rounded-md border border-themed-strong px-3 py-1.5 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-50"
                 >
                   {togglingActive
                     ? "…"

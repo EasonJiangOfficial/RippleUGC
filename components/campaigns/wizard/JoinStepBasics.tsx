@@ -84,7 +84,7 @@ export function JoinStepBasics({
         icon={Folders}
         kicker="Step 1"
         title="Name & color"
-        sub="This campaign was seeded from the group you're joining. Rename it or pick a different color if you'd like — it's yours to edit."
+        sub="This campaign was seeded from the group you're joining. Rename it or pick a different color if you'd like. It's yours to edit."
       />
 
       <motion.div variants={stepItemVariants}>

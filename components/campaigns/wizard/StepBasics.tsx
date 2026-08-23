@@ -59,7 +59,7 @@ export function StepBasics({ onCreated }: StepBasicsProps) {
         throw new Error(msg);
       }
       const campaign = parseWizardCampaign(data);
-      if (!campaign) throw new Error("Unexpected response — please try again");
+      if (!campaign) throw new Error("Unexpected response. Please try again");
       onCreated(campaign);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create campaign");
@@ -74,7 +74,7 @@ export function StepBasics({ onCreated }: StepBasicsProps) {
         icon={Folders}
         kicker="Step 1"
         title="Create your campaign"
-        sub="A campaign groups everything for one content project — accounts, scheduled posts, views, and earnings. Give it a name and color; you'll set up the rest over the next few screens."
+        sub="A campaign groups everything for one content project: accounts, scheduled posts, views, and earnings. Give it a name and color; you'll set up the rest over the next few screens."
       />
 
       <motion.div variants={stepItemVariants}>

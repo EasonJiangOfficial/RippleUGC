@@ -330,7 +330,10 @@ function TrendingVideoCard({
             <Eye className="h-3 w-3" />
             {formatCompact(item.viewCount)}
           </span>
-          <span className="flex items-center gap-0.5 text-[10px] font-semibold text-[var(--link)]">
+          {/* On the from-black/80 scrim, NOT on a page surface: --link is
+              #1350d6 in light mode, which is a dark blue on a dark plate.
+              White is the only value that reads on both. */}
+          <span className="flex items-center gap-0.5 text-[10px] font-semibold text-white">
             <Flame className="h-3 w-3" />
             {formatVelocity(item.velocity)}
           </span>

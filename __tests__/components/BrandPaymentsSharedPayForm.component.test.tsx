@@ -362,7 +362,7 @@ describe("BrandPaymentsPage — Advanced CPM is editable (B1)", () => {
 
     // tierEvaluationMode — COMBINED_BRACKETED is the loaded value.
     expect(
-      screen.getByRole("button", { name: /Combined — brackets/ }),
+      screen.getByRole("button", { name: /Combined, brackets/ }),
     ).toHaveAttribute("aria-pressed", "true");
   });
 
@@ -382,7 +382,7 @@ describe("BrandPaymentsPage — Advanced CPM is editable (B1)", () => {
     renderPage();
     await waitForForm();
     openAdvanced();
-    fireEvent.click(screen.getByRole("button", { name: /Combined — flat/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Combined, flat/ }));
     const first = await save();
     expect(first.tierEvaluationMode).toBe("COMBINED_FLAT");
 

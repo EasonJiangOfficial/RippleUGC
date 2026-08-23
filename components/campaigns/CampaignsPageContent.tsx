@@ -765,7 +765,7 @@ export function CampaignsPageContent({
                 </div>
 
                 {/* Join-vs-Create tabs (Phase 2): joining an OPEN campaign
-                    needs no invite code — private brand campaigns keep the
+                    needs no invite code. Private brand campaigns keep the
                     separate invite-code modal. */}
                 <div className="flex gap-1 p-1 rounded-xl bg-[var(--surface-hover)] mb-6">
                   {(
@@ -811,7 +811,7 @@ export function CampaignsPageContent({
                         </p>
                         <p className="text-xs text-themed-dim">
                           Have an invite code from a brand? Use &ldquo;Join brand
-                          campaign&rdquo; instead — or create your own.
+                          campaign&rdquo; instead, or create your own.
                         </p>
                       </div>
                     ) : (() => {
@@ -925,7 +925,7 @@ export function CampaignsPageContent({
                       </p>
                       <p className="text-xs text-themed-dim max-w-sm mx-auto">
                         Name and color, default hashtags, daily posting cadence,
-                        pay structure, and connected accounts — one screen at a
+                        pay structure, and connected accounts, one screen at a
                         time. You can change any of it later.
                       </p>
                     </div>

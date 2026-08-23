@@ -124,13 +124,13 @@ function pfmFailureCopy(
   if (detail === "cancelled") return "Connection was cancelled.";
   if (detail === "no_valid_accounts") {
     if (platform === "facebook") {
-      return "No connectable Facebook Page was found — make sure this Facebook login manages a Facebook Page and grant Page access during login.";
+      return "No connectable Facebook Page was found. Make sure this Facebook login manages a Facebook Page and grant Page access during login.";
     }
     if (platform === "instagram") {
-      return "No professional Instagram account was found — reconnect using an Instagram Business or Creator account, then grant permission during login.";
+      return "No professional Instagram account was found. Reconnect using an Instagram Business or Creator account, then grant permission during login.";
     }
     if (platform === "tiktok") {
-      return "No TikTok account could be linked — please try connecting again.";
+      return "No TikTok account could be linked. Please try connecting again.";
     }
     return "No connectable account was found for that login. Please try again.";
   }
@@ -165,7 +165,7 @@ function connectErrorMessage(
  */
 const CONNECT_NOTICE_MESSAGES: Readonly<Record<string, string>> = {
   trial_recycled:
-    "This account was used on a previous RippleUGC account, so your free trial doesn't carry over — you're on the Free plan. Upgrade anytime to unlock Pro/Max.",
+    "This account was used on a previous RippleUGC account, so your free trial doesn't carry over, so you're on the Free plan. Upgrade anytime to unlock Pro/Max.",
 };
 
 function connectNoticeMessage(code: string | null | undefined): string | null {
@@ -755,7 +755,7 @@ export function JoinStepConnect({
         icon={Share2}
         kicker="Step 5"
         title="Connect accounts"
-        sub="Link the accounts this campaign posts from. Connect now and they attach to your campaign the moment you finish — or skip and connect later."
+        sub="Link the accounts this campaign posts from. Connect now and they attach to your campaign the moment you finish, or skip and connect later."
       />
 
       {errorMsg && (
@@ -800,7 +800,7 @@ export function JoinStepConnect({
       </div>
 
       <p className="mt-4 text-xs text-themed-dim">
-        Connecting is optional — you can add or remove accounts anytime later
+        Connecting is optional. You can add or remove accounts anytime later
         from the campaign page.
       </p>
 

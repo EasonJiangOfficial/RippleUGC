@@ -51,7 +51,7 @@ export default function CampaignDetailError({
         <p className="text-sm text-[var(--text-muted)] mb-6">
           {chunk
             ? "The app was updated in the background. Reload to get the latest version."
-            : "This glitch was reported to us automatically — there's nothing you need to do. Try again, or head back to your campaigns."}
+            : "This glitch was reported to us automatically, so there's nothing you need to do. Try again, or head back to your campaigns."}
         </p>
         <div className="flex gap-3 justify-center">
           <button

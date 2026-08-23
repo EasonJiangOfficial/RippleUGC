@@ -156,7 +156,7 @@ export default function CreateCampaignWizardPage() {
   // message, or null on success — same contract the onboarding steps expect.
   const saveCampaign = useCallback(
     async (data: Readonly<Record<string, unknown>>): Promise<string | null> => {
-      if (!campaign) return "No campaign yet — create one first";
+      if (!campaign) return "No campaign yet. Create one first";
       try {
         const res = await fetch(`/api/campaigns/${campaign.id}`, {
           method: "PATCH",
@@ -169,12 +169,12 @@ export default function CreateCampaignWizardPage() {
         // state — treat it as a step failure so the user retries.
         const updated = parseWizardCampaign(body);
         if (!updated) {
-          return "Saved, but the response was unexpected — please try again";
+          return "Saved, but the response was unexpected. Please try again";
         }
         setCampaign(updated);
         return null;
       } catch {
-        return "Failed to save — check your connection and try again";
+        return "Failed to save. Check your connection and try again";
       }
     },
     [campaign],
@@ -228,7 +228,7 @@ export default function CreateCampaignWizardPage() {
       if (!ok) {
         setDiscarding(false);
         setDiscardError(
-          "Couldn't discard this campaign — check your connection and try again.",
+          "Couldn't discard this campaign. Check your connection and try again.",
         );
         return;
       }

@@ -28,6 +28,10 @@ interface Surface {
   path: string;
   settleMs?: number;
   action?: (page: Page) => Promise<void>;
+  /** Runs before navigation (network stubs for a state the data cannot reach). */
+  before?: (page: Page) => Promise<void>;
+  /** Runs after the screenshot, to undo whatever `before` set up. */
+  after?: (page: Page) => Promise<void>;
   /**
    * Capture this many stacked frames down the page.
    *
@@ -43,6 +47,23 @@ interface Surface {
 
 const SURFACES: Surface[] = [
   { slug: "campaigns-list", path: "/campaigns", settleMs: 1200, frames: 2 },
+  {
+    // The EMPTY campaigns list. The seeded local database always has one
+    // campaign, so the empty state is reached by answering the list endpoint
+    // with [] rather than by deleting rows out from under another agent.
+    slug: "campaigns-empty",
+    path: "/campaigns",
+    settleMs: 1400,
+    before: async (page) => {
+      await page.route("**/api/campaigns**", async (route) => {
+        if (route.request().method() !== "GET") return route.continue();
+        await route.fulfill({ status: 200, contentType: "application/json", body: "[]" });
+      });
+    },
+    after: async (page) => {
+      await page.unroute("**/api/campaigns**");
+    },
+  },
   {
     // The campaign detail page is the slice's densest surface (stat tiles,
     // the platform area chart, the leaderboard, the scheduled-posts list) and
@@ -163,6 +184,7 @@ async function main() {
 
       for (const s of SURFACES) {
         try {
+          if (s.before) await s.before(page);
           await page.goto(`${BASE_URL}${s.path}`, { waitUntil: "domcontentloaded", timeout: 45_000 });
           await page.waitForLoadState("networkidle", { timeout: 20_000 }).catch(() => {});
           await page.waitForTimeout(s.settleMs ?? 800);
@@ -190,6 +212,8 @@ async function main() {
           }
         } catch (err) {
           console.log(`  FAIL ${s.slug} ${theme}/${label}: ${(err as Error).message.split("\n")[0]}`);
+        } finally {
+          if (s.after) await s.after(page).catch(() => {});
         }
       }
       await ctx.close();

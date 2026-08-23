@@ -68,7 +68,7 @@ export function CopyLinkButton({
       }
     >
       {copied ? (
-        <Check className="h-3.5 w-3.5 text-[var(--color-success)]" />
+        <Check className="h-3.5 w-3.5 text-white" />
       ) : (
         <LinkIcon className="h-3.5 w-3.5" />
       )}

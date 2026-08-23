@@ -65,7 +65,7 @@ export function StepReview({
         icon={CheckCircle2}
         kicker="Step 6"
         title="Review &amp; finish"
-        sub="Here's your new campaign. Everything below is editable later from the campaign page — finish now to start scheduling posts."
+        sub="Here's your new campaign. Everything below is editable later from the campaign page. Finish now to start scheduling posts."
       />
 
       <motion.div variants={stepItemVariants}>

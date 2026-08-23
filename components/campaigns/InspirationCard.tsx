@@ -221,9 +221,13 @@ export function InspirationCard({
               </div>
             )}
             <div className="absolute inset-0 flex items-center justify-center bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity">
+              {/* The disc is bg-white/90 in BOTH themes because it sits on
+                  video, so its glyph is theme-independent too. A token here
+                  is the bug, not the fix: --foreground is #ffffff in dark,
+                  which made the play arrow vanish on hover. */}
               <div className="w-8 h-8 rounded-full bg-white/90 flex items-center justify-center shadow-lg">
                 <Play
-                  className="w-4 h-4 text-[var(--foreground)] ml-0.5"
+                  className="w-4 h-4 text-black ml-0.5"
                   fill="currentColor"
                 />
               </div>
@@ -335,7 +339,7 @@ export function InspirationCard({
                   <div className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-0 group-hover/thumb:opacity-100 transition-opacity">
                     <div className="w-14 h-14 rounded-full bg-white/90 flex items-center justify-center shadow-xl">
                       <Play
-                        className="w-7 h-7 text-[var(--foreground)] ml-1"
+                        className="w-7 h-7 text-black ml-1"
                         fill="currentColor"
                       />
                     </div>
