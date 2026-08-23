@@ -103,7 +103,7 @@ const REFUSALS: Record<string, { status: number; error: string }> = {
   SKIPPED_REVOKED: {
     status: 409,
     error:
-      "This review link was switched off and can't be reused. On a brand campaign the brand can generate a new one.",
+      "This review link was switched off and can't be reused. On a brand UGC deal the brand can generate a new one.",
   },
   // Another attach hook wrote the row between our read and our write. Nothing
   // is broken and nothing was lost — the next click reads the winner's token

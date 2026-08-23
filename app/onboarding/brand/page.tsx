@@ -324,7 +324,7 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
           element: '[data-tutorial="creators-leaderboard"]',
           popover: {
             title: "Program Leaderboard",
-            description: progressHtml("Creators ranked by total views across every campaign. Toggle between the Creators and Videos views, and click any row to open their full profile."),
+            description: progressHtml("Creators ranked by total views across every UGC deal. Toggle between the Creators and Videos views, and click any row to open their full profile."),
             side: "top",
             align: "start",
           },
@@ -439,7 +439,7 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
         {
           popover: {
             title: "Team",
-            description: progressHtml("Invite teammates to help manage campaigns, approve content, and run pay cycles."),
+            description: progressHtml("Invite teammates to help manage UGC deals, approve content, and run pay cycles."),
             align: "center",
           },
         },
@@ -494,7 +494,7 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
           element: '[data-tutorial="settings-danger"]',
           popover: {
             title: "Danger Zone",
-            description: progressHtml("Permanently delete your brand and every creator relationship, campaign, and payment record. You're all set. Let's finish the tour!"),
+            description: progressHtml("Permanently delete your brand and every creator relationship, UGC deal, and payment record. You're all set. Let's finish the tour!"),
             side: "top",
             align: "start",
           },
@@ -610,7 +610,7 @@ function BrandDashboardView() {
             Your <span className="font-display italic text-blue-600 dark:text-blue-400">command center</span>
           </h1>
           <p className="mt-1 text-sm text-themed-muted">
-            1 active campaign across {DEMO_CREATORS.length} creators
+            1 active UGC deal across {DEMO_CREATORS.length} creators
           </p>
         </div>
         <Button variant="ghost" size="sm" className="border border-themed">
@@ -2123,7 +2123,7 @@ function BrandPaymentsView() {
             <table className="w-full min-w-[900px]">
               <thead>
                 <tr className="border-b border-themed">
-                  {["Creator", "Campaign", "Amount", "Method", "Status", "Date", "Actions"].map((h) => (
+                  {["Creator", "UGC Deal", "Amount", "Method", "Status", "Date", "Actions"].map((h) => (
                     <th
                       key={h}
                       className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide"
@@ -2364,7 +2364,7 @@ function BrandSettingsView() {
           </div>
           <p className="text-sm text-themed-muted mb-4">
             Permanently delete your brand account and all associated data including
-            campaigns, payment history, and creator relationships. This action cannot
+            UGC deals, payment history, and creator relationships. This action cannot
             be undone.
           </p>
           <div className="flex gap-3">

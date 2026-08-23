@@ -512,12 +512,12 @@ function OutcomeSlab({
     SCHEDULED_NO_APPROVAL_NEEDED: {
       title: "No approval needed.",
       body: when
-        ? `This campaign does not require a review. It publishes ${when}.`
-        : "This campaign does not require a review.",
+        ? `This UGC deal does not require a review. It publishes ${when}.`
+        : "This UGC deal does not require a review.",
     },
     NO_APPROVAL_NEEDED: {
       title: "No approval needed.",
-      body: "This campaign does not require a review, so there is nothing for you to do.",
+      body: "This UGC deal does not require a review, so there is nothing for you to do.",
     },
     CLOSED: {
       title: "Closed.",

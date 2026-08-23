@@ -458,7 +458,7 @@ describe("PayStructureForm — lockedLanes freezes ONE lane, not the form", () =
 
   it("labels each locked lane 'Set by the campaign' rather than looking merely broken", () => {
     renderForm(CONFIGURED, { lockedLanes: LOCKED });
-    expect(screen.getAllByText("Set by the campaign")).toHaveLength(2);
+    expect(screen.getAllByText("Set by the UGC deal")).toHaveLength(2);
     // The whole-form read-only banner is a DIFFERENT state and must not appear.
     expect(screen.queryByRole("note")).toBeNull();
   });
@@ -504,7 +504,7 @@ describe("PayStructureForm — lockedLanes freezes ONE lane, not the form", () =
     const onSubmit = vi.fn();
     renderForm(CONFIGURED, { onSubmit });
     expect(retainerToggle()).not.toBeDisabled();
-    expect(screen.queryByText("Set by the campaign")).toBeNull();
+    expect(screen.queryByText("Set by the UGC deal")).toBeNull();
     const body = submitBody(onSubmit);
     expect(body.viewAggregationMode).toBe("COMBINED");
     expect(body.retainerAmount).toBe(250);

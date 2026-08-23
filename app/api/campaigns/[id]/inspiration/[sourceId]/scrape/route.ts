@@ -26,7 +26,7 @@ async function postHandler(_req: NextRequest, { params }: Params) {
     },
   });
   if (!campaign) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
   const isToday =
@@ -35,7 +35,7 @@ async function postHandler(_req: NextRequest, { params }: Params) {
   const refreshCount = isToday ? campaign.viewsRefreshCount : 0;
   if (refreshCount >= 3) {
     return NextResponse.json(
-      { error: "Maximum 3 scrapes per day per campaign. Try again tomorrow." },
+      { error: "Maximum 3 scrapes per day per UGC deal. Try again tomorrow." },
       { status: 429 }
     );
   }

@@ -332,7 +332,7 @@ describe("preview GET — (e) foreign/hidden/nonexistent → identical 404", () 
     const b3 = await replica.json();
     expect(b1).toEqual(b2);
     expect(b2).toEqual(b3);
-    expect(b1).toEqual({ error: "This campaign is not open for joining." });
+    expect(b1).toEqual({ error: "This UGC deal is not open for joining." });
   });
 
   it("a STANDALONE master the caller OWNS → 200 with the config (self-join is ALLOWED for standalone; the wizard opens on the owner's own master; owner 2026-07-17)", async () => {

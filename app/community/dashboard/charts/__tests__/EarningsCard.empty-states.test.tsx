@@ -134,7 +134,7 @@ describe("EarningsCard empty states", () => {
     );
     expect(screen.getByText("These posts have not earned yet")).toBeTruthy();
     const hint = screen.getByText(/4 posts/);
-    expect(hint.textContent).toContain("paid campaign rate");
+    expect(hint.textContent).toContain("paid UGC deal rate");
     // Explicitly NOT a dates problem.
     expect(hint.textContent).toContain("and not the dates");
   });

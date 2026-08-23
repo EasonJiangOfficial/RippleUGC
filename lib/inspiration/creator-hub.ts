@@ -283,9 +283,9 @@ export function creatorTags(creator: CreatorHubRow): CreatorTag[] {
   if (creator.usedByCampaigns > 0) {
     tags.push({
       key: "campaigns",
-      label: `${creator.usedByCampaigns} campaign${creator.usedByCampaigns === 1 ? "" : "s"}`,
+      label: `${creator.usedByCampaigns} UGC deal${creator.usedByCampaigns === 1 ? "" : "s"}`,
       tone: "accent",
-      title: "Linked as a refresh source on this many campaigns.",
+      title: "Linked as a refresh source on this many UGC deals.",
     });
   }
 

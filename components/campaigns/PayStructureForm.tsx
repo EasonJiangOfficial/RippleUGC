@@ -561,7 +561,7 @@ export function PayStructureForm({
   const lockNote = (
     <span className="inline-flex items-center gap-1 text-[10px] uppercase tracking-wider text-themed-dim">
       <Lock className="w-3 h-3" />
-      Set by the campaign
+      Set by the UGC deal
     </span>
   );
 

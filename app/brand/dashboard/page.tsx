@@ -367,7 +367,7 @@ export default function BrandDashboardPage() {
           </h1>
           <p className="mt-1.5 text-sm text-themed-muted">
             {data.hero.totalMembers} creator
-            {data.hero.totalMembers !== 1 ? "s" : ""} on your campaign
+            {data.hero.totalMembers !== 1 ? "s" : ""} on your UGC deal
           </p>
         </div>
         <div className="flex items-center gap-2">

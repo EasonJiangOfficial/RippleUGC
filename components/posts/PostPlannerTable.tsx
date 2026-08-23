@@ -1560,7 +1560,7 @@ export function PostPlannerTable({
           // Same phase, different campaign: there is no move to make (DnD
           // never changes a post's campaign), so the row just snaps back.
           // Tell the user why rather than reading as a broken drop.
-          toast.info("Drag-and-drop can't move posts between campaigns.");
+          toast.info("Drag-and-drop can't move posts between UGC deals.");
           return;
         }
         const destRows = sectionRowsFor(overPhase, fromCampaign);

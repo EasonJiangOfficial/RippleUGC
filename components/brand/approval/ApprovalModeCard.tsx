@@ -153,7 +153,7 @@ export function ApprovalModeCard() {
           tone="emerald"
           testId="require-approval-toggle"
           label="Require approval before publishing"
-          description="When on, every creator posting to your campaign is held for your review before it publishes. Creators on this campaign can't opt out."
+          description="When on, every creator posting to your UGC deal is held for your review before it publishes. Creators on this UGC deal can't opt out."
         />
 
         {requireApproval && (

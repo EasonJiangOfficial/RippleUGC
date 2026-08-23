@@ -417,7 +417,7 @@ describe("BrandOverviewSection · community variant", () => {
     expect(screen.getByText("current roster")).toBeInTheDocument();
     // Community heading copy.
     expect(screen.getByText("Community at a glance")).toBeInTheDocument();
-    expect(screen.queryByText("Campaign at a glance")).toBeNull();
+    expect(screen.queryByText("UGC Deal at a glance")).toBeNull();
   });
 
   // INVERTED (was "renders NO Payouts tile … no money anywhere"): the

@@ -107,7 +107,7 @@ export async function verifyDriveFolders(
     return {
       ok: true,
       warning:
-        "Drive folder ids were saved WITHOUT verification: Google Drive is not connected for this campaign yet.",
+        "Drive folder ids were saved WITHOUT verification: Google Drive is not connected for this UGC deal yet.",
       verified: false,
     };
   }

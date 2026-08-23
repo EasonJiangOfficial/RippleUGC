@@ -91,7 +91,7 @@ describe("the slot is already taken", () => {
     const { res, body } = await assign();
     expect(res.status).toBe(409);
     expect(body.error).toBe(
-      "This campaign already has TikTok connected (@old). Disconnect that account first, then try again.",
+      "This UGC deal already has TikTok connected (@old). Disconnect that account first, then try again.",
     );
   });
 

@@ -122,7 +122,7 @@ describe("CampaignCreatorLeaderboard", () => {
     render(<CampaignCreatorLeaderboard campaignId="camp-1" />);
 
     await waitFor(() =>
-      expect(screen.getByText(/Campaign leaderboard/i)).toBeInTheDocument(),
+      expect(screen.getByText(/UGC Deal leaderboard/i)).toBeInTheDocument(),
     );
     // Hits the per-campaign endpoint.
     expect(globalThis.fetch).toHaveBeenCalledWith(
@@ -178,7 +178,7 @@ describe("CampaignCreatorLeaderboard", () => {
       expect(globalThis.fetch).toHaveBeenCalled(),
     );
     // No leaderboard card at all.
-    expect(screen.queryByText(/Campaign leaderboard/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/UGC Deal leaderboard/i)).not.toBeInTheDocument();
     expect(container).toBeEmptyDOMElement();
   });
 
@@ -199,7 +199,7 @@ describe("CampaignCreatorLeaderboard", () => {
       <CampaignCreatorLeaderboard campaignId="camp-1" />,
     );
     await waitFor(() =>
-      expect(screen.getByText(/Campaign leaderboard/i)).toBeInTheDocument(),
+      expect(screen.getByText(/UGC Deal leaderboard/i)).toBeInTheDocument(),
     );
     const text = (container.textContent ?? "").toLowerCase();
     for (const frag of [

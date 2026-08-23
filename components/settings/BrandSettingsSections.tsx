@@ -869,7 +869,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
 
         <p className="text-sm text-themed-muted mb-4">
           Permanently delete your brand account and all associated data including
-          campaigns, payment history, and creator relationships. This action cannot
+          UGC deals, payment history, and creator relationships. This action cannot
           be undone.
         </p>
 

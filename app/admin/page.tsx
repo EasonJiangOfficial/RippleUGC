@@ -637,7 +637,7 @@ export default function AdminPage() {
   const navItems: AdminNavItem[] = [
     { id: "stats", label: "Stats", icon: BarChart3 },
     { id: "manage", label: "Manage", icon: Users },
-    { id: "campaigns", label: "Campaigns", icon: Megaphone },
+    { id: "campaigns", label: "UGC Deals", icon: Megaphone },
     { id: "settings", label: "Settings", icon: Settings },
     { id: "referrals", label: "Referrals", icon: Gift },
     { id: "costs", label: "Costs", icon: DollarSign },

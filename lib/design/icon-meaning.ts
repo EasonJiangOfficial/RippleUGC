@@ -51,7 +51,7 @@ export const ICON_MEANING_SCOPE: Record<IconMeaning, string> = {
   performance:
     "Views, reach, engagement, trends, leaderboards, analytics that is not money.",
   idea: "Inspiration, AI assistance, suggestions, templates, anything generative.",
-  brand: "Organisations, campaigns, workspaces, the client side of the product.",
+  brand: "Organisations, UGC deals, workspaces, the client side of the product.",
 }
 
 /**

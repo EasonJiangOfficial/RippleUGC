@@ -2954,9 +2954,9 @@ export function NewVideoComposer({
               </ul>
               {batchSpansCampaigns && (
                 <p className="text-xs text-themed-dim">
-                  These videos are on {batchCampaignIds.length} campaigns. Each
-                  one only posts to the accounts its own campaign allows, and
-                  uses its own campaign&apos;s hashtags.
+                  These videos are on {batchCampaignIds.length} UGC deals. Each
+                  one only posts to the accounts its own UGC deal allows, and
+                  uses its own UGC deal&apos;s hashtags.
                 </p>
               )}
             </div>
@@ -3028,7 +3028,7 @@ export function NewVideoComposer({
                 />
                 <p className="text-xs text-themed-dim">
                   {batch
-                    ? "They post after the caption, and apply to every video here. Leave it blank and each video uses its own campaign's hashtags."
+                    ? "They post after the caption, and apply to every video here. Leave it blank and each video uses its own UGC deal's hashtags."
                     : "They post after the caption. Leave it blank if you'd rather not use any."}
                 </p>
               </div>
@@ -3644,7 +3644,7 @@ function CampaignStep({
   return (
     <div
       role="radiogroup"
-      aria-label="Campaign"
+      aria-label="UGC Deal"
       className="max-h-[22rem] space-y-2 overflow-y-auto"
     >
       {campaigns.map((c) => {

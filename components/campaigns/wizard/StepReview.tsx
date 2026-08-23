@@ -65,7 +65,7 @@ export function StepReview({
         icon={CheckCircle2}
         kicker="Step 6"
         title="Review &amp; finish"
-        sub="Here's your new campaign. Everything below is editable later from the campaign page. Finish now to start scheduling posts."
+        sub="Here's your new UGC deal. Everything below is editable later from the UGC deal page. Finish now to start scheduling posts."
       />
 
       <motion.div variants={stepItemVariants}>
@@ -78,7 +78,7 @@ export function StepReview({
                 aria-hidden
               />
             }
-            label="Campaign"
+            label="UGC Deal"
           >
             <span className="font-medium">{campaign.name}</span>
           </ReviewRow>
@@ -113,15 +113,15 @@ export function StepReview({
 
           <ReviewRow icon={<Share2 className="h-4 w-4" />} label="Accounts">
             <span className="text-themed-muted">
-              Accounts you connected are linked to this campaign. Add more anytime
-              from the campaign page.
+              Accounts you connected are linked to this UGC deal. Add more anytime
+              from the UGC deal page.
             </span>
           </ReviewRow>
         </Card>
       </motion.div>
 
       <StepActions
-        primaryLabel="Go to campaign"
+        primaryLabel="Go to UGC deal"
         onPrimary={onFinish}
         loading={finishing}
         onBack={onBack}

@@ -260,11 +260,11 @@ describe("creatorTags", () => {
     expect(
       creatorTags(row({ usedByCampaigns: 1 })).find((t) => t.key === "campaigns")
         ?.label,
-    ).toBe("1 campaign");
+    ).toBe("1 UGC deal");
     expect(
       creatorTags(row({ usedByCampaigns: 4 })).find((t) => t.key === "campaigns")
         ?.label,
-    ).toBe("4 campaigns");
+    ).toBe("4 UGC deals");
     expect(
       creatorTags(row({ usedByCampaigns: 0 })).map((t) => t.key),
     ).not.toContain("campaigns");

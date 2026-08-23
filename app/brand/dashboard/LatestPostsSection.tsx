@@ -116,7 +116,7 @@ interface LatestPostsSectionProps {
 
 export function LatestPostsSection({
   fetchLatestPosts = defaultFetchLatestPosts,
-  subtitle = "Newest posts on your campaigns · cross-platform copies listed separately",
+  subtitle = "Newest posts on your UGC deals · cross-platform copies listed separately",
   thumbnailHealUrl,
   campaignOptions = [],
 }: LatestPostsSectionProps) {
@@ -212,7 +212,7 @@ export function LatestPostsSection({
           value={campaignId}
           onChange={setCampaignId}
           disabled={isLoading}
-          ariaLabel="Latest posts campaign filter"
+          ariaLabel="Latest posts UGC deal filter"
         />
       }
     >

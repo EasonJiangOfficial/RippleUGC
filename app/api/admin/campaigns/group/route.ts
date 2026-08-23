@@ -156,7 +156,7 @@ export async function POST(req: NextRequest) {
     }
     if (campaignIds.includes(targetMasterId)) {
       return NextResponse.json(
-        { error: "Target master cannot be one of the selected campaigns." },
+        { error: "Target master cannot be one of the selected UGC deals." },
         { status: 400 },
       );
     }
@@ -172,7 +172,7 @@ export async function POST(req: NextRequest) {
     }
     if (brand.orgType === "COMMUNITY") {
       return NextResponse.json(
-        { error: "Community orgs can't own campaigns." },
+        { error: "Community orgs can't own UGC deals." },
         { status: 400 },
       );
     }
@@ -200,7 +200,7 @@ export async function POST(req: NextRequest) {
   });
   if (campaigns.length !== campaignIds.length) {
     return NextResponse.json(
-      { error: "One or more campaigns were not found (or are archived)." },
+      { error: "One or more UGC deals were not found (or are archived)." },
       { status: 404 },
     );
   }
@@ -208,7 +208,7 @@ export async function POST(req: NextRequest) {
   if (alreadyLinked.length > 0) {
     return NextResponse.json(
       {
-        error: `Already brand-linked: ${alreadyLinked.map((c) => c.name).join(", ")}. Only manual campaigns can be grouped.`,
+        error: `Already brand-linked: ${alreadyLinked.map((c) => c.name).join(", ")}. Only manual UGC deals can be grouped.`,
       },
       { status: 409 },
     );
@@ -229,7 +229,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error:
-          "Two selected campaigns belong to the same creator — a creator can hold only one campaign in a group.",
+          "Two selected UGC deals belong to the same creator — a creator can hold only one UGC deal in a group.",
       },
       { status: 409 },
     );
@@ -260,7 +260,7 @@ export async function POST(req: NextRequest) {
     const isStandaloneMaster = target.isMaster && target.brandId === null;
     if (!isBrandLinkedMaster && !isStandaloneMaster) {
       return NextResponse.json(
-        { error: "Target must be an active master campaign." },
+        { error: "Target must be an active master UGC deal." },
         { status: 400 },
       );
     }
@@ -314,7 +314,7 @@ export async function POST(req: NextRequest) {
             skipped.push({
               campaignId: c.id,
               ownerName,
-              reason: `Owner already has a campaign under "${target.name}"; this duplicate has ${accountCount} account(s) and ${postCount} post(s) — move manually (accounts are limited to one per platform).`,
+              reason: `Owner already has a UGC deal under "${target.name}"; this duplicate has ${accountCount} account(s) and ${postCount} post(s) — move manually (accounts are limited to one per platform).`,
             });
           }
           continue;
@@ -430,7 +430,7 @@ export async function POST(req: NextRequest) {
       .join(", ");
     return NextResponse.json(
       {
-        error: `These creators already have another campaign named "${name}": ${who}. Pick a different master name.`,
+        error: `These creators already have another UGC deal named "${name}": ${who}. Pick a different master name.`,
       },
       { status: 409 },
     );

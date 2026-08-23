@@ -527,7 +527,7 @@ export async function finishJoinOpenCampaign(
         return {
           kind: "fail",
           code: "NOT_CREATOR",
-          message: "Only creator accounts can join a brand campaign.",
+          message: "Only creator accounts can join a brand UGC deal.",
         };
       }
 
@@ -552,7 +552,7 @@ export async function finishJoinOpenCampaign(
         return {
           kind: "fail",
           code: "MASTER_NOT_FOUND",
-          message: "This campaign is not open for joining.",
+          message: "This UGC deal is not open for joining.",
         };
       }
 
@@ -580,7 +580,7 @@ export async function finishJoinOpenCampaign(
           kind: "fail",
           code: "OWN_CAMPAIGN",
           message:
-            "This campaign belongs to your brand — it's already yours. Manage it from your brand's campaigns instead of joining it.",
+            "This UGC deal belongs to your brand — it's already yours. Manage it from your brand's UGC deals instead of joining it.",
         };
       }
 
@@ -671,7 +671,7 @@ export async function finishJoinOpenCampaign(
             kind: "fail",
             code: "NAME_CONFLICT",
             message:
-              "You already have a campaign with this name that you own as a master campaign. Rename this join first, then join.",
+              "You already have a UGC deal with this name that you own as a master UGC deal. Rename this join first, then join.",
           };
         }
         // Legacy rule (join-campaign.ts:161-167): a same-name row already linked
@@ -681,7 +681,7 @@ export async function finishJoinOpenCampaign(
             kind: "fail",
             code: "NAME_CONFLICT",
             message:
-              "You already have a campaign with this name linked to another brand. Rename it first, then join.",
+              "You already have a UGC deal with this name linked to another brand. Rename it first, then join.",
           };
         }
         // Legacy rule (join-campaign.ts:172-182): same brand, but the row is
@@ -692,7 +692,7 @@ export async function finishJoinOpenCampaign(
             kind: "fail",
             code: "NAME_CONFLICT",
             message:
-              "You already have a campaign with this name in another campaign group. Rename it first, then join.",
+              "You already have a UGC deal with this name in another UGC deal group. Rename it first, then join.",
           };
         }
         // Defensive backstop: a genuine replica of THIS master is already returned
@@ -752,7 +752,7 @@ export async function finishJoinOpenCampaign(
         return {
           kind: "fail",
           code: "PLAN_CAP",
-          message: planCheck.reason ?? "Campaign limit reached.",
+          message: planCheck.reason ?? "UGC Deal limit reached.",
         };
       }
       const campaign = await tx.campaign.create({ data });

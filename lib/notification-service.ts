@@ -481,8 +481,8 @@ export async function notifyCampaignPayUpdated(params: {
   orgId?: string;
 }): Promise<void> {
   const day = Math.floor((params.now ?? new Date()).getTime() / DAY_MS);
-  const title = "Campaign pay terms updated";
-  const body = `The pay terms for "${params.campaignName}" were updated. Open the campaign to review your earnings terms.`;
+  const title = "UGC Deal pay terms updated";
+  const body = `The pay terms for "${params.campaignName}" were updated. Open the UGC deal to review your earnings terms.`;
   const linkUrl = "/campaigns";
   const type = "CAMPAIGN_PAY_UPDATED";
   for (const r of params.recipients) {
@@ -510,7 +510,7 @@ export async function notifyCampaignRetired(params: {
   /** The campaign's owning brand/community id — scopes the Discord auto-ping. */
   orgId?: string;
 }): Promise<void> {
-  const title = "Campaign retired";
+  const title = "UGC Deal retired";
   const body = `"${params.campaignName}" has been retired. Your existing posts, views and earnings stay intact, but it's no longer accepting new posts.`;
   const linkUrl = "/campaigns";
   const type = "CAMPAIGN_RETIRED";

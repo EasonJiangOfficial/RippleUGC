@@ -482,7 +482,7 @@ describe("DashboardPage — page-level analytics range selector", () => {
   it("the Views-by-Campaign card's own 7d/30d/90d selector is GONE; All time fetches its widest range=90 grid", async () => {
     render(<DashboardPage />);
     await waitFor(() =>
-      expect(screen.getByText("Views by Campaign")).toBeTruthy(),
+      expect(screen.getByText("Views by UGC Deal")).toBeTruthy(),
     );
     expect(screen.queryByText("7d")).toBeNull();
     expect(screen.queryByText("30d")).toBeNull();
@@ -771,7 +771,7 @@ describe("DashboardPage — layout restructure (owner: 'there are still these we
   it("gives Views by Campaign and Posting consistency their own full-width rows — the old 5-col Charts Row grid and its col-span stacks are gone", async () => {
     const { container } = render(<DashboardPage />);
     await waitFor(() =>
-      expect(screen.getByText("Views by Campaign")).toBeTruthy(),
+      expect(screen.getByText("Views by UGC Deal")).toBeTruthy(),
     );
 
     expect(container.querySelector(".lg\\:grid-cols-5")).toBeNull();

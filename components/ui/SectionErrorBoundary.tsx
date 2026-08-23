@@ -93,7 +93,7 @@ export class SectionErrorBoundary extends React.Component<
       >
         <p className="text-sm text-themed">
           We couldn&apos;t show {this.props.label}. Nothing was lost — your
-          posts and campaigns are safe, and the rest of this page still works.
+          posts and UGC deals are safe, and the rest of this page still works.
         </p>
         <button
           type="button"

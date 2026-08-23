@@ -186,7 +186,7 @@ describe("InspirationPickerPanel — campaign tab", () => {
     await waitFor(() =>
       expect(calls((u) => u.includes("/api/inspiration/videos")).length).toBeGreaterThan(0),
     );
-    expect(screen.queryByRole("tab", { name: /this campaign/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /this UGC deal/i })).not.toBeInTheDocument();
     expect(calls((u) => u.includes(`/api/campaigns/${CAMPAIGN_ID}/inspiration`))).toHaveLength(0);
   });
 
@@ -202,7 +202,7 @@ describe("InspirationPickerPanel — campaign tab", () => {
         />,
       ),
     );
-    expect(screen.getByRole("tab", { name: /this campaign/i })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /this UGC deal/i })).toBeInTheDocument();
     // Card loaded from the campaign inspiration fetch.
     expect(
       await screen.findByRole("button", { name: /preview great hook/i }),

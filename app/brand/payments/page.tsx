@@ -2570,7 +2570,7 @@ export default function BrandCreatorPaymentsPage() {
                           Creator
                         </th>
                         <th className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide">
-                          Campaign
+                          UGC Deal
                         </th>
                         <th className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide">
                           Amount
@@ -2672,7 +2672,7 @@ export default function BrandCreatorPaymentsPage() {
                               )}
                             </td>
                             <td className="px-4 py-3 text-sm text-themed-muted">
-                              {row.campaign?.name ?? "Deleted campaign"}
+                              {row.campaign?.name ?? "Deleted UGC deal"}
                             </td>
                             <td className="px-4 py-3 text-sm">
                               <span className="font-semibold text-themed tabular-nums">
@@ -2774,14 +2774,14 @@ export default function BrandCreatorPaymentsPage() {
         <div className="space-y-4">
           <div>
             <label className="block text-xs font-medium text-themed-muted mb-1.5">
-              Campaign
+              UGC Deal
             </label>
             <select
               value={newCampaignId}
               onChange={(e) => setNewCampaignId(e.target.value)}
               className="glass-input w-full px-4 py-2.5 text-sm rounded-md"
             >
-              <option value="">Select campaign...</option>
+              <option value="">Select UGC deal...</option>
               {campaigns.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
@@ -2790,7 +2790,7 @@ export default function BrandCreatorPaymentsPage() {
             </select>
             {showAutoCycleHelper && (
               <p className="mt-1.5 text-xs text-themed-dim">
-                Cycles are created automatically for this campaign; manual
+                Cycles are created automatically for this UGC deal; manual
                 cycles are for one-off windows.
               </p>
             )}

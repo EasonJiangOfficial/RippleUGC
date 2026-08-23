@@ -685,7 +685,7 @@ export function CreatorSettingsSections() {
           <div className="min-w-0">
             <p className="text-sm font-medium text-themed">Replay Setup Guide</p>
             <p className="text-xs text-themed-muted mt-0.5">
-              Walk through the guided campaign setup again.
+              Walk through the guided UGC deal setup again.
             </p>
           </div>
           <Button
@@ -794,7 +794,7 @@ export function CreatorSettingsSections() {
             <p className="text-2xl font-bold text-themed">
               {profile?._count.campaigns ?? 0}
             </p>
-            <p className="text-xs text-themed-dim mt-1">Campaigns</p>
+            <p className="text-xs text-themed-dim mt-1">UGC Deals</p>
           </div>
           <div className="glass-input rounded-xl p-4 text-center">
             <p className="text-2xl font-bold text-themed">

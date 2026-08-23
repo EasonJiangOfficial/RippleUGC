@@ -46,12 +46,12 @@ export function FirstRunChecklist({
 }: FirstRunChecklistProps) {
   const steps = [
     {
-      label: "Set up a campaign",
+      label: "Set up a UGC deal",
       done: hasCampaign,
       action: (
         <Link href="/campaigns">
           <Button type="button" variant="primary" size="sm">
-            Set up a campaign
+            Set up a UGC deal
           </Button>
         </Link>
       ),

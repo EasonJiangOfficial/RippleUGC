@@ -90,7 +90,7 @@ export async function GET(
   });
 
   if (!campaign) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
   // Impersonation scope (TENANT-BOUND) — evaluated IMMEDIATELY after existence
@@ -109,7 +109,7 @@ export async function GET(
     acting.impersonating &&
     !(await sessionControlsCampaign(acting.scopeOrgId!, campaign))
   ) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
   // 3. AUTHZ — the caller must be a legitimate participant in THIS campaign.
@@ -128,7 +128,7 @@ export async function GET(
   }
   if (!isParticipant) {
     return NextResponse.json(
-      { error: "You are not a participant in this campaign" },
+      { error: "You are not a participant in this UGC deal" },
       { status: 403 },
     );
   }

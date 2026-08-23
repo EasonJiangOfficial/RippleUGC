@@ -113,7 +113,7 @@ export function formatUSD(amount: number): string {
 }
 
 function campaignLabel(count: number): string {
-  return count === 1 ? "1 campaign" : `${count} campaigns`;
+  return count === 1 ? "1 UGC deal" : `${count} UGC deals`;
 }
 
 /** Short taglines shown under plan names on decide + landing surfaces. */

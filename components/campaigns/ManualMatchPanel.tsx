@@ -1753,7 +1753,7 @@ function PlaceholderSlot({
                     irrelevant
                       ? "Marked irrelevant. Undo the flag before matching"
                       : offCampaign
-                        ? "Not on your campaign, so it can't join your matches"
+                        ? "Not on your UGC deal, so it can't join your matches"
                         : undefined
                   }
                   onClick={async () => {
@@ -2256,9 +2256,9 @@ function OffCampaignBadge() {
   return (
     <span
       className="inline-flex items-center rounded-full bg-[var(--surface-secondary)] px-1.5 py-0.5 text-[9px] font-medium text-themed-dim shrink-0"
-      title="This video is on the creator's personal / unattached account, not one of your campaign's accounts, so it isn't counted toward their pay."
+      title="This video is on the creator's personal / unattached account, not one of your UGC deal's accounts, so it isn't counted toward their pay."
     >
-      Not on your campaign, not counted for pay
+      Not on your UGC deal, not counted for pay
     </span>
   );
 }

@@ -55,14 +55,14 @@ export function StepBasics({ onCreated }: StepBasicsProps) {
         const msg =
           typeof (data as { error?: unknown })?.error === "string"
             ? (data as { error: string }).error
-            : "Failed to create campaign";
+            : "Failed to create UGC deal";
         throw new Error(msg);
       }
       const campaign = parseWizardCampaign(data);
       if (!campaign) throw new Error("Unexpected response. Please try again");
       onCreated(campaign);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create campaign");
+      setError(err instanceof Error ? err.message : "Failed to create UGC deal");
     } finally {
       setCreating(false);
     }
@@ -73,8 +73,8 @@ export function StepBasics({ onCreated }: StepBasicsProps) {
       <StepHeading
         icon={Folders}
         kicker="Step 1"
-        title="Create your campaign"
-        sub="A campaign groups everything for one content project: accounts, scheduled posts, views, and earnings. Give it a name and color; you'll set up the rest over the next few screens."
+        title="Create your UGC deal"
+        sub="A UGC deal groups everything for one content project: accounts, scheduled posts, views, and earnings. Give it a name and color; you'll set up the rest over the next few screens."
       />
 
       <motion.div variants={stepItemVariants}>
@@ -84,7 +84,7 @@ export function StepBasics({ onCreated }: StepBasicsProps) {
               htmlFor="create-campaign-name"
               className="block text-sm font-medium text-themed-muted mb-2"
             >
-              Campaign name
+              UGC Deal name
             </label>
             <input
               id="create-campaign-name"
@@ -131,7 +131,7 @@ export function StepBasics({ onCreated }: StepBasicsProps) {
       <StepError message={error} />
 
       <StepActions
-        primaryLabel="Create campaign"
+        primaryLabel="Create UGC deal"
         onPrimary={() => void handleCreate()}
         primaryDisabled={name.trim().length === 0}
         loading={creating}

@@ -271,7 +271,7 @@ export function CampaignStatsCard({ campaignId }: CampaignStatsCardProps) {
         transition={{ duration: 0.3 }}
       >
         <h2 className="text-sm font-semibold text-themed mb-4">
-          Campaign performance
+          UGC Deal performance
         </h2>
 
         {isLoading ? (

@@ -93,7 +93,7 @@ export async function GET(req: NextRequest) {
     });
 
     if (!campaign || campaign.brandId !== brandId) {
-      return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+      return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
     }
 
     const posts = await prisma.scheduledPost.findMany({

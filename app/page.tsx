@@ -153,7 +153,7 @@ const SMALL_FEATURES = [
   {
     icon: BarChart3,
     title: "Earnings and view tracking",
-    desc: "Base pay plus view bonuses, per video and per campaign, exportable to CSV whenever you want.",
+    desc: "Base pay plus view bonuses, per video and per UGC deal, exportable to CSV whenever you want.",
   },
 ];
 
@@ -1079,14 +1079,14 @@ export default function LandingPage() {
               eyebrow="Earnings"
               title="Track every dollar you earn."
             >
-              See exactly what you have made: per video, per campaign, per
+              See exactly what you have made: per video, per UGC deal, per
               month. RippleUGC works out base pay plus view bonuses on its own,
               so you always know what you are owed.
             </SectionHeading>
             <BulletList
               items={[
                 "Base pay and view bonus tracked per video",
-                "Filter by campaign, time period or platform",
+                "Filter by UGC deal, time period or platform",
                 "Export your earnings to CSV whenever you want",
               ]}
             />
@@ -1102,7 +1102,7 @@ export default function LandingPage() {
               eyebrow="Auto-schedule"
               title="Drop videos in Drive. We take it from there."
             >
-              Connect a Google Drive folder to any campaign. Every time you add
+              Connect a Google Drive folder to any UGC deal. Every time you add
               a video, RippleUGC finds it, uploads it and schedules it across
               your accounts, spaced to your daily posting target.
             </SectionHeading>
@@ -1110,7 +1110,7 @@ export default function LandingPage() {
               items={[
                 "Finds new videos every 2 minutes",
                 "Smart spacing based on your daily post target",
-                "Uses the filename as the caption, plus campaign hashtags",
+                "Uses the filename as the caption, plus UGC deal hashtags",
                 "Works with personal and shared Drive folders",
               ]}
             />
@@ -1345,7 +1345,7 @@ export default function LandingPage() {
               Custom pricing
             </h3>
             <p className="mt-2 max-w-[620px] text-[13px] leading-[1.6] text-[var(--text-muted)]">
-              Per-seat pricing for your team: campaign management, creator
+              Per-seat pricing for your team: UGC deal management, creator
               payments, content approval, an analytics dashboard, pay cycles,
               team management, leaderboards and content briefs.
             </p>

@@ -124,7 +124,7 @@ export default function IconIdentityPage() {
             <StatCard meaning="people" icon={Users} label="Creators" value="38" />
             <StatCard meaning="content" icon={Video} label="Clips" value="212" />
             <StatCard meaning="idea" icon={Sparkles} label="Inspiration" value="47" />
-            <StatCard meaning="brand" icon={Building2} label="Campaigns" value="6" />
+            <StatCard meaning="brand" icon={Building2} label="UGC Deals" value="6" />
             <StatCard meaning="money" icon={Wallet} label="Balance" value="$1,140" />
           </div>
         </section>

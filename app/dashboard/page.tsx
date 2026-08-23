@@ -957,7 +957,7 @@ export default function DashboardPage() {
               renders the endpoint's widest 90d grid (see the route doc). */}
           <div className="mb-4 flex items-center justify-between">
             <h2 className="text-body-sm font-medium text-themed">
-              Views by Campaign
+              Views by UGC Deal
             </h2>
           </div>
           {campaignViewData &&
@@ -984,14 +984,14 @@ export default function DashboardPage() {
             <div className="flex flex-col items-center justify-center gap-2 py-8 text-center">
               <Folders className="h-6 w-6 text-themed-dim" aria-hidden="true" />
               <p className="text-body-sm font-medium text-themed">
-                No campaign data yet
+                No UGC deal data yet
               </p>
               <p className="max-w-xs text-caption leading-relaxed text-themed-muted">
-                Views land here once a campaign of yours has published posts.
+                Views land here once a UGC deal of yours has published posts.
               </p>
               <Link href="/campaigns" className="mt-1">
                 <Button variant="primary" size="sm">
-                  Create a campaign
+                  Create a UGC deal
                 </Button>
               </Link>
             </div>

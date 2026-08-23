@@ -150,8 +150,8 @@ export function CampaignFeedbackFeed({ campaignId }: { campaignId: string }) {
   const brandSponsored = data.isBrandSponsored !== false;
   const feedbackLabel = brandSponsored ? "Brand feedback" : "Ripple team feedback";
   const emptyLabel = brandSponsored
-    ? "No brand feedback yet. When the brand leaves feedback on a submission, it shows up here for the whole campaign."
-    : "No feedback yet. When the Ripple team leaves feedback on a submission, it shows up here for the whole campaign.";
+    ? "No brand feedback yet. When the brand leaves feedback on a submission, it shows up here for the whole UGC deal."
+    : "No feedback yet. When the Ripple team leaves feedback on a submission, it shows up here for the whole UGC deal.";
 
   return (
     <motion.div
@@ -173,7 +173,7 @@ export function CampaignFeedbackFeed({ campaignId }: { campaignId: string }) {
             {feedbackLabel}
           </h3>
           <p className="text-xs text-themed-dim mt-0.5">
-            Recent feedback across this campaign, shared so everyone can learn
+            Recent feedback across this UGC deal, shared so everyone can learn
             from it
           </p>
         </div>

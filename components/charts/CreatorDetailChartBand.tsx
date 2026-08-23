@@ -246,7 +246,7 @@ function MonthlyEarningsCard({
         <ChartEmpty
           icon={BarChart3}
           message="No earnings in the last 12 months"
-          hint="This creator has not accrued anything in these months. Either they have not published on a paid campaign, or the campaign has no pay rate set."
+          hint="This creator has not accrued anything in these months. Either they have not published on a paid UGC deal, or the UGC deal has no pay rate set."
         />
       ) : (
         <ResponsiveContainer width="100%" height="100%">

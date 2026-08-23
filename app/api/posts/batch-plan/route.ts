@@ -196,7 +196,7 @@ export async function POST(req: NextRequest) {
       // enumeration signal). Mirrors POST /api/posts/draft.
       if (!campaign || isOrgRootBrandCampaign(campaign)) {
         return NextResponse.json(
-          { error: "Campaign not found or is archived" },
+          { error: "UGC Deal not found or is archived" },
           { status: 404 },
         );
       }

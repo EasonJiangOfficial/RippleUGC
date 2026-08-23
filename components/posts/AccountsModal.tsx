@@ -157,10 +157,10 @@ export function AccountsModal({
           <div className="rounded-2xl surface-card p-8 text-center">
             <Lock className="mx-auto mb-3 h-8 w-8 text-themed-dim" />
             <h3 className="text-sm font-semibold text-themed">
-              Connect accounts after your campaign
+              Connect accounts after your UGC deal
             </h3>
             <p className="mt-2 text-sm text-themed-muted">
-              Set up a campaign first, then link Instagram, TikTok, or YouTube
+              Set up a UGC deal first, then link Instagram, TikTok, or YouTube
               here.
             </p>
             <Link

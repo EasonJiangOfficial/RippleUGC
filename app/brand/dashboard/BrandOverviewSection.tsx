@@ -639,7 +639,7 @@ export function BrandOverviewSection({
             Overview
           </p>
           <h2 className="text-body-sm text-themed">
-            {isCommunity ? "Community at a glance" : "Campaign at a glance"}
+            {isCommunity ? "Community at a glance" : "UGC Deal at a glance"}
           </h2>
         </div>
         <div className="ml-auto shrink-0">{selector}</div>

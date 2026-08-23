@@ -290,7 +290,7 @@ function CreatorCitationCard({
             <Badge
               variant="default"
               className="!px-2 !py-0 !text-[10px] max-w-full min-w-0 gap-1 border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] text-[var(--link)]"
-              title={`Attached to the ${citation.campaignName} campaign`}
+              title={`Attached to the ${citation.campaignName} UGC deal`}
             >
               <Megaphone className="h-2.5 w-2.5 shrink-0" />
               <span className="truncate">{citation.campaignName}</span>

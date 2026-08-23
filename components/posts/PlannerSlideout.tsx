@@ -3796,7 +3796,7 @@ export function PlannerSlideout({
           (!campaignId || postableCampaigns.length > 1) ? (
             <div>
               <label className="block text-sm font-medium text-themed-muted mb-2">
-                Campaign
+                UGC Deal
               </label>
               <Select
                 value={selectedCampaignId || undefined}
@@ -3815,7 +3815,7 @@ export function PlannerSlideout({
                 }}
               >
                 <SelectTrigger className="w-full max-w-full">
-                  <SelectValue placeholder="Select a campaign">
+                  <SelectValue placeholder="Select a UGC deal">
                     {selectedCampaignId && (
                       <span className="flex items-center gap-2 min-w-0">
                         <span
@@ -3842,7 +3842,7 @@ export function PlannerSlideout({
                 </SelectContent>
               </Select>
               {!selectedCampaignId && (
-                <p className="text-xs text-[var(--color-warning)] mt-2">Select a campaign to continue</p>
+                <p className="text-xs text-[var(--color-warning)] mt-2">Select a UGC deal to continue</p>
               )}
             </div>
           ) : campaignId ? (
@@ -3858,7 +3858,7 @@ export function PlannerSlideout({
                 {campaignName}
               </Badge>
               <p className="text-xs text-themed-dim mt-2">
-                No other campaigns available to switch to
+                No other UGC deals available to switch to
               </p>
             </div>
           ) : null}

@@ -53,7 +53,7 @@ const PANELS: readonly Panel[] = [
   {
     label: "ledger",
     title: "You watch the numbers",
-    body: "Views, posts and earnings, per video, per campaign, per month, in one dashboard you check once.",
+    body: "Views, posts and earnings, per video, per UGC deal, per month, in one dashboard you check once.",
     variant: "chart",
     canvasLabel: "An area chart line rising from left to right",
   },

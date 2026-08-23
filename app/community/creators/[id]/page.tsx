@@ -430,7 +430,7 @@ export default function CommunityCreatorDetailPage({
         <GlassCard>
           <SectionHeader
             icon={Building2}
-            title="Brands & Campaigns"
+            title="Brands & UGC Deals"
             iconColor="text-[var(--color-warning)]"
           />
           <div className="space-y-4">
@@ -456,7 +456,7 @@ export default function CommunityCreatorDetailPage({
             </div>
             <div>
               <p className="text-xs text-themed-dim uppercase tracking-wide mb-2">
-                Campaigns ({creator.campaigns.length})
+                UGC Deals ({creator.campaigns.length})
               </p>
               {creator.campaigns.length > 0 ? (
                 <div className="flex flex-wrap gap-2">
@@ -470,7 +470,7 @@ export default function CommunityCreatorDetailPage({
                   ))}
                 </div>
               ) : (
-                <p className="text-sm text-themed-dim">No campaigns yet.</p>
+                <p className="text-sm text-themed-dim">No UGC deals yet.</p>
               )}
             </div>
           </div>

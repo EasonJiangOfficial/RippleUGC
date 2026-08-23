@@ -171,7 +171,7 @@ async function renderPage(campaign: Record<string, unknown>, extra?: Parameters<
 }
 
 function mark() {
-  return screen.getByRole("button", { name: /change campaign image or color/i });
+  return screen.getByRole("button", { name: /change UGC deal image or color/i });
 }
 
 beforeEach(() => {
@@ -277,7 +277,7 @@ describe("campaign mark — image with a colour fallback", () => {
       return undefined;
     });
 
-    const marks = screen.getAllByRole("button", { name: /change campaign image or color/i });
+    const marks = screen.getAllByRole("button", { name: /change UGC deal image or color/i });
     const target = marks[marks.length - 1];
     fireEvent.click(target);
     fireEvent.click(screen.getByText(/remove image/i));

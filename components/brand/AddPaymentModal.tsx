@@ -124,7 +124,7 @@ export function AddPaymentModal({
       return;
     }
     if (!campaignId) {
-      toast.error("Select a campaign");
+      toast.error("Select a UGC deal");
       return;
     }
     if (!amount || Number.isNaN(parsedAmount) || parsedAmount <= 0) {
@@ -202,15 +202,15 @@ export function AddPaymentModal({
 
         <div>
           <label className="block text-xs font-medium text-themed-muted mb-1.5">
-            Campaign
+            UGC Deal
           </label>
           <select
             value={campaignId}
             onChange={(e) => setCampaignId(e.target.value)}
             className="glass-input w-full px-4 py-2.5 text-sm rounded-xl"
-            aria-label="Campaign"
+            aria-label="UGC Deal"
           >
-            <option value="">Select campaign...</option>
+            <option value="">Select UGC deal...</option>
             {campaigns.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}

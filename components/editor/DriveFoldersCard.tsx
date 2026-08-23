@@ -217,7 +217,7 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
 
       {configs.length === 0 ? (
         <p className="text-sm text-themed-muted">
-          This creator has no Drive-watched campaigns yet.
+          This creator has no Drive-watched UGC deals yet.
         </p>
       ) : (
         <div className="space-y-6">

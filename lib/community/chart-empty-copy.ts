@@ -115,7 +115,7 @@ function idleCopy(
       return {
         cause: "idle",
         message: "These posts have not earned yet",
-        hint: `You published ${posted} in the ${span}. None of that is on a paid campaign rate yet, so this is about the pay setup and not the dates.`,
+        hint: `You published ${posted} in the ${span}. None of that is on a paid UGC deal rate yet, so this is about the pay setup and not the dates.`,
       };
     case "views":
       return {

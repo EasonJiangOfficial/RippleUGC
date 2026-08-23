@@ -206,7 +206,7 @@ export async function POST(req: NextRequest) {
     }
     if (brand.orgType === "COMMUNITY") {
       return NextResponse.json(
-        { error: "Community orgs can't own campaigns." },
+        { error: "Community orgs can't own UGC deals." },
         { status: 400 },
       );
     }
@@ -226,7 +226,7 @@ export async function POST(req: NextRequest) {
   });
   if (dup) {
     return NextResponse.json(
-      { error: "There is already an active campaign with that name." },
+      { error: "There is already an active UGC deal with that name." },
       { status: 409 },
     );
   }

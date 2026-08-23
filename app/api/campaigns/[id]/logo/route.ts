@@ -25,7 +25,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
     select: { logo: true },
   });
   if (!campaign?.logo) {
-    return NextResponse.json({ error: "No campaign logo" }, { status: 404 });
+    return NextResponse.json({ error: "No UGC deal logo" }, { status: 404 });
   }
   if (campaign.logo.startsWith("http://") || campaign.logo.startsWith("https://")) {
     return NextResponse.redirect(campaign.logo);
@@ -73,7 +73,7 @@ async function requireSelfServeCampaign(id: string, userId: string) {
     return {
       campaign: null,
       error: NextResponse.json(
-        { error: "This campaign's image is set by the program that owns it." },
+        { error: "This UGC deal's image is set by the program that owns it." },
         { status: 403 },
       ),
     };

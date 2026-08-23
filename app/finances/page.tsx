@@ -307,7 +307,7 @@ function ProjectionBySummary({
     <Card className="p-5">
       <h2 className="text-lg font-semibold text-themed mb-1 flex items-center gap-2">
         <MeaningIcon meaning="performance" icon={TrendingUp} className="w-5 h-5" />
-        Projected by Campaign
+        Projected by UGC Deal
       </h2>
       <p className="text-xs text-themed-dim mb-4">
         Projection: max posts × base pay for the selected period. Display only.
@@ -365,7 +365,7 @@ function BrandEarningsSummary({
     <Card className="p-5">
       <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
         <MeaningIcon meaning="money" icon={DollarSign} className="w-5 h-5" />
-        Earnings by Campaign
+        Earnings by UGC Deal
       </h2>
       <div className="space-y-3">
         {brandSummaries.map((s) => (
@@ -816,7 +816,7 @@ export default function FinancesPage() {
 
   const selectedCampaignName = campaignFilter
     ? data.campaigns.find((c) => c.id === campaignFilter)?.name ?? "Unknown"
-    : "All Campaigns";
+    : "All UGC Deals";
 
   const selectedTimeName = timePeriod === "custom" && (customStart || customEnd)
     ? `${customStart ? format(new Date(customStart), "MMM d") : "..."} to ${customEnd ? format(new Date(customEnd), "MMM d") : "..."}`
@@ -867,7 +867,7 @@ export default function FinancesPage() {
           <h1 className="text-2xl font-bold text-themed">
             Finances
           </h1>
-          <p className="mt-2 text-themed-muted">Track your earnings across campaigns.</p>
+          <p className="mt-2 text-themed-muted">Track your earnings across UGC deals.</p>
         </div>
         <div className="flex items-center gap-2">
           <Button variant="secondary" size="sm" onClick={handleRefreshViews} isLoading={isRefreshing} disabled={isRefreshing}>
@@ -1015,7 +1015,7 @@ export default function FinancesPage() {
                   !campaignFilter ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]" : "text-themed hover:bg-black/5 dark:hover:bg-white/5"
                 }`}
               >
-                All Campaigns
+                All UGC Deals
               </button>
               {data.campaigns.map((c) => (
                 <button
@@ -1181,7 +1181,7 @@ export default function FinancesPage() {
               onClick={() => runBulkAction("default")}
               disabled={isBulkApplying}
               isLoading={isBulkApplying}
-              title="Reset selected payments to the campaign-computed amount and clear any custom override"
+              title="Reset selected payments to the UGC deal-computed amount and clear any custom override"
             >
               <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
               Use default pay
@@ -1234,7 +1234,7 @@ export default function FinancesPage() {
         <Card className="p-12 text-center">
           <DollarSign className="w-12 h-12 mx-auto mb-4 text-themed-dim" />
           <p className="text-lg text-themed-dim">No earnings yet.</p>
-          <p className="text-sm text-themed-dim mt-1">Videos posted on accounts linked to campaigns with payment settings will show here.</p>
+          <p className="text-sm text-themed-dim mt-1">Videos posted on accounts linked to UGC deals with payment settings will show here.</p>
         </Card>
       ) : (
         <Card className="overflow-hidden">
@@ -1297,7 +1297,7 @@ export default function FinancesPage() {
                   </th>
                   <th className="hidden text-left px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Date</th>
                   <th className="hidden text-left px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Video</th>
-                  <th className="hidden text-left px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Campaign</th>
+                  <th className="hidden text-left px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">UGC Deal</th>
                   <th className="hidden text-right px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Views</th>
                   <th className="hidden text-right px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Base</th>
                   <th className="hidden text-right px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Tier / Bonus</th>

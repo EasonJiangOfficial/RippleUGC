@@ -55,7 +55,7 @@ describe("chartEmptyCopy", () => {
     expect(copy.message).toBe("These posts have not earned yet");
     // Points at the pay setup, not at the dates.
     expect(copy.hint).toContain("3 posts");
-    expect(copy.hint).toContain("paid campaign rate");
+    expect(copy.hint).toContain("paid UGC deal rate");
     expect(copy.hint).toContain("and not the dates");
   });
 

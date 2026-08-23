@@ -254,7 +254,7 @@ describe("neither the one-campaign nor the no-campaign creator is trapped", () =
     // Straight to the real first decision — a step with a single option is
     // friction, not a decision.
     expect(stepHeading()).toBe("Start from a reference");
-    expect(screen.queryByRole("radiogroup", { name: "Campaign" })).toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "UGC Deal" })).toBeNull();
     // ⚠️ 1/5 SINCE 2026-08-23, not 1/4. The Plan path gained an optional
     // finished-video step, so the rail and the counter had to move with it on
     // EVERY branch. Pinned exactly, because a stale counter is the defect.
@@ -273,7 +273,7 @@ describe("neither the one-campaign nor the no-campaign creator is trapped", () =
     await choosePath(user, "Plan");
 
     expect(stepHeading()).toBe("Start from a reference");
-    expect(screen.queryByRole("radiogroup", { name: "Campaign" })).toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "UGC Deal" })).toBeNull();
     // Blocked by nothing at all here — a first step with no options would be
     // a dead end, so there isn't one.
     expect(continueButton().hasAttribute("disabled")).toBe(false);
@@ -378,8 +378,8 @@ describe("the platforms step keeps the accounts and loses the campaign control",
     expect(screen.getByRole("button", { name: /@sunnyhaul/ })).toBeTruthy();
     // The control that used to live here.
     expect(screen.queryByRole("combobox")).toBeNull();
-    expect(screen.queryByRole("radiogroup", { name: "Campaign" })).toBeNull();
-    expect(screen.queryByLabelText("Campaign")).toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "UGC Deal" })).toBeNull();
+    expect(screen.queryByLabelText("UGC Deal")).toBeNull();
   });
 
   it("scopes the account list to the campaign picked in step ①", async () => {

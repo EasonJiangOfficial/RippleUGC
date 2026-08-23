@@ -894,7 +894,7 @@ describe("per-video UGC deal, end to end", () => {
     // Blank means "each video uses its own deal's hashtags", and the step says so.
     expect((screen.getByLabelText("Hashtags") as HTMLInputElement).value).toBe("");
     expect(document.body.textContent).toContain(
-      "Leave it blank and each video uses its own campaign's hashtags.",
+      "Leave it blank and each video uses its own UGC deal's hashtags.",
     );
     await user.click(advance()); // -> platforms
     // The union across the deals in use, each labelled with whose it is.

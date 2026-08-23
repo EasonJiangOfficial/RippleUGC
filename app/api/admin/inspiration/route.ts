@@ -395,7 +395,7 @@ export async function DELETE(req: NextRequest) {
   );
 
   return NextResponse.json({
-    message: `Cleaned up ${deletedCreators.count} broken creator records and ${deletedSourcesCount} orphaned campaign links`,
+    message: `Cleaned up ${deletedCreators.count} broken creator records and ${deletedSourcesCount} orphaned UGC deal links`,
     deletedCreators: deletedCreators.count,
     deletedSources: deletedSourcesCount,
     details: brokenCreators.map((c) => ({

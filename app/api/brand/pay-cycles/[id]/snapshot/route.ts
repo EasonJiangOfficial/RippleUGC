@@ -280,7 +280,7 @@ export async function POST(
         if ((next && captureTime.getTime() >= next.periodEnd.getTime()) || laterSiblings > 0) {
           throw new CaptureError(
             409,
-            "This isn't the campaign's most recent pay cycle, so extending it would overlap a later cycle. Snapshot the latest ended cycle instead.",
+            "This isn't the UGC deal's most recent pay cycle, so extending it would overlap a later cycle. Snapshot the latest ended cycle instead.",
           );
         }
 

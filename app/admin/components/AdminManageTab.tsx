@@ -101,7 +101,7 @@ export default function AdminManageTab({
                   <Badge variant="default">
                     {community ? "Community" : "Brand"}
                   </Badge>
-                  <span className="text-xs text-themed-dim"><span className="font-mono tabular-nums">{b.campaignCount}</span> campaign{b.campaignCount !== 1 ? "s" : ""}</span>
+                  <span className="text-xs text-themed-dim"><span className="font-mono tabular-nums">{b.campaignCount}</span> UGC deal{b.campaignCount !== 1 ? "s" : ""}</span>
                 </div>
                 <span className="text-xs text-themed-dim">{b.email}</span>
               </div>

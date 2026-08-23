@@ -275,7 +275,7 @@ export function MemberDashboardVisibilityCard({
             data-testid="member-blocks-inert-note"
             className="rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-xs text-themed-muted"
           >
-            Your creators reach you through a campaign, which has its own
+            Your creators reach you through a UGC deal, which has its own
             leaderboard — there is no member view into a brand yet. These
             settings save, but they take effect only on a community.
           </p>

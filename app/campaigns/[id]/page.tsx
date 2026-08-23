@@ -691,7 +691,7 @@ export default function CampaignDetailPage() {
           setBoundElsewhere((prev) => ({
             ...prev,
             [P]: {
-              campaignName: seeded.campaignName ?? "another campaign",
+              campaignName: seeded.campaignName ?? "another UGC deal",
               reason: seeded.reason ?? "bound_elsewhere",
             },
           }));
@@ -963,7 +963,7 @@ export default function CampaignDetailPage() {
             setBoundElsewhere((prev) => ({
               ...prev,
               [P]: {
-                campaignName: be.campaignName ?? "another campaign",
+                campaignName: be.campaignName ?? "another UGC deal",
                 reason: be.reason ?? "bound_elsewhere",
               },
             }));
@@ -1171,7 +1171,7 @@ export default function CampaignDetailPage() {
         setBoundElsewhere((prev) => ({
           ...prev,
           [P]: {
-            campaignName: seeded.campaignName ?? "another campaign",
+            campaignName: seeded.campaignName ?? "another UGC deal",
             reason: seeded.reason ?? "bound_elsewhere",
           },
         }));
@@ -1312,7 +1312,7 @@ export default function CampaignDetailPage() {
     if (!campaign || togglingActive) return;
     if (
       !window.confirm(
-        "Deactivate this campaign? It stops adding new daily planner rows and is hidden from your active surfaces. Your earnings and past posts are kept, and you can reactivate it anytime.",
+        "Deactivate this UGC deal? It stops adding new daily planner rows and is hidden from your active surfaces. Your earnings and past posts are kept, and you can reactivate it anytime.",
       )
     )
       return;
@@ -1321,13 +1321,13 @@ export default function CampaignDetailPage() {
       const res = await fetch(`/api/campaigns/${id}/archive`, { method: "POST" });
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
-        toast.error(d.error ?? "Could not deactivate the campaign.");
+        toast.error(d.error ?? "Could not deactivate the UGC deal.");
         return;
       }
-      toast.success("Campaign deactivated.");
+      toast.success("UGC Deal deactivated.");
       await fetchCampaign();
     } catch {
-      toast.error("Could not deactivate the campaign.");
+      toast.error("Could not deactivate the UGC deal.");
     } finally {
       setTogglingActive(false);
     }
@@ -1343,13 +1343,13 @@ export default function CampaignDetailPage() {
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
         // 409 carries the plan-cap message ("upgrade or archive another first").
-        toast.error(d.error ?? "Could not reactivate the campaign.");
+        toast.error(d.error ?? "Could not reactivate the UGC deal.");
         return;
       }
-      toast.success("Campaign reactivated.");
+      toast.success("UGC Deal reactivated.");
       await fetchCampaign();
     } catch {
-      toast.error("Could not reactivate the campaign.");
+      toast.error("Could not reactivate the UGC deal.");
     } finally {
       setTogglingActive(false);
     }
@@ -1384,7 +1384,7 @@ export default function CampaignDetailPage() {
   const handleSaveName = async () => {
     const next = draftName.trim();
     if (!next) {
-      toast.error("Campaign name can't be empty");
+      toast.error("UGC Deal name can't be empty");
       return;
     }
     if (next === campaign?.name) {
@@ -1402,13 +1402,13 @@ export default function CampaignDetailPage() {
       if (res.ok) {
         setCampaign((prev) => (prev ? { ...prev, name: data.name } : prev));
         setEditingName(false);
-        toast.success("Campaign renamed");
+        toast.success("UGC Deal renamed");
       } else {
-        const msg = typeof data.error === "string" ? data.error : "Failed to rename campaign";
+        const msg = typeof data.error === "string" ? data.error : "Failed to rename UGC deal";
         toast.error(msg);
       }
     } catch {
-      toast.error("Network error: could not rename campaign");
+      toast.error("Network error: could not rename UGC deal");
     } finally {
       setSavingName(false);
     }
@@ -1430,7 +1430,7 @@ export default function CampaignDetailPage() {
       if (res.ok) {
         setCampaign((prev) => (prev ? { ...prev, color: data.color } : prev));
         setColorPickerOpen(false);
-        toast.success("Campaign color updated");
+        toast.success("UGC Deal color updated");
       } else {
         const msg = typeof data.error === "string" ? data.error : "Failed to update color";
         toast.error(msg);
@@ -1477,7 +1477,7 @@ export default function CampaignDetailPage() {
       }
       setCampaign((prev) => (prev ? { ...prev, campaignLogoUrl: data.logoUrl } : prev));
       setColorPickerOpen(false);
-      toast.success("Campaign image updated");
+      toast.success("UGC Deal image updated");
     } catch {
       toast.error("Network error: could not upload the image");
     } finally {
@@ -1496,7 +1496,7 @@ export default function CampaignDetailPage() {
       }
       setCampaign((prev) => (prev ? { ...prev, campaignLogoUrl: null } : prev));
       setColorPickerOpen(false);
-      toast.success("Campaign image removed");
+      toast.success("UGC Deal image removed");
     } catch {
       toast.error("Network error: could not remove the image");
     } finally {
@@ -1598,7 +1598,7 @@ export default function CampaignDetailPage() {
   };
 
   const handleDisconnect = async (accountId: string) => {
-    if (!confirm("Unlink this account from the campaign? The account will remain in your database for easy re-linking.")) return;
+    if (!confirm("Unlink this account from the UGC deal? The account will remain in your database for easy re-linking.")) return;
     setDisconnecting(accountId);
     try {
       const res = await fetch(`/api/campaigns/${campaign!.id}/accounts/${accountId}`, { method: "DELETE" });
@@ -1970,7 +1970,7 @@ export default function CampaignDetailPage() {
       <div>
         <Link href="/campaigns" className="inline-flex items-center gap-1.5 text-sm text-themed-dim hover:text-themed-muted transition-colors mb-4">
           <ChevronLeft className="w-4 h-4" />
-          Campaigns
+          UGC Deals
         </Link>
         <div className="flex items-center gap-4">
           {/* Color accent — click to recolor (self-serve campaigns only;
@@ -2010,8 +2010,8 @@ export default function CampaignDetailPage() {
                 type="button"
                 onClick={() => setColorPickerOpen((o) => !o)}
                 className="relative block h-9 w-9 overflow-hidden rounded-lg border border-themed transition-transform hover:scale-105 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-[var(--background)] focus:ring-[var(--color-primary)]"
-                title="Change campaign image or color"
-                aria-label="Change campaign image or color"
+                title="Change UGC deal image or color"
+                aria-label="Change UGC deal image or color"
               >
                 {/* The uploaded image when there is one, the campaign COLOR
                     when there is not. ImageWithFallback, never a bare <img>:
@@ -2144,8 +2144,8 @@ export default function CampaignDetailPage() {
                       setEditingName(true);
                     }}
                     className="text-themed-dim hover:text-themed-muted transition-colors shrink-0"
-                    title="Rename campaign"
-                    aria-label="Rename campaign"
+                    title="Rename UGC deal"
+                    aria-label="Rename UGC deal"
                   >
                     <Pencil className="w-4 h-4" />
                   </button>
@@ -2855,7 +2855,7 @@ export default function CampaignDetailPage() {
               <p className="text-xs text-themed-dim mt-0.5">
                 {campaign?.archivedAt
                   ? "No new daily rows and hidden from active surfaces. Past posts and earnings are kept. Reactivate anytime."
-                  : "Deactivating stops new daily planner rows and hides this campaign from active surfaces. Earnings and past posts stay intact, and it is reversible."}
+                  : "Deactivating stops new daily planner rows and hides this UGC deal from active surfaces. Earnings and past posts stay intact, and it is reversible."}
               </p>
             </div>
             <button
