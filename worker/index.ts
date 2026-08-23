@@ -241,6 +241,7 @@ import {
   attachWorkerEventAlerts,
 } from "@/lib/alerts/wrappers";
 import { recordAlert, resolveAlert } from "@/lib/alerts/record";
+import { noteAlertRecovery } from "@/lib/alerts/recovery";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { findRetiredGroqModels } from "@/lib/groq-models";
 import { runAlertCleanup } from "@/lib/alerts/cleanup";
@@ -398,18 +399,35 @@ function safeWithCronLock(
   ttlMs: number,
   fn: () => Promise<unknown>,
 ): Promise<unknown> {
-  return withCronLock(name, ttlMs, fn).catch((err) => {
-    console.error(`[cron:${name}] failed:`, err);
-    return recordAlert({
-      severity: "ERROR",
-      source: ALERT_SOURCES.WORKER_PROCESS,
-      code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
-      message: `Cron "${name}" failed: ${
-        err instanceof Error ? err.message : String(err)
-      }`,
-      error: err,
-    }).catch(() => {});
-  });
+  return withCronLock(name, ttlMs, fn)
+    .then((outcome) => {
+      // The CLOSE half (lib/alerts/recovery.ts). Every cron in this file files
+      // its failures under WORKER_PROCESS/WORKER_UNHANDLED_ERROR, so a tick
+      // that actually RAN and returned is evidence for that one row. `ran:
+      // false` (lock held elsewhere / Redis fail-closed) is NOT evidence and
+      // is deliberately skipped. The uncaughtException handler above escalates
+      // the same fingerprint to CRITICAL, which noteAlertRecovery refuses to
+      // close — a healthy cron must not retire a crashed process.
+      if (outcome.ran) {
+        void noteAlertRecovery({
+          source: ALERT_SOURCES.WORKER_PROCESS,
+          code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        });
+      }
+      return outcome as unknown;
+    })
+    .catch((err) => {
+      console.error(`[cron:${name}] failed:`, err);
+      return recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.WORKER_PROCESS,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: `Cron "${name}" failed: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+        error: err,
+      }).catch(() => {});
+    });
 }
 
 /** Helper to record a service heartbeat after a cron/job run. */

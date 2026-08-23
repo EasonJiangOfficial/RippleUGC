@@ -81,7 +81,7 @@ import {
   writeHeartbeat,
   type ServiceHeartbeat,
 } from "@/lib/worker-heartbeat";
-import { recordAlert } from "@/lib/alerts/record";
+import { recordAlert, resolveAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { POPULAR_OR_LINKED_SELECTION_WHERE } from "@/lib/popular-creator-sync";
 import { HANDLE_ALIVE_WHERE } from "@/lib/inspiration/handle-dead-state";
@@ -552,6 +552,16 @@ export async function runInspirationRefreshJob(
   // not covered" message. The alert must reflect reality: only fire when
   // there is a real backlog (`remaining > 0`), i.e. the count query strictly
   // exceeds what this tick already queued.
+  if (cap > 0 && creators.length < cap) {
+    // Under the cap ⇒ every stray was covered this tick ⇒ not saturated. The
+    // same paired CLOSE as the `remaining === 0` branch below; without it the
+    // row survives every subsequent healthy tick because the whole saturation
+    // block is skipped.
+    await resolveAlert({
+      source: ALERT_SOURCES.CRON_INSPIRATION_REFRESH,
+      code: ALERT_CODES.INSPIRATION_ROTATION_SATURATED,
+    });
+  }
   if (cap > 0 && creators.length === cap) {
     try {
       const totalStrays = await prisma.publicCreator.count({
@@ -571,6 +581,12 @@ export async function runInspirationRefreshJob(
             `SiteSettings.inspirationMaxScrapePerRun only if you want it ` +
             `drained faster and accept the extra metered scrape calls.`,
           context: { cap, totalStrays, remaining },
+        });
+      } else {
+        // The paired CLOSE: the count query just proved the backlog drained.
+        await resolveAlert({
+          source: ALERT_SOURCES.CRON_INSPIRATION_REFRESH,
+          code: ALERT_CODES.INSPIRATION_ROTATION_SATURATED,
         });
       }
     } catch (err) {

@@ -37,7 +37,10 @@ vi.mock("@/lib/inspiration/asr-budget", async () => {
   };
 });
 vi.mock("@/lib/redis-pubsub", () => ({ getPublisher: () => redisMock }));
-vi.mock("@/lib/alerts/record", () => ({ recordAlert: recordAlertMock }));
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: recordAlertMock,
+  resolveAlert: vi.fn().mockResolvedValue(0),
+}));
 
 import {
   reserveTranscriptionBudget,

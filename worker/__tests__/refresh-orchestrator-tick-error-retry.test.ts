@@ -90,6 +90,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/queue", () => queueMock);
 vi.mock("@/lib/alerts/record", () => ({
   recordAlert: (...a: Parameters<typeof alertMock.recordAlert>) => alertMock.recordAlert(...a),
+  resolveAlert: vi.fn().mockResolvedValue(0),
 }));
 vi.mock("@/lib/site-settings", () => ({
   getSiteSettings: () => siteSettingsMock.getSiteSettings(),
