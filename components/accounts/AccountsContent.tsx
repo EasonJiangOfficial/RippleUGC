@@ -71,6 +71,10 @@ import {
   shouldStopFeedPoll,
 } from "@/lib/oauth-connect-helpers";
 import { formatHandle } from "@/lib/platform-display";
+import {
+  PLATFORM_LABELS,
+  platformLabel,
+} from "@/lib/community/platform-labels";
 
 /**
  * Post-For-Me connect-failure copy — platform + detail-slug aware.
@@ -112,12 +116,19 @@ function pfmFailureCopy(
   return "That connection didn't complete. Please try connecting again.";
 }
 
-const PFM_FAILURE_PLATFORM_LABELS: Record<string, string> = {
-  instagram: "Instagram",
-  tiktok: "TikTok",
-  youtube: "YouTube",
-  facebook: "Facebook",
-};
+/**
+ * Connect-toast label for a platform slug of any casing, falling back to the
+ * generic "Account" when the slug is missing or is not one we know.
+ *
+ * This file used to carry TWO private lowercase-keyed copies of the brand
+ * casing (one here, one inside the oauth-signal effect) purely to get "TikTok"
+ * and "YouTube" right. Both are gone: the casing has ONE authority now, and
+ * this wrapper only supplies the fallback the toasts need.
+ */
+function connectToastLabel(platform: string | null | undefined): string {
+  const key = String(platform ?? "").toUpperCase();
+  return PLATFORM_LABELS[key as keyof typeof PLATFORM_LABELS] ?? "Account";
+}
 
 function formatCompactNumber(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return "0";
@@ -246,6 +257,14 @@ export function AccountsContent({
     "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK" | null
   >(null);
   const [syncingAccountIds, setSyncingAccountIds] = useState<Set<string>>(
+    new Set(),
+  );
+  // Accounts whose profilePictureUrl failed to load. Upstream CDN URLs expire
+  // (fbcdn signs them with an `oe=` deadline), and a broken <img> paints its
+  // ALT TEXT, which honours neither border-radius nor object-fit — so a dead
+  // avatar URL spilled a wordmark out of its circle and over the handle beside
+  // it. Fall back to the platform glyph the no-avatar branch already renders.
+  const [brokenAvatarIds, setBrokenAvatarIds] = useState<Set<string>>(
     new Set(),
   );
   // Attempt index of the in-flight feed-scrape poll, so the per-account
@@ -381,9 +400,7 @@ export function AccountsContent({
       // its own allow-listed query param here (added alongside detail by the
       // callback), since this branch has no popup payload to read it from.
       const platform = searchParams.get("platform");
-      const label = platform
-        ? (PFM_FAILURE_PLATFORM_LABELS[platform] ?? "Account")
-        : "Account";
+      const label = connectToastLabel(platform);
       toast.error(`${label} connection failed: ${pfmFailureCopy(platform, detail)}`);
     } else if (success === "instagram") {
       toast.success("Instagram connected successfully!");
@@ -439,12 +456,6 @@ export function AccountsContent({
   //   3. window focus event — when the popup closes, the parent regains
   //      focus; if a recent oauth_signal exists, refetch
   useEffect(() => {
-    const platformLabel: Record<string, string> = {
-      instagram: "Instagram",
-      tiktok: "TikTok",
-      youtube: "YouTube",
-      facebook: "Facebook",
-    };
     const reasonText: Record<string, string> = {
       instagram_denied: "you cancelled the authorization",
       instagram_failed: "the token exchange failed, check Railway logs for details",
@@ -485,7 +496,7 @@ export function AccountsContent({
       // from the watchdog's POV (whether it succeeded or failed).
       oauthPendingRef.current = false;
 
-      const label = platformLabel[payload.platform as string] ?? "Account";
+      const label = connectToastLabel(payload.platform);
       if (payload.success) {
         toast.success(`${label} account connected!`);
         // Poll-until-synced: reconcile the PFM account, then keep
@@ -1149,8 +1160,11 @@ export function AccountsContent({
               <Card className="flex h-full flex-col p-4">
                 {(() => {
                   const platform = account.platform.toUpperCase();
-                  const platformLabel =
-                    platform.charAt(0) + platform.slice(1).toLowerCase();
+                  // Was `charAt(0) + slice(1).toLowerCase()`, which rendered
+                  // "Tiktok" and "Youtube". Brand casing is not derivable from
+                  // the enum, so it comes from the ONE shared map instead of a
+                  // seventh local copy — see the header of platform-labels.ts.
+                  const label = platformLabel(platform);
                   // Platform IDENTITY, on the platform chart tokens rather
                   // than the ad-hoc mix of utility classes this used to carry.
                   // This is the one non-blue hue on the card and it names
@@ -1215,12 +1229,28 @@ export function AccountsContent({
                           the owner meant by "stack them or give the badge less
                           room" — no extra padding, no bigger type. */}
                       <div className="flex flex-wrap items-start gap-3">
-                        {account.profilePictureUrl ? (
+                        {account.profilePictureUrl &&
+                        !brokenAvatarIds.has(account.id) ? (
+                          // `object-cover` (not contain): an avatar frame is a
+                          // face crop everywhere else in this app and in every
+                          // reference product, and at 36px a contained wordmark
+                          // is a ~10px-tall strip — unreadable either way, so
+                          // letterboxing every non-square source buys nothing
+                          // and makes real photos look broken. `overflow-hidden`
+                          // makes the clip structural rather than relying on
+                          // border-radius alone.
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
                             src={account.profilePictureUrl}
                             alt={account.displayName ?? account.username}
-                            className="h-9 w-9 shrink-0 rounded-full border border-themed object-cover"
+                            onError={() =>
+                              setBrokenAvatarIds((prev) =>
+                                prev.has(account.id)
+                                  ? prev
+                                  : new Set(prev).add(account.id),
+                              )
+                            }
+                            className="h-9 w-9 shrink-0 overflow-hidden rounded-full border border-themed object-cover"
                           />
                         ) : (
                           <div
@@ -1268,7 +1298,7 @@ export function AccountsContent({
                               {glyph}
                             </span>
                             <span className="truncate">
-                              {account.displayName ? handle : platformLabel}
+                              {account.displayName ? handle : label}
                             </span>
                           </p>
                         </div>
