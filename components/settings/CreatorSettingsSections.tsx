@@ -618,19 +618,25 @@ export function CreatorSettingsSections() {
               Switch between light and dark mode.
             </p>
           </div>
+          {/* Neutral, like every other switch. This is a PREFERENCE that is
+              merely set, not the focal action of the page — it wore the accent
+              on both the track and the knob and was the loudest object in the
+              right-hand column, louder than any Save. Same neutral
+              foreground/background pair the canonical Toggle now uses. */}
           <button
             onClick={toggle}
-            className="bg-primary-tint relative flex h-10 w-20 items-center rounded-full border border-themed p-1 transition-colors duration-state ease-state"
+            aria-label="Switch between light and dark mode"
+            className="relative flex h-10 w-20 items-center rounded-full border border-themed bg-[var(--surface-secondary)] p-1 transition-colors duration-state ease-state focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
           >
             <div
-              className={`flex h-8 w-8 items-center justify-center rounded-full bg-[var(--color-primary)] text-[var(--color-primary-foreground)] transition-transform duration-300 ${
+              className={`flex h-8 w-8 items-center justify-center rounded-full bg-[var(--foreground)] text-[var(--background)] transition-transform duration-300 ${
                 theme === "light" ? "translate-x-0" : "translate-x-10"
               }`}
             >
               {theme === "dark" ? (
-                <Moon className="h-4 w-4 text-white" />
+                <Moon className="h-4 w-4" />
               ) : (
-                <Sun className="h-4 w-4 text-white" />
+                <Sun className="h-4 w-4" />
               )}
             </div>
           </button>

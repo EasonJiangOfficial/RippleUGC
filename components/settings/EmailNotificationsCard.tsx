@@ -62,7 +62,7 @@ export function EmailNotificationsCard({
             disabled={savingPref === "emailOnPostSuccess"}
             onChange={(e) => onToggle("emailOnPostSuccess", e.target.checked)}
             aria-label="Email on post success"
-            className="h-5 w-5 shrink-0 cursor-pointer accent-blue-600 disabled:opacity-50"
+            className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--foreground)] disabled:opacity-50"
           />
         </div>
 
@@ -82,7 +82,7 @@ export function EmailNotificationsCard({
             disabled={savingPref === "emailOnPostFailure"}
             onChange={(e) => onToggle("emailOnPostFailure", e.target.checked)}
             aria-label="Email on post failure"
-            className="h-5 w-5 shrink-0 cursor-pointer accent-blue-600 disabled:opacity-50"
+            className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--foreground)] disabled:opacity-50"
           />
         </div>
 
@@ -102,7 +102,7 @@ export function EmailNotificationsCard({
             disabled={savingPref === "emailOnPostReminder"}
             onChange={(e) => onToggle("emailOnPostReminder", e.target.checked)}
             aria-label="Email warm-up reminder before a post goes live"
-            className="h-5 w-5 shrink-0 cursor-pointer accent-blue-600 disabled:opacity-50"
+            className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--foreground)] disabled:opacity-50"
           />
         </div>
 
@@ -122,7 +122,7 @@ export function EmailNotificationsCard({
             disabled={savingPref === "emailOnPerformance"}
             onChange={(e) => onToggle("emailOnPerformance", e.target.checked)}
             aria-label="Email performance check-ins and milestone celebrations"
-            className="h-5 w-5 shrink-0 cursor-pointer accent-blue-600 disabled:opacity-50"
+            className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--foreground)] disabled:opacity-50"
           />
         </div>
       </div>
