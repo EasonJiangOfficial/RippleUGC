@@ -150,7 +150,7 @@ export default function VaStudentPlannerPage() {
           href={`/va/${creatorId}/warmup`}
           className="inline-flex items-center gap-1.5 rounded-xl border border-themed px-3 py-2 text-sm font-medium text-themed-muted transition hover:bg-[var(--surface-hover)] hover:text-themed"
         >
-          <Flame className="h-4 w-4 text-[var(--color-warning)]" />
+          <Flame className="h-4 w-4 text-themed-dim" />
           Warmup tasks
         </Link>
       </div>

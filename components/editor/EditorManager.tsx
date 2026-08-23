@@ -246,7 +246,7 @@ export function EditorManager({
                     {student.name ?? student.email}
                   </span>
                   <span className="inline-flex items-center gap-1 text-themed-muted">
-                    <Star className="h-3 w-3 text-[var(--color-primary)]" />
+                    <Star className="h-3 w-3 text-themed-muted" />
                     {pref?.name ?? pref?.email ?? "Unknown editor"}
                   </span>
                 </li>
@@ -308,12 +308,12 @@ export function EditorManager({
                           key={sid}
                           className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-themed ${
                             s?.preferredEditorUserId === editor.userId
-                              ? "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] ring-1 ring-[var(--color-primary)]"
+                              ? "bg-[var(--surface-secondary)] ring-1 ring-[var(--border-strong)]"
                               : "bg-[var(--surface-secondary)]"
                           }`}
                         >
                           {s?.preferredEditorUserId === editor.userId ? (
-                            <Star className="h-3 w-3 fill-[var(--color-primary)] text-[var(--color-primary)]" aria-hidden />
+                            <Star className="h-3 w-3 fill-current text-themed" aria-hidden />
                           ) : null}
                           {s?.name ?? s?.email ?? sid}
                           <button

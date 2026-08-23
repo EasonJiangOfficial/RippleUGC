@@ -55,7 +55,7 @@ export function WorkspaceQueueBars({
   return (
     <section className="surface-card p-5">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-heading-3 text-themed">{title}</h2>
+        <h2 className="text-body-sm text-themed">{title}</h2>
         {!loading && total > 0 && (
           <span className="font-mono text-micro uppercase tabular-nums text-themed-muted">
             {total} total

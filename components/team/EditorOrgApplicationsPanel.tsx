@@ -88,8 +88,8 @@ export function EditorOrgApplicationsPanel({
 
   return (
     <GlassCard>
-      <div className="mb-4 flex items-center gap-3 border-b border-themed pb-4">
-        <UserPlus className="h-5 w-5 text-[var(--color-primary)]" />
+      <div className="mb-4 flex items-start gap-2.5 border-b border-themed pb-4">
+        <UserPlus className="mt-0.5 shrink-0 h-4 w-4 text-themed-dim" />
         <div>
           <h2 className="text-body-sm text-themed">
             Editor applications

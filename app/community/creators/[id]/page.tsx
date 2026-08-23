@@ -129,7 +129,7 @@ function SectionHeader({
   iconColor?: string;
 }) {
   return (
-    <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+    <div className="flex items-start gap-2.5 mb-6 pb-4 border-b border-themed">
       <Icon className={`h-5 w-5 ${iconColor}`} />
       <h2 className="text-body-sm text-themed">{title}</h2>
     </div>

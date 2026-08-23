@@ -128,11 +128,11 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
             href: `/va/${c.id}`,
           })),
           todayQueue: [
-            { label: "Done", count: todayDone, colorClass: "bg-emerald-500" },
+            { label: "Done", count: todayDone, colorClass: "bg-[var(--color-success)]" },
             {
               label: "Remaining",
               count: Math.max(0, todayTotal - todayDone),
-              colorClass: "bg-amber-500",
+              colorClass: "bg-[var(--color-warning)]",
             },
           ],
           activity: [],
@@ -180,7 +180,7 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
         label: "Completion rate",
         value: formatRate(o?.completionRate ?? null),
         icon: Percent,
-        colorClass: "text-emerald-500",
+        colorClass: "text-[var(--color-success)]",
       },
     ];
   }, [dashboard]);
@@ -238,7 +238,7 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-themed">
+          <h1 className="text-heading-3 text-themed">
             {greeting()}, {displayName.split(" ")[0]}
           </h1>
           <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
@@ -279,7 +279,7 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
       </div>
 
       <div>
-        <h2 className="mb-4 text-lg font-semibold text-themed">Your creators</h2>
+        <h2 className="text-body-sm mb-4 text-themed">Your creators</h2>
         <AssignedPersonGrid
           people={people}
           emptyIcon={<Users className="h-8 w-8 text-[var(--glass-text-dim)]" />}

@@ -112,7 +112,7 @@ export function RequiredPlatformsCard() {
 
   return (
     <GlassCard>
-      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+      <div className="flex items-start gap-2.5 mb-6 pb-4 border-b border-themed">
         <Radio className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
         <h2 className="text-base font-semibold text-themed">Required platforms</h2>
       </div>

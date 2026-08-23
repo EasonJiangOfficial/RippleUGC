@@ -63,7 +63,7 @@ export function WorkspacePersonBreakdown({
 
   return (
     <section className="surface-card p-5">
-      <h2 className="text-heading-3 text-themed">{title}</h2>
+      <h2 className="text-body-sm text-themed">{title}</h2>
       {loading ? (
         // Static, never pulsing: motion is an event, and an infinite loop
         // outside RippleLoader fails the design-language audit.

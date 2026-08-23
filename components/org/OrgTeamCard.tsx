@@ -356,8 +356,8 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
   return (
     <div className="space-y-6">
       <GlassCard>
-        <div className="mb-6 flex items-center gap-3 border-b border-themed pb-4">
-          <UserCog className="h-5 w-5 text-[var(--color-primary)]" />
+        <div className="mb-6 flex items-start gap-2.5 border-b border-themed pb-4">
+          <UserCog className="mt-0.5 shrink-0 h-4 w-4 text-themed-dim" />
           <div>
             <h2 className="text-body-sm text-themed">
               Leadership team

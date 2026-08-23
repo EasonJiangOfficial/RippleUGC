@@ -233,12 +233,8 @@ export default function AdminPayoutTreasuryCard() {
   return (
     <Card className="p-5 space-y-4">
       <div className="flex items-start gap-3 border-b border-themed pb-4">
-        <span
-          className="flex h-9 w-9 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)]"
-          aria-hidden
-        >
-          <Landmark className="h-4 w-4 text-[var(--color-success)]" />
-        </span>
+        {/* No tinted plate: a card header glyph is identity, not state (§8). */}
+        <Landmark className="mt-0.5 h-4 w-4 shrink-0 text-themed-dim" aria-hidden />
         <div>
           <h3 className="text-body-sm text-themed">Payout treasury</h3>
           <p className="text-xs text-themed-muted">

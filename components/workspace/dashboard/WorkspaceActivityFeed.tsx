@@ -31,7 +31,7 @@ export function WorkspaceActivityFeed({
     <section className="surface-card p-5">
       <div className="flex items-center gap-2">
         <Activity className="h-4 w-4 shrink-0 text-themed-dim" aria-hidden="true" />
-        <h2 className="text-heading-3 text-themed">{title}</h2>
+        <h2 className="text-body-sm text-themed">{title}</h2>
       </div>
       {loading ? (
         <ul className="mt-4 space-y-px" aria-busy="true">

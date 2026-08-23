@@ -22,9 +22,13 @@ interface BrandSectionHeadingProps {
 }
 
 /**
- * Section band header: a small uppercase kicker stacked above a confident
- * title with a short accent rule — mirrors the community dashboard bands so the
- * brand pages break into the same scannable, editorial sections.
+ * Section band header: a small uppercase kicker stacked above the title.
+ *
+ * RIPPLE x LINEAR redesign: the rule and the kicker were both painted in the
+ * accent (the kicker in a raw Tailwind blue that never flipped with the
+ * theme), which made a decorative section label louder than the page's real
+ * button. Byte-identical to the Trends and Overview band headings now, so
+ * every band on every org page reads as one system.
  */
 export function BrandSectionHeading({
   eyebrow,
@@ -36,15 +40,13 @@ export function BrandSectionHeading({
       <span
         aria-hidden
         className="h-8 w-1 rounded-full"
-        style={{ background: "var(--color-primary)" }}
+        style={{ background: "var(--border-strong)" }}
       />
       <div className="min-w-0">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-600 dark:text-blue-400">
+        <p className="font-mono text-[11px] font-medium uppercase tracking-[0.16em] text-themed-dim">
           {eyebrow}
         </p>
-        <h2 className="truncate text-xl font-bold leading-tight tracking-tight text-themed">
-          {title}
-        </h2>
+        <h2 className="text-body-sm truncate text-themed">{title}</h2>
       </div>
       {action && <div className="ml-auto shrink-0">{action}</div>}
     </div>

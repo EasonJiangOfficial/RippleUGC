@@ -69,7 +69,7 @@ export function MessagingSettingsCard({
 }: MessagingSettingsCardProps = {}) {
   return (
     <GlassCard>
-      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+      <div className="flex items-start gap-2.5 mb-6 pb-4 border-b border-themed">
         <Plug className="h-5 w-5 text-indigo-500 dark:text-indigo-400" />
         <h2 className="text-base font-semibold text-themed">
           Messaging Integrations

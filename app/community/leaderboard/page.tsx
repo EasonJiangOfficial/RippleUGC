@@ -93,7 +93,7 @@ export default function CommunityLeaderboardPage() {
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-3">
-        <Trophy className="h-6 w-6 text-[var(--color-warning)]" />
+        <Trophy className="mt-0.5 shrink-0 h-4 w-4 text-themed-dim" />
         <div>
           <h1 className="text-heading-3 text-themed">
             Community{" "}

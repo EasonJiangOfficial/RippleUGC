@@ -2530,7 +2530,7 @@ export default function BrandCreatorPaymentsPage() {
             </GlassCard>
           ) : (
             <GlassCard>
-              <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+              <div className="flex items-start gap-2.5 mb-6 pb-4 border-b border-themed">
                 <DollarSign className="text-themed-dim h-4 w-4" />
                 <h2 className="text-body-sm text-themed">
                   All Payments

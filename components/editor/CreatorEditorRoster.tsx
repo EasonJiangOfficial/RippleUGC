@@ -74,7 +74,7 @@ export function CreatorEditorRoster({
         <GlassCard key={org.orgId}>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-themed pb-4">
             <div className="flex items-center gap-2.5">
-              <Scissors className="h-5 w-5 text-[var(--color-primary)]" />
+              <Scissors className="mt-0.5 shrink-0 h-4 w-4 text-themed-dim" />
               <div>
                 <h2 className="text-body-sm text-themed">
                   Your editors

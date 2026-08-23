@@ -142,7 +142,7 @@ export default function WarmupQaPage() {
   return (
     <div className="mx-auto max-w-4xl space-y-6 p-4 md:p-8">
       <header className="flex items-center gap-3">
-        <Flame className="h-6 w-6 text-[var(--color-warning)]" />
+        <Flame className="mt-0.5 shrink-0 h-4 w-4 text-themed-dim" />
         <div>
           <h1 className="text-body-sm">Warmup QA</h1>
           <p className="text-sm text-[var(--muted-foreground)]">

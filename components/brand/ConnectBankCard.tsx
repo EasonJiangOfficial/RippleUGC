@@ -358,7 +358,7 @@ export function ConnectBankCard({ onFundingChanged }: ConnectBankCardProps = {})
   if (available === null || !source) {
     return (
       <GlassCard>
-        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+        <div className="flex items-start gap-2.5 mb-6 pb-4 border-b border-themed">
           <Landmark className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
           <h2 className="text-base font-semibold text-themed">
             Funding source
@@ -377,7 +377,7 @@ export function ConnectBankCard({ onFundingChanged }: ConnectBankCardProps = {})
 
   return (
     <GlassCard>
-      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+      <div className="flex items-start gap-2.5 mb-6 pb-4 border-b border-themed">
         <Landmark className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
         <h2 className="text-base font-semibold text-themed">Funding source</h2>
         <Badge variant={p.variant} className="gap-1">

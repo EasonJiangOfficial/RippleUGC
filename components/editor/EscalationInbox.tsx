@@ -141,7 +141,7 @@ export function EscalationInbox(props: EscalationInboxProps) {
     <GlassCard data-testid="escalation-inbox">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-themed pb-4">
         <div className="flex items-center gap-2.5">
-          <AlertTriangle className="h-5 w-5 text-[var(--color-primary)]" />
+          <AlertTriangle className="mt-0.5 shrink-0 h-4 w-4 text-themed-dim" />
           <div>
             <h2 className="text-body-sm text-themed">Escalations</h2>
             <p className="text-xs text-themed-muted">

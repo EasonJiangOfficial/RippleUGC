@@ -474,8 +474,8 @@ export default function BrandCreatorDetailPage({
           too — the irrelevant flag drops the post from every brand
           statistic, not just this card. */}
       <GlassCard>
-        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Video className="h-5 w-5 text-[var(--color-success)] shrink-0" />
+        <div className="flex items-start gap-2.5 mb-6 pb-4 border-b border-themed">
+          <Video className="mt-0.5 shrink-0 h-4 w-4 text-themed-dim shrink-0" />
           <div className="min-w-0">
             <h2 className="text-body-sm text-themed">Videos</h2>
             <p className="text-xs text-themed-dim">

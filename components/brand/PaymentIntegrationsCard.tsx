@@ -365,7 +365,7 @@ export function PaymentIntegrationsCard({
   if (isLoading || escrowEnabled === null) {
     return (
       <GlassCard>
-        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+        <div className="flex items-start gap-2.5 mb-6 pb-4 border-b border-themed">
           <Link2 className="h-5 w-5 text-violet-500 dark:text-violet-400" />
           <h2 className="text-base font-semibold text-themed">
             Payment Integrations
@@ -390,7 +390,7 @@ export function PaymentIntegrationsCard({
   if (!gateOn) {
     return (
       <GlassCard>
-        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+        <div className="flex items-start gap-2.5 mb-6 pb-4 border-b border-themed">
           <Link2 className="h-5 w-5 text-violet-500 dark:text-violet-400" />
           <h2 className="text-base font-semibold text-themed">
             Payment Integrations
@@ -411,7 +411,7 @@ export function PaymentIntegrationsCard({
   return (
     <>
       <GlassCard>
-        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+        <div className="flex items-start gap-2.5 mb-6 pb-4 border-b border-themed">
           <Link2 className="h-5 w-5 text-violet-500 dark:text-violet-400" />
           <h2 className="text-base font-semibold text-themed">
             Payment Integrations

@@ -380,7 +380,7 @@ export default function AdminStatsTab({
                     }`}>
                       <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
                         <div className="flex items-center justify-center gap-2 mb-1">
-                          <Instagram className="h-4 w-4 text-[var(--color-primary)]" />
+                          <Instagram className="h-4 w-4 text-[var(--chart-instagram)]" />
                           <span className="text-xs text-themed-muted">Instagram</span>
                         </div>
                         <p className="nums text-body-lg text-themed">{usageData.apiCalls.instagram}</p>
@@ -395,7 +395,7 @@ export default function AdminStatsTab({
                       {(usageData.apiCalls.youtube ?? 0) > 0 && (
                         <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
                           <div className="flex items-center justify-center gap-2 mb-1">
-                            <YouTubeIcon className="h-4 w-4 text-[var(--color-danger)]" />
+                            <YouTubeIcon className="h-4 w-4 text-[var(--chart-youtube)]" />
                             <span className="text-xs text-themed-muted">YouTube</span>
                           </div>
                           <p className="nums text-body-lg text-themed">{usageData.apiCalls.youtube ?? 0}</p>
