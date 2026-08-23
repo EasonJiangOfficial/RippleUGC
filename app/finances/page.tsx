@@ -1400,9 +1400,9 @@ export default function FinancesPage() {
                         }}
                         title="Click to set a custom amount or ignore this post"
                         aria-label={`Edit payment for ${e.description}`}
-                        className={`group inline-flex items-center gap-1.5 rounded-lg px-2 py-1 min-h-11 sm:min-h-0 -mr-2 font-semibold transition-colors ${
+                        className={`group inline-flex items-center gap-1.5 rounded-lg px-2 py-1 min-h-11 sm:min-h-0 -mr-2 font-semibold tabular-nums transition-colors ${
                           isIgnored
-                            ? "text-themed-dim hover:bg-amber-500/10"
+                            ? "text-themed-dim hover:bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)]"
                             : "text-themed hover:bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] hover:text-[var(--color-success)]"
                         }`}
                       >
