@@ -56,6 +56,59 @@ carries the same systemic flaw.
 | 5 | Four functional defects | build only | — | — |
 | 6 | REAL PAGES: /, /pricing, /login, /register, /verify-email, chrome | **Reference wins clearly on `/`. Close to a draw on /pricing and the chrome.** | The landing headline system: bold weight, and the same serif device eight times | already fixed by a parallel agent, see round 7 |
 | 7 | Auth canvas + landing cleanup | build only | — | — |
+| 8 | SIGNED-IN SURFACES, 9 routes, both themes, 1440 + 390 | **Reference still wins, "but only on one axis now: what is allowed to have colour."** | The accent mapping is inverted: `--primary` is spent on toggles and nav states while primary ACTIONS use `--secondary` | in progress |
+
+### Round 8 detail — first judgement of the product itself
+
+**Structure has largely closed the gap.** One hairline token does **97 of the
+102 borders** on the densest page. `tabular-nums` on every headline number.
+**Zero horizontal overflow on all 9 routes at 390.** Theme seeded before paint,
+no flash.
+
+**Colour has not.** *"Linear's plan screen spends colour on exactly one thing:
+the value of a status. Our surfaces spend it on containers."*
+
+The named gap, measured:
+
+```
+/settings   "Save" x2, "Update password", "Manage Subscription"
+            dark  #161718 on card #0f1011      = --secondary
+            light #ffffff on card #f8f9fa      = 1.05:1 surface delta
+            defined only by a hairline, so it READS AS DISABLED
+            meanwhile 3 preference toggles are solid --primary #0a66ed
+```
+
+The brightest object on the page is a toggle that is already on, and the four
+things you came to press are the least visible surfaces in their own panels.
+The same inversion repeats on `/dashboard` (blue on eyebrows and heatmap legend
+swatches, neutral on "Create a campaign") and on the planner (solid blue on the
+Planner TAB, a nav state, while "Approve video" and "Review the edit" are green
+and amber tints).
+
+**Status colour marks the LABEL, not the STATE.** On `/campaigns/[id]` the
+"Failed" tile is `rgba(248,113,113,.1)` with a red glyph while its value is
+**0**, and "Published" is green while that value is **also 0**. A healthy
+campaign therefore shows a red badge, and red stops meaning anything.
+
+**Density reads LOOSE, not cramped** - the opposite of what we feared when
+choosing compact. Planner rows are 70px of content plus an 8px gap = **78px
+pitch**, each row its own bordered rounded card. The reference is ~56px, one
+frame, a 1px hairline between rows, no gap. Scanning 18 rows means crossing 18
+card borders instead of 17 hairlines. Empty dashboard panels are 390-450px tall
+to hold one sentence.
+
+**Two routes do not exist.** `/analytics` and `/accounts` both 404, and the
+sidebar item labelled "Analytics" points at `/dashboard`. Product gap, not
+design, but the sidebar link is a real bug.
+
+**Genuinely good, do not undo:** the single divider weight; `tabular-nums`
+everywhere; 390 as a real target rather than an afterthought; quiet status chips
+at 5.86:1 dark / 4.93:1 light; specific calm empty-state copy ("Views land here
+once a campaign of yours has published posts"); correct theme handling. And
+**`/editing` is the best surface in the product and is already reference-grade**
+- monospace uppercase status labels with a small square glyph, one amber left
+rule on only the row that needs you, one tinted action block. **Copy that page's
+discipline outward.**
 
 ### Round 7 build — and a lesson about parallel agents
 
@@ -417,7 +470,17 @@ Things that are true and unflattering go here, so the morning read is real:
   Verified harmless: the file is unreferenced, tsc is clean, the suite is green
   and all routes serve 200. Flagged rather than unwound, because unwinding would
   clobber whoever staged it.
-- Hover and pressed states remain unjudged after SEVEN rounds.
+- **Focus rings are incomplete on real pages.** Every sidebar nav link and the
+  notification bell fall back to Chrome's default `outline: 1px auto #005FCC`,
+  about 3.2:1 on `#0f1011`. The critic waited 500ms per Tab, so this is NOT the
+  transition artifact that fooled an earlier round.
+- Round 8's account had **0 published posts**, so every analytics and earnings
+  panel was empty. A critic on a data-rich account would see things it did not.
+- Loading states still unjudged; all captures were at `networkidle`.
+- Hover and pressed states remain unjudged after EIGHT rounds.
+- Login trap worth knowing: `getByRole('button', {name:/Sign In/i})` matches
+  "Sign in with Google" FIRST and redirects to an OAuth notice. Use
+  `button[type=submit]`.
 - Round 6 read no signed-in page except the chrome harness. Focus was the
   floor and is now covered; hover and active are not.
 - Round 4 read dark crops for only two primitive bands and inferred family
