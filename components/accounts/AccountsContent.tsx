@@ -1092,7 +1092,14 @@ export function AccountsContent({
 
       <div
         data-tutorial="accounts-list"
-        className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3"
+        // TWO columns, never three. The owner reported the three-column grid
+        // overflowing: inside `max-w-4xl` a third of the body is ~273px, and
+        // the card's footer needs ~400px to hold "Connected <date>" plus the
+        // Reconnect + Disconnect pair, so the third column's Disconnect button
+        // was cut in half by the modal's right edge. Two columns give each
+        // card ~416px, which fits the button pair, a full platform label and a
+        // long handle on one line. Padding and type sizes are untouched.
+        className="grid grid-cols-1 gap-3 md:grid-cols-2"
       >
         {/* Placeholder card while a freshly-connected account binds. */}
         {connectingPlatform && (
@@ -1200,7 +1207,14 @@ export function AccountsContent({
                           saying "this is an Instagram account called X". The
                           avatar wins; the platform rides as a small glyph on
                           the label line beside its name. */}
-                      <div className="flex items-start gap-3">
+                      {/* `flex-wrap` + a floor on the identity block: when the
+                          card is too narrow for a readable handle AND the
+                          status badge side by side, the badge drops to its own
+                          line (right-aligned by `ml-auto`) instead of
+                          squeezing the handle down to "@writi…". This is what
+                          the owner meant by "stack them or give the badge less
+                          room" — no extra padding, no bigger type. */}
+                      <div className="flex flex-wrap items-start gap-3">
                         {account.profilePictureUrl ? (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
@@ -1217,14 +1231,20 @@ export function AccountsContent({
                           </div>
                         )}
 
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1">
-                            {/* Two lines, not an ellipsis. Screenshot-checked
-                                in the accounts modal at 1440: the grid gives a
-                                card ~250px, and `truncate` cut a real handle
-                                to "@writingwit…" — the one string on the card
-                                that says WHICH account this is. */}
-                            <h3 className="line-clamp-2 break-all text-body-sm font-medium text-themed">
+                        <div className="min-w-[9rem] flex-1">
+                          <div className="flex min-w-0 items-center gap-1">
+                            {/* ONE line with an ellipsis. `break-all` split
+                                real handles mid-word ("@writi" / "ngwi…"),
+                                which is harder to read than a clean
+                                truncation. The two-column grid above is what
+                                makes one line enough: at ~416px a card shows
+                                "@writingwitheason" whole. `title` keeps the
+                                full string reachable on the rare handle that
+                                still needs to truncate. */}
+                            <h3
+                              className="truncate text-body-sm font-medium text-themed"
+                              title={account.displayName || handle}
+                            >
                               {account.displayName || handle}
                             </h3>
                             {canRename && (
@@ -1259,7 +1279,7 @@ export function AccountsContent({
                             same time. Reported 2026-08-20. Any future reason to
                             reconnect belongs in shouldShowReconnectButton,
                             where both halves read it. */}
-                        <div className="flex shrink-0 flex-col items-end gap-1">
+                        <div className="ml-auto flex shrink-0 flex-col items-end gap-1">
                           {shouldShowReconnectButton(account) && (
                             /* The pulse is gone: a badge that throbs is
                                decoration, and the word plus the danger plate
