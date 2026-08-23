@@ -120,14 +120,18 @@ function AnalyticsBandsError({
     <div
       className={`chart-card flex flex-col items-center justify-center p-10 text-center ${className ?? ""}`}
     >
-      <AlertOctagon className="mb-2 h-8 w-8 text-red-400" />
-      <p className="text-sm text-themed-muted">{error}</p>
+      <AlertOctagon
+        className="mb-2 h-6 w-6"
+        style={{ color: "var(--color-danger)" }}
+        aria-hidden="true"
+      />
+      <p className="text-caption leading-relaxed text-themed-muted">{error}</p>
       <button
         type="button"
         onClick={onRetry}
-        className="mt-3 inline-flex items-center gap-1.5 rounded-lg surface-secondary px-3 py-1.5 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)]"
+        className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-md border border-themed bg-[var(--surface-secondary)] px-3 text-control font-medium text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--link)]"
       >
-        <RefreshCw className="h-3.5 w-3.5" /> Retry
+        <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /> Retry
       </button>
     </div>
   );

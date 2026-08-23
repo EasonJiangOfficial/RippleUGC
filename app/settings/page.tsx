@@ -129,8 +129,8 @@ export default function SettingsPage() {
       className="mx-auto w-full max-w-6xl space-y-5 animate-in fade-in slide-in-from-bottom-4 duration-500"
     >
       <div>
-        <h1 className="text-2xl font-bold text-themed">Settings</h1>
-        <p className="mt-2 text-themed-muted">
+        <h1 className="text-heading-3 text-themed">Settings</h1>
+        <p className="mt-1.5 text-body-sm text-themed-muted">
           Manage your account and workspace settings.
         </p>
       </div>
@@ -158,11 +158,17 @@ export default function SettingsPage() {
                 role="tab"
                 aria-selected={selected}
                 onClick={() => setFacet(f.id)}
+                /* Compact tab (spec §4: 8/12px), 13px label, and the accent
+                   left ONLY on the active underline — the tab itself never
+                   takes a fill (spec §6, the same rule the sidebar's active
+                   row follows). `min-h-11` keeps the 44px touch target. */
                 className={cn(
-                  "min-h-11 cursor-pointer px-4 py-2.5 text-sm font-medium transition-colors",
+                  "-mb-px min-h-11 cursor-pointer px-3 py-2 text-control font-medium",
+                  "border-b-2 transition-colors duration-state ease-state",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--link)]",
                   selected
-                    ? "border-b-2 border-[var(--color-primary)] text-themed"
-                    : "border-b-2 border-transparent text-themed-muted hover:text-themed",
+                    ? "border-[var(--color-primary)] text-themed"
+                    : "border-transparent text-themed-muted hover:text-themed",
                 )}
               >
                 {f.label}
