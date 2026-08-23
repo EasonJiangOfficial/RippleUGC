@@ -251,7 +251,7 @@ export function PlannerUndoSnackbar({
                 type="button"
                 aria-label={`Undo delete of ${item.title}`}
                 onClick={() => onUndo(item.id)}
-                className="shrink-0 rounded-md p-1.5 text-themed-dim hover:bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] hover:text-[var(--link)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] transition-colors"
+                className="shrink-0 rounded-md p-1.5 text-themed-dim hover:bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] hover:text-[var(--link)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] transition-colors"
               >
                 <Undo2 className="h-4 w-4" />
               </button>

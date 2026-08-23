@@ -185,7 +185,7 @@ function RangeSelector({
   }, [menuOpen]);
 
   const tabCls = (active: boolean) =>
-    `rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+    `rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] ${
       active
         ? "bg-[var(--surface)] text-themed shadow-sm"
         : "text-themed-muted hover:text-themed"

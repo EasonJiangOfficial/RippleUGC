@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { X } from "lucide-react";
+import { useFocusTrap } from "@/lib/use-focus-trap";
 
 interface SlideoutPanelProps {
   open: boolean;
@@ -122,6 +123,22 @@ export function SlideoutPanel({
     setPortalTarget(document.body);
   }, []);
 
+  // Focus containment. The note below used to say a trap was "separate,
+  // larger work and intentionally out of scope" — it is now lib/use-focus-trap
+  // and shared with components/ui/Modal.tsx, so `aria-modal="true"` is honest
+  // and Tab actually enters the panel. Escape closes, matching Modal.
+  const panelRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(panelRef, open);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
   // Body scroll-lock while open — ref-counted (see acquireBodyScrollLock
   // above) so nested/simultaneous panels don't unlock each other early.
   useEffect(() => {
@@ -145,24 +162,10 @@ export function SlideoutPanel({
           />
 
           {/* Panel */}
-          {/*
-            NOTE on `role="dialog"` without `aria-modal="true"`: `aria-modal`
-            tells assistive tech to hide (from its accessibility tree) every
-            node outside this one — that's only honest if focus is actually
-            moved inside and trapped there. This component does neither: on
-            open, focus stays on whatever trigger opened it, and Tab walks the
-            underlying page's tabbable elements right along with the panel's,
-            landing on controls behind the backdrop. Shipping `aria-modal`
-            here previously told AT users a subset of nodes don't exist while
-            leaving focus parked on exactly those nodes. `role="dialog"` +
-            `aria-label` are kept — a real, strict improvement (the panel is
-            at least named and identifiable as a dialog) — but a focus trap +
-            initial-focus move + Escape handling is separate, larger work and
-            intentionally out of scope here; add `aria-modal="true"` back
-            ONLY alongside that.
-          */}
           <motion.div
+            ref={panelRef}
             role="dialog"
+            aria-modal="true"
             aria-label={title}
             className={`fixed inset-y-0 right-0 ${layer.panel} w-full ${width} flex flex-col bg-white/95 dark:bg-[var(--background)] backdrop-blur-xl border-l border-themed`}
             initial={{ x: "100%" }}

@@ -245,7 +245,7 @@ export function AskEscalateButton({ onEscalate }: { onEscalate: () => void }) {
       type="button"
       onClick={onEscalate}
       data-testid="ask-escalate"
-      className="inline-flex items-center gap-1.5 rounded-full border border-themed px-2.5 py-1 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+      className="inline-flex items-center gap-1.5 rounded-full border border-themed px-2.5 py-1 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
     >
       <Search className="h-3 w-3 shrink-0" aria-hidden />
       Research this in my niches instead

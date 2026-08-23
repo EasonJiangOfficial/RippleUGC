@@ -189,10 +189,30 @@ const config: Config = {
   			'8xl': ['4.5rem', { lineHeight: '1', letterSpacing: '-0.028em' }],
   			'9xl': ['4.5rem', { lineHeight: '1', letterSpacing: '-0.028em' }]
   		},
+  		// DEFAULT is the whole point, not `state`.
+  		//
+  		// The redesign added `duration-state`/`ease-state` as opt-in utilities
+  		// and then had to be typed onto every control by hand. It wasn't:
+  		// a live census of /dashboard, /campaigns, the planner and /editing
+  		// found 272 reachable controls still running Tailwind's stock 150ms
+  		// cubic-bezier(.4,0,.2,1) against 116 on the contract's 200ms ease —
+  		// 239 of them in the planner alone, five class strings repeated across
+  		// 57 rows. Every one of those is a bare `transition-colors` /
+  		// `transition-opacity` / `transition-all`, i.e. the DEFAULT.
+  		//
+  		// So move the default instead of chasing call sites. Overriding
+  		// DEFAULT makes every undurated `transition-*` in the app the contract
+  		// automatically, and — because the value is the token, not a number —
+  		// it also drags them all into `prefers-reduced-motion`, where
+  		// app/globals.css already zeroes --duration-state. Opting OUT is still
+  		// possible per element (`duration-75`), which is the right direction
+  		// for a default to fail in.
   		transitionDuration: {
+  			DEFAULT: 'var(--duration-state)',
   			state: 'var(--duration-state)'
   		},
   		transitionTimingFunction: {
+  			DEFAULT: 'var(--ease-state)',
   			state: 'var(--ease-state)'
   		},
   		animation: {

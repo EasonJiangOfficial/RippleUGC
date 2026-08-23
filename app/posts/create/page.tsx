@@ -546,7 +546,7 @@ function AutoPosterPageInner() {
                    loudest FILL on the view, which is what a solid
                    --color-primary tab was while the real row actions below
                    it were quiet green and amber tints. */
-                className={`flex min-h-11 sm:min-h-0 items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--link)] ${
+                className={`flex min-h-11 sm:min-h-0 items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] ${
                   isActive
                     ? "bg-[var(--surface-secondary)] text-[var(--color-primary)] shadow-[inset_0_0_0_1px_var(--glass-border)]"
                     : "text-themed-muted hover:text-themed hover:bg-[var(--surface-hover)]"

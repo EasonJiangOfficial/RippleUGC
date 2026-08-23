@@ -152,7 +152,7 @@ export function ReconnectAccountsBanner() {
       not affected.{" "}
       <Link
         href={ACCOUNTS_SURFACE_PATH}
-        className="font-medium text-[var(--link)] underline underline-offset-2"
+        className="rounded font-medium text-[var(--link)] underline underline-offset-2 transition-colors duration-state ease-state hover:text-[var(--color-primary-hover)]"
       >
         Reconnect now
       </Link>

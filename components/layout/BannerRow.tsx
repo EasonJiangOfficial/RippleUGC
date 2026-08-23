@@ -73,7 +73,7 @@ export function BannerButton({
         "relative inline-flex shrink-0 items-center gap-1.5 rounded-md border border-themed-strong",
         "bg-[var(--surface-secondary)] px-2 py-1 text-label font-medium text-themed",
         "transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--link)]",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
         "disabled:cursor-not-allowed disabled:opacity-60",
         "min-h-11 sm:min-h-0",
         className,
@@ -163,7 +163,7 @@ export function BannerRow({
             type="button"
             onClick={onDismiss}
             aria-label={dismissLabel}
-            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--link)] sm:h-6 sm:w-6"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] sm:h-6 sm:w-6"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>

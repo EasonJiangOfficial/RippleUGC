@@ -410,7 +410,7 @@ export function AskPanelFullPage({
                 <button
                   type="button"
                   onClick={onOpenFeedback}
-                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
                 >
                   <MessageSquarePlus className="h-4 w-4" />
                   Send feedback

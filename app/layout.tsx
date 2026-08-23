@@ -6,6 +6,7 @@ import { AppLayout } from "@/components/layout/AppLayout";
 import { isPostingPaused } from "@/lib/posting/maintenance";
 import { PostingPausedProvider } from "@/components/PostingPausedGate";
 import { ThemeProvider } from "@/lib/theme-context";
+import { MotionProvider } from "@/components/providers/MotionProvider";
 import { Analytics } from "@vercel/analytics/next";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import "./globals.css";
@@ -115,19 +116,21 @@ export default async function RootLayout({
           }}
         />
         <ThemeProvider>
-          <AuthProvider>
-            {/* Same server-read flag the shell banner uses, wrapped around the
-                tree so any publish/schedule control can gate itself with
-                `<Button requiresPosting>` instead of round-tripping to an API.
-                See components/PostingPausedGate.tsx. */}
-            <PostingPausedProvider paused={isPostingPaused()}>
-              <AppLayout postingPaused={isPostingPaused()}>
-                {children}
-              </AppLayout>
-            </PostingPausedProvider>
-            <Analytics />
-            <SpeedInsights />
-          </AuthProvider>
+          <MotionProvider>
+            <AuthProvider>
+              {/* Same server-read flag the shell banner uses, wrapped around the
+                  tree so any publish/schedule control can gate itself with
+                  `<Button requiresPosting>` instead of round-tripping to an API.
+                  See components/PostingPausedGate.tsx. */}
+              <PostingPausedProvider paused={isPostingPaused()}>
+                <AppLayout postingPaused={isPostingPaused()}>
+                  {children}
+                </AppLayout>
+              </PostingPausedProvider>
+              <Analytics />
+              <SpeedInsights />
+            </AuthProvider>
+          </MotionProvider>
         </ThemeProvider>
       </body>
     </html>

@@ -210,7 +210,7 @@ export function AgentCommandMenu({ access, onUseTemplate }: AgentCommandMenuProp
         aria-haspopup="menu"
         aria-label="Commands"
         data-testid="agent-command-menu-trigger"
-        className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-themed text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+        className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-themed text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
       >
         <Plus className="h-4 w-4" aria-hidden />
       </button>
@@ -253,7 +253,7 @@ export function AgentCommandMenu({ access, onUseTemplate }: AgentCommandMenuProp
                     className={
                       disabled
                         ? "flex w-full cursor-not-allowed items-baseline gap-2 rounded-lg px-1.5 py-1 text-left opacity-60"
-                        : "flex w-full items-baseline gap-2 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-themed-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+                        : "flex w-full items-baseline gap-2 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-themed-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
                     }
                   >
                     {disabled && (

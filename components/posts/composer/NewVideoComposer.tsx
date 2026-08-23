@@ -2203,7 +2203,7 @@ function PathCard({
       type="button"
       onClick={onClick}
       {...postingPausedControlProps(disabled)}
-      className={`${className} group flex w-full items-center gap-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] px-3 py-2.5 text-left transition-colors hover:border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] hover:bg-[var(--surface-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] disabled:cursor-not-allowed disabled:border-themed disabled:bg-[var(--field-disabled-bg)] disabled:hover:bg-[var(--field-disabled-bg)]`}
+      className={`${className} group flex w-full items-center gap-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] px-3 py-2.5 text-left transition-colors hover:border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] hover:bg-[var(--surface-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:cursor-not-allowed disabled:border-themed disabled:bg-[var(--field-disabled-bg)] disabled:hover:bg-[var(--field-disabled-bg)]`}
     >
       <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--surface-hover)] text-themed-muted transition-colors group-hover:text-[var(--link)] group-disabled:text-[var(--text-faint)]">
         {icon}
@@ -2318,7 +2318,7 @@ function VideoStep({
       <button
         type="button"
         onClick={() => fileInputRef.current?.click()}
-        className="flex w-full flex-col items-center gap-2 rounded-2xl border border-dashed border-themed px-6 py-10 text-center transition-colors hover:border-[var(--color-primary)] hover:bg-[color-mix(in_srgb,var(--color-primary)_3%,transparent)]] focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+        className="flex w-full flex-col items-center gap-2 rounded-2xl border border-dashed border-themed px-6 py-10 text-center transition-colors hover:border-[var(--color-primary)] hover:bg-[color-mix(in_srgb,var(--color-primary)_3%,transparent)]] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
       >
         <UploadCloud className="h-7 w-7 text-themed-dim" />
         <span className="text-sm font-medium text-themed">
@@ -2376,7 +2376,7 @@ function ReferenceStep({
       <button
         type="button"
         onClick={onOpenPicker}
-        className="flex w-full flex-col items-center gap-2 rounded-2xl border border-dashed border-themed px-6 py-10 text-center transition-colors hover:border-[var(--color-primary)] hover:bg-[color-mix(in_srgb,var(--color-primary)_3%,transparent)]] focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+        className="flex w-full flex-col items-center gap-2 rounded-2xl border border-dashed border-themed px-6 py-10 text-center transition-colors hover:border-[var(--color-primary)] hover:bg-[color-mix(in_srgb,var(--color-primary)_3%,transparent)]] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
       >
         <Sparkles className="h-7 w-7 text-themed-dim" />
         <span className="text-sm font-medium text-themed">

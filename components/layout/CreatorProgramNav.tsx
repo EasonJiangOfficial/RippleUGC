@@ -256,7 +256,7 @@ const SECTION_HEADER_CLASS =
  *  gap-x-2 (not 2.5) — every pixel here comes straight out of the truncated
  *  community name in a 256px sidebar. */
 const GROUP_TOGGLE_CLASS =
-  "flex min-h-11 w-full items-center gap-x-2 rounded-md px-3 py-2 text-control transition-colors duration-state ease-state focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--link)] lg:min-h-0";
+  "flex min-h-11 w-full items-center gap-x-2 rounded-md px-3 py-2 text-control transition-colors duration-state ease-state focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] lg:min-h-0";
 
 /** The role sub-heading INSIDE an org's menu. Lighter and smaller than the org
  *  row so it reads as subordinate, and a plain label rather than a third fold. */
@@ -265,7 +265,7 @@ const SUB_HEADING_CLASS =
 
 /** An expanded item — a small text link on the indent rail, not an icon row. */
 const SUB_ITEM_CLASS =
-  "flex min-h-11 w-full items-center gap-1.5 truncate rounded-md px-2 py-1.5 text-left text-xs text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--link)] lg:min-h-0";
+  "flex min-h-11 w-full items-center gap-1.5 truncate rounded-md px-2 py-1.5 text-left text-xs text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] lg:min-h-0";
 
 /** Persisted open groups (array of program ids). Absent = use the default. */
 const OPEN_STORAGE_KEY = "ripple:program-nav-open";

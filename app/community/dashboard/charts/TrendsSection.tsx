@@ -621,7 +621,7 @@ export function CadenceCard({
             type="button"
             aria-pressed={cadenceView === "calendar"}
             onClick={() => setCadenceView("calendar")}
-            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] ${
               cadenceView === "calendar"
                 ? "bg-[var(--surface)] text-themed shadow-sm"
                 : "text-themed-muted hover:text-themed"
@@ -633,7 +633,7 @@ export function CadenceCard({
             type="button"
             aria-pressed={cadenceView === "bars"}
             onClick={() => setCadenceView("bars")}
-            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] ${
               cadenceView === "bars"
                 ? "bg-[var(--surface)] text-themed shadow-sm"
                 : "text-themed-muted hover:text-themed"

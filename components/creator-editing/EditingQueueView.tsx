@@ -156,7 +156,7 @@ function TabBar({
             className={[
               "min-h-11 rounded-md px-3 text-control font-medium sm:min-h-8",
               "transition-colors duration-state ease-state",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--link)]",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
               on
                 ? "bg-[var(--surface-secondary)] text-themed shadow-[inset_0_0_0_1px_var(--glass-border)]"
                 : "text-themed-muted hover:text-themed",
@@ -227,7 +227,7 @@ function WithdrawButton({
       onClick={() => void run()}
       disabled={busy}
       data-testid="editing-withdraw"
-      className="relative mt-3 inline-flex items-center gap-1.5 text-label font-medium text-themed-dim transition-colors duration-state ease-state hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--link)] disabled:opacity-50 after:content-[\'\'] max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-3"
+      className="relative mt-3 inline-flex items-center gap-1.5 text-label font-medium text-themed-dim transition-colors duration-state ease-state hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] disabled:opacity-50 after:content-[\'\'] max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-3"
     >
       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
       {WITHDRAW_LABEL}
@@ -516,7 +516,7 @@ function SubmitPanel({
         type="button"
         onClick={() => setOpen(true)}
         data-testid="editing-submit-open"
-        className="mt-6 flex min-h-11 w-full items-center gap-2 rounded-xl border border-dashed border-themed-strong bg-[var(--surface)] px-4 text-body-sm text-themed-muted transition-colors duration-state ease-state hover:border-[var(--color-primary)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--link)]"
+        className="mt-6 flex min-h-11 w-full items-center gap-2 rounded-xl border border-dashed border-themed-strong bg-[var(--surface)] px-4 text-body-sm text-themed-muted transition-colors duration-state ease-state hover:border-[var(--color-primary)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
       >
         <Scissors className="h-4 w-4 shrink-0" aria-hidden="true" />
         {editorName
@@ -554,7 +554,7 @@ function SubmitPanel({
                 setVideoId(null);
                 setVideoName("");
               }}
-              className="relative text-label font-medium text-themed-dim transition-colors duration-state ease-state hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--link)] after:content-[\'\'] max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-3"
+              className="relative text-label font-medium text-themed-dim transition-colors duration-state ease-state hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] after:content-[\'\'] max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-3"
             >
               Remove
             </button>
@@ -610,7 +610,7 @@ function SubmitPanel({
       <button
         type="button"
         onClick={() => setOpen(false)}
-        className="relative mt-2 text-label font-medium text-themed-dim transition-colors duration-state ease-state hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--link)] after:content-[\'\'] max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-3"
+        className="relative mt-2 text-label font-medium text-themed-dim transition-colors duration-state ease-state hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] after:content-[\'\'] max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-3"
       >
         Cancel
       </button>
@@ -698,7 +698,7 @@ export function EditingQueueView() {
             <Link
               href="/posts/create"
               data-testid="editing-empty-cta"
-              className="mt-4 inline-flex min-h-11 items-center text-control font-medium text-[var(--link)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--link)] sm:min-h-0"
+              className="mt-4 inline-flex min-h-11 items-center text-control font-medium text-[var(--link)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] sm:min-h-0"
             >
               Go to your planner
             </Link>

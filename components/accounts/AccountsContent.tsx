@@ -1049,7 +1049,7 @@ export function AccountsContent({
                    on this page, but spec §6 wants a hairline ghost unless it
                    is THE primary, and the per-card Reconnect already carries
                    the filled accent when an account needs one. */
-                className="group/connect inline-flex min-h-11 items-center gap-2 rounded-md border border-themed-strong bg-transparent px-3 text-control font-medium text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--link)] data-[state=open]:bg-[var(--surface-hover)] sm:min-h-9"
+                className="group/connect inline-flex min-h-11 items-center gap-2 rounded-md border border-themed-strong bg-transparent px-3 text-control font-medium text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] data-[state=open]:bg-[var(--surface-hover)] sm:min-h-9"
               >
                 Connect account
                 <ChevronDown
@@ -1283,7 +1283,7 @@ export function AccountsContent({
                                 onClick={() => handleRenameTikTok(account)}
                                 title="Edit @handle (Post for Me only gives us the display name)"
                                 aria-label="Edit handle"
-                                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-sm text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--link)]"
+                                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-sm text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
                               >
                                 <Pencil className="h-3 w-3" aria-hidden="true" />
                               </button>

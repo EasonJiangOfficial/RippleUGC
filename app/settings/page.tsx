@@ -165,7 +165,7 @@ export default function SettingsPage() {
                 className={cn(
                   "-mb-px min-h-11 cursor-pointer px-3 py-2 text-control font-medium",
                   "border-b-2 transition-colors duration-state ease-state",
-                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--link)]",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
                   selected
                     ? "border-[var(--color-primary)] text-themed"
                     : "border-transparent text-themed-muted hover:text-themed",

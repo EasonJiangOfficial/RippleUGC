@@ -81,6 +81,11 @@
      second rung with nowhere to go but back down. */
   :root,
   .light {
+    /* Tells the browser which theme its OWN chrome belongs to: scrollbars,
+       form-control internals, and — the reason this is here — the default
+       :focus-visible outline. Without it the UA picked light-mode #005fcc
+       for every element we had not styled. */
+    color-scheme: light;
     /* ── Surface ladder 0-3 ───────────────────────────────
        0 page canvas · 1 cards + nav containers · 2 elevated/nested panels ·
        3 interactive tint layered ON a rung, not a rung itself. The OLD
@@ -420,6 +425,7 @@
      Linear's own values, unchanged. Darkness is the substrate: geometry and
      hairlines do the work shadows usually do. */
   .dark {
+    color-scheme: dark;
     /* ── Surface ladder 0-3 ───────────────────────────────
        Every level is OPAQUE. A translucent --surface let the page bleed
        through floating overlays (dropdowns, popovers, the notifications
@@ -836,7 +842,7 @@
   /* Ghost / secondary button: transparent-ish fill plus a hairline. Never
      the second filled blue on a view. */
   .glass-button {
-    @apply relative overflow-hidden rounded-md transition-all active:scale-95;
+    @apply relative overflow-hidden rounded-md transition-all duration-state ease-state;
     background: var(--surface-secondary);
     border: 1px solid var(--glass-border);
   }
@@ -845,7 +851,7 @@
   }
   /* THE filled accent button — one per view. Flat, never a gradient. */
   .glass-button-primary {
-    @apply relative overflow-hidden bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] border border-transparent rounded-md transition-all active:scale-95;
+    @apply relative overflow-hidden bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] border border-transparent rounded-md transition-all duration-state ease-state;
     /* Contrast-aware: --color-primary-foreground is set theme-independently
        (see lib/brand-theme.ts primaryColorCss, applied to :root/.dark/.dark:root)
        so this base rule must react to it too, not just the .light override
@@ -1155,5 +1161,39 @@
       animation: none !important;
       box-shadow: 0 0 0 2px var(--color-primary) !important;
     }
+  }
+}
+
+/* ── The focus floor ───────────────────────────────────────────
+   The audit found SEVEN focus idioms in the rendered product against a
+   contract that allows two. The worst was not one of ours at all: interactive
+   divs, cards and table rows carry no focus style, so keyboard users got the
+   browser's own `outline: auto 1px #005fcc` on the largest targets in the app.
+
+   This is that floor, written as the contract's idiom 1 — a detached 2px
+   --color-primary halo with a 2px gap. It is wrapped in :where() so it has
+   ZERO specificity: every component that already declares its own correct
+   focus treatment (the sidebar nav, the field edge on inputs, the shadcn
+   button's ring-offset) still wins without needing !important or an override.
+   The halo is drawn with box-shadow rather than outline so it follows
+   border-radius on every browser and so `outline: none` from a component
+   cannot half-remove it.
+
+   Scoped to things that are actually operable. Bare [tabindex="0"] is
+   included on purpose — that is exactly the campaign card and the planner
+   row that had nothing. */
+@layer base {
+  /* Deliberately NOT an element list. The first draft named a[href], button,
+     [role=...] and [tabindex] — and still missed a live case: Chromium makes
+     a SCROLLABLE div keyboard-focusable with no tabindex and no role at all,
+     which is how a dashboard chart's month axis was still handing keyboard
+     users `outline: auto 1px`. Anything the browser is willing to focus gets
+     the halo. Text fields are the one exclusion: they own idiom 2, the field
+     edge, and must not wear both. */
+  :where(:not(input, textarea, select, [contenteditable])):focus-visible {
+    outline: none;
+    box-shadow:
+      0 0 0 2px var(--background),
+      0 0 0 4px var(--color-primary);
   }
 }

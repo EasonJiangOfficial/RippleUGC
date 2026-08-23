@@ -56,7 +56,7 @@ function Segmented<T extends string>({
           aria-pressed={value === o.value}
           onClick={() => onSelect(o.value)}
           className={cn(
-            "rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500/20",
+            "rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]",
             value === o.value
               ? "bg-[var(--surface-secondary)] text-themed"
               : "text-themed-muted hover:text-themed",
@@ -105,7 +105,7 @@ export function AlertsFilterBar({
         aria-label="Filter by creator"
         value={filters.creatorId}
         onChange={(e) => onChange({ ...filters, creatorId: e.target.value })}
-        className="rounded-lg border border-themed bg-transparent px-2.5 py-1.5 text-xs font-medium text-themed-muted focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+        className="rounded-lg border border-themed bg-transparent px-2.5 py-1.5 text-xs font-medium text-themed-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
       >
         <option value="all">All creators</option>
         {creators.map((c) => (

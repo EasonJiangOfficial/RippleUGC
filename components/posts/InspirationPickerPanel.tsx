@@ -977,7 +977,7 @@ export function InspirationPickerPanel({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setTab(t.id)}
-                  className={`px-3 py-1 text-xs font-medium rounded-md transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] ${
+                  className={`px-3 py-1 text-xs font-medium rounded-md transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] ${
                     active
                       ? "bg-[var(--surface)] text-themed shadow-sm"
                       : "text-themed-dim hover:text-themed-muted"
@@ -1099,7 +1099,7 @@ export function InspirationPickerPanel({
           aria-label="Inspiration videos"
           tabIndex={0}
           onKeyDown={handleGridKeyDown}
-          className="grid grid-cols-2 gap-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] rounded-lg p-0.5"
+          className="grid grid-cols-2 gap-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] rounded-lg p-0.5"
         >
           {filtered.map((card, idx) => (
             <div key={keyForCard(card)} role="listitem">
@@ -1239,7 +1239,7 @@ function PickerNotice({
               onChange={(e) => {
                 if (e.target.value) chooser.onChange(e.target.value);
               }}
-              className="w-full appearance-none rounded-xl border border-themed bg-[var(--surface-secondary)] py-2.5 pl-3 pr-9 text-sm text-themed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+              className="w-full appearance-none rounded-xl border border-themed bg-[var(--surface-secondary)] py-2.5 pl-3 pr-9 text-sm text-themed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
             >
               <option value="">Select a campaign…</option>
               {chooser.options.map((c) => (

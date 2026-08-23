@@ -57,14 +57,25 @@ afterEach(() => {
 });
 
 describe("SlideoutPanel — dialog accessibility contract", () => {
-  it("exposes role=dialog with an aria-label computed from the required title, and no aria-modal", async () => {
+  // This assertion used to read `not.toHaveAttribute("aria-modal")`, and that
+  // was the RIGHT call at the time: `aria-modal` tells assistive tech that
+  // nothing outside the node exists, and this panel left focus parked on the
+  // trigger — 30 consecutive Tab presses walked the page behind the backdrop
+  // instead of entering the panel. The promise would have been a lie.
+  //
+  // lib/use-focus-trap.ts now supplies the missing half (focus moves in, Tab
+  // is contained, Escape restores focus to the trigger), so the attribute is
+  // honest and the assertion flips. Behaviour is pinned in
+  // __tests__/design/overlay-focus-containment.test.tsx — do NOT re-add
+  // `aria-modal` here without that.
+  it("exposes role=dialog with an aria-label from the required title, and a truthful aria-modal", async () => {
     render(
       <SlideoutPanel open onClose={() => {}} title="My Panel">
         content
       </SlideoutPanel>,
     );
     const dialog = await screen.findByRole("dialog", { name: "My Panel" });
-    expect(dialog).not.toHaveAttribute("aria-modal");
+    expect(dialog).toHaveAttribute("aria-modal", "true");
   });
 
   it("gives the close (X) button an accessible name", async () => {

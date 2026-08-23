@@ -147,7 +147,7 @@ export function ConnectWarmupWarningModal({
             <button
               type="button"
               onClick={() => setPersonalAccountInfoExpanded((v) => !v)}
-              className="flex min-h-11 w-full items-center gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--link)] sm:min-h-0"
+              className="flex min-h-11 w-full items-center gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] sm:min-h-0"
               aria-expanded={personalAccountInfoExpanded}
             >
               <Instagram

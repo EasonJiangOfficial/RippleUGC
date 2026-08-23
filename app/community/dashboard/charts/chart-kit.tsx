@@ -660,7 +660,7 @@ export function WindowToggle({ value, onChange, disabled }: WindowToggleProps) {
           type="button"
           aria-pressed={value === w.value}
           onClick={() => onChange(w.value)}
-          className={`nums rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+          className={`nums rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] ${
             value === w.value
               ? "bg-[var(--surface)] text-themed shadow-sm"
               : "text-themed-muted hover:text-themed"

@@ -9,7 +9,7 @@
  * (Total Videos / Published / Instagram / TikTok) was removed per owner
  * directive; everything else is the page content verbatim.
  */
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useRef, useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
@@ -42,6 +42,7 @@ import {
 } from "recharts";
 import { format, isSameDay, subDays } from "date-fns";
 import { useToast } from "@/lib/toast-context";
+import { useFocusTrap } from "@/lib/use-focus-trap";
 import { categorizeCampaigns } from "@/lib/campaign-categories";
 import { formatHandle } from "@/lib/platform-display";
 import { readableForeground } from "@/lib/brand-theme";
@@ -202,7 +203,7 @@ function CampaignCard({
       </AnimatePresence>
 
       <Card
-        className="h-full min-h-[124px] flex flex-col p-4 overflow-hidden transition-colors cursor-pointer"
+        className="h-full min-h-[124px] flex flex-col p-4 overflow-hidden transition-colors duration-state ease-state cursor-pointer hover:bg-[var(--surface-hover)] hover:border-[var(--border-strong)]"
         style={
           campaign.brand?.brandColors?.primary
             ? {
@@ -416,6 +417,18 @@ export function CampaignsPageContent({
   const [graphEntries, setGraphEntries] = useState<GraphEntry[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
+
+  // Dialog contract for the bespoke New Campaign overlay below.
+  const createModalRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(createModalRef, showCreate);
+  useEffect(() => {
+    if (!showCreate) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowCreate(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [showCreate]);
   const [showJoinBrand, setShowJoinBrand] = useState(false);
   const [inviteCode, setInviteCode] = useState("");
   const [joinLoading, setJoinLoading] = useState(false);
@@ -762,7 +775,17 @@ export function CampaignsPageContent({
             className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
             onClick={(e) => e.target === e.currentTarget && setShowCreate(false)}
           >
+            {/* This is a BESPOKE overlay, not components/ui/Modal — which is
+                why the shared modal's dialog contract never reached it. It had
+                no role, no aria-modal, and no focus containment: Tab walked
+                all seven campaign cards underneath before reaching Close, and
+                Escape closed it leaving focus on whatever was behind. Same
+                hook the shared overlays use (lib/use-focus-trap.ts). */}
             <motion.div
+              ref={createModalRef}
+              role="dialog"
+              aria-modal="true"
+              aria-label="New Campaign"
               initial={{ opacity: 0, scale: 0.95, y: 10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 10 }}

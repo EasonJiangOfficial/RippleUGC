@@ -33,9 +33,9 @@ import {
   useMemo,
   useRef,
   useState,
-  type RefObject,
 } from "react";
 import { motion } from "framer-motion";
+import { useFocusTrap } from "@/lib/use-focus-trap";
 import {
   ArrowRightLeft,
   CheckCircle2,
@@ -953,60 +953,6 @@ function useSingleFlightSubmit(submit: () => Promise<void>) {
   }, [submit]);
 
   return { isSubmitting, run };
-}
-
-// ─── Focus trap ─────────────────────────────────────────────────────────────
-
-const FOCUSABLE_SELECTOR =
-  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
-/**
- * Keeps Tab / Shift+Tab focus cycling within `containerRef` while `active`.
- * Escape-to-close is already handled globally by the shared `Modal`
- * component — this only adds the trap + initial-focus half of the standard
- * dialog contract (spec 4.2 "focus trap + Escape closes").
- */
-function useFocusTrap(containerRef: RefObject<HTMLElement | null>, active: boolean) {
-  useEffect(() => {
-    if (!active) return;
-    const container = containerRef.current;
-    if (!container) return;
-
-    const getFocusable = () =>
-      Array.from(
-        container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
-      );
-
-    // Move initial focus into the dialog body — prefer the first form
-    // control (what a brand actually needs to interact with first) over a
-    // leading inline link (e.g. the "Wise Settings" doc link in the intro
-    // copy), falling back to the first focusable element of any kind.
-    const initial = getFocusable();
-    const firstControl = initial.find((el) =>
-      ["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(el.tagName),
-    );
-    (firstControl ?? initial[0])?.focus();
-
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key !== "Tab") return;
-      const items = getFocusable();
-      if (items.length === 0) return;
-      const first = items[0];
-      const last = items[items.length - 1];
-      if (e.shiftKey) {
-        if (document.activeElement === first || !container!.contains(document.activeElement)) {
-          e.preventDefault();
-          last.focus();
-        }
-      } else if (document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    }
-
-    container.addEventListener("keydown", handleKeyDown);
-    return () => container.removeEventListener("keydown", handleKeyDown);
-  }, [containerRef, active]);
 }
 
 // ─── PayPal Modal ───────────────────────────────────────────────────────────

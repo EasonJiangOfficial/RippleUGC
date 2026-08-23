@@ -435,7 +435,7 @@ export function ReviewLinkShare({
             onClick={(e) => e.stopPropagation()}
             onKeyDown={stopKeys}
             data-testid="review-link-url"
-            className="inline-flex items-center gap-1 rounded text-[10px] font-medium text-[var(--link)] hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] dark:text-[var(--link)]"
+            className="inline-flex items-center gap-1 rounded text-[10px] font-medium text-[var(--link)] hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] dark:text-[var(--link)]"
           >
             <Link2 className="w-3 h-3 shrink-0" aria-hidden="true" />
             <span className="whitespace-nowrap">Review link</span>
@@ -466,7 +466,7 @@ export function ReviewLinkShare({
           //
           // Never removed from the DOM and never `pointer-events: none`, so it
           // keeps its place in the tab order whichever branch applies.
-          className={`inline-flex shrink-0 items-center gap-1 rounded p-1 text-[10px] font-medium text-themed-dim transition-opacity duration-150 hover:bg-black/5 hover:text-themed focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] dark:hover:bg-white/10 ${
+          className={`inline-flex shrink-0 items-center gap-1 rounded p-1 text-[10px] font-medium text-themed-dim transition-opacity duration-150 hover:bg-black/5 hover:text-themed focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] dark:hover:bg-white/10 ${
             hoverReveal
               ? "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
               : ""
@@ -542,7 +542,7 @@ export function ReviewLinkShare({
       disabled={minting}
       aria-busy={minting || undefined}
       data-testid="review-link-regenerate"
-      className="inline-flex w-fit items-center gap-1.5 rounded-md border border-themed bg-[var(--surface)] px-2 py-1 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] disabled:opacity-60"
+      className="inline-flex w-fit items-center gap-1.5 rounded-md border border-themed bg-[var(--surface)] px-2 py-1 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:opacity-60"
     >
       <Link2 className="h-3.5 w-3.5 shrink-0 text-[var(--link)]" aria-hidden="true" />
       <span>{minting ? "Getting a link…" : "Get a new link"}</span>
@@ -677,7 +677,7 @@ export function ReviewLinkShare({
           // field reads as inert text, not as something to click. The dotted
           // rule is the cheapest honest signal that it is interactive without
           // turning a 60-character token into a loud blue banner.
-          className="flex-1 min-w-0 truncate rounded-md py-1 font-mono text-[11px] leading-5 text-themed-muted underline decoration-dotted decoration-1 underline-offset-2 transition-colors hover:text-[var(--link)] hover:decoration-solid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] dark:hover:text-[var(--link)]"
+          className="flex-1 min-w-0 truncate rounded-md py-1 font-mono text-[11px] leading-5 text-themed-muted underline decoration-dotted decoration-1 underline-offset-2 transition-colors hover:text-[var(--link)] hover:decoration-solid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] dark:hover:text-[var(--link)]"
         >
           {url}
         </a>
@@ -696,7 +696,7 @@ export function ReviewLinkShare({
           // none`, so it stays in the tab order and keeps its accessible name
           // whichever branch applies — invisible is a paint state here, not an
           // existence state.
-          className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border border-themed bg-[var(--surface)] px-2 py-1 text-xs font-medium text-themed transition-opacity duration-150 hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] dark:hover:bg-white/10 ${
+          className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border border-themed bg-[var(--surface)] px-2 py-1 text-xs font-medium text-themed transition-opacity duration-150 hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] dark:hover:bg-white/10 ${
             hoverReveal
               ? "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
               : ""

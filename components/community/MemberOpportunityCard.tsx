@@ -97,7 +97,7 @@ export function MemberOpportunityCard({
         onClick={onOpenDetail}
         aria-haspopup="dialog"
         aria-label={`View details — ${opp.title}`}
-        className="flex-1 rounded-t-xl p-4 text-left transition hover:bg-themed-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/50"
+        className="flex-1 rounded-t-xl p-4 text-left transition hover:bg-themed-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
       >
         <h3 className="line-clamp-2 break-words text-sm font-semibold text-themed">
           {opp.title}

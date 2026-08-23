@@ -129,7 +129,7 @@ function AnalyticsBandsError({
       <button
         type="button"
         onClick={onRetry}
-        className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-md border border-themed bg-[var(--surface-secondary)] px-3 text-control font-medium text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--link)]"
+        className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-md border border-themed bg-[var(--surface-secondary)] px-3 text-control font-medium text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
       >
         <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /> Retry
       </button>

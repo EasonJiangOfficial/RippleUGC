@@ -405,7 +405,7 @@ export function StatusPicker({
         // utility on the same element is a specificity coin-toss. A padded
         // trigger with a negative margin gives a hover "well" around the pill
         // and costs zero layout.
-        className="group/phase inline-flex items-center text-left rounded-lg -mx-1 -my-0.5 px-1 py-0.5 transition-colors cursor-pointer hover:bg-[var(--surface-hover)] focus-visible:bg-[var(--surface-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] disabled:cursor-default disabled:hover:bg-transparent dark:disabled:hover:bg-transparent"
+        className="group/phase inline-flex items-center text-left rounded-lg -mx-1 -my-0.5 px-1 py-0.5 transition-colors cursor-pointer hover:bg-[var(--surface-hover)] focus-visible:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--background)] disabled:cursor-default disabled:hover:bg-transparent dark:disabled:hover:bg-transparent"
       >
         {children}
       </button>
