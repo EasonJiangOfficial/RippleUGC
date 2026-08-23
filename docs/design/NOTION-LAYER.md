@@ -317,6 +317,22 @@ something while most of the page is quiet. Three groups stay as they are:
 - **Platform marks** — Instagram, TikTok, YouTube keep their own brand colour
   through `PlatformIcon`. They are already identity colour, correctly.
 
+### Where a coloured icon goes, and where it does not
+
+Colour identifies a THING at a glance. It is not a way to brighten a line of
+text. Three placements earn it, one does not:
+
+- **Stat tiles and metric cards** — the icon is the card's subject. Yes.
+- **Section headings** — the icon labels what the section is about. Yes.
+- **Row leads and empty-state subjects** — the icon stands for the missing
+  thing. Yes.
+- **Inline inside a run of muted text** (`· 40 videos · 99.5K views`) — no.
+  At 12px beside grey type a coloured glyph reads as a typo, not a category,
+  and there are dozens per screen. These stay `--text-muted`.
+
+If in doubt: would a reader use this icon to FIND something? Colour it. Are
+they already reading the words next to it? Leave it grey.
+
 ### Money is green, and it is the EMERALD not the success green
 
 The cast has **no green on purpose** — green is reserved as the semantic
