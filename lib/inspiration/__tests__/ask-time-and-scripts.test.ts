@@ -56,7 +56,7 @@ import {
   ASK_TIME_WINDOW_NONE,
 } from "@/lib/inspiration/ask-time";
 import { isScriptAsk } from "@/lib/inspiration/ask-intent";
-import { isLinkOnlyAsk } from "@/lib/agent/ripple-agent-route";
+import { referencesSpecificVideos } from "@/lib/agent/ripple-agent-route";
 import {
   retrieveAskContext,
   formatVideoBlock,
@@ -565,25 +565,26 @@ describe("a link-only ask is unaffected by time parsing", () => {
 
   // PR #1420 made a link-only ask skip corpus retrieval entirely. Time
   // parsing must not reopen that door. These two facts are independent by
-  // construction — `isLinkOnlyAsk` reads the prose, `parseAskTimeWindow` reads
+  // construction — `referencesSpecificVideos` reads the prose, `parseAskTimeWindow` reads
   // the prose, and neither consults the other — and this pins that they stay
   // independent. The route-level proof (retrieval is never even called) lives
   // in app/api/inspiration/ask/__tests__/route.test.ts.
   it("stays link-only when the question also names a time", () => {
     const q = `can you give me the transcript of this video from yesterday ${IG}`;
-    expect(isLinkOnlyAsk(q)).toBe(true);
+    expect(referencesSpecificVideos(q)).toBe(true);
     // And the phrase really does resolve — so this is a genuine overlap, not a
     // case that passes because the parser ignored the word.
     expect(parseAskTimeWindow(q, { now: NOW }).stated).toBe(true);
   });
 
-  // Documenting a PRE-EXISTING rule this change did not touch: "this week" is
-  // already in CORPUS_REFERENCE_PATTERNS, so it VETOES link-only and routes to
-  // full retrieval on its own. Pinned so a future edit to either list has to
-  // notice that these two vocabularies overlap on purpose.
-  it("'this week' still vetoes link-only, exactly as it did before", () => {
-    expect(
-      isLinkOnlyAsk(`transcript of this video this week ${IG}`),
-    ).toBe(false);
+  // "this week" used to VETO the scope (it was in CORPUS_REFERENCE_PATTERNS),
+  // which sent a referenced ask back through full retrieval and put seven
+  // strangers beside the referenced video. Since 2026-08-23 a reference wins
+  // over every freshness word; the time phrase still parses, it just has no
+  // retrieval left to narrow.
+  it("a freshness word no longer widens a referenced ask", () => {
+    const q = `transcript of this video this week ${IG}`;
+    expect(referencesSpecificVideos(q)).toBe(true);
+    expect(parseAskTimeWindow(q, { now: NOW }).stated).toBe(true);
   });
 });
