@@ -2164,6 +2164,32 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(300);
     },
   },
+  {
+    // ⛳ FIVE LANDED, ONE DID NOT. A partial success that reads as a failure
+    // is the other half of "never fifty errors", and it is the state a single
+    // green or single red screenshot would hide.
+    slug: "batch-plan-partial-success",
+    path: "/review/harness/batch-plan-panel?run=partial",
+    settleMs: 400,
+    action: async (page) => {
+      await stageBatchClips(page, 6);
+      await page.getByTestId("batch-plan-continue").click();
+      await page.waitForTimeout(250);
+      await page.getByTestId("batch-plan-run").click();
+      await page.getByTestId("batch-plan-summary").waitFor({ timeout: 10_000 });
+      await page.waitForTimeout(700);
+    },
+  },
+  {
+    // The entry itself: the third card on the Plan count screen, in situ.
+    slug: "batch-plan-entry-card",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      await page.waitForTimeout(300);
+    },
+  },
 ];
 
 /**

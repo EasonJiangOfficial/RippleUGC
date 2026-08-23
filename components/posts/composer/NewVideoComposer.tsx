@@ -1547,7 +1547,7 @@ export function NewVideoComposer({
               line says the opposite thing for the opposite reason. */}
           {many
             ? "Both go out for real on the schedule you set."
-            : "Both land in the same planner."}
+            : "They all land in the same planner."}
         </p>
         {/* The card NAMES are shared between the two count screens on purpose:
             these are the same two answers to the same question, and they live

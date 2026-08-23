@@ -429,6 +429,24 @@ export function BatchPlanPanel({
   const planned = outcomes.filter((o) => o.status === "planned").length;
   const failed = outcomes.length - planned;
 
+  /**
+   * ⛳ ONE MESSAGE, NOT FIFTY COPIES OF ONE MESSAGE.
+   *
+   * Phase 2 is a single request, so when the server refuses it EVERY item
+   * carries the identical sentence — and fifty identical red lines read as
+   * fifty problems rather than as the one thing that actually happened. When
+   * the failures agree, the sentence is hoisted above the list and each row
+   * says only that it failed. When they DISAGREE (a mixed batch: two uploads
+   * dropped, one file rate-limited) every row keeps its own, because then the
+   * per-row text is the only thing that says which is which.
+   */
+  const sharedFailure = (() => {
+    const messages = new Set(
+      outcomes.flatMap((o) => (o.status === "failed" ? [o.message] : [])),
+    );
+    return failed > 1 && messages.size === 1 ? [...messages][0] : null;
+  })();
+
   return (
     <div className="mx-auto w-full max-w-3xl py-4 sm:py-6">
       <div className="mb-5 flex items-center gap-3">
@@ -534,7 +552,7 @@ export function BatchPlanPanel({
                 live controls. */}
             <ul
               data-testid="batch-plan-times"
-              className="max-h-72 overflow-y-auto rounded-xl border border-themed"
+              className="max-h-72 overflow-y-auto rounded-xl border border-themed sm:max-h-[26rem]"
             >
               {items.map((item, i) => (
                 <li
@@ -605,7 +623,21 @@ export function BatchPlanPanel({
               </p>
             </div>
 
-            <ul className="max-h-80 overflow-y-auto rounded-xl border border-themed">
+            {sharedFailure && (
+              <p
+                role="status"
+                data-testid="batch-plan-shared-failure"
+                className="rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_35%,transparent)] px-3 py-2 text-xs text-themed"
+                style={{
+                  backgroundColor:
+                    "color-mix(in srgb, var(--color-danger) 8%, transparent)",
+                }}
+              >
+                {sharedFailure}
+              </p>
+            )}
+
+            <ul className="max-h-80 overflow-y-auto rounded-xl border border-themed sm:max-h-[28rem]">
               {items.map((item) => {
                 const outcome = outcomes.find((o) => o.ref === item.ref);
                 const p = progress[item.ref];
@@ -627,13 +659,23 @@ export function BatchPlanPanel({
                           className="h-3.5 w-3.5 shrink-0 text-emerald-500"
                           aria-hidden
                         />
-                      ) : (
+                      ) : p ? (
                         <RippleLoader
                           variant="inline"
                           hideLabel
                           color="current"
                           label="Working"
                           size={14}
+                        />
+                      ) : (
+                        // ⚠️ A QUEUED ROW GETS A DOT, NOT A LOADER. The run is
+                        // sequential, so at N=50 a loader per row would be 49
+                        // animations for work that has not started — noise on
+                        // screen and 49 running timers behind it. The one item
+                        // actually in flight is the only one moving.
+                        <span
+                          aria-hidden
+                          className="h-1.5 w-1.5 shrink-0 rounded-full bg-current text-themed-dim opacity-60"
                         />
                       )}
                       <span className="min-w-0 flex-1 truncate text-xs text-themed">
@@ -665,7 +707,7 @@ export function BatchPlanPanel({
                       </div>
                     )}
 
-                    {outcome?.status === "failed" && (
+                    {outcome?.status === "failed" && !sharedFailure && (
                       <p className="mt-1 ml-6 text-xs text-[var(--color-danger)]">
                         {outcome.message}
                       </p>

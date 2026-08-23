@@ -240,7 +240,7 @@ export function BatchSourceScreen({
            text and one button, so fifty of them cost one cheap render. */
         <ul
           data-testid="batch-plan-staged"
-          className="max-h-64 overflow-y-auto rounded-xl border border-themed"
+          className="max-h-64 overflow-y-auto rounded-xl border border-themed sm:max-h-[26rem]"
         >
           {items.map((item, i) => (
             <li

@@ -18,8 +18,9 @@ import {
  * this feature exists to get right is SITUATIONAL: an uncapped plan, a gate
  * still in flight, and a creator with two posts left are three different
  * screens.
- * `?run=ok|slow|fail` picks what the run does, so mid-flight progress and a
- * finished run with a retry are both reachable frames.
+ * `?run=ok|slow|fail|partial` picks what the run does, so mid-flight progress,
+ * a finished run with a retry, and a PARTIAL success (which must never read as
+ * a failure) are all reachable frames.
  */
 export default async function BatchPlanPanelHarnessPage({
   searchParams,
@@ -31,7 +32,8 @@ export default async function BatchPlanPanelHarnessPage({
   const { gate, run } = await searchParams;
   const gateName: HarnessGate =
     gate === "loading" || gate === "capped" ? gate : "ready";
-  const runName: HarnessRun = run === "slow" || run === "fail" ? run : "ok";
+  const runName: HarnessRun =
+    run === "slow" || run === "fail" || run === "partial" ? run : "ok";
 
   return (
     <div className="min-h-screen bg-[var(--background)] px-4 py-6 sm:px-6 lg:px-8">

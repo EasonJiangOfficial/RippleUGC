@@ -20,7 +20,7 @@ import type { BatchPlanGate } from "@/lib/planner/batch-plan";
 import type { BatchRunDeps } from "@/lib/planner/batch-plan-run";
 
 export type HarnessGate = "ready" | "loading" | "capped";
-export type HarnessRun = "ok" | "slow" | "fail";
+export type HarnessRun = "ok" | "slow" | "fail" | "partial";
 
 const GATES: Record<HarnessGate, BatchPlanGate | null> = {
   ready: { remainingPostsToday: null },
@@ -68,11 +68,20 @@ export function BatchPlanPanelHarness({
           items: { ref: string }[];
         };
         return json(201, {
-          outcomes: body.items.map((i) => ({
-            ref: i.ref,
-            status: "planned",
-            postId: `post-${i.ref}`,
-          })),
+          outcomes: body.items.map((i, index) =>
+            // ⛳ A PARTIAL SUCCESS MUST NOT LOOK LIKE A FAILURE. One row
+            // refused out of six is the state the summary line has to get
+            // right, so it is a capturable frame.
+            run === "partial" && index === 1
+              ? {
+                  ref: i.ref,
+                  status: "failed",
+                  phase: "plan",
+                  code: "REFUSED",
+                  message: "That schedule time is in the past.",
+                }
+              : { ref: i.ref, status: "planned", postId: `post-${i.ref}` },
+          ),
         });
       }) as unknown as typeof fetch,
     }),
