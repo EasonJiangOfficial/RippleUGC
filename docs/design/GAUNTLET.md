@@ -56,7 +56,42 @@ carries the same systemic flaw.
 | 5 | Four functional defects | build only | — | — |
 | 6 | REAL PAGES: /, /pricing, /login, /register, /verify-email, chrome | **Reference wins clearly on `/`. Close to a draw on /pricing and the chrome.** | The landing headline system: bold weight, and the same serif device eight times | already fixed by a parallel agent, see round 7 |
 | 7 | Auth canvas + landing cleanup | build only | — | — |
-| 8 | SIGNED-IN SURFACES, 9 routes, both themes, 1440 + 390 | **Reference still wins, "but only on one axis now: what is allowed to have colour."** | The accent mapping is inverted: `--primary` is spent on toggles and nav states while primary ACTIONS use `--secondary` | in progress |
+| 8 | SIGNED-IN SURFACES, 9 routes, both themes, 1440 + 390 | **Reference still wins, "but only on one axis now: what is allowed to have colour."** | The accent mapping is inverted: `--primary` is spent on toggles and nav states while primary ACTIONS use `--secondary` | yes, round 9 |
+| 9 | Accent given back to actions | build only | — | — |
+
+### Round 9 build — and one decision that argued back
+
+**Focal action chosen per view, deliberately:**
+
+- **`/settings`** -> the billing action. Every panel's Save is disabled until its
+  form is dirty, and disabled already paints a flat neutral plate, so at rest
+  there is exactly one blue; the moment you edit a panel, THAT panel's Save
+  becomes the one blue. Proven with a dirty-state capture.
+- **`/dashboard`** -> "Create a campaign", which was a grey plate. `Refresh
+  Views` was primary and is now ghost, because it is maintenance.
+- **The planner -> NO page-level filled blue, on purpose.** The builder pushed
+  back on the brief here and was right: *"A list you are reviewing has no single
+  focal action; manufacturing one would have been a lie."* The tab lost its solid
+  fill and took `/editing`'s idiom (neutral plate, accent on the label only), and
+  "Approve video" (green) and "Review the edit" (amber) became one identical
+  neutral plate.
+
+**Zero-value status tiles fixed at the root.** Each tile still declares the tone
+it wears when it has something to report, but a `hasValue` check decides whether
+it gets to wear it. Published 0 and Failed 0 are neutral; Scheduled 13 keeps its
+blue. **A campaign earns red only when it has failures.** On the same page the
+four peer Connect buttons became one neutral hairline button (were blue, blue,
+grey, red) and platform brand colour moved to the glyph alone: **seven hues down
+to three.** The "You did nothing wrong" notice lost its red rule.
+
+**The sidebar Analytics item was a LABEL problem, not a link problem.** The link
+was honest, `/dashboard` really is that account's overview and the icon was
+already `LayoutDashboard`. Promising "Analytics" for a route that does not exist
+was the dishonest half. Renamed to "Dashboard", with three unit assertions and a
+harness locator following it.
+
+**16 captures at 1440 and 390, dark and light, all read. `overflowX = false` on
+all 16**, so 390 did not regress.
 
 ### Round 8 detail — first judgement of the product itself
 
@@ -477,7 +512,16 @@ Things that are true and unflattering go here, so the morning read is real:
 - Round 8's account had **0 published posts**, so every analytics and earnings
   panel was empty. A critic on a data-rich account would see things it did not.
 - Loading states still unjudged; all captures were at `networkidle`.
-- Hover and pressed states remain unjudged after EIGHT rounds.
+- **Two of round 9's edits were swept into OTHER agents' commits** while its
+  files sat in the shared working tree. The work is in history and verified on
+  disk, but not under its own commit messages. This is the same shared-index
+  hazard as round 7, running the other direction.
+- Round 9's full-suite run exited 1 on failures it proved were not its own,
+  including **a live syntax error another agent had in
+  `InspirationPickerPanel.tsx`** and a doubled `]` in `PostPlannerTable.tsx` that
+  compiled to no CSS. Both have since been fixed by their owner and all routes
+  serve 200 again. A scoped run over the 94 suites touching its own files: exit 0.
+- Hover and pressed states remain unjudged after NINE rounds.
 - Login trap worth knowing: `getByRole('button', {name:/Sign In/i})` matches
   "Sign in with Google" FIRST and redirects to an OAuth notice. Use
   `button[type=submit]`.
