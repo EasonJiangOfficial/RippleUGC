@@ -172,15 +172,24 @@ export function BatchSourceScreen({
           <button
             type="button"
             onClick={() => inputRef.current?.click()}
-            className="flex w-full flex-col items-center gap-2 rounded-xl border border-dashed border-themed px-4 py-8 text-center transition-colors hover:border-[var(--color-primary)]"
+            className={`flex w-full items-center rounded-md border border-dashed border-themed transition-colors hover:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] hover:bg-[var(--surface-hover)] ${
+              items.length === 0
+                ? "flex-col gap-1.5 px-4 py-6 text-center"
+                : "min-h-11 gap-2 px-3 py-2 text-left"
+            }`}
           >
-            <UploadCloud className="h-6 w-6 text-themed-muted" aria-hidden />
-            <span className="text-sm font-medium text-themed">
-              Choose videos
+            <UploadCloud
+              className={`shrink-0 text-themed-muted ${items.length === 0 ? "h-5 w-5" : "h-4 w-4"}`}
+              aria-hidden
+            />
+            <span className="text-[13px] font-medium text-themed">
+              {items.length === 0 ? "Choose videos" : "Add more videos"}
             </span>
-            <span className="text-xs text-themed-dim">
-              Up to {MAX_BATCH_ITEMS} at a time. No Google account needed.
-            </span>
+            {items.length === 0 && (
+              <span className="text-[12px] text-themed-dim">
+                Up to {MAX_BATCH_ITEMS} at a time. No Google account needed.
+              </span>
+            )}
           </button>
         </div>
       ) : (
@@ -240,12 +249,12 @@ export function BatchSourceScreen({
            text and one button, so fifty of them cost one cheap render. */
         <ul
           data-testid="batch-plan-staged"
-          className="max-h-64 overflow-y-auto rounded-xl border border-themed sm:max-h-[26rem]"
+          className="max-h-64 overflow-y-auto rounded-md border border-themed sm:max-h-[26rem]"
         >
           {items.map((item, i) => (
             <li
               key={item.ref}
-              className="flex items-center gap-2 border-b border-themed px-3 py-2 last:border-b-0"
+              className="flex items-center gap-2 border-b border-themed px-2.5 py-1.5 last:border-b-0"
             >
               <span className="w-6 shrink-0 text-xs tabular-nums text-themed-dim">
                 {i + 1}
@@ -257,7 +266,7 @@ export function BatchSourceScreen({
                 type="button"
                 onClick={() => onRemove(item.ref)}
                 aria-label={`Remove ${item.filename}`}
-                className="shrink-0 rounded-md p-1 text-themed-dim transition-colors hover:text-[var(--color-danger)]"
+                className="shrink-0 rounded-md p-1.5 text-themed-dim transition-colors hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] hover:text-[var(--color-danger)]"
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
@@ -272,7 +281,7 @@ export function BatchSourceScreen({
         <p
           role="status"
           data-testid="batch-plan-blocked"
-          className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] px-3 py-2 text-xs text-themed"
+          className="rounded-md border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] px-3 py-2 text-[12px] text-themed"
           style={{
             backgroundColor: "color-mix(in srgb, var(--color-warning) 10%, transparent)",
           }}

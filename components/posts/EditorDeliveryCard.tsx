@@ -189,13 +189,13 @@ export function EditorDeliveryCard({
   return (
     <section
       data-testid="editor-delivery-card"
-      className="mt-4 rounded-2xl border border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] p-4"
+      className="mt-3 rounded-md border border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] p-3"
       style={{
         backgroundColor:
           "color-mix(in srgb, var(--color-success, #10b981) 8%, transparent)",
       }}
     >
-      <h3 className="flex items-center gap-2 text-sm font-semibold text-themed">
+      <h3 className="flex items-center gap-2 text-[13px] font-medium text-themed">
         <Scissors className="h-4 w-4 text-[var(--color-success)]" />
         {editedVideo
           ? "Your editor sent the finished video"

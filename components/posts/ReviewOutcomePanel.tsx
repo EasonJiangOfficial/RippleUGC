@@ -176,7 +176,7 @@ export function ReviewOutcomePanel({
         >
           <div className="flex items-center gap-2">
             <XCircle className="w-4 h-4 text-[var(--color-danger)] shrink-0" />
-            <h3 className="text-sm font-semibold text-[var(--color-danger)]">
+            <h3 className="text-[13px] font-medium text-[var(--color-danger)]">
               Denied by {attribution}
             </h3>
           </div>
@@ -203,7 +203,7 @@ export function ReviewOutcomePanel({
         >
           <div className="flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 text-[var(--color-success)] shrink-0" />
-            <h3 className="text-sm font-semibold text-[var(--color-success)]">
+            <h3 className="text-[13px] font-medium text-[var(--color-success)]">
               Accepted
             </h3>
           </div>

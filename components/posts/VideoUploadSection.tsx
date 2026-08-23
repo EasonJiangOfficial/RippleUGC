@@ -236,7 +236,7 @@ export function VideoUploadSection({
 
   const content = (
     <div className={className}>
-      <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
+      <h2 className="text-[15px] font-medium text-themed mb-3 flex items-center gap-2">
         <VideoIcon className="w-5 h-5 text-[var(--link)]" />
         Video Asset
       </h2>
@@ -273,11 +273,11 @@ export function VideoUploadSection({
         <>
           {!file ? (
             <div
-              className={`relative border-2 border-dashed rounded-2xl text-center transition-all cursor-pointer group ${
-                compact ? "p-4" : "p-8"
+              className={`relative border border-dashed rounded-xl text-center transition-colors cursor-pointer group ${
+                compact ? "p-3" : "p-6"
               } ${
                 isDragging
-                  ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] scale-[1.02]"
+                  ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]"
                   : "border-[var(--border-strong)] hover:bg-[var(--surface-hover)] hover:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
               }`}
               onDragOver={(e) => {
@@ -295,7 +295,7 @@ export function VideoUploadSection({
                 ref={fileInputRef}
                 onChange={handleFileSelect}
               />
-              <div className="absolute inset-0 bg-gradient-to-b from-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] to-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] opacity-0 group-hover:opacity-100 transition-opacity rounded-2xl pointer-events-none" />
+              <div className="absolute inset-0 bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] opacity-0 group-hover:opacity-100 transition-opacity rounded-xl pointer-events-none" />
               <motion.div
                 animate={isDragging ? { scale: 1.1 } : { scale: 1 }}
                 className={`mx-auto rounded-full surface-secondary flex items-center justify-center mb-3 ${
