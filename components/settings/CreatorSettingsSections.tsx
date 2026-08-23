@@ -617,15 +617,38 @@ export function CreatorSettingsSections() {
               Profile | About you, Password | Email notifications. A form card
               never sits beside a single switch — that was the 400px void
               beside Password, and the one beside Auto editing.
-           3. SHORT PREFERENCE CARDS (one or two switches, or one action) flow
-              together in a two-column MASONRY block below. Masonry, not a
-              grid, because Auto editing self-gates to null (a creator with no
-              assigned editor never sees it) and in a fixed grid a hidden card
-              leaves exactly the hole this brief is about. Columns balance
-              instead, whatever renders.
+           3. SHORT PREFERENCE CARDS (one row: a label, a description and one
+              control) sit together in ONE FLEX ROW that SHARES ITS WIDTH:
+              Appearance, Auto editing, Setup Guide. Every card grows to take
+              an equal share of whatever is left, so the row always ends flush
+              — with three cards, with two, with one.
 
-          Density is untouched: same gap-4, same p-4, no new padding. The
-          masonry block is DENSER than the rows it replaced. */}
+          ── WHY NOT MASONRY (2026-08-23, second report) ───────────────────
+          The first attempt put all four short cards in a two-column masonry
+          block. Masonry survives Auto editing rendering null (see below) but
+          it BALANCES BY TOTAL HEIGHT, so one card much taller than the rest
+          still ends one column early: 105px of dead column with Auto editing
+          present, 302px without it — the void the owner measured at "about
+          250px". Balancing was never going to fix it, because the block did
+          not hold peers.
+
+          Two changes make them peers, and remove the rag entirely:
+            - My dashboard carries two nested toggle cards and is twice the
+              height of any other preference card. It is not a peer, so it
+              goes FULL WIDTH under rule 1 (two toggle rows = list-shaped).
+              Full width also lets its own two-column inner grid breathe, so
+              the card gets SHORTER, not taller.
+            - The three remaining cards are one flex row with a per-card
+              basis and grow, not fixed columns. A card that renders null
+              leaves NO cell behind — the survivors simply take its share —
+              which is the same property masonry was chosen for, without the
+              ragged bottom.
+
+          Heights are NOT equalised: `items-start` keeps every card at its own
+          content height (a 400px card holding one toggle is worse than a gap).
+          Only the WIDTH is shared.
+
+          Density is untouched: same gap-4, same p-4, no new padding. */}
 
       {/* ── Password | Email notifications — rule 2, two form cards ── */}
       <div className="grid items-start grid-cols-1 gap-4 lg:grid-cols-2">
@@ -643,9 +666,20 @@ export function CreatorSettingsSections() {
       />
       </div>
 
-      {/* ── Preferences — rule 3. `-mb-4` cancels the last row's `mb-4`
-          so the block ends on the same 16px rhythm as a grid row. ── */}
-      <div className="-mb-4 columns-1 gap-4 sm:columns-2 [&>*]:mb-4 [&>*]:break-inside-avoid">
+      {/* ── My dashboard — rule 1, full width. Two toggle ROWS, i.e.
+          list-shaped, and by far the tallest preference card; beside a
+          one-row card it is what left the column short. Its own inner grid
+          is already two-up, so the extra width makes it shorter. ── */}
+      <MyDashboardVisibilityCard
+        hideRoadmap={profile?.hideDashboardRoadmap ?? false}
+        hideTodos={profile?.hideDashboardTodos ?? false}
+      />
+
+      {/* ── Preferences — rule 3. One flex row of equal shares. `basis-72`
+          is the width below which a card wraps to the next line and the
+          line's cards re-share the full width; there is never an empty
+          cell. ── */}
+      <div className="flex flex-wrap items-start gap-4 [&>*]:min-w-0 [&>*]:flex-1 [&>*]:basis-72">
       {/* ── Appearance ──────────────────────────────────────── */}
       <Card className="p-4" data-tutorial="settings-appearance">
         <div className="flex items-center gap-3 mb-6">
@@ -687,13 +721,6 @@ export function CreatorSettingsSections() {
         </div>
       </Card>
 
-      {/* ── My dashboard (reversible self-hide for the roadmap / to-dos
-          blocks — the un-hide side of the CreatorWorkspaceHub affordance) ── */}
-      <MyDashboardVisibilityCard
-        hideRoadmap={profile?.hideDashboardRoadmap ?? false}
-        hideTodos={profile?.hideDashboardTodos ?? false}
-      />
-
       {/* ── Auto editing (owner 2026-08-18) — default ON; off removes the
           clips hand-off from every composer and planner surface. ── */}
       <AutoEditingCard
@@ -729,7 +756,9 @@ export function CreatorSettingsSections() {
               router.push("/onboarding");
             }}
           >
-            <RotateCcw className="h-4 w-4 mr-2" />
+            {/* shrink-0: the card is now one of three sharing a row, and a
+                flex icon with no floor squashes to an ellipse there. */}
+            <RotateCcw className="h-4 w-4 mr-2 shrink-0" />
             Replay
           </Button>
         </div>
