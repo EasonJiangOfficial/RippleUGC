@@ -18,17 +18,20 @@
  *     env var. One source of truth (`POSTING_PAUSED`) means the banner cannot
  *     disagree with the API and worker guards that actually refuse publishing.
  *
- * Dismissal is component state only, so it reappears on reload. That is the
- * requested behaviour: the notice must not be permanently silenced while the
- * outage is still on.
+ * DISMISSAL IS PERMANENT (owner 2026-08-23: "if I exit from an announcment it
+ * should not come back"). It used to be component state, so the X hid it only
+ * until the next remount — a reload, a route change, a new tab — which is
+ * what the owner was seeing. See lib/hooks/useBannerDismissal.ts.
  */
 
-import { useState } from "react";
 import { Wrench } from "lucide-react";
 import { BannerRow } from "@/components/layout/BannerRow";
+import { useBannerDismissal } from "@/lib/hooks/useBannerDismissal";
 
 export function PostingPausedBanner({ paused }: { paused: boolean }) {
-  const [dismissed, setDismissed] = useState(false);
+  const { dismissed, dismiss } = useBannerDismissal(
+    "ripple:bannerDismissed:postingPaused",
+  );
   if (!paused || dismissed) return null;
 
   return (
@@ -37,7 +40,7 @@ export function PostingPausedBanner({ paused }: { paused: boolean }) {
       icon={Wrench}
       testId="posting-paused-banner"
       collapsible
-      onDismiss={() => setDismissed(true)}
+      onDismiss={dismiss}
       dismissLabel="Dismiss maintenance notice"
     >
       <span className="font-medium text-themed">

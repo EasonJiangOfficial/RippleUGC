@@ -12,9 +12,7 @@
  *     button, and so it stacks predictably under the maintenance notice.
  *   - Rendered ABOVE `TrialGate` / `ReconcileGate`, so a creator whose trial
  *     has lapsed still learns their connections need redoing.
- *   - Dismissal is component state only, so it reappears on reload. The
- *     accounts genuinely still need reconnecting, so the notice must not be
- *     permanently silenced while that is true.
+ *   - Dismissal is PERMANENT — see "DISMISSING IT IS FINAL" below.
  *
  * TWO DIFFERENT STATES, TWO DIFFERENT NOTICES
  * ───────────────────────────────────────────
@@ -45,6 +43,19 @@
  * A creator who has reconnected, or who has no connected accounts at all,
  * sees nothing. It is never shown unconditionally.
  *
+ * DISMISSING IT IS FINAL (owner ruling, 2026-08-23)
+ * ────────────────────────────────────────────────
+ * Owner: "even the reconnect banner if I hit x it shouldnt show up for me
+ * again". So the X hides it for good: no return when a different account
+ * breaks, no timed re-appearance. The counter-argument — this notice, unlike
+ * the maintenance one, describes a condition that is STILL TRUE after it is
+ * dismissed, so silencing it can mean a creator never reconnects and their
+ * posts quietly stop — was put to the owner and overruled. After this, the
+ * accounts surface is the remaining place that reports a dead connection.
+ *
+ * ⚠️ Presentation only. Nothing here changes account health, the publish
+ * gate, or the provider routing the composer uses to pick accounts.
+ *
  * COPY IS PROVIDER-NEUTRAL ON PURPOSE (2026-08-20)
  * ───────────────────────────────────────────────
  * Two different rows reach this banner: a retired-provider row (OUTSTAND,
@@ -66,6 +77,7 @@ import Link from "next/link";
 import { PlugZap } from "lucide-react";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 import { BannerRow } from "@/components/layout/BannerRow";
+import { useBannerDismissal } from "@/lib/hooks/useBannerDismissal";
 
 interface AccountSummary {
   id: string;
@@ -95,7 +107,6 @@ function platformLabel(platform: string): string {
 
 export function ReconnectAccountsBanner() {
   const [accounts, setAccounts] = useState<AccountSummary[] | null>(null);
-  const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -119,6 +130,10 @@ export function ReconnectAccountsBanner() {
     [accounts],
   );
 
+  const { dismissed, dismiss } = useBannerDismissal(
+    "ripple:bannerDismissed:reconnectAccounts",
+  );
+
   if (dismissed || stale.length === 0) return null;
 
   const platforms = Array.from(
@@ -137,7 +152,7 @@ export function ReconnectAccountsBanner() {
       icon={PlugZap}
       testId="reconnect-accounts-banner"
       collapsible
-      onDismiss={() => setDismissed(true)}
+      onDismiss={dismiss}
       dismissLabel="Dismiss reconnect notice"
     >
       <span className="font-medium text-themed">
