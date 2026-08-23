@@ -129,17 +129,24 @@ export function FootageWorkflowActions({
   // so the button is now the neutral raised plate `/editing` uses for "Use
   // this video", and no row action outranks the view's one filled accent.
   //
+  // It is a RAISED plate, not a flush one: on `--surface-secondary` with a
+  // hairline border it read QUIETER than the tinted status chip beside it,
+  // so the row's decision looked less important than the row's state. Same
+  // hue, same size — `--surface` over the row, the strong hairline, a
+  // shadow and a semibold label are what make it read as the foreground
+  // object. Still no accent fill: the view keeps its zero filled buttons.
+  //
   // An undecided delivery outranks everything else on this row, and it is NOT
   // gated on `footageApprovedAt`: a creator who already pressed the old
   // "Approve video" still has an unaccepted cut and still needs the way out.
   if (hasUnacceptedEdit({ videoId, editedVideoId })) {
     return (
-      <div className="flex flex-col gap-1" onClick={(e) => e.stopPropagation()}>
+      <div className="flex flex-col gap-0.5" onClick={(e) => e.stopPropagation()}>
         <button
           type="button"
           onClick={() => onReviewDelivery?.()}
           data-testid="review-editor-delivery"
-          className="inline-flex items-center gap-1 rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-[11px] font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-50"
+          className="inline-flex items-center gap-1 rounded-md border border-themed-strong bg-[var(--surface)] px-2 py-1 text-[11px] font-semibold text-themed shadow-sm transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-50"
         >
           <Scissors className="h-3 w-3" aria-hidden />
           Review the edit
@@ -155,12 +162,12 @@ export function FootageWorkflowActions({
     !footageApprovedAt
   ) {
     return (
-      <div className="flex flex-col gap-1" onClick={(e) => e.stopPropagation()}>
+      <div className="flex flex-col gap-0.5" onClick={(e) => e.stopPropagation()}>
         <button
           type="button"
           disabled={pending !== null}
           onClick={() => void runApprove()}
-          className="inline-flex items-center gap-1 rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-[11px] font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-50"
+          className="inline-flex items-center gap-1 rounded-md border border-themed-strong bg-[var(--surface)] px-2 py-1 text-[11px] font-semibold text-themed shadow-sm transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-50"
         >
           <Check className="h-3 w-3" />
           {pending === "APPROVE" ? "Saving…" : "Approve video"}

@@ -3143,7 +3143,14 @@ function Row({
       </div>
 
       <div
-        className="col-start-2 sm:col-start-3 min-w-0"
+        // The row action used to sit in a BLOCK stack under the status chip,
+        // which pushed those rows from 50px to ~78px — the planner's own
+        // density defect, on the two rows that most need to be scanned. The
+        // cell is a wrapping flex row instead, so the chip and the action
+        // share a line whenever the column is wide enough (it is, at every
+        // width the 4-column grid applies) and fall back to today's stack
+        // when it is not.
+        className="col-start-2 flex min-w-0 flex-wrap items-center gap-1.5 sm:col-start-3"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
@@ -3196,7 +3203,7 @@ function Row({
             />
             {post.footageApprovedAt && phase === "FEEDBACK" ? (
               <span
-                className="mt-1 inline-flex items-center rounded-md bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-success)]"
+                className="inline-flex items-center rounded-md bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-success)]"
                 data-testid="footage-approved-tag"
               >
                 Approved

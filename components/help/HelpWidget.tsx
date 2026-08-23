@@ -121,7 +121,7 @@ export function HelpWidget() {
             // is declared after Tailwind's utilities it WINS over
             // `rounded-full` — the trigger would render as a rounded square.
             // The tokens are applied directly so the shape is unambiguous.
-            className="fixed bottom-6 right-6 z-40 flex h-12 w-12 items-center justify-center overflow-hidden rounded-full border border-themed bg-[var(--surface)] shadow-lg transition-colors hover:bg-themed-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+            className="fixed bottom-6 right-4 z-40 flex h-12 w-12 items-center justify-center overflow-hidden rounded-full border border-themed bg-[var(--surface)] shadow-lg transition-colors hover:bg-themed-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
             initial={{ scale: 0, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
             exit={{ scale: 0, opacity: 0 }}
