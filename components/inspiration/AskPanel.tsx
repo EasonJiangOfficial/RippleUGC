@@ -41,7 +41,7 @@ import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 // import lib/inspiration/ask-links, which would drag Prisma into the browser).
 import {
   classifyRippleAgentRoute,
-  isLinkOnlyAsk,
+  referencesSpecificVideos,
   type RippleAgentAccess,
   type RippleAgentRoute,
 } from "@/lib/agent/ripple-agent-route";
@@ -232,7 +232,7 @@ export function AskPanel({
    * The ask being waited on is LINK-ONLY — retrieval was skipped, so the wait
    * bubble must not claim to be researching the corpus for several minutes.
    * Derived from the same pure classifier the server uses
-   * (lib/agent/ripple-agent-route.ts#isLinkOnlyAsk), so the copy can never
+   * (lib/agent/ripple-agent-route.ts#referencesSpecificVideos), so the copy can never
    * disagree with what the route actually did. Defaults false on a RESUMED
    * ask, whose question this component never saw — the honest fallback is the
    * generic research copy, not a guess.
@@ -927,7 +927,7 @@ export function AskPanel({
     setNotice(null);
     setInput("");
     setTurns((prev) => [...prev, { role: "user", text: trimmed }]);
-    setLinkOnlyWait(isLinkOnlyAsk(trimmed));
+    setLinkOnlyWait(referencesSpecificVideos(trimmed));
     setLoading(true);
 
     let start: AskStartResponse;
