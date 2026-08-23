@@ -329,11 +329,22 @@ export function AskProposalCard({ proposalId }: { proposalId: string }) {
                 )}
               </div>
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm text-themed">
-                  {item.handle
-                    ? formatHandle(item.handle)
-                    : "Reference video"}
-                </p>
+                {/* A link to the source video, so the creator can check what
+                    they are about to plan BEFORE they press. */}
+                {item.postUrl ? (
+                  <a
+                    href={item.postUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block truncate text-sm text-themed hover:underline"
+                  >
+                    {item.handle ? formatHandle(item.handle) : "Reference video"}
+                  </a>
+                ) : (
+                  <p className="truncate text-sm text-themed">
+                    {item.handle ? formatHandle(item.handle) : "Reference video"}
+                  </p>
+                )}
                 <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-themed-dim">
                   <span className="inline-flex items-center gap-1">
                     <CalendarDays className="h-3 w-3" aria-hidden />

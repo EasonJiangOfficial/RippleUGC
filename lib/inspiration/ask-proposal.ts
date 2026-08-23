@@ -61,11 +61,7 @@
 import { randomUUID } from "crypto";
 
 import { sharedRedis } from "@/lib/rate-limit";
-import {
-  newBatchRunId,
-  spreadSchedule,
-  DEFAULT_BATCH_INTERVAL_HOURS,
-} from "@/lib/planner/batch-plan";
+import { newBatchRunId, spreadSchedule } from "@/lib/planner/batch-plan";
 
 // ─── Tunables ────────────────────────────────────────────────────────────────
 
@@ -231,9 +227,11 @@ export function proposalSchedule(
     startISO: new Date(
       now.getTime() + PROPOSAL_LEAD_HOURS * 3_600_000,
     ).toISOString(),
-    // One per day is 24h apart; four per day is 6h apart. `spreadSchedule`
-    // clamps its own floor, so a huge perDay cannot stack rows on one instant.
-    intervalHours: safePerDay > 0 ? 24 / safePerDay : DEFAULT_BATCH_INTERVAL_HOURS,
+    // One per day is 24h apart; four per day is 6h apart. `safePerDay` is a
+    // whole number >= 1 by construction, so this cannot divide by zero, and
+    // `spreadSchedule` clamps its own floor, so a huge perDay cannot stack rows
+    // on one instant.
+    intervalHours: 24 / safePerDay,
     count,
   });
 }
