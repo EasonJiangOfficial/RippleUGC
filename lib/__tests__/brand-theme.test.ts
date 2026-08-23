@@ -94,13 +94,18 @@ describe("buildBrandThemeCss", () => {
     expect(css).toContain(".text-blue-300");
   });
 
-  it("has dark/light parity — selectors target :root AND .dark (and .light for backgrounds)", () => {
+  it("gives light and dark SEPARATE blocks — one block for both is what made the toggle inert", () => {
     const css = buildBrandThemeCss({
       primary: "#ff0066",
       background: "#101820",
-    });
-    expect(css).toContain(":root, .dark:root, .dark");
-    expect(css).toContain(":root, .light, .dark");
+    })!;
+    // The old contract emitted `:root, .light, .dark` and
+    // `:root, .dark:root, .dark` — single blocks serving both themes, so a
+    // branded page returned byte-identical values with `dark` asserted.
+    expect(css).not.toContain(":root, .light, .dark");
+    expect(css).not.toContain(":root, .dark:root, .dark");
+    // `:root.dark` outranks the light `:root` block regardless of order.
+    expect(css).toContain(":root.dark");
   });
 
   it("picks readable foregrounds: white on a dark primary, dark ink on a light one", () => {
@@ -112,14 +117,22 @@ describe("buildBrandThemeCss", () => {
     );
   });
 
-  it("emits readable surface variables for dark vs light backgrounds", () => {
-    const dark = buildBrandThemeCss({ background: "#101820" })!;
-    expect(dark).toContain("--background: #101820");
-    expect(dark).toContain("--foreground: #f4f4f5"); // light text on dark bg
+  it("keeps a stored background byte-identical in the theme it already suits", () => {
+    // #101820 sits at HSL lightness ~0.094, inside the dark band
+    // [0.02, 0.14] — so the dark theme renders exactly what the org saved.
+    const css = buildBrandThemeCss({ background: "#101820" })!;
+    expect(css).toContain("--background: #101820");
+    expect(css).toContain("--foreground: #f4f4f5"); // light text, dark theme
+    expect(css).toContain("--foreground: #111111"); // dark ink, light theme
+  });
 
-    const light = buildBrandThemeCss({ background: "#fdfbf7" })!;
-    expect(light).toContain("--background: #fdfbf7");
-    expect(light).toContain("--foreground: #111111"); // dark text on light bg
+  it("clamps a near-white background down so the ladder keeps its headroom", () => {
+    // #fdfbf7 is lightness ~0.98. The canvas band caps light at 0.945 so two
+    // opaque rungs still fit beneath white — the spec's "the page background
+    // is NOT pure white and must never become it".
+    const css = buildBrandThemeCss({ background: "#fdfbf7" })!;
+    expect(css).not.toContain("--background: #fdfbf7");
+    expect(css).toContain("--foreground: #111111");
   });
 
   it("returns null when there is nothing valid to inject", () => {
@@ -144,25 +157,30 @@ describe("buildBrandThemeCss", () => {
 });
 
 
-describe("buildBrandThemeCss — logo variant follows the THEMED background", () => {
-  it("a dark background forces the LIGHT wordmark (and hides the dark one)", () => {
-    const css = buildBrandThemeCss({ background: "#1f1b16" })!;
-    expect(css).toContain(
-      'img[data-logo-variant="dark"] { display: none !important; }',
-    );
-    expect(css).toContain(
-      'img[data-logo-variant="light"] { display: block !important; }',
-    );
-  });
-
-  it("a light background forces the DARK wordmark (covers dark-mode users)", () => {
-    const css = buildBrandThemeCss({ background: "#f6f1e7" })!;
-    expect(css).toContain(
-      'img[data-logo-variant="dark"] { display: block !important; }',
-    );
-    expect(css).toContain(
-      'img[data-logo-variant="light"] { display: none !important; }',
-    );
+describe("buildBrandThemeCss — logo variant follows the THEME's canvas", () => {
+  /**
+   * Previously the wordmark was picked from the darkness of the ONE stored
+   * background, because there was only one rendering. Now the canvas is
+   * guaranteed light in light mode and dark in dark mode, so each theme
+   * block simply shows the variant readable on it — and no `!important` is
+   * needed, since the rule is scoped to the theme selector.
+   */
+  it("the dark theme shows the LIGHT wordmark, the light theme the DARK one", () => {
+    for (const background of ["#1f1b16", "#f6f1e7"]) {
+      const css = buildBrandThemeCss({ background })!;
+      expect(css).toContain(
+        ':root img[data-logo-variant="dark"] { display: block; }',
+      );
+      expect(css).toContain(
+        ':root img[data-logo-variant="light"] { display: none; }',
+      );
+      expect(css).toContain(
+        ':root.dark, .dark img[data-logo-variant="dark"] { display: none; }',
+      );
+      expect(css).toContain(
+        ':root.dark, .dark img[data-logo-variant="light"] { display: block; }',
+      );
+    }
   });
 
   it("a primary-only theme (no background) emits NO logo rules", () => {
