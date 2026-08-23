@@ -752,7 +752,7 @@ export function DriveAutoPostSettings({
 
   const handleConnectDrive = () => {
     if (!driveCampaignId) {
-      toast.error("Please select a campaign first.");
+      toast.error("Please select a UGC deal first.");
       return;
     }
     oauthPendingRef.current = true;
@@ -993,7 +993,7 @@ export function DriveAutoPostSettings({
     // round-tripping to a message about `folderId`.
     if (resuming && driveWatchHasNoUsableFolder(driveWatch)) {
       toast.error(
-        `${action}: no Drive folder is saved for this campaign yet. Pick a folder, then press Save Settings.`,
+        `${action}: no Drive folder is saved for this UGC deal yet. Pick a folder, then press Save Settings.`,
       );
       return;
     }
@@ -1117,11 +1117,11 @@ export function DriveAutoPostSettings({
             {/* Campaign selector */}
             <div className="mb-5">
               <label className="block text-sm font-medium text-themed-muted mb-2">
-                Campaign
+                UGC Deal
               </label>
               {campaigns.length === 0 ? (
                 <p className="text-sm text-themed-muted bg-[var(--surface-secondary)] p-4 rounded-xl border border-themed">
-                  No campaigns found.{" "}
+                  No UGC deals found.{" "}
                   <a href="/campaigns" className="text-[var(--link)] hover:underline">
                     Create one first
                   </a>
@@ -1134,7 +1134,7 @@ export function DriveAutoPostSettings({
                     className="w-full appearance-none bg-[var(--surface-secondary)] border border-themed focus:border-[var(--border-strong)] rounded-xl px-4 py-3 text-themed text-sm focus:outline-none transition-all"
                   >
                     <option value="" className="bg-[var(--surface)] text-[var(--foreground)]">
-                      Select a campaign...
+                      Select a UGC deal...
                     </option>
                     {campaigns.map((c) => (
                       <option key={c.id} value={c.id} className="bg-[var(--surface)] text-[var(--foreground)]">
@@ -1424,7 +1424,7 @@ export function DriveAutoPostSettings({
                                   </div>
                                 ))}
                                 <p className="text-xs text-themed-dim mt-1">
-                                  Based on campaign&apos;s {dailyTarget} videos/day target
+                                  Based on UGC deal&apos;s {dailyTarget} videos/day target
                                 </p>
                                 <p className="text-xs text-themed-dim">
                                   Times are in your timezone
@@ -1672,7 +1672,7 @@ export function DriveAutoPostSettings({
                     {resumeBlocked && (
                       <p className="text-xs text-[var(--color-warning)]">
                         Auto-post can&apos;t resume yet: no Drive folder is saved
-                        for this campaign. Pick a folder above, then press Save
+                        for this UGC deal. Pick a folder above, then press Save
                         Settings.
                       </p>
                     )}
@@ -1728,8 +1728,8 @@ export function DriveAutoPostSettings({
                 <li className="flex gap-3">
                   <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--link)] text-xs font-bold flex items-center justify-center">1</span>
                   <div>
-                    <span className="font-medium text-themed">Select a campaign</span>
-                    {" -- choose which campaign to auto-post for"}
+                    <span className="font-medium text-themed">Select a UGC deal</span>
+                    {" -- choose which UGC deal to auto-post for"}
                   </div>
                 </li>
                 <li className="flex gap-3">
@@ -1781,7 +1781,7 @@ export function DriveAutoPostSettings({
               </div>
 
               <div className="mt-2 p-3 rounded-xl bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-xs text-themed-dim">
-                New posts use the caption setting you pick above, plus your campaign&apos;s default hashtags.
+                New posts use the caption setting you pick above, plus your UGC deal&apos;s default hashtags.
                 You can edit any scheduled post before it publishes.
               </div>
 

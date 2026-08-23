@@ -132,7 +132,7 @@ describe("CampaignsPageContent · brands-only (Communities removed)", () => {
     await screen.findByText("My Own Campaign");
     // "Campaigns" appears twice by design (the page <h1> title + the "Your
     // Campaigns" section heading) — both must survive the Communities removal.
-    expect(screen.getAllByText("Campaigns").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("UGC Deals").length).toBeGreaterThanOrEqual(2);
   });
 });
 
@@ -160,7 +160,7 @@ describe("CampaignsPageContent · invite-code join refreshes the Sidebar's Commu
     fireEvent.click(screen.getByRole("button", { name: /join brand\/community/i }));
     const codeInput = await screen.findByLabelText(/invite code/i);
     fireEvent.change(codeInput, { target: { value: "ABC123" } });
-    fireEvent.click(screen.getByRole("button", { name: /^join campaign$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^join UGC deal$/i }));
 
     await waitFor(() =>
       expect(

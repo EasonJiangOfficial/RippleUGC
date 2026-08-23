@@ -356,7 +356,7 @@ export default function CommunityDashboardPage() {
           <p className="mt-1.5 text-sm text-themed-muted">
             {data.hero.totalMembers} member
             {data.hero.totalMembers !== 1 ? "s" : ""} across all their brands and
-            campaigns
+            UGC deals
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">

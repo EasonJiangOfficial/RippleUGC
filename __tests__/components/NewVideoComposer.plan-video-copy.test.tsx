@@ -71,6 +71,16 @@ describe("NewVideoComposer — Plan flow explains the missing video-upload step"
     // The count screen: this walk is the SINGLE flow.
     await user.click(screen.getByRole("button", { name: /^Just one/ }));
 
+    // ⚠️ THE REFERENCE STEP MOVED BEHIND THE MATERIAL STEPS (2026-08-23). The
+    // copy still belongs to it — this walks there rather than asserting it on
+    // whichever screen happens to open first.
+    const next = () => screen.getByRole("button", { name: /^Continue$/ });
+    while (
+      screen.queryByRole("heading", { name: "Start from a reference" }) === null
+    ) {
+      await user.click(next());
+    }
+
     expect(await screen.findByText(COPY)).toBeInTheDocument();
   });
 

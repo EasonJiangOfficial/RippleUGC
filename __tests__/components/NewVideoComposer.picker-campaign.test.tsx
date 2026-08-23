@@ -112,6 +112,18 @@ async function openPickerOnPlanPath(campaigns: ReadonlyArray<ComposerCampaign>) 
     await user.click(screen.getByRole("button", { name: /Continue/i }));
   }
 
+  // ⚠️ THE REFERENCE STEP MOVED BEHIND THE MATERIAL STEPS (2026-08-23), so the
+  // walk passes through them to reach the picker. Neither blocks, and this
+  // creator has no editor in the picker fixtures, so `clips` is not in the
+  // flow at all — driven by the heading rather than a fixed number of clicks,
+  // because the flow's LENGTH is data-dependent.
+  const next = () => screen.getByRole("button", { name: /^Continue$/ });
+  while (
+    screen.queryByRole("heading", { name: "Start from a reference" }) === null
+  ) {
+    await user.click(next());
+  }
+
   await user.click(screen.getByRole("button", { name: /Choose a reference video/i }));
   return user;
 }
@@ -130,7 +142,7 @@ describe("NewVideoComposer — the picker's campaign tabs with several campaigns
   it("opens already scoped to the campaign chosen in step ①", async () => {
     const user = await openPickerOnPlanPath(THREE_CAMPAIGNS);
 
-    await user.click(await screen.findByRole("tab", { name: "This campaign" }));
+    await user.click(await screen.findByRole("tab", { name: "This UGC deal" }));
 
     // Scoped to step ①'s campaign, with no second campaign control anywhere —
     // neither the old step-4 select nor the picker's own chooser.
@@ -161,7 +173,7 @@ describe("NewVideoComposer — the picker's campaign tabs with several campaigns
 
     expect(await screen.findByRole("tab", { name: "All" })).toBeInTheDocument();
     expect(
-      screen.queryByRole("tab", { name: "This campaign" }),
+      screen.queryByRole("tab", { name: "This UGC deal" }),
     ).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Niche" })).not.toBeInTheDocument();
   });

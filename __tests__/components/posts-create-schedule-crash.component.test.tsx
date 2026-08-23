@@ -174,10 +174,7 @@ async function walkToScheduleStep(caption: string) {
   // The count screen (owner, 2026-08-20). These walks are the SINGLE flow.
   fireEvent.click(screen.getByText("Just one"));
   await flush();
-  // reference (optional, never blocks) → finished video (optional too)
-  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-  await flush();
-  // finished video → caption
+  // reference (optional, never blocks) → caption
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   await flush();
   if (caption) {
@@ -215,10 +212,7 @@ async function walkToPlatformsStep(caption: string) {
   // The count screen (owner, 2026-08-20). These walks are the SINGLE flow.
   fireEvent.click(screen.getByText("Just one"));
   await flush();
-  // reference → finished video. Both optional, neither blocks.
-  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-  await flush();
-  // finished video → caption
+  // reference → caption. Optional, never blocks.
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   await flush();
   if (caption) {

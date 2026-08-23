@@ -22,9 +22,7 @@ const read = (p: string) => readFileSync(join(process.cwd(), p), "utf8");
 
 const composer = read("components/posts/composer/NewVideoComposer.tsx");
 const page = read("app/posts/create/page.tsx");
-const finishedScreen = read(
-  "components/posts/composer/BatchFinishedScreen.tsx",
-);
+const videosStep = read("components/posts/composer/VideosStep.tsx");
 
 /** The prop names an interface declares, in whichever file holds it. */
 function declaredProps(
@@ -68,39 +66,36 @@ describe("app/posts/create/page.tsx forwards every composer prop", () => {
 /**
  * ⛳ THE SAME HAZARD, ONE LEVEL DOWN.
  *
- * ⚠️ RETARGETED TWICE, and each move is the point rather than a rename.
- * `BatchPlanPanel` → `BatchSourceScreen` (2026-08-23 morning) when the Plan
- * count screen's third card was merged away and the panel's staging screen
- * became a step body. Then `BatchSourceScreen` → `BatchFinishedScreen`
- * (2026-08-23) when the merged material step SPLIT into two — `clips` for the
- * footage an editor cuts, `finished` for the cuts that are already done.
- * `BatchSourceScreen` makes its videos out of the files it is given, which
- * cannot express "this video has clips, that one is already cut, this one is
- * empty"; `BatchFinishedScreen` attaches a cut to a video the count screen
- * already planned. The composer's call site moved with it.
+ * ⚠️ RETARGETED THREE TIMES, and each move followed the step that owns the
+ * batch's list. `BatchPlanPanel` → `BatchSourceScreen` when the count screen's
+ * third card was merged away; → `BatchFinishedScreen` when the material step
+ * split in two; → `VideosStep` on 2026-08-23, when the owner asked for
+ * *"adding videos should be a different step entirely"* and the finished-video
+ * step was removed from Plan altogether.
  *
- * The hazard did not change. `NewVideoComposer` re-spells the screen's props
- * field by field the same way the page re-spells its own, so a prop the screen
+ * The hazard never changed. `NewVideoComposer` re-spells the screen's props
+ * field by field the way the page re-spells its own, so a prop the screen
  * starts requiring stops at that mapping and the screen renders with it
- * undefined. `blocked` is the one that matters here: undefined would read as
- * "nothing is wrong" and let a refused batch walk to the run.
+ * undefined. Here `campaignFor` and `onRemove` are the ones that matter:
+ * undefined would silently give every video no UGC deal, and would leave a
+ * list that cannot shrink.
  */
-describe("NewVideoComposer forwards every BatchFinishedScreen prop", () => {
-  it("declares the ones the screen cannot work without", () => {
-    const props = declaredProps(finishedScreen, "BatchFinishedScreenProps");
+describe("NewVideoComposer forwards every VideosStep prop", () => {
+  it("declares the ones the step cannot work without", () => {
+    const props = declaredProps(videosStep, "VideosStepProps");
     expect(props).toContain("videos");
-    expect(props).toContain("finished");
-    expect(props).toContain("blocked");
-    expect(props).toContain("onAddFiles");
-    expect(props).toContain("onScan");
+    expect(props).toContain("campaigns");
+    expect(props).toContain("campaignFor");
+    expect(props).toContain("onCampaign");
+    expect(props).toContain("onAdd");
+    expect(props).toContain("onRemove");
   });
 
   it("names each declared prop at the call site", () => {
-    const jsx = callSite(composer, "BatchFinishedScreen");
-    const missing = declaredProps(
-      finishedScreen,
-      "BatchFinishedScreenProps",
-    ).filter((p) => !jsx.includes(`${p}=`));
+    const jsx = callSite(composer, "VideosStep");
+    const missing = declaredProps(videosStep, "VideosStepProps").filter(
+      (prop) => !jsx.includes(`${prop}=`),
+    );
     expect(missing).toEqual([]);
   });
 });

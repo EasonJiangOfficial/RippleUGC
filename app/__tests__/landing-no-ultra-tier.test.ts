@@ -9,9 +9,9 @@
  * "On the Ultra plan" timeline notes (desktop + mobile), and the
  * MAX_ULTRA_WAITLIST_PRIORITY copy are all gone, not commented.
  *
- * app/page.tsx is a heavy "use client" component (three.js Brain3D, framer-
- * motion, several ssr:false dynamic imports), so a full jsdom render is both
- * slow and fragile — this mirrors the repo's static-source guard convention
+ * app/page.tsx is a "use client" component (framer-motion, browser-only nav
+ * state), so a full jsdom render is slower and more fragile than reading the
+ * source — this mirrors the repo's static-source guard convention
  * (app/__tests__/landing-nav-no-marketplace.test.ts,
  * app/__tests__/landing-no-ai-feedback.test.ts).
  */

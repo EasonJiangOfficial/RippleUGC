@@ -38,7 +38,10 @@ vi.mock("@/lib/community/session-scope", () => ({
 
 const mockPrisma = vi.hoisted(() => ({
   user: { findUnique: vi.fn() },
-  platformPost: { findMany: vi.fn(), count: vi.fn() },
+  // `findFirst` + `count` back the all-time empty-state context
+  // (`fetchLifetimeContext`) — two scoped reads that feed the chart copy and
+  // no series.
+  platformPost: { findMany: vi.fn(), count: vi.fn(), findFirst: vi.fn() },
   campaign: { findMany: vi.fn() },
   brandMembership: { findMany: vi.fn() },
 }));
@@ -93,6 +96,8 @@ beforeEach(() => {
   mockResolveActingUserId.mockResolvedValue(selfActing);
   mockPrisma.user.findUnique.mockResolvedValue({ name: "Jess" });
   mockPrisma.platformPost.findMany.mockResolvedValue([]);
+  mockPrisma.platformPost.count.mockResolvedValue(0);
+  mockPrisma.platformPost.findFirst.mockResolvedValue(null);
   mockPrisma.campaign.findMany.mockResolvedValue([]);
   mockPrisma.brandMembership.findMany.mockResolvedValue([]);
 });

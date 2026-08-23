@@ -7,11 +7,23 @@
  * build the request body. The kind toggle shows on CREATE only (a post's kind
  * is fixed once created); the member referral form hides it entirely because
  * the server forces member submissions to REFERRAL/PENDING regardless.
+ *
+ * THE IMAGE (`showImage`) is opt-in and is enabled on the LEADER board only.
+ * Two reasons, both structural rather than stylistic: the upload route needs a
+ * row id, so the caller has to create first and upload second, and the route is
+ * leader-guarded to match PATCH on its sibling. A member referral is an
+ * unapproved submission, so opening a write lane for it would need a second
+ * guard for a row a leader has not accepted yet. `onSubmit` therefore reports
+ * the image as a SEPARATE argument — a `File` to upload, the string "remove" to
+ * clear an existing one, or null for "leave it alone" — because it does not
+ * travel in the JSON body the way every other field does.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { ImagePlus, X } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
+import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { NicheChipsInput } from "./NicheChipsInput";
 import {
   EMPTY_FORM_VALUES,
@@ -29,8 +41,15 @@ interface OpportunityFormModalProps {
   showKindToggle?: boolean;
   title?: string;
   submitLabel?: string;
+  /** Show the image picker. LEADER board only — see the file header. */
+  showImage?: boolean;
+  /** The existing image's route URL (edit mode), or null. */
+  initialImageUrl?: string | null;
   onClose: () => void;
-  onSubmit: (values: OpportunityFormValues) => void;
+  onSubmit: (
+    values: OpportunityFormValues,
+    image: File | "remove" | null,
+  ) => void;
 }
 
 const KINDS: { value: OpportunityKind; label: string }[] = [
@@ -54,18 +73,40 @@ export function OpportunityFormModal({
   showKindToggle,
   title,
   submitLabel,
+  showImage = false,
+  initialImageUrl = null,
   onClose,
   onSubmit,
 }: OpportunityFormModalProps) {
   const [values, setValues] = useState<OpportunityFormValues>(EMPTY_FORM_VALUES);
   const [error, setError] = useState<string | null>(null);
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imageCleared, setImageCleared] = useState(false);
+  const fileInput = useRef<HTMLInputElement | null>(null);
 
   // Re-seed the form each time it opens (never mutate the incoming object).
   useEffect(() => {
     if (!isOpen) return;
     setError(null);
     setValues(initial ? { ...initial, niches: [...initial.niches] } : EMPTY_FORM_VALUES);
+    setImageFile(null);
+    setImageCleared(false);
   }, [isOpen, initial]);
+
+  // A picked file previews from a blob URL, revoked when it is replaced or the
+  // form closes — an un-revoked object URL pins the whole file in memory.
+  const [preview, setPreview] = useState<string | null>(null);
+  useEffect(() => {
+    if (!imageFile) {
+      setPreview(null);
+      return;
+    }
+    const url = URL.createObjectURL(imageFile);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [imageFile]);
+
+  const shownImage = preview ?? (imageCleared ? null : initialImageUrl);
 
   const kindVisible = showKindToggle ?? mode === "create";
 
@@ -75,7 +116,7 @@ export function OpportunityFormModal({
       return;
     }
     setError(null);
-    onSubmit(values);
+    onSubmit(values, imageFile ?? (imageCleared ? "remove" : null));
   }
 
   return (
@@ -108,6 +149,80 @@ export function OpportunityFormModal({
             className={textareaClass}
           />
         </div>
+
+        {showImage && (
+          <div>
+            <label className="mb-1.5 block text-left text-sm font-medium text-themed">
+              Image
+            </label>
+            <div className="flex items-center gap-3">
+              {/* ALWAYS through ImageWithFallback: a dead stored URL paints its
+                  alt text, which ignores border-radius and object-fit. */}
+              <div className="h-16 w-24 shrink-0 overflow-hidden rounded-lg border border-themed">
+                <ImageWithFallback
+                  src={shownImage}
+                  alt="Opportunity image"
+                  className="h-full w-full object-cover"
+                  fallback={
+                    <span
+                      aria-hidden="true"
+                      className="flex h-full w-full items-center justify-center text-themed-dim"
+                      style={{
+                        background:
+                          "color-mix(in srgb, var(--color-primary) 12%, var(--surface-2))",
+                      }}
+                    >
+                      <ImagePlus className="h-5 w-5" />
+                    </span>
+                  }
+                />
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  ref={fileInput}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  aria-label="Opportunity image"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0] ?? null;
+                    if (file) {
+                      setImageFile(file);
+                      setImageCleared(false);
+                    }
+                    e.target.value = "";
+                  }}
+                />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => fileInput.current?.click()}
+                  disabled={isSaving}
+                >
+                  {shownImage ? "Replace image" : "Add image"}
+                </Button>
+                {shownImage && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setImageFile(null);
+                      setImageCleared(true);
+                    }}
+                    disabled={isSaving}
+                  >
+                    <X className="mr-1 h-3.5 w-3.5" />
+                    Remove
+                  </Button>
+                )}
+              </div>
+            </div>
+            <p className="mt-1.5 text-xs text-themed-dim">
+              JPEG, PNG or WebP, up to 5 MB. Without one, the post shows a tile in
+              your community&apos;s colour.
+            </p>
+          </div>
+        )}
 
         <div>
           <label className="mb-1.5 block text-left text-sm font-medium text-themed">

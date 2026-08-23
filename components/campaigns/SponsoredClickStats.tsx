@@ -37,7 +37,7 @@ export function SponsoredClickStats({ campaignId }: Props) {
       <div>
         <p className="text-sm font-medium text-themed">Sponsored click-through</p>
         <p className="text-xs text-themed-muted">
-          You opened this campaign {stats.yourClicks} time
+          You opened this UGC deal {stats.yourClicks} time
           {stats.yourClicks === 1 ? "" : "s"} · {stats.totalClicks} total opens
           across creators
         </p>

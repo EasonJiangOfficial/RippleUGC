@@ -29,6 +29,7 @@ import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import { Scissors } from "lucide-react";
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
+import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 
 export function AutoEditingCard({
   autoEditingEnabled,
@@ -88,12 +89,7 @@ export function AutoEditingCard({
 
   return (
     <Card className="p-4" data-testid="auto-editing-card">
-      <div className="flex items-center gap-3 mb-4">
-        <div className="p-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] text-themed-muted">
-          <Scissors className="h-5 w-5" />
-        </div>
-        <h2 className="text-body-sm font-medium text-themed">Auto editing</h2>
-      </div>
+      <SettingsCardHeader icon={Scissors} meaning="content" title="Auto editing" />
 
       <Toggle
         checked={enabled}

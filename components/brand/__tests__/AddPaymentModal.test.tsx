@@ -226,7 +226,7 @@ describe("AddPaymentModal", () => {
     ]);
 
     const campaignSelect = (await screen.findByLabelText(
-      "Campaign",
+      "UGC Deal",
     )) as HTMLSelectElement;
     await waitFor(() => expect(campaignSelect.value).toBe("camp-program"));
 
@@ -242,7 +242,7 @@ describe("AddPaymentModal", () => {
     ]);
 
     const campaignSelect = (await screen.findByLabelText(
-      "Campaign",
+      "UGC Deal",
     )) as HTMLSelectElement;
     await waitFor(() => expect(campaignSelect.value).toBe("camp-a"));
   });

@@ -241,7 +241,7 @@ describe("JoinCampaignWizard · entry is a read-only preview (ZERO writes)", () 
     // Reached the LAST step without a single write. Now ABANDON via Cancel
     // (the shell's exit button is labelled "Back to campaigns").
     expect(joinPostCalls()).toHaveLength(0);
-    await user.click(screen.getByRole("button", { name: /back to campaigns/i }));
+    await user.click(screen.getByRole("button", { name: /back to UGC deals/i }));
     expect(pushSpy).toHaveBeenCalledWith("/campaigns");
     // Still zero writes — abandoning left zero residue.
     expect(joinPostCalls()).toHaveLength(0);
@@ -260,7 +260,7 @@ describe("JoinCampaignWizard · CASE A brand replica (read-only 2-4, commit at f
     expect(
       screen.queryByRole("heading", { name: /name & color/i }),
     ).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/campaign name/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/UGC deal name/i)).not.toBeInTheDocument();
     const tags = screen.getByLabelText(/hashtags/i) as HTMLInputElement;
     expect(tags.value).toBe("#brand #fixed");
     expect(tags).toBeDisabled();
@@ -280,11 +280,12 @@ describe("JoinCampaignWizard · CASE A brand replica (read-only 2-4, commit at f
 
     await user.click(screen.getByRole("button", { name: /continue/i }));
 
-    // Step 4 — pay base rate prefilled to 25 and disabled.
+    // Step 4 — the brand's pay is STATED, not offered as a dead input. A
+    // read-only pay structure renders as a summary, so "cannot be edited" is
+    // proved by the absence of the control rather than by a disabled one.
     await screen.findByRole("heading", { name: /pay structure/i });
-    const basePay = screen.getByLabelText(/base pay per video/i) as HTMLInputElement;
-    expect(basePay.value).toBe("25");
-    expect(basePay).toBeDisabled();
+    expect(screen.getByText("$25.00")).toBeInTheDocument();
+    expect(screen.queryByLabelText(/base pay per video/i)).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /continue/i }));
 
@@ -295,7 +296,7 @@ describe("JoinCampaignWizard · CASE A brand replica (read-only 2-4, commit at f
     await screen.findByRole("heading", { name: /review & finish/i });
     expect(screen.getByText("$25/video · min 1K views")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
     await waitFor(() =>
       expect(pushSpy).toHaveBeenCalledWith("/campaigns/replica-1"),
     );
@@ -338,7 +339,7 @@ describe("JoinCampaignWizard · CASE A brand replica (read-only 2-4, commit at f
       screen.getByLabelText(/personal notes/i),
       "remember to post mornings",
     );
-    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
 
     await waitFor(() =>
       expect(pushSpy).toHaveBeenCalledWith("/campaigns/replica-1"),
@@ -375,7 +376,7 @@ describe("JoinCampaignWizard · CASE A brand replica (read-only 2-4, commit at f
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
     await user.type(screen.getByLabelText(/personal notes/i), "note");
-    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
 
     await waitFor(() =>
       expect(pushSpy).toHaveBeenCalledWith("/campaigns/replica-1"),
@@ -396,7 +397,7 @@ describe("JoinCampaignWizard · CASE B standalone replica (all editable, commit 
 
     // Step 1 — name & color prefilled, editable.
     await screen.findByRole("heading", { name: /name & color/i });
-    const nameInput = screen.getByLabelText(/campaign name/i) as HTMLInputElement;
+    const nameInput = screen.getByLabelText(/UGC deal name/i) as HTMLInputElement;
     expect(nameInput.value).toBe("Solo Run");
     await user.clear(nameInput);
     await user.type(nameInput, "My Own Run");
@@ -438,7 +439,7 @@ describe("JoinCampaignWizard · CASE B standalone replica (all editable, commit 
     expect(screen.getByText("3 videos / day")).toBeInTheDocument();
     expect(screen.getByText("$20/video")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
     await waitFor(() =>
       expect(pushSpy).toHaveBeenCalledWith("/campaigns/replica-2"),
     );
@@ -461,7 +462,7 @@ describe("JoinCampaignWizard · CASE B standalone replica (all editable, commit 
     render(<JoinCampaignWizardPage />);
 
     await screen.findByRole("heading", { name: /name & color/i });
-    await user.clear(screen.getByLabelText(/campaign name/i));
+    await user.clear(screen.getByLabelText(/UGC deal name/i));
     expect(screen.getByRole("button", { name: /continue/i })).toBeDisabled();
     expect(
       screen.queryByRole("heading", { name: /default hashtags/i }),
@@ -527,7 +528,7 @@ describe("JoinCampaignWizard · Stack 2 lanes are shown-but-frozen on step 4 (M3
     // (counting + retainer + flat rate). A joiner who could edit it would be
     // resizing a payment that can only ever be made once.
     expect(screen.getByRole("button", { name: "Flat rate" })).toBeDisabled();
-    expect(screen.getAllByText("Set by the campaign")).toHaveLength(3);
+    expect(screen.getAllByText("Set by the UGC deal")).toHaveLength(3);
 
     // …while the lanes the joiner really owns stay editable.
     expect(screen.getByLabelText(/base pay per video/i)).not.toBeDisabled();
@@ -547,7 +548,7 @@ describe("JoinCampaignWizard · Stack 2 lanes are shown-but-frozen on step 4 (M3
     await screen.findByRole("heading", { name: /connect accounts/i });
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
-    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
 
     await waitFor(() => expect(joinPostCalls()).toHaveLength(1));
     const sent = joinPostCalls()[0].body ?? {};
@@ -573,7 +574,7 @@ describe("JoinCampaignWizard · COMMUNITY-org master (brandId set, NOT sponsored
     // Step 1 (name & color) renders + is editable — a community master is CASE B,
     // exactly like a standalone one (NOT skipped as a brand replica would be).
     await screen.findByRole("heading", { name: /name & color/i });
-    expect(screen.getByLabelText(/campaign name/i)).not.toBeDisabled();
+    expect(screen.getByLabelText(/UGC deal name/i)).not.toBeDisabled();
     await user.click(screen.getByRole("button", { name: /continue/i }));
 
     // Step 2 (hashtags) editable, no brand indicator.
@@ -599,7 +600,7 @@ describe("JoinCampaignWizard · COMMUNITY-org master (brandId set, NOT sponsored
     await screen.findByRole("heading", { name: /connect accounts/i });
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
-    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
 
     await waitFor(() =>
       expect(pushSpy).toHaveBeenCalledWith("/campaigns/replica-3"),
@@ -663,7 +664,7 @@ describe("JoinCampaignWizard · inline connect (step 5) round-trip + auto-attach
 
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
-    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
 
     await waitFor(() =>
       expect(pushSpy).toHaveBeenCalledWith("/campaigns/replica-2"),
@@ -704,7 +705,7 @@ describe("JoinCampaignWizard · inline connect (step 5) round-trip + auto-attach
     await screen.findByRole("heading", { name: /connect accounts/i });
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
-    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
 
     // The join SUCCEEDED (redirected to the campaign) and the bound-elsewhere
     // outcome rides the shared be_* channel so the campaign page surfaces it.
@@ -764,7 +765,7 @@ describe("JoinCampaignWizard · inline connect (step 5) round-trip + auto-attach
 
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
-    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
 
     await waitFor(() => expect(pushSpy).toHaveBeenCalledTimes(1));
     const posts = joinPostCalls();
@@ -808,7 +809,7 @@ describe("JoinCampaignWizard · entry + finish failures", () => {
   it("preview 403 → creator-required screen, no wizard, and NO commit POST", async () => {
     setMaster("master-a");
     installFetch(
-      { ok: false, status: 403, body: { error: "Only creator accounts can join a brand campaign." } },
+      { ok: false, status: 403, body: { error: "Only creator accounts can join a brand UGC deal." } },
       FINISH_OK("x"),
     );
     render(<JoinCampaignWizardPage />);
@@ -823,7 +824,7 @@ describe("JoinCampaignWizard · entry + finish failures", () => {
   it("preview 404 → inline error, wizard does NOT open, NO commit POST", async () => {
     setMaster("master-a");
     installFetch(
-      { ok: false, status: 404, body: { error: "This campaign is not open for joining." } },
+      { ok: false, status: 404, body: { error: "This UGC deal is not open for joining." } },
       FINISH_OK("x"),
     );
     render(<JoinCampaignWizardPage />);
@@ -855,9 +856,9 @@ describe("JoinCampaignWizard · entry + finish failures", () => {
     await screen.findByRole("heading", { name: /connect accounts/i });
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
-    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
 
-    await screen.findByText(/campaign limit reached/i);
+    await screen.findByText(/UGC deal limit reached/i);
     expect(
       screen.getByRole("button", { name: /upgrade plan/i }),
     ).toBeInTheDocument();

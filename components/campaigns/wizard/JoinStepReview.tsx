@@ -131,8 +131,8 @@ export function JoinStepReview({
         title="Review &amp; finish"
         sub={
           brandControlled
-            ? "Here's the campaign you're joining. The brand sets the hashtags, daily limit, and pay above. Add your own private notes below, then finish to start scheduling posts."
-            : "Here's your campaign. Everything is editable later from the campaign page. Add any notes, then finish to start scheduling posts."
+            ? "Here's the UGC deal you're joining. The brand sets the hashtags, daily limit, and pay above. Add your own private notes below, then finish to start scheduling posts."
+            : "Here's your UGC deal. Everything is editable later from the UGC deal page. Add any notes, then finish to start scheduling posts."
         }
       />
 
@@ -146,7 +146,7 @@ export function JoinStepReview({
                 aria-hidden
               />
             }
-            label="Campaign"
+            label="UGC Deal"
           >
             <span className="font-medium">{campaign.name}</span>
           </ReviewRow>
@@ -181,8 +181,8 @@ export function JoinStepReview({
 
           <ReviewRow icon={<Share2 className="h-4 w-4" />} label="Accounts">
             <span className="text-themed-muted">
-              Accounts you connected are linked to this campaign. Add more anytime
-              from the campaign page.
+              Accounts you connected are linked to this UGC deal. Add more anytime
+              from the UGC deal page.
             </span>
           </ReviewRow>
 
@@ -203,7 +203,7 @@ export function JoinStepReview({
       <StepError message={error ?? finishError ?? null} />
 
       <StepActions
-        primaryLabel="Go to campaign"
+        primaryLabel="Go to UGC deal"
         onPrimary={() => void handleFinish()}
         loading={finishing || savingNotes}
         onBack={onBack}

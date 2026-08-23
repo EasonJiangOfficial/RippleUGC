@@ -30,6 +30,7 @@ import { comparePlannerWireOrder } from "@/lib/planner/wire-order";
 import { PLANNER_ROW_CAP, PLANNER_HIDDEN_HEADER } from "@/lib/planner/window";
 import { shouldScheduleWarmupAtCreation } from "@/lib/posts/warmup-gate";
 import { postNeedsApproval } from "@/lib/approval/gate";
+import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
 import { notifyApprovalRequest } from "@/lib/messaging";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import { syncReviewLinkForPostSafe } from "@/lib/review-link/auto-mint";
@@ -76,7 +77,19 @@ const createSchema = z.object({
    * batch import, AddToPlannerSlideout, and every script — none of which has a
    * user standing by to release them.
    */
-  creatorRequireApproval: z.boolean().optional(),
+  /**
+   * Per-post creator self-hold. **DEFAULTS TO `true`** (owner directive,
+   * repeated): a client that says nothing gets the hold. `.default()` rather
+   * than `.optional()` is the entire fix for this route — the parsed value then
+   * flows unchanged into BOTH the `postNeedsApproval` call and the `create`
+   * below, so the status the row is born at and the column it stores can never
+   * disagree.
+   *
+   * ⚠️ This defaults the REQUEST, not the COLUMN. See NEW_POST_REQUIRE_APPROVAL
+   * (lib/approval/gate.ts) for why a `@default` on the column would be an
+   * outage. A client that genuinely wants no hold sends `false` explicitly.
+   */
+  creatorRequireApproval: z.boolean().default(NEW_POST_REQUIRE_APPROVAL),
   // Per-account TikTok settings keyed by connectedAccountId. Required for
   // every TIKTOK accountId in `accountIds` — validated below. No default
   // values per TikTok's content sharing guidelines; the user must select
@@ -256,7 +269,7 @@ export async function POST(req: NextRequest) {
     // from a non-existent one (no enumeration signal).
     if (!postCampaign || isOrgRootBrandCampaign(postCampaign)) {
       return NextResponse.json(
-        { error: "Campaign not found or is archived" },
+        { error: "UGC Deal not found or is archived" },
         { status: 404 },
       );
     }
@@ -404,11 +417,13 @@ export async function POST(req: NextRequest) {
       ...(campaignId ? { campaignId } : {}),
       // Per-post creator self-hold. Persisted so a later re-queue (a rejected
       // post sent back to SCHEDULED, a campaign move) re-derives the SAME hold
-      // decision from the row instead of silently un-holding it. Omitted when
-      // the client did not send the field, so the column stays NULL rather than
-      // being written false — NULL and false behave identically to the gate,
-      // but NULL records "this composer never asked".
-      ...(creatorRequireApproval !== undefined ? { creatorRequireApproval } : {}),
+      // decision from the row instead of silently un-holding it.
+      //
+      // ALWAYS written now — the schema above defaults an absent field to
+      // `NEW_POST_REQUIRE_APPROVAL`, so there is no longer an "omitted" case to
+      // guard and a new row never lands on NULL. Pre-existing NULL rows are not
+      // touched by this route and keep behaving exactly as they do today.
+      creatorRequireApproval,
       targets: {
         create: accounts.map((a) => {
           const tiktok =

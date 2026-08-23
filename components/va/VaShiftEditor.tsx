@@ -8,8 +8,7 @@
  * hours" toggle. Any advanced fields an admin set (breaks, pre/post scroll) are
  * PRESERVED verbatim on save — this editor never silently drops them.
  *
- * The heavy shift math + capacity report live on the admin surface
- * (AdminVaShiftCard); a brand manager only sets their VA's working window.
+ * A brand manager only sets their VA's working window here.
  */
 import { useCallback, useEffect, useState } from "react";
 import { Clock, ChevronDown, ChevronUp } from "lucide-react";

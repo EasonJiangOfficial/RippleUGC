@@ -305,7 +305,7 @@ export function PrimitivesHarness({ open }: { open?: string }) {
               <Row label="select">
                 <Select>
                   <SelectTrigger className="w-56">
-                    <SelectValue placeholder="Choose a campaign" />
+                    <SelectValue placeholder="Choose a UGC deal" />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectGroup>
@@ -314,7 +314,7 @@ export function PrimitivesHarness({ open }: { open?: string }) {
                       <SelectItem value="b">Always on</SelectItem>
                     </SelectGroup>
                     <SelectSeparator />
-                    <SelectItem value="c" disabled>Archived campaign</SelectItem>
+                    <SelectItem value="c" disabled>Archived UGC deal</SelectItem>
                   </SelectContent>
                 </Select>
                 <Select>
@@ -742,7 +742,7 @@ export function PrimitivesHarness({ open }: { open?: string }) {
                 <Breadcrumb>
                   <BreadcrumbList>
                     <BreadcrumbItem>
-                      <BreadcrumbLink href="#">Campaigns</BreadcrumbLink>
+                      <BreadcrumbLink href="#">UGC Deals</BreadcrumbLink>
                     </BreadcrumbItem>
                     <BreadcrumbSeparator />
                     <BreadcrumbItem>

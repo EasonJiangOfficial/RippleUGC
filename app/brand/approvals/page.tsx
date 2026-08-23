@@ -24,7 +24,7 @@ export default function BrandApprovalsPage() {
         </h1>
         <p className="mt-1 text-sm text-themed-muted">
           Review and approve creator posts before they publish. Held posts come
-          from campaigns where you&apos;ve enabled approval.
+          from UGC deals where you&apos;ve enabled approval.
         </p>
       </div>
 

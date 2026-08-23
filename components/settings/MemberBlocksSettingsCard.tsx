@@ -58,6 +58,7 @@ import {
   MEMBER_BLOCK_KEYS,
   type MemberBlockKey,
 } from "@/lib/org/member-blocks";
+import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 
 interface MemberBlocksShape {
   hiddenMemberBlocks?: unknown;
@@ -161,7 +162,7 @@ export function MemberBlocksSettingsCard({
             data-testid="member-blocks-inert-note"
             className="rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-xs text-themed-muted"
           >
-            Your creators reach you through a campaign, which has its own
+            Your creators reach you through a UGC deal, which has its own
             leaderboard — there is no member view into a brand yet. These
             settings save, but they take effect only on a community.
           </p>
@@ -225,11 +226,11 @@ export function MemberBlocksSettingsCard({
 
   return (
     <Card className="p-4">
-      <div className="mb-3 flex items-center gap-2.5 border-b border-themed pb-3">
-        <LayoutGrid className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-        <h2 className="text-base font-semibold text-themed">Member blocks</h2>
-        {disabled && <OwnerOnlyBadge className="ml-auto" />}
-      </div>
+      <SettingsCardHeader
+        icon={LayoutGrid}
+        title="Member blocks"
+        action={disabled ? <OwnerOnlyBadge /> : undefined}
+      />
       {body}
     </Card>
   );

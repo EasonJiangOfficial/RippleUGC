@@ -40,7 +40,7 @@ export async function POST(req: NextRequest, { params }: Params) {
     select: { id: true },
   });
   if (!campaign) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
   let formData: FormData;
@@ -128,7 +128,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
     select: { logo: true },
   });
   if (!campaign?.logo) {
-    return NextResponse.json({ error: "No campaign logo" }, { status: 404 });
+    return NextResponse.json({ error: "No UGC deal logo" }, { status: 404 });
   }
   if (campaign.logo.startsWith("http://") || campaign.logo.startsWith("https://")) {
     return NextResponse.redirect(campaign.logo);
@@ -152,7 +152,7 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
     select: { logo: true },
   });
   if (!campaign) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
   if (campaign.logo && !campaign.logo.startsWith("http")) {
     await deleteStorageObject(campaign.logo).catch(() => {

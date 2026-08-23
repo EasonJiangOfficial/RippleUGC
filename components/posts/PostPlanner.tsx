@@ -744,11 +744,11 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
       <Card className="p-12 text-center">
         <Folders className="w-12 h-12 mx-auto mb-4 text-themed-dim" />
         <p className="text-lg text-themed-muted">
-          No campaigns with daily video targets.
+          No UGC deals with daily video targets.
         </p>
         <p className="text-sm text-themed-dim mt-2">
           Set <span className="font-medium text-themed">dailyVideos</span> on a
-          campaign to see planner blocks here.
+          UGC deal to see planner blocks here.
         </p>
       </Card>
     );
@@ -1246,7 +1246,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                   ? campaignMap.get(draft.selectedCampaignId)
                   : null;
                 const color = draftCampaign?.color ?? "var(--color-warning)";
-                const name = draftCampaign?.name ?? "No campaign";
+                const name = draftCampaign?.name ?? "No UGC deal";
 
                 return (
                   <div

@@ -156,7 +156,7 @@ export default function CreateCampaignWizardPage() {
   // message, or null on success — same contract the onboarding steps expect.
   const saveCampaign = useCallback(
     async (data: Readonly<Record<string, unknown>>): Promise<string | null> => {
-      if (!campaign) return "No campaign yet. Create one first";
+      if (!campaign) return "No UGC deal yet. Create one first";
       try {
         const res = await fetch(`/api/campaigns/${campaign.id}`, {
           method: "PATCH",
@@ -228,7 +228,7 @@ export default function CreateCampaignWizardPage() {
       if (!ok) {
         setDiscarding(false);
         setDiscardError(
-          "Couldn't discard this campaign. Check your connection and try again.",
+          "Couldn't discard this UGC deal. Check your connection and try again.",
         );
         return;
       }
@@ -249,10 +249,10 @@ export default function CreateCampaignWizardPage() {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[var(--background)] px-4">
         <Card className="w-full max-w-md p-6 text-center space-y-4">
-          <h1 className="text-xl font-bold text-themed">Campaign limit reached</h1>
+          <h1 className="text-xl font-bold text-themed">UGC Deal limit reached</h1>
           <p className="text-sm text-themed-muted">
-            You&apos;ve used every campaign your current plan allows. Upgrade to
-            add more, or archive a campaign you no longer need.
+            You&apos;ve used every UGC deal your current plan allows. Upgrade to
+            add more, or archive a UGC deal you no longer need.
           </p>
           <div className="flex gap-3 pt-2">
             <Button
@@ -260,7 +260,7 @@ export default function CreateCampaignWizardPage() {
               className="flex-1"
               onClick={() => router.push("/campaigns")}
             >
-              Back to campaigns
+              Back to UGC deals
             </Button>
             <Button
               variant="primary"
@@ -328,7 +328,7 @@ export default function CreateCampaignWizardPage() {
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
-          aria-label="Leave campaign setup"
+          aria-label="Leave UGC deal setup"
           onClick={(e) => {
             if (e.target === e.currentTarget && !discarding) {
               setDiscardError(null);
@@ -339,7 +339,7 @@ export default function CreateCampaignWizardPage() {
           <Card className="w-full max-w-sm p-6 space-y-4">
             <div className="text-center space-y-2">
               <h2 className="text-lg font-bold text-themed">
-                Leave campaign setup?
+                Leave UGC deal setup?
               </h2>
               <p className="text-sm text-themed-muted">
                 Your progress on{" "}
@@ -347,7 +347,7 @@ export default function CreateCampaignWizardPage() {
                   &ldquo;{campaign.name}&rdquo;
                 </span>{" "}
                 is saved. Keep it to finish later, or discard it to remove the
-                campaign and free the slot.
+                UGC deal and free the slot.
               </p>
             </div>
             {discardError && (

@@ -42,7 +42,7 @@ export function InspirationGridControls({
         className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)] min-w-0 max-w-full"
       >
         <option value="all">All tracked creators</option>
-        <option value="campaign">Same campaign</option>
+        <option value="campaign">Same UGC deal</option>
         {campaignNicheId ? <option value="niche">Same niche</option> : null}
         {sources.map((s) => (
           <option key={s.id} value={s.username}>

@@ -102,30 +102,38 @@
        light step is now 7/255, the same step dark takes
        (#08090a -> #0f1011 -> #161718).
 
-       WARMED for the Notion layer (docs/design/NOTION-LAYER.md, conflict 3).
-       The SHAPE is unchanged and is not up for renegotiation — canvas below,
-       white on top, --surface-3 still an interaction tint rather than a
-       fourth rung. Only the TEMPERATURE moved, from a cool grey to Notion's
-       paper:
+       SLIGHTLY OFF-WHITE, corrected (docs/design/NOTION-LAYER.md,
+       conflict 3). The SHAPE is unchanged and is not up for renegotiation —
+       canvas below, white on top, --surface-3 still an interaction tint
+       rather than a fourth rung. Only the TEMPERATURE has moved, twice:
 
-         was  #f1f2f4 -> #f8f9fa -> #ffffff   R-B  -3, -2  (blue-cast grey)
-         now  #f4f2ef -> #faf9f7 -> #ffffff   R-B  +5, +3  (warm paper)
+         v1  #f1f2f4 -> #f8f9fa -> #ffffff   R-B  -3, -2  (cool blue grey)
+         v2  #f4f2ef -> #faf9f7 -> #ffffff   R-B  +5, +3  (warm paper) WRONG
+         now #f7f7f5 -> #fbfbfa -> #ffffff   R-B  +2, +1  (off-white)
 
-       Notion's own canvas is #f6f5f4 (R-B +2). Ours carries a little more
-       warmth than that because ours sits LOWER — the canvas has to be dark
-       enough to leave room for two rungs beneath white, and a warm cast
-       reads weaker as a value darkens, so +5 at #f4f2ef is about the same
-       apparent warmth as Notion's +2 at #f6f5f4.
+       v2 was derived from the WRONG REFERENCE and the owner caught it:
+       "I dont like the tan make it slightly off white for the background,
+       not even notion in the app has it tan". Notion's MARKETING site is
+       warm paper (#f6f5f4); Notion's APP is near-neutral (#f7f7f5 sidebar
+       under white content). This is an app. At +5 with the whole canvas
+       filled, that warmth stopped being a temperature and became a tint you
+       could name — tan. The sign is kept (R >= B at every rung, which is
+       what makes this paper rather than cool grey); the amount is cut.
+       Do NOT re-warm this by reading notion.so's marketing pages again.
 
-       Lightness is deliberately a wash: L* 95.47 -> 95.57 canvas, 97.88 ->
-       97.95 card. Nothing about the ladder's contrast maths changes, the
-       steps stay 6/255 and 5/255 (were 7 and 7), and every semantic token
-       tuned against the old canvas still clears its floor (re-derived by
-       __tests__/design/palette-contrast.test.ts: the trio's worst case
-       improves 4.68 -> 4.69). The page background is NOT pure white and
-       must never become it. */
-    --background: #f4f2ef;
-    --surface: #faf9f7;
+       --background is now literally Notion's own app canvas value. The
+       canvas-to-white step narrows from 1.117:1 to 1.073:1, which is
+       affordable because cards were never carried by the value step alone —
+       every card also has a hairline (spec §5, elevation from borders).
+
+       L* 95.57 -> 97.18 canvas, 97.95 -> 98.59 card. Every semantic token
+       gets MORE contrast against a lighter canvas, not less, so nothing
+       tuned against v2 can regress here; re-derived at run time by
+       __tests__/design/palette-contrast.test.ts and
+       __tests__/design/accent-cast-contrast.test.ts. The page background is
+       NOT pure white and must never become it. */
+    --background: #f7f7f5;
+    --surface: #fbfbfa;
     --surface-secondary: #ffffff;
     /* Interaction tint, not a rung: translucent so it composites correctly
        on WHICHEVER rung it lands on (dark's opaque #23252a only works
@@ -149,28 +157,38 @@
     --border-strong: rgba(9, 9, 11, 0.16);
 
     /* ── Text ladder — primary / body / muted / faint ─────
-       Contrast on --background: body 9.70:1, muted 4.94:1, faint 2.69:1.
+       Contrast on --background: body 10.27:1, muted 5.17:1, faint 2.83:1.
        Faint is the DECORATIVE tier (disabled, timestamps beside a labelled
        value); it is deliberately below AA and must never carry the only
        copy of a fact.
 
-       The three sub-primary tiers were cool slate (#3d434c / #666d7b /
-       #9299a3 — all B > R). Warming the canvas without warming these leaves
-       blue-grey type on paper, which is the specific pairing that reads
-       dirty rather than warm: the eye takes the type's blue cast as the
-       reference neutral and the ground goes yellow behind it. Each is the
-       same tier re-cast warm (R > B), and each got slightly DARKER doing it,
-       so every contrast number went up rather than down (body 8.90 -> 9.70,
-       muted 4.64 -> 4.94, faint 2.57 -> 2.69).
+       These tiers move WITH the canvas, because the pairing is what reads
+       dirty, not either half alone. They started cool slate (#3d434c /
+       #666d7b / #9299a3, all B > R), which under warm paper made the ground
+       go yellow: the eye takes the type's blue cast as its reference
+       neutral. They were then re-cast strongly warm (#3f3d39 / #6d6862 /
+       #9a948c, R-B +6/+11/+14) to match the v2 canvas — and when that
+       canvas came back to off-white, type at +14 was left the warmest thing
+       on the page, which is its own version of the same fault.
+
+       So the sign is kept and the amount is cut, exactly as the ladder did:
+
+         v2   #3f3d39 / #6d6862 / #9a948c   R-B  +6, +11, +14
+         now  #3d3c3a / #6a6866 / #96948f   R-B  +3,  +4,  +7
+
+       Each is again slightly DARKER than the tier it replaces, so every
+       contrast number went UP for the second time running rather than being
+       traded away for temperature (body 8.90 -> 9.70 -> 10.27, muted
+       4.64 -> 4.94 -> 5.17, faint 2.57 -> 2.69 -> 2.83).
 
        --foreground stays #08090a. At that value a cast is not perceptible,
        and it is shared with the dark theme's ink measurements. */
     --foreground: #08090a;
     --glass-text: #08090a;
-    --glass-text-muted: #6d6862;
-    --glass-text-dim: #9a948c;
+    --glass-text-muted: #6a6866;
+    --glass-text-dim: #96948f;
     --text-primary: var(--foreground);
-    --text-body: #3f3d39;
+    --text-body: #3d3c3a;
     --text-muted: var(--glass-text-muted);
     --text-faint: var(--glass-text-dim);
 
@@ -335,6 +353,86 @@
        warm paper) plus a hairline, not by a value step. Do not "fix" its
        contrast; a wash that gains a body stops being a wash. */
     --accent-sky-tint: #e6f3fe;
+
+    /* ── Icon identity (docs/design/NOTION-LAYER.md, "Icon colour is
+       identity") ─────────────────────────────────────────
+       A DIFFERENT FAMILY FROM THE ACCENT CAST, ON PURPOSE.
+
+       The cast above is a SURFACE fill: a big shape whose job is to be a
+       ground, held to a body floor of 1.5:1 and carrying black-or-white ink
+       on top. An icon is the opposite shape — a 1.5px stroke, foreground,
+       carrying no ink of its own — so it needs a floor of its own (3:1,
+       WCAG 1.4.11 non-text contrast) and cannot borrow a cast value. Half
+       the cast proves it: --accent-marigold is a fine panel at 1.70:1 on
+       the canvas and an invisible glyph.
+
+       These are named by MEANING, never by hue. A call site asks for
+       "money" and is given a colour; it never asks for "green". That is the
+       entire mechanism, and lib/design/icon-meaning.ts is its only reader —
+       __tests__/design/icon-meaning-colour.test.ts fails the build if any
+       other call site names an --icon- token directly.
+
+       ONE COLOUR PER MEANING, EVERYWHERE. Hues are not rotated for variety.
+       A colour that varies carries no information, and the spec bans
+       decoration that carries no information. Adding a meaning is cheap;
+       giving an existing meaning a second colour is the failure this whole
+       block exists to prevent.
+
+       Measured on canvas #f7f7f5 / card #fbfbfa / white #ffffff. minCR is
+       the worst of the three. dEact is CIE76 with the LIGHTNESS TERM
+       REMOVED against the action blue --color-primary #0a66ed — the same
+       measurement the accent cast uses, and for the same reason: a coloured
+       icon must never make a non-interactive thing look pressable. Floor 38.
+
+         meaning      hex      minCR   C*    dEact   hue
+         money        #06795b   5.03   37.3  105.1   166.8
+         schedule     #0b6f9e   5.18   33.6   55.6   255.8
+         people       #a8306e   5.91   54.5   70.9   351.6
+         content      #c33a22   4.96   69.5  121.4    40.0
+         performance  #9a6a00   4.41   56.8  130.8    78.1
+         idea         #9c2fae   5.71   76.2   43.2   323.2
+         brand        #8a5a3c   5.43   30.1  100.2    57.1
+
+       WHY MONEY IS GREEN, AND WHICH GREEN.
+
+       The owner asked twice ("why isnt the money symbol on this component
+       green", "make revenue tracking icon green"). Money-is-green is close
+       to universal and refusing it to keep the cast pure would be pedantry.
+       But the cast has no green ON PURPOSE — green is the semantic success
+       colour — so the two now have to be told apart.
+
+       They are told apart by hue, not by hoping. --color-success #136c33 is
+       a FOREST green at hue 147.4. --icon-money is an EMERALD at 166.8,
+       19.4 degrees away in light and 25.0 in dark. Side by side they read as
+       two different greens rather than one green used for two jobs. The
+       guard holds that separation at a floor of 15 degrees in both themes.
+
+       The other half of the answer is positional and is a rule, not a
+       measurement: success is a STATE and appears as a badge, a dot or a
+       status word; money is a SUBJECT and appears as the icon beside a
+       money label. An --icon-money glyph must never be used to say
+       "succeeded", and --color-success must never be used to say "money".
+
+       WHY NOT INDIGO OR VIOLET FOR PEOPLE AND IDEA.
+
+       Both were drafted and both failed the action-blue floor: indigo
+       #4b4fa6 measured 26.9 and violet #7245c4 measured 23.6, which puts
+       them in --accent-signal territory (22.2, deleted for exactly this).
+       People moved to rose #a8306e (70.9) and idea to a magenta-leaning
+       purple #9c2fae (43.2). This is the failure mode of the whole idea —
+       "just pick a nice colour per meaning" walks straight into the action
+       blue — which is why the floor is enforced and not documented.
+
+       There is no --icon-action and no --icon-neutral hex. Toolbar verbs
+       (edit, delete, search, filter, upload) and chrome stay --text-muted,
+       deliberately: colouring every icon is the same as colouring none. */
+    --icon-money: #06795b;
+    --icon-schedule: #0b6f9e;
+    --icon-people: #a8306e;
+    --icon-content: #c33a22;
+    --icon-performance: #9a6a00;
+    --icon-idea: #9c2fae;
+    --icon-brand: #8a5a3c;
 
     /* ── Data-viz palette (dashboard charts) ──────────────
        EIGHT HUES AT ONE LIGHTNESS. A categorical series is told apart by
@@ -557,6 +655,28 @@
        canvas), held apart by cast (chromaDE 8.4) and a hairline, carrying
        ordinary --foreground text at 16.03:1. */
     --accent-sky-tint: #15232d;
+
+    /* ── Icon identity, dark ──────────────────────────────
+       Re-lightened from the light family holding the HUE ANGLE, the same
+       derivation the dark accent cast uses; the guard asserts the drift is
+       <= 12 degrees so a value cannot be "fixed" by eye into a different
+       colour. Measured on #08090a / #0f1011 / #161718, floor 3:1.
+
+         meaning      hex      minCR   C*    dEact   hue    drift
+         money        #2ed3a6   9.39   52.5  116.6   168.2   1.4
+         schedule     #4fb3e8   7.65   37.4   57.0   249.8   6.0
+         people       #f07ab0   6.94   51.8   70.4   351.6   0.0
+         content      #ff8a70   7.80   53.8  108.7    38.8   1.2
+         performance  #e8b13c   9.22   64.8  139.7    81.9   3.8
+         idea         #dc7ee4   6.96   63.2   43.9   324.5   1.3
+         brand        #c99a76   7.15   28.7  101.1    63.4   6.3 */
+    --icon-money: #2ed3a6;
+    --icon-schedule: #4fb3e8;
+    --icon-people: #f07ab0;
+    --icon-content: #ff8a70;
+    --icon-performance: #e8b13c;
+    --icon-idea: #dc7ee4;
+    --icon-brand: #c99a76;
 
     /* ── Data-viz palette (dark) — the SAME four-hue set (blue, teal,
        violet, amber) lifted for the near-black canvas. Same interleaved

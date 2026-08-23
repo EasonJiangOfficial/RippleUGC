@@ -36,14 +36,17 @@ const EMPTY_STATE: ComposerState = {
 };
 
 describe("the clips step exists only when the creator can hand off", () => {
-  it("Plan gains it, between reference and the finished-video step", () => {
+  it("Plan gains it as its ONLY material step", () => {
+    // ⚠️ REORDERED 2026-08-23. `reference` now follows both material steps,
+    // because "this video needs a reference because it is going to an editor"
+    // is only knowable after the clips step has answered who the editor is and
+    // which videos carry clips. See the note above `PLAN_STEPS`.
     expect(
       stepsForPath("plan", { ...MANY_CAMPAIGNS, autoEditingAvailable: true }),
     ).toEqual([
       "campaign",
-      "reference",
       "clips",
-      "finished",
+      "reference",
       "caption",
       "platforms",
       "schedule",
@@ -57,13 +60,12 @@ describe("the clips step exists only when the creator can hand off", () => {
    * this test guards is unchanged and still exact: a creator who cannot hand
    * off never sees `clips`.
    */
-  it("Plan without auto editing keeps the finished step and loses ONLY clips", () => {
+  it("Plan without auto editing loses ONLY clips", () => {
     expect(
       stepsForPath("plan", { ...MANY_CAMPAIGNS, autoEditingAvailable: false }),
     ).toEqual([
       "campaign",
       "reference",
-      "finished",
       "caption",
       "platforms",
       "schedule",
@@ -86,20 +88,21 @@ describe("the clips step exists only when the creator can hand off", () => {
     expect(
       stepsForPath("plan", { campaignCount: 1, autoEditingAvailable: true }),
 ).toEqual([
-      "reference",
       "clips",
-      "finished",
+      "reference",
       "caption",
       "platforms",
       "schedule",
     ]);
   });
 
-  it("reference leads into it, and it leads into the finished-video step", () => {
+  it("the campaign leads into it, and it leads into the reference step", () => {
     const opts = { ...MANY_CAMPAIGNS, autoEditingAvailable: true };
-    expect(nextStep("plan", "reference", opts)).toBe("clips");
-    expect(nextStep("plan", "clips", opts)).toBe("finished");
-    expect(nextStep("plan", "finished", opts)).toBe("caption");
+    expect(nextStep("plan", "campaign", opts)).toBe("clips");
+    // ⛳ AND `reference` COMES AFTER BOTH, which is what makes "required when it
+    // goes to an editor" enforceable without ever sending anyone backwards.
+    expect(nextStep("plan", "clips", opts)).toBe("reference");
+    expect(nextStep("plan", "reference", opts)).toBe("caption");
   });
 });
 
@@ -123,7 +126,7 @@ describe("it has its own copy, and the copy names the editor's job", () => {
   it("no em dashes in the user-facing copy", () => {
     expect(COMPOSER_STEP_TITLES.clips).not.toContain("—");
     expect(COMPOSER_STEP_HINTS.clips).not.toContain("—");
-    expect(COMPOSER_STEP_TITLES.finished).not.toContain("—");
-    expect(COMPOSER_STEP_HINTS.finished).not.toContain("—");
+    expect(COMPOSER_STEP_TITLES.videos).not.toContain("—");
+    expect(COMPOSER_STEP_HINTS.videos).not.toContain("—");
   });
 });

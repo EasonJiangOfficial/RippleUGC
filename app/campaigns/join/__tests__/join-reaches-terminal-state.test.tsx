@@ -117,7 +117,7 @@ describe("JoinCampaignWizard · always reaches a terminal state", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByText(/No campaign was specified to join/i),
+        screen.getByText(/No UGC deal was specified to join/i),
       ).toBeTruthy();
     });
     expect(loaderText()).toBeNull();

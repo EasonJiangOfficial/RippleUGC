@@ -78,7 +78,7 @@ export function CompletedVideosSection({ posts, onSelect }: CompletedVideosSecti
                     {firstLine(cp.description ?? "")}
                   </p>
                   <p className="mt-0.5 truncate text-xs text-[var(--glass-text-muted)]">
-                    {cp.campaign?.name ?? "No campaign"}
+                    {cp.campaign?.name ?? "No UGC deal"}
                     {cp.studentName ? ` · ${cp.studentName}` : ""}
                     {cp.editDoneAt
                       ? ` · ${format(parseISO(cp.editDoneAt), "MMM d")}`

@@ -295,7 +295,7 @@ describe("the empty state says WHICH kind of empty", () => {
     await toPlatforms(user, { ...MIXED, connectedAccounts: stale(3) });
     expect(
       screen.getByText(
-        /All 3 accounts on this campaign need to be reconnected/i,
+        /All 3 accounts on this UGC deal need to be reconnected/i,
       ),
     ).toBeInTheDocument();
   });
@@ -317,7 +317,7 @@ describe("the empty state says WHICH kind of empty", () => {
     const user = userEvent.setup();
     await toPlatforms(user, { ...MIXED, connectedAccounts: [] });
     expect(
-      screen.getByText(/No live accounts on this campaign yet/i),
+      screen.getByText(/No live accounts on this UGC deal yet/i),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: /Connect an account/ }),

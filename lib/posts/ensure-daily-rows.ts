@@ -48,6 +48,7 @@
 import { prisma } from "@/lib/prisma";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
 
 /**
  * Cap on accumulated EMPTY unfilled drafts (videoId null AND no targets) per
@@ -169,6 +170,14 @@ interface DraftRowInput {
   readonly scheduledAt: Date;
   readonly status: "SCHEDULED";
   readonly creativePhase: "NOT_STARTED";
+  /**
+   * Approval defaults ON for a brand-new row (owner directive). These rows
+   * carry no video and so can never publish as they stand, but the planner
+   * slide-out reads the PERSISTED column to draw its toggle — leaving it NULL
+   * is what made the control render OFF on an auto-filled day. Written
+   * explicitly; see NEW_POST_REQUIRE_APPROVAL for why never as a column default.
+   */
+  readonly creatorRequireApproval: boolean;
   readonly sortOrder: number;
 }
 
@@ -350,6 +359,7 @@ export async function ensureDailyRows(
           scheduledAt,
           status: "SCHEDULED",
           creativePhase: "NOT_STARTED",
+          creatorRequireApproval: NEW_POST_REQUIRE_APPROVAL,
           // Distinct sortOrder per row so they don't collide; mirrors the
           // POST /api/posts/draft offset convention (INITIAL_TOP + small offset).
           // `total` makes the offset unique across campaigns within this call.

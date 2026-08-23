@@ -177,7 +177,7 @@ describe("PATCH /api/posts/[id] — reassign to archived campaign", () => {
     const res = await PATCH(makeReq({ campaignId: "archived-camp" }), { params });
     expect(res.status).toBe(404);
     const body = await res.json();
-    expect(body.error).toMatch(/campaign not found/i);
+    expect(body.error).toMatch(/UGC Deal not found/i);
     // The archived campaign must never be persisted onto the post.
     expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
     expect(prismaMock.scheduledPost.update).not.toHaveBeenCalled();

@@ -418,7 +418,7 @@ describe("ManualMatchPanel — member visibility (onCampaign: false posts)", () 
     });
     expect(screen.getByText("@tt_user")).toBeInTheDocument();
     expect(
-      screen.getAllByText("Not on your campaign, not counted for pay").length,
+      screen.getAllByText("Not on your UGC deal, not counted for pay").length,
     ).toBeGreaterThan(0);
   });
 
@@ -471,7 +471,7 @@ describe("ManualMatchPanel — member visibility (onCampaign: false posts)", () 
       .closest("button") as HTMLButtonElement;
     expect(personalCard.disabled).toBe(true);
     expect(
-      screen.getByText("Not on your campaign, not counted for pay"),
+      screen.getByText("Not on your UGC deal, not counted for pay"),
     ).toBeInTheDocument();
     // The on-campaign post stays selectable.
     const brandCard = screen
@@ -488,10 +488,10 @@ describe("ManualMatchPanel — member visibility (onCampaign: false posts)", () 
       .getByText("@tt_solo")
       .closest("button") as HTMLButtonElement;
     expect(
-      within(personalCardBtn).getByText("Not on your campaign, not counted for pay"),
+      within(personalCardBtn).getByText("Not on your UGC deal, not counted for pay"),
     ).toBeInTheDocument();
     expect(
-      within(brandCard).queryByText("Not on your campaign, not counted for pay"),
+      within(brandCard).queryByText("Not on your UGC deal, not counted for pay"),
     ).toBeNull();
   });
 });

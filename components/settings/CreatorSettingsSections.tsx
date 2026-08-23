@@ -59,6 +59,12 @@ import {
 } from "lucide-react";
 import { format } from "date-fns";
 import { formatHandle } from "@/lib/platform-display";
+import {
+  SettingsPair,
+  SettingsShareRow,
+  SettingsStack,
+} from "@/components/settings/SettingsLayout";
+import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 
 interface UserProfile {
   id: string;
@@ -409,16 +415,12 @@ export function CreatorSettingsSections() {
   }
 
   return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+    <SettingsStack>
+      {/* Rule 2 — two form peers. */}
+      <SettingsPair>
       {/* ── Profile ─────────────────────────────────────────── */}
       <Card className="p-4" data-tutorial="settings-profile">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] text-themed-muted">
-            <User className="h-5 w-5" />
-          </div>
-          <h2 className="text-body-sm font-medium text-themed">Profile</h2>
-        </div>
+        <SettingsCardHeader icon={User} title="Profile" />
 
         <div className="space-y-4">
           {/* Avatar */}
@@ -524,29 +526,24 @@ export function CreatorSettingsSections() {
 
       {/* ── About you (creator-written, shown on the community roster) ───── */}
       <Card className="p-4">
-        <div className="mb-6 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="rounded-md border border-themed bg-[var(--surface-secondary)] p-2.5 text-themed-muted">
-              <Pencil className="h-5 w-5" />
-            </div>
-            <div>
-              <h2 className="text-body-sm font-medium text-themed">About you</h2>
-              <p className="text-xs text-themed-dim">
-                Shown to community leaders on your creator card.
-              </p>
-            </div>
-          </div>
-          {profile?.marketplaceAbout &&
-            (profile.marketplaceAbout.headline || profile.marketplaceAbout.bio) && (
+        <SettingsCardHeader
+          icon={Pencil}
+          title="About you"
+          description="Shown to community leaders on your creator card."
+          action={
+            profile?.marketplaceAbout &&
+            (profile.marketplaceAbout.headline ||
+              profile.marketplaceAbout.bio) ? (
               <button
                 type="button"
                 onClick={handleUseMarketplaceBio}
-                className="shrink-0 text-label font-medium text-[var(--link)] transition-colors duration-state ease-state hover:underline"
+                className="text-label font-medium text-[var(--link)] transition-colors duration-state ease-state hover:underline"
               >
                 Use my marketplace bio
               </button>
-            )}
-        </div>
+            ) : undefined
+          }
+        />
 
         <div className="space-y-4">
           <div>
@@ -601,57 +598,16 @@ export function CreatorSettingsSections() {
           </div>
         </div>
       </Card>
-      </div>
+      </SettingsPair>
 
-      {/* ── HOW THIS PAGE IS LAID OUT (2026-08-23, owner: "theres weird
-          spacing gaps on the settings page") ─────────────────────────────
-          Three rules, and they are about WHICH cards share a row, never about
-          stretching a short card to match a tall one (that is ruled out — a
-          400px-tall card holding one toggle is worse than the gap):
-
-           1. FULL WIDTH when the card's content is horizontal or list-shaped:
-              a row list, a stat strip, an inline field + button. Plan &
-              Billing, Payouts, Connected Accounts, Danger Zone.
-           2. A PAIRED ROW only between cards of the same height class. Form
-              cards (a vertical stack of fields) pair with form cards:
-              Profile | About you, Password | Email notifications. A form card
-              never sits beside a single switch — that was the 400px void
-              beside Password, and the one beside Auto editing.
-           3. SHORT PREFERENCE CARDS (one row: a label, a description and one
-              control) sit together in ONE FLEX ROW that SHARES ITS WIDTH:
-              Appearance, Auto editing, Setup Guide. Every card grows to take
-              an equal share of whatever is left, so the row always ends flush
-              — with three cards, with two, with one.
-
-          ── WHY NOT MASONRY (2026-08-23, second report) ───────────────────
-          The first attempt put all four short cards in a two-column masonry
-          block. Masonry survives Auto editing rendering null (see below) but
-          it BALANCES BY TOTAL HEIGHT, so one card much taller than the rest
-          still ends one column early: 105px of dead column with Auto editing
-          present, 302px without it — the void the owner measured at "about
-          250px". Balancing was never going to fix it, because the block did
-          not hold peers.
-
-          Two changes make them peers, and remove the rag entirely:
-            - My dashboard carries two nested toggle cards and is twice the
-              height of any other preference card. It is not a peer, so it
-              goes FULL WIDTH under rule 1 (two toggle rows = list-shaped).
-              Full width also lets its own two-column inner grid breathe, so
-              the card gets SHORTER, not taller.
-            - The three remaining cards are one flex row with a per-card
-              basis and grow, not fixed columns. A card that renders null
-              leaves NO cell behind — the survivors simply take its share —
-              which is the same property masonry was chosen for, without the
-              ragged bottom.
-
-          Heights are NOT equalised: `items-start` keeps every card at its own
-          content height (a 400px card holding one toggle is worse than a gap).
-          Only the WIDTH is shared.
-
-          Density is untouched: same gap-4, same p-4, no new padding. */}
+      {/* THE LAYOUT RULE FOR THIS PAGE AND EVERY OTHER SETTINGS FACET LIVES
+          IN components/settings/SettingsLayout.tsx. Read it before adding a
+          card, and change it there rather than inventing a fourth scheme here
+          — three authors already did that, which is why the owner kept finding
+          new gaps. Each row below names the rule it is applying. */}
 
       {/* ── Password | Email notifications — rule 2, two form cards ── */}
-      <div className="grid items-start grid-cols-1 gap-4 lg:grid-cols-2">
+      <SettingsPair>
       <PasswordSection />
 
       <EmailNotificationsCard
@@ -664,7 +620,7 @@ export function CreatorSettingsSections() {
         savingPref={savingPref}
         onToggle={handleToggleEmailPref}
       />
-      </div>
+      </SettingsPair>
 
       {/* ── My dashboard — rule 1, full width. Two toggle ROWS, i.e.
           list-shaped, and by far the tallest preference card; beside a
@@ -679,15 +635,10 @@ export function CreatorSettingsSections() {
           is the width below which a card wraps to the next line and the
           line's cards re-share the full width; there is never an empty
           cell. ── */}
-      <div className="flex flex-wrap items-start gap-4 [&>*]:min-w-0 [&>*]:flex-1 [&>*]:basis-72">
+      <SettingsShareRow>
       {/* ── Appearance ──────────────────────────────────────── */}
       <Card className="p-4" data-tutorial="settings-appearance">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] text-themed-muted">
-            {theme === "dark" ? <Moon className="h-5 w-5" /> : <Sun className="h-5 w-5" />}
-          </div>
-          <h2 className="text-body-sm font-medium text-themed">Appearance</h2>
-        </div>
+        <SettingsCardHeader icon={theme === "dark" ? Moon : Sun} title="Appearance" />
 
         <div className="flex items-center justify-between">
           <div>
@@ -729,17 +680,12 @@ export function CreatorSettingsSections() {
 
       {/* ── Setup guide ─────────────────────────────────────── */}
       <Card className="p-4" data-tutorial="replay-tutorial">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] text-themed-muted">
-            <RotateCcw className="h-5 w-5" />
-          </div>
-          <h2 className="text-body-sm font-medium text-themed">Setup Guide</h2>
-        </div>
+        <SettingsCardHeader icon={RotateCcw} title="Setup Guide" />
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
             <p className="text-sm font-medium text-themed">Replay Setup Guide</p>
             <p className="text-xs text-themed-muted mt-0.5">
-              Walk through the guided campaign setup again.
+              Walk through the guided UGC deal setup again.
             </p>
           </div>
           <Button
@@ -764,18 +710,11 @@ export function CreatorSettingsSections() {
           </Button>
         </div>
       </Card>
-      </div>
+      </SettingsShareRow>
 
       {/* ── Plan & Billing ──────────────────────────────────── */}
       <Card className="p-4">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] text-themed-muted">
-            <Crown className="h-5 w-5" />
-          </div>
-          <h2 className="text-body-sm font-medium text-themed">
-            Plan & Billing
-          </h2>
-        </div>
+        <SettingsCardHeader icon={Crown} meaning="money" title="Plan & Billing" />
 
         {/* A right-aligned action beside left-aligned text is the shape that
             clips at 390: the label is `whitespace-nowrap`, so flex shrinking
@@ -855,7 +794,7 @@ export function CreatorSettingsSections() {
             <p className="text-2xl font-bold text-themed">
               {profile?._count.campaigns ?? 0}
             </p>
-            <p className="text-xs text-themed-dim mt-1">Campaigns</p>
+            <p className="text-xs text-themed-dim mt-1">UGC Deals</p>
           </div>
           <div className="glass-input rounded-xl p-4 text-center">
             <p className="text-2xl font-bold text-themed">
@@ -881,12 +820,7 @@ export function CreatorSettingsSections() {
 
       {/* ── Connected Accounts ──────────────────────────────── */}
       <Card className="p-4" data-testid="connected-accounts-card">
-        <div className="mb-3 flex items-center gap-2.5">
-          <Share2 className="h-4 w-4 text-themed-dim" aria-hidden="true" />
-          <h2 className="text-body-sm font-medium text-themed">
-            Connected Accounts
-          </h2>
-        </div>
+        <SettingsCardHeader icon={Share2} title="Connected Accounts" />
 
         {accounts.length === 0 ? (
           <p className="text-sm text-themed-dim">
@@ -953,17 +887,7 @@ export function CreatorSettingsSections() {
           also made that heading semi-transparent, which is not a thing a
           warning should ever be. */}
       <Card className="border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] p-4">
-        <div className="mb-5 flex items-center gap-3">
-          <div
-            className="rounded-md border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,var(--surface))] p-2.5"
-            style={{ color: "var(--color-danger)" }}
-          >
-            <Shield className="h-5 w-5" aria-hidden="true" />
-          </div>
-          <h2 className="text-body-sm font-medium text-[var(--color-danger)]">
-            Danger Zone
-          </h2>
-        </div>
+        <SettingsCardHeader icon={Shield} tone="danger" title="Danger Zone" />
 
         <p className="mb-4 max-w-prose text-caption leading-relaxed text-themed-muted">
           Permanently delete your account and all associated data. This action
@@ -989,6 +913,6 @@ export function CreatorSettingsSections() {
           </Button>
         </div>
       </Card>
-    </div>
+    </SettingsStack>
   );
 }

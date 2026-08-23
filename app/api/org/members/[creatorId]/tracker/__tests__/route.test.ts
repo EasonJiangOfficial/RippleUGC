@@ -117,6 +117,35 @@ describe("PATCH /api/org/members/[creatorId]/tracker · orgKind + auth", () => {
     expect(res.status).toBe(401);
     expect(mockPrisma.brandMembership.findUnique).not.toHaveBeenCalled();
   });
+
+  /**
+   * PHASE IS SET BY ORG STAFF. The roster card grew a phase picker
+   * (components/org/OrgCreatorsRoster) whose only write path is this route, so
+   * the staff rule has to hold HERE, not in whether a control was rendered.
+   *
+   * A creator — including one looking at their OWN card — resolves no org
+   * session: `requireOrgSession` is an allowlist of the org account itself and
+   * OWNER/MANAGER BrandTeamMember rows, DB-read per request (lib/brand-auth.ts,
+   * covered by lib/__tests__/brand-auth.test.ts "returns 403 for CREATOR who is
+   * NOT a team member"). This pins that its 403 stops a phaseId write before
+   * any query, so hiding the picker is decoration and never the gate.
+   */
+  it("403s a NON-STAFF caller's phase write, before any query", async () => {
+    mockRequireOrgSession.mockResolvedValue({
+      userId: null,
+      brandId: null,
+      teamRole: null,
+      error: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
+    });
+    const res = await PATCH(
+      req({ phaseId: "p1" }, "?orgKind=community"),
+      params(),
+    );
+    expect(res.status).toBe(403);
+    expect(mockPrisma.brandMembership.findUnique).not.toHaveBeenCalled();
+    expect(mockPrisma.trackerPhase.findFirst).not.toHaveBeenCalled();
+    expect(mockPrisma.brandMembership.update).not.toHaveBeenCalled();
+  });
 });
 
 describe("PATCH /api/org/members/[creatorId]/tracker · validation", () => {

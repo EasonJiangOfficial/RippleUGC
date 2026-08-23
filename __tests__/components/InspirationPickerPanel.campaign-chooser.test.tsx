@@ -112,8 +112,8 @@ describe("InspirationPickerPanel — the no-campaign notice takes the choice", (
     const onCampaignChange = vi.fn();
     renderPanel({ campaignOptions: CAMPAIGNS, onCampaignChange });
 
-    await user.click(await screen.findByRole("tab", { name: "This campaign" }));
-    expect(await screen.findByText(/no campaign picked yet/i)).toBeInTheDocument();
+    await user.click(await screen.findByRole("tab", { name: "This UGC deal" }));
+    expect(await screen.findByText(/no UGC deal picked yet/i)).toBeInTheDocument();
 
     const select = await screen.findByTestId("picker-notice-campaign");
     expect(select).toBeInTheDocument();
@@ -132,7 +132,7 @@ describe("InspirationPickerPanel — the no-campaign notice takes the choice", (
     renderPanel({ campaignOptions: CAMPAIGNS, onCampaignChange });
 
     await user.click(await screen.findByRole("tab", { name: "Niche" }));
-    expect(await screen.findByText(/no campaign picked yet/i)).toBeInTheDocument();
+    expect(await screen.findByText(/no UGC deal picked yet/i)).toBeInTheDocument();
 
     await user.selectOptions(
       await screen.findByTestId("picker-notice-campaign"),
@@ -145,10 +145,10 @@ describe("InspirationPickerPanel — the no-campaign notice takes the choice", (
     const user = userEvent.setup();
     renderPanel();
 
-    await user.click(await screen.findByRole("tab", { name: "This campaign" }));
-    expect(await screen.findByText(/no campaign picked yet/i)).toBeInTheDocument();
+    await user.click(await screen.findByRole("tab", { name: "This UGC deal" }));
+    expect(await screen.findByText(/no UGC deal picked yet/i)).toBeInTheDocument();
     expect(
-      screen.getByText(/Choose this post's campaign/i),
+      screen.getByText(/Choose this post's UGC deal/i),
     ).toBeInTheDocument();
     expect(
       screen.queryByTestId("picker-notice-campaign"),
@@ -160,7 +160,7 @@ describe("InspirationPickerPanel — the no-campaign notice takes the choice", (
     renderPanel({ campaignOptions: [], onCampaignChange: vi.fn() });
 
     await user.click(await screen.findByRole("tab", { name: "Niche" }));
-    expect(await screen.findByText(/no campaign picked yet/i)).toBeInTheDocument();
+    expect(await screen.findByText(/no UGC deal picked yet/i)).toBeInTheDocument();
     expect(
       screen.queryByTestId("picker-notice-campaign"),
     ).not.toBeInTheDocument();
@@ -170,7 +170,7 @@ describe("InspirationPickerPanel — the no-campaign notice takes the choice", (
     const user = userEvent.setup();
     renderPanel({ campaignOptions: CAMPAIGNS, onCampaignChange: vi.fn() });
 
-    await user.click(await screen.findByRole("tab", { name: "This campaign" }));
+    await user.click(await screen.findByRole("tab", { name: "This UGC deal" }));
     await user.click(screen.getByRole("tab", { name: "Niche" }));
     await waitFor(() =>
       expect(

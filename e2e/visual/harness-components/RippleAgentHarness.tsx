@@ -37,8 +37,25 @@ export function RippleAgentHarness({ plan }: { plan: "max" | "free" }) {
             : input.url;
 
       if (url.includes("/api/user/plan")) return json({ isMax: plan === "max" });
-      if (url.includes("/api/campaigns")) return json([]);
-      if (url.includes("/api/inspiration/niches")) return json({ niches: [] });
+      // Real rows, copied from the local database copy of production: the
+      // campaigns of alejandrom.creator@gmail.com and platform niches. Empty
+      // arrays hid the whole point of the suggestion row — the chips are
+      // BUILT from these two lists (see buildAskSuggestions), so a harness
+      // that returns none can only ever show the general fallback.
+      if (url.includes("/api/campaigns"))
+        return json(
+          ["Phrasly", "Nexlev", "Halo AI", "Invo", "Replit"].map((name, i) => ({
+            id: `harness-campaign-${i}`,
+            name,
+          })),
+        );
+      if (url.includes("/api/inspiration/niches"))
+        return json({
+          niches: ["Study", "Ai tool", "Finance", "Fitness"].map((name, i) => ({
+            id: `harness-niche-${i}`,
+            name,
+          })),
+        });
 
       // The help stream, in the exact SSE frames /api/help/chat emits.
       if (url.includes("/api/help/chat")) {

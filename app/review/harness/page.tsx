@@ -50,11 +50,11 @@ export default function HarnessIndex() {
     },
     {
       href: "/review/harness/inspiration-picker-tabs",
-      label: "Inspiration picker — four-tab row (with campaign)",
+      label: "Inspiration picker — four-tab row (with UGC deal)",
     },
     {
       href: "/review/harness/inspiration-picker-tabs-no-campaign",
-      label: "Inspiration picker — three-tab row (no campaign)",
+      label: "Inspiration picker — three-tab row (no UGC deal)",
     },
     {
       href: "/review/harness/inline-video-player",
@@ -151,7 +151,7 @@ export default function HarnessIndex() {
     {
       href: "/review/harness/campaign-account-status",
       label:
-        "Campaign vs accounts page — expired-account label agreement",
+        "UGC Deal vs accounts page — expired-account label agreement",
     },
     {
       href: "/review/harness/error-boundaries?variant=normal",
@@ -177,7 +177,7 @@ export default function HarnessIndex() {
     {
       href: "/review/harness/ask-panel-contextual",
       label:
-        "Ask console — contextual suggestion chips (campaign + niche mix, long name)",
+        "Ask console — contextual suggestion chips (UGC deal + niche mix, long name)",
     },
     {
       href: "/review/harness/ask-panel-general-fallback",
@@ -265,7 +265,7 @@ export default function HarnessIndex() {
     // made the three owner reversals of 2026-08-02 hard to eyeball by hand.
     {
       href: "/review/harness/auto-poster?tab=campaigns",
-      label: "Auto Poster — Campaigns tab (§4-rev D10, owner reversal)",
+      label: "Auto Poster — UGC Deals tab (§4-rev D10, owner reversal)",
     },
     {
       href: "/review/harness/auto-poster?world=driveWatching",

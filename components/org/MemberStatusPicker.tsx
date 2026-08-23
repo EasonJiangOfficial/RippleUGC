@@ -16,6 +16,8 @@
  */
 import Link from "next/link";
 
+import { statusDotColors } from "@/lib/org/member-statuses";
+
 export interface MemberStatusOption {
   id: string;
   label: string;
@@ -39,17 +41,31 @@ interface MemberStatusPickerProps {
   ariaLabel: string;
 }
 
-/** The colored pill for the current status (dot + label). */
+/**
+ * The colored pill for the current status (dot + label).
+ *
+ * The dot is CLAMPED to a 3:1 contrast floor against the pill it sits on, per
+ * theme, without touching the stored value — see `statusDotColors`. An 8px dot
+ * on a near-white pick is otherwise present, valid, and invisible. Both theme
+ * values are emitted as custom properties and `dark:` picks, so no theme has to
+ * be read in JS.
+ */
 export function MemberStatusPill({ status }: { status: MemberStatusOption }) {
+  const dot = statusDotColors(status.color);
   return (
     <span
       className="inline-flex max-w-[10rem] items-center gap-1.5 rounded-full surface-secondary px-2 py-0.5 text-xs text-themed"
       title={status.label}
+      style={
+        {
+          "--status-dot": dot.light,
+          "--status-dot-dark": dot.dark,
+        } as Record<string, string>
+      }
     >
       <span
         aria-hidden
-        className="h-2 w-2 shrink-0 rounded-full"
-        style={{ backgroundColor: status.color }}
+        className="h-2 w-2 shrink-0 rounded-full bg-[var(--status-dot)] dark:bg-[var(--status-dot-dark)]"
       />
       <span className="truncate">{status.label}</span>
     </span>

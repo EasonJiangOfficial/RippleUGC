@@ -50,7 +50,7 @@ test.describe('Auto Poster (/posts/create)', () => {
     // Default view is "Day" — shows "Today" text
     // Or the empty-state message is shown (no campaigns with dailyVideos > 0)
     const todayLabel = plannerContainer.getByText('Today');
-    const emptyState = plannerContainer.getByText('No campaigns with daily video targets.');
+    const emptyState = plannerContainer.getByText('No UGC deals with daily video targets.');
 
     const hasToday = await todayLabel.first().isVisible();
     const hasEmpty = await emptyState.isVisible();

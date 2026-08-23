@@ -394,6 +394,8 @@ interface OverlayState {
   lastAmbientAt: number
   colors: WaterColors
   reduced: boolean
+  /** re-reads the palette when ThemeProvider lands the `dark` class */
+  themeObserver: MutationObserver | null
 }
 
 let state: OverlayState | null = null
@@ -765,6 +767,7 @@ function createOverlay(): void {
     lastAmbientAt: 0,
     colors: { base: [255, 255, 255], tint: [...LIGHT_BLUE], deep: [...DEFAULT_BLUE] },
     reduced,
+    themeObserver: null,
   }
   state = s
 
@@ -778,6 +781,20 @@ function createOverlay(): void {
 
   if (ctx) {
     initSim(s)
+    // MOUNT RACE, same class as components/auth/RippleField.tsx: ThemeProvider
+    // adds `dark` to <html> in an effect that runs AFTER this overlay mounts,
+    // so the single read in buildWaterColors() sampled the LIGHT --background
+    // (#f7f7f5) and painted a white sheet of water over every dark page. The
+    // veil is fine on its own (plain `var(--background)`, re-evaluated by CSS);
+    // only the canvas caches. Re-read whenever the class list changes.
+    s.themeObserver = new MutationObserver(() => {
+      if (!domAlive() || state !== s || !s.ctx) return
+      s.colors = buildWaterColors(s.ctx, s.node.querySelector<HTMLElement>(".rlo-veil"))
+    })
+    s.themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class"],
+    })
     s.rafId = requestAnimationFrame(frame)
   }
 }
@@ -791,6 +808,7 @@ function teardownState(): void {
   if (!state) return
   if (state.rafId !== null) cancelAnimationFrame(state.rafId)
   if (state.idleTimer) clearTimeout(state.idleTimer)
+  state.themeObserver?.disconnect()
   state.node.remove()
   state = null
 }

@@ -17,5 +17,5 @@ export function campaignPlatformTakenMessage(
   platform: string,
   existingUsername: string,
 ): string {
-  return `This campaign already has ${platformLabel(platform)} connected (${formatHandle(existingUsername)}). Disconnect that account first, then try again.`;
+  return `This UGC deal already has ${platformLabel(platform)} connected (${formatHandle(existingUsername)}). Disconnect that account first, then try again.`;
 }

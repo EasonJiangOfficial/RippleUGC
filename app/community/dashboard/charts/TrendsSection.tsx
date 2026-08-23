@@ -43,6 +43,10 @@ import {
 } from "lucide-react";
 import { PostingCalendarSection } from "@/app/brand/dashboard/PostingCalendarSection";
 import type { TrendsData } from "@/lib/community/dashboard-types";
+import {
+  chartEmptyCopy,
+  type ChartEmptyInput,
+} from "@/lib/community/chart-empty-copy";
 import type { DashboardVariant } from "./CampaignsSection";
 import {
   ChartCard,
@@ -118,6 +122,26 @@ function allZero(values: number[]): boolean {
   return values.every((v) => !v);
 }
 
+/**
+ * The facts every empty state in this band needs: which dates it covers, and
+ * whether anything has ever been published inside or outside them.
+ *
+ * `postsInRange` reads the cadence series, which is the SAME windowed post set
+ * the other charts plot, so "you published 3 posts in this range" can never
+ * contradict the card next to it. `lifetime` is the all-time context the
+ * payload carries purely for these states.
+ */
+export function trendsEmptyInput(
+  trends: TrendsData,
+  span: string,
+): ChartEmptyInput {
+  return {
+    span,
+    lastPostedAt: trends.lifetime?.lastPostedAt,
+    postsInRange: trends.cadence.reduce((sum, p) => sum + (p.posts ?? 0), 0),
+  };
+}
+
 export function TrendsSection({
   trends,
   windowControl,
@@ -155,6 +179,7 @@ export function TrendsSection({
   }));
 
   const viewsEmpty = allZero(viewsData.map((p) => p.total));
+  const emptyInput = trendsEmptyInput(trends, span);
   // FACEBOOK joins the stack/legend ONLY when the window actually has FB
   // views (older payloads may omit the key entirely) — a zero-FB dataset
   // renders exactly as before: three areas, three legend entries.
@@ -204,11 +229,7 @@ export function TrendsSection({
         cardKey="viewsTrend"
       >
         {viewsEmpty ? (
-          <ChartEmpty
-            icon={Layers}
-            message="No views recorded in this window"
-            hint="Once members' connected accounts sync posts, views appear here."
-          />
+          <ChartEmpty icon={Layers} {...chartEmptyCopy("views", emptyInput)} />
         ) : (
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart
@@ -331,6 +352,7 @@ export function TrendsSection({
         <CadenceCard
           cadence={trends.cadence}
           span={span}
+          empty={emptyInput}
           calendarEndpoint={calendarEndpoint}
           delay={0.1}
         />
@@ -339,7 +361,12 @@ export function TrendsSection({
         {/* (3) Earnings over time (community-leader only — a brand hides it,
             see hideEarnings). */}
         {showMoney && (
-          <EarningsCard earnings={trends.earnings} span={span} delay={0.15} />
+          <EarningsCard
+            earnings={trends.earnings}
+            span={span}
+            empty={emptyInput}
+            delay={0.15}
+          />
         )}
       </div>
       )}
@@ -365,7 +392,7 @@ export function TrendsSection({
             {engagementEmpty ? (
               <ChartEmpty
                 icon={Heart}
-                message="No engagement in this window"
+                {...chartEmptyCopy("engagement", emptyInput)}
               />
             ) : (
               <ResponsiveContainer width="100%" height="100%">
@@ -447,7 +474,11 @@ export function TrendsSection({
           cardKey="joins"
         >
           {membersEmpty ? (
-            <ChartEmpty icon={UserPlus} message="No new members in this window" />
+            <ChartEmpty
+              icon={UserPlus}
+              message={`Nobody joined in the ${span}`}
+              hint="This counts sign-ups to your community, not posts. Pick a longer date range to see earlier joins."
+            />
           ) : (
             <ResponsiveContainer width="100%" height="100%">
               <LineChart
@@ -522,6 +553,8 @@ export interface CadenceCardProps {
   cadence: TrendsData["cadence"];
   /** Human window span for the Bars subtitle (e.g. "last 30 days"). */
   span: string;
+  /** All-time + in-range facts the Bars empty state explains itself with. */
+  empty?: ChartEmptyInput;
   /** Month-calendar endpoint the Calendar view fetches (lens-scoped). */
   calendarEndpoint: string;
   /** Calendar title-block heading override (creator dashboard copy). */
@@ -538,6 +571,7 @@ export interface CadenceCardProps {
 export function CadenceCard({
   cadence,
   span,
+  empty,
   calendarEndpoint,
   calendarTitle,
   delay = 0.1,
@@ -657,7 +691,10 @@ export function CadenceCard({
       </div>
       {cadenceView === "bars" &&
         (cadenceEmpty ? (
-          <ChartEmpty icon={CalendarDays} message="No posts in this window" />
+          <ChartEmpty
+            icon={CalendarDays}
+            {...chartEmptyCopy("posts", empty ?? { span })}
+          />
         ) : (
           cadenceBars
         ))}
@@ -670,11 +707,23 @@ export interface EarningsCardProps {
   earnings: TrendsData["earnings"];
   /** Human window span for the subtitle (e.g. "last 30 days"). */
   span: string;
+  /**
+   * All-time + in-range facts so a blank card can say WHY it is blank. Three
+   * different causes look identical without this: never published, published
+   * outside these dates, or published inside them and genuinely unpaid.
+   * Omitted (older callers/fixtures) → the honest generic copy.
+   */
+  empty?: ChartEmptyInput;
   delay?: number;
 }
 
 /** Earnings over time — accrued per day across the window. */
-export function EarningsCard({ earnings, span, delay = 0.15 }: EarningsCardProps) {
+export function EarningsCard({
+  earnings,
+  span,
+  empty,
+  delay = 0.15,
+}: EarningsCardProps) {
   const earningsData = earnings.map((p) => ({
     ...p,
     label: fmtDayShort(p.date),
@@ -692,7 +741,10 @@ export function EarningsCard({ earnings, span, delay = 0.15 }: EarningsCardProps
       cardKey="moneyTrend"
     >
       {earningsEmpty ? (
-        <ChartEmpty icon={DollarSign} message="No earnings in this window" />
+        <ChartEmpty
+          icon={DollarSign}
+          {...chartEmptyCopy("earnings", empty ?? { span })}
+        />
       ) : (
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart

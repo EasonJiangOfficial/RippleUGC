@@ -101,7 +101,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
     select: { id: true, brandId: true, userId: true, masterCampaignId: true },
   });
   if (!campaign) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
   // Impersonation scope (TENANT-BOUND): a leader "viewing as" member M must not
@@ -109,7 +109,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
   // ANOTHER brand M belongs to. Admit iff the campaign's owning org === the bound
   // org (`scopeOrgId`). 404 (this route's not-owned style). No-op off-impersonation.
   if (impersonating && !(await sessionControlsCampaign(scopeOrgId!, campaign))) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
   const mapped = await listCampaignInspirationSources(id);
@@ -163,7 +163,7 @@ async function postHandler(req: NextRequest, { params }: Params) {
     select: { id: true },
   });
   if (!campaign) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
   // No hard per-campaign cap on inspiration sources — a campaign can track as
@@ -199,7 +199,7 @@ async function postHandler(req: NextRequest, { params }: Params) {
   const existing = await findCampaignLinkByPublicCreator(id, creator.id);
   if (existing) {
     return NextResponse.json(
-      { error: "This account is already being tracked in this campaign" },
+      { error: "This account is already being tracked in this UGC deal" },
       { status: 409 }
     );
   }

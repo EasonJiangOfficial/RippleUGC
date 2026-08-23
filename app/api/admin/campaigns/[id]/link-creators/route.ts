@@ -46,7 +46,7 @@ export async function POST(req: NextRequest, { params }: Params) {
   });
   if (!master || master.userId !== master.brandId) {
     return NextResponse.json(
-      { error: "Master campaign not found (or archived)" },
+      { error: "Master UGC deal not found (or archived)" },
       { status: 404 },
     );
   }

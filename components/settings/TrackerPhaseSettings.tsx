@@ -18,6 +18,7 @@ import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
 import { Plus, Save, ListChecks, Trash2 } from "lucide-react";
 import type { TrackerPhasePayload } from "@/lib/org/tracker";
+import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 
 type TrackerOrgKind = "brand" | "community";
 
@@ -175,16 +176,13 @@ export function TrackerPhaseSettings({
   };
 
   return (
-    <Card className="p-5">
-      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-        <ListChecks className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-        <div>
-          <h2 className="text-base font-semibold text-themed">Tracker phases</h2>
-          <p className="text-xs text-themed-muted">
-            The phases your team can set on each creator&apos;s progress tracker
-          </p>
-        </div>
-      </div>
+    <Card className="p-4" data-testid="card-tracker-phases">
+      <SettingsCardHeader
+        icon={ListChecks}
+        meaning="people"
+        title="Tracker phases"
+        description="The phases your team can set on each creator's progress tracker"
+      />
 
       <div className="space-y-4">
         {phases.length > 0 ? (

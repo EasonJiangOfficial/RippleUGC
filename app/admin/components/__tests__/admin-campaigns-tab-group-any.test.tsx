@@ -88,7 +88,7 @@ describe("AdminCampaignsTab — arbitrary multi-select group-any flow", () => {
     expect(nameInput.value).toBe("Summer Push");
     expect(screen.getByText("2 selected")).toBeInTheDocument();
 
-    const rename = screen.getByLabelText(/Rename creators.*campaigns to the master name/i);
+    const rename = screen.getByLabelText(/Rename creators.*UGC deals to the master name/i);
     expect(rename).toBeChecked(); // default CHECKED per owner directive
 
     fireEvent.click(screen.getByRole("button", { name: "Group 2 selected" }));
@@ -108,7 +108,7 @@ describe("AdminCampaignsTab — arbitrary multi-select group-any flow", () => {
     expect(body.renameReplicas).toBe(true);
 
     await waitFor(() => {
-      expect(screen.getByText(/Grouped 2 campaigns into one master\./)).toBeInTheDocument();
+      expect(screen.getByText(/Grouped 2 UGC deals into one master\./)).toBeInTheDocument();
     });
   });
 
@@ -121,7 +121,7 @@ describe("AdminCampaignsTab — arbitrary multi-select group-any flow", () => {
     fireEvent.click(screen.getByLabelText("Select Summer Push"));
     fireEvent.click(screen.getByLabelText("Select Fall Drop v2"));
 
-    const rename = await screen.findByLabelText(/Rename creators.*campaigns to the master name/i);
+    const rename = await screen.findByLabelText(/Rename creators.*UGC deals to the master name/i);
     fireEvent.click(rename); // uncheck (default was checked)
     expect(rename).not.toBeChecked();
 

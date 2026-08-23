@@ -24,7 +24,7 @@ export default function PostCardTargetlessStatusHarness() {
           <p className="mt-1 text-xs text-themed/50">
             Card 1 has a finished video and zero targets — must show a red
             &ldquo;Incomplete&rdquo; pill, never the raw SCHEDULED badge. Card
-            2 is videoless and targetless too, but carries a live campaign
+            2 is videoless and targetless too, but carries a live UGC deal
             (genuinely mid-pipeline) — must NOT be mislabeled Incomplete. Card
             3 has a target attached and shows the normal SCHEDULED badge.
           </p>
@@ -46,7 +46,7 @@ export default function PostCardTargetlessStatusHarness() {
 
         <div className="space-y-1.5">
           <div className="text-xs font-medium text-themed-dim">
-            2. Genuinely mid-pipeline (videoless, live campaign)
+            2. Genuinely mid-pipeline (videoless, live UGC deal)
           </div>
           <PostCard
             id="p-midpipeline"

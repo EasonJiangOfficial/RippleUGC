@@ -274,7 +274,7 @@ describe("CampaignAnalyticsSection · brand-sponsored-only gate", () => {
     fetchMock.mockResolvedValue(okJson(eligibleResponse()));
     render(<CampaignAnalyticsSection campaignId={CAMPAIGN} />);
 
-    expect(await screen.findByText("Campaign analytics")).toBeInTheDocument();
+    expect(await screen.findByText("UGC Deal analytics")).toBeInTheDocument();
     // All four hero cards.
     expect(screen.getByText("Creators")).toBeInTheDocument();
     expect(screen.getByText("Videos")).toBeInTheDocument();
@@ -291,7 +291,7 @@ describe("CampaignAnalyticsSection · brand-sponsored-only gate", () => {
     const { container } = render(
       <CampaignAnalyticsSection campaignId={CAMPAIGN} />,
     );
-    await screen.findByText("Campaign analytics");
+    await screen.findByText("UGC Deal analytics");
 
     expect(screen.getByText("$17")).toBeInTheDocument();
     expect(screen.getByText("only visible to you")).toBeInTheDocument();
@@ -314,7 +314,7 @@ describe("CampaignAnalyticsSection · campaign swap", () => {
     const { rerender, container } = render(
       <CampaignAnalyticsSection campaignId={CAMPAIGN} />,
     );
-    await screen.findByText("Campaign analytics");
+    await screen.findByText("UGC Deal analytics");
 
     // Swap campaigns: the old campaign's cohort (incl. "Your earnings") must
     // vanish in the SAME render — never shown beside the new campaign id.
@@ -339,9 +339,9 @@ describe("CampaignAnalyticsSection · solo cohort", () => {
     fetchMock.mockResolvedValue(okJson(solo));
     render(<CampaignAnalyticsSection campaignId={CAMPAIGN} />);
 
-    expect(await screen.findByText("Campaign analytics")).toBeInTheDocument();
+    expect(await screen.findByText("UGC Deal analytics")).toBeInTheDocument();
     expect(
-      screen.getByText(/just you on this campaign so far/i),
+      screen.getByText(/just you on this UGC deal so far/i),
     ).toBeInTheDocument();
   });
 
@@ -349,9 +349,9 @@ describe("CampaignAnalyticsSection · solo cohort", () => {
     fetchMock.mockResolvedValue(okJson(eligibleResponse()));
     render(<CampaignAnalyticsSection campaignId={CAMPAIGN} />);
 
-    expect(await screen.findByText("Campaign analytics")).toBeInTheDocument();
+    expect(await screen.findByText("UGC Deal analytics")).toBeInTheDocument();
     expect(
-      screen.queryByText(/just you on this campaign so far/i),
+      screen.queryByText(/just you on this UGC deal so far/i),
     ).not.toBeInTheDocument();
   });
 });
@@ -365,7 +365,7 @@ describe("CampaignAnalyticsSection · window refetch", () => {
     fetchMock.mockResolvedValueOnce(okJson(ninety));
 
     render(<CampaignAnalyticsSection campaignId={CAMPAIGN} />);
-    await screen.findByText("Campaign analytics");
+    await screen.findByText("UGC Deal analytics");
 
     fireEvent.click(screen.getByTestId("toggle-window"));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
@@ -384,14 +384,14 @@ describe("CampaignAnalyticsSection · window refetch", () => {
     fetchMock.mockResolvedValueOnce({ ok: false, status: 500 } as Response);
 
     render(<CampaignAnalyticsSection campaignId={CAMPAIGN} />);
-    await screen.findByText("Campaign analytics");
+    await screen.findByText("UGC Deal analytics");
 
     fireEvent.click(screen.getByTestId("toggle-window"));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       /couldn.t update the trend window/i,
     );
     // The previously loaded data is still on screen (not wiped).
-    expect(screen.getByText("Campaign analytics")).toBeInTheDocument();
+    expect(screen.getByText("UGC Deal analytics")).toBeInTheDocument();
     expect(screen.getByTestId("campaign-analytics-charts")).toHaveTextContent(
       "charts:30d",
     );

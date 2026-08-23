@@ -343,7 +343,7 @@ export async function canCreateCampaign(
   if (campaignCount >= limit) {
     return {
       allowed: false,
-      reason: `Campaign limit reached (${formatLimit(limit)} max). Delete a campaign to create a new one.`,
+      reason: `UGC Deal limit reached (${formatLimit(limit)} max). Delete a UGC deal to create a new one.`,
     };
   }
 

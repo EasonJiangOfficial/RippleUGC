@@ -145,7 +145,7 @@ export function CampaignFilterSelect({
   value,
   onChange,
   disabled,
-  ariaLabel = "Filter by campaign",
+  ariaLabel = "Filter by UGC deal",
 }: CampaignFilterSelectProps) {
   if (options.length === 0) return null;
   return (
@@ -158,7 +158,7 @@ export function CampaignFilterSelect({
         onChange={(e) => onChange(e.target.value)}
         className="max-w-[11rem] truncate rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed focus:outline-none focus:ring-1 focus:ring-[var(--ring)] disabled:opacity-60"
       >
-        <option value="">All campaigns</option>
+        <option value="">All UGC deals</option>
         {options.map((c) => (
           <option key={c.id} value={c.id}>
             {c.name}

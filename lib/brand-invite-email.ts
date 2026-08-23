@@ -92,7 +92,7 @@ export async function sendBrandInviteEmail(
       <div style="text-align:center;margin:32px 0;">
         <a href="${acceptUrl}" style="display:inline-block;background:${primary};color:${buttonText};padding:14px 28px;border-radius:10px;text-decoration:none;font-weight:600;font-size:16px;">Accept invite</a>
       </div>
-      <p style="color:#52525b;font-size:14px;margin:24px 0 8px;line-height:1.6;">Or paste this invite code on your <a href="${process.env.NEXTAUTH_URL ?? "https://rippleugc.com"}/campaigns" style="color:${primary};">Campaigns page</a>:</p>
+      <p style="color:#52525b;font-size:14px;margin:24px 0 8px;line-height:1.6;">Or paste this invite code on your <a href="${process.env.NEXTAUTH_URL ?? "https://rippleugc.com"}/campaigns" style="color:${primary};">UGC Deals page</a>:</p>
       <div style="background:#f4f4f5;border:1px solid #e4e4e7;border-radius:10px;padding:14px;text-align:center;font-size:20px;font-weight:700;letter-spacing:4px;color:#09090b;margin-bottom:24px;">
         ${inviteCode}
       </div>

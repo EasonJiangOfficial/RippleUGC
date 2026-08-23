@@ -377,7 +377,7 @@ function ModalBody({
               {creatorName}
             </h2>
             <p className="text-xs text-themed-muted truncate">
-              {payment.campaign?.name ?? "Deleted campaign"}
+              {payment.campaign?.name ?? "Deleted UGC deal"}
             </p>
           </div>
         </div>
@@ -524,7 +524,7 @@ function NoCreatorInfoBody({
             </h3>
             <p className="mt-1 text-xs text-themed-muted leading-relaxed">
               This creator needs to add their PayPal or Wise details on their
-              campaign page before you can send a payout.
+              UGC deal page before you can send a payout.
             </p>
           </div>
         </div>

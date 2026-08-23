@@ -145,7 +145,7 @@ export default function AdminDebugTab({
                         <DebugContextPill label="Posts" value={String(dr.totalPosts)} />
                         <DebugContextPill label="Videos" value={String(dr.totalVideos)} />
                         <DebugContextPill label="Accounts" value={String(dr.connectedAccounts)} />
-                        <DebugContextPill label="Campaigns" value={String(dr.totalCampaigns)} />
+                        <DebugContextPill label="UGC Deals" value={String(dr.totalCampaigns)} />
                         <DebugContextPill label="Occurred" value={new Date(dr.occurredAt).toLocaleString()} />
                       </div>
                     </div>

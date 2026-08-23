@@ -221,7 +221,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     tgt.connectedAccount.campaign?.brandId !== brandId
   ) {
     return NextResponse.json(
-      { error: "Posts must be on this brand's campaigns" },
+      { error: "Posts must be on this brand's UGC deals" },
       { status: 400 },
     );
   }

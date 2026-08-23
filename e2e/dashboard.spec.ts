@@ -37,7 +37,7 @@ test.describe('Dashboard', () => {
     await page.waitForLoadState('networkidle');
 
     // Section heading is visible
-    await expect(page.getByText('Views by Campaign')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('Views by UGC Deal')).toBeVisible({ timeout: 10_000 });
 
     // The three range toggle buttons are present
     const btn7d = page.getByRole('button', { name: '7d' });
@@ -52,7 +52,7 @@ test.describe('Dashboard', () => {
   test('Views by Campaign range toggle changes active button', async ({ page }) => {
     await page.waitForLoadState('networkidle');
 
-    await expect(page.getByText('Views by Campaign')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('Views by UGC Deal')).toBeVisible({ timeout: 10_000 });
 
     // Default active range is 30d — click 7d and check it becomes active (blue bg)
     const btn7d = page.getByRole('button', { name: '7d' });
