@@ -275,7 +275,16 @@ export function ChartCard({
       initial={{ opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1], delay }}
-      className={collapsed ? `self-start ${className ?? ""}`.trim() : className}
+      className={
+        collapsed
+          // `h-full` is how the share-card band equalises a row; on a collapsed
+          // card it would resolve against the (still stretched) grid area and
+          // undo the collapse, so it is dropped alongside adding `self-start`.
+          ? `self-start ${(className ?? "").replace(/\bh-full\b/g, "")}`
+              .replace(/\s+/g, " ")
+              .trim()
+          : className
+      }
       data-dashboard-card={cardKey}
       data-chart-collapsed={collapsed ? "true" : undefined}
     >
@@ -376,9 +385,9 @@ interface ChartEmptyProps {
  * carries the same two lines in roughly a tenth of the height, and `ChartCard`
  * collapses its shell around it (see `collapsed` there).
  *
- * Every colour is a token, so both themes flip together. The glyph is left
- * untinted deliberately: the icon-colour system landing separately owns what
- * colour a money glyph is, and hardcoding one here would fight it.
+ * Every colour is a token, so both themes flip together, and the state carries
+ * no glyph of its own: the icon-colour system landing separately owns what
+ * colour a money glyph is, and a hardcoded one here would fight it.
  */
 export function ChartEmpty({ message, hint }: ChartEmptyProps) {
   return (
