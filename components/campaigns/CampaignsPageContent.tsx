@@ -45,6 +45,7 @@ import { useToast } from "@/lib/toast-context";
 import { categorizeCampaigns } from "@/lib/campaign-categories";
 import { formatHandle } from "@/lib/platform-display";
 import { readableForeground } from "@/lib/brand-theme";
+import { campaignEdgeColors } from "@/lib/campaign-edge-color";
 
 type TimeRange = "7d" | "30d" | "90d";
 type ChartPlatform = "ALL" | "instagram" | "tiktok";
@@ -176,6 +177,8 @@ function CampaignCard({
     router.push(destination);
   };
 
+  const edge = campaignEdgeColors(campaign.color);
+
   return (
     <div
       className="relative z-0 h-full"
@@ -222,10 +225,18 @@ function CampaignCard({
             The stored colour is DATA (which campaign this is), not decoration,
             so it is exempt from the blue-only accent rule the same way chart
             series are. `overflow-hidden` on the Card clips it to the 12px
-            top corners. */}
+            top corners. The value is clamped per theme to a 3:1 floor against
+            the card surface (lib/campaign-edge-color.ts) so a near-white or
+            near-black campaign colour stays visible; the STORED colour is
+            untouched. */}
         <div
-          className="-mx-4 -mt-4 mb-4 h-[3px]"
-          style={{ backgroundColor: campaign.color ?? "var(--color-primary)" }}
+          className="-mx-4 -mt-4 mb-4 h-[3px] bg-[var(--campaign-edge)] dark:bg-[var(--campaign-edge-dark)]"
+          style={
+            {
+              "--campaign-edge": edge.light,
+              "--campaign-edge-dark": edge.dark,
+            } as React.CSSProperties
+          }
         />
 
         <div className="flex items-start justify-between mb-3">
