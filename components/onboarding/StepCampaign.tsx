@@ -8,6 +8,7 @@
  */
 
 import React, { useEffect, useState } from "react";
+import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { motion } from "framer-motion";
 import { Folders, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -257,24 +258,22 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
                     className="p-3 rounded-xl border border-themed hover:border-blue-500/40 transition-colors space-y-2.5"
                   >
                     <div className="flex items-center gap-3">
-                      {j.logoUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={j.logoUrl}
-                          alt=""
-                          className="w-9 h-9 rounded-lg object-cover shrink-0 border border-themed"
-                        />
-                      ) : (
-                        <span
-                          className="w-9 h-9 rounded-lg shrink-0 flex items-center justify-center text-sm font-semibold"
-                          style={{
-                            backgroundColor: j.color,
-                            color: readableForeground(j.color),
-                          }}
-                        >
-                          {j.name.charAt(0).toUpperCase()}
-                        </span>
-                      )}
+                      <ImageWithFallback
+                        src={j.logoUrl}
+                        alt=""
+                        className="w-9 h-9 rounded-lg object-cover shrink-0 border border-themed"
+                        fallback={
+                          <span
+                            className="w-9 h-9 rounded-lg shrink-0 flex items-center justify-center text-sm font-semibold"
+                            style={{
+                              backgroundColor: j.color,
+                              color: readableForeground(j.color),
+                            }}
+                          >
+                            {j.name.charAt(0).toUpperCase()}
+                          </span>
+                        }
+                      />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <p className="text-sm font-medium text-themed truncate">

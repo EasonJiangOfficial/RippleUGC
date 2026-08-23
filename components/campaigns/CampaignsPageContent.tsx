@@ -47,6 +47,7 @@ import { categorizeCampaigns } from "@/lib/campaign-categories";
 import { formatHandle } from "@/lib/platform-display";
 import { readableForeground } from "@/lib/brand-theme";
 import { campaignEdgeColors } from "@/lib/campaign-edge-color";
+import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 
 type TimeRange = "7d" | "30d" | "90d";
 type ChartPlatform = "ALL" | "instagram" | "tiktok";
@@ -258,18 +259,16 @@ function CampaignCard({
               The colour dot that used to stand in for it is gone: the top edge
               already carries the same colour, and two marks of one colour on a
               124px card is one too many. */}
-          {campaign.logoUrl ? (
-            <img
-              src={campaign.logoUrl}
-              alt={`${campaign.name} logo`}
-              className="w-10 h-10 rounded-lg shrink-0 object-contain ring-1 ring-[var(--glass-border)]"
-              onError={(e) => {
-                // Signed URL expired / storage hiccup — hide the broken image
-                // gracefully rather than showing a torn-image glyph.
-                (e.currentTarget as HTMLImageElement).style.display = "none";
-              }}
-            />
-          ) : null}
+          {/* ImageWithFallback, not a bare <img> + onError: a dead signed URL
+              paints its ALT TEXT, which ignores border-radius and object-fit
+              and spills across the card title. The card's colour top edge is
+              already the campaign's mark, so the fallback here is nothing. */}
+          <ImageWithFallback
+            src={campaign.logoUrl}
+            alt={`${campaign.name} logo`}
+            className="w-10 h-10 rounded-lg shrink-0 object-contain ring-1 ring-[var(--glass-border)]"
+            fallback={null}
+          />
         </div>
 
         <div className="flex-1 space-y-2">
@@ -878,21 +877,19 @@ export function CampaignsPageContent({
                         >
                           <div className="flex items-center gap-3">
                             {/* Logo block (falls back to the color dot) */}
-                            {j.logoUrl ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
-                                src={j.logoUrl}
-                                alt=""
-                                className="w-9 h-9 rounded-lg object-cover shrink-0 border border-themed"
-                              />
-                            ) : (
-                              <span
-                                className="w-9 h-9 rounded-lg shrink-0 flex items-center justify-center text-sm font-semibold"
-                                style={{ backgroundColor: j.color, color: readableForeground(j.color) }}
-                              >
-                                {j.name.charAt(0).toUpperCase()}
-                              </span>
-                            )}
+                            <ImageWithFallback
+                              src={j.logoUrl}
+                              alt=""
+                              className="w-9 h-9 rounded-lg object-cover shrink-0 border border-themed"
+                              fallback={
+                                <span
+                                  className="w-9 h-9 rounded-lg shrink-0 flex items-center justify-center text-sm font-semibold"
+                                  style={{ backgroundColor: j.color, color: readableForeground(j.color) }}
+                                >
+                                  {j.name.charAt(0).toUpperCase()}
+                                </span>
+                              }
+                            />
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-2">
                                 <p className="text-sm font-medium text-themed truncate">

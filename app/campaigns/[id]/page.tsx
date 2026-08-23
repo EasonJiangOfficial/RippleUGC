@@ -13,6 +13,7 @@ import type { ReviewLinkSurface } from "@/lib/review-link/types";
 import { ScheduledPostsPagination } from "@/components/posts/ScheduledPostsPagination";
 import { InspirationSection } from "@/components/campaigns/InspirationSection";
 import { AccountStatusIndicator } from "@/components/campaigns/AccountStatusIndicator";
+import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { CampaignStatsCard } from "@/components/campaigns/CampaignStatsCard";
 import {
   ManualMatchPanel,
@@ -88,6 +89,7 @@ import {
   RefreshCw,
 
   Hash,
+  ImagePlus,
   Sparkles,
   Youtube,
 } from "lucide-react";
@@ -538,6 +540,8 @@ export default function CampaignDetailPage() {
   const [savingName, setSavingName] = useState(false);
   const [colorPickerOpen, setColorPickerOpen] = useState(false);
   const [savingColor, setSavingColor] = useState(false);
+  const [savingLogo, setSavingLogo] = useState(false);
+  const logoInputRef = useRef<HTMLInputElement>(null);
   const [editingHashtags, setEditingHashtags] = useState(false);
   const [draftHashtags, setDraftHashtags] = useState("");
   const [savingHashtags, setSavingHashtags] = useState(false);
@@ -1437,6 +1441,68 @@ export default function CampaignDetailPage() {
     }
   };
 
+  /**
+   * Custom campaign image. Reuses the SAME server-side multipart upload as the
+   * brand logo (POST /api/brand/logo): the browser posts the file to our own
+   * route and the route streams the buffer to storage. The presign flow used by
+   * portfolio uploads would need a browser PUT straight at the bucket, which
+   * this origin's CORS policy does not allow.
+   *
+   * The image never replaces the campaign COLOR — the color stays stored and
+   * keeps driving the card edge, planner dot and composer picker. Removing the
+   * image falls straight back to the colored mark.
+   */
+  const MAX_LOGO_BYTES = 5 * 1024 * 1024;
+  const handleUploadLogo = async (file: File) => {
+    // Client-side pre-check so the common mistakes fail instantly and locally;
+    // the route re-validates both, so this is convenience, not the boundary.
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      toast.error("Choose a JPEG, PNG or WebP image");
+      return;
+    }
+    if (file.size > MAX_LOGO_BYTES) {
+      toast.error("Image must be under 5 MB");
+      return;
+    }
+    setSavingLogo(true);
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const res = await fetch(`/api/campaigns/${id}/logo`, { method: "POST", body });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(typeof data.error === "string" ? data.error : "Could not upload the image");
+        return;
+      }
+      setCampaign((prev) => (prev ? { ...prev, campaignLogoUrl: data.logoUrl } : prev));
+      setColorPickerOpen(false);
+      toast.success("Campaign image updated");
+    } catch {
+      toast.error("Network error: could not upload the image");
+    } finally {
+      setSavingLogo(false);
+    }
+  };
+
+  const handleRemoveLogo = async () => {
+    setSavingLogo(true);
+    try {
+      const res = await fetch(`/api/campaigns/${id}/logo`, { method: "DELETE" });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        toast.error(typeof data.error === "string" ? data.error : "Could not remove the image");
+        return;
+      }
+      setCampaign((prev) => (prev ? { ...prev, campaignLogoUrl: null } : prev));
+      setColorPickerOpen(false);
+      toast.success("Campaign image removed");
+    } catch {
+      toast.error("Network error: could not remove the image");
+    } finally {
+      setSavingLogo(false);
+    }
+  };
+
   const handleSaveHashtags = async () => {
     setSavingHashtags(true);
     try {
@@ -1917,36 +1983,51 @@ export default function CampaignDetailPage() {
                   server-side via the master's owning org). When no logo
                   resolves, show a GENERATED monogram on the accent color so the
                   header is never logo-less. */}
-              {headerLogoUrl ? (
-                <img
-                  src={headerLogoUrl}
-                  alt={`${headerOrgName || "Brand"} logo`}
-                  className="h-11 w-11 shrink-0 rounded-xl object-contain ring-1 ring-[var(--glass-border)]"
-                  onError={(e) => {
-                    (e.currentTarget as HTMLImageElement).style.display = "none";
-                  }}
-                />
-              ) : (
-                <div
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg font-bold ring-1 ring-[var(--glass-border)]"
-                  style={{ backgroundColor: accentColor, color: accentTextColor }}
-                  role="img"
-                  aria-label={`${headerOrgName || "Program"} logo`}
-                >
-                  {headerMonogram}
-                </div>
-              )}
+              {/* ImageWithFallback, not a bare <img>: the old onError only
+                  HID the broken image, leaving a 44px hole where the mark
+                  should be. Now a dead URL falls back to the same generated
+                  monogram a logo-less campaign gets. */}
+              <ImageWithFallback
+                src={headerLogoUrl}
+                alt={`${headerOrgName || "Brand"} logo`}
+                className="h-11 w-11 shrink-0 rounded-xl object-contain ring-1 ring-[var(--glass-border)]"
+                fallback={
+                  <div
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg font-bold ring-1 ring-[var(--glass-border)]"
+                    style={{ backgroundColor: accentColor, color: accentTextColor }}
+                    role="img"
+                    aria-label={`${headerOrgName || "Program"} logo`}
+                  >
+                    {headerMonogram}
+                  </div>
+                }
+              />
             </div>
           ) : (
             <div className="relative shrink-0">
               <button
                 type="button"
                 onClick={() => setColorPickerOpen((o) => !o)}
-                className="relative h-5 w-5 rounded-md border border-themed transition-transform hover:scale-110 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-[var(--background)] focus:ring-[var(--color-primary)] after:content-[''] max-sm:after:absolute max-sm:after:-inset-3"
-                style={{ backgroundColor: accentColor }}
-                title="Change campaign color"
-                aria-label="Change campaign color"
-              />
+                className="relative block h-9 w-9 overflow-hidden rounded-lg border border-themed transition-transform hover:scale-105 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-[var(--background)] focus:ring-[var(--color-primary)]"
+                title="Change campaign image or color"
+                aria-label="Change campaign image or color"
+              >
+                {/* The uploaded image when there is one, the campaign COLOR
+                    when there is not. ImageWithFallback, never a bare <img>:
+                    a signed URL that has expired paints its alt text, and alt
+                    text obeys neither border-radius nor object-fit. */}
+                <ImageWithFallback
+                  src={headerLogoUrl}
+                  alt={`${campaign.name} image`}
+                  className="h-full w-full object-cover"
+                  fallback={
+                    <span
+                      className="block h-full w-full"
+                      style={{ backgroundColor: accentColor }}
+                    />
+                  }
+                />
+              </button>
               {colorPickerOpen && (
                 <>
                   {/* click-away */}
@@ -1954,7 +2035,7 @@ export default function CampaignDetailPage() {
                     className="fixed inset-0 z-10"
                     onClick={() => setColorPickerOpen(false)}
                   />
-                  <div className="absolute left-0 top-14 z-20 p-2 rounded-xl glass-panel border border-themed overlay-shadow">
+                  <div className="absolute left-0 top-11 z-20 p-2 rounded-xl glass-panel border border-themed overlay-shadow">
                     {/* Fixed-width columns (1.75rem = w-7), NOT grid-cols-4.
                         grid-cols-4 uses minmax(0,1fr) tracks, which collapse to
                         0 width inside this shrink-to-fit absolute popover —
@@ -1979,6 +2060,49 @@ export default function CampaignDetailPage() {
                           aria-label={`Set color ${c}`}
                         />
                       ))}
+                    </div>
+                    {/* Image controls sit UNDER the swatches, not instead of
+                        them: the color is data the rest of the product reads
+                        (card edge, planner dot, composer picker), so it stays
+                        editable whether or not an image is set. */}
+                    <div className="mt-2 border-t border-themed pt-2 space-y-1">
+                      <input
+                        ref={logoInputRef}
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          // Reset so re-picking the SAME file still fires change.
+                          e.target.value = "";
+                          if (f) void handleUploadLogo(f);
+                        }}
+                      />
+                      <button
+                        type="button"
+                        disabled={savingLogo}
+                        onClick={() => logoInputRef.current?.click()}
+                        className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed transition-colors disabled:opacity-50"
+                      >
+                        {savingLogo ? (
+                          <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} />
+                        ) : (
+                          <ImagePlus className="h-3.5 w-3.5" />
+                        )}
+                        {headerLogoUrl ? "Replace image" : "Upload image"}
+                      </button>
+                      {headerLogoUrl && (
+                        <button
+                          type="button"
+                          disabled={savingLogo}
+                          onClick={() => void handleRemoveLogo()}
+                          className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-themed-muted hover:bg-[var(--surface-hover)] hover:text-[var(--color-danger)] transition-colors disabled:opacity-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Remove image
+                        </button>
+                      )}
+                      <p className="px-2 pt-0.5 text-[10px] text-themed-dim">JPEG, PNG or WebP. Max 5 MB.</p>
                     </div>
                   </div>
                 </>
@@ -2187,7 +2311,13 @@ export default function CampaignDetailPage() {
           </span>
         </div>
       )}
-      <div className="grid items-start grid-cols-1 sm:grid-cols-2 gap-4" data-tutorial="campaign-accounts">
+      {/* items-start is DELIBERATELY absent. These four are peers — the same
+          card, once per platform — so a ragged row reads as a layout bug, not
+          as breathing room. (The settings page's items-start rows pair
+          genuinely different things and stay as they are.) The row height is
+          set by the tallest card's real content, which is why the Facebook
+          caveat below was cut to the one line that changes what you do. */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4" data-tutorial="campaign-accounts">
         {/* Instagram */}
         <Card className="p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
@@ -2423,8 +2553,13 @@ export default function CampaignDetailPage() {
           {facebookAccounts.length === 0 && connectingPlatform !== "FACEBOOK" && !boundElsewhere.FACEBOOK ? (
             <div className="py-5 text-center border border-dashed border-themed rounded-xl">
               <p className="text-sm text-themed-dim">No Facebook pages linked</p>
+              {/* One line, not four. The rest of it (sign in as the Page
+                  admin, tick the Page, allow every permission) only matters
+                  once you are ON Meta's screen, and the connect flow already
+                  says it there when a link fails. What has to be known BEFORE
+                  clicking is only this: a personal profile will not work. */}
               <p className="mt-1 mx-auto max-w-xs text-xs text-themed-dim">
-                Facebook connects through a <span className="font-medium">Page you admin</span>. A personal profile won&apos;t work. Sign in as the Page admin, then tick the Page and allow every permission on Meta&apos;s screen.
+                Needs a <span className="font-medium">Page you admin</span>, not a personal profile.
               </p>
               <button onClick={() => startConnect("facebook")} className="mt-2 text-xs text-[var(--link)] hover:text-[var(--color-primary)] transition-colors">Connect Facebook →</button>
             </div>
@@ -2692,8 +2827,15 @@ export default function CampaignDetailPage() {
       <Card className="p-5">
         <div className="flex items-center justify-between mb-5">
           <div className="flex items-center gap-3">
-            <div className="p-2 rounded-md bg-[var(--surface-hover)] border border-themed">
-              <DollarSign className="w-4 h-4 text-themed-dim" />
+            {/* Semantic success green, taken from --color-success (the token the
+                finances page already uses for money gained) — the accent cast
+                deliberately has no green, and money is the one identity where
+                the SEMANTIC green is the correct colour rather than a decorative
+                one. A 12%-tint plate with the token as ink, the same geometry as
+                the platform tiles above; blue stays the only ACTION accent, so a
+                tinted surface cannot read as pressable. */}
+            <div className="p-2 rounded-md bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] border border-[color-mix(in_srgb,var(--color-success)_24%,transparent)]">
+              <DollarSign className="w-4 h-4 text-[var(--color-success)]" />
             </div>
             <h2 className="text-[15px] font-medium tracking-[-0.011em] text-themed">Revenue Tracking</h2>
           </div>
@@ -2709,37 +2851,40 @@ export default function CampaignDetailPage() {
           ) : null}
         </div>
 
-        <div className="grid items-start grid-cols-1 md:grid-cols-2 gap-6">
+        {/* Campaign status — deactivate (soft-archive) / reactivate. A
+            campaign-level control, NOT part of the pay structure: full-width
+            above the grid so it stops inflating the left column against a
+            right column that had nothing to balance it with. */}
+        <div className="rounded-xl border border-themed px-3 py-2.5 mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-themed">
+                {campaign?.archivedAt ? "Deactivated" : "Active"}
+              </p>
+              <p className="text-xs text-themed-dim mt-0.5">
+                {campaign?.archivedAt
+                  ? "No new daily rows and hidden from active surfaces. Past posts and earnings are kept. Reactivate anytime."
+                  : "Deactivating stops new daily planner rows and hides this campaign from active surfaces. Earnings and past posts stay intact, and it is reversible."}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={campaign?.archivedAt ? handleReactivate : handleDeactivate}
+              disabled={togglingActive || !campaign}
+              className="shrink-0 rounded-md border border-themed-strong px-3 py-1.5 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-50"
+            >
+              {togglingActive
+                ? "…"
+                : campaign?.archivedAt
+                  ? "Reactivate"
+                  : "Deactivate"}
+            </button>
+          </div>
+        </div>
+
+        <div className="grid items-start grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
           {/* Settings */}
           <div className="space-y-4">
-            {/* Campaign status — deactivate (soft-archive) / reactivate */}
-            <div className="rounded-xl border border-themed p-3">
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-themed">
-                    {campaign?.archivedAt ? "Deactivated" : "Active"}
-                  </p>
-                  <p className="text-xs text-themed-dim mt-0.5">
-                    {campaign?.archivedAt
-                      ? "No new daily rows and hidden from active surfaces. Past posts and earnings are kept. Reactivate anytime."
-                      : "Deactivating stops new daily planner rows and hides this campaign from active surfaces. Earnings and past posts stay intact, and it is reversible."}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={campaign?.archivedAt ? handleReactivate : handleDeactivate}
-                  disabled={togglingActive || !campaign}
-                  className="shrink-0 rounded-md border border-themed-strong px-3 py-1.5 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-50"
-                >
-                  {togglingActive
-                    ? "…"
-                    : campaign?.archivedAt
-                      ? "Reactivate"
-                      : "Deactivate"}
-                </button>
-              </div>
-            </div>
-
             <PayStructureForm
               key={editingRevenue ? "edit" : "view"}
               initial={{
