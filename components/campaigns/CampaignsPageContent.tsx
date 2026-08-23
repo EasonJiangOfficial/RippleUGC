@@ -199,7 +199,7 @@ function CampaignCard({
       </AnimatePresence>
 
       <Card
-        className="h-full min-h-[124px] flex flex-col p-4 transition-colors cursor-pointer"
+        className="h-full min-h-[124px] flex flex-col p-4 overflow-hidden transition-colors cursor-pointer"
         style={
           campaign.brand?.brandColors?.primary
             ? {
@@ -218,6 +218,16 @@ function CampaignCard({
         }}
         onClick={openCampaign}
       >
+        {/* The campaign's colour as the card's top edge, bled to the frame.
+            The stored colour is DATA (which campaign this is), not decoration,
+            so it is exempt from the blue-only accent rule the same way chart
+            series are. `overflow-hidden` on the Card clips it to the 12px
+            top corners. */}
+        <div
+          className="-mx-4 -mt-4 mb-4 h-[3px]"
+          style={{ backgroundColor: campaign.color ?? "var(--color-primary)" }}
+        />
+
         <div className="flex items-start justify-between mb-3">
           <div>
             <div className="flex items-center gap-2 flex-wrap">
@@ -232,9 +242,10 @@ function CampaignCard({
               <p className="text-[13px] text-themed-dim mt-1 line-clamp-2">{campaign.description}</p>
             )}
           </div>
-          {/* Logo block (falls back to the color dot). The campaign's own logo
-              is the admin-set brand mark; when absent we keep the color dot so
-              the card is never mark-less. */}
+          {/* Logo block. The campaign's own logo is the admin-set brand mark.
+              The colour dot that used to stand in for it is gone: the top edge
+              already carries the same colour, and two marks of one colour on a
+              124px card is one too many. */}
           {campaign.logoUrl ? (
             <img
               src={campaign.logoUrl}
@@ -246,12 +257,7 @@ function CampaignCard({
                 (e.currentTarget as HTMLImageElement).style.display = "none";
               }}
             />
-          ) : (
-            <div
-              className="w-3 h-3 rounded-full shrink-0 mt-1.5"
-              style={{ backgroundColor: campaign.color ?? "#2563eb" }}
-            />
-          )}
+          ) : null}
         </div>
 
         <div className="flex-1 space-y-2">
