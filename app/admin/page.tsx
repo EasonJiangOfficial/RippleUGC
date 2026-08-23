@@ -21,7 +21,6 @@ import {
 import type {
   AdminStats,
   SiteSettingsData,
-  InspirationStats,
   UsageData,
 } from "./components/AdminUI";
 import AdminStatsTab from "./components/AdminStatsTab";
@@ -42,7 +41,6 @@ import {
   readAdminApiResponse,
   describeAdminApiError,
 } from "@/lib/admin/api-fetch";
-import { formatHandle } from "@/lib/platform-display";
 
 // ─── Page ────────────────────────────────────────────────────────────────────
 
@@ -82,15 +80,7 @@ export default function AdminPage() {
   const [creatorList, setCreatorList] = useState<{ id: string; email: string; name: string | null; plan: string; onboardingCompleted: boolean; role: string; createdAt: string; postCount: number }[]>([]);
   const [togglingOnboardingId, setTogglingOnboardingId] = useState<string | null>(null);
 
-  // Inspiration
-  const [inspirationStats, setInspirationStats] = useState<InspirationStats | null>(null);
-  const [refreshingCreators, setRefreshingCreators] = useState(false);
-  const [refreshResult, setRefreshResult] = useState<string | null>(null);
 
-  // Add/sync/delete creators
-  const [addCreatorPlatform, setAddCreatorPlatform] = useState<"INSTAGRAM" | "TIKTOK">("INSTAGRAM");
-  const [addCreatorUsername, setAddCreatorUsername] = useState("");
-  const [addingCreator, setAddingCreator] = useState(false);
 
 
   // System Health alert counts — fed into the AdminNav badge so the
@@ -198,26 +188,12 @@ export default function AdminPage() {
     loadStats();
   }, [loadStats]);
 
-  const loadInspirationStats = useCallback(async () => {
-    try {
-      const res = await fetch("/api/admin/inspiration");
-      if (res.ok) {
-        const data = await res.json();
-        setInspirationStats(data);
-      }
-    } catch {
-      // ignore
-    }
-  }, []);
-
-
   useEffect(() => {
     if (authenticated) {
       loadSettings();
-      loadInspirationStats();
       loadUsageData();
     }
-  }, [authenticated, loadSettings, loadInspirationStats, loadUsageData]);
+  }, [authenticated, loadSettings, loadUsageData]);
 
   // Reload usage when range changes
   useEffect(() => {
@@ -280,70 +256,6 @@ export default function AdminPage() {
       // ignore
     } finally {
       setSaving(false);
-    }
-  };
-
-  // ─── Bulk refresh creators ─────────────────────────────────────────────────
-
-  const handleBulkRefresh = async () => {
-    setRefreshingCreators(true);
-    setRefreshResult(null);
-    try {
-      const res = await fetch("/api/admin/inspiration", { method: "POST" });
-      const data = await readAdminApiResponse<{ message?: string }>(res);
-      setRefreshResult(data?.message ?? "Refresh queued");
-      loadInspirationStats();
-    } catch (err) {
-      // Previously this catch swallowed all errors (including TypeErrors
-      // from reading missing response fields) and labelled them "network
-      // error". Now we surface the real backend message — see
-      // lib/admin/api-fetch.ts.
-      setRefreshResult(`Refresh failed: ${describeAdminApiError(err)}`);
-    } finally {
-      setRefreshingCreators(false);
-      setTimeout(() => setRefreshResult(null), 8000);
-    }
-  };
-
-  // ─── Add creator ───────────────────────────────────────────────────────────
-
-  const handleAddCreator = async () => {
-    const trimmed = addCreatorUsername.toLowerCase().trim().replace(/^@/, "");
-    if (!trimmed) return;
-
-    setAddingCreator(true);
-    setRefreshResult(null);
-    try {
-      const res = await fetch("/api/admin/inspiration", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ platform: addCreatorPlatform, username: trimmed }),
-      });
-      // The PUT endpoint enqueues an async scrape job (IG/TikTok) — it does
-      // NOT scrape synchronously. Old copy said "X videos scraped" which was
-      // misleading because the count reflected pre-existing videos, not work
-      // the click had just performed.
-      const data = await readAdminApiResponse<{
-        creator?: { username?: string; platform?: string };
-        queued?: boolean;
-        note?: string;
-      }>(res);
-      const cr = data?.creator;
-      const handle = cr?.username ?? trimmed;
-      const platform = cr?.platform ?? addCreatorPlatform;
-      const note = data?.note ? ` Note: ${data.note}` : "";
-      setRefreshResult(
-        data?.queued
-          ? `Queued scrape for ${formatHandle(handle)} (${platform}). Videos will appear in a couple of minutes.${note}`
-          : `Saved ${formatHandle(handle)} (${platform}).${note}`,
-      );
-      setAddCreatorUsername("");
-      loadInspirationStats();
-    } catch (err) {
-      setRefreshResult(`Failed to add creator: ${describeAdminApiError(err)}`);
-    } finally {
-      setAddingCreator(false);
-      setTimeout(() => setRefreshResult(null), 8000);
     }
   };
 
@@ -814,22 +726,12 @@ export default function AdminPage() {
               usageData={usageData}
               usageRange={usageRange}
               usageLoading={usageLoading}
-              inspirationStats={inspirationStats}
-              refreshingCreators={refreshingCreators}
-              refreshResult={refreshResult}
-              addCreatorPlatform={addCreatorPlatform}
-              addCreatorUsername={addCreatorUsername}
-              addingCreator={addingCreator}
               deletingId={deletingId}
               togglingPlanId={togglingPlanId}
               togglingAdminRoleId={togglingAdminRoleId}
               togglingOnboardingId={togglingOnboardingId}
               currentUserId={currentUserId}
               onSetUsageRange={setUsageRange}
-              onSetAddCreatorPlatform={setAddCreatorPlatform}
-              onSetAddCreatorUsername={setAddCreatorUsername}
-              onBulkRefresh={handleBulkRefresh}
-              onAddCreator={handleAddCreator}
               onDeleteBrand={handleDeleteBrand}
               onTogglePlan={handleTogglePlan}
               onToggleAdminRole={handleToggleAdminRole}

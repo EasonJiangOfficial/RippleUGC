@@ -27,6 +27,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { useToast } from "@/lib/toast-context";
+import { AdminPublicCreatorsCard } from "./AdminPublicCreatorsCard";
 import { AllCreatorsSection } from "@/components/inspiration/AllCreatorsSection";
 import { useExampleVideoPolling } from "@/lib/hooks/useExampleVideoPolling";
 import {
@@ -313,6 +314,13 @@ export default function AdminInspirationTab() {
       animate={{ opacity: 1, y: 0 }}
       className="space-y-6"
     >
+      {/* Public-creator corpus tools — MOVED here from the admin Stats tab
+          (owner ask 2026-08-20). Above the switcher rather than as a sixth
+          sub-view: the counters describe the whole corpus that every sub-view
+          below slices, and "Add Public Creator" belongs to none of them.
+          See app/admin/components/AdminPublicCreatorsCard.tsx. */}
+      <AdminPublicCreatorsCard />
+
       {/* Sub-view switcher */}
       <div className="flex flex-wrap gap-1 surface-secondary rounded-xl p-1 w-fit">
         {(
@@ -335,9 +343,19 @@ export default function AdminInspirationTab() {
           >
             <v.icon className="w-4 h-4 inline mr-1.5" />
             {v.label}
+            {/* Count badge. It used to be `bg-[var(--color-warning)]` with
+                `text-black`, which is black ink on the LIGHT theme's warning
+                token #984608 — a dark brown chosen to be readable AS TEXT on a
+                light ground, never to be a plate. Black on it measures 3.21:1,
+                which is why the owner reported it "barely visible". It is now
+                the same 15%-self-tint plate the rest of the app uses for a
+                status token, the exact worst case
+                __tests__/design/palette-contrast.test.ts already pins at
+                4.96:1 light / 6.38:1 dark. Guarded for this badge specifically
+                by __tests__/design/review-badge-contrast.test.ts. */}
             {v.id === "review" && reviewCount > 0 && (
               <span
-                className="ml-1.5 inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-[var(--color-warning)] px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-black"
+                className="ml-1.5 inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-[var(--color-warning)]"
                 aria-label={`${reviewCount} creators waiting for review`}
               >
                 {reviewCount}
