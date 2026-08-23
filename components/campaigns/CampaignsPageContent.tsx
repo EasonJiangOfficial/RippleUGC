@@ -138,7 +138,7 @@ function buildChartData(entries: GraphEntry[], range: TimeRange, platform: Chart
 const CustomTooltip = ({ active, payload, label }: any) => {
   if (!active || !payload?.length) return null;
   return (
-    <div className="bg-[var(--surface)] border border-themed rounded-lg p-3 text-sm shadow-lg">
+    <div className="bg-[var(--surface)] border border-themed rounded-lg p-3 text-sm overlay-shadow">
       <p className="text-themed-muted mb-2 text-xs">{label}</p>
       {payload.map((entry: any) => (
         <div key={entry.name} className="flex items-center gap-2">
@@ -244,7 +244,7 @@ function CampaignCard({
             <img
               src={campaign.logoUrl}
               alt={`${campaign.name} logo`}
-              className="w-10 h-10 rounded-lg shrink-0 object-contain shadow-sm ring-1 ring-[var(--glass-border)]"
+              className="w-10 h-10 rounded-lg shrink-0 object-contain ring-1 ring-[var(--glass-border)]"
               onError={(e) => {
                 // Signed URL expired / storage hiccup — hide the broken image
                 // gracefully rather than showing a torn-image glyph.
@@ -785,7 +785,7 @@ export function CampaignsPageContent({
                       onClick={() => setCreateTab(key)}
                       className={`flex-1 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
                         createTab === key
-                          ? "bg-[var(--surface)] text-themed shadow-sm"
+                          ? "bg-[var(--surface)] text-themed"
                           : "text-themed-dim hover:text-themed"
                       }`}
                     >

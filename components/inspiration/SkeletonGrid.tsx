@@ -26,7 +26,7 @@ export function SkeletonGrid({
         <div
           key={i}
           className={cn(
-            "overflow-hidden rounded-[14px] border border-themed surface-card",
+            "overflow-hidden rounded-xl border border-themed surface-card",
             shape === "card" ? "p-4" : "p-0",
           )}
         >

@@ -64,20 +64,30 @@ interface CampaignStatsResponse {
   connectedAccounts: ConnectedAccountSummary[];
 }
 
-// Each line in the engagement chart. Colors chosen to be distinct in
-// both light and dark themes — they sit on the Card surface, so
-// they don't need to match a particular palette; they just need to be
-// visually distinguishable.
+// Each line in the engagement chart.
+//
+// RIPPLE x LINEAR redesign: this was five hardcoded hexes — blue, red,
+// green, amber, purple — a rainbow that (a) never flipped with the theme
+// and (b) spent the semantic red and green on "likes" and "comments",
+// which are not failure and not success. Red in particular read as an
+// error on a chart that was doing fine.
+//
+// The five series now take --chart-1..--chart-5, the measured categorical
+// ramp (spec §2, gauntlet round-4 ruling): blue, teal, violet, amber,
+// deep blue, interleaved so adjacent series stay far apart. Every step is
+// verified >= 3:1 against all three surfaces in BOTH themes, and no pair
+// is closer than 26.6 CIE76 dE, by __tests__/design/palette-contrast.test.ts.
+// Blue leads, because --chart-1 IS the accent.
 const METRIC_SERIES: ReadonlyArray<{
   key: keyof Omit<TimeseriesPoint, "date">;
   label: string;
   color: string;
 }> = [
-  { key: "views", label: "Views", color: "#3b82f6" }, // blue
-  { key: "likes", label: "Likes", color: "#ef4444" }, // red
-  { key: "comments", label: "Comments", color: "#10b981" }, // green
-  { key: "shares", label: "Shares", color: "#f59e0b" }, // amber
-  { key: "saved", label: "Saved", color: "#a855f7" }, // purple
+  { key: "views", label: "Views", color: "var(--chart-1)" },
+  { key: "likes", label: "Likes", color: "var(--chart-2)" },
+  { key: "comments", label: "Comments", color: "var(--chart-3)" },
+  { key: "shares", label: "Shares", color: "var(--chart-4)" },
+  { key: "saved", label: "Saved", color: "var(--chart-5)" },
 ];
 
 const RANGE_OPTIONS: ReadonlyArray<RangeDays> = [7, 30, 90];
@@ -345,7 +355,7 @@ export function CampaignStatsCard({ campaignId }: CampaignStatsCardProps) {
                 >
                   <CartesianGrid
                     strokeDasharray="3 3"
-                    stroke="var(--glass-border)"
+                    stroke="var(--chart-grid)"
                   />
                   <XAxis
                     dataKey="date"
@@ -372,9 +382,10 @@ export function CampaignStatsCard({ campaignId }: CampaignStatsCardProps) {
                     contentStyle={{
                       background: "var(--surface)",
                       border: "1px solid var(--glass-border)",
-                      borderRadius: "0.5rem",
+                      borderRadius: "var(--radius-control)",
                       color: "var(--glass-text)",
                       fontSize: 12,
+                      boxShadow: "var(--shadow-overlay)",
                     }}
                     // Recharts' Formatter type is loose; cast around it
                     // rather than fight the generic.

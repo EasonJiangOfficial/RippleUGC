@@ -169,7 +169,7 @@ export function PopularCreatorsSection({
               scaled down to the fields this public card shape carries. Only
               worth showing once there's more than one page to dig through. */}
           {creators.length > PAGE_SIZE && (
-            <div className="flex flex-col gap-3 rounded-[14px] border border-themed surface-card p-3 sm:flex-row sm:items-center">
+            <div className="flex flex-col gap-3 rounded-xl border border-themed surface-card p-3 sm:flex-row sm:items-center">
               <label className="relative flex-1">
                 <span className="sr-only">Search popular creators</span>
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-themed-dim" />

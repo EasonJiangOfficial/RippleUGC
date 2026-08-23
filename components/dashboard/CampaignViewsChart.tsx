@@ -39,16 +39,16 @@ export function CampaignViewsChart({ campaigns, data }: CampaignViewsChartProps)
         >
           <CartesianGrid
             strokeDasharray="3 3"
-            stroke="var(--glass-border)"
+            stroke="var(--chart-grid)"
           />
           <XAxis
             dataKey="date"
-            tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+            tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
             axisLine={false}
             tickLine={false}
           />
           <YAxis
-            tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+            tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
             axisLine={false}
             tickLine={false}
           />
@@ -56,9 +56,10 @@ export function CampaignViewsChart({ campaigns, data }: CampaignViewsChartProps)
             contentStyle={{
               background: "var(--surface)",
               border: "1px solid var(--glass-border)",
-              borderRadius: "0.5rem",
+              borderRadius: "var(--radius-control)",
               color: "var(--glass-text)",
               fontSize: 12,
+              boxShadow: "var(--shadow-overlay)",
             }}
             formatter={(value, name) => {
               const campaign = campaigns.find((c) => c.id === name);

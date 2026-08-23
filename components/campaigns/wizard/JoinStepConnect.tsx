@@ -674,19 +674,19 @@ export function JoinStepConnect({
       title: "TikTok",
       icon: <TikTokIcon className="h-4 w-4" />,
       buttonClass:
-        "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-tiktok text-white dark:text-black opacity-95 hover:opacity-100 shadow-md shadow-black/25 transition-all duration-200 disabled:opacity-60",
+        "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-tiktok text-white dark:text-black opacity-95 hover:opacity-100 shadow-black/25 transition-all duration-200 disabled:opacity-60",
     },
     youtube: {
       title: "YouTube",
       icon: <YouTubeIcon className="h-4 w-4" />,
       buttonClass:
-        "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-[var(--chart-youtube)] text-white opacity-95 hover:opacity-100 shadow-md shadow-black/15 transition-all duration-200 disabled:opacity-60",
+        "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-[var(--chart-youtube)] text-white opacity-95 hover:opacity-100 shadow-black/15 transition-all duration-200 disabled:opacity-60",
     },
     facebook: {
       title: "Facebook",
       icon: <FacebookIcon className="h-4 w-4" />,
       buttonClass:
-        "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-[var(--chart-facebook)] text-white opacity-95 hover:opacity-100 shadow-md shadow-black/15 transition-all duration-200 disabled:opacity-60",
+        "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-[var(--chart-facebook)] text-white opacity-95 hover:opacity-100 shadow-black/15 transition-all duration-200 disabled:opacity-60",
     },
   };
 

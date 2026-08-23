@@ -322,7 +322,7 @@ export function AllCreatorsSection() {
       ) : (
         <>
           {/* Toolbar — search, sort, batch refresh. */}
-          <div className="flex flex-col gap-3 rounded-[14px] border border-themed surface-card p-3 sm:flex-row sm:items-center">
+          <div className="flex flex-col gap-3 rounded-xl border border-themed surface-card p-3 sm:flex-row sm:items-center">
             <label className="relative flex-1">
               <span className="sr-only">Search creators</span>
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-themed-dim" />
@@ -368,7 +368,7 @@ export function AllCreatorsSection() {
           </div>
 
           {notice && (
-            <p className="rounded-[14px] border border-themed surface-secondary px-3 py-2 text-xs text-themed-muted">
+            <p className="rounded-xl border border-themed surface-secondary px-3 py-2 text-xs text-themed-muted">
               {notice}
             </p>
           )}
@@ -450,12 +450,12 @@ function CreatorGroup({
       </p>
 
       {rows.length === 0 ? (
-        <p className="rounded-[14px] border border-dashed border-themed surface-secondary px-4 py-6 text-center text-xs text-themed-dim">
+        <p className="rounded-xl border border-dashed border-themed surface-secondary px-4 py-6 text-center text-xs text-themed-dim">
           No creators in this group.
         </p>
       ) : (
         <>
-          <div className="divide-y divide-[var(--border)] overflow-hidden rounded-[14px] border border-themed surface-card">
+          <div className="divide-y divide-[var(--border)] overflow-hidden rounded-xl border border-themed surface-card">
             {visible.map((creator) => (
               <CreatorRow
                 key={creator.id}

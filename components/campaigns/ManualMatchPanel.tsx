@@ -1714,7 +1714,7 @@ function PlaceholderSlot({
       </button>
 
       {open && (
-        <div className="absolute z-20 mt-1 left-0 right-0 max-h-72 overflow-y-auto rounded-lg border border-themed bg-[var(--surface)] shadow-lg p-2 space-y-1.5">
+        <div className="absolute z-20 mt-1 left-0 right-0 max-h-72 overflow-y-auto rounded-lg border border-themed bg-[var(--surface)] overlay-shadow p-2 space-y-1.5">
           <div className="flex items-center justify-between px-1 pb-1">
             <span className="text-[11px] font-medium text-themed-dim">
               Pick a {PLATFORM_LABEL[platform]} video

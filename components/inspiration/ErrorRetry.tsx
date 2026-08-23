@@ -15,7 +15,7 @@ interface ErrorRetryProps {
  */
 export function ErrorRetry({ message, onRetry }: ErrorRetryProps) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-4 py-3">
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-4 py-3">
       <p className="flex items-center gap-2 text-sm text-[var(--color-danger)]">
         <AlertCircle className="h-4 w-4 shrink-0" />
         {message}

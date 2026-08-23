@@ -115,9 +115,9 @@ export function CampaignInspirationPanel() {
       />
 
       {loading ? (
-        <div className="h-40 animate-pulse rounded-[14px] surface-secondary" />
+        <div className="h-40 animate-pulse rounded-xl surface-secondary" />
       ) : error ? (
-        <div className="flex items-center gap-2 rounded-[14px] border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-4 py-3 text-sm text-[var(--color-danger)]">
+        <div className="flex items-center gap-2 rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-4 py-3 text-sm text-[var(--color-danger)]">
           <AlertCircle className="h-4 w-4 shrink-0" />
           {error}
         </div>

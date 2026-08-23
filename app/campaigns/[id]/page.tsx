@@ -381,7 +381,7 @@ function fmtViews(n: number) {
 export const CustomTooltip = ({ active, payload, label }: any) => {
   if (!active || !payload?.length) return null;
   return (
-    <div className="bg-[var(--surface)] border border-themed rounded-xl p-3 text-sm shadow-xl">
+    <div className="bg-[var(--surface)] border border-themed rounded-xl p-3 text-sm overlay-shadow">
       <p className="text-themed-muted mb-2 text-xs">{label}</p>
       {payload.map((entry: any) => (
         <div key={entry.name} className="flex items-center gap-2">
@@ -1921,14 +1921,14 @@ export default function CampaignDetailPage() {
                 <img
                   src={headerLogoUrl}
                   alt={`${headerOrgName || "Brand"} logo`}
-                  className="h-11 w-11 shrink-0 rounded-xl object-contain shadow-sm ring-1 ring-[var(--glass-border)]"
+                  className="h-11 w-11 shrink-0 rounded-xl object-contain ring-1 ring-[var(--glass-border)]"
                   onError={(e) => {
                     (e.currentTarget as HTMLImageElement).style.display = "none";
                   }}
                 />
               ) : (
                 <div
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg font-bold shadow-sm ring-1 ring-[var(--glass-border)]"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg font-bold ring-1 ring-[var(--glass-border)]"
                   style={{ backgroundColor: accentColor, color: accentTextColor }}
                   role="img"
                   aria-label={`${headerOrgName || "Program"} logo`}
@@ -1954,7 +1954,7 @@ export default function CampaignDetailPage() {
                     className="fixed inset-0 z-10"
                     onClick={() => setColorPickerOpen(false)}
                   />
-                  <div className="absolute left-0 top-14 z-20 p-2 rounded-xl glass-panel border border-themed shadow-lg">
+                  <div className="absolute left-0 top-14 z-20 p-2 rounded-xl glass-panel border border-themed overlay-shadow">
                     {/* Fixed-width columns (1.75rem = w-7), NOT grid-cols-4.
                         grid-cols-4 uses minmax(0,1fr) tracks, which collapse to
                         0 width inside this shrink-to-fit absolute popover —
@@ -2128,7 +2128,7 @@ export default function CampaignDetailPage() {
                             type="button"
                             onClick={() => setEarningsScope(s)}
                             aria-pressed={earningsScope === s}
-                            className={`px-1.5 py-0.5 rounded-[5px] text-[10px] font-medium transition-colors ${
+                            className={`px-1.5 py-0.5 rounded-sm text-[10px] font-medium transition-colors ${
                               earningsScope === s
                                 ? "bg-[var(--surface-hover)] text-themed"
                                 : "text-themed-dim hover:text-themed-muted"
@@ -2635,20 +2635,20 @@ export default function CampaignDetailPage() {
             <AreaChart data={chartData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
               <defs>
                 <linearGradient id="igGradD" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#E1306C" stopOpacity={0.3} />
-                  <stop offset="95%" stopColor="#E1306C" stopOpacity={0} />
+                  <stop offset="5%" stopColor="var(--chart-instagram)" stopOpacity={0.3} />
+                  <stop offset="95%" stopColor="var(--chart-instagram)" stopOpacity={0} />
                 </linearGradient>
                 <linearGradient id="ttGradD" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#6366f1" stopOpacity={0.3} />
-                  <stop offset="95%" stopColor="#6366f1" stopOpacity={0} />
+                  <stop offset="5%" stopColor="var(--chart-tiktok)" stopOpacity={0.3} />
+                  <stop offset="95%" stopColor="var(--chart-tiktok)" stopOpacity={0} />
                 </linearGradient>
               </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
-              <XAxis dataKey="date" tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }} axisLine={false} tickLine={false} interval={timeRange === "7d" ? 0 : timeRange === "30d" ? 4 : 13} />
-              <YAxis allowDecimals={false} tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }} axisLine={false} tickLine={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
+              <XAxis dataKey="date" tick={{ fill: "var(--chart-axis)", fontSize: 11 }} axisLine={false} tickLine={false} interval={timeRange === "7d" ? 0 : timeRange === "30d" ? 4 : 13} />
+              <YAxis allowDecimals={false} tick={{ fill: "var(--chart-axis)", fontSize: 11 }} axisLine={false} tickLine={false} />
               {(hasPosts || hasGraphData) && <Tooltip content={<CustomTooltip />} />}
-              {(chartPlatform === "ALL" || chartPlatform === "instagram") && <Area type="monotone" dataKey="instagram" stroke="#E1306C" strokeWidth={2} fill="url(#igGradD)" dot={false} />}
-              {(chartPlatform === "ALL" || chartPlatform === "tiktok") && <Area type="monotone" dataKey="tiktok" stroke="#6366f1" strokeWidth={2} fill="url(#ttGradD)" dot={false} />}
+              {(chartPlatform === "ALL" || chartPlatform === "instagram") && <Area type="monotone" dataKey="instagram" stroke="var(--chart-instagram)" strokeWidth={2} fill="url(#igGradD)" dot={false} />}
+              {(chartPlatform === "ALL" || chartPlatform === "tiktok") && <Area type="monotone" dataKey="tiktok" stroke="var(--chart-tiktok)" strokeWidth={2} fill="url(#ttGradD)" dot={false} />}
             </AreaChart>
           </ResponsiveContainer>
           {!hasPosts && !hasGraphData && (
@@ -3065,7 +3065,7 @@ export default function CampaignDetailPage() {
       {/* Reschedule modal */}
       {reschedulePostId && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" onClick={() => setReschedulePostId(null)}>
-          <div className="bg-[var(--surface)] rounded-2xl p-6 w-full max-w-sm shadow-2xl border border-themed" onClick={(e) => e.stopPropagation()}>
+          <div className="bg-[var(--surface)] rounded-2xl p-6 w-full max-w-sm overlay-shadow border border-themed" onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-bold text-themed mb-4 flex items-center gap-2">
               <CalendarClock className="w-5 h-5 text-[var(--color-warning)]" />
               Reschedule Post
