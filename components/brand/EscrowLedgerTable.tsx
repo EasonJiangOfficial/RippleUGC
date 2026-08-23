@@ -58,7 +58,7 @@ export function EscrowLedgerTable({
         </div>
       ) : entries.length === 0 ? (
         <div className="flex flex-col items-center gap-3 px-6 py-12 text-center">
-          <div className="rounded-full bg-blue-600/10 p-3 text-blue-600">
+          <div className="rounded-full bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] p-3 text-[var(--color-primary)]">
             <Receipt className="h-6 w-6" />
           </div>
           <p className="font-medium text-themed">No activity yet</p>
@@ -103,7 +103,7 @@ export function EscrowLedgerTable({
                     <td
                       className={`px-6 py-3 text-right font-medium whitespace-nowrap ${
                         entry.amountCents > 0
-                          ? "text-emerald-500"
+                          ? "text-[var(--color-success)]"
                           : entry.amountCents < 0
                             ? "text-themed"
                             : "text-themed-muted"

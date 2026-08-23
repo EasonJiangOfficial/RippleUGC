@@ -113,7 +113,7 @@ export function RequiredPlatformsCard() {
   return (
     <GlassCard>
       <div className="flex items-start gap-2.5 mb-6 pb-4 border-b border-themed">
-        <Radio className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
+        <Radio className="h-5 w-5 text-[var(--color-success)]" />
         <h2 className="text-base font-semibold text-themed">Required platforms</h2>
       </div>
 
@@ -136,7 +136,7 @@ export function RequiredPlatformsCard() {
                 onClick={() => toggle(platform)}
                 className={`rounded-xl border px-3 py-2.5 text-sm font-medium transition-colors ${
                   active
-                    ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                    ? "border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]"
                     : "border-themed text-themed-muted hover:text-themed hover:bg-themed-hover"
                 }`}
               >

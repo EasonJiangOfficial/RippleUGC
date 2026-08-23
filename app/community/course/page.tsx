@@ -22,7 +22,6 @@ import {
   Video,
   Plus,
   Trash2,
-  Loader2,
   Eye,
   EyeOff,
   Pencil,
@@ -61,6 +60,7 @@ import {
 import { uploadLessonFile } from "@/lib/upload/lesson-upload";
 import { isUploadCancelled } from "@/lib/upload/multipart-upload";
 import type { CourseKind } from "@/lib/community/course-kind";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 const BUILDER_COPY = {
   COURSE: {
@@ -327,7 +327,7 @@ export default function CourseBuilderPage({
   if (loading) {
     return (
       <div className="flex min-h-[40vh] items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-themed-dim" />
+        <RippleLoader variant="inline" />
       </div>
     );
   }

@@ -94,7 +94,6 @@ export function LeaderEditorOverviewView({
         email: e.email,
         image: e.image,
         href: `${pageBase}/${e.userId}`,
-        accentColor: "#6366f1",
         stats: [
           { label: "in editing", value: e.inEditingNow, icon: Film },
           { label: "edited", value: e.videosEdited, icon: Video },

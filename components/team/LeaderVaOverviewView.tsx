@@ -110,7 +110,6 @@ export function LeaderVaOverviewView({
         email: v.email,
         image: v.image,
         href: `${pageBase}/${v.userId}`,
-        accentColor: "#f59e0b",
         stats: [
           {
             label: "warmups done",
