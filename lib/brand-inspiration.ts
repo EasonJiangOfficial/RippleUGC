@@ -782,10 +782,40 @@ async function reconcileOneBrand(
   });
   if (brandCampaigns.length === 0) return { added: 0, removed: 0 };
 
-  return syncCampaignSetInspiration(brandCampaigns, {
+  return syncCampaignSetInspiration(await withFullMasterGroups(brandCampaigns), {
     excludeOwnerIds: [brandId],
     removeStale: true,
   });
+}
+
+/**
+ * Expand a campaign set so every master-replica group it touches is present
+ * IN FULL. 43 active campaigns are both branded AND replicas; when the
+ * master (or a sibling) is brandless, `WHERE brandId = B` gives the branded
+ * replica no peers at all, so this pass deletes exactly the links the group
+ * pass adds — and the two run in the same nightly `Promise.all`. Loading the
+ * whole group makes both passes reconcile the same unit instead.
+ */
+async function withFullMasterGroups(
+  campaigns: CampaignGroupInfo[],
+): Promise<CampaignGroupInfo[]> {
+  const masterIds = new Set<string>();
+  for (const c of campaigns) {
+    const m = c.masterCampaignId ?? (c.isMaster ? c.id : null);
+    if (m) masterIds.add(m);
+  }
+  if (masterIds.size === 0) return campaigns;
+  const ids = [...masterIds];
+  const group = await prisma.campaign.findMany({
+    where: {
+      archivedAt: null,
+      OR: [{ id: { in: ids } }, { masterCampaignId: { in: ids } }],
+    },
+    select: CAMPAIGN_GROUP_SELECT,
+  });
+  const byId = new Map(campaigns.map((c) => [c.id, c]));
+  for (const c of group) if (!byId.has(c.id)) byId.set(c.id, c);
+  return [...byId.values()];
 }
 
 /**
@@ -1119,8 +1149,23 @@ export async function reconcileGroupInspiration(
   ok: boolean;
 }> {
   try {
+    // THE MASTER IS PART OF ITS OWN GROUP. A master's masterCampaignId is
+    // NULL, so `WHERE masterCampaignId = M` excluded it — which made
+    // peerCampaignIdsFor(replica, members) contain replicas only, and
+    // mergeAdminAssignedIntoExpected's `peerIds.has(pc.popularCampaignId)`
+    // false for every popular creator an admin assigned TO THE MASTER (21 of
+    // the 23 campaigns holding an assignment are brandless masters). With
+    // removeStale: true this nightly pass then DELETED the replica links that
+    // syncInspirationForAssignedCampaign correctly created at assign time.
+    // Same group shape as syncInspirationForAssignedCampaign — the two must
+    // agree on what "the group" is, or they undo each other.
+    // NOTE: this also makes the master a link RECIPIENT for the first time,
+    // so its own genuinely-stale origin=CAMPAIGN rows are finally removed.
     const members = await prisma.campaign.findMany({
-      where: { masterCampaignId, archivedAt: null },
+      where: {
+        archivedAt: null,
+        OR: [{ id: masterCampaignId }, { masterCampaignId }],
+      },
       select: CAMPAIGN_GROUP_SELECT,
     });
     if (members.length === 0) {
