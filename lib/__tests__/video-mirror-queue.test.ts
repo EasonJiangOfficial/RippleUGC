@@ -219,7 +219,10 @@ describe("videoMirrorJobId — the retained-failed-job dead end", () => {
    */
   function addWithDedup(jobId: string): "enqueued" | "silently-dropped" {
     if (stored.has(jobId)) return "silently-dropped";
-    stored.set(jobId, {});
+    // A RETAINED FAILED job, which is the whole point of this helper: it is
+    // what `removeOnFail: { count: 500 }` leaves in Redis, and it is what makes
+    // the next `add()` with the same id a silent no-op.
+    stored.set(jobId, { data: null, state: "failed" });
     return "enqueued";
   }
 

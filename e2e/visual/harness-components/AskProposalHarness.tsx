@@ -25,6 +25,13 @@ import { AnswerWithCitations } from "@/components/inspiration/ask-shared";
  *   `p-confirm` the same card as `p-live`, pressed by the capture script, so
  *               the confirmed state is produced by the real control rather
  *               than hand-fed.
+ *   `r-live`    the REMOVAL card — the creator's own empty future rows, with a
+ *               tick box each and a button that names the count.
+ *   `r-partial` the removal card pressed by the capture script against a door
+ *               that answers 409 for one row, so the partial-failure sentence
+ *               is produced by the real control.
+ *   `r-expired` a removal whose every row stopped being removable: the read
+ *               door drops them all and the card reads as expired.
  * Plus a plain answer with NO card, which is what a creator who is not on MAX
  * sees: the propose tool is never granted, so no proposal is ever minted.
  */
@@ -65,6 +72,42 @@ const ITEMS = [
   },
 ];
 
+/** The creator's own planner rows, as the removal read door serves them. */
+const REMOVAL_ITEMS = [
+  {
+    postId: "post-a",
+    scheduledAt: "2026-08-24T14:00:00.000Z",
+    label: "phrasly hook, take 2",
+    hasReference: true,
+    action: "delete" as const,
+  },
+  {
+    postId: "post-b",
+    scheduledAt: "2026-08-25T14:00:00.000Z",
+    label: "study routine b-roll",
+    hasReference: false,
+    action: "delete" as const,
+  },
+  {
+    postId: "post-c",
+    scheduledAt: "2026-08-26T14:00:00.000Z",
+    label: "essay hacks, keep the slot",
+    hasReference: true,
+    action: "detach" as const,
+  },
+];
+
+function removalBody(id: string) {
+  return {
+    status: "pending",
+    kind: "remove",
+    proposalId: id,
+    createdAt: "2026-08-22T12:00:00.000Z",
+    items: REMOVAL_ITEMS,
+    blocked: null,
+  };
+}
+
 function proposalBody(id: string, blocked: string | null) {
   return {
     status: "pending",
@@ -80,6 +123,10 @@ function proposalBody(id: string, blocked: string | null) {
 const ANSWER =
   "Three Phrasly videos from this week are worth rebuilding. The strongest opens on a " +
   "hard number in the first second, and the other two both cut the setup entirely.";
+
+const REMOVAL_ANSWER =
+  "Three rows on your planner have no footage and are still ahead of you. Two look " +
+  "abandoned, and the third is worth keeping with a fresh reference.";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -113,6 +160,30 @@ export function AskProposalHarness() {
             "You can post 1 more video today and this batch has 3. Take out 2, or plan the rest tomorrow.",
           ),
         );
+      }
+      if (url.includes("/api/inspiration/ask/proposal/r-live")) {
+        return json(removalBody("r-live"));
+      }
+      if (url.includes("/api/inspiration/ask/proposal/r-partial")) {
+        return json(removalBody("r-partial"));
+      }
+      if (url.includes("/api/inspiration/ask/proposal/r-expired")) {
+        return json(
+          {
+            status: "expired",
+            error:
+              "This suggestion has expired, so nothing was added. Ask again and I will put a fresh one together.",
+          },
+          410,
+        );
+      }
+      // One row is being published right now (409); the rest go through. This
+      // is what produces the partial-failure sentence on `r-partial`.
+      if (/\/api\/posts\/post-b$/.test(url)) {
+        return json({ error: "This post is being published right now." }, 409);
+      }
+      if (/\/api\/posts\/post-[abc]$/.test(url)) {
+        return json({ success: true });
       }
       if (url.includes("/api/inspiration/ask/proposal/p-expired")) {
         return json(
@@ -177,6 +248,30 @@ export function AskProposalHarness() {
         note="No button at all — an hour has passed and the planner may have moved."
       >
         <AskProposalCard proposalId="p-expired" />
+      </Section>
+
+      <Section
+        title="Remove — proposed"
+        note="The creator's own empty rows. Untick any of them before pressing."
+      >
+        <AnswerWithCitations text={REMOVAL_ANSWER} citations={[]} />
+        <AskProposalCard proposalId="r-live" />
+      </Section>
+
+      <Section
+        title="Remove — pressed, one row busy (pressed by the capture script)"
+        note="One row is publishing right now and is left alone. One sentence, never three errors."
+      >
+        <div data-testid="removal-confirm-target">
+          <AskProposalCard proposalId="r-partial" />
+        </div>
+      </Section>
+
+      <Section
+        title="Remove — nothing left to remove"
+        note="Every row was filmed, published or sent to an editor since the card was minted."
+      >
+        <AskProposalCard proposalId="r-expired" />
       </Section>
 
       <Section
