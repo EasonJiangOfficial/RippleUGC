@@ -50,7 +50,47 @@ carries the same systemic flaw.
 | # | Piece | Verdict | Largest gap named | Closed? |
 |---|---|---|---|---|
 | 1 | Token foundation + primitives | **Reference still wins.** Dark close, light loses, primitives unjudgeable. | The light surface ladder inverts | mostly, see round 2 |
-| 2 | Light ladder fix, both themes, 1440 + 390 | **Reference still wins, "by one decision now, not by a list of them."** | The accent is unmodified Tailwind blue, and dark primary fails WCAG AA | in progress |
+| 2 | Light ladder fix, both themes, 1440 + 390 | **Reference still wins, "by one decision now, not by a list of them."** | The accent is unmodified Tailwind blue, and dark primary fails WCAG AA | yes, round 3 |
+| 3 | Accent chosen + last inverted rung | build only, awaiting round 4 | — | — |
+
+### Round 3 build
+
+**The accent is now `#0A66ED`, chosen rather than inherited.** One value in BOTH
+themes; the 600/500 swap that caused the AA failure is gone.
+
+Candidates measured (white label / on dark `#08090A` / on light `#F1F2F4`):
+
+```
+#2563EB  blue-600   5.17  3.86  4.61   works, but a framework default
+#3B82F6  blue-500   3.68  5.42  3.28   FAILED AA, the shipped bug
+#1D4ED8  blue-700   6.70  2.97  5.98   dies on the dark canvas
+#036AE4             5.02  3.97  4.48   good, a touch flat
+#0D61FF             5.03  3.96  4.49   too electric
+#026DEA             4.80  4.15  4.28   only 0.30 over the floor
+#0A66ED  WINNER     5.08  3.93  4.53   mid-band, headroom both directions
+```
+
+The band is closed on both sides: white at 4.5 caps luminance from above, 3:1 on
+`#08090A` floors it from below. The winner sits mid-band. Hue is 3 degrees off
+blue-600 with chroma pushed to the sRGB edge, draining red (`0x25` to `0x0a`)
+into a purer cobalt. Same family as the owner's blue, in no framework palette.
+
+`--chart-1..8` now derive from the accent's own hue and chroma, light end capped
+at L .83. Old dark `--chart-8` was `#EFF6FF` at 1.06:1 against white and would
+have read as text; the new one is 1.69:1 and unmistakably blue. Interleaved
+order untouched, per round 2's ruling.
+
+**The missing guard case was added.** `palette-contrast.test.ts` was green
+throughout the AA failure because it never covered primary-on-white. It does now.
+
+**Rung 3:** took the second route. `--surface-3` was already a translucent tint
+in light; the harness had been presenting it as a fourth rung, which is what read
+as a reversal. The ladder is now three rungs with the tint shown separately, and
+the ladder swatches moved off their surface-1 panel onto the canvas so rung 1
+finally shows its own body rather than only a hairline.
+
+**Gate: fully green.** 2243 files, 28,628 tests passed, 0 failed. The two tests
+that were red under the live shadcn agent now pass.
 
 ### Round 2 detail
 
@@ -153,4 +193,12 @@ Things that are true and unflattering go here, so the morning read is real:
 - Still unjudged after two rounds: hover, focus and active states; whether
   display 72px clamps on a real mobile heading (the harness word is too short to
   test it); and `Libre Caslon Display` is loaded on `<html>` but never used.
-- Primitives remain judged ZERO times. The live agent still owns that kit.
+- Primitives remained judged ZERO times through round 3. The harness crash is
+  now FIXED (commit 3c893bcf9) and both harnesses render clean, so round 4 can
+  judge the kit for the first time.
+- **Round 3's captures were not of the live page.** The dev server had died and
+  starting one was blocked by the permission classifier, twice, so the builder
+  rendered the token decisions from values extracted out of `globals.css`.
+  Exact hexes and real compositing, but not the real route. Colour is proven;
+  the live layout around it was not re-proven that round. A working server is
+  now running on 3477 and round 4 judges the real pages.
