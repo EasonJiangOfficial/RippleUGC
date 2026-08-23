@@ -1597,7 +1597,8 @@ export default function BrandCreatorPaymentsPage() {
       label: "Total Paid",
       value: formatCurrency(summary.totalPaid),
       icon: DollarSign,
-      color: "text-[var(--color-success)]",
+      // A $0 total is not a success; colour is earned by a non-zero figure.
+      color: summary.totalPaid > 0 ? "text-[var(--color-success)]" : "text-themed-dim",
     },
     {
       label: "Total Pending",
@@ -1609,7 +1610,8 @@ export default function BrandCreatorPaymentsPage() {
       label: "Open Cycles",
       value: openCyclesCount.toString(),
       icon: Calendar,
-      color: openCyclesCount > 0 ? "text-[var(--color-primary)]" : "text-themed-dim",
+      // An open-cycle COUNT is neither an action nor a state (§6).
+      color: "text-themed-dim",
     },
   ];
 
@@ -1727,12 +1729,12 @@ export default function BrandCreatorPaymentsPage() {
                 animate={{ opacity: 1 }}
                 transition={{ delay: i * 0.04 }}
               >
-                <Icon className={`h-4 w-4 shrink-0 ${stat.color}`} />
+                <Icon className={`h-3.5 w-3.5 shrink-0 ${stat.color}`} aria-hidden />
                 <div className="min-w-0">
-                  <p className="text-xs text-themed-dim truncate">{stat.label}</p>
-                  <p className="text-lg font-semibold text-themed tabular-nums">
-                    {stat.value}
+                  <p className="text-micro truncate uppercase text-themed-muted">
+                    {stat.label}
                   </p>
+                  <p className="nums text-body-sm text-themed">{stat.value}</p>
                 </div>
               </motion.div>
             );

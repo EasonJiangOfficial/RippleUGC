@@ -732,7 +732,7 @@ function WiseProviderRow({ status, onConnect, onDisconnect }: WiseProviderRowPro
     >
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="p-2 rounded-lg bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)] shrink-0">
+          <div className="shrink-0 rounded-md border border-themed bg-[var(--surface-hover)] p-2 text-themed-muted">
             <ArrowRightLeft className="h-5 w-5" />
           </div>
           <div className="min-w-0">
@@ -780,7 +780,7 @@ function WiseProviderRow({ status, onConnect, onDisconnect }: WiseProviderRowPro
             </Button>
           ) : (
             <Button
-              variant="primary"
+              variant="secondary"
               size="sm"
               className="h-8 px-3 text-xs"
               onClick={onConnect}
@@ -832,7 +832,7 @@ function StripeProviderRow({ available, source, onManage }: StripeProviderRowPro
         className="flex items-center justify-between gap-4 p-4 rounded-lg surface-card"
       >
         <div className="flex items-center gap-3 min-w-0">
-          <div className="p-2 rounded-lg bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)] shrink-0">
+          <div className="shrink-0 rounded-md border border-themed bg-[var(--surface-hover)] p-2 text-themed-muted">
             <Landmark className="h-5 w-5" />
           </div>
           <div className="min-w-0">
@@ -859,7 +859,7 @@ function StripeProviderRow({ available, source, onManage }: StripeProviderRowPro
         className="flex items-center justify-between gap-4 p-4 rounded-lg surface-card"
       >
         <div className="flex items-center gap-3 min-w-0">
-          <div className="p-2 rounded-lg bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)] shrink-0">
+          <div className="shrink-0 rounded-md border border-themed bg-[var(--surface-hover)] p-2 text-themed-muted">
             <Landmark className="h-5 w-5" />
           </div>
           <div className="min-w-0">
@@ -897,7 +897,7 @@ function StripeProviderRow({ available, source, onManage }: StripeProviderRowPro
       className="flex items-center justify-between gap-4 p-4 rounded-lg surface-card"
     >
       <div className="flex items-center gap-3 min-w-0">
-        <div className="p-2 rounded-lg bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)] shrink-0">
+        <div className="shrink-0 rounded-md border border-themed bg-[var(--surface-hover)] p-2 text-themed-muted">
           <Landmark className="h-5 w-5" />
         </div>
         <div className="min-w-0">
