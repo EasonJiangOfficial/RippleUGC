@@ -639,7 +639,7 @@ export default function RoadmapBuilderPage() {
         </label>
         <button
           onClick={() => void addStep()}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] hover:opacity-90"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)]"
         >
           <Plus className="h-4 w-4" /> Add step
         </button>
@@ -1195,7 +1195,7 @@ function StepRow({
           </div>
         )}
         <div className="flex gap-2">
-          <button onClick={() => void save()} className="rounded-md bg-[var(--color-primary)] px-3 py-1 text-xs font-medium text-[var(--color-primary-foreground)] hover:opacity-90">
+          <button onClick={() => void save()} className="rounded-md bg-[var(--color-primary)] px-3 py-1 text-xs font-medium text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)]">
             Save
           </button>
           <button

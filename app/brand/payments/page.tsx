@@ -2776,7 +2776,7 @@ export default function BrandCreatorPaymentsPage() {
             <select
               value={newCampaignId}
               onChange={(e) => setNewCampaignId(e.target.value)}
-              className="glass-input w-full px-4 py-2.5 text-sm rounded-xl"
+              className="glass-input w-full px-4 py-2.5 text-sm rounded-md"
             >
               <option value="">Select campaign...</option>
               {campaigns.map((c) => (

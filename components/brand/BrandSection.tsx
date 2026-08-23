@@ -71,9 +71,9 @@ interface BrandKpiRowProps {
 }
 
 /**
- * Hero KPI grid — large, visually dominant cards (accent hairline + soft corner
- * glow, eyebrow label, big tabular number). Same construction as the community
- * HeroKpiRow so both apps share the metric-card vocabulary.
+ * Hero KPI grid — a micro caps label, a neutral glyph and the number at the
+ * 32px subheading role, on the shared `.chart-card` surface. Same construction
+ * as the community HeroKpiRow so both apps share the metric-card vocabulary.
  */
 export function BrandKpiRow({
   kpis,
@@ -93,38 +93,27 @@ export function BrandKpiRow({
               ease: [0.16, 1, 0.3, 1],
               delay: i * 0.07,
             }}
-            className="chart-card relative flex flex-col overflow-hidden p-5 sm:p-6"
+            className="chart-card relative flex flex-col overflow-hidden p-4 sm:p-5"
           >
-            {/* Accent hairline + soft corner glow for hierarchy. */}
-            <span
-              aria-hidden
-              className="absolute inset-x-0 top-0 h-[3px]"
-              style={{ background: kpi.accent }}
-            />
-            <div className="flex items-start justify-between">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
+            {/* RIPPLE x LINEAR redesign: the 3px accent bar across the top and
+                the 32px tinted plate behind the glyph are the same two devices
+                the Overview band shed (app/brand/dashboard/BrandOverviewSection).
+                A KPI's identity is its label and its number, so this row now
+                matches that one exactly. `kpi.accent` still names the series
+                for callers; it no longer paints chrome. */}
+            <div className="flex items-start justify-between gap-2">
+              <p className="text-micro uppercase text-themed-muted">
                 {kpi.label}
               </p>
-              <span
-                aria-hidden
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
-                style={{
-                  background: `color-mix(in srgb, ${kpi.accent} 14%, transparent)`,
-                  color: kpi.accent,
-                }}
-              >
-                <Icon className="h-[18px] w-[18px]" />
-              </span>
+              <Icon className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
             </div>
 
-            <p className="nums mt-3 text-[34px] font-bold leading-none tracking-tight text-themed sm:text-[40px]">
+            <p className="nums text-heading-2 mt-2.5 text-themed">
               {kpi.value}
             </p>
 
             {kpi.caption && (
-              <p className="mt-3 text-[11px] font-medium text-themed-dim">
-                {kpi.caption}
-              </p>
+              <p className="text-label mt-2.5 text-themed-dim">{kpi.caption}</p>
             )}
           </motion.div>
         );

@@ -453,7 +453,7 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
                     className="h-10 w-10 rounded-full object-cover"
                   />
                 ) : (
-                  <div className="flex h-10 w-10 items-center justify-center rounded-full border border-themed bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-sm font-medium text-themed">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-full border border-themed bg-[var(--surface-hover)] text-caption text-themed-muted">
                     {(member.name ?? member.email)[0]?.toUpperCase()}
                   </div>
                 )}
@@ -493,11 +493,13 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
                   </label>
                 )}
 
+                {/* A ROLE is not a status. OWNER used to read as a warning
+                    and every other seat as the action colour; both are the
+                    neutral badge now, with OWNER carrying full-strength ink
+                    because it is the one seat that differs (§6). */}
                 <span
-                  className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-                    member.role === "OWNER"
-                      ? "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]"
-                      : "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]"
+                  className={`text-micro rounded-sm bg-[var(--surface-hover)] px-1.5 py-0.5 uppercase ${
+                    member.role === "OWNER" ? "text-themed" : "text-themed-muted"
                   }`}
                 >
                   {member.role}

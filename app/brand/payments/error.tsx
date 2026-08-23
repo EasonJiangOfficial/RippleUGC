@@ -55,13 +55,13 @@ export default function BrandPaymentsError({
         <div className="flex gap-3 justify-center">
           <button
             onClick={chunk ? () => window.location.reload() : reset}
-            className="rounded-xl bg-[var(--color-primary)] px-6 py-2.5 text-sm font-medium text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)] transition-colors"
+            className="rounded-md bg-[var(--color-primary)] px-6 py-2.5 text-sm font-medium text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)] transition-colors"
           >
             {chunk ? "Reload" : "Try Again"}
           </button>
           <button
             onClick={() => (window.location.href = "/brand/dashboard")}
-            className="rounded-xl border border-themed px-6 py-2.5 text-sm font-medium text-themed-muted text-themed hover:bg-[var(--surface-secondary)] transition-colors"
+            className="rounded-md border border-themed px-6 py-2.5 text-sm font-medium text-themed-muted text-themed hover:bg-[var(--surface-secondary)] transition-colors"
           >
             Go to Dashboard
           </button>

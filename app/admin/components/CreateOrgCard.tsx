@@ -228,7 +228,7 @@ export default function CreateOrgCard({
           <button
             onClick={handleCreate}
             disabled={creating}
-            className="px-6 py-2.5 rounded-xl text-sm font-medium transition-colors disabled:opacity-50 flex items-center gap-2 border border-themed bg-[var(--surface-secondary)] hover:bg-[var(--surface)] text-themed"
+            className="px-6 py-2.5 rounded-md text-sm font-medium transition-colors disabled:opacity-50 flex items-center gap-2 border border-themed bg-[var(--surface-secondary)] hover:bg-[var(--surface)] text-themed"
           >
             {creating ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} /> : <Plus className="w-4 h-4" />}
             {creating ? "Creating..." : `Create ${noun} Account`}

@@ -611,12 +611,21 @@ export function BrandOverviewSection({
     <section className="space-y-4">
       {/* Heading + range selector (reference: "Overview" row with the
           All Time · Current Cycle ▾ · Custom control on the right). */}
-      {/* The blue rule and the blue eyebrow beside it were two more chromatic
-          marks on a page that already had one per tile. A section label is
-          not an action (§6): it is a micro caps line in dim ink. */}
+      {/* The rule and the eyebrow were BOTH painted in the accent, which made
+          a decorative section header louder than the page's real button.
+          Neutral hairline + muted mono caps — byte-identical to the Trends
+          band's heading below it (charts/TrendsSection), so the two bands
+          read as one system. */}
       <div className="flex flex-wrap items-center gap-3">
+        <span
+          aria-hidden
+          className="h-8 w-1 rounded-full"
+          style={{ background: "var(--border-strong)" }}
+        />
         <div>
-          <p className="text-micro uppercase text-themed-dim">Overview</p>
+          <p className="font-mono text-[11px] font-medium uppercase tracking-[0.16em] text-themed-dim">
+            Overview
+          </p>
           <h2 className="text-body-sm text-themed">
             {isCommunity ? "Community at a glance" : "Campaign at a glance"}
           </h2>

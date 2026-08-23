@@ -473,7 +473,7 @@ export function OrgInviteCreatorsCard({
                   key={invite.id}
                   className="flex flex-wrap items-center gap-4 rounded-lg surface-secondary p-3"
                 >
-                  <div className="flex h-10 w-10 items-center justify-center rounded-full border border-themed bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-sm font-medium text-themed">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-full border border-themed bg-[var(--surface-hover)] text-caption text-themed-muted">
                     {invite.email[0]?.toUpperCase()}
                   </div>
                   <div className="min-w-0 flex-1">

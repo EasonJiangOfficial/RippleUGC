@@ -218,10 +218,14 @@ export function OrgTeamPageView({ orgKind }: { orgKind: OrgKind }) {
               aria-controls={`team-panel-${id}`}
               onClick={() => setTab(id)}
               className={cn(
-                "flex shrink-0 items-center gap-1.5 rounded-xl border px-3.5 py-2 text-sm font-medium transition-colors",
+                /* A tab is a selection, not the view's action: the selected
+                   one rises a rung and keeps a hairline. It used to be a
+                   blue-tinted plate with a blue edge, on a view whose real
+                   button is also blue (§6). 44px hit area on a thumb. */
+                "text-control flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-md border px-3 transition-colors duration-state ease-state sm:min-h-[32px]",
                 on
-                  ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-themed"
-                  : "border-[var(--glass-border)] text-[var(--glass-text-muted)] hover:text-themed",
+                  ? "border-themed bg-[var(--surface-secondary)] text-themed"
+                  : "border-transparent text-themed-muted hover:text-themed",
               )}
             >
               <Icon className="h-4 w-4" aria-hidden />

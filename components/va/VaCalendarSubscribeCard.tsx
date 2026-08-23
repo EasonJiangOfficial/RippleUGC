@@ -71,7 +71,7 @@ export function VaCalendarSubscribeCard() {
         <button
           type="button"
           onClick={reveal}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition-opacity hover:opacity-90"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition-opacity hover:bg-[var(--color-primary-hover)]"
         >
           <CalendarPlus className="h-3.5 w-3.5" />
           Set up calendar sync
@@ -104,7 +104,7 @@ export function VaCalendarSubscribeCard() {
             href={state.urls.googleAddUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition-opacity hover:opacity-90"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition-opacity hover:bg-[var(--color-primary-hover)]"
           >
             <ExternalLink className="h-3.5 w-3.5" />
             Add to Google Calendar

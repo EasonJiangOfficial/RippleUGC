@@ -16,18 +16,19 @@ import type { AdminTab } from "@/lib/admin/admin-tabs";
  * tab activated to a different accent color (blue / red / purple / amber /
  * emerald), with no shared rhythm.
  *
- * New design (matches the brand design system):
- * - Single horizontal pill row.
- * - Below md (≤768px), an edge-faded horizontal scroller — no clipping, no
- *   wrap. Gradient masks at both ends signal scrollability. The active tab
+ * Current design (RIPPLE x LINEAR, docs/design/RIPPLE-LINEAR-SPEC.md):
+ * - Single horizontal row, sized to its content, in a hairline-framed track.
+ * - Below md (≤768px) an edge-faded horizontal scroller: no clipping, no
+ *   wrap. The two gradient masks are an affordance, not decoration - they
+ *   appear only on a side that genuinely has more row. The active tab
  *   auto-scrolls into view on selection.
- * - At md+, fits the full row inside a `surface-secondary` track with the
- *   active pill rendered as a `layoutId` motion element so flipping between
- *   tabs glides instead of snapping.
- * - One accent color across all tabs (brand primary blue). The Debug tab
- *   keeps a count badge for open requests, but no separate accent.
- * - Active state uses the brand `surface` background + themed text, giving
- *   the same contrast in light and dark mode.
+ * - The track sits on surface rung 1 and the active pill on rung 2, so the
+ *   selection ELEVATES in both themes. The previous pairing was the other
+ *   way round, which raised the pill in dark and sank it in light.
+ * - No tab is ever chromatic: the accent is reserved for the one action on
+ *   a view (§6). Only the System Health count badge carries a hue, and only
+ *   because a count of open failures is genuine state.
+ * - 13px control text, 8/12px padding, 44px hit area on a thumb.
  */
 
 export interface AdminNavItem {
@@ -120,7 +121,7 @@ export function AdminNav({ items, activeTab, onSelect }: AdminNavProps) {
         /* The track sits on rung 1 and the active pill on rung 2, so the
            selected tab elevates in BOTH themes. The old pairing (track on
            rung 2, pill on rung 1) elevated in dark and sank in light. */
-        className="-mx-1 flex w-full snap-x snap-mandatory items-center gap-1 overflow-x-auto rounded-xl border border-themed bg-[var(--surface)] p-1 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+        className="-mx-1 flex w-fit max-w-full snap-x snap-mandatory items-center gap-1 overflow-x-auto rounded-xl border border-themed bg-[var(--surface)] p-1 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
       >
         {items.map((item) => {
           const isActive = item.id === activeTab;
