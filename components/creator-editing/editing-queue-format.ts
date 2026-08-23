@@ -94,6 +94,7 @@ export const CREATOR_EDITING_STATES = [
   "REVISING",
   "DELIVERED",
   "IN_USE",
+  "EDITOR_FINISHED",
 ] as const;
 
 export type CreatorEditingState = (typeof CREATOR_EDITING_STATES)[number];
@@ -193,9 +194,30 @@ export function resolveEditingState(
   // send, and a withdrawal would make a post vanish off the page entirely.
   const staged =
     row.creativePhase === "NOT_STARTED" || row.creativePhase === "FILMING";
-  return open && staged && (row.editAssetCount ?? 0) > 0
-    ? "READY_TO_SEND"
-    : null;
+  if (open && staged && (row.editAssetCount ?? 0) > 0) return "READY_TO_SEND";
+
+  /**
+   * LAST, and strictly additive: every row reaching here would otherwise be
+   * dropped. An editor really worked this row (`editorTouched` — hard signals
+   * only) but the creator has since moved `creativePhase` on, which is what
+   * FINISH itself does (EDITING -> FEEDBACK, lib/editor/workflow.ts) and what
+   * publishing does again (-> POSTED). Without this branch the Done tab was
+   * empty on real data while 28 of the owner's own published posts had an
+   * editor's `editorState: "DONE"`, `editedByUserId` and `editStartedAt` on
+   * them — the pre-`editedVideoId` flow wrote the finished cut straight to
+   * `videoId`, so nothing here is null-able back into `IN_USE`.
+   *
+   * ⚠️ It must stay BELOW the READY_TO_SEND branch. REQUEST_REVISION resets
+   * `editorState` to NOT_STARTED but LEAVES `editRevisionCount` bumped
+   * (lib/footage/workflow.ts), so a re-staged post is `editorTouched` and would
+   * otherwise be filed as finished while the creator is still loading clips.
+   */
+  if (editorTouched(row)) {
+    return row.editorState === "IN_PROGRESS"
+      ? "EDITOR_WORKING"
+      : "EDITOR_FINISHED";
+  }
+  return null;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -227,7 +249,11 @@ export const EDITING_TAB_LABEL: Record<EditingTab, string> = {
  * the label printed on the block inside it.
  */
 export function editingTab(state: CreatorEditingState): EditingTab {
-  return state === "IN_USE" ? "DONE" : "IN_PROGRESS";
+  // `EDITOR_FINISHED` joins it: the editor finished and the creator has moved
+  // the post on, so the round trip is over and nobody owes anything either way.
+  return state === "IN_USE" || state === "EDITOR_FINISHED"
+    ? "DONE"
+    : "IN_PROGRESS";
 }
 
 export interface CreatorEditingStateMeta {
@@ -286,6 +312,11 @@ export const CREATOR_EDITING_STATE_META: Record<
     tone: "text-[var(--color-success)]",
     needsYou: false,
   },
+  EDITOR_FINISHED: {
+    label: "Editing finished",
+    tone: "text-[var(--color-success)]",
+    needsYou: false,
+  },
 };
 
 /** The row a state note is written about. */
@@ -333,6 +364,12 @@ export function stateNote(
     }
     case "IN_USE":
       return "The edited cut is the video this post publishes.";
+    case "EDITOR_FINISHED":
+      // No clock and no claim about WHICH video is on the post: this row is
+      // here because the editor finished, not because a cut was matched to
+      // `videoId`, and saying more than that would be the dishonest status
+      // display the rest of this file refuses to ship.
+      return `${who} finished editing this one.`;
   }
 }
 
