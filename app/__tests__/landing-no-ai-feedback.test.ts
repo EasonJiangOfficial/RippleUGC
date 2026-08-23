@@ -7,9 +7,9 @@
  * the Max feature-list entry are commented out, NOT deleted. Same for the
  * portfolio-generation feature-list entry ("Free creator portfolio website").
  *
- * app/page.tsx is a "use client" component (framer-motion, browser-only nav
- * state), so a full jsdom render is slower and more fragile than reading the
- * source — this mirrors the repo's static-source guard convention
+ * app/page.tsx is a heavy "use client" component (three.js Brain3D, framer-
+ * motion, ssr:false dynamic imports), so a full jsdom render is slow and
+ * fragile — this mirrors the repo's static-source guard convention
  * (app/__tests__/landing-nav-no-marketplace.test.ts): assert no ACTIVE
  * (uncommented) copy survives in the page source, while the raw source still
  * carries the commented-out blocks so re-enabling is a revert.
@@ -32,14 +32,6 @@ describe("landing page renders no AI Video Feedback copy (feature UI disabled)",
   it("the raw source still contains the commented-out section (preserved for restore)", () => {
     // Sanity: prove the copy wasn't deleted — it must remain, commented, so
     // this guard is meaningful and the removal is restorable.
-    //
-    // RIPPLE x LINEAR redesign: what remains is the RESTORE NOTE block at the
-    // top of app/page.tsx rather than 130 commented-out lines of JSX. The
-    // markup was written in the design language that commit deleted, so
-    // pasting it back would be wrong; the note carries the copy, the CTA and
-    // the entry points, and `git log -p app/page.tsx` carries the rest. What
-    // this leg actually protects is unchanged: nobody can quietly forget that
-    // these three removals were deliberate.
     expect(source).toContain("AI Video Feedback");
     expect(source).toContain("Try AI Video Feedback");
     expect(source).toContain("Free creator portfolio website");
