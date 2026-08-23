@@ -127,12 +127,15 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
             count: c.accounts.length,
             href: `/va/${c.id}`,
           })),
+          // Progress, not status: what is done takes the accent and what is
+          // left takes the neutral rung. Green/amber read as pass/warn on a
+          // queue where "remaining" is simply the rest of the day.
           todayQueue: [
-            { label: "Done", count: todayDone, colorClass: "bg-[var(--color-success)]" },
+            { label: "Done", count: todayDone, colorClass: "bg-[var(--color-primary)]" },
             {
               label: "Remaining",
               count: Math.max(0, todayTotal - todayDone),
-              colorClass: "bg-[var(--color-warning)]",
+              colorClass: "bg-[var(--surface-hover)]",
             },
           ],
           activity: [],
@@ -162,13 +165,11 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
         label: "Warmups done",
         value: o?.warmupCompleted ?? 0,
         icon: Flame,
-        colorClass: "text-[var(--color-warning)]",
       },
       {
         label: "Today",
         value: todayTotal > 0 ? `${todayDone}/${todayTotal}` : "—",
         icon: Flame,
-        colorClass: "text-[var(--color-warning)]",
       },
       { label: "Assigned", value: o?.assignedCreators ?? 0, icon: Users },
       {
@@ -196,7 +197,6 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
           email: c.email,
           image: c.image,
           href: `/va/${c.id}`,
-          accentColor: "#f59e0b",
           stats: [
             { label: "connected accounts", value: c.accounts.length, icon: Link2 },
             { label: "upcoming posts", value: c.upcomingCount, icon: CalendarClock },
@@ -256,7 +256,7 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
         <WorkspaceTrendChart
           data={dashboard?.trend ?? []}
           label="Warmups completed"
-          color="#f59e0b"
+          color="var(--chart-1)"
           loading={loading}
         />
         <WorkspacePersonBreakdown

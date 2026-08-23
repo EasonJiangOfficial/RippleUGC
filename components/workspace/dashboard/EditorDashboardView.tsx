@@ -223,7 +223,6 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
         email: s.email,
         image: s.image,
         href: `/editor/${s.id}`,
-        accentColor: "#6366f1",
         stats: [{ label: "in editing", value: s.videos.length, icon: Film }],
       })),
     [students],
