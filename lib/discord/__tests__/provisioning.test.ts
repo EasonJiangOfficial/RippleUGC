@@ -205,6 +205,8 @@ import {
   fetchAllGuildMembers,
   MAX_PROVISION_ATTEMPTS,
   MAX_PROVISIONS_PER_TICK,
+  isGuildWideFailureKind,
+  failureKindOf,
 } from "../provisioning";
 import {
   getDiscordProvisioningConfig,
@@ -441,15 +443,90 @@ describe("IDEMPOTENCY — the property this whole model exists for", () => {
 });
 
 describe("failures are bounded, not retried forever", () => {
-  it("counts a failure and records why", async () => {
+  it("counts a MEMBER-SPECIFIC failure and records why", async () => {
+    // Deliberately not a 401/403: those are guild-wide and must NOT be
+    // counted — see the block below and `isGuildWideFailureKind`.
     restMock.createGuildChannel.mockResolvedValue({
       ok: false,
-      failure: { kind: "forbidden", message: "Missing Permissions" },
+      failure: { kind: "unavailable", message: "Discord is unreachable right now." },
     });
     await provisionMemberChannels(configured(), member(ALICE), NOW);
     const row = (store.rows as Row[])[0];
     expect(row.failedAttempts).toBe(1);
-    expect(row.lastError).toContain("forbidden");
+    expect(row.lastError).toContain("unavailable");
+  });
+
+  // ── REGRESSION, 2026-08-23. The Ripple guild had 13 of 13 members parked at
+  //    exactly MAX_PROVISION_ATTEMPTS, every one of them on `forbidden` —
+  //    ONE misconfigured bot, not 13 poison members. Because the reset to 0
+  //    lives in the success path, which the park check returns before ever
+  //    reaching, fixing the bot's guild permissions in Discord would have
+  //    provisioned NOBODY. Nothing unparks a row: no cron, no route, no decay.
+  describe("a guild-wide failure never parks the whole guild", () => {
+    it.each(["unauthorized", "forbidden"] as const)(
+      "does not spend the member's retry budget on a %s",
+      async (kind) => {
+        restMock.createGuildChannel.mockResolvedValue({
+          ok: false,
+          failure: { kind, message: "Missing Permissions" },
+        });
+        for (let i = 0; i < MAX_PROVISION_ATTEMPTS + 3; i++) {
+          await provisionMemberChannels(configured(), member(ALICE), NOW);
+        }
+        const row = (store.rows as Row[])[0];
+        expect(row.failedAttempts).toBe(0);
+        // Still RECORDED — the operator has to be able to see why.
+        expect(row.lastError).toContain(kind);
+      },
+    );
+
+    it("un-parks a row already stranded on a 403, so fixing Discord is enough", async () => {
+      // The exact shape found in production: parked at the cap, lastError 403.
+      restMock.createGuildChannel.mockResolvedValue({
+        ok: false,
+        failure: { kind: "forbidden", message: "Missing Permissions" },
+      });
+      await provisionMemberChannels(configured(), member(ALICE), NOW);
+      const row = (store.rows as Row[])[0];
+      row.failedAttempts = MAX_PROVISION_ATTEMPTS;
+
+      // Operator grants the bot MANAGE_CHANNELS. Nothing in our DB changed.
+      restMock.createGuildChannel.mockImplementation(async () => ({
+        ok: true,
+        value: { id: `chan-${++store.seq}` },
+      }));
+      const out = await provisionMemberChannels(configured(), member(ALICE), NOW);
+      expect(out.status).toBe("created");
+      expect(row.supportChannelId).toBeTruthy();
+      expect(row.editingChannelId).toBeTruthy();
+      expect(row.failedAttempts).toBe(0);
+    });
+
+    it("still parks a genuinely poison row whose failures are its own", async () => {
+      restMock.createGuildChannel.mockResolvedValue({
+        ok: false,
+        failure: { kind: "unavailable", message: "no" },
+      });
+      for (let i = 0; i < MAX_PROVISION_ATTEMPTS; i++) {
+        await provisionMemberChannels(configured(), member(ALICE), NOW);
+      }
+      restMock.createGuildChannel.mockClear();
+      const parked = await provisionMemberChannels(configured(), member(ALICE), NOW);
+      expect(parked.status).toBe("skipped");
+      expect(restMock.createGuildChannel).not.toHaveBeenCalled();
+    });
+
+    it("classifies exactly the two guild-wide kinds, and parses our own lastError", () => {
+      expect(isGuildWideFailureKind("forbidden")).toBe(true);
+      expect(isGuildWideFailureKind("unauthorized")).toBe(true);
+      for (const k of ["unavailable", "not_found", "rate_limited", null, undefined, ""]) {
+        expect(isGuildWideFailureKind(k)).toBe(false);
+      }
+      expect(failureKindOf("forbidden: Discord refused the request.")).toBe("forbidden");
+      expect(failureKindOf(null)).toBeNull();
+      expect(failureKindOf("no colon here")).toBeNull();
+      expect(failureKindOf(": leading colon")).toBeNull();
+    });
   });
 
   it("parks a poison row after MAX_PROVISION_ATTEMPTS", async () => {
