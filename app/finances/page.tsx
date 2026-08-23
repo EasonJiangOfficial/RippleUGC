@@ -363,7 +363,7 @@ function BrandEarningsSummary({
   return (
     <Card className="p-5">
       <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
-        <DollarSign className="w-5 h-5 text-emerald-400" />
+        <DollarSign className="w-5 h-5 text-[var(--color-primary)]" />
         Earnings by Campaign
       </h2>
       <div className="space-y-3">
@@ -835,7 +835,7 @@ export default function FinancesPage() {
   const stats =
     incomeView === "current"
       ? [
-          { label: "Total Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, color: "text-emerald-400" },
+          { label: "Total Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, color: "text-[var(--color-primary)]" },
           // The API anchors summary.thisMonth to the window's effective end —
           // for a historical custom range the card shows the window's most
           // recent month, so relabel it (see lib/finances/earnings-report.ts).
@@ -845,7 +845,7 @@ export default function FinancesPage() {
         ]
       : [
           { label: "Projected Earnings", value: projection ? fmtMoney(projection.totals.projected) : "-", icon: TrendingUp, color: "text-blue-400" },
-          { label: "Current Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, color: "text-emerald-400" },
+          { label: "Current Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, color: "text-[var(--color-primary)]" },
           { label: "Max Posts", value: projection ? projection.totals.maxPosts.toLocaleString() : "-", icon: VideoIcon, color: "text-blue-400" },
           {
             label: "Avg Base Pay / Post",
@@ -882,8 +882,8 @@ export default function FinancesPage() {
 
       {/* Projection-lens caption — clear labeling that these are estimates */}
       {incomeView === "projected" && (
-        <div className="rounded-xl glass-panel border border-blue-500/20 px-4 py-2.5 text-xs text-themed-muted">
-          <span className="font-semibold text-blue-500">Projection</span>
+        <div className="rounded-xl glass-panel border-l-2 border-l-[var(--color-primary)] px-4 py-2.5 text-xs text-themed-muted">
+          <span className="font-semibold text-[var(--color-primary)]">Projection</span>
           {": max posts × base pay for the selected period (bonuses/CPM excluded). "}
           Display only. Payouts always come from real posts.
           {projectionUnavailableHint && (
@@ -954,23 +954,23 @@ export default function FinancesPage() {
               <AreaChart data={chartData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
                 <defs>
                   <linearGradient id="earningsGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#34d399" stopOpacity={0.4} />
-                    <stop offset="95%" stopColor="#34d399" stopOpacity={0} />
+                    <stop offset="5%" stopColor="var(--chart-1)" stopOpacity={0.4} />
+                    <stop offset="95%" stopColor="var(--chart-1)" stopOpacity={0} />
                   </linearGradient>
                   <linearGradient id="bonusGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#fbbf24" stopOpacity={0.4} />
-                    <stop offset="95%" stopColor="#fbbf24" stopOpacity={0} />
+                    <stop offset="5%" stopColor="var(--chart-3)" stopOpacity={0.4} />
+                    <stop offset="95%" stopColor="var(--chart-3)" stopOpacity={0} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
                 <XAxis
                   dataKey="week"
-                  tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }}
+                  tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
                   axisLine={false}
                   tickLine={false}
                 />
                 <YAxis
-                  tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }}
+                  tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
                   axisLine={false}
                   tickLine={false}
                   tickFormatter={(v) => `$${v}`}
@@ -980,9 +980,9 @@ export default function FinancesPage() {
                     bonuses (own series, dated at the end of each campaign's
                     contributing window) — together they sum to
                     summary.totalEarned for the window. */}
-                <Area type="monotone" stackId="earned" dataKey="earnings" stroke="#34d399" strokeWidth={2} fill="url(#earningsGrad)" dot={false} />
+                <Area type="monotone" stackId="earned" dataKey="earnings" stroke="var(--chart-1)" strokeWidth={2} fill="url(#earningsGrad)" dot={false} />
                 {chartHasBonus && (
-                  <Area type="monotone" stackId="earned" dataKey="bonus" stroke="#fbbf24" strokeWidth={2} fill="url(#bonusGrad)" dot={false} />
+                  <Area type="monotone" stackId="earned" dataKey="bonus" stroke="var(--chart-3)" strokeWidth={2} fill="url(#bonusGrad)" dot={false} />
                 )}
               </AreaChart>
             </ResponsiveContainer>
@@ -1353,10 +1353,10 @@ export default function FinancesPage() {
                         {fmtViews(e.totalViews)}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-right text-themed-muted">
+                    <td className="px-4 py-3 text-right tabular-nums text-themed-muted">
                       {isOverride ? <span className="text-themed-dim">-</span> : fmtMoney(e.basePay)}
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-4 py-3 text-right tabular-nums">
                       {isOverride ? (
                         <span className="text-themed-dim">Custom</span>
                       ) : e.bonus > 0 ? (
@@ -1369,7 +1369,7 @@ export default function FinancesPage() {
                       )}
                     </td>
                     {/* Clickable payment amount → opens PaymentControlModal */}
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-4 py-3 text-right tabular-nums">
                       <button
                         type="button"
                         onClick={(ev) => {
