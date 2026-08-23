@@ -30,29 +30,26 @@ import { AlertCircle, ShieldCheck } from "lucide-react";
  */
 
 /**
- * Server error string → human copy. The API's own strings are terse and one of
- * them ("Code expired. Please sign up again.") actively misdirects, since a
- * resend fixes it and signing up again does not. Anything unrecognised falls
- * back to neutral copy rather than being echoed raw.
+ * Server error string → human copy.
+ *
+ * The API deliberately returns ONE failure ("Invalid or expired code", 400)
+ * for every unsuccessful verification: unknown address, wrong code, expired
+ * code, already verified. That is anti-enumeration, not vagueness — a
+ * different message per case let anyone probe which addresses are registered.
+ * So this page must render ONE message that is honest for all of them, and it
+ * must not guess which case it is. The resend button below always works and
+ * fixes every one of them, so the copy points there.
  */
 function humanError(serverError: string | undefined, status: number): string {
   if (status === 429) {
     return "Too many tries. Please wait a moment, then try again.";
   }
   const raw = serverError ?? "";
-  if (raw.startsWith("Code expired")) {
-    return "That code has run out. Codes last 15 minutes. Send a new one below, then enter it here.";
-  }
-  if (raw === "Incorrect code") {
-    return "That code is not right. Check the email again, or send a new code below.";
-  }
-  if (raw === "No pending verification") {
-    // Deliberately non-committal. The API returns this for an unknown address
-    // AND for one that is already verified, so the page must not guess which.
-    return "There is no code waiting for this address. If you already verified, sign in below. If not, send a new code.";
-  }
   if (raw === "Invalid request") {
     return "Please enter your email address and the 6-digit code.";
+  }
+  if (raw === "Invalid or expired code") {
+    return "That code is not right, or it has run out. Codes last 15 minutes. Send a new code below, then enter it here. If you already verified, sign in below.";
   }
   return "We could not check that code. Please try again in a moment.";
 }

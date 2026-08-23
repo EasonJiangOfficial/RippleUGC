@@ -126,3 +126,126 @@ describe("POST /api/auth/verify-email", () => {
     );
   });
 });
+
+/**
+ * Anti-enumeration. This endpoint is unauthenticated, so any observable
+ * difference between "address unknown" and "address known, code wrong" lets
+ * anyone walk a list of emails and learn which ones have a Ripple account.
+ * Before this suite the route answered "No pending verification" for the first
+ * and "Incorrect code" for the second — a one-request-per-address oracle.
+ *
+ * Everything a caller can see must match: status AND the raw response body,
+ * byte for byte. Compare the text, not a parsed object, so a reordered or
+ * extra field is caught too.
+ */
+describe("POST /api/auth/verify-email — account enumeration", () => {
+  const EXPIRED_USER = {
+    ...PENDING_USER,
+    verificationExpiry: new Date(Date.now() - 1000),
+  };
+
+  /** Raw status + body text for one failure case. */
+  async function observe(setup: () => void, body: Record<string, unknown>) {
+    vi.clearAllMocks();
+    mockCheckRateLimit.mockResolvedValue({ allowed: true });
+    mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
+    mockEstablish.mockResolvedValue(undefined);
+    setup();
+    const res = await POST(req(body));
+    return { status: res.status, text: await res.text() };
+  }
+
+  it("unknown address is byte-identical to a known address with a wrong code", async () => {
+    const unknown = await observe(
+      () => mockPrisma.user.findUnique.mockResolvedValue(null),
+      { email: "nobody@example.com", code: "123456" },
+    );
+    const wrongCode = await observe(
+      () => mockPrisma.user.findUnique.mockResolvedValue(PENDING_USER),
+      { email: "user@example.com", code: "000000" },
+    );
+
+    expect(unknown.status).toBe(wrongCode.status);
+    expect(unknown.text).toBe(wrongCode.text);
+  });
+
+  it("an expired code is indistinguishable from both of the above", async () => {
+    const expired = await observe(
+      () => mockPrisma.user.findUnique.mockResolvedValue(EXPIRED_USER),
+      { email: "user@example.com", code: "123456" },
+    );
+    const unknown = await observe(
+      () => mockPrisma.user.findUnique.mockResolvedValue(null),
+      { email: "nobody@example.com", code: "123456" },
+    );
+
+    expect(expired.status).toBe(unknown.status);
+    expect(expired.text).toBe(unknown.text);
+  });
+
+  it("an already-verified account (code cleared) is indistinguishable too", async () => {
+    const verified = await observe(
+      () =>
+        mockPrisma.user.findUnique.mockResolvedValue({
+          ...PENDING_USER,
+          verificationCode: null,
+          verificationExpiry: null,
+        }),
+      { email: "user@example.com", code: "123456" },
+    );
+    const unknown = await observe(
+      () => mockPrisma.user.findUnique.mockResolvedValue(null),
+      { email: "nobody@example.com", code: "123456" },
+    );
+
+    expect(verified.status).toBe(unknown.status);
+    expect(verified.text).toBe(unknown.text);
+  });
+
+  it("losing the atomic-consume race is indistinguishable too", async () => {
+    const lostRace = await observe(() => {
+      mockPrisma.user.findUnique.mockResolvedValue(PENDING_USER);
+      mockPrisma.user.updateMany.mockResolvedValue({ count: 0 });
+    }, { email: "user@example.com", code: "123456" });
+    const unknown = await observe(
+      () => mockPrisma.user.findUnique.mockResolvedValue(null),
+      { email: "nobody@example.com", code: "123456" },
+    );
+
+    expect(lostRace.status).toBe(unknown.status);
+    expect(lostRace.text).toBe(unknown.text);
+  });
+
+  it("the rate limiter does not distinguish known from unknown", async () => {
+    // Both limiters are consulted with the same keys, in the same order,
+    // BEFORE the user lookup — so a 429 (or its absence) carries no signal.
+    const keysFor = async (user: unknown, email: string) => {
+      vi.clearAllMocks();
+      mockCheckRateLimit.mockResolvedValue({ allowed: true });
+      mockPrisma.user.findUnique.mockResolvedValue(user);
+      mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
+      await POST(req({ email, code: "000000" }));
+      return mockCheckRateLimit.mock.calls.map((c) => c[0]);
+    };
+
+    const known = await keysFor(PENDING_USER, "user@example.com");
+    const unknown = await keysFor(null, "user@example.com");
+
+    expect(known).toEqual(unknown);
+    // Per IP as well as per email: the email limiter alone never stopped
+    // someone walking a list of a thousand different addresses.
+    expect(known).toEqual(["verify-email:ip:1.2.3.4", "verify-email:user@example.com"]);
+  });
+
+  it("a correct code still verifies", async () => {
+    vi.clearAllMocks();
+    mockCheckRateLimit.mockResolvedValue({ allowed: true });
+    mockPrisma.user.findUnique.mockResolvedValue(PENDING_USER);
+    mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
+    mockEstablish.mockResolvedValue(undefined);
+
+    const res = await POST(req({ email: "user@example.com", code: "123456" }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ message: "Email verified" });
+  });
+});
