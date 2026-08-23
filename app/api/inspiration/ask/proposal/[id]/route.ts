@@ -42,10 +42,12 @@
 import { NextResponse } from "next/server";
 
 import { requireMaxUser, remainingPostsToday } from "@/lib/plan";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import {
   readAskProposal,
   STALE_PROPOSAL_MESSAGE,
 } from "@/lib/inspiration/ask-proposal";
+import { listRemovableRows } from "@/lib/inspiration/ask-planner-rows";
 import { evaluateBatchPlan } from "@/lib/planner/batch-plan";
 
 type Params = { params: Promise<{ id: string }> };
@@ -61,6 +63,19 @@ export async function GET(
   const { userId, error } = await requireMaxUser();
   if (error) return error;
 
+  /**
+   * ⛳ A GET, GUARDED LIKE A MUTATION, AND ON PURPOSE.
+   *
+   * `middleware.ts` already 403s every non-GET `/api/*` under a community
+   * view-as cookie, so the confirm PRESS was already blocked. This closes the
+   * other door: an admin using "Log in as" must not even be able to LOAD the
+   * card, because the button IS the creator's assent and an admin cannot give
+   * it on their behalf. Returns null for an ordinary session, so a normal
+   * creator never notices it.
+   */
+  const impersonating = await guardAdminImpersonation();
+  if (impersonating) return impersonating;
+
   const { id } = await params;
   const lookup = await readAskProposal(id, userId!);
 
@@ -72,6 +87,43 @@ export async function GET(
   }
 
   const { proposal } = lookup;
+
+  /**
+   * ⛳ A REMOVAL IS NOT A BATCH PLAN. `evaluateBatchPlan` and
+   * `remainingPostsToday` measure rows about to be CREATED; a removal creates
+   * nothing, so asking them would be a day-cap question about an act that
+   * cannot consume a day cap.
+   *
+   * What IS re-asked is the line itself: `listRemovableRows` runs again, and a
+   * row that stopped being removable since the proposal was minted (filmed,
+   * published, handed to an editor, or rescheduled into the past) is DROPPED
+   * from the card. Dropped, not refused whole — the creator did nothing wrong,
+   * and the other nineteen rows are still exactly what they asked for. When
+   * nothing survives there is no card left to press, and that reads as expired.
+   */
+  if (proposal.kind === "remove") {
+    const removable = new Set(
+      (await listRemovableRows(userId!)).map((r) => r.id),
+    );
+    const items = proposal.items.filter((i) => removable.has(i.postId));
+    if (items.length === 0) {
+      return NextResponse.json(
+        { status: "expired", error: STALE_PROPOSAL_MESSAGE },
+        { status: 410 },
+      );
+    }
+    return NextResponse.json({
+      status: "pending",
+      kind: "remove",
+      proposalId: id,
+      createdAt: proposal.createdAt,
+      items,
+      // No write door to refuse in advance: each row goes through its own
+      // per-row door, which carries its own guards.
+      blocked: null,
+    });
+  }
+
   const offer = evaluateBatchPlan(
     { remainingPostsToday: await remainingPostsToday(userId!) },
     // Every proposed row is a row to FILM: no video is attached, so none of
@@ -81,6 +133,7 @@ export async function GET(
 
   return NextResponse.json({
     status: "pending",
+    kind: "add",
     proposalId: id,
     createdAt: proposal.createdAt,
     campaignId: proposal.campaignId,
