@@ -199,7 +199,7 @@ function CampaignCard({
       </AnimatePresence>
 
       <Card
-        className="h-full min-h-[220px] flex flex-col p-5 transition-colors cursor-pointer"
+        className="h-full min-h-[124px] flex flex-col p-4 transition-colors cursor-pointer"
         style={
           campaign.brand?.brandColors?.primary
             ? {
@@ -218,15 +218,10 @@ function CampaignCard({
         }}
         onClick={openCampaign}
       >
-        <div
-          className="w-full h-1 rounded-full mb-5 opacity-80"
-          style={{ backgroundColor: campaign.color ?? "#2563eb" }}
-        />
-
-        <div className="flex items-start justify-between mb-4">
+        <div className="flex items-start justify-between mb-3">
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <h3 className="text-lg font-bold text-themed">{campaign.name}</h3>
+              <h3 className="text-[15px] font-medium tracking-[-0.011em] text-themed">{campaign.name}</h3>
               {campaign.isSponsored && (
                 <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] text-[var(--link)] border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]">
                   Sponsored
@@ -234,7 +229,7 @@ function CampaignCard({
               )}
             </div>
             {campaign.description && (
-              <p className="text-sm text-themed-dim mt-1 line-clamp-2">{campaign.description}</p>
+              <p className="text-[13px] text-themed-dim mt-1 line-clamp-2">{campaign.description}</p>
             )}
           </div>
           {/* Logo block (falls back to the color dot). The campaign's own logo
@@ -259,9 +254,9 @@ function CampaignCard({
           )}
         </div>
 
-        <div className="flex-1 space-y-3">
-          <div className="flex items-center gap-2 text-sm text-themed-muted">
-            <CalendarClock className="w-4 h-4 text-[var(--link)]" />
+        <div className="flex-1 space-y-2">
+          <div className="flex items-center gap-2 text-[13px] text-themed-muted">
+            <CalendarClock className="w-3.5 h-3.5 text-themed-dim" />
             <span>{campaign._count?.scheduledPosts ?? 0} scheduled posts</span>
           </div>
 
@@ -292,7 +287,7 @@ function CampaignCard({
               })}
             </div>
           ) : (
-            <p className="text-xs text-themed-dim italic">No accounts linked</p>
+            <p className="text-xs text-themed-dim">No accounts linked</p>
           )}
         </div>
 
@@ -319,9 +314,9 @@ function CampaignSection({
 }) {
   return (
     <section>
-      <h2 className="text-lg font-semibold text-themed-muted mb-4">{title}</h2>
+      <h2 className="mb-3 text-[11px] font-medium uppercase tracking-[0.14em] text-themed-dim">{title}</h2>
       <div
-        className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 items-stretch gap-6"
+        className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 items-stretch gap-4"
         {...gridProps}
       >
         {campaigns.map((campaign, i) => (
@@ -623,15 +618,15 @@ export function CampaignsPageContent({
           was removed here per owner directive, UI cleanup batch 2.) */}
       {campaigns.length === 0 ? (
         <div>
-          <h2 className="text-lg font-semibold text-themed-muted mb-4">Your Campaigns</h2>
-          <div data-tutorial="campaign-list" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            <div className="col-span-full py-16 text-center text-themed-dim border border-dashed border-themed rounded-2xl glass-panel">
-              <Folders className="w-12 h-12 mx-auto mb-4 text-themed-dim" />
-              <p className="text-lg">No campaigns yet.</p>
-              <p className="text-sm mt-1">Create one to organize your posts and accounts.</p>
+          <h2 className="mb-3 text-[11px] font-medium uppercase tracking-[0.14em] text-themed-dim">Your campaigns</h2>
+          <div data-tutorial="campaign-list" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="col-span-full py-12 text-center text-themed-dim border border-dashed border-themed rounded-xl surface-secondary">
+              <Folders className="w-5 h-5 mx-auto mb-3 text-themed-dim" />
+              <p className="text-sm font-medium text-themed">No campaigns yet.</p>
+              <p className="text-[13px] mt-1">Create one to organize your posts and accounts.</p>
               <button
                 onClick={() => setShowCreate(true)}
-                className="inline-block mt-4 text-[var(--link)] hover:text-[var(--color-primary)] transition-colors"
+                className="inline-block mt-3 text-[13px] text-[var(--link)] hover:text-[var(--color-primary)] transition-colors"
               >
                 Create your first campaign →
               </button>

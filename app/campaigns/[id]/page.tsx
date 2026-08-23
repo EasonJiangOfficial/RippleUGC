@@ -1006,7 +1006,7 @@ export default function CampaignDetailPage() {
             // persistent empty-state card below carries the full step-by-step.
             if (facebookAccounts.length === 0) {
               toast.error(
-                "Couldn't link a Facebook Page. Facebook only posts through a Page you admin — open Connect in a private/incognito window, sign in as the Page admin, tick the Page, and turn ON every permission on Meta's screen.",
+                "Couldn't link a Facebook Page. Facebook only posts through a Page you admin. Open Connect in a private/incognito window, sign in as the Page admin, tick the Page, and turn ON every permission on Meta's screen.",
               );
             }
           } else {
@@ -1942,7 +1942,7 @@ export default function CampaignDetailPage() {
               <button
                 type="button"
                 onClick={() => setColorPickerOpen((o) => !o)}
-                className="w-4 h-12 rounded-full transition-transform hover:scale-110 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-[var(--background)] focus:ring-[var(--color-primary)]"
+                className="relative h-5 w-5 rounded-md border border-themed transition-transform hover:scale-110 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-[var(--background)] focus:ring-[var(--color-primary)] after:content-[''] max-sm:after:absolute max-sm:after:-inset-3"
                 style={{ backgroundColor: accentColor }}
                 title="Change campaign color"
                 aria-label="Change campaign color"
@@ -2063,7 +2063,7 @@ export default function CampaignDetailPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch" data-tutorial="campaign-stats">
         {[
           { label: "Published", value: publishedCount, icon: CheckCircle2, color: "text-[var(--color-success)]", bg: "bg-[color-mix(in_srgb,var(--color-success)_14%,transparent)]" },
-          { label: "Scheduled", value: scheduledCount, icon: CalendarClock, color: "text-[var(--link)]", bg: "bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)]" },
+          { label: "Scheduled", value: scheduledCount, icon: CalendarClock, color: "text-themed", bg: "bg-[var(--surface-hover)]" },
           { label: "Failed", value: failedCount, icon: AlertOctagon, color: "text-[var(--color-danger)]", bg: "bg-[color-mix(in_srgb,var(--color-danger)_14%,transparent)]" },
           // Each entry above declares the tone the tile wears WHEN IT HAS
           // SOMETHING TO REPORT. `toneForValue` below decides whether it gets
@@ -2108,9 +2108,9 @@ export default function CampaignDetailPage() {
                   invisible motion.div wrapper matching height while the
                   Earnings card (taller — it carries the period toggle)
                   visibly towers over its siblings. */}
-              <Card className="flex items-center gap-4 p-5 min-w-0 h-full">
-                <div className={`p-3 rounded-xl ${toneBg} border border-themed shrink-0`}>
-                  <Icon className={`w-5 h-5 ${toneColor}`} />
+              <Card className="flex items-center gap-3 p-4 min-w-0 h-full">
+                <div className={`p-2 rounded-md ${toneBg} border border-themed shrink-0`}>
+                  <Icon className={`w-4 h-4 ${toneColor}`} />
                 </div>
                 <div className="min-w-0 flex-1">
                   {/* flex-wrap (not justify-between on a single nowrap line):
@@ -2426,7 +2426,7 @@ export default function CampaignDetailPage() {
             <div className="py-5 text-center border border-dashed border-themed rounded-xl">
               <p className="text-sm text-themed-dim">No Facebook pages linked</p>
               <p className="mt-1 mx-auto max-w-xs text-xs text-themed-dim">
-                Facebook connects through a <span className="font-medium">Page you admin</span> — a personal profile won&apos;t work. Sign in as the Page admin, then tick the Page and allow every permission on Meta&apos;s screen.
+                Facebook connects through a <span className="font-medium">Page you admin</span>. A personal profile won&apos;t work. Sign in as the Page admin, then tick the Page and allow every permission on Meta&apos;s screen.
               </p>
               <button onClick={() => startConnect("facebook")} className="mt-2 text-xs text-[var(--link)] hover:text-[var(--color-primary)] transition-colors">Connect Facebook →</button>
             </div>
@@ -2694,10 +2694,10 @@ export default function CampaignDetailPage() {
       <Card className="p-5">
         <div className="flex items-center justify-between mb-5">
           <div className="flex items-center gap-3">
-            <div className="p-2 rounded-xl bg-[color-mix(in_srgb,var(--color-success)_14%,transparent)] border border-[color-mix(in_srgb,var(--color-success)_30%,transparent)]">
-              <DollarSign className="w-5 h-5 text-[var(--color-success)]" />
+            <div className="p-2 rounded-md bg-[var(--surface-hover)] border border-themed">
+              <DollarSign className="w-4 h-4 text-themed-dim" />
             </div>
-            <h2 className="text-base font-semibold text-themed">Revenue Tracking</h2>
+            <h2 className="text-[15px] font-medium tracking-[-0.011em] text-themed">Revenue Tracking</h2>
           </div>
           {brandControlled ? (
             <span className="text-[10px] uppercase tracking-wider px-2 py-1 rounded-md border border-themed text-themed-dim">
@@ -2723,7 +2723,7 @@ export default function CampaignDetailPage() {
                   </p>
                   <p className="text-xs text-themed-dim mt-0.5">
                     {campaign?.archivedAt
-                      ? "No new daily rows and hidden from active surfaces. Past posts & earnings are kept — reactivate anytime."
+                      ? "No new daily rows and hidden from active surfaces. Past posts and earnings are kept. Reactivate anytime."
                       : "Deactivating stops new daily planner rows and hides this campaign from active surfaces. Earnings & past posts stay intact; it's reversible."}
                   </p>
                 </div>
@@ -2811,10 +2811,10 @@ export default function CampaignDetailPage() {
                   t.count > 0 && (
                     <div key={t.tier.views} className="flex justify-between items-center text-sm">
                       <div className="flex items-center gap-2 text-themed-muted">
-                        <span className="text-xs px-2 py-0.5 rounded-md bg-[color-mix(in_srgb,var(--color-success)_14%,transparent)] border border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] text-[var(--color-success)] font-medium">{fmtViews(t.tier.views)}+</span>
+                        <span className="text-xs px-1.5 py-0.5 rounded-sm bg-[var(--surface-hover)] border border-themed text-themed-muted font-medium tabular-nums">{fmtViews(t.tier.views)}+</span>
                         <span>{t.count} video{t.count !== 1 ? "s" : ""} × ${fmt(t.tier.bonus)}</span>
                       </div>
-                      <span className="text-[var(--color-success)] font-medium">${fmt(t.subtotal)}</span>
+                      <span className="text-themed font-medium tabular-nums">${fmt(t.subtotal)}</span>
                     </div>
                   )
                 ))}
@@ -2822,22 +2822,22 @@ export default function CampaignDetailPage() {
                 {tierSummary.cpmTotal > 0 && (
                   <div className="flex justify-between items-center text-sm">
                     <div className="flex items-center gap-2 text-themed-muted">
-                      <span className="text-xs px-2 py-0.5 rounded-md bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] text-[var(--link)] font-medium">CPM</span>
+                      <span className="text-xs px-1.5 py-0.5 rounded-sm bg-[var(--surface-hover)] border border-themed text-themed-muted font-medium">CPM</span>
                       <span>
                         {cpmRateVal !== null && cpmRateVal > 0
                           ? `$${fmt(cpmRateVal)} / ${fmtViews(cpmViewUnitVal)} views`
                           : "tiered rate"}
                       </span>
                     </div>
-                    <span className="text-[var(--link)] font-medium">${fmt(tierSummary.cpmTotal)}</span>
+                    <span className="text-themed font-medium tabular-nums">${fmt(tierSummary.cpmTotal)}</span>
                   </div>
                 )}
               </div>
             )}
 
             <div className="border-t border-themed pt-3 flex justify-between">
-              <span className="font-semibold text-themed-muted">Total Earned</span>
-              <span className="font-bold text-xl text-[var(--color-success)]">${fmt(grandTotal)}</span>
+              <span className="text-[13px] font-medium text-themed-muted">Total Earned</span>
+              <span className="text-xl font-medium tabular-nums text-themed">${fmt(grandTotal)}</span>
             </div>
 
             {/* Retainer — its OWN line, deliberately OUTSIDE the total above.
@@ -3013,7 +3013,7 @@ export default function CampaignDetailPage() {
             {hiddenPostCount > 0 && (
               <span
                 className="ml-1 text-themed-muted"
-                title="This list is at its display limit. The oldest, most overdue posts are shown first — the rest are hidden."
+                title="This list is at its display limit. The oldest, most overdue posts are shown first, and the rest are hidden."
               >
                 · {hiddenPostCount} hidden
               </span>
@@ -3046,11 +3046,11 @@ export default function CampaignDetailPage() {
                 </div>
               </div>
 
-              <div className="space-y-3">
+              <div className="space-y-2">
                 {sortedPosts.length === 0 ? (
-                  <div className="py-16 text-center text-themed-dim border border-dashed border-themed rounded-2xl glass-panel">
-                    <VideoIcon className="w-10 h-10 mx-auto mb-3 text-themed-dim" />
-                    <p>No scheduled posts found.</p>
+                  <div className="py-10 text-center text-themed-dim border border-dashed border-themed rounded-xl surface-secondary">
+                    <VideoIcon className="w-5 h-5 mx-auto mb-2.5 text-themed-dim" />
+                    <p className="text-sm">No scheduled posts found.</p>
                     <Link href="/posts/create" className="inline-block mt-3 text-[var(--link)] hover:text-[var(--color-primary)] text-sm transition-colors">Schedule a post →</Link>
                   </div>
                 ) : (

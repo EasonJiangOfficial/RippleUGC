@@ -489,8 +489,8 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
         className="w-full flex items-center justify-between p-5 hover:bg-[var(--surface-hover)] transition-colors"
       >
         <div className="flex items-center gap-2">
-          <Sparkles className="w-5 h-5 text-[var(--color-warning)]" />
-          <h3 className="text-lg font-semibold text-themed">Video Inspiration</h3>
+          <Sparkles className="w-4 h-4 text-themed-dim" />
+          <h3 className="text-[15px] font-medium tracking-[-0.011em] text-themed">Video Inspiration</h3>
           {sources.length > 0 && (
             <Badge variant="default" className="ml-2">
               {allVideos.length} videos
@@ -601,7 +601,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                 </p>
                 {manualSources.length === 0 ? (
                   <p className="text-xs text-themed/40">
-                    Add a competitor username above — your campaign-mates appear below.
+                    Add a competitor username above. Your campaign-mates appear below.
                   </p>
                 ) : (
                   <div className="flex flex-wrap gap-2">
@@ -636,7 +636,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                     Same-Campaign Creators
                   </p>
                   <p className="text-[10px] text-themed/40">
-                    Auto-synced from campaign members and admin-assigned popular creators — managed by sync, not removable here.
+                    Auto-synced from campaign members and admin-assigned popular creators. Managed by sync, not removable here.
                   </p>
                   <div className="flex flex-wrap gap-2">
                     {visibleCampaign.map((source) =>

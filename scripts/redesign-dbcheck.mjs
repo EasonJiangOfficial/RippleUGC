@@ -1,0 +1,10 @@
+import { PrismaClient } from "@prisma/client";
+const p = new PrismaClient();
+const out = {};
+out.users = await p.user.count();
+out.campaigns = await p.campaign.count();
+out.posts = await p.post.count();
+console.log(JSON.stringify(out));
+console.log(JSON.stringify(await p.campaign.findMany({ take: 5, select: { id: true, name: true, color: true } })));
+console.log(JSON.stringify(await p.user.findMany({ take: 5, select: { id: true, email: true, role: true } })));
+await p.$disconnect();
