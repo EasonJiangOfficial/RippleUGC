@@ -240,3 +240,83 @@ function lab([r, g, b]: RGB): [number, number, number] {
   const t = (v: number) => (v > 0.008856 ? Math.cbrt(v) : 7.787 * v + 16 / 116);
   return [116 * t(Y) - 16, 500 * (t(X) - t(Y)), 200 * (t(Y) - t(Z))];
 }
+
+/**
+ * The categorical series read as DIFFERENT COLOURS, not different darknesses.
+ *
+ * This is the check that was missing while the light theme shipped
+ * --chart-2 #03343c (L* 19.2), --chart-4 #5a3400 (L* 25.7) and --chart-5
+ * #002357 (L* 14.9): three series that rendered as the same near-black
+ * line in a 2px stroke. Everything above stayed green, because:
+ *
+ *   - the 3:1 rule measures a series against the BACKGROUND, and those three
+ *     scored 12.02, 9.73 and 13.60 precisely BECAUSE they were nearly black.
+ *     Background contrast says a line is visible; it says nothing at all
+ *     about whether two lines are telling apart.
+ *   - CIE76 dE counts lightness, so three colours parked at L* 15-26 can be
+ *     26+ dE from each other and still all read as black.
+ *
+ * A categorical palette is separated by HUE at a shared lightness. These
+ * three floors say that, on the axis it actually happens on, and they are
+ * the ones that turn red on the shipped-and-broken values:
+ *
+ *   chroma floor   old light min C* 15.3  -> FAILS 25
+ *   lightness band old light spread 31.7  -> FAILS 20
+ *   chromatic dE   old light min 26.9     -> passed; kept anyway, it is the
+ *                                            right axis and it is a floor.
+ *
+ * Scope is series 1-5, the set a real multi-series chart consumes
+ * (/campaigns/[id] "Engagement over time" draws Views, Likes, Comments,
+ * Shares and Saved). Both themes are held to it: the dark theme already
+ * satisfies all three (C* 30.7, spread 18.1, chromatic dE 31.6) and is the
+ * reference the light theme was rebuilt against.
+ */
+describe("the categorical series are separated by hue, not by darkness", () => {
+  const SERIES = [1, 2, 3, 4, 5] as const;
+  /** A series must be a COLOUR. Below this it is a grey with a tint. */
+  const CHROMA_FLOOR = 25;
+  /** Widest L* spread allowed across the set, in L* units. */
+  const LIGHTNESS_BAND = 20;
+  /** Pairwise distance in the a*b* plane ONLY, with lightness removed. */
+  const CHROMATIC_DE_FLOOR = 25;
+
+  const chroma = (c: RGB) => {
+    const [, a, b] = lab(c);
+    return Math.hypot(a, b);
+  };
+  /** CIE76 dE with the L* term dropped: what is left when a 2px stroke is
+   *  too thin for a lightness difference to register as anything but "dark". */
+  const chromaticDeltaE = (x: RGB, y: RGB) => {
+    const [, a1, b1] = lab(x);
+    const [, a2, b2] = lab(y);
+    return Math.hypot(a1 - a2, b1 - b2);
+  };
+
+  for (const [themeName, theme] of THEMES) {
+    const series = SERIES.map((n) =>
+      hex(theme, `--chart-${n}`, `${themeName} --chart-${n}`)
+    );
+
+    for (const [i, n] of SERIES.entries()) {
+      it(`${themeName} --chart-${n} carries real chroma (C* >= ${CHROMA_FLOOR})`, () => {
+        expect(chroma(series[i])).toBeGreaterThanOrEqual(CHROMA_FLOOR);
+      });
+    }
+
+    it(`${themeName} the series sit in one lightness band (L* spread <= ${LIGHTNESS_BAND})`, () => {
+      const ls = series.map((c) => lab(c)[0]);
+      expect(Math.max(...ls) - Math.min(...ls)).toBeLessThanOrEqual(LIGHTNESS_BAND);
+    });
+
+    it(`${themeName} every pair differs in HUE/CHROMA alone (>= ${CHROMATIC_DE_FLOOR})`, () => {
+      for (let i = 0; i < series.length; i++) {
+        for (let j = i + 1; j < series.length; j++) {
+          expect(
+            chromaticDeltaE(series[i], series[j]),
+            `${themeName} --chart-${SERIES[i]} vs --chart-${SERIES[j]}`
+          ).toBeGreaterThanOrEqual(CHROMATIC_DE_FLOOR);
+        }
+      }
+    });
+  }
+});

@@ -207,35 +207,49 @@
     --link: #1350d6;
 
     /* ── Data-viz palette (dashboard charts) ──────────────
-       FOUR HUES, two lightness steps each. This ramp used to be eight tints
-       of the accent blue; that could not work. One hue yields about five
-       usable steps above the 3:1 non-text floor, so the eighth step landed
-       at 1.75:1 against white — invisible on a white card — and four series
-       pairs sat under 1.35:1 from each other.
+       EIGHT HUES AT ONE LIGHTNESS. A categorical series is told apart by
+       HUE, not by lightness: in a 2px stroke the eye reads "which colour",
+       and a colour that has been darkened until it clears a big contrast
+       number against the card has had its hue taken away.
 
-       Spec §2 "Charts are the one exception" (round-4 ruling) permits this:
-       blue stays the ONLY accent for ACTIONS, but a chart encodes categories
-       rather than signalling where to click, so it may carry extra
-       low-saturation hues. Order is blue, teal, violet, amber.
+       This block previously held four hues at two lightness steps each, and
+       the deep step of teal, amber and blue sat at L* 19.2, 25.7 and 14.9.
+       All three rendered as the same near-black line. They passed every
+       guard: the guard measured each series against the BACKGROUND (12.02,
+       9.73, 13.60) which is the wrong axis for a categorical set, and it
+       measured neighbour ΔE, which counts lightness, so three blacks scored
+       "far apart" while looking identical. Read the guard test for what
+       replaced those checks.
+
+       The four-family structure cannot be rescued in the light theme. Every
+       series must clear 3:1 on white, which caps a light series at about
+       L* 61.6, and the accent pins the other end at L* 46.6. Teal reaches
+       only about C* 30 in that band, so a teal PAIR has nothing but ~15 L*
+       to separate it, which is not enough. The dark theme can keep families
+       because its band is 30 L* wide. Light gets one series per hue instead.
+
+       Order stays deliberately interleaved rather than walking the hue
+       wheel: this is a CATEGORICAL set, so adjacent series must be far
+       apart. Do not "fix" it into ascending order.
        --chart-1 IS --color-primary; the accent still leads the set.
 
-       The ORDER stays deliberately interleaved rather than monotonic: this
-       is a CATEGORICAL set, so adjacent series must be far apart, not one
-       smooth gradient. Do not "fix" it into ascending order.
+       Series 6 and 8 are an emerald and a terracotta, NOT the semantic
+       success/danger pair: --chart-positive/-negative stay green/red
+       because they signal trend direction, and they never share a chart
+       with the categorical ramp. See docs/DESIGN_SYSTEM.md.
 
-       Measured (see the guard test): every series clears 3:1 against
-       #ffffff, --surface and --background; the closest pair in the whole
-       set is 26.6 CIE76 ΔE apart, and no adjacent pair is under 51.
-       --chart-positive/-negative stay green/red: SEMANTIC (trend up/down),
-       not decorative — see docs/DESIGN_SYSTEM.md. */
-    --chart-1: #0a66ed; /* blue mid    — the accent itself, 4.53:1 worst bg */
-    --chart-2: #03343c; /* teal deep   — 12.02:1 */
-    --chart-3: #8046c9; /* violet mid  — 5.15:1 */
-    --chart-4: #5a3400; /* amber deep  — 9.73:1 */
-    --chart-5: #002357; /* blue deep   — 13.60:1 */
-    --chart-6: #0f7d8c; /* teal mid    — 4.33:1 */
-    --chart-7: #4a1a7a; /* violet deep — 10.90:1 */
-    --chart-8: #a86a00; /* amber mid   — 3.97:1, the floor of the set */
+       Measured (see the guard test): L* 46.6 to 56.9, a 10.3 band; every
+       series C* 28.6 or more; every pair 28.8 CIE76 ΔE apart and 28.4 apart
+       in CHROMA ALONE; every series clears 3:1 on #ffffff, --surface and
+       --background. */
+    --chart-1: #0a66ed; /* blue      L* 46.6  C* 79.5  h 291  4.53:1 worst bg */
+    --chart-2: #0e8188; /* teal      L* 49.0  C* 28.6  h 205  4.15:1 */
+    --chart-3: #a46bd3; /* violet    L* 55.2  C* 61.8  h 313  3.33:1 */
+    --chart-4: #a76a0c; /* amber     L* 50.2  C* 57.8  h  72  3.98:1 */
+    --chart-5: #038ecd; /* azure     L* 55.9  C* 42.1  h 258  3.26:1 */
+    --chart-6: #039c69; /* emerald   L* 56.9  C* 50.2  h 160  3.14:1, floor of the set */
+    --chart-7: #c8389e; /* magenta   L* 49.0  C* 69.8  h 340  4.15:1 */
+    --chart-8: #d66039; /* terracotta L* 55.0 C* 62.2  h  45  3.35:1 */
 
     /* Semantic series accents (single-series charts + deltas). */
     --chart-views: #317fff; /* L .62 */
