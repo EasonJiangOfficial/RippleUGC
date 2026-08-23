@@ -159,6 +159,22 @@ describe("an empty chart card collapses", () => {
     expect(container.innerHTML).not.toContain("min-height");
   });
 
+  it("drops an `h-full` row-equaliser that would undo the collapse", () => {
+    const { container } = render(
+      <ChartCard
+        title="Views by creator"
+        icon={DollarSign}
+        height="auto"
+        className="h-full"
+      >
+        <ChartEmpty icon={DollarSign} message="Nothing here" hint="Because." />
+      </ChartCard>,
+    );
+    const card = container.querySelector("[data-chart-collapsed='true']")!;
+    expect(card.className).toContain("self-start");
+    expect(card.className).not.toContain("h-full");
+  });
+
   it("a card with real content keeps its reserved height", () => {
     const { container } = render(
       <ChartCard title="Earnings over time" icon={DollarSign} height={220}>
