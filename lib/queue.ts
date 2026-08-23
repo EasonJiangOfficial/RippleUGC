@@ -616,7 +616,7 @@ export interface InspirationAskJobData {
   corpusEmpty?: boolean;
   /**
    * True when the route DELIBERATELY SKIPPED retrieval because the question is
-   * about the pasted links and nothing else — see `isLinkOnlyAsk`
+   * about the pasted links and nothing else — see `referencesSpecificVideos`
    * (lib/agent/ripple-agent-route.ts).
    *
    * ⚠️ NOT the same as `corpusEmpty`, and the two can never both be true.

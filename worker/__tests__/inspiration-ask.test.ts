@@ -1239,11 +1239,17 @@ describe("worker/inspiration-ask — OpenAI Responses path", () => {
         "https://www.tiktok.com/@a/video/1",
         "https://youtu.be/bad",
       ]);
+      // The failed-link note reaches the MODEL, not only the finished answer.
+      // A referenced ask has no corpus behind it, so a link that could not be
+      // read leaves the model with less evidence than the creator thinks it
+      // has; told nothing, it writes confidently around the gap and the
+      // failure appears as a footnote underneath — which is what "it silently
+      // used something else" feels like. (2026-08-23 owner report.)
       expect(buildAskUserPromptMock).toHaveBeenCalledWith(
         "What do you make of https://www.tiktok.com/@a/video/1 ?",
         [],
         ["[Provided video 1] https://www.tiktok.com/@a/video/1"],
-        undefined,
+        "Note: 1 provided link could not be processed:\n- https://youtu.be/bad — private video",
       );
       expect(askLinksMock.buildLinkNote).toHaveBeenCalledWith(
         [{ url: "https://youtu.be/bad", reason: "private video" }],
@@ -1646,6 +1652,64 @@ describe("worker/inspiration-ask — OpenAI Responses path", () => {
 
       expect(update.data.status).toBe("done");
       expect(update.data.answer).toContain("Note: 1 provided link…");
+    });
+
+    // ─── The un-fetchable reference (2026-08-23) ─────────────────────────
+    // *"A silent fallback is what makes this feel broken."* When the ONLY
+    // referenced video cannot be read, the honest outcome is an answer that
+    // says so and a Sources strip that stays empty — never a quiet slide back
+    // onto the corpus.
+    it("a referenced video that cannot be fetched is REPORTED, never swapped for corpus videos", async () => {
+      featureFlags.INSPIRATION_ASK_DISABLED = false;
+      prismaMock.trendAskQuery.findUnique.mockResolvedValue({
+        id: "ask-dead-link",
+        status: "pending",
+        userId: "user-test",
+      });
+      prismaMock.trendAskQuery.update.mockResolvedValue({});
+      mockOpenAiSuccess("I could not read that video.");
+      askLinksMock.resolveUserVideoLinks.mockResolvedValueOnce({
+        items: [],
+        failures: [{ url: LINK, reason: "private video" }],
+      });
+      askLinksMock.buildLinkNote.mockReturnValueOnce(
+        "Note: 1 provided link could not be processed:\n- " +
+          LINK +
+          " — private video",
+      );
+      askLinksMock.userVideoCitations.mockReturnValueOnce([]);
+      await import("@/worker/inspiration-ask");
+      await capturedWorkerArgs.processor!({
+        id: "job-dead-link",
+        data: {
+          askQueryId: "ask-dead-link",
+          question: "make me a script based on this video " + LINK,
+          context: { citations: [], videoBlocks: [], contextBlocks: [] },
+          videoUrls: [LINK],
+          linkOnly: true,
+        },
+      });
+
+      const [, videoBlocks, userVideoBlocks, contextNote] =
+        buildAskUserPromptMock.mock.calls[0] as unknown as [
+          string,
+          string[],
+          string[],
+          string | undefined,
+        ];
+      // Nothing was read, and nothing was substituted for it.
+      expect(userVideoBlocks).toEqual([]);
+      expect(videoBlocks).toEqual([]);
+      // The model is TOLD, before it writes, that the link failed.
+      expect(contextNote).toContain("could not be processed");
+      expect(contextNote).toContain(askLinkOnlyNoteMock.value);
+
+      const update = prismaMock.trendAskQuery.update.mock.calls[0][0];
+      expect(update.data.status).toBe("done");
+      expect(update.data.answer).toContain("could not be processed");
+      // An empty Sources strip is the truth here. A citation would claim a
+      // source the answer never read.
+      expect(update.data.citations).toEqual([]);
     });
 
     it("a NORMAL retrieved ask never has its citations touched by the worker", async () => {
