@@ -1,6 +1,22 @@
 /**
  * lib/agent/ripple-agent-route.ts — WHICH BRAIN ANSWERS THIS QUESTION.
  *
+ * ═══ THIS IS NOW THE FALLBACK, NOT THE DECISION-MAKER ══════════════════════
+ * `classifyRippleAgentRoute` below is a hand-maintained keyword allowlist, and
+ * the owner ruled that shape out on 2026-08-20: *"there shoudlnt be a specific
+ * wording, it should just understand what I want in any wording"*. The live
+ * decision is made by a model — POST /api/agent/route-intent, prompt and
+ * parser in ./ripple-agent-llm-route.ts — and this function runs only when
+ * that call is unavailable, too slow, or unsure.
+ *
+ * It is kept, rather than deleted, precisely BECAUSE of the cost asymmetry
+ * spelled out below: something must decide when the classifier cannot, and
+ * that something has to be deterministic, synchronous, and biased to the cheap
+ * path. Every rule here still earns its place on those terms. What must NOT
+ * happen is new patterns being bolted on to cover phrasings the model already
+ * reads — that is the design the owner rejected, re-entering through the
+ * fallback.
+ *
  * ═══ ONE BOT TO THE USER, TWO PATHS UNDERNEATH ══════════════════════════════
  * The help bot and the inspiration research bot are now a single "Ripple
  * agent" in the UI. They are NOT a single engine, and merging them into one
@@ -81,7 +97,22 @@ const HELP_FRAME_PATTERNS: readonly RegExp[] = [
   // essay. `ask-intent.ts#isAskStopWord` solves the same problem the same way,
   // for the same reason.
   /\bwhy (is|isn'?t|are|aren'?t|do|don'?t|does|doesn'?t|did|didn'?t|can|can'?t|cant|won'?t|wont)\b/i,
-  /\b(can|could|should) (i|we|you)\b/i,
+  // ⚠️ `i|we` ONLY — "can YOU" is deliberately absent, and that asymmetry is
+  // the whole point. "Can I schedule a post?" is a capability question about
+  // the product: genuine help. "Can you find 7 viral videos and add them to my
+  // planner?" is addressed to the AGENT — it is an imperative wearing a
+  // question mark, the politest possible way to give an instruction. Reading
+  // the second as a how-to is how the owner's request for seven videos came
+  // back as an essay telling them to go and click through the Inspiration page
+  // themselves (2026-08-20), while the tool that does exactly that
+  // (`propose_planner_rows`) sat one routing step away, unreached.
+  //
+  // Genuine support phrased at the agent ("can you tell me why my post
+  // failed?", "can you help me reset my password?") is still caught — by the
+  // troubleshooting and account-admin frames below, which match on `failed`
+  // and `password`/`reset my` rather than on the polite opener. Those frames,
+  // not this one, are what keeps a broken-post report on the fast path.
+  /\b(can|could|should) (i|we)\b/i,
   /\bdo i (need|have to)\b/i,
   /\bis there a way\b/i,
   /\b(best|easiest|fastest|right) way\b/i,

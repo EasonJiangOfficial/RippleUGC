@@ -43,6 +43,7 @@ import {
   classifyRippleAgentRoute,
   isLinkOnlyAsk,
   type RippleAgentAccess,
+  type RippleAgentRoute,
 } from "@/lib/agent/ripple-agent-route";
 // PURE and client-safe, same module and same reason as the router above: the
 // worker hands the proposal id back INSIDE the answer text (there is no column
@@ -720,9 +721,14 @@ export function AskPanel({
    * ═══ THE ROUTER. ONE BOT TO THE USER, TWO PATHS UNDERNEATH ════════════════
    *
    * Everything the creator types (and every chip and command) comes through
-   * here, and `classifyRippleAgentRoute` decides which engine answers: the fast
-   * help stream or the queued research job. See lib/agent/ripple-agent-route.ts
-   * for the rule and for why the ambiguous case resolves FAST.
+   * here, and `resolveRoute` decides which engine answers: the fast help
+   * stream or the queued research job. That decision is made by a model now
+   * (POST /api/agent/route-intent — see lib/agent/ripple-agent-llm-route.ts for
+   * the owner ruling that replaced the keyword list), with
+   * `classifyRippleAgentRoute` kept as the deterministic fallback for every
+   * case where the model is unavailable, too slow, or unsure. See
+   * lib/agent/ripple-agent-route.ts for that fallback's rule and for why the
+   * ambiguous case resolves FAST.
    *
    * The two paths were never merged into one engine, and merging them would be
    * the regression: the research path is a queued background job with an
@@ -738,11 +744,56 @@ export function AskPanel({
   async function submit(question: string) {
     const trimmed = question.trim();
     if (!trimmed || busy) return;
-    if (!canResearch || classifyRippleAgentRoute(trimmed) === "help") {
+    // No research entitlement means there is nothing to decide and no reason
+    // to spend a provider call deciding it — help is the only engine this
+    // creator has. Keeping this check FIRST is also what stops the classifier
+    // becoming a way for a non-Max account to probe the research path.
+    if (!canResearch) {
+      await submitHelp(trimmed);
+      return;
+    }
+    if ((await resolveRoute(trimmed)) === "help") {
       await submitHelp(trimmed);
       return;
     }
     await submitResearch(trimmed);
+  }
+
+  /**
+   * Ask the model-backed classifier which engine should answer, and fall back
+   * to the pure keyword classifier whenever it has nothing to say.
+   *
+   * ⚠️ The fallback is not a formality — it is the floor the whole design
+   * rests on. `POST /api/agent/route-intent` answers `{decision: null}` for
+   * every failure it can have (provider down, rate limit, timeout, unreadable
+   * completion, low confidence), so this function's `?? classify...` branch is
+   * the ordinary path whenever Groq is unavailable, not an error case. Nothing
+   * user-visible changes when it fires except routing accuracy, which is
+   * exactly the pre-existing behaviour.
+   *
+   * A thrown fetch (offline, aborted navigation) resolves the same way, which
+   * is why the catch swallows rather than reporting: a routing decision the
+   * creator never asked for must never become an error message they have to
+   * read.
+   */
+  async function resolveRoute(trimmed: string): Promise<RippleAgentRoute> {
+    try {
+      const res = await fetch("/api/agent/route-intent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: trimmed }),
+      });
+      if (res.ok) {
+        const body = (await res.json()) as {
+          decision?: { route?: RippleAgentRoute } | null;
+        };
+        const route = body.decision?.route;
+        if (route === "help" || route === "research") return route;
+      }
+    } catch {
+      // Deliberately silent — see the docblock.
+    }
+    return classifyRippleAgentRoute(trimmed);
   }
 
   /**
