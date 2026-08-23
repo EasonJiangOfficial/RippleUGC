@@ -117,7 +117,7 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
       <div className="mb-4 flex items-center gap-3 border-b border-themed pb-4">
         <Link2 className="h-5 w-5 text-[var(--color-primary)]" />
         <div>
-          <h2 className="text-base font-semibold text-themed">
+          <h2 className="text-body-sm text-themed">
             Shareable invite link
           </h2>
           <p className="text-xs text-themed-muted">
@@ -175,7 +175,7 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
                 <button
                   type="button"
                   onClick={() => copy(link)}
-                  className="rounded-lg p-1.5 text-themed-muted transition-colors hover:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] hover:text-[var(--color-primary)]"
+                  className="rounded-lg p-1.5 text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed-muted hover:text-themed"
                   title="Copy link"
                   aria-label="Copy link"
                 >

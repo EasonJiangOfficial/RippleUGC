@@ -261,7 +261,7 @@ export default function AdminCostsPerUserSection() {
   return (
     <div className="rounded-xl border border-themed bg-[var(--surface)] p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 className="text-sm font-semibold text-themed uppercase tracking-wider">
+        <h3 className="text-caption text-themed uppercase tracking-wider">
           Per-User Usage &amp; Cost
         </h3>
         {/* Each label stays glued to its own control when the row wraps —

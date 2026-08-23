@@ -143,7 +143,7 @@ export function EscalationInbox(props: EscalationInboxProps) {
         <div className="flex items-center gap-2.5">
           <AlertTriangle className="h-5 w-5 text-[var(--color-primary)]" />
           <div>
-            <h2 className="text-base font-semibold text-themed">Escalations</h2>
+            <h2 className="text-body-sm text-themed">Escalations</h2>
             <p className="text-xs text-themed-muted">
               {isAdmin
                 ? "Editing jobs that need Ripple to step in."

@@ -335,8 +335,8 @@ export default function CourseBuilderPage({
   return (
     <div className="mx-auto max-w-4xl px-5 py-8">
       <header className="mb-6 flex items-center gap-2">
-        <Icon className="h-6 w-6 text-[var(--color-primary)]" />
-        <h1 className="text-2xl font-semibold text-themed">{copy.title}</h1>
+        <Icon className="h-6 w-6 text-themed-dim" />
+        <h1 className="text-heading-3 text-themed">{copy.title}</h1>
       </header>
 
       <div className="mb-8 flex gap-2 rounded-xl surface-card p-4">
@@ -437,7 +437,7 @@ function CourseCard({
   return (
     <section className="rounded-2xl surface-card p-5">
       <div className="flex items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold text-themed">{course.title}</h2>
+        <h2 className="text-body-sm text-themed">{course.title}</h2>
         <div className="flex items-center gap-2">
           <button
             onClick={async () => {
@@ -717,7 +717,7 @@ function ModuleBlock({
             className="group flex min-w-0 flex-1 items-center gap-1.5 text-left"
             title="Edit section"
           >
-            <h3 className="truncate text-sm font-semibold text-themed group-hover:underline">
+            <h3 className="truncate text-caption text-themed group-hover:underline">
               {mod.title}
             </h3>
             <Pencil className="h-3 w-3 shrink-0 text-themed-dim opacity-0 group-hover:opacity-100" />

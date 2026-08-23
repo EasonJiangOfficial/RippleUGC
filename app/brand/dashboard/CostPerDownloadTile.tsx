@@ -171,7 +171,7 @@ export function CostPerDownloadTile({ window }: CostPerDownloadTileProps) {
             >
               <Download className="h-[18px] w-[18px]" />
             </span>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
+            <p className="text-micro uppercase text-themed-dim">
               Cost per download
             </p>
           </div>

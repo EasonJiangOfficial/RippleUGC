@@ -101,7 +101,7 @@ export function VaApprovalQueue() {
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6">
       <header className="mb-5">
-        <h1 className="text-xl font-semibold text-themed">Approvals</h1>
+        <h1 className="text-body-sm text-themed">Approvals</h1>
         <p className="mt-1 text-sm text-themed-muted">
           Review each day&apos;s cut from your creators. Approving schedules the
           post; needs-changes sends it back to the editor. For brand-sponsored

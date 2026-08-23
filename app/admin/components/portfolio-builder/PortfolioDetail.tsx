@@ -149,7 +149,7 @@ export default function PortfolioDetail({
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-lg font-semibold text-themed">{data.slug}</h2>
+            <h2 className="text-body-sm text-themed">{data.slug}</h2>
             <p className="text-sm text-themed-muted">{data.email}</p>
           </div>
           <span className="rounded-full surface-secondary px-3 py-1 text-xs font-medium text-themed">
@@ -203,8 +203,8 @@ export default function PortfolioDetail({
 
       {/* Live Claude Code build log */}
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
-        <h3 className="mb-3 flex items-center gap-2 text-sm font-medium uppercase tracking-wide text-themed-muted">
-          <Sparkles className="h-4 w-4 text-[var(--color-primary)]" />
+        <h3 className="mb-3 flex items-center gap-2 text-caption uppercase tracking-wide text-themed-muted">
+          <Sparkles className="h-4 w-4 text-themed-dim" />
           Claude Code: live build log
         </h3>
         <LiveLogStream
@@ -217,8 +217,8 @@ export default function PortfolioDetail({
 
       {/* Admin regenerate — unlimited */}
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
-        <h3 className="flex items-center gap-2 text-sm font-medium text-themed">
-          <Sparkles className="h-4 w-4 text-[var(--color-primary)]" />
+        <h3 className="flex items-center gap-2 text-caption text-themed">
+          <Sparkles className="h-4 w-4 text-themed-dim" />
           Edit &amp; regenerate (admin, unlimited)
         </h3>
         <p className="mt-1 text-xs text-themed-dim">
@@ -265,7 +265,7 @@ export default function PortfolioDetail({
 
       {/* Revision / job history */}
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
-        <h3 className="mb-3 text-sm font-medium uppercase tracking-wide text-themed-muted">
+        <h3 className="mb-3 text-caption uppercase tracking-wide text-themed-muted">
           Revision history
         </h3>
         <div className="space-y-2">
@@ -280,7 +280,7 @@ export default function PortfolioDetail({
 
       {/* Brief */}
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
-        <h3 className="mb-3 text-sm font-medium uppercase tracking-wide text-themed-muted">
+        <h3 className="mb-3 text-caption uppercase tracking-wide text-themed-muted">
           Brief
         </h3>
         <pre className="max-h-96 overflow-auto rounded-lg bg-[var(--surface-secondary)] p-3 text-xs text-themed-muted">
@@ -389,8 +389,8 @@ function OwnerCard({
 
   return (
     <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
-      <h3 className="flex items-center gap-2 text-sm font-medium text-themed">
-        <UserRound className="h-4 w-4 text-[var(--color-primary)]" />
+      <h3 className="flex items-center gap-2 text-caption text-themed">
+        <UserRound className="h-4 w-4 text-themed-dim" />
         Account owner
       </h3>
       <p className="mt-1 text-xs text-themed-dim">

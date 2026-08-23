@@ -78,8 +78,8 @@ export function CommunityLeaderboard({
   return (
     <GlassCard className="p-0 overflow-hidden">
       <div className="px-5 py-4 border-b border-themed flex items-center gap-3">
-        <Trophy className="w-4 h-4 text-[var(--color-warning)]" />
-        <h3 className="text-sm font-semibold text-themed">{title}</h3>
+        <Trophy className="w-4 h-4 text-themed-dim" />
+        <h3 className="text-caption text-themed">{title}</h3>
         <div className="ml-auto flex items-center gap-1 rounded-lg surface-secondary p-0.5">
           {WINDOWS.map((w) => (
             <button

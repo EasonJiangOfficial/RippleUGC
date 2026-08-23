@@ -319,7 +319,7 @@ export default function BrandCreatorDetailPage({
               </div>
             )}
             <div>
-              <h1 className="text-2xl font-bold tracking-tight text-themed">
+              <h1 className="text-heading-3 text-themed">
                 {creator.name ?? creator.email}
               </h1>
               <p className="mt-1 text-sm text-themed-muted">
@@ -477,7 +477,7 @@ export default function BrandCreatorDetailPage({
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
           <Video className="h-5 w-5 text-[var(--color-success)] shrink-0" />
           <div className="min-w-0">
-            <h2 className="text-base font-semibold text-themed">Videos</h2>
+            <h2 className="text-body-sm text-themed">Videos</h2>
             <p className="text-xs text-themed-dim">
               Every video on {creator.name ?? "this creator"}&apos;s connected
               accounts: match cross-platform copies, set custom pay, and mark

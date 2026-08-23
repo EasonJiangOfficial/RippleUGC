@@ -92,7 +92,7 @@ export default function InvoiceTable({
                       title={invoice.status === "ISSUING" ? "Issuing…" : "Download PDF"}
                       onClick={() => onDownload(invoice)}
                       disabled={invoice.status === "VOID" || invoice.status === "ISSUING" || busy}
-                      className="p-1.5 rounded-lg hover:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] text-[var(--color-primary)] transition-colors disabled:opacity-30"
+                      className="p-1.5 rounded-lg hover:bg-[var(--surface-hover)] text-themed-muted hover:text-themed transition-colors disabled:opacity-30"
                     >
                       <Download className="w-3.5 h-3.5" />
                     </button>
@@ -101,7 +101,7 @@ export default function InvoiceTable({
                         title="Edit"
                         onClick={() => onEdit(invoice)}
                         disabled={busy}
-                        className="p-1.5 rounded-lg hover:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] text-[var(--color-primary)] transition-colors disabled:opacity-30"
+                        className="p-1.5 rounded-lg hover:bg-[var(--surface-hover)] text-themed-muted hover:text-themed transition-colors disabled:opacity-30"
                       >
                         <FileEdit className="w-3.5 h-3.5" />
                       </button>

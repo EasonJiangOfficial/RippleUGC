@@ -359,7 +359,7 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
         <div className="mb-6 flex items-center gap-3 border-b border-themed pb-4">
           <UserCog className="h-5 w-5 text-[var(--color-primary)]" />
           <div>
-            <h2 className="text-base font-semibold text-themed">
+            <h2 className="text-body-sm text-themed">
               Leadership team
             </h2>
             <p className="text-xs text-themed-muted">

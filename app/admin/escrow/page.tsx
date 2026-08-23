@@ -118,7 +118,7 @@ export default function AdminEscrowOverviewPage() {
     <div className="mx-auto max-w-6xl px-4 py-8">
       <div className="mb-6 flex items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-themed">Escrow</h1>
+          <h1 className="text-heading-3 text-themed">Escrow</h1>
           <p className="mt-1 text-sm text-themed-muted">
             Fund-first brand escrow — balances, rollout, and ledger activity across every brand.
           </p>
@@ -150,7 +150,7 @@ export default function AdminEscrowOverviewPage() {
         <div className="space-y-8">
           {/* ── Brands table ─────────────────────────────────────────── */}
           <section>
-            <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-themed-dim">
+            <h2 className="mb-2 text-caption uppercase tracking-wide text-themed-dim">
               Brands ({data.brands.length})
             </h2>
             <div className="overflow-x-auto rounded-xl border border-themed">
@@ -235,7 +235,7 @@ export default function AdminEscrowOverviewPage() {
 
           {/* ── Proposal queue (H12) ────────────────────────────────── */}
           <section>
-            <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-themed-dim">
+            <h2 className="mb-2 text-caption uppercase tracking-wide text-themed-dim">
               Pending proposals ({data.proposals.length})
             </h2>
             <ProposalQueue
@@ -247,7 +247,7 @@ export default function AdminEscrowOverviewPage() {
 
           {/* ── Held cycles ──────────────────────────────────────────── */}
           <section>
-            <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-themed-dim">
+            <h2 className="mb-2 text-caption uppercase tracking-wide text-themed-dim">
               Held cycles
             </h2>
             <div className="rounded-xl border border-themed p-4 text-sm text-themed-dim">
@@ -264,7 +264,7 @@ export default function AdminEscrowOverviewPage() {
 
           {/* ── Recent ledger activity (all brands) ─────────────────── */}
           <section>
-            <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-themed-dim">
+            <h2 className="mb-2 text-caption uppercase tracking-wide text-themed-dim">
               Recent ledger activity
             </h2>
             <div className="overflow-x-auto rounded-xl border border-themed">

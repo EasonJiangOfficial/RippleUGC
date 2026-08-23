@@ -362,7 +362,7 @@ export default function AdminCostsTab() {
           <div key={cat} className="rounded-xl border border-themed bg-[var(--surface)] p-5">
             <div className="flex items-center gap-2 mb-4">
               <Icon className="w-4 h-4 text-themed-muted" />
-              <h3 className="text-sm font-semibold text-themed uppercase tracking-wider">
+              <h3 className="text-caption text-themed uppercase tracking-wider">
                 {categoryLabels[cat] ?? cat}
               </h3>
             </div>

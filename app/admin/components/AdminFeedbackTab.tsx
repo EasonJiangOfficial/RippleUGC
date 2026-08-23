@@ -147,17 +147,26 @@ export default function AdminFeedbackTab() {
       {summary && (
         <div className="surface-card p-0 overflow-hidden">
           <div className="grid grid-cols-5 divide-x divide-[var(--glass-border)]">
+            {/* Only "Open" earns a tone, and only when there IS something
+                open: five differently-coloured zeroes read as five states in
+                play on an empty queue. Everything else is neutral ink (§6). */}
             {[
-              { label: "Total", value: summary.total, color: "text-themed" },
-              { label: "Open", value: summary.open, color: "text-[var(--color-warning)]" },
-              { label: "Acknowledged", value: summary.acknowledged, color: "text-[var(--color-primary)]" },
-              { label: "Resolved", value: summary.resolved, color: "text-[var(--color-success)]" },
-              { label: "Dismissed", value: summary.dismissed, color: "text-themed-muted" },
+              { label: "Total", value: summary.total, tone: null },
+              { label: "Open", value: summary.open, tone: "text-[var(--color-warning)]" },
+              { label: "Acknowledged", value: summary.acknowledged, tone: null },
+              { label: "Resolved", value: summary.resolved, tone: null },
+              { label: "Dismissed", value: summary.dismissed, tone: null },
             ].map((stat) => (
               <div key={stat.label} className="flex items-center gap-3 p-4">
                 <div>
-                  <p className="text-xs text-themed-dim">{stat.label}</p>
-                  <p className={`text-lg font-semibold font-mono tabular-nums ${stat.color}`}>{stat.value}</p>
+                  <p className="text-label text-themed-dim">{stat.label}</p>
+                  <p
+                    className={`nums text-body-sm ${
+                      stat.tone && stat.value > 0 ? stat.tone : "text-themed"
+                    }`}
+                  >
+                    {stat.value}
+                  </p>
                 </div>
               </div>
             ))}
@@ -172,10 +181,12 @@ export default function AdminFeedbackTab() {
             key={f}
             type="button"
             onClick={() => { setFilter(f); setPage(1); loadFeedback(f, 1); }}
-            className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+            /* A filter chip is a selection, not the view's action: the
+               selected one is the raised neutral rung (§6). */
+            className={`text-control min-h-[28px] rounded-md px-2.5 transition-colors duration-state ease-state ${
               filter === f
-                ? "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]"
-                : "text-themed-muted hover:text-themed"
+                ? "border border-themed bg-[var(--surface-secondary)] text-themed"
+                : "border border-transparent text-themed-muted hover:text-themed"
             }`}
           >
             {f || "All"}

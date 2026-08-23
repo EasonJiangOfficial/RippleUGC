@@ -339,7 +339,7 @@ export default function OrgResourcesPage() {
     <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
       <div className="mb-8 flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
+          <h1 className="flex items-center gap-2 text-heading-3">
             <FolderOpen className="h-6 w-6" />
             Resources
           </h1>

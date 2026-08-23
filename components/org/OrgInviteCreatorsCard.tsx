@@ -321,8 +321,8 @@ export function OrgInviteCreatorsCard({
       {/* Invite creators — code + link + email */}
       <GlassCard>
         <div className="mb-6 flex items-center gap-3 border-b border-themed pb-4">
-          <UserPlus className="h-5 w-5 text-[var(--color-primary)]" />
-          <h2 className="text-base font-semibold text-themed">
+          <UserPlus className="h-4 w-4 text-themed-dim" />
+          <h2 className="text-body-sm text-themed">
             Invite creators
           </h2>
         </div>
@@ -440,8 +440,8 @@ export function OrgInviteCreatorsCard({
       {/* Sent invites — the brand side had NO way to see a pending invite. */}
       <GlassCard>
         <div className="mb-6 flex items-center gap-3 border-b border-themed pb-4">
-          <Users className="h-5 w-5 text-[var(--color-primary)]" />
-          <h2 className="text-base font-semibold text-themed">Invites</h2>
+          <Users className="h-4 w-4 text-themed-dim" />
+          <h2 className="text-body-sm text-themed">Invites</h2>
         </div>
 
         {loading ? (

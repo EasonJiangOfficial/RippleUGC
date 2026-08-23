@@ -171,7 +171,7 @@ export function EditorManager({
     <div className="space-y-6">
       {!hideHeader && (
         <div>
-          <h1 className="text-2xl font-bold text-themed">Video editors</h1>
+          <h1 className="text-heading-3 text-themed">Video editors</h1>
           <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
             Invite an editor and assign the students whose editing videos they
             work on. An editor only ever sees their assigned students&apos;
@@ -180,7 +180,7 @@ export function EditorManager({
         </div>
       )}
       {hideHeader && (
-        <h2 className="text-sm font-semibold text-themed">
+        <h2 className="text-caption text-themed">
           Student assignments
         </h2>
       )}
@@ -194,7 +194,7 @@ export function EditorManager({
       {/* Invite — hidden when folded onto the unified team page. */}
       {!hideInvite && (
         <GlassCard className="space-y-3">
-          <h2 className="flex items-center gap-1.5 text-sm font-semibold text-themed">
+          <h2 className="flex items-center gap-1.5 text-caption text-themed">
             <UserPlus className="h-4 w-4" /> Invite an editor
           </h2>
           <form onSubmit={inviteEditor} className="flex flex-col gap-2 sm:flex-row">
@@ -226,7 +226,7 @@ export function EditorManager({
 
       {!hidePreferences && studentsWithPreference.length > 0 ? (
         <GlassCard className="space-y-3">
-          <h2 className="text-sm font-semibold text-themed">
+          <h2 className="text-caption text-themed">
             Student editor preferences
           </h2>
           <p className="text-xs text-[var(--glass-text-muted)]">

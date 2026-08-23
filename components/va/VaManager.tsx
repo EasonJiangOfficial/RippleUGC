@@ -167,7 +167,7 @@ export function VaManager({
     <div className="space-y-6">
       {!hideHeader && (
         <div>
-          <h1 className="text-2xl font-bold text-themed">Virtual assistants</h1>
+          <h1 className="text-heading-3 text-themed">Virtual assistants</h1>
           <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
             Invite a VA and assign the creators whose posting &amp; warmup
             schedules they manage. A VA only ever sees their assigned creators,
@@ -176,7 +176,7 @@ export function VaManager({
         </div>
       )}
       {hideHeader && (
-        <h2 className="text-sm font-semibold text-themed">
+        <h2 className="text-caption text-themed">
           Creator assignments
         </h2>
       )}
@@ -190,7 +190,7 @@ export function VaManager({
       {/* Invite — hidden when folded onto the unified team page. */}
       {!hideInvite && (
         <GlassCard className="space-y-3">
-          <h2 className="flex items-center gap-1.5 text-sm font-semibold text-themed">
+          <h2 className="flex items-center gap-1.5 text-caption text-themed">
             <UserPlus className="h-4 w-4" /> Invite a VA
           </h2>
           <form onSubmit={inviteVa} className="flex flex-col gap-2 sm:flex-row">

@@ -91,7 +91,7 @@ export default function EditorOnboardingPage() {
             className="mx-auto mb-3 h-8 w-8 text-[var(--color-success)]"
             aria-hidden="true"
           />
-          <h1 className="text-lg font-semibold text-themed">
+          <h1 className="text-body-sm text-themed">
             You are all set
           </h1>
           <p className="mt-2 text-sm text-themed-muted">
@@ -107,7 +107,7 @@ export default function EditorOnboardingPage() {
 
   return (
     <div className="mx-auto w-full max-w-2xl px-4 py-10">
-      <h1 className="text-xl font-semibold text-themed">
+      <h1 className="text-body-sm text-themed">
         Before your first job
       </h1>
       <p className="mt-2 text-sm text-themed-muted">
@@ -125,7 +125,7 @@ export default function EditorOnboardingPage() {
                 {index + 1}
               </span>
               <div>
-                <h2 className="text-sm font-medium text-themed">{step.title}</h2>
+                <h2 className="text-caption text-themed">{step.title}</h2>
                 <p className="mt-1 text-sm leading-relaxed text-themed-muted">
                   {step.body}
                 </p>

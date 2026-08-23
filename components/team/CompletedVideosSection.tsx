@@ -46,7 +46,7 @@ export interface CompletedVideosSectionProps {
 export function CompletedVideosSection({ posts, onSelect }: CompletedVideosSectionProps) {
   return (
     <div className="space-y-4">
-      <h2 className="text-lg font-semibold text-themed">Completed videos</h2>
+      <h2 className="text-body-sm text-themed">Completed videos</h2>
       {posts.length === 0 ? (
         <GlassCard className="py-10 text-center text-sm text-[var(--glass-text-muted)]">
           No completed videos in this period yet.

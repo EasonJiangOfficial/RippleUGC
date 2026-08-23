@@ -199,7 +199,7 @@ export default function InvoiceFormModal({ brands, initial, onClose, onSaved }: 
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
       <Card className="w-full max-w-3xl max-h-[90vh] overflow-y-auto p-6">
         <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-semibold text-themed">{isEdit ? "Edit invoice" : "New invoice"}</h3>
+          <h3 className="text-body-sm text-themed">{isEdit ? "Edit invoice" : "New invoice"}</h3>
           <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-[var(--surface-hover)] text-themed-muted">
             <X className="w-4 h-4" />
           </button>

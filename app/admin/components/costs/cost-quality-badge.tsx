@@ -26,19 +26,29 @@ const QUALITY_LABEL: Record<CostDataQuality, string> = {
   unavailable: "N/A",
 };
 
-// text/bg pairs tuned for AA contrast against BOTH --surface (light: near-white,
-// dark: near-black) — solid opaque text colors (not translucent) on a
-// low-alpha tint background, matching the existing badge idiom in
-// AdminCostsTab.tsx (e.g. bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]).
+/**
+ * RIPPLE x LINEAR redesign: this badge used five hues (green, teal, blue,
+ * amber, purple) for five labels, which spent the semantic green on "this
+ * number is exact" and the ACTION blue on "this number is derived". The
+ * contract the cost-dashboard doc actually asks for is a TRUST ladder, not a
+ * category legend, and there are three rungs on it:
+ *
+ *   exact      the provider metered it        neutral - this is the norm
+ *   estimated  a quantity or a share is a guess   --color-warning
+ *   none       no historical source exists       faint neutral
+ *
+ * The four estimate labels stay individually readable because the LABEL says
+ * which kind it is ("Metered est.", "Derived", "Snapshot est.", "Allocated
+ * est."); the colour only has to carry how much to trust the figure. Every
+ * value is a token, so both themes flip together.
+ */
 const QUALITY_CLASSES: Record<CostDataQuality, string> = {
-  metered: "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]",
-  // Teal — visibly distinct from the solid-green "Metered" so an estimate never
-  // reads as an exact figure; AA-legible on both --surface themes.
-  "metered-estimate": "bg-[var(--surface-hover)] text-themed-muted",
-  "derived-retained-data": "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]",
+  metered: "bg-[var(--surface-hover)] text-themed",
+  "metered-estimate": "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]",
+  "derived-retained-data": "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]",
   "snapshot-estimate": "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]",
-  "allocated-estimate": "bg-[var(--surface-hover)] text-themed-muted",
-  unavailable: "bg-[var(--surface-secondary)] text-themed-dim",
+  "allocated-estimate": "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]",
+  unavailable: "bg-[var(--surface-hover)] text-themed-dim",
 };
 
 const QUALITY_TITLE: Record<CostDataQuality, string> = {
@@ -54,7 +64,7 @@ const QUALITY_TITLE: Record<CostDataQuality, string> = {
 export function CostQualityBadge({ quality }: { quality: CostDataQuality }) {
   return (
     <span
-      className={`inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none ${QUALITY_CLASSES[quality]}`}
+      className={`text-micro inline-flex items-center rounded-sm px-1.5 py-0.5 leading-none ${QUALITY_CLASSES[quality]}`}
       title={QUALITY_TITLE[quality]}
     >
       {QUALITY_LABEL[quality]}

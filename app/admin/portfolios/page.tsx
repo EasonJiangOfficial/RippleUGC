@@ -85,7 +85,7 @@ export default function AdminPortfoliosPage() {
   return (
     <main className="mx-auto max-w-5xl px-6 py-10">
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Portfolios</h1>
+        <h1 className="text-heading-3">Portfolios</h1>
         <button
           type="button"
           onClick={load}

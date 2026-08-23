@@ -121,7 +121,7 @@ function SettingsGroup({
           <Icon className={`h-4 w-4 ${iconColor}`} />
         </span>
         <div>
-          <h3 className="text-base font-semibold text-themed">{title}</h3>
+          <h3 className="text-body-sm text-themed">{title}</h3>
           {hint && <p className="text-xs text-themed-muted">{hint}</p>}
         </div>
       </div>
@@ -259,7 +259,7 @@ function AdminReferralsAnalyticsSection() {
 
       {data && data.topReferrers.length > 0 && (
         <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
-          <h3 className="mb-4 flex items-center gap-2 text-sm font-medium text-themed-muted">
+          <h3 className="mb-4 flex items-center gap-2 text-caption text-themed-muted">
             <Users className="h-4 w-4" />
             Top referrers
           </h3>

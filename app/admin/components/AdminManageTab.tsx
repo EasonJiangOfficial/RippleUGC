@@ -165,8 +165,8 @@ export default function AdminManageTab({
           <>
             {brandsOnly.length > 0 && (
               <Card className="p-5">
-                <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
-                  <Building2 className="w-5 h-5 text-themed-dim" />
+                <h2 className="text-body-sm text-themed mb-4 flex items-center gap-2">
+                  <Building2 className="h-4 w-4 text-themed-dim" />
                   Brands ({brandsOnly.length})
                 </h2>
                 <div className="space-y-3">{brandsOnly.map(renderRow)}</div>
@@ -175,8 +175,8 @@ export default function AdminManageTab({
 
             {communities.length > 0 && (
               <Card className="p-5">
-                <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
-                  <Users2 className="w-5 h-5 text-themed-dim" />
+                <h2 className="text-body-sm text-themed mb-4 flex items-center gap-2">
+                  <Users2 className="h-4 w-4 text-themed-dim" />
                   Communities ({communities.length})
                 </h2>
                 <div className="space-y-3">{communities.map(renderRow)}</div>
@@ -189,8 +189,8 @@ export default function AdminManageTab({
       {/* ── Creator List ──────────────────────────────────────── */}
       {stats && stats.posts.topUsers.length > 0 && (
         <Card className="p-5">
-          <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
-            <Users className="w-5 h-5 text-themed-dim" />
+          <h2 className="text-body-sm text-themed mb-4 flex items-center gap-2">
+            <Users className="h-4 w-4 text-themed-dim" />
             Creators ({stats.posts.allUsers.length})
           </h2>
           <div className="space-y-2">

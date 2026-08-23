@@ -76,7 +76,7 @@ export function CreatorEditorRoster({
             <div className="flex items-center gap-2.5">
               <Scissors className="h-5 w-5 text-[var(--color-primary)]" />
               <div>
-                <h2 className="text-base font-semibold text-themed">
+                <h2 className="text-body-sm text-themed">
                   Your editors
                 </h2>
                 {org.orgName ? (

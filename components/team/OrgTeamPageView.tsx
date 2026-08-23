@@ -191,9 +191,9 @@ export function OrgTeamPageView({ orgKind }: { orgKind: OrgKind }) {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-themed">
+        <h1 className="text-heading-3 text-themed">
           {copy.title}{" "}
-          <span className="font-display italic text-[var(--color-primary)]">
+          <span className="text-themed-muted">
             {copy.accent}
           </span>
         </h1>

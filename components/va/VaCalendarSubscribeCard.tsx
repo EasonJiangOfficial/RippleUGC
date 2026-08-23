@@ -59,8 +59,8 @@ export function VaCalendarSubscribeCard() {
   return (
     <GlassCard className="space-y-3">
       <div className="flex items-center gap-2">
-        <CalendarPlus className="h-5 w-5 text-[var(--color-primary)]" />
-        <h2 className="text-sm font-semibold text-themed">Sync to your calendar</h2>
+        <CalendarPlus className="h-4 w-4 text-themed-dim" />
+        <h2 className="text-caption text-themed">Sync to your calendar</h2>
       </div>
       <p className="text-xs text-[var(--glass-text-muted)]">
         Subscribe once and every warmup block appears in Google or Apple Calendar,

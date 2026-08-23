@@ -395,13 +395,23 @@ interface OverviewTileProps {
   cardKey?: string;
 }
 
-/** One Overview tile — styled after the HeroKpiRow cards (accent hairline,
- *  icon chip, big tabular number) so the dashboard hierarchy is unchanged. */
+/**
+ * One Overview tile.
+ *
+ * RIPPLE x LINEAR redesign: this carried THREE decorative devices per tile —
+ * a 3px coloured bar across the top, a blurred coloured glow blob behind the
+ * corner, and a tinted icon chip — and each tile picked a DIFFERENT hue, so
+ * the community band opened on four blues and a green. Spec §5 has no glows,
+ * §6 keeps chromatic fill for the one action on the view, and §8 removes
+ * ornament that carries nothing. A KPI's identity is its label and its number.
+ *
+ * `accent` stays in the props because five call sites pass it and it still
+ * names the series each tile belongs to; it no longer paints chrome.
+ */
 function OverviewTile({
   label,
   value,
   icon: Icon,
-  accent,
   index,
   delta,
   caption,
@@ -419,53 +429,27 @@ function OverviewTile({
       }}
       data-testid="overview-tile"
       data-dashboard-card={cardKey}
-      className="chart-card relative flex flex-col overflow-hidden p-5 sm:p-6"
+      className="chart-card relative flex flex-col overflow-hidden p-4 sm:p-5"
     >
-      <span
-        aria-hidden
-        className="absolute inset-x-0 top-0 h-[3px]"
-        style={{ background: accent }}
-      />
-      <span
-        aria-hidden
-        className="pointer-events-none absolute -right-10 -top-10 h-28 w-28 rounded-full opacity-[0.10] blur-2xl"
-        style={{ background: accent }}
-      />
-
-      <div className="flex items-start justify-between">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
-          {label}
-        </p>
-        <span
-          aria-hidden
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
-          style={{
-            background: `color-mix(in srgb, ${accent} 14%, transparent)`,
-            color: accent,
-          }}
-        >
-          <Icon className="h-[18px] w-[18px]" />
-        </span>
+      <div className="flex items-start justify-between gap-2">
+        <p className="text-micro uppercase text-themed-muted">{label}</p>
+        <Icon className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
       </div>
 
-      <p className="nums mt-3 text-[34px] font-bold leading-none tracking-tight text-themed">
-        {value}
-      </p>
+      <p className="nums text-heading-2 mt-2.5 text-themed">{value}</p>
 
       {children}
 
-      <div className="mt-3 flex items-center gap-2">
+      <div className="mt-2.5 flex items-center gap-2">
         {delta ? (
           <>
             <DeltaPill direction={delta.direction} deltaPct={delta.deltaPct} />
-            <span className="text-[11px] font-medium text-themed-dim">
+            <span className="text-label text-themed-dim">
               {delta.deltaPct === null ? "new this period" : caption}
             </span>
           </>
         ) : (
-          <span className="text-[11px] font-medium text-themed-dim">
-            {caption}
-          </span>
+          <span className="text-label text-themed-dim">{caption}</span>
         )}
       </div>
     </motion.div>
@@ -627,17 +611,13 @@ export function BrandOverviewSection({
     <section className="space-y-4">
       {/* Heading + range selector (reference: "Overview" row with the
           All Time · Current Cycle ▾ · Custom control on the right). */}
+      {/* The blue rule and the blue eyebrow beside it were two more chromatic
+          marks on a page that already had one per tile. A section label is
+          not an action (§6): it is a micro caps line in dim ink. */}
       <div className="flex flex-wrap items-center gap-3">
-        <span
-          aria-hidden
-          className="h-8 w-1 rounded-full"
-          style={{ background: "var(--color-primary)" }}
-        />
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--color-primary)]">
-            Overview
-          </p>
-          <h2 className="text-xl font-bold leading-tight tracking-tight text-themed">
+          <p className="text-micro uppercase text-themed-dim">Overview</p>
+          <h2 className="text-body-sm text-themed">
             {isCommunity ? "Community at a glance" : "Campaign at a glance"}
           </h2>
         </div>
@@ -686,7 +666,7 @@ export function BrandOverviewSection({
             <div
               key={i}
               data-testid="overview-skeleton"
-              className="chart-card skeleton-shimmer h-[172px]"
+              className="chart-card skeleton-shimmer h-[150px]"
             />
           ))}
         </div>

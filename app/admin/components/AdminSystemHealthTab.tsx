@@ -538,8 +538,8 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
       {/* Error RATE over time */}
       <Card className="p-5">
         <div className="flex items-center gap-2 mb-4">
-          <Activity className="h-4 w-4 text-[var(--color-danger)]" />
-          <h3 className="text-sm font-semibold text-themed">Error rate</h3>
+          <Activity className="h-4 w-4 text-themed-dim" />
+          <h3 className="text-caption text-themed">Error rate</h3>
           <span className="text-[11px] text-themed-dim">occurrences / hour</span>
         </div>
         {rateHasData ? (
@@ -594,7 +594,7 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
       <Card className="p-5">
         <div className="flex items-center gap-2 mb-4">
           <BarChart3 className="h-4 w-4 text-themed-dim" />
-          <h3 className="text-sm font-semibold text-themed">Error areas</h3>
+          <h3 className="text-caption text-themed">Error areas</h3>
           <span className="text-[11px] text-themed-dim">by source · click to filter the feed</span>
         </div>
         {topSources.length > 0 ? (
@@ -640,7 +640,7 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
         <div className="flex items-center justify-between gap-2 mb-4 flex-wrap">
           <div className="flex items-center gap-2">
             <Layers className="h-4 w-4 text-themed-dim" />
-            <h3 className="text-sm font-semibold text-themed">Error types</h3>
+            <h3 className="text-caption text-themed">Error types</h3>
             <span className="text-[11px] text-themed-dim">click a row to drill into the feed</span>
           </div>
           <button
@@ -1200,8 +1200,8 @@ export default function AdminSystemHealthTab() {
       <Card className="p-5">
         <div className="flex items-start justify-between gap-3 mb-4 flex-wrap">
           <div>
-            <h2 className="text-base font-semibold text-themed flex items-center gap-2">
-              <AlertOctagon className="h-4 w-4 text-[var(--color-danger)]" />
+            <h2 className="text-body-sm text-themed flex items-center gap-2">
+              <AlertOctagon className="h-4 w-4 text-themed-dim" />
               System Health
             </h2>
             <p className="text-xs text-themed-muted mt-1">
@@ -1415,8 +1415,8 @@ export default function AdminSystemHealthTab() {
 
       {/* ── Feedback (merged from the retired standalone Feedback tab) ─── */}
       <div className="border-t border-[var(--glass-border)] pt-6 mt-2">
-        <h2 className="text-base font-semibold text-themed flex items-center gap-2 mb-4">
-          <MessageSquare className="h-4 w-4 text-[var(--color-primary)]" />
+        <h2 className="text-body-sm text-themed flex items-center gap-2 mb-4">
+          <MessageSquare className="h-4 w-4 text-themed-dim" />
           Feedback
         </h2>
         <AdminFeedbackTab />

@@ -232,16 +232,21 @@ interface ChartCardProps {
 }
 
 /**
- * The titled card shell every visual sits in. A tinted icon chip (driven by the
- * shared `--chart-*` palette), title + subtitle, then a fixed- or auto-height
- * body. Uses the elevated `.chart-card` surface so the analytics grid reads as
- * deliberate. Staggered fade/slide-in on mount via `delay`.
+ * The titled card shell every visual sits in: a small neutral glyph, title +
+ * subtitle, then a fixed- or auto-height body on the `.chart-card` surface.
+ *
+ * RIPPLE x LINEAR redesign: the glyph used to sit on a 32px plate tinted with
+ * the card's own `--chart-*` accent, so a 16-card analytics grid opened with
+ * sixteen coloured squares before a single data point was read. Spec §8
+ * removes ornament that carries nothing; the glyph itself stays because it
+ * genuinely helps pick a card out of the grid. `accent` remains in the props
+ * (call sites pass it, and it still names the card's series) but no longer
+ * paints chrome.
  */
 export function ChartCard({
   title,
   subtitle,
   icon: Icon,
-  accent = "var(--chart-1)",
   action,
   height = 240,
   delay = 0,
@@ -257,24 +262,13 @@ export function ChartCard({
       className={className}
       data-dashboard-card={cardKey}
     >
-      <div className="chart-card h-full flex flex-col p-5 sm:p-6">
-        <div className="mb-5 flex items-center gap-3 shrink-0">
-          <span
-            aria-hidden
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
-            style={{
-              background: `color-mix(in srgb, ${accent} 14%, transparent)`,
-              color: accent,
-            }}
-          >
-            <Icon className="h-[18px] w-[18px]" />
-          </span>
+      <div className="chart-card flex h-full flex-col p-4 sm:p-5">
+        <div className="mb-4 flex shrink-0 items-center gap-2">
+          <Icon className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
           <div className="min-w-0">
-            <h3 className="truncate text-[15px] font-semibold tracking-tight text-themed">
-              {title}
-            </h3>
+            <h3 className="text-body-sm truncate text-themed">{title}</h3>
             {subtitle && (
-              <p className="mt-0.5 truncate text-xs text-themed-dim">
+              <p className="text-label mt-0.5 truncate text-themed-dim">
                 {subtitle}
               </p>
             )}

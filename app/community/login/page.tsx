@@ -148,7 +148,7 @@ export default function CommunityLoginPage() {
             <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)]">
               <ShieldCheck size={20} className="text-[var(--color-primary)]" />
             </div>
-            <h1 className="text-2xl font-bold tracking-tight text-themed">
+            <h1 className="text-heading-3 text-themed">
               Enter your code
             </h1>
             <p className="mt-1.5 text-sm text-themed-muted">
@@ -219,7 +219,7 @@ export default function CommunityLoginPage() {
       ) : (
         <>
           <div className="mb-5 text-center">
-            <h1 className="text-2xl font-bold tracking-tight text-themed">
+            <h1 className="text-heading-3 text-themed">
               Welcome back
             </h1>
             <p className="mt-1.5 text-sm text-themed-muted">

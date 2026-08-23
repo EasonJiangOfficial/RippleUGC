@@ -184,7 +184,7 @@ export default function BrandLibrarySection() {
         <>
           {/* Add a brand */}
           <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
-            <h3 className="text-sm font-medium text-themed">
+            <h3 className="text-caption text-themed">
               Add a brand logo
             </h3>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -320,7 +320,7 @@ export default function BrandLibrarySection() {
 
       {tab === "review" && (
         <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
-          <h3 className="text-sm font-medium text-themed">
+          <h3 className="text-caption text-themed">
             User-submitted brands awaiting review
           </h3>
           <p className="mt-1 text-xs text-themed-dim">

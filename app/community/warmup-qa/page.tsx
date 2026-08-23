@@ -144,7 +144,7 @@ export default function WarmupQaPage() {
       <header className="flex items-center gap-3">
         <Flame className="h-6 w-6 text-[var(--color-warning)]" />
         <div>
-          <h1 className="text-xl font-semibold">Warmup QA</h1>
+          <h1 className="text-body-sm">Warmup QA</h1>
           <p className="text-sm text-[var(--muted-foreground)]">
             Review the daily warmup your VAs completed.
           </p>

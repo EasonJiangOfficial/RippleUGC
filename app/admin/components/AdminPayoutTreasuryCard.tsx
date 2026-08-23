@@ -240,7 +240,7 @@ export default function AdminPayoutTreasuryCard() {
           <Landmark className="h-4 w-4 text-[var(--color-success)]" />
         </span>
         <div>
-          <h3 className="text-base font-semibold text-themed">Payout treasury</h3>
+          <h3 className="text-body-sm text-themed">Payout treasury</h3>
           <p className="text-xs text-themed-muted">
             Ripple&apos;s own Wise and PayPal accounts — used to pay creators
             out of escrow, not a brand&apos;s connected credentials.

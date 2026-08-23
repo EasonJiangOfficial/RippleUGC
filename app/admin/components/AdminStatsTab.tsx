@@ -208,22 +208,26 @@ export default function AdminStatsTab({
       {/* Section header with range toggle */}
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-xl font-bold text-themed flex items-center gap-2">
-            <Zap className="w-5 h-5 text-[var(--color-primary)]" />
+          <h2 className="text-body-sm text-themed flex items-center gap-2">
+            <Zap className="h-4 w-4 text-themed-dim" />
             Service &amp; API Usage
           </h2>
           <p className="text-sm text-themed-muted mt-1">
             Infrastructure costs, API calls, and growth metrics
           </p>
         </div>
-        <div className="flex items-center gap-1 rounded-lg surface-secondary border border-themed p-1">
+        {/* A range picker is not the view's primary action, so its selected
+            state is the raised neutral rung, not a second filled blue (§6).
+            Track on rung 1, selected pill on rung 2, so it elevates in BOTH
+            themes. */}
+        <div className="flex items-center gap-1 rounded-md border border-themed bg-[var(--surface)] p-1">
           {(["7", "30", "90"] as const).map((range) => (
             <button
               key={range}
               onClick={() => onSetUsageRange(range)}
-              className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
+              className={`text-control min-h-[28px] rounded-sm px-2.5 transition-colors duration-state ease-state ${
                 usageRange === range
-                  ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
+                  ? "bg-[var(--surface-secondary)] text-themed ring-1 ring-[var(--glass-border)]"
                   : "text-themed-muted hover:text-themed"
               }`}
             >
@@ -250,23 +254,22 @@ export default function AdminStatsTab({
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: i * 0.05 }}
                 >
-                  <div className="rounded-xl border border-themed bg-[var(--surface)] flex items-center gap-5 p-5">
-                    <div
-                      className={`rounded-xl p-3 ${card.iconBg} text-themed border border-themed`}
-                    >
-                      <Icon className="h-6 w-6" />
-                    </div>
-                    <div>
-                      <p className="text-sm font-medium text-themed-muted">
+                  {/* The 48px tinted icon plate is gone (§8: nothing
+                      decorative that carries no information) and the figure
+                      leaves the mono face for Inter with tabular figures —
+                      §3 keeps mono for IDs and technical metadata, and a
+                      dollar total at 24px in mono reads like a terminal. */}
+                  <div className="flex flex-col gap-2 rounded-xl border border-themed bg-[var(--surface)] p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-micro uppercase text-themed-muted">
                         {card.title}
                       </p>
-                      <p className="mt-0.5 text-2xl font-bold tracking-tight text-themed font-mono tabular-nums">
-                        {card.value}
-                      </p>
-                      <p className="text-xs text-themed-dim mt-0.5">
-                        {card.detail}
-                      </p>
+                      <Icon className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
                     </div>
+                    <p className="nums text-heading-3 leading-none text-themed">
+                      {card.value}
+                    </p>
+                    <p className="text-label text-themed-dim">{card.detail}</p>
                   </div>
                 </motion.div>
               );
@@ -281,10 +284,10 @@ export default function AdminStatsTab({
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.3 }}
             >
-              <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
-                <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-                  <Activity className="text-[var(--color-primary)] h-5 w-5" />
-                  <h3 className="text-lg font-semibold text-themed">
+              <div className="rounded-xl border border-themed bg-[var(--surface)] p-5">
+                <div className="mb-4 flex items-center gap-2 border-b border-themed pb-3">
+                  <Activity className="text-themed-dim h-4 w-4" />
+                  <h3 className="text-body-sm text-themed">
                     Usage Over Time
                   </h3>
                 </div>
@@ -344,10 +347,10 @@ export default function AdminStatsTab({
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.35 }}
             >
-              <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
-                <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-                  <BarChart3 className="text-[var(--color-warning)] h-5 w-5" />
-                  <h3 className="text-lg font-semibold text-themed">
+              <div className="rounded-xl border border-themed bg-[var(--surface)] p-5">
+                <div className="mb-4 flex items-center gap-2 border-b border-themed pb-3">
+                  <BarChart3 className="text-themed-dim h-4 w-4" />
+                  <h3 className="text-body-sm text-themed">
                     Platform Breakdown
                   </h3>
                   <span className="text-xs text-themed-dim ml-auto">
@@ -369,7 +372,7 @@ export default function AdminStatsTab({
                           axisLine={{ stroke: "var(--glass-border)" }}
                         />
                         <Tooltip contentStyle={chartTooltipStyle} />
-                        <Bar dataKey="posts" fill="var(--chart-5)" radius={[6, 6, 0, 0]} name="Posts" />
+                        <Bar dataKey="posts" fill="var(--chart-1)" radius={[4, 4, 0, 0]} name="Posts" />
                       </BarChart>
                     </ResponsiveContainer>
                     <div className={`grid gap-4 mt-4 pt-4 border-t border-themed ${
@@ -380,14 +383,14 @@ export default function AdminStatsTab({
                           <Instagram className="h-4 w-4 text-[var(--color-primary)]" />
                           <span className="text-xs text-themed-muted">Instagram</span>
                         </div>
-                        <p className="text-xl font-bold text-themed font-mono tabular-nums">{usageData.apiCalls.instagram}</p>
+                        <p className="nums text-body-lg text-themed">{usageData.apiCalls.instagram}</p>
                       </div>
                       <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
                         <div className="flex items-center justify-center gap-2 mb-1">
                           <TikTokIcon className="h-4 w-4 text-themed" />
                           <span className="text-xs text-themed-muted">TikTok</span>
                         </div>
-                        <p className="text-xl font-bold text-themed font-mono tabular-nums">{usageData.apiCalls.tiktok}</p>
+                        <p className="nums text-body-lg text-themed">{usageData.apiCalls.tiktok}</p>
                       </div>
                       {(usageData.apiCalls.youtube ?? 0) > 0 && (
                         <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
@@ -395,7 +398,7 @@ export default function AdminStatsTab({
                             <YouTubeIcon className="h-4 w-4 text-[var(--color-danger)]" />
                             <span className="text-xs text-themed-muted">YouTube</span>
                           </div>
-                          <p className="text-xl font-bold text-themed font-mono tabular-nums">{usageData.apiCalls.youtube ?? 0}</p>
+                          <p className="nums text-body-lg text-themed">{usageData.apiCalls.youtube ?? 0}</p>
                         </div>
                       )}
                     </div>
@@ -415,20 +418,20 @@ export default function AdminStatsTab({
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.4 }}
           >
-            <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
-              <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-                <Users className="text-[var(--color-success)] h-5 w-5" />
-                <h3 className="text-lg font-semibold text-themed">
+            <div className="rounded-xl border border-themed bg-[var(--surface)] p-5">
+              <div className="mb-4 flex items-center gap-2 border-b border-themed pb-3">
+                <Users className="text-themed-dim h-4 w-4" />
+                <h3 className="text-body-sm text-themed">
                   User Growth
                 </h3>
                 <div className="ml-auto flex items-center gap-4">
                   <div className="rounded-lg surface-secondary border border-themed px-3 py-1.5">
                     <span className="text-xs text-themed-dim">Active 7d: </span>
-                    <span className="text-sm font-bold text-themed font-mono tabular-nums">{usageData.activeUsers.last7d}</span>
+                    <span className="nums text-caption text-themed">{usageData.activeUsers.last7d}</span>
                   </div>
                   <div className="rounded-lg surface-secondary border border-themed px-3 py-1.5">
                     <span className="text-xs text-themed-dim">Active 30d: </span>
-                    <span className="text-sm font-bold text-themed font-mono tabular-nums">{usageData.activeUsers.last30d}</span>
+                    <span className="nums text-caption text-themed">{usageData.activeUsers.last30d}</span>
                   </div>
                 </div>
               </div>
@@ -499,17 +502,17 @@ export default function AdminStatsTab({
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.45 }}
           >
-            <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
-              <div className="flex items-center gap-3 mb-4 pb-4 border-b border-themed">
-                <Database className="text-[var(--color-primary)] h-5 w-5" />
-                <h3 className="text-lg font-semibold text-themed">
+            <div className="rounded-xl border border-themed bg-[var(--surface)] p-5">
+              <div className="mb-4 flex items-center gap-2 border-b border-themed pb-3">
+                <Database className="text-themed-dim h-4 w-4" />
+                <h3 className="text-body-sm text-themed">
                   Database Breakdown
                 </h3>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                 {Object.entries(usageData.services.database.breakdown).map(([table, count]) => (
                   <div key={table} className="rounded-xl surface-secondary border border-themed p-3 text-center">
-                    <p className="text-lg font-bold text-themed font-mono tabular-nums">{count.toLocaleString()}</p>
+                    <p className="nums text-body-sm text-themed">{count.toLocaleString()}</p>
                     <p className="text-xs text-themed-dim mt-0.5 capitalize">{table}</p>
                   </div>
                 ))}
@@ -526,8 +529,8 @@ export default function AdminStatsTab({
       <div className="border-t border-themed pt-6">
         <div className="flex items-center justify-between mb-4">
           <div>
-            <h2 className="text-xl font-bold text-themed flex items-center gap-2">
-              <Server className="w-5 h-5 text-[var(--color-primary)]" />
+            <h2 className="text-body-sm text-themed flex items-center gap-2">
+              <Server className="h-4 w-4 text-themed-dim" />
               Worker Services
             </h2>
             <p className="text-sm text-themed-muted mt-1">
@@ -604,7 +607,7 @@ export default function AdminStatsTab({
                 className="rounded-xl border border-themed surface-secondary p-4 space-y-2"
               >
                 <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-themed">{meta.label}</h3>
+                  <h3 className="text-caption text-themed">{meta.label}</h3>
                   <span className={`inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full ${statusBg} ${statusColor}`}>
                     <span className={`w-1.5 h-1.5 rounded-full ${statusColor.replace("text-", "bg-")}`} />
                     {statusLabel}
@@ -652,8 +655,8 @@ export default function AdminStatsTab({
 
       {/* Divider */}
       <div className="border-t border-themed pt-4">
-        <h2 className="text-xl font-bold text-themed flex items-center gap-2 mb-2">
-          <BarChart3 className="w-5 h-5 text-[var(--color-primary)]" />
+        <h2 className="text-body-sm text-themed flex items-center gap-2 mb-2">
+          <BarChart3 className="h-4 w-4 text-themed-dim" />
           Platform Analytics
         </h2>
         <p className="text-sm text-themed-muted">Detailed user, post, and engagement data</p>
@@ -667,8 +670,8 @@ export default function AdminStatsTab({
         <>
           {/* User Analytics */}
           <div>
-            <h2 className="text-lg font-semibold text-themed mb-3 flex items-center gap-2">
-              <Users className="w-5 h-5 text-[var(--color-primary)]" />
+            <h2 className="text-body-sm text-themed mb-3 flex items-center gap-2">
+              <Users className="h-4 w-4 text-themed-dim" />
               User Analytics
             </h2>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -695,8 +698,8 @@ export default function AdminStatsTab({
                 transition={{ delay: 0.5 }}
                 className="mt-4"
               >
-                <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
-                  <h3 className="text-sm font-medium text-themed-muted mb-3">
+                <div className="rounded-xl border border-themed bg-[var(--surface)] p-5">
+                  <h3 className="text-caption text-themed-muted mb-3">
                     Signups (last 30 days)
                   </h3>
                   <div className="flex items-end gap-1 h-24">
@@ -727,8 +730,8 @@ export default function AdminStatsTab({
 
           {/* Posting Analytics */}
           <div>
-            <h2 className="text-lg font-semibold text-themed mb-3 flex items-center gap-2">
-              <Send className="w-5 h-5 text-[var(--color-primary)]" />
+            <h2 className="text-body-sm text-themed mb-3 flex items-center gap-2">
+              <Send className="h-4 w-4 text-themed-dim" />
               Posting Analytics
             </h2>
             <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
@@ -768,8 +771,8 @@ export default function AdminStatsTab({
                 transition={{ delay: 0.55 }}
                 className="mt-4"
               >
-                <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
-                  <h3 className="text-sm font-medium text-themed-muted mb-3">
+                <div className="rounded-xl border border-themed bg-[var(--surface)] p-5">
+                  <h3 className="text-caption text-themed-muted mb-3">
                     Top 10 Most Active Users
                   </h3>
                   <div className="space-y-2">
@@ -820,8 +823,8 @@ export default function AdminStatsTab({
 
           {/* Bot Analytics */}
           <div>
-            <h2 className="text-lg font-semibold text-themed mb-3 flex items-center gap-2">
-              <Bot className="w-5 h-5 text-[var(--color-success)]" />
+            <h2 className="text-body-sm text-themed mb-3 flex items-center gap-2">
+              <Bot className="h-4 w-4 text-themed-dim" />
               Engagement Bot
             </h2>
             <div className="grid grid-cols-3 gap-4">
@@ -833,8 +836,8 @@ export default function AdminStatsTab({
 
           {/* Revenue */}
           <div>
-            <h2 className="text-lg font-semibold text-themed mb-3 flex items-center gap-2">
-              <DollarSign className="w-5 h-5 text-[var(--color-warning)]" />
+            <h2 className="text-body-sm text-themed mb-3 flex items-center gap-2">
+              <DollarSign className="h-4 w-4 text-themed-dim" />
               Revenue
             </h2>
             <div className="grid grid-cols-2 gap-4">
@@ -845,8 +848,8 @@ export default function AdminStatsTab({
 
           {/* Brand Analytics */}
           <div>
-            <h2 className="text-lg font-semibold text-themed mb-3 flex items-center gap-2">
-              <Building2 className="w-5 h-5 text-[var(--color-primary)]" />
+            <h2 className="text-body-sm text-themed mb-3 flex items-center gap-2">
+              <Building2 className="h-4 w-4 text-themed-dim" />
               Brand Analytics
             </h2>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -869,8 +872,8 @@ export default function AdminStatsTab({
                 transition={{ delay: 0.6 }}
                 className="mt-4"
               >
-                <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
-                  <h3 className="text-sm font-medium text-themed-muted mb-3">Brands</h3>
+                <div className="rounded-xl border border-themed bg-[var(--surface)] p-5">
+                  <h3 className="text-caption text-themed-muted mb-3">Brands</h3>
                   <div className="space-y-3">
                     {stats.brands.brandList.map((b) => (
                       <div key={b.id} className="border border-themed rounded-lg p-3">
@@ -910,8 +913,8 @@ export default function AdminStatsTab({
           {/* Inspiration / Public Creators */}
           <div>
             <div className="flex items-center justify-between mb-3">
-              <h2 className="text-lg font-semibold text-themed flex items-center gap-2">
-                <Sparkles className="w-5 h-5 text-[var(--color-warning)]" />
+              <h2 className="text-body-sm text-themed flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-themed-dim" />
                 Public Creators (Inspiration)
               </h2>
               <button
@@ -936,7 +939,7 @@ export default function AdminStatsTab({
 
             {/* Add Creator Form */}
             <div className="rounded-xl border border-themed bg-[var(--surface)] p-6 mb-4">
-              <h3 className="text-sm font-medium text-themed-muted mb-3">Add Public Creator</h3>
+              <h3 className="text-caption text-themed-muted mb-3">Add Public Creator</h3>
               <div className="flex items-center gap-3">
                 {/* Platform toggle */}
                 <div className="flex rounded-lg overflow-hidden border border-themed">

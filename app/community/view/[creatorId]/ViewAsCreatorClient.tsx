@@ -128,7 +128,7 @@ export function ViewAsCreatorClient({ creatorId }: { creatorId: string }) {
           >
             <ArrowLeft className="w-4 h-4" /> Members
           </Link>
-          <h1 className="text-2xl font-bold text-themed">
+          <h1 className="text-heading-3 text-themed">
             Viewing as {status?.name ?? "creator"}
           </h1>
           <p className="mt-1 text-sm text-themed-muted">
@@ -151,7 +151,7 @@ export function ViewAsCreatorClient({ creatorId }: { creatorId: string }) {
       {/* Active campaigns */}
       {data.campaigns.length > 0 && (
         <GlassCard className="p-6">
-          <h2 className="text-lg font-semibold text-themed mb-4">Campaigns</h2>
+          <h2 className="text-body-sm text-themed mb-4">Campaigns</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {data.campaigns.map((c) => (
               <div
@@ -174,7 +174,7 @@ export function ViewAsCreatorClient({ creatorId }: { creatorId: string }) {
 
       {/* Recent posts */}
       <GlassCard className="p-6">
-        <h2 className="text-lg font-semibold text-themed mb-4">Recent posts</h2>
+        <h2 className="text-body-sm text-themed mb-4">Recent posts</h2>
         {data.recentPosts.length === 0 ? (
           <p className="text-sm text-themed-muted">No posts yet.</p>
         ) : (

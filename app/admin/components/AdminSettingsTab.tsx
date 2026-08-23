@@ -70,7 +70,7 @@ function SettingsGroup({
           <Icon className={`h-4 w-4 ${iconColor}`} />
         </span>
         <div>
-          <h3 className="text-base font-semibold text-themed">{title}</h3>
+          <h3 className="text-body-sm text-themed">{title}</h3>
           {hint && <p className="text-xs text-themed-muted">{hint}</p>}
         </div>
       </div>
@@ -306,7 +306,7 @@ function BrandBillingSettingsGroup({
                 setEditingPrice(true);
               }}
               aria-label="Edit seat price"
-              className="p-1.5 rounded-lg hover:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] text-[var(--color-primary)] transition-colors"
+              className="p-1.5 rounded-lg hover:bg-[var(--surface-hover)] text-themed-muted hover:text-themed transition-colors"
             >
               <Pencil className="w-3.5 h-3.5" />
             </button>
@@ -359,7 +359,7 @@ function BrandBillingSettingsGroup({
                 setEditingCalendly(true);
               }}
               aria-label="Edit Calendly URL"
-              className="p-1.5 rounded-lg hover:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] text-[var(--color-primary)] transition-colors"
+              className="p-1.5 rounded-lg hover:bg-[var(--surface-hover)] text-themed-muted hover:text-themed transition-colors"
             >
               <Pencil className="w-3.5 h-3.5" />
             </button>

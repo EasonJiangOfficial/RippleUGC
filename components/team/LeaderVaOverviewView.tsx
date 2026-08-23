@@ -145,7 +145,7 @@ export function LeaderVaOverviewView({
         className="flex flex-wrap items-center justify-between gap-4"
       >
         {hideHeader && (
-          <h2 className="text-sm font-semibold text-themed">VA activity</h2>
+          <h2 className="text-caption text-themed">VA activity</h2>
         )}
         {!hideHeader && (
           <div>
@@ -156,7 +156,7 @@ export function LeaderVaOverviewView({
               {" / "}
               <span className="text-themed">VA overview</span>
             </p>
-            <h1 className="mt-1 text-2xl font-bold text-themed">VA overview</h1>
+            <h1 className="mt-1 text-heading-3 text-themed">VA overview</h1>
             <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
               Warmup throughput and assigned creators for every VA.
             </p>

@@ -305,14 +305,16 @@ export function StatCard({
   color?: StatCardColor;
   suffix?: string;
 }) {
+  // A status tint on a ZERO is a false alarm: "Open Critical 0" rendered a red
+  // glyph, so the strip read as five live problems on a healthy platform.
+  // Colour is earned by a non-zero count; everything else is neutral ink.
+  const live = typeof value === "number" ? value > 0 : Boolean(value);
+  const iconTone = (live && STATUS_ICON[color]) || "text-themed-dim";
   return (
     <Card className="flex flex-col gap-3 p-4">
       <div className="flex items-center justify-between gap-2">
         <span className="text-micro uppercase text-themed-muted">{label}</span>
-        <Icon
-          className={`h-3.5 w-3.5 shrink-0 ${STATUS_ICON[color] ?? "text-themed-dim"}`}
-          aria-hidden
-        />
+        <Icon className={`h-3.5 w-3.5 shrink-0 ${iconTone}`} aria-hidden />
       </div>
       <p className="nums text-heading-3 leading-none text-themed">
         {value}

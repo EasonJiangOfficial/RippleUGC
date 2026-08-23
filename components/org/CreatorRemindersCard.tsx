@@ -186,7 +186,7 @@ export function CreatorRemindersCard({
     <div className="surface-card p-6" data-testid="creator-reminders-card">
       <div className="mb-1 flex items-center gap-2">
         <BellRing className="h-4 w-4 text-[var(--color-primary)]" aria-hidden="true" />
-        <h2 className="text-base font-semibold text-themed">Reminders</h2>
+        <h2 className="text-body-sm text-themed">Reminders</h2>
       </div>
       <p className="mb-4 text-sm text-themed-muted">
         Notes to check in on this person, on a date you choose. They show up on

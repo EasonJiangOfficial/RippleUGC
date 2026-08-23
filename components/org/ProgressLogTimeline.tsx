@@ -171,7 +171,7 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
 
   return (
     <div className="surface-card p-6">
-      <h2 className="mb-1 text-base font-semibold text-themed">Progress log</h2>
+      <h2 className="mb-1 text-body-sm text-themed">Progress log</h2>
       <p className="mb-4 text-sm text-themed-muted">
         A dated journal — the creator&apos;s own daily check-ins, plus any
         notes you add.

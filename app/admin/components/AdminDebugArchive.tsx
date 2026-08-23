@@ -51,7 +51,7 @@ export default function AdminDebugArchive() {
       className="space-y-4"
     >
       <Card className="p-5">
-        <h2 className="text-base font-semibold text-themed flex items-center gap-2">
+        <h2 className="text-body-sm text-themed flex items-center gap-2">
           <Bug className="h-4 w-4" />
           Debug Request Archive
         </h2>

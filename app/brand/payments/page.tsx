@@ -1644,9 +1644,9 @@ export default function BrandCreatorPaymentsPage() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-themed">
+          <h1 className="text-heading-3 text-themed">
             Creator{" "}
-            <span className="font-display italic text-[var(--color-primary)]">
+            <span className="text-themed-muted">
               payments
             </span>
           </h1>
@@ -1748,7 +1748,7 @@ export default function BrandCreatorPaymentsPage() {
             <GlassCard className="p-4">
               <div className="flex items-center gap-2 mb-4 pb-3 border-b border-themed">
                 <Calendar className="h-4 w-4 text-themed-muted" />
-                <h2 className="text-base font-semibold text-themed">Pay Cycle</h2>
+                <h2 className="text-body-sm text-themed">Pay Cycle</h2>
               </div>
               <div className="space-y-3">
                 <div>
@@ -1855,8 +1855,8 @@ export default function BrandCreatorPaymentsPage() {
             {/* Payment Structure */}
             <GlassCard className="p-4">
               <div className="flex items-center gap-2 mb-4 pb-3 border-b border-themed">
-                <DollarSign className="h-4 w-4 text-[var(--color-warning)]" />
-                <h2 className="text-base font-semibold text-themed">
+                <DollarSign className="h-4 w-4 text-themed-dim" />
+                <h2 className="text-body-sm text-themed">
                   Payment Structure
                 </h2>
               </div>
@@ -2518,8 +2518,8 @@ export default function BrandCreatorPaymentsPage() {
         >
           {paymentsError && payments.length === 0 ? (
             <GlassCard className="max-w-md text-center mx-auto">
-              <AlertOctagon className="mx-auto h-12 w-12 text-[var(--color-danger)] mb-4" />
-              <h2 className="text-xl font-semibold mb-2 text-themed">
+              <AlertOctagon className="mx-auto h-12 w-12 text-themed-dim mb-4" />
+              <h2 className="text-body-sm mb-2 text-themed">
                 Error Loading Payments
               </h2>
               <p className="text-themed-muted mb-4">{paymentsError}</p>
@@ -2531,8 +2531,8 @@ export default function BrandCreatorPaymentsPage() {
           ) : (
             <GlassCard>
               <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-                <DollarSign className="text-[var(--color-primary)] h-5 w-5" />
-                <h2 className="text-base font-semibold text-themed">
+                <DollarSign className="text-themed-dim h-4 w-4" />
+                <h2 className="text-body-sm text-themed">
                   All Payments
                 </h2>
                 <Badge variant="glass" className="ml-auto">

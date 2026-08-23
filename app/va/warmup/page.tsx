@@ -147,8 +147,8 @@ export default function VaWarmupPage() {
           <ArrowLeft className="h-3.5 w-3.5" />
           Back to creators
         </Link>
-        <h1 className="flex items-center gap-2 text-2xl font-bold text-themed">
-          <Flame className="h-6 w-6 text-[var(--color-warning)]" />
+        <h1 className="flex items-center gap-2 text-heading-3 text-themed">
+          <Flame className="h-6 w-6 text-themed-dim" />
           Today&apos;s warmup queue
         </h1>
         <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
@@ -174,7 +174,7 @@ export default function VaWarmupPage() {
         <div className="space-y-5">
           {groups.map((g) => (
             <GlassCard key={g.creator.id} className="space-y-3">
-              <h2 className="text-sm font-semibold text-themed">
+              <h2 className="text-caption text-themed">
                 {creatorLabel(g.creator)}
               </h2>
               <ul className="space-y-2">

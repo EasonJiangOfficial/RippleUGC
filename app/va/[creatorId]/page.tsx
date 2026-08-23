@@ -140,7 +140,7 @@ export default function VaStudentPlannerPage() {
             {initials(creator.name, creator.email)}
           </div>
           <div className="min-w-0">
-            <h1 className="truncate text-2xl font-bold text-themed">{label}</h1>
+            <h1 className="truncate text-heading-3 text-themed">{label}</h1>
             <p className="truncate text-xs text-[var(--glass-text-muted)]">
               {creator.email}
             </p>

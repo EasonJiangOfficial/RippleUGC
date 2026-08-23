@@ -231,8 +231,8 @@ export default function AdminInvoicesTab() {
 
       <Card className="p-5">
         <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-semibold text-themed flex items-center gap-2">
-            <FileText className="w-5 h-5 text-[var(--color-primary)]" />
+          <h2 className="text-body-sm text-themed flex items-center gap-2">
+            <FileText className="h-4 w-4 text-themed-dim" />
             Invoices
           </h2>
           <button

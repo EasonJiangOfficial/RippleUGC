@@ -57,7 +57,7 @@ export default function PortfolioListSection() {
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold text-themed">All portfolios</h2>
+        <h2 className="text-body-sm text-themed">All portfolios</h2>
         <button
           type="button"
           onClick={load}

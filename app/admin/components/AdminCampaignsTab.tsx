@@ -729,8 +729,8 @@ export default function AdminCampaignsTab() {
     <div className="space-y-6">
       {/* ── Create ─────────────────────────────────────────────────────── */}
       <Card className="p-5">
-        <h2 className="text-lg font-semibold text-themed mb-1 flex items-center gap-2">
-          <Plus className="w-5 h-5 text-themed-dim" />
+        <h2 className="text-body-sm text-themed mb-1 flex items-center gap-2">
+          <Plus className="h-4 w-4 text-themed-dim" />
           Create campaign
         </h2>
         <p className="text-xs text-themed-dim mb-4">
@@ -842,7 +842,7 @@ export default function AdminCampaignsTab() {
       {/* ── Open campaigns (quick list) ─────────────────────────────────── */}
       {openMasters.length > 0 && (
         <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] p-6">
-          <h2 className="text-lg font-semibold text-themed mb-1">
+          <h2 className="text-body-sm text-themed mb-1">
             Open campaigns ({openMasters.length})
           </h2>
           <p className="text-xs text-themed-dim mb-4">
@@ -872,8 +872,8 @@ export default function AdminCampaignsTab() {
 
       {/* ── Masters ────────────────────────────────────────────────────── */}
       <Card className="p-5">
-        <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
-          <Megaphone className="w-5 h-5 text-themed-dim" />
+        <h2 className="text-body-sm text-themed mb-4 flex items-center gap-2">
+          <Megaphone className="h-4 w-4 text-themed-dim" />
           Master campaigns ({masters.length})
           <button
             onClick={() => void load()}
@@ -1309,7 +1309,7 @@ export default function AdminCampaignsTab() {
 
       {/* ── Ungrouped manual campaigns (grouping preview) ─────────────── */}
       <Card className="p-5">
-        <h2 className="text-lg font-semibold text-themed mb-1">
+        <h2 className="text-body-sm text-themed mb-1">
           Ungrouped creator campaigns ({ungrouped.length})
         </h2>
         <p className="text-xs text-themed-dim mb-4">

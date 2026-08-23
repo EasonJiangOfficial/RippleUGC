@@ -439,7 +439,7 @@ export default function RoadmapBuilderPage() {
     return (
       <div className="mx-auto max-w-4xl px-5 py-16 text-center">
         <MapIcon className="mx-auto mb-3 h-8 w-8 text-themed-dim" />
-        <h1 className="text-lg font-semibold text-themed">
+        <h1 className="text-body-sm text-themed">
           Roadmap is turned off
         </h1>
         <p className="mx-auto mt-1 max-w-md text-sm text-themed-muted">
@@ -516,8 +516,8 @@ export default function RoadmapBuilderPage() {
     <div className="mx-auto max-w-4xl px-5 py-8">
       <header className="mb-6 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <MapIcon className="h-6 w-6 text-[var(--color-primary)]" />
-          <h1 className="text-2xl font-semibold text-themed">Roadmap</h1>
+          <MapIcon className="h-6 w-6 text-themed-dim" />
+          <h1 className="text-heading-3 text-themed">Roadmap</h1>
         </div>
         <button
           onClick={async () => {
@@ -703,7 +703,7 @@ export default function RoadmapBuilderPage() {
       {/* Member progress */}
       {progress.length > 0 && (
         <section className="mt-10">
-          <h2 className="mb-3 text-sm font-semibold text-themed">Member progress</h2>
+          <h2 className="mb-3 text-caption text-themed">Member progress</h2>
           <ul className="space-y-2">
             {progress.map((m) => (
               <li key={m.memberId} className="flex items-center gap-3 rounded-lg surface-card px-4 py-2.5">
@@ -821,7 +821,7 @@ function WeekSection({
   return (
     <section>
       <div className="mb-2 flex items-center gap-2">
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-themed-dim">
+        <h2 className="text-xs uppercase tracking-wider text-themed-dim">
           Week {weekNumber}
         </h2>
         {editing ? (

@@ -131,7 +131,7 @@ function SectionHeader({
   return (
     <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
       <Icon className={`h-5 w-5 ${iconColor}`} />
-      <h2 className="text-base font-semibold text-themed">{title}</h2>
+      <h2 className="text-body-sm text-themed">{title}</h2>
     </div>
   );
 }
@@ -317,7 +317,7 @@ export default function CommunityCreatorDetailPage({
               </div>
             )}
             <div>
-              <h1 className="text-2xl font-bold tracking-tight text-themed">
+              <h1 className="text-heading-3 text-themed">
                 {creator.name ?? creator.username ?? "Unknown Member"}
               </h1>
               <p className="mt-1 text-sm text-themed-muted">

@@ -146,7 +146,7 @@ export function PostingCalendarSection({
           used to repeat — keeping both was redundant AND the biggest single
           contributor to this card's oversized footprint (owner: "the
           calendar component also does not have to be that big"). */}
-      <h4 className="mb-2 text-sm font-semibold text-themed">{title}</h4>
+      <h4 className="mb-2 text-caption text-themed">{title}</h4>
 
       {error ? (
         <div className="flex flex-col items-center justify-center py-10 text-center">
