@@ -32,6 +32,11 @@ export default function LoginPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const rawCallback = searchParams?.get("callbackUrl") ?? "";
+  // Set by /verify-email after it consumes the emailed code. That page is
+  // password-free (it is the recovery path, so it never holds one) and cannot
+  // auto sign-in, so it hands off here — and without this banner the handoff
+  // looked like a silent bounce back to a plain login form.
+  const justVerified = searchParams?.get("verified") === "1";
   // Open-redirect guarded by safeInternalPath: only a same-origin in-app path
   // is honored; absolute, protocol-relative, backslash, encoded-control-char,
   // and userinfo "@" payloads fall back to /dashboard. rawCallback is kept raw
@@ -284,14 +289,47 @@ export default function LoginPage() {
             <AuthDivider />
 
             <form onSubmit={handleSubmit} className="space-y-4">
+              {justVerified && !error && (
+                <div
+                  data-testid="login-verified-banner"
+                  className="flex items-start gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-2.5 text-sm text-emerald-500"
+                >
+                  <ShieldCheck size={16} className="mt-0.5 shrink-0" />
+                  <p>Your email is verified. Sign in to finish setting up.</p>
+                </div>
+              )}
               {error && (
                 <motion.div
                   initial={{ opacity: 0, y: -10 }}
                   animate={{ opacity: 1, y: 0 }}
-                  className="flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-2.5 text-sm text-red-400"
+                  className="flex items-start gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-2.5 text-sm text-red-400"
                 >
-                  <AlertCircle size={16} />
-                  <p>{error}</p>
+                  <AlertCircle size={16} className="mt-0.5 shrink-0" />
+                  <p>
+                    {error}
+                    {/*
+                      The one refusal a user cannot act on from here: the
+                      account exists and the password is right, but the email
+                      was never verified. Until now the only code entry point
+                      was the /register tab they had already closed, which
+                      stranded the account for good. /verify-email is the way
+                      back. Rendered ONLY for this message, so it adds no
+                      enumeration signal the message itself did not already
+                      carry.
+                    */}
+                    {error.includes("verify your email") && (
+                      <>
+                        {" "}
+                        <Link
+                          href={`/verify-email${email ? `?email=${encodeURIComponent(email)}` : ""}`}
+                          className="font-medium underline transition-colors hover:text-red-300"
+                          data-testid="login-verify-email-link"
+                        >
+                          Enter your code
+                        </Link>
+                      </>
+                    )}
+                  </p>
                 </motion.div>
               )}
 
