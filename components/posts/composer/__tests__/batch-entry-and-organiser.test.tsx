@@ -523,3 +523,53 @@ describe("the Plan batch run", () => {
     );
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * ⛳ THE THIRD ANSWER, AND IT IS ON THE SAME SCREEN. "Videos I already have"
+ * extends the count screen that #1409 shipped rather than adding a second door
+ * to batching. It exists on the PLAN path only: the Post path's "many" already
+ * means finished videos, so a third card there would be the same card twice.
+ */
+describe('"Videos I already have" is a third card on the Plan count screen', () => {
+  it("Plan offers it and it opens the batch-plan source screen", async () => {
+    const user = userEvent.setup();
+    renderComposer();
+    await user.click(screen.getByRole("button", { name: /^Plan/ }));
+
+    const card = screen.getByRole("button", { name: /^Videos I already have/ });
+    await user.click(card);
+
+    expect(screen.getByTestId("batch-plan-source")).toBeTruthy();
+    // Nothing staged, nothing refused, and no server call: the empty state is
+    // mid-flow, not a rule being shouted.
+    expect(screen.getByText("Nothing staged yet.")).toBeTruthy();
+    expect(screen.queryByTestId("batch-plan-blocked")).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("Post does not offer it, and the two shipped answers are untouched", async () => {
+    const user = userEvent.setup();
+    renderComposer();
+    await user.click(screen.getByRole("button", { name: /^Post/ }));
+
+    expect(screen.getByRole("button", { name: /^Just one/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Many at once/ })).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: /^Videos I already have/ }),
+    ).toBeNull();
+  });
+
+  it("Back from the batch-plan panel returns to the Plan count screen", async () => {
+    const user = userEvent.setup();
+    renderComposer();
+    await user.click(screen.getByRole("button", { name: /^Plan/ }));
+    await user.click(
+      screen.getByRole("button", { name: /^Videos I already have/ }),
+    );
+    await user.click(screen.getByRole("button", { name: /Back/ }));
+
+    expect(screen.getByRole("button", { name: /^Just one/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Many at once/ })).toBeTruthy();
+  });
+});

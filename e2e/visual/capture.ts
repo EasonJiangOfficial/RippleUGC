@@ -2084,7 +2084,133 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(300);
     },
   },
+  // ═══ Batch plan — the composer panel (prod/batch-plan-ui) ══════════════
+  // The REAL `BatchPlanPanel` behind stubbed `BatchRunDeps`, driven through
+  // its own controls. The states that matter here are the ones a single happy
+  // screenshot would hide: fifty staged rows (is it a usable list or a wall?),
+  // the whole-batch refusal (ONE sentence, never fifty), a run in flight, and
+  // a finished run with a retry.
+  {
+    slug: "batch-plan-source-empty",
+    path: "/review/harness/batch-plan-panel",
+    settleMs: 400,
+  },
+  {
+    slug: "batch-plan-source-staged",
+    path: "/review/harness/batch-plan-panel",
+    settleMs: 400,
+    action: (page) => stageBatchClips(page, 5),
+  },
+  {
+    // ⛳ FIFTY ROWS. The bound itself, so "is this usable or is it a wall?" is
+    // a thing that can be looked at rather than assumed.
+    slug: "batch-plan-source-at-limit",
+    path: "/review/harness/batch-plan-panel",
+    settleMs: 400,
+    action: (page) => stageBatchClips(page, 50),
+  },
+  {
+    // ⛳ 51 — ONE sentence for the whole batch, and a dead Continue, BEFORE a
+    // single byte moves. Never fifty-one errors.
+    slug: "batch-plan-refused-too-many",
+    path: "/review/harness/batch-plan-panel",
+    settleMs: 400,
+    action: (page) => stageBatchClips(page, 51),
+  },
+  {
+    // The other refusal: a creator with two posts left staging five. Same
+    // shape, different reason, and the reason carries the shortfall.
+    slug: "batch-plan-refused-day-cap",
+    path: "/review/harness/batch-plan-panel?gate=capped",
+    settleMs: 400,
+    action: (page) => stageBatchClips(page, 5),
+  },
+  {
+    slug: "batch-plan-review-times",
+    path: "/review/harness/batch-plan-panel",
+    settleMs: 400,
+    action: async (page) => {
+      await stageBatchClips(page, 6);
+      await page.getByTestId("batch-plan-continue").click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // Mid-run. The stub ticks an upload to 40% and then HANGS, so the frame
+    // holds still: a progress screenshot of a race is not evidence.
+    slug: "batch-plan-running",
+    path: "/review/harness/batch-plan-panel?run=slow",
+    settleMs: 400,
+    action: async (page) => {
+      await stageBatchClips(page, 6);
+      await page.getByTestId("batch-plan-continue").click();
+      await page.waitForTimeout(250);
+      await page.getByTestId("batch-plan-run").click();
+      await page.waitForTimeout(900);
+    },
+  },
+  {
+    // A finished run where the plan request was refused: every item failed
+    // retryably, so the retry button is offered and says how many.
+    slug: "batch-plan-done-retry",
+    path: "/review/harness/batch-plan-panel?run=fail",
+    settleMs: 400,
+    action: async (page) => {
+      await stageBatchClips(page, 6);
+      await page.getByTestId("batch-plan-continue").click();
+      await page.waitForTimeout(250);
+      await page.getByTestId("batch-plan-run").click();
+      await page.getByTestId("batch-plan-retry").waitFor({ timeout: 10_000 });
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // ⛳ FIVE LANDED, ONE DID NOT. A partial success that reads as a failure
+    // is the other half of "never fifty errors", and it is the state a single
+    // green or single red screenshot would hide.
+    slug: "batch-plan-partial-success",
+    path: "/review/harness/batch-plan-panel?run=partial",
+    settleMs: 400,
+    action: async (page) => {
+      await stageBatchClips(page, 6);
+      await page.getByTestId("batch-plan-continue").click();
+      await page.waitForTimeout(250);
+      await page.getByTestId("batch-plan-run").click();
+      await page.getByTestId("batch-plan-summary").waitFor({ timeout: 10_000 });
+      await page.waitForTimeout(700);
+    },
+  },
+  {
+    // The entry itself: the third card on the Plan count screen, in situ.
+    slug: "batch-plan-entry-card",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      await page.waitForTimeout(300);
+    },
+  },
 ];
+
+/**
+ * Stage `count` clips through the batch panel's REAL file input.
+ *
+ * One `setInputFiles` call, because that is what a real multi-select is — and
+ * because the panel's `addFiles` snapshots the live `FileList` before the
+ * input is reset, which is exactly the code fifty separate calls would not
+ * exercise.
+ */
+async function stageBatchClips(page: Page, count: number): Promise<void> {
+  await page.setInputFiles(
+    '[data-testid="batch-plan-file-input"]',
+    Array.from({ length: count }, (_, i) => ({
+      name: `clip-${String(i + 1).padStart(2, "0")}.webm`,
+      mimeType: "video/webm",
+      buffer: TINY_WEBM,
+    })),
+  );
+  await page.waitForTimeout(400);
+}
 
 /**
  * Optional slug filter: `npx tsx e2e/visual/capture.ts alert-groups` captures
