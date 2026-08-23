@@ -37,8 +37,9 @@ function WaveInterferenceCandidate() {
           Candidate: wave interference
         </h2>
         <p className="mt-1 text-[13px] text-muted-foreground">
-          Two detuned point sources in one basin. Static nodal lattice, crests
-          travelling through it.
+          Two point sources, slightly out of step. Crests travel outward from
+          the stronger one and break into a nodal lattice where the weaker one
+          crosses them.
         </p>
       </header>
 
