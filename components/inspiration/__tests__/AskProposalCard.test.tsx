@@ -317,3 +317,69 @@ describe("an expired proposal", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 });
+
+/**
+ * ⛳ THE ADD CARD IS ALSO A CONTROL. "Get rid of some" is something a creator
+ * does to the card before pressing, not only something the agent proposes: the
+ * list arrives ticked, and unticking a row simply omits it from the press.
+ * These are pinned separately from the removal card because they change what
+ * the WRITE DOOR is sent.
+ */
+describe("per-row tick boxes on the add card", () => {
+  async function renderCard(proposal = PROPOSAL) {
+    fetchMock.mockResolvedValueOnce(json(200, proposal));
+    render(<AskProposalCard proposalId="p1" />);
+    await screen.findByRole("button", { name: /Add \d+ to planner/ });
+  }
+
+  it("every row starts ticked, and the button counts them", async () => {
+    await renderCard();
+    for (const box of screen.getAllByRole("checkbox")) {
+      expect((box as HTMLInputElement).checked).toBe(true);
+    }
+    expect(screen.getByRole("button", { name: "Add 2 to planner" })).toBeTruthy();
+  });
+
+  it("an UNTICKED row is absent from the batch-plan body and gets no reference attach", async () => {
+    await renderCard();
+    await userEvent.click(screen.getAllByRole("checkbox")[1]!);
+    fetchMock.mockResolvedValueOnce(
+      json(200, {
+        outcomes: [{ ref: "p1:0", status: "planned", postId: "new-1" }],
+      }),
+    );
+    fetchMock.mockResolvedValueOnce(json(200, {}));
+    await userEvent.click(screen.getByRole("button", { name: "Add 1 to planner" }));
+    await screen.findByRole("status");
+
+    const items = batchPlanBody().items as Array<{ ref: string }>;
+    expect(items.map((i) => i.ref)).toEqual(["p1:0"]);
+    // The unticked row's reference video is never attached either.
+    expect(requests()).not.toContain("PATCH /api/posts/new-2/reference-video");
+  });
+
+  it("unticking EVERYTHING disables Confirm, and no write is attempted", async () => {
+    await renderCard();
+    for (const box of screen.getAllByRole("checkbox")) {
+      await userEvent.click(box);
+    }
+    const button = screen.getByRole("button", { name: "Add 0 to planner" });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.click(button);
+    expect(requests()).toEqual(["GET /api/inspiration/ask/proposal/p1"]);
+  });
+
+  it("⛳ a second press still carries the SAME server-minted batchRunId", async () => {
+    await renderCard();
+    await userEvent.click(screen.getAllByRole("checkbox")[1]!);
+    fetchMock.mockResolvedValueOnce(
+      json(200, {
+        outcomes: [{ ref: "p1:0", status: "planned", postId: "new-1" }],
+      }),
+    );
+    fetchMock.mockResolvedValueOnce(json(200, {}));
+    await userEvent.click(screen.getByRole("button", { name: "Add 1 to planner" }));
+    await screen.findByRole("status");
+    expect(batchPlanBody().batchRunId).toBe(PROPOSAL.batchRunId);
+  });
+});
