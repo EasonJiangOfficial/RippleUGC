@@ -201,7 +201,6 @@ export function PrimitivesHarness({ open }: { open?: string }) {
 
   return (
     <TooltipProvider delayDuration={0}>
-      <Toaster position="top-right" />
       <div className="min-h-screen bg-[var(--background)] px-4 py-8 sm:px-6 lg:px-10">
         <div className="mx-auto max-w-5xl space-y-12">
           <header className="space-y-2">
@@ -570,17 +569,26 @@ export function PrimitivesHarness({ open }: { open?: string }) {
           {/* ── Floating overlays ───────────────────────────────── */}
           <Section
             title="Floating overlays"
-            note="Tooltip, popover and dropdown are rendered permanently open here. These are the only things in the system allowed a real drop shadow, because they genuinely float."
+            note="Tooltip, popover, dropdown and the toast stack are rendered permanently open here, each in its own reserved box so nothing lands on anything else. These are the only things in the system allowed a real drop shadow, because they genuinely float."
           >
-            <Panel className="min-h-[380px]">
-              <div className="flex flex-wrap items-start gap-16">
+            <Panel className="pt-14">
+              {/* One column per overlay, and each cell RESERVES the height its
+                  content needs. The old `flex-wrap gap-16` row let the
+                  dropdown land on top of the popover and cut the Apply button
+                  in half, and gave the top-side tooltip no headroom at all. */}
+              <div className="grid items-start gap-x-6 gap-y-6 sm:grid-cols-3">
+                <div className="h-10">
                 <Tooltip open>
                   <TooltipTrigger asChild>
                     <Button variant="outline">Tooltip anchor</Button>
                   </TooltipTrigger>
-                  <TooltipContent side="top">Publishes to every connected account</TooltipContent>
+                  <TooltipContent side="top" align="start" collisionPadding={16}>
+                    Publishes to every connected account
+                  </TooltipContent>
                 </Tooltip>
+                </div>
 
+                <div className="h-[232px]">
                 <Popover open modal={false}>
                   <PopoverTrigger asChild>
                     <Button variant="outline">Popover anchor</Button>
@@ -606,7 +614,9 @@ export function PrimitivesHarness({ open }: { open?: string }) {
                     </div>
                   </PopoverContent>
                 </Popover>
+                </div>
 
+                <div className="h-[212px]">
                 <DropdownMenu open modal={false}>
                   <DropdownMenuTrigger asChild>
                     <Button variant="outline">
@@ -635,6 +645,21 @@ export function PrimitivesHarness({ open }: { open?: string }) {
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
+                </div>
+              </div>
+
+              {/* The toast stack used to be a page-level fixed viewport, which
+                  floated over whatever happened to be under it (the "Publish
+                  failed" alert row, at both widths) and — because sonner
+                  restores focus into its own list on blur — swallowed Tab
+                  forever. Pinning it inside this box stops the overlap, and
+                  `inert` takes the whole demo stack out of the tab order, which
+                  is honest: these are rendered specimens, not live toasts. */}
+              <div
+                inert
+                className="relative ml-auto mt-6 h-[176px] w-full max-w-[400px] overflow-hidden rounded-lg border border-themed [&_[data-sonner-toaster]]:!absolute [&_[data-sonner-toaster]]:!right-3 [&_[data-sonner-toaster]]:!top-3 [&_[data-sonner-toaster]]:!bottom-auto [&_[data-sonner-toaster]]:!left-auto"
+              >
+                <Toaster position="top-right" />
               </div>
             </Panel>
           </Section>

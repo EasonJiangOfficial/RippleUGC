@@ -157,14 +157,86 @@ describe("the accent", () => {
     });
   }
 
-  /* The old dark --chart-8 was blue-50 #eff6ff: 1.06:1 against white, so the
-     lightest data series read as a text highlight. Cap the light end. */
+  /* The chart set is the one place the spec allows a hue other than the
+     accent (RIPPLE-LINEAR-SPEC.md, "Charts are the one exception"), because
+     eight tints of one blue cannot be built: the old --chart-8 sat at
+     1.75:1 against white and four pairs were under 1.35:1 from each other.
+
+     The old guard here asserted >= 1.4:1 against WHITE for BOTH themes,
+     which is the wrong measurement twice over: a dark-theme series is never
+     shown on white, and 1.4:1 is far below the 3:1 non-text floor that made
+     --chart-8 invisible in the first place. It is replaced by the two things
+     the ruling actually requires:
+       1. every series clears 3:1 against EVERY ground in its OWN theme, and
+       2. every pair in the set is perceptually distinct (CIE76 dE >= 25),
+          which is the check a pure luminance ratio cannot make — two hues
+          can be 1.05:1 apart in luminance and still obviously different.
+     Both are FLOORS, so moving a series further from the ground or further
+     from its neighbours stays legal. */
+  const CANVASES = ["--background", "--surface", "--surface-secondary"] as const;
+
   for (const [themeName, theme] of THEMES) {
     for (let n = 1; n <= 8; n++) {
-      it(`${themeName} --chart-${n} is data, not white`, () => {
+      it(`${themeName} --chart-${n} clears 3:1 on every ground in its own theme`, () => {
         const c = hex(theme, `--chart-${n}`, `${themeName} --chart-${n}`);
-        expect(contrast(c, [255, 255, 255])).toBeGreaterThanOrEqual(1.4);
+        for (const canvas of CANVASES) {
+          const bg = hex(theme, canvas, `${themeName} ${canvas}`);
+          expect(
+            contrast(c, bg),
+            `${themeName} --chart-${n} on ${canvas}`
+          ).toBeGreaterThanOrEqual(3);
+        }
       });
     }
+
+    it(`${themeName} chart series are all distinguishable from each other`, () => {
+      const series = Array.from({ length: 8 }, (_, i) =>
+        hex(theme, `--chart-${i + 1}`, `${themeName} --chart-${i + 1}`)
+      );
+      for (let i = 0; i < series.length; i++) {
+        for (let j = i + 1; j < series.length; j++) {
+          expect(
+            deltaE(series[i], series[j]),
+            `${themeName} --chart-${i + 1} vs --chart-${j + 1}`
+          ).toBeGreaterThanOrEqual(25);
+        }
+      }
+    });
+  }
+
+  /* A disabled field must RECEDE in BOTH themes. It used to reuse
+     --surface-3 (the interaction tint), which darkens in light and lightens
+     in dark: in dark that made the disabled plate ~3.8x brighter than the
+     enabled one, so the dead field was the loudest in the row. */
+  for (const [themeName, theme] of THEMES) {
+    it(`${themeName} a disabled field is darker than an enabled one`, () => {
+      const enabled = hex(theme, "--input-bg", `${themeName} --input-bg`);
+      const disabled = hex(
+        theme,
+        "--field-disabled-bg",
+        `${themeName} --field-disabled-bg`
+      );
+      expect(luminance(disabled)).toBeLessThan(luminance(enabled));
+    });
   }
 });
+
+/** CIE76 dE*ab. Crude next to CIEDE2000, but monotonic enough for a floor. */
+function deltaE(a: RGB, b: RGB): number {
+  const [l1, a1, b1] = lab(a);
+  const [l2, a2, b2] = lab(b);
+  return Math.hypot(l1 - l2, a1 - a2, b1 - b2);
+}
+
+function lab([r, g, b]: RGB): [number, number, number] {
+  const f = (c: number) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  const [R, G, B] = [f(r), f(g), f(b)];
+  const X = (0.4124 * R + 0.3576 * G + 0.1805 * B) / 0.95047;
+  const Y = 0.2126 * R + 0.7152 * G + 0.0722 * B;
+  const Z = (0.0193 * R + 0.1192 * G + 0.9505 * B) / 1.08883;
+  const t = (v: number) => (v > 0.008856 ? Math.cbrt(v) : 7.787 * v + 16 / 116);
+  return [116 * t(Y) - 16, 500 * (t(X) - t(Y)), 200 * (t(Y) - t(Z))];
+}

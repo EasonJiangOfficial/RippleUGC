@@ -207,26 +207,35 @@
     --link: #1350d6;
 
     /* ── Data-viz palette (dashboard charts) ──────────────
-       Monochromatic ramp DERIVED FROM THE ACCENT: eight steps along
-       oklch lightness at the accent's own hue 260 and chroma 0.22, so
-       --chart-1 IS --color-primary and every other series is the same blue
-       moved on one axis. No framework palette is involved.
+       FOUR HUES, two lightness steps each. This ramp used to be eight tints
+       of the accent blue; that could not work. One hue yields about five
+       usable steps above the 3:1 non-text floor, so the eighth step landed
+       at 1.75:1 against white — invisible on a white card — and four series
+       pairs sat under 1.35:1 from each other.
 
-       The ORDER is deliberately interleaved (anchor, +1, -1, +2, -2, +3,
-       -3, +4) rather than monotonic: this is a CATEGORICAL set, so adjacent
-       series must be far apart in lightness, not one smooth gradient. Do
-       not "fix" it into ascending order.
-       Spec §2 forbids a second chromatic accent for charts.
+       Spec §2 "Charts are the one exception" (round-4 ruling) permits this:
+       blue stays the ONLY accent for ACTIONS, but a chart encodes categories
+       rather than signalling where to click, so it may carry extra
+       low-saturation hues. Order is blue, teal, violet, amber.
+       --chart-1 IS --color-primary; the accent still leads the set.
+
+       The ORDER stays deliberately interleaved rather than monotonic: this
+       is a CATEGORICAL set, so adjacent series must be far apart, not one
+       smooth gradient. Do not "fix" it into ascending order.
+
+       Measured (see the guard test): every series clears 3:1 against
+       #ffffff, --surface and --background; the closest pair in the whole
+       set is 26.6 CIE76 ΔE apart, and no adjacent pair is under 51.
        --chart-positive/-negative stay green/red: SEMANTIC (trend up/down),
        not decorative — see docs/DESIGN_SYSTEM.md. */
-    --chart-1: #0a66ed; /* L .55 — the accent itself */
-    --chart-2: #317fff; /* L .62 */
-    --chart-3: #0053c9; /* L .48 */
-    --chart-4: #5d99fe; /* L .69 */
-    --chart-5: #0142a2; /* L .41 */
-    --chart-6: #83b2fe; /* L .76 */
-    --chart-7: #00317d; /* L .34 */
-    --chart-8: #a2c5ff; /* L .82 — the light cap */
+    --chart-1: #0a66ed; /* blue mid    — the accent itself, 4.53:1 worst bg */
+    --chart-2: #03343c; /* teal deep   — 12.02:1 */
+    --chart-3: #8046c9; /* violet mid  — 5.15:1 */
+    --chart-4: #5a3400; /* amber deep  — 9.73:1 */
+    --chart-5: #002357; /* blue deep   — 13.60:1 */
+    --chart-6: #0f7d8c; /* teal mid    — 4.33:1 */
+    --chart-7: #4a1a7a; /* violet deep — 10.90:1 */
+    --chart-8: #a86a00; /* amber mid   — 3.97:1, the floor of the set */
 
     /* Semantic series accents (single-series charts + deltas). */
     --chart-views: #317fff; /* L .62 */
@@ -254,6 +263,15 @@
        the border is the STRONG hairline rather than the plain one. */
     --input-bg: #f8f9fa;
     --input-border: var(--border-strong);
+    /* A disabled field must RECEDE, and it needs its own token to do that.
+       It used to borrow --surface-3, the INTERACTION tint: that token
+       darkens in light and lightens in dark, which is right for hover
+       (hover advances) and backwards for disabled. In dark it made the
+       disabled plate ~3.8x brighter than the enabled one, so the dead
+       field became the loudest thing in the row. These two values are
+       both darker than --input-bg in their own theme, so the plate sinks
+       toward the page ground in BOTH themes. */
+    --field-disabled-bg: #e8e9ec;
     --input-focus-border: var(--color-primary);
     --input-text: var(--foreground);
     --input-placeholder: var(--glass-text-dim);
@@ -327,21 +345,22 @@
        dark ground. Worst-case 4.97; the accent itself only reaches 4.39. */
     --link: #4f8ff7;
 
-    /* ── Data-viz palette (dark) — the SAME accent-derived ramp (hue 260,
-       chroma 0.22), anchored one notch lighter (L .62) so series separate
-       on the near-black canvas. Same interleaved categorical order.
-       The light end is CAPPED at L .83: the old dark --chart-8 was blue-50
-       #eff6ff, which sits at 1.06:1 against white and read as a text
-       highlight rather than as data. #a8c9fe is 1.69:1 against white and
-       still unmistakably blue. */
-    --chart-1: #317fff; /* L .62 — the accent, lifted for dark */
-    --chart-2: #5796fe; /* L .68 */
-    --chart-3: #106af1; /* L .56 */
-    --chart-4: #72a7ff; /* L .73 */
-    --chart-5: #0058d4; /* L .50 */
-    --chart-6: #8db8ff; /* L .78 */
-    --chart-7: #0149b2; /* L .44 */
-    --chart-8: #a8c9fe; /* L .83 — the dark cap */
+    /* ── Data-viz palette (dark) — the SAME four-hue set (blue, teal,
+       violet, amber) lifted for the near-black canvas. Same interleaved
+       categorical order, same index-to-hue mapping as light, so a series
+       keeps its identity across themes.
+       Measured against --surface-secondary #161718 (the LIGHTEST dark
+       surface, the worst case): every series clears 3:1 there and on the
+       two darker grounds; the closest pair in the set is 27.2 CIE76 ΔE
+       apart and no adjacent pair is under 43. */
+    --chart-1: #317fff; /* blue mid    — the accent, lifted for dark, 4.80:1 */
+    --chart-2: #14919f; /* teal mid    — 4.77:1 */
+    --chart-3: #d49cf5; /* violet pale — 8.44:1 */
+    --chart-4: #c98a1e; /* amber mid   — 6.10:1 */
+    --chart-5: #8ab4ff; /* blue pale   — 8.59:1 */
+    --chart-6: #7fe3ee; /* teal pale   — 12.07:1 */
+    --chart-7: #9c62d9; /* violet mid  — 4.41:1, the floor of the set */
+    --chart-8: #ffd9a0; /* amber pale  — 13.41:1 */
 
     --chart-views: #5796fe; /* L .68 */
     --chart-videos: #106af1; /* L .56 */
@@ -362,6 +381,9 @@
     /* ── Input ───────────────────────────────────────────── */
     --input-bg: #0f1011;
     --input-border: var(--border-strong);
+    /* See --field-disabled-bg in :root. Darker than --input-bg #0f1011 and
+       just above the page ground #08090a, so it sinks instead of glowing. */
+    --field-disabled-bg: #0a0b0c;
     --input-focus-border: var(--color-primary);
     --input-text: var(--foreground);
     --input-placeholder: var(--glass-text-dim);
@@ -395,6 +417,43 @@
 }
 
 @layer utilities {
+  /* ── Table horizontal-overflow affordance ────────────────
+     macOS hides overlay scrollbars, so a table wider than its wrapper
+     dropped whole columns SILENTLY: at 390 the wrapper is 308px and the
+     table 422px, which put the VIEWS column entirely off-screen and sliced
+     the STATUS badge mid-word. It scrolled, but nothing said so.
+
+     Two affordances, both pure CSS and both self-hiding when there is
+     nothing to scroll:
+     1. The two `local` gradients scroll WITH the content and mask the two
+        `scroll` shadows at whichever edge is already reached, so a fade
+        appears only on a side that genuinely has more table.
+     2. Styling ::-webkit-scrollbar opts this element out of macOS overlay
+        scrollbars, so the track is drawn permanently while the content
+        overflows. */
+  .table-scroll {
+    background:
+      linear-gradient(to right, var(--surface) 75%, transparent) 0 0 / 32px 100% no-repeat local,
+      linear-gradient(to left, var(--surface) 75%, transparent) 100% 0 / 32px 100% no-repeat local,
+      linear-gradient(to right, color-mix(in srgb, var(--foreground) 18%, transparent), transparent) 0 0 / 22px 100% no-repeat scroll,
+      linear-gradient(to left, color-mix(in srgb, var(--foreground) 18%, transparent), transparent) 100% 0 / 22px 100% no-repeat scroll;
+  }
+  .table-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+  .table-scroll::-webkit-scrollbar {
+    -webkit-appearance: none; /* the macOS opt-out from OVERLAY scrollbars */
+    height: 8px;
+  }
+  .table-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .table-scroll::-webkit-scrollbar-thumb {
+    background: var(--border-strong);
+    border-radius: 4px;
+  }
+
   /* ══ Type scale (spec §3) ════════════════════════════════
      Eleven roles, size + weight + line-height + tracking in one class.
      NOTHING here is above weight 590; tailwind.config caps the whole

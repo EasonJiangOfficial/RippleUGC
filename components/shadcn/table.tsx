@@ -14,7 +14,7 @@ interface TableProps extends React.HTMLAttributes<HTMLTableElement> {
 const Table = React.forwardRef<HTMLTableElement, TableProps>(
   ({ className, dense = false, ...props }, ref) => (
     <TableDensityContext.Provider value={dense}>
-      <div className="relative w-full overflow-auto">
+      <div className="table-scroll relative w-full overflow-auto">
         <table
           ref={ref}
           data-density={dense ? "dense" : "default"}

@@ -321,7 +321,7 @@ export default function DesignTokensHarness() {
           </Panel>
         </Section>
 
-        <Section title="Chart ramp" note="Monochromatic. A chart never introduces a second chromatic accent.">
+        <Section title="Chart set" note="Four low-saturation hues, two steps each: blue, teal, violet, amber. Blue stays the only accent for actions, but a chart encodes categories rather than signalling where to click, so spec section 2 lets it carry extra hues. Eight tints of one blue could not clear 3 to 1.">
           <Panel>
             <div className="flex h-24 items-end gap-2">
               {[1, 2, 3, 4, 5, 6, 7, 8].map((n, i) => (
@@ -332,7 +332,7 @@ export default function DesignTokensHarness() {
                 />
               ))}
             </div>
-            <p className="mt-3 font-mono text-micro text-themed-dim">--chart-1 … --chart-8</p>
+            <p className="mt-3 font-mono text-micro text-themed-dim">--chart-1 … --chart-8 · every series clears 3:1 on its own ground in both themes</p>
           </Panel>
         </Section>
       </div>
