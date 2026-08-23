@@ -794,6 +794,12 @@ model User {
   // is cleared, matching UsageMonthly's own onDelete: SetNull declaration.
   usageMonthlyRows UsageMonthly[]
 
+  /// Discord private-channel provisioning rows for this account. Nullable on
+  /// the other side: the bot meets guild members with no Ripple account at all,
+  /// and deleting a Ripple account must not erase the record of two channels
+  /// that still exist in the real server.
+  discordMemberProvisions DiscordMemberProvision[] @relation("DiscordMemberProvisions")
+
   @@index([brandId])
 }
 
@@ -8209,4 +8215,55 @@ model BatchOperation {
   @@unique([userId, flow, batchRunId, ref])
   @@index([userId])
   @@index([postId])
+}
+
+/// The idempotency ledger for Discord private-channel provisioning.
+///
+/// `@@unique([guildId, discordUserId])` is the whole safety design, not a
+/// hint: it is the constraint that makes a rejoin, a duplicate tick, or two
+/// worker replicas PHYSICALLY UNABLE to mint a second channel pair for one
+/// member. The sweep upserts on that key first (the atomic claim) and only
+/// then decides what is missing.
+model DiscordMemberProvision {
+  id            String @id @default(cuid())
+  /// The guild this provisioning happened in (DISCORD_COMMUNITY_GUILD_ID at
+  /// the time of the sweep). Stored rather than assumed so moving guilds
+  /// re-provisions instead of silently reusing dead channel ids.
+  guildId       String
+  /// The member's Discord snowflake — the natural key the bot sees.
+  discordUserId String
+
+  /// The Ripple account this Discord user resolves to, once linked. Nullable:
+  /// a guild member with no linked Ripple account still gets channels.
+  userId String?
+  user   User?   @relation("DiscordMemberProvisions", fields: [userId], references: [id], onDelete: SetNull)
+
+  /// Created channel ids. Each is persisted the INSTANT its channel is created
+  /// (not in one write at the end) so a crash between the two creations
+  /// resumes rather than duplicating.
+  supportChannelId String?
+  editingChannelId String?
+
+  /// Stamped once BOTH channels exist. A row with a null `provisionedAt` is
+  /// resumable work, not a failure.
+  provisionedAt  DateTime?
+  /// Consecutive failed provisioning attempts. A poison row (a member the
+  /// Discord API keeps rejecting) is skipped past MAX_PROVISION_ATTEMPTS
+  /// instead of burning the whole tick's rate-limit budget every 10 minutes.
+  failedAttempts Int       @default(0)
+  lastError      String?
+
+  /// First tick that saw this member, and the most recent tick that saw them
+  /// still present. `leftAt` is set when a COMPLETE sweep no longer finds them
+  /// — never on a partial listing, which would look like a mass departure.
+  firstSeenAt DateTime  @default(now())
+  lastSeenAt  DateTime  @default(now())
+  leftAt      DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([guildId, discordUserId])
+  @@index([userId])
+  @@index([guildId, provisionedAt])
 }
