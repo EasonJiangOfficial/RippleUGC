@@ -164,7 +164,7 @@ export function InstagramPostSettings({
           {/* Eligibility is IG-side and not reliably pre-checkable here, so
               it's advisory only — an ineligible account surfaces a publish-
               time error on the target instead of being silently downgraded. */}
-          <p className="text-xs text-themed-dim bg-black/5 dark:bg-white/5 border border-themed rounded-lg p-2 mt-2">
+          <p className="text-xs text-themed-dim bg-[var(--surface-secondary)] border border-themed rounded-lg p-2 mt-2">
             Requires a public professional account with 1,000+ followers.
             Instagram decides eligibility at publish time.
           </p>

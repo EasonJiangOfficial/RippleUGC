@@ -2574,7 +2574,7 @@ export function PlannerSlideout({
               const pct = total > 0 ? Math.round((done / total) * 100) : 0;
               return (
                 <div>
-                  <div className="w-full h-2 bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
+                  <div className="w-full h-2 bg-[var(--surface-secondary)] rounded-full overflow-hidden">
                     <div className="h-full bg-[var(--color-warning)] transition-all duration-500" style={{ width: `${pct}%` }} />
                   </div>
                   <p className="text-[10px] text-themed-dim mt-1">{done}/{total} targets · {pct}%</p>
@@ -2665,7 +2665,7 @@ export function PlannerSlideout({
 
         {/* Video preview */}
         {existingPost.video && (
-          <div className="rounded-xl overflow-hidden bg-black/20 dark:bg-white/5">
+          <div className="rounded-xl overflow-hidden bg-[var(--surface-secondary)]">
             <div className="aspect-video relative">
               <video
                 src={`/api/videos/${existingPost.video.id}/stream`}
@@ -2831,7 +2831,7 @@ export function PlannerSlideout({
               </div>
             )}
             {isReplacing && replaceProgress > 0 && (
-              <div className="w-full h-1.5 bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
+              <div className="w-full h-1.5 bg-[var(--surface-secondary)] rounded-full overflow-hidden">
                 <div className="h-full bg-[var(--color-primary)] transition-all duration-300" style={{ width: `${replaceProgress}%` }} />
               </div>
             )}
@@ -3052,7 +3052,7 @@ export function PlannerSlideout({
                 onClick={() => setReferenceViewerOpen(true)}
                 className="flex items-center gap-2 flex-1 min-w-0 rounded-xl surface-secondary border border-themed p-2.5 text-left hover:bg-[var(--surface-hover)] transition-colors"
               >
-                <span className="w-7 h-7 rounded-md overflow-hidden bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+                <span className="w-7 h-7 rounded-md overflow-hidden bg-[var(--surface-secondary)] flex items-center justify-center shrink-0">
                   {attachedReference.snapshot.thumbnailUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
@@ -3236,7 +3236,7 @@ export function PlannerSlideout({
                       }}
                       className="accent-blue-500"
                     />
-                    <div className="w-7 h-7 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+                    <div className="w-7 h-7 rounded-full bg-[var(--surface-secondary)] flex items-center justify-center shrink-0">
                       <PlatformGlyph platform={a.platform} className="w-3.5 h-3.5" />
                     </div>
                     <span className="text-sm font-medium text-themed truncate">{formatHandle(a.username)}</span>
@@ -3265,7 +3265,7 @@ export function PlannerSlideout({
                     key={t.id}
                     className="flex items-center gap-3 p-3 rounded-xl surface-secondary border border-themed"
                   >
-                    <div className="w-7 h-7 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+                    <div className="w-7 h-7 rounded-full bg-[var(--surface-secondary)] flex items-center justify-center shrink-0">
                       <PlatformGlyph platform={t.connectedAccount.platform} className="w-3.5 h-3.5" />
                     </div>
                     <div className="flex-1 min-w-0">
@@ -3891,7 +3891,7 @@ export function PlannerSlideout({
                   onClick={() => setReferenceViewerOpen(true)}
                   className="flex items-center gap-2 flex-1 min-w-0 rounded-xl surface-secondary border border-themed p-2.5 text-left hover:bg-[var(--surface-hover)] transition-colors"
                 >
-                  <span className="w-7 h-7 rounded-md overflow-hidden bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+                  <span className="w-7 h-7 rounded-md overflow-hidden bg-[var(--surface-secondary)] flex items-center justify-center shrink-0">
                     {attachedReference.snapshot.thumbnailUrl ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
@@ -4374,7 +4374,7 @@ export function PlannerSlideout({
           {/* Upload progress */}
           {isUploading && (
             <div className="space-y-1.5 mt-2">
-              <div className="h-1.5 w-full bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
+              <div className="h-1.5 w-full bg-[var(--surface-secondary)] rounded-full overflow-hidden">
                 <div
                   className="h-full bg-[var(--color-primary)] transition-[width] duration-500 ease-out"
                   style={{ width: `${uploadProgress}%` }}
@@ -4655,7 +4655,7 @@ export function PlannerSlideout({
                       disabled={required}
                       onChange={() => toggleAccount(acc.id)}
                     />
-                    <div className="w-7 h-7 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+                    <div className="w-7 h-7 rounded-full bg-[var(--surface-secondary)] flex items-center justify-center shrink-0">
                       <PlatformGlyph platform={acc.platform} className="w-3.5 h-3.5" />
                     </div>
                     <div className="flex-1 min-w-0">

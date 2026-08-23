@@ -542,7 +542,7 @@ export function ReviewLinkShare({
       disabled={minting}
       aria-busy={minting || undefined}
       data-testid="review-link-regenerate"
-      className="inline-flex w-fit items-center gap-1.5 rounded-md border border-themed bg-[var(--surface)] px-2 py-1 text-xs font-medium text-themed transition-colors hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] disabled:opacity-60 dark:hover:bg-white/10"
+      className="inline-flex w-fit items-center gap-1.5 rounded-md border border-themed bg-[var(--surface)] px-2 py-1 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] disabled:opacity-60"
     >
       <Link2 className="h-3.5 w-3.5 shrink-0 text-[var(--link)]" aria-hidden="true" />
       <span>{minting ? "Getting a link…" : "Get a new link"}</span>
@@ -644,7 +644,7 @@ export function ReviewLinkShare({
           copies. Capping it keeps the pair reading as one control. */}
       <div
         data-testid="review-link-field"
-        className={`group flex items-center gap-2 min-w-0 w-full rounded-md bg-black/5 pr-1 transition-colors focus-within:bg-black/[0.07] dark:bg-white/5 dark:focus-within:bg-white/10 ${
+        className={`group flex items-center gap-2 min-w-0 w-full rounded-md bg-[var(--surface-secondary)] pr-1 transition-colors focus-within:bg-[var(--surface-hover)] ${
           compact ? "max-w-xl" : ""
         }`}
       >

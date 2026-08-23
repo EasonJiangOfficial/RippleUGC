@@ -271,7 +271,7 @@ export function ReferenceVideoCell({
        * interactive-control a11y violation. Sibling buttons inside a
        * neutral <div> wrapper solve both at once. */}
       <div
-        className={`inline-flex items-center gap-1 max-w-[180px] rounded-md bg-black/5 dark:bg-white/5 transition-colors ${
+        className={`inline-flex items-center gap-1 max-w-[180px] rounded-md bg-[var(--surface-secondary)] transition-colors ${
           snapshotMissing ? "opacity-70" : "hover:bg-[var(--surface-hover)]"
         }`}
       >
@@ -299,7 +299,7 @@ export function ReferenceVideoCell({
             snapshotMissing ? "cursor-not-allowed" : "cursor-pointer"
           }`}
         >
-          <span className="w-5 h-5 rounded overflow-hidden bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+          <span className="w-5 h-5 rounded overflow-hidden bg-[var(--surface-secondary)] flex items-center justify-center shrink-0">
             {thumb ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img

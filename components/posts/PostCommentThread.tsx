@@ -157,7 +157,7 @@ export function PostCommentThread({ scheduledPostId }: PostCommentThreadProps) {
           onKeyDown={handleKeyDown}
           placeholder="Write a comment..."
           rows={1}
-          className="flex-1 px-3.5 py-2.5 rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-themed text-sm placeholder:text-themed-dim focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)] resize-none"
+          className="flex-1 px-3.5 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-themed text-themed text-sm placeholder:text-themed-dim focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)] resize-none"
           style={{ fieldSizing: "content" } as React.CSSProperties}
         />
         <Button

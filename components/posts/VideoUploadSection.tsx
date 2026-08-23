@@ -365,7 +365,7 @@ export function VideoUploadSection({
               {/* Upload progress */}
               {isUploading && (
                 <div className="space-y-1.5">
-                  <div className="h-1.5 w-full bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
+                  <div className="h-1.5 w-full bg-[var(--surface-secondary)] rounded-full overflow-hidden">
                     <motion.div
                       className="h-full bg-[var(--color-primary)]"
                       initial={{ width: 0 }}
@@ -404,7 +404,7 @@ export function VideoUploadSection({
           </p>
           {isUploading && (
             <div className="space-y-1.5">
-              <div className="h-1.5 w-full bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
+              <div className="h-1.5 w-full bg-[var(--surface-secondary)] rounded-full overflow-hidden">
                 <motion.div
                   className="h-full bg-[var(--color-primary)]"
                   initial={{ width: 0 }}

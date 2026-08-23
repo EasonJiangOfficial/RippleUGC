@@ -105,13 +105,13 @@ export function PerformanceGraph() {
             <p className="text-2xl font-bold text-themed">{fmtViews(totalViews)}</p>
           </div>
         </div>
-        <div className="flex gap-1 p-1 bg-black/5 dark:bg-white/5 border border-[var(--glass-border)] rounded-xl">
+        <div className="flex gap-1 p-1 bg-[var(--surface-secondary)] border border-[var(--glass-border)] rounded-xl">
           {(["7d", "30d", "90d"] as TimeRange[]).map((r) => (
             <button
               key={r}
               onClick={() => setTimeRange(r)}
               className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${timeRange === r
-                ? "bg-black/10 dark:bg-white/10 text-themed"
+                ? "bg-[var(--surface-secondary)] text-themed"
                 : "text-themed-dim bg-themed-hover"
                 }`}
             >

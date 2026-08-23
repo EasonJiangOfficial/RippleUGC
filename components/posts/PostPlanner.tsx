@@ -56,7 +56,7 @@ const STAGE_TAG: Record<
   NOT_STARTED: {
     label: "Not started",
     className:
-      "bg-black/5 text-themed-muted dark:bg-white/10 dark:text-themed-muted",
+      "bg-[var(--surface-secondary)] text-themed-muted dark:text-themed-muted",
   },
   FILMING: {
     label: "Filming",
@@ -857,7 +857,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
               className={`px-4 py-1.5 transition-all ${
                 viewMode === "day"
                   ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
-                  : "bg-black/5 dark:bg-white/5 text-themed-muted hover:bg-[var(--surface-hover)]"
+                  : "bg-[var(--surface-secondary)] text-themed-muted hover:bg-[var(--surface-hover)]"
               }`}
             >
               Day
@@ -868,7 +868,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
               className={`px-4 py-1.5 transition-all ${
                 viewMode === "week"
                   ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
-                  : "bg-black/5 dark:bg-white/5 text-themed-muted hover:bg-[var(--surface-hover)]"
+                  : "bg-[var(--surface-secondary)] text-themed-muted hover:bg-[var(--surface-hover)]"
               }`}
             >
               Week
@@ -956,7 +956,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                           .map((post) => (
                             <div
                               key={post.id}
-                              className="relative w-full p-3 rounded-xl border-2 bg-white dark:bg-white/5 text-left cursor-pointer hover:shadow-md transition-shadow"
+                              className="relative w-full p-2.5 rounded-md border bg-[var(--surface-secondary)] text-left cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
                               style={{ borderColor: group.color }}
                               onClick={() => onBlockClick(post.campaignId ?? "", format(new Date(post.scheduledAt), "yyyy-MM-dd"), post.id)}
                               role="button"
@@ -1049,7 +1049,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                   {dayLabel(date).split(",").slice(1).join(",").trim()}
                 </span>
               </h3>
-              <div className="flex-1 h-px bg-black/10 dark:bg-white/10" />
+              <div className="flex-1 h-px bg-[var(--surface-secondary)]" />
             </div>
 
             {/* Flat block grid */}
@@ -1070,7 +1070,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                         className={`relative w-full p-3 rounded-xl border-2 transition-all text-left group cursor-pointer shadow-sm ${
                           isRejected
                             ? "bg-[color-mix(in_srgb,var(--color-danger)_8%,transparent)] dark:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] opacity-80"
-                            : "bg-white dark:bg-white/5"
+                            : "bg-[var(--surface-secondary)]"
                         }`}
                         style={{
                           borderColor: isRejected ? `${slot.campaignColor}50` : slot.campaignColor,

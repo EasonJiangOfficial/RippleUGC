@@ -145,7 +145,7 @@ export function PostCard({
     >
       {/* Video thumbnail */}
       {video?.id ? (
-        <div className="shrink-0 w-16 h-28 rounded-lg overflow-hidden bg-black/10 dark:bg-white/5">
+        <div className="shrink-0 w-16 h-28 rounded-lg overflow-hidden bg-[var(--surface-secondary)]">
           <VideoThumbnail videoId={video.id} preloadedUrl={video.thumbnailUrl ?? undefined} />
         </div>
       ) : (

@@ -140,7 +140,7 @@ function ReferenceChip({ post }: { post: ViewerPlannerPost }) {
 
   const body = (
     <>
-      <span className="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded bg-black/10 dark:bg-white/10">
+      <span className="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded bg-[var(--surface-secondary)]">
         {thumb ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
@@ -165,7 +165,7 @@ function ReferenceChip({ post }: { post: ViewerPlannerPost }) {
         rel="noopener noreferrer"
         aria-label={viewOnLabel(snapshot?.platform ?? null)}
         data-testid="viewer-reference"
-        className="inline-flex max-w-[200px] items-center gap-1.5 rounded-md bg-black/5 px-1.5 py-0.5 transition-colors hover:bg-black/10 dark:bg-white/5 dark:hover:bg-white/10"
+        className="inline-flex max-w-[200px] items-center gap-1.5 rounded-md bg-[var(--surface-secondary)] px-1.5 py-0.5 transition-colors hover:bg-[var(--surface-hover)]"
       >
         {body}
       </a>
@@ -174,7 +174,7 @@ function ReferenceChip({ post }: { post: ViewerPlannerPost }) {
   return (
     <span
       data-testid="viewer-reference"
-      className="inline-flex max-w-[200px] items-center gap-1.5 rounded-md bg-black/5 px-1.5 py-0.5 dark:bg-white/5"
+      className="inline-flex max-w-[200px] items-center gap-1.5 rounded-md bg-[var(--surface-secondary)] px-1.5 py-0.5"
     >
       {body}
     </span>
@@ -237,7 +237,7 @@ function ViewerRow({
       style={{ borderLeft: `3px solid ${brandColor}` }}
     >
       {/* Thumbnail — the creator's own uploaded video. */}
-      <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-black/5 dark:bg-white/10">
+      <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[var(--surface-secondary)]">
         {post.video?.id ? (
           <VideoThumbnail
             videoId={post.video.id}
@@ -334,7 +334,7 @@ function ViewerRow({
                     }}
                     disabled={pending}
                     data-testid="viewer-resume-editing"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed transition hover:bg-black/[0.04] disabled:opacity-60 dark:hover:bg-white/[0.06]"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed transition hover:bg-[var(--surface-hover)] disabled:opacity-60"
                   >
                     <Play className="h-3.5 w-3.5" />
                     {pending ? "Resuming…" : "Resume editing"}
@@ -348,7 +348,7 @@ function ViewerRow({
                     }}
                     disabled={pending}
                     data-testid="viewer-pause-editing"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed transition hover:bg-black/[0.04] disabled:opacity-60 dark:hover:bg-white/[0.06]"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed transition hover:bg-[var(--surface-hover)] disabled:opacity-60"
                   >
                     <Pause className="h-3.5 w-3.5" />
                     {pending ? "Pausing…" : "Pause editing"}
@@ -470,7 +470,7 @@ function PhaseSection({
         <span className="text-xs text-themed-dim">
           {group.totalPosts} {group.totalPosts === 1 ? "post" : "posts"}
         </span>
-        <div className="ml-2 h-px flex-1 bg-black/5 dark:bg-white/5" />
+        <div className="ml-2 h-px flex-1 bg-[var(--surface-secondary)]" />
       </button>
 
       {expanded && (

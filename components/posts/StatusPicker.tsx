@@ -298,7 +298,7 @@ export function StatusPicker({
         animate={{ opacity: 1, y: 0, scale: 1 }}
         exit={{ opacity: 0, y: -4, scale: 0.98 }}
         transition={{ duration: 0.12, ease: "easeOut" }}
-        className="fixed z-[9999] w-60 surface-card border border-themed rounded-xl shadow-2xl overflow-hidden text-themed"
+        className="fixed z-[9999] w-56 surface-card border border-themed rounded-md overlay-shadow overflow-hidden text-themed"
         style={{ top: pos.top, left: pos.left }}
         onClick={(e) => e.stopPropagation()}
         // The menu is portaled OUT of the trigger's DOM subtree, so hover
@@ -317,7 +317,7 @@ export function StatusPicker({
           if (e.pointerType === "mouse") scheduleHoverClose();
         }}
       >
-        <div className="px-3 py-2 border-b border-themed/60 bg-black/[0.02] dark:bg-white/[0.03]">
+        <div className="px-3 py-2 border-b border-themed/60 bg-[var(--surface-secondary)]">
           <div className="text-[10px] uppercase tracking-wider text-themed-dim mb-1">
             Current
           </div>
@@ -405,7 +405,7 @@ export function StatusPicker({
         // utility on the same element is a specificity coin-toss. A padded
         // trigger with a negative margin gives a hover "well" around the pill
         // and costs zero layout.
-        className="group/phase inline-flex items-center text-left rounded-lg -mx-1 -my-0.5 px-1 py-0.5 transition-colors cursor-pointer hover:bg-black/[0.05] focus-visible:bg-black/[0.05] dark:hover:bg-white/[0.07] dark:focus-visible:bg-white/[0.07] focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] disabled:cursor-default disabled:hover:bg-transparent dark:disabled:hover:bg-transparent"
+        className="group/phase inline-flex items-center text-left rounded-lg -mx-1 -my-0.5 px-1 py-0.5 transition-colors cursor-pointer hover:bg-[var(--surface-hover)] focus-visible:bg-[var(--surface-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] disabled:cursor-default disabled:hover:bg-transparent dark:disabled:hover:bg-transparent"
       >
         {children}
       </button>

@@ -461,7 +461,7 @@ export function BatchPlanPanel({
                 // walk forward through it again.
                 () => setScreen(screen === "run" ? "review" : "source")
           }
-          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-themed-muted transition-colors hover:bg-black/5 hover:text-themed disabled:opacity-40 dark:hover:bg-white/5"
+          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-40"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           Back

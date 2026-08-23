@@ -983,7 +983,7 @@ export default function PostDetailPage() {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* Video preview */}
         <Card className="p-0 overflow-hidden md:col-span-1">
-          <div className="aspect-[9/16] bg-black/20 dark:bg-white/5 relative">
+          <div className="aspect-[9/16] bg-[var(--surface-secondary)] relative">
             {post.videoUrl ? (
               <video
                 src={post.videoUrl}
@@ -1122,14 +1122,14 @@ export default function PostDetailPage() {
                         value={editCaption}
                         onChange={(e) => setEditCaption(e.target.value)}
                         rows={3}
-                        className="w-full bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)] resize-none"
+                        className="w-full bg-[var(--surface-secondary)] border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)] resize-none"
                         placeholder="Write your caption..."
                       />
                       <input
                         type="text"
                         value={editHashtags}
                         onChange={(e) => setEditHashtags(e.target.value)}
-                        className="w-full bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-sm text-[var(--link)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
+                        className="w-full bg-[var(--surface-secondary)] border border-themed rounded-xl px-4 py-2.5 text-sm text-[var(--link)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
                         placeholder="#hashtags #here"
                       />
                       <div className="flex items-center gap-2">
@@ -1344,7 +1344,7 @@ export default function PostDetailPage() {
                         </button>
                       </div>
                     </div>
-                    <div className="w-full h-2 bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
+                    <div className="w-full h-2 bg-[var(--surface-secondary)] rounded-full overflow-hidden">
                       <div
                         className="h-full bg-[var(--color-primary)] transition-all duration-300"
                         style={{ width: `${uploadProgress}%` }}
@@ -1360,7 +1360,7 @@ export default function PostDetailPage() {
                   value={driveUrl}
                   onChange={(e) => setDriveUrl(e.target.value)}
                   placeholder="https://drive.google.com/file/d/..."
-                  className="flex-1 px-3 py-2 rounded-lg bg-black/5 dark:bg-white/5 border border-themed text-themed text-sm placeholder:text-themed-dim focus:outline-none focus:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
+                  className="flex-1 px-3 py-2 rounded-lg bg-[var(--surface-secondary)] border border-themed text-themed text-sm placeholder:text-themed-dim focus:outline-none focus:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
                   disabled={isReplacing}
                 />
                 <Button
@@ -1436,7 +1436,7 @@ export default function PostDetailPage() {
                   <span>{done} of {total} targets complete</span>
                   <span>{pct}%</span>
                 </div>
-                <div className="w-full h-2.5 bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
+                <div className="w-full h-2.5 bg-[var(--surface-secondary)] rounded-full overflow-hidden">
                   <motion.div
                     className="h-full bg-[var(--color-primary)] rounded-full"
                     initial={false}
@@ -1654,7 +1654,7 @@ export default function PostDetailPage() {
           <div className="space-y-3">
             {post.engagementSessions.map((session) => (
               <div key={session.id} className="rounded-lg border border-themed overflow-hidden">
-                <div className="flex items-center gap-2 px-3 py-2 bg-black/5 dark:bg-white/5">
+                <div className="flex items-center gap-2 px-3 py-2 bg-[var(--surface-secondary)]">
                   <span className="text-xs text-themed-muted">
                     {formatHandle(session.connectedAccount.username)}
                   </span>
@@ -1691,7 +1691,7 @@ export default function PostDetailPage() {
             {post.logs.map((log) => (
               <div
                 key={log.id}
-                className="flex items-start gap-3 text-sm p-2.5 rounded-lg bg-black/3 dark:bg-white/3"
+                className="flex items-start gap-3 text-sm p-2.5 rounded-lg bg-[var(--surface-secondary)]"
               >
                 {getLogIcon(log.level)}
                 <div className="flex-1 min-w-0">

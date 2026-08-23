@@ -110,7 +110,7 @@ export function TikTokPreviewCard({ accounts, caption, videoThumbnailUrl }: Prop
 
       <div className="flex gap-3">
         {/* Video thumbnail (9:16 aspect) */}
-        <div className="w-20 h-32 bg-black/10 dark:bg-white/10 rounded-lg overflow-hidden flex-shrink-0">
+        <div className="w-20 h-32 bg-[var(--surface-secondary)] rounded-lg overflow-hidden flex-shrink-0">
           {videoThumbnailUrl ? (
             <video
               src={videoThumbnailUrl}

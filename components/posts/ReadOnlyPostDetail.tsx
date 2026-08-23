@@ -166,7 +166,7 @@ export function ReadOnlyPostDetail({
         {/* Caption (read-only). */}
         <div>
           <SectionLabel>Caption</SectionLabel>
-          <p className="whitespace-pre-wrap rounded-lg border border-themed bg-black/5 p-3 text-sm text-themed dark:bg-white/5">
+          <p className="whitespace-pre-wrap rounded-lg border border-themed bg-[var(--surface-secondary)] p-3 text-sm text-themed">
             {post.description?.trim() || "No caption."}
           </p>
         </div>
@@ -179,7 +179,7 @@ export function ReadOnlyPostDetail({
               Script
             </span>
           </SectionLabel>
-          <p className="whitespace-pre-wrap rounded-lg border border-themed bg-black/5 p-3 text-sm text-themed-muted dark:bg-white/5">
+          <p className="whitespace-pre-wrap rounded-lg border border-themed bg-[var(--surface-secondary)] p-3 text-sm text-themed-muted">
             {post.script?.trim() || "No script yet."}
           </p>
         </div>
@@ -201,7 +201,7 @@ export function ReadOnlyPostDetail({
               )}
             </div>
           ) : (
-            <p className="rounded-lg border border-themed bg-black/5 p-3 text-xs text-themed-dim dark:bg-white/5">
+            <p className="rounded-lg border border-themed bg-[var(--surface-secondary)] p-3 text-xs text-themed-dim">
               No reference video linked.
             </p>
           )}

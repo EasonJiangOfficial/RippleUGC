@@ -1069,7 +1069,7 @@ export function InspirationPickerPanel({
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search by title or platform…"
             aria-label="Search reference videos"
-            className="w-full pl-9 pr-3 py-2 rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
+            className="w-full pl-9 pr-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
           />
         </div>
 
@@ -1239,7 +1239,7 @@ function PickerNotice({
               onChange={(e) => {
                 if (e.target.value) chooser.onChange(e.target.value);
               }}
-              className="w-full appearance-none rounded-xl border border-themed bg-black/5 py-2.5 pl-3 pr-9 text-sm text-themed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] dark:bg-white/5"
+              className="w-full appearance-none rounded-xl border border-themed bg-[var(--surface-secondary)] py-2.5 pl-3 pr-9 text-sm text-themed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
             >
               <option value="">Select a campaign…</option>
               {chooser.options.map((c) => (
@@ -1320,7 +1320,7 @@ function Card({ card, focused, submitting, onClick }: CardProps) {
         focused ? "ring-2 ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]" : ""
       } ${submitting ? "opacity-60 cursor-wait" : ""}`}
     >
-      <div className="aspect-[9/16] bg-black/10 dark:bg-white/5 relative overflow-hidden">
+      <div className="aspect-[9/16] bg-[var(--surface-secondary)] relative overflow-hidden">
         {card.thumbnailUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
@@ -1683,7 +1683,7 @@ function CampaignTabContent({
             onChange={(e) => onUsernameChange(e.target.value)}
             placeholder="@username"
             aria-label="Inspiration creator username"
-            className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
+            className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
           />
           <Button
             type="submit"
@@ -1829,7 +1829,7 @@ function CampaignCard({ card, submitting, onClick }: CampaignCardProps) {
         submitting ? "opacity-60 cursor-wait" : ""
       }`}
     >
-      <div className="aspect-[9/16] bg-black/10 dark:bg-white/5 relative overflow-hidden">
+      <div className="aspect-[9/16] bg-[var(--surface-secondary)] relative overflow-hidden">
         {card.thumbnailUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img

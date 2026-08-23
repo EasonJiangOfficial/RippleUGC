@@ -1947,7 +1947,7 @@ export function NewVideoComposer({
                   maxLength={2200}
                   placeholder="Say something about this video…"
                   aria-label="Caption"
-                  className="w-full resize-y rounded-xl border border-themed bg-black/5 px-4 py-3 text-sm text-themed placeholder:text-themed-dim transition-all focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] dark:bg-white/5"
+                  className="w-full resize-y rounded-xl border border-themed bg-[var(--surface-secondary)] px-4 py-3 text-sm text-themed placeholder:text-themed-dim transition-all focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
                 />
               </div>
 
@@ -1969,7 +1969,7 @@ export function NewVideoComposer({
                   }}
                   placeholder="#grwm #fyp"
                   aria-label="Hashtags"
-                  className="w-full rounded-xl border border-themed bg-black/5 px-4 py-3 text-sm text-themed placeholder:text-themed-dim transition-all focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] dark:bg-white/5"
+                  className="w-full rounded-xl border border-themed bg-[var(--surface-secondary)] px-4 py-3 text-sm text-themed placeholder:text-themed-dim transition-all focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
                 />
                 <p className="text-xs text-themed-dim">
                   They post after the caption. Leave it blank if you&apos;d
@@ -2031,7 +2031,7 @@ export function NewVideoComposer({
                     value={gapHours}
                     onChange={(e) => setGapHours(Number(e.target.value))}
                     data-testid="composer-batch-gap"
-                    className="w-full rounded-xl border border-themed bg-black/5 px-4 py-3 text-sm text-themed dark:bg-white/5"
+                    className="w-full rounded-xl border border-themed bg-[var(--surface-secondary)] px-4 py-3 text-sm text-themed"
                   >
                     <option value={1}>1 hour apart</option>
                     <option value={3}>3 hours apart</option>
@@ -2275,7 +2275,7 @@ function VideoStep({
           type="button"
           onClick={onClear}
           aria-label="Remove this video"
-          className="rounded-md p-1 text-themed-dim transition-colors hover:bg-black/5 hover:text-themed dark:hover:bg-white/10"
+          className="rounded-md p-1 text-themed-dim transition-colors hover:bg-[var(--surface-hover)] hover:text-themed"
         >
           <X className="h-4 w-4" />
         </button>
@@ -2296,7 +2296,7 @@ function VideoStep({
           />
           Uploading… {Math.round(uploadPct)}%
         </div>
-        <div className="h-1 overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+        <div className="h-1 overflow-hidden rounded-full bg-[var(--surface-secondary)]">
           <div
             className="h-full rounded-full bg-[var(--color-primary)] transition-all"
             style={{ width: `${Math.min(100, Math.max(0, uploadPct))}%` }}
@@ -2363,7 +2363,7 @@ function ReferenceStep({
           type="button"
           onClick={onClear}
           aria-label="Remove this reference"
-          className="rounded-md p-1 text-themed-dim transition-colors hover:bg-black/5 hover:text-themed dark:hover:bg-white/10"
+          className="rounded-md p-1 text-themed-dim transition-colors hover:bg-[var(--surface-hover)] hover:text-themed"
         >
           <X className="h-4 w-4" />
         </button>
@@ -2440,7 +2440,7 @@ function CampaignStep({
             className={`flex w-full items-center gap-3 rounded-xl border px-4 py-3 text-left transition-all ${
               selected
                 ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]"
-                : "border-themed bg-black/5 hover:bg-black/10 dark:bg-white/5 dark:hover:bg-white/10"
+                : "border-themed bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)]"
             }`}
           >
             <span className="min-w-0 flex-1">
@@ -2556,7 +2556,7 @@ function PlatformsStep({
                 className={`flex w-full items-center gap-3 rounded-xl border px-4 py-3 text-left transition-all ${
                   selected
                     ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]"
-                    : "border-themed bg-black/5 hover:bg-black/10 dark:bg-white/5 dark:hover:bg-white/10"
+                    : "border-themed bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)]"
                 }`}
               >
                 <PlatformGlyph platform={a.platform} />

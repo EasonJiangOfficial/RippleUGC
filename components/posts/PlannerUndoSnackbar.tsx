@@ -237,7 +237,7 @@ export function PlannerUndoSnackbar({
               data-state={item.phase}
               aria-hidden={item.phase === "leaving" ? true : undefined}
               className={cn(
-                "flex items-center gap-3 rounded-xl border border-themed bg-white dark:bg-white/[0.08] shadow-2xl px-3 py-2.5",
+                "flex items-center gap-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] overlay-shadow px-3 py-2",
                 "transition-[transform,opacity] duration-200 ease-out motion-reduce:transition-none",
                 item.phase === "leaving" && "pointer-events-none",
                 item.phase === "visible" ? "translate-y-0 opacity-100" : "translate-y-6 opacity-0",

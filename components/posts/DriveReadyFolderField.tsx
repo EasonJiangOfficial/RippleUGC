@@ -165,7 +165,7 @@ export function DriveReadyFolderField({
             value={value}
             onChange={(e) => onChange(e.target.value)}
             placeholder="https://drive.google.com/drive/folders/..."
-            className="mt-1 w-full bg-black/5 dark:bg-white/5 border border-themed rounded-lg px-3 py-2 text-themed text-xs focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)] transition-all"
+            className="mt-1 w-full bg-[var(--surface-secondary)] border border-themed rounded-lg px-3 py-2 text-themed text-xs focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)] transition-all"
           />
           <span className="mt-1 block text-[11px] text-themed-dim">
             {READY_FIELD_HELPER_COPY}

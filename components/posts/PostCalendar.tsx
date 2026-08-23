@@ -602,7 +602,7 @@ export function PostCalendar() {
                       isSelected
                         ? "bg-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
                         : isToday
-                        ? "bg-black/10 dark:bg-white/10 border-[var(--border-strong)]"
+                        ? "bg-[var(--surface-secondary)] border-[var(--border-strong)]"
                         : "hover:bg-[var(--surface-hover)] border-transparent"
                     }`}
                   >
@@ -950,7 +950,7 @@ export function PostCalendar() {
                                 <GripVertical className="w-4 h-4 opacity-40 shrink-0" />
                               )}
                               {post.video && (
-                                <div className="w-8 h-8 rounded-lg bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+                                <div className="w-8 h-8 rounded-lg bg-[var(--surface-secondary)] flex items-center justify-center shrink-0">
                                   <Video className="w-4 h-4" />
                                 </div>
                               )}
