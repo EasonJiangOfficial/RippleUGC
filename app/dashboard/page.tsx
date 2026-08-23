@@ -216,10 +216,7 @@ function InsightsHeading({ handle }: { handle?: string }) {
   return (
     <div className="mb-3 flex items-baseline justify-between gap-3">
       <h2 className="text-body-sm font-medium text-themed">
-        Instagram
-        <span className="ml-2 text-caption font-normal text-themed-muted">
-          last 30 days
-        </span>
+        Instagram (last 30 days)
       </h2>
       {handle ? (
         <span className="text-mono-data shrink-0 text-themed-dim">
@@ -337,10 +334,10 @@ function InstagramInsightsWidget() {
         {[
           { icon: Eye, label: "Reach", value: fmtCompact(reachTotal) },
           { icon: Heart, label: "Engagement", value: fmtCompact(interactionsTotal) },
-          { icon: MousePointerClick, label: "Profile taps", value: fmtCompact(profileTaps) },
+          { icon: MousePointerClick, label: "Profile Taps", value: fmtCompact(profileTaps) },
           {
             icon: Users,
-            label: "Net followers",
+            label: "Net Followers",
             value: `${netFollowers > 0 ? "+" : ""}${fmtCompact(netFollowers)}`,
             // Trend direction is SEMANTIC, so it keeps the success/danger
             // tokens (the same carve-out --chart-positive/--chart-negative
@@ -959,7 +956,7 @@ export default function DashboardPage() {
               renders the endpoint's widest 90d grid (see the route doc). */}
           <div className="mb-4 flex items-center justify-between">
             <h2 className="text-body-sm font-medium text-themed">
-              Views by campaign
+              Views by Campaign
             </h2>
           </div>
           {campaignViewData &&

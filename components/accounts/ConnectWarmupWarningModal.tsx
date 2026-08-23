@@ -73,38 +73,65 @@ export function ConnectWarmupWarningModal({
   return (
     <Modal isOpen={isOpen} onClose={onCancel} title="Connect a warmed-up account">
       <div className="space-y-5">
-        {/* Headline / lede */}
-        <div className="flex items-start gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3">
-          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
-          <p className="text-sm text-themed">
-            Only connect a{" "}
-            <span className="font-bold text-amber-800 dark:text-amber-300">warmed-up</span>{" "}
+        {/* Headline / lede.
+            RIPPLE x LINEAR redesign: this modal ran on eleven raw Tailwind
+            utilities across three hues (amber, red, sky), none of them tokens,
+            so none of it flipped with the theme. It is the semantic trio now
+            (spec §2) plus the accent for the neutral disclosure — the same
+            12%-plate / 30%-hairline / full-strength-ink pairing the palette
+            guard holds to AA. Emphasis inside the sentence drops from
+            `font-bold` in a second colour to weight alone: two coloured words
+            inside one warning sentence was three attention signals fighting.
+            Copy is untouched. */}
+        <div className="flex items-start gap-3 rounded-md border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_12%,var(--surface))] px-3 py-2.5">
+          <AlertTriangle
+            className="mt-0.5 h-4 w-4 shrink-0"
+            style={{ color: "var(--color-warning)" }}
+            aria-hidden="true"
+          />
+          <p className="text-caption leading-relaxed text-themed-body">
+            Only connect a <span className="font-medium text-themed">warmed-up</span>{" "}
             account. Connecting a brand-new or inactive {label} to autoposting
             risks a platform{" "}
-            <span className="font-bold text-red-700 dark:text-red-300">suspension or ban</span>.
+            <span className="font-medium text-[var(--color-danger)]">
+              suspension or ban
+            </span>
+            .
           </p>
         </div>
 
         {/* What "warmed up" means */}
-        <ul className="space-y-3 text-sm text-themed-muted">
-          <li className="flex items-start gap-3">
-            <Flame className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+        <ul className="space-y-2.5 text-caption leading-relaxed text-themed-muted">
+          <li className="flex items-start gap-2.5">
+            <Flame
+              className="mt-0.5 h-3.5 w-3.5 shrink-0"
+              style={{ color: "var(--color-warning)" }}
+              aria-hidden="true"
+            />
             <span>
               Already has a few{" "}
               <span className="font-medium text-themed">thousand views</span>, so
               the platform sees it as a real, active account.
             </span>
           </li>
-          <li className="flex items-start gap-3">
-            <Film className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <li className="flex items-start gap-2.5">
+            <Film
+              className="mt-0.5 h-3.5 w-3.5 shrink-0"
+              style={{ color: "var(--color-warning)" }}
+              aria-hidden="true"
+            />
             <span>
               Already has{" "}
               <span className="font-medium text-themed">multiple videos</span>{" "}
               posted by hand, not an empty or day-old profile.
             </span>
           </li>
-          <li className="flex items-start gap-3">
-            <Ban className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
+          <li className="flex items-start gap-2.5">
+            <Ban
+              className="mt-0.5 h-3.5 w-3.5 shrink-0"
+              style={{ color: "var(--color-danger)" }}
+              aria-hidden="true"
+            />
             <span>
               Un-warmed accounts that suddenly start posting on a schedule are
               the #1 cause of{" "}
@@ -114,28 +141,34 @@ export function ConnectWarmupWarningModal({
         </ul>
 
         {showInstagramPersonalAccountWarning ? (
-          <div className="rounded-2xl border border-sky-500/30 bg-sky-500/10 px-4 py-3">
+          /* Not a warning: a neutral aside on the card surface, so it cannot
+             out-shout the amber lede above it. */
+          <div className="rounded-md border border-themed bg-[var(--surface-secondary)] px-3 py-2.5">
             <button
               type="button"
               onClick={() => setPersonalAccountInfoExpanded((v) => !v)}
-              className="flex w-full items-center gap-3 text-left"
+              className="flex min-h-11 w-full items-center gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--link)] sm:min-h-0"
               aria-expanded={personalAccountInfoExpanded}
             >
-              <Instagram className="h-5 w-5 shrink-0 text-sky-700 dark:text-sky-300" />
-              <span className="flex-1 text-sm font-medium text-themed">
+              <Instagram
+                className="h-4 w-4 shrink-0 text-themed-dim"
+                aria-hidden="true"
+              />
+              <span className="flex-1 text-caption font-medium text-themed">
                 What if it&apos;s a Personal account?
               </span>
               <ChevronDown
-                className={`h-4 w-4 shrink-0 text-sky-700 dark:text-sky-300 transition-transform ${
+                className={`h-4 w-4 shrink-0 text-themed-dim transition-transform duration-state ease-state ${
                   personalAccountInfoExpanded ? "rotate-180" : ""
                 }`}
+                aria-hidden="true"
               />
             </button>
             {personalAccountInfoExpanded && (
-              <div className="mt-2 space-y-2 pl-8 text-sm text-themed">
+              <div className="mt-2 space-y-2 pl-6 text-caption leading-relaxed text-themed">
                 <p className="text-themed-muted">
                   Instagram only connects{" "}
-                  <span className="font-bold text-sky-800 dark:text-sky-200">
+                  <span className="font-medium text-themed">
                     Creator or Business
                   </span>{" "}
                   accounts, and will tell you to{" "}

@@ -152,13 +152,18 @@ describe("Repo-wide guard — the retired loading idioms never come back", () =>
     "components/brand/PaymentIntegrationsCard.tsx",
     "components/brand/PaymentsCreatorRoster.tsx",
     "components/brand/RequiredPlatformsCard.tsx",
-    // Auto Poster redesign: the two former page-level consumers MOVED
-    // rather than being retired — app/accounts/page.tsx became
-    // components/accounts/AccountsContent.tsx, and the Drive block that
-    // owned the <Spinner /> in app/posts/create/page.tsx became
-    // components/posts/DriveAutoPostSettings.tsx. The allowlist follows
-    // them so this guard keeps covering exactly the same render sites.
-    "components/accounts/AccountsContent.tsx",
+    // Auto Poster redesign: the Drive block that owned the <Spinner /> in
+    // app/posts/create/page.tsx became components/posts/DriveAutoPostSettings
+    // .tsx, so the allowlist followed it and keeps covering the same render
+    // site.
+    //
+    // RIPPLE x LINEAR redesign (docs/design/RIPPLE-LINEAR-SPEC.md): the other
+    // half of that pair, components/accounts/AccountsContent.tsx, is GONE from
+    // this list because it no longer renders <Spinner> at all — it calls
+    // RippleLoader directly, which is what the deprecation on
+    // components/ui/Spinner.tsx asks new code to do. Removed rather than kept
+    // "just in case": this guard fails on a stale entry precisely so the list
+    // cannot drift away from the truth.
     "components/posts/DriveAutoPostSettings.tsx",
     "components/campaigns/wizard/JoinStepConnect.tsx",
     "components/charts/CreatorCadenceSection.tsx",
