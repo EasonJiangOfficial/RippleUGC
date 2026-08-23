@@ -52,7 +52,9 @@
  *     `BatchOperation` claim under a unique index, so re-running the same batch
  *     is answered with the rows it already made. The run screen says so.
  *
- * ⚠️ `animate-spin` is banned repo-wide; the busy state is `RippleLoader`.
+ * ⚠️ The retired CSS-rotation loader idiom is banned repo-wide, comments
+ * included (a guard scans every source file for the literal). The busy state
+ * here is `RippleLoader`.
  * ⚠️ Tailwind 3.4.19 compiles `bg-[var(--x)]/NN` to ZERO CSS, silently. Every
  * translucent fill below is `color-mix(in srgb, …)`.
  */
