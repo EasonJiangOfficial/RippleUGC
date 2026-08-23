@@ -49,7 +49,58 @@ carries the same systemic flaw.
 
 | # | Piece | Verdict | Largest gap named | Closed? |
 |---|---|---|---|---|
-| 1 | Token foundation + primitives | **Reference still wins.** Dark is close. Light loses. Primitives unjudgeable. | The light surface ladder inverts | in progress |
+| 1 | Token foundation + primitives | **Reference still wins.** Dark close, light loses, primitives unjudgeable. | The light surface ladder inverts | mostly, see round 2 |
+| 2 | Light ladder fix, both themes, 1440 + 390 | **Reference still wins, "by one decision now, not by a list of them."** | The accent is unmodified Tailwind blue, and dark primary fails WCAG AA | in progress |
+
+### Round 2 detail
+
+**Verdict, verbatim:** *"The neutrals, the type scale, the hairline discipline
+and the mobile layout are at the bar. The colour is not. Linear picked an accent
+value that exists nowhere else. This system picked the Tailwind default, and
+then used it ten times."*
+
+**Ladder: almost closed, one rung still inverts.** Measured from pixels:
+
+```
+        surface-0   surface-1   surface-2   surface-3
+dark    #08090A  →  #0F1011  →  #161718  →  #23252A     climbs every step
+light   #F1F2F4  →  #F8F9FA  →  #FFFFFF  →  #EBECEE     climbs, then DROPS
+```
+
+Rung 3 lands below rung 0. On mobile, where the four stack in a column, the eye
+reads grey, invisible, white, grey. Root cause is structural: **rung 2 is
+`#FFFFFF`, the ceiling, so rung 3 has nowhere up to go.** Also rung 1 has no
+body anywhere on the harness because the section panels are surface-1 too, so
+the most common surface in the system is unproven by the page meant to prove it.
+
+**The gap that decides round 3 is an accessibility failure, not a taste call:**
+
+```
+--primary light  #2563EB (blue-600)  white label  5.17:1   passes
+--primary dark   #3B82F6 (blue-500)  white label  3.68:1   FAILS AA (needs 4.5)
+--chart-1..8     literally blue-600/500/700/400/800/300/900/200
+--chart-8 dark   #EFF6FF, which is white and will read as text, not data
+```
+
+The mechanism: the accent steps UP the Tailwind scale in dark (600 → 500) to
+stay visible, and that step is exactly what loses the contrast.
+
+**The fix is one decision:** pick one off-palette blue, dark enough to carry
+white at 4.5:1 or better, and use the SAME value in both themes. Stop swapping
+600/500. Rebuild `--chart-1..8` from that hex rather than from `blue-*`.
+
+**Critic's own correction to an earlier note:** the 8-swatch set being "loud" is
+NOT a problem and should not be acted on. Its interleaved order is correct for a
+categorical palette; adjacent series stay separable. Only the word "ramp" was
+wrong. Round 1 deprioritised it; round 2 says drop it entirely.
+
+**Genuinely good, do not undo:** the dark ladder (four rungs, strictly
+ascending, ~1.05-1.06:1 each, carried by a hairline); hairline-not-shadow with
+measured parity between themes (light 1.21-1.28:1, dark 1.17-1.24:1); every
+status colour clearing AA on its own tint plate (success 4.97/4.98, warning
+4.95/6.32, danger 4.95/4.65); the type scale with its 590 cap; muted text at
+4.93/5.86. **Mobile at 390 is clean** and needed no fix, which round 1 never
+checked.
 
 ### Round 1 detail
 
@@ -92,3 +143,14 @@ Things that are true and unflattering go here, so the morning read is real:
 - Round 1 looked at desktop 1440 only, in static states. No 390px, no hover,
   focus or pressed states, and only the `home` reference capture was used.
 - Band 2 of the light tokens page (type specimens in light) was not captured.
+- **Round 2 found a real WCAG AA failure shipped by round 1's foundation**: the
+  dark primary button at 3.68:1. It passed the palette-contrast guard because
+  that guard does not cover this pair. A green test suite did not mean an
+  accessible palette.
+- Input placeholders use `--glass-text-dim` at 2.73:1 light / 3.30:1 dark, and
+  the token is documented "decorative only". A placeholder is not decoration.
+  Named but not yet fixed.
+- Still unjudged after two rounds: hover, focus and active states; whether
+  display 72px clamps on a real mobile heading (the harness word is too short to
+  test it); and `Libre Caslon Display` is loaded on `<html>` but never used.
+- Primitives remain judged ZERO times. The live agent still owns that kit.
