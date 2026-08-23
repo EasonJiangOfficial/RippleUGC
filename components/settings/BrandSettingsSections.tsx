@@ -22,6 +22,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { fullLogout } from "@/lib/auth/logout";
 import { Card } from "@/components/shadcn/card";
+import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -488,16 +489,16 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
                   className="hidden"
                 />
                 <div className="h-20 w-20 rounded-xl overflow-hidden surface-card border border-themed flex items-center justify-center">
-                  {logoPreview ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={logoPreview}
-                      alt="Brand logo"
-                      className="h-full w-full object-contain"
-                    />
-                  ) : (
-                    <ImageIcon className="h-8 w-8 text-themed-dim" />
-                  )}
+                  {/* /api/brand/logo 404s once a logo is removed, and a
+                      broken img paints its alt text — which ignores the
+                      frame's radius and clip. Fall back to the same glyph the
+                      no-logo branch renders. */}
+                  <ImageWithFallback
+                    src={logoPreview}
+                    alt="Brand logo"
+                    className="h-full w-full object-contain"
+                    fallback={<ImageIcon className="h-8 w-8 text-themed-dim" />}
+                  />
                 </div>
                 <div className="absolute inset-0 rounded-xl bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                   <Upload className="h-5 w-5 text-white" />

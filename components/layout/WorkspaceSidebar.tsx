@@ -50,6 +50,7 @@ import { toggleCreatorAccount } from "@/lib/creator/toggle-account";
 import { useToast } from "@/lib/toast-context";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import { useTheme } from "@/lib/theme-context";
+import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import {
   WorkspaceAssigneeNav,
   type WorkspaceAssigneeNavConfig,
@@ -462,18 +463,18 @@ export const WorkspaceSidebarContent = ({
                 collapsed ? "justify-center px-2 py-2" : "gap-2.5 px-2.5 py-1.5",
               )}
             >
-              {userImage ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={userImage}
-                  alt="User profile picture"
-                  className="h-6 w-6 shrink-0 rounded-md object-cover border border-themed"
-                />
-              ) : (
-                <div className="bg-primary-tint flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-themed text-micro text-themed">
-                  {initials}
-                </div>
-              )}
+              {/* An expired OAuth picture URL used to paint the alt text
+                  "User profile picture" across the nav row. */}
+              <ImageWithFallback
+                src={userImage}
+                alt="User profile picture"
+                className="h-6 w-6 shrink-0 overflow-hidden rounded-md border border-themed object-cover"
+                fallback={
+                  <div className="bg-primary-tint flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-themed text-micro text-themed">
+                    {initials}
+                  </div>
+                }
+              />
               {!collapsed && (
                 <>
                   <div className="min-w-0 flex-1 text-left leading-tight">

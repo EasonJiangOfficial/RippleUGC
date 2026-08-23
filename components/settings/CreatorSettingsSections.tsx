@@ -27,6 +27,8 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Badge } from "@/components/ui/Badge";
 import { Spinner } from "@/components/ui/Spinner";
+import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
+import { platformLabel } from "@/lib/community/platform-labels";
 import { PasswordSection } from "@/components/settings/PasswordSection";
 import {
   EmailNotificationsCard,
@@ -424,22 +426,25 @@ export function CreatorSettingsSections() {
             <label className="text-sm text-themed-muted mb-1.5 block">Profile Picture</label>
             <div className="flex items-center gap-4">
               <div className="relative group">
-                {profile?.image ? (
-                  <img
-                    src={profile.image}
-                    alt="Profile"
-                    className="h-16 w-16 rounded-full object-cover border-2 border-themed"
-                  />
-                ) : (
-                  <div className="flex h-14 w-14 items-center justify-center rounded-full border border-themed bg-[var(--surface-secondary)] text-body-sm font-medium text-themed-body">
-                    {(profile?.name ?? profile?.email ?? "U")
-                      .split(" ")
-                      .map((w) => w[0])
-                      .join("")
-                      .toUpperCase()
-                      .slice(0, 2)}
-                  </div>
-                )}
+                {/* A dead avatar URL used to paint its ALT TEXT ("Profile")
+                    out of the circle — see ImageWithFallback. The initials
+                    frame is the same 64px the image occupies, so the hover
+                    overlay lands on the same box either way. */}
+                <ImageWithFallback
+                  src={profile?.image}
+                  alt="Profile"
+                  className="h-16 w-16 overflow-hidden rounded-full border-2 border-themed object-cover"
+                  fallback={
+                    <div className="flex h-16 w-16 items-center justify-center rounded-full border border-themed bg-[var(--surface-secondary)] text-body-sm font-medium text-themed-body">
+                      {(profile?.name ?? profile?.email ?? "U")
+                        .split(" ")
+                        .map((w) => w[0])
+                        .join("")
+                        .toUpperCase()
+                        .slice(0, 2)}
+                    </div>
+                  }
+                />
                 <label className="absolute inset-0 flex items-center justify-center rounded-full bg-black/50 opacity-0 group-hover:opacity-100 cursor-pointer transition-opacity">
                   {isUploadingAvatar ? (
                     <Spinner size="sm" />
@@ -598,10 +603,49 @@ export function CreatorSettingsSections() {
       </Card>
       </div>
 
-      {/* ── Password ────────────────────────────────────────── */}
-      <div className="grid items-start grid-cols-1 gap-4 md:grid-cols-2">
+      {/* ── HOW THIS PAGE IS LAID OUT (2026-08-23, owner: "theres weird
+          spacing gaps on the settings page") ─────────────────────────────
+          Three rules, and they are about WHICH cards share a row, never about
+          stretching a short card to match a tall one (that is ruled out — a
+          400px-tall card holding one toggle is worse than the gap):
+
+           1. FULL WIDTH when the card's content is horizontal or list-shaped:
+              a row list, a stat strip, an inline field + button. Plan &
+              Billing, Payouts, Connected Accounts, Danger Zone.
+           2. A PAIRED ROW only between cards of the same height class. Form
+              cards (a vertical stack of fields) pair with form cards:
+              Profile | About you, Password | Email notifications. A form card
+              never sits beside a single switch — that was the 400px void
+              beside Password, and the one beside Auto editing.
+           3. SHORT PREFERENCE CARDS (one or two switches, or one action) flow
+              together in a two-column MASONRY block below. Masonry, not a
+              grid, because Auto editing self-gates to null (a creator with no
+              assigned editor never sees it) and in a fixed grid a hidden card
+              leaves exactly the hole this brief is about. Columns balance
+              instead, whatever renders.
+
+          Density is untouched: same gap-4, same p-4, no new padding. The
+          masonry block is DENSER than the rows it replaced. */}
+
+      {/* ── Password | Email notifications — rule 2, two form cards ── */}
+      <div className="grid items-start grid-cols-1 gap-4 lg:grid-cols-2">
       <PasswordSection />
 
+      <EmailNotificationsCard
+        prefs={{
+          emailOnPostSuccess: profile?.emailOnPostSuccess ?? true,
+          emailOnPostFailure: profile?.emailOnPostFailure ?? true,
+          emailOnPostReminder: profile?.emailOnPostReminder ?? true,
+          emailOnPerformance: profile?.emailOnPerformance ?? true,
+        }}
+        savingPref={savingPref}
+        onToggle={handleToggleEmailPref}
+      />
+      </div>
+
+      {/* ── Preferences — rule 3. `-mb-4` cancels the last row's `mb-4`
+          so the block ends on the same 16px rhythm as a grid row. ── */}
+      <div className="-mb-4 columns-1 gap-4 sm:columns-2 [&>*]:mb-4 [&>*]:break-inside-avoid">
       {/* ── Appearance ──────────────────────────────────────── */}
       <Card className="p-4" data-tutorial="settings-appearance">
         <div className="flex items-center gap-3 mb-6">
@@ -642,20 +686,6 @@ export function CreatorSettingsSections() {
           </button>
         </div>
       </Card>
-      </div>
-
-      {/* ── Email Notifications ─────────────────────────────── */}
-      <div className="grid items-start grid-cols-1 gap-4 lg:grid-cols-2">
-      <EmailNotificationsCard
-        prefs={{
-          emailOnPostSuccess: profile?.emailOnPostSuccess ?? true,
-          emailOnPostFailure: profile?.emailOnPostFailure ?? true,
-          emailOnPostReminder: profile?.emailOnPostReminder ?? true,
-          emailOnPerformance: profile?.emailOnPerformance ?? true,
-        }}
-        savingPref={savingPref}
-        onToggle={handleToggleEmailPref}
-      />
 
       {/* ── My dashboard (reversible self-hide for the roadmap / to-dos
           blocks — the un-hide side of the CreatorWorkspaceHub affordance) ── */}
@@ -669,6 +699,41 @@ export function CreatorSettingsSections() {
       <AutoEditingCard
         autoEditingEnabled={profile?.autoEditingEnabled ?? true}
       />
+
+      {/* ── Setup guide ─────────────────────────────────────── */}
+      <Card className="p-4" data-tutorial="replay-tutorial">
+        <div className="flex items-center gap-3 mb-6">
+          <div className="p-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] text-themed-muted">
+            <RotateCcw className="h-5 w-5" />
+          </div>
+          <h2 className="text-body-sm font-medium text-themed">Setup Guide</h2>
+        </div>
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-sm font-medium text-themed">Replay Setup Guide</p>
+            <p className="text-xs text-themed-muted mt-0.5">
+              Walk through the guided campaign setup again.
+            </p>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={async () => {
+              // Re-arm the flag BEFORE routing — the wizard bounces
+              // already-onboarded visitors home, so this must land first.
+              await fetch("/api/user/onboarding-complete", {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ completed: false }),
+              }).catch(() => {});
+              router.push("/onboarding");
+            }}
+          >
+            <RotateCcw className="h-4 w-4 mr-2" />
+            Replay
+          </Button>
+        </div>
+      </Card>
       </div>
 
       {/* ── Plan & Billing ──────────────────────────────────── */}
@@ -764,6 +829,13 @@ export function CreatorSettingsSections() {
         </div>
       </Card>
 
+      {/* ── Payouts (Stripe Connect) ────────────────────────────
+          Self-gating: renders nothing unless STRIPE_CONNECT_ENABLED is on
+          (the endpoint 404s otherwise). Skipped for BRAND/org accounts —
+          payouts are a creator surface; brands fund cycles on the payments
+          page. */}
+      {profile?.role !== "BRAND" && <ConnectPayoutsCard />}
+
       {/* ── Connected Accounts ──────────────────────────────── */}
       <Card className="p-4" data-testid="connected-accounts-card">
         <div className="mb-3 flex items-center gap-2.5">
@@ -809,8 +881,11 @@ export function CreatorSettingsSections() {
                     {formatHandle(account.username || account.platformUserId)}
                   </p>
                   <p className="truncate text-xs text-themed-dim">
-                    {account.platform.charAt(0) +
-                      account.platform.slice(1).toLowerCase()}
+                    {/* Was charAt(0)+slice(1).toLowerCase(), which printed
+                        "Tiktok" and "Youtube" on the owner's own settings
+                        page. Brand casing is not derivable from the enum, so
+                        it comes from the ONE shared map. */}
+                    {platformLabel(account.platform)}
                   </p>
                 </div>
                 <Button
@@ -827,50 +902,6 @@ export function CreatorSettingsSections() {
         )}
       </Card>
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-
-      {/* ── Payouts (Stripe Connect) ────────────────────────────
-          Self-gating: renders nothing unless STRIPE_CONNECT_ENABLED is on
-          (the endpoint 404s otherwise). Skipped for BRAND/org accounts —
-          payouts are a creator surface; brands fund cycles on the payments
-          page. */}
-      {profile?.role !== "BRAND" && <ConnectPayoutsCard />}
-
-      {/* ── Setup guide ─────────────────────────────────────── */}
-      <Card className="p-4" data-tutorial="replay-tutorial">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] text-themed-muted">
-            <RotateCcw className="h-5 w-5" />
-          </div>
-          <h2 className="text-body-sm font-medium text-themed">Setup Guide</h2>
-        </div>
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="text-sm font-medium text-themed">Replay Setup Guide</p>
-            <p className="text-xs text-themed-muted mt-0.5">
-              Walk through the guided campaign setup again.
-            </p>
-          </div>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={async () => {
-              // Re-arm the flag BEFORE routing — the wizard bounces
-              // already-onboarded visitors home, so this must land first.
-              await fetch("/api/user/onboarding-complete", {
-                method: "PATCH",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ completed: false }),
-              }).catch(() => {});
-              router.push("/onboarding");
-            }}
-          >
-            <RotateCcw className="h-4 w-4 mr-2" />
-            Replay
-          </Button>
-        </div>
-      </Card>
-      </div>
 
       {/* ── Danger Zone ─────────────────────────────────────── */}
       {/* The one card on this page that is allowed to carry a colour, because

@@ -15,6 +15,7 @@
 // the formatter from a non-client boundary or calling it throws at runtime.
 import { fmtCompact } from "@/components/leaderboard/format";
 import { PlatformGlyph } from "./PlatformGlyph";
+import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { InquiryForm } from "./InquiryForm";
 // Client island: self-heals the (public) marketplace thumbnail and swaps to the
 // glyph fallback on terminal failure instead of a broken-image icon.
@@ -95,17 +96,14 @@ function AccountCard({ account }: { account: MarketplaceAccount }) {
   const body = (
     <div className="flex items-center gap-3 rounded-xl surface-card p-4 transition hover:border-[var(--color-primary)]/40">
       <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full surface-secondary text-themed-muted">
-        {account.profilePictureUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={account.profilePictureUrl}
-            alt={account.username}
-            loading="lazy"
-            className="h-full w-full object-cover"
-          />
-        ) : (
-          <PlatformGlyph platform={account.platform} className="h-5 w-5" />
-        )}
+        {/* Platform CDN avatar URLs are signed and expire; a broken img
+            paints its alt text, which ignores the round frame. */}
+        <ImageWithFallback
+          src={account.profilePictureUrl}
+          alt={account.username}
+          className="h-full w-full object-cover"
+          fallback={<PlatformGlyph platform={account.platform} className="h-5 w-5" />}
+        />
       </div>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">

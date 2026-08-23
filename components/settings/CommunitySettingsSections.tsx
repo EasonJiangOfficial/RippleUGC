@@ -19,6 +19,7 @@
  */
 import { useEffect, useState, useCallback } from "react";
 import { Card } from "@/components/shadcn/card";
+import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -383,16 +384,16 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
                   className="hidden"
                 />
                 <div className="h-20 w-20 rounded-xl overflow-hidden surface-card border border-themed flex items-center justify-center">
-                  {logoPreview ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={logoPreview}
-                      alt="Community logo"
-                      className="h-full w-full object-contain"
-                    />
-                  ) : (
-                    <ImageIcon className="h-8 w-8 text-themed-dim" />
-                  )}
+                  {/* /api/brand/logo 404s once a logo is removed, and a
+                      broken img paints its alt text — which ignores the
+                      frame's radius and clip. Fall back to the same glyph the
+                      no-logo branch renders. */}
+                  <ImageWithFallback
+                    src={logoPreview}
+                    alt="Community logo"
+                    className="h-full w-full object-contain"
+                    fallback={<ImageIcon className="h-8 w-8 text-themed-dim" />}
+                  />
                 </div>
                 <div className="absolute inset-0 rounded-xl bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                   <Upload className="h-5 w-5 text-white" />
@@ -637,7 +638,12 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
         disabled={disabled}
       />
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      {/* Creator status | Tracker phases: a same-class pair whose heights
+          are DATA-driven (8 statuses vs an empty phase list here), so the
+          stretched row rendered Tracker phases as a 450px empty shell.
+          items-start lets the shorter card end at its own content — the
+          standing ruling: a gap beats a stretched hollow card. */}
+      <div className="grid items-start grid-cols-1 gap-4 lg:grid-cols-2">
       {/* ── Creator status (custom card statuses) ─────────────────── */}
       {/* Manager-OK: /api/org/member-statuses uses requireOrgSession (owner OR
           manager) with no owner-only field gate. */}

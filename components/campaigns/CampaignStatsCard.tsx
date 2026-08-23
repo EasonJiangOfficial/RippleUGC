@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Image from "next/image";
 import { motion } from "framer-motion";
 import {
   Eye,
@@ -16,6 +15,7 @@ import {
   AlertOctagon,
 } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
+import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { Skeleton } from "@/components/shadcn/skeleton";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import {
@@ -164,18 +164,15 @@ function AccountRow({ account }: { account: ConnectedAccountSummary }) {
   return (
     <div className="flex items-center gap-3 surface-secondary border border-themed rounded-xl p-3">
       <div className="relative w-10 h-10 shrink-0 rounded-full overflow-hidden border border-themed bg-[var(--surface-hover)] flex items-center justify-center">
-        {account.profilePictureUrl ? (
-          <Image
-            src={account.profilePictureUrl}
-            alt={`${formatHandle(account.username)}`}
-            fill
-            sizes="40px"
-            className="object-cover"
-            unoptimized
-          />
-        ) : (
-          <UserIcon className="w-5 h-5 text-themed-dim" />
-        )}
+        {/* Was an unoptimized next/image `fill`, which is a plain <img> with
+            extra ceremony — and a broken one painted its alt text outside the
+            circle. Same shared fallback as every other avatar frame. */}
+        <ImageWithFallback
+          src={account.profilePictureUrl}
+          alt={formatHandle(account.username)}
+          className="h-full w-full object-cover"
+          fallback={<UserIcon className="w-5 h-5 text-themed-dim" />}
+        />
       </div>
 
       <div className="min-w-0 flex-1">

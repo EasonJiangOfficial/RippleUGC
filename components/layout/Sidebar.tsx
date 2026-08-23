@@ -49,6 +49,7 @@ import {
   Film,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
+import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { fullLogout } from "@/lib/auth/logout";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import { useTheme } from "@/lib/theme-context";
@@ -344,6 +345,28 @@ interface SidebarContentProps {
    *  unchanged — this is a presentation flag only. Defaults false (the full
    *  expanded sidebar, byte-identical to before this flag existed). */
   collapsed?: boolean;
+}
+
+/** The Ripple wordmark, theme-swapped. Local static assets, so no fallback. */
+function RippleWordmark({ className }: { readonly className?: string }) {
+  return (
+    <>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src="/logo-black.webp"
+        alt="RippleUGC logo"
+        data-logo-variant="dark"
+        className={cn(className, "dark:hidden")}
+      />
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src="/logo-white.webp"
+        alt="RippleUGC logo"
+        data-logo-variant="light"
+        className={cn(className, "hidden dark:block")}
+      />
+    </>
+  );
 }
 
 export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false }: SidebarContentProps) => {
@@ -927,11 +950,15 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
         <Link href={impersonating ? "/dashboard" : coachOnlyNav ? coachOnlyNav[0].href : isCommunity ? "/community/dashboard" : isBrand ? "/brand/dashboard" : "/dashboard"} className="flex items-center min-w-0 flex-1">
           {canShowOrgLogo && brandLogoUrl ? (
             <>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
+              {/* A removed org logo 404s on /api/brand/logo; the broken img
+                  painted the brand NAME as alt text at full body size across
+                  the sidebar header. Fall back to the Ripple wordmark. */}
+              <ImageWithFallback
                 src={brandLogoUrl}
                 alt={brandName ?? "Brand"}
-                className="h-7 max-w-[168px] w-auto object-contain shrink-0"
+                loading="eager"
+                className="h-7 max-w-[168px] w-auto shrink-0 object-contain"
+                fallback={<RippleWordmark className="h-7" />}
               />
               {brandName && (
                 <span className="sr-only">
@@ -940,22 +967,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
               )}
             </>
           ) : (
-            <>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src="/logo-black.webp"
-                alt="RippleUGC logo"
-                data-logo-variant="dark"
-                className="h-7 dark:hidden"
-              />
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src="/logo-white.webp"
-                alt="RippleUGC logo"
-                data-logo-variant="light"
-                className="h-7 hidden dark:block"
-              />
-            </>
+            <RippleWordmark className="h-7" />
           )}
         </Link>
         )}
@@ -1431,17 +1443,18 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                 collapsed ? "justify-center px-2 py-2" : "gap-2.5 px-2.5 py-1.5"
               )}
             >
-              {userImage ? (
-                <img
-                  src={userImage}
-                  alt="User profile picture"
-                  className="h-6 w-6 shrink-0 rounded-md object-cover border border-themed"
-                />
-              ) : (
-                <div className="bg-primary-tint flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-themed text-micro text-themed">
-                  {initials}
-                </div>
-              )}
+              {/* An expired OAuth picture URL used to paint the alt text
+                  "User profile picture" across the nav row. */}
+              <ImageWithFallback
+                src={userImage}
+                alt="User profile picture"
+                className="h-6 w-6 shrink-0 overflow-hidden rounded-md border border-themed object-cover"
+                fallback={
+                  <div className="bg-primary-tint flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-themed text-micro text-themed">
+                    {initials}
+                  </div>
+                }
+              />
               {!collapsed && (
                 <>
                   <div className="min-w-0 flex-1 text-left leading-tight">
