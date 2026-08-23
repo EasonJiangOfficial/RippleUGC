@@ -48,6 +48,8 @@ import {
   RefreshCw,
 } from "lucide-react";
 import type { ComponentType } from "react";
+import { MeaningIcon } from "@/components/ui/MeaningIcon";
+import type { IconMeaning } from "@/lib/design/icon-meaning";
 import {
   TikTokIcon,
   InstagramIcon,
@@ -55,7 +57,6 @@ import {
   FacebookIcon,
 } from "@/components/ui/PlatformIcon";
 import {
-  ACCENT,
   DeltaPill,
   fmtCompact,
   fmtCurrency,
@@ -383,7 +384,9 @@ interface OverviewTileProps {
   label: string;
   value: string;
   icon: ComponentType<{ className?: string }>;
-  accent: string;
+  /** What this tile is ABOUT. Decides the icon colour — see
+   *  docs/design/NOTION-LAYER.md, "Icon colour is identity". */
+  meaning: IconMeaning;
   /** Mount-stagger index. */
   index: number;
   /** ▲/▼ delta (trailing ranges) — null renders the static caption instead. */
@@ -405,13 +408,22 @@ interface OverviewTileProps {
  * §6 keeps chromatic fill for the one action on the view, and §8 removes
  * ornament that carries nothing. A KPI's identity is its label and its number.
  *
- * `accent` stays in the props because five call sites pass it and it still
- * names the series each tile belongs to; it no longer paints chrome.
+ * `accent` named the series each tile belonged to but stopped painting
+ * anything, because the hues were picked per-tile and the community band
+ * opened on four blues and a green — variety, carrying nothing.
+ *
+ * It is now `meaning`, and colour comes back in the one place it earns its
+ * keep: the corner glyph, at the same 3.5 size, from the shared map. No bar,
+ * no glow, no chip. Members and Audience are BOTH `people` and therefore the
+ * same colour — under the old prop they were deliberately given different
+ * hues so the roster tile would not "spend" the members hue twice, which is
+ * exactly the rotation the map exists to stop.
  */
 function OverviewTile({
   label,
   value,
   icon: Icon,
+  meaning,
   index,
   delta,
   caption,
@@ -433,7 +445,7 @@ function OverviewTile({
     >
       <div className="flex items-start justify-between gap-2">
         <p className="text-micro uppercase text-themed-muted">{label}</p>
-        <Icon className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
+        <MeaningIcon meaning={meaning} icon={Icon} className="h-3.5 w-3.5" />
       </div>
 
       <p className="nums text-heading-2 mt-2.5 text-themed">{value}</p>
@@ -695,7 +707,7 @@ export function BrandOverviewSection({
               label="Members"
               value={fmtCompact(data.members?.total ?? 0)}
               icon={Users}
-              accent={ACCENT.members}
+              meaning="people"
               index={0}
               delta={null}
               caption="current roster"
@@ -708,7 +720,7 @@ export function BrandOverviewSection({
             label="Videos"
             value={fmtCompact(data.videos.total)}
             icon={Video}
-            accent={ACCENT.videos}
+            meaning="content"
             index={isCommunity ? 1 : 0}
             delta={data.deltas?.videos ?? null}
             caption={data.deltas ? deltaCaption : "posted in range"}
@@ -723,7 +735,7 @@ export function BrandOverviewSection({
             label="Views"
             value={fmtCompact(data.views.total)}
             icon={Eye}
-            accent={ACCENT.views}
+            meaning="performance"
             index={isCommunity ? 2 : 1}
             delta={data.deltas?.views ?? null}
             caption={data.deltas ? deltaCaption : "total reach in range"}
@@ -740,9 +752,10 @@ export function BrandOverviewSection({
             label="Audience"
             value={fmtCompact(data.audience.total)}
             icon={isCommunity ? UsersRound : Users}
-            // Community already spends the members hue on its roster tile, so
-            // its Audience tile takes the positive hue instead.
-            accent={isCommunity ? ACCENT.positive : ACCENT.members}
+            // Members and Audience are both PEOPLE, so they wear the same
+            // colour in both lenses. The old prop split them purely to avoid
+            // repeating a hue, which is the rotation the map forbids.
+            meaning="people"
             index={isCommunity ? 3 : 2}
             delta={null}
             caption="current followers"
@@ -766,7 +779,7 @@ export function BrandOverviewSection({
             label="Payouts"
             value={fmtCurrency(data.payouts?.total ?? 0)}
             icon={Wallet}
-            accent={ACCENT.earnings}
+            meaning="money"
             index={isCommunity ? 4 : 3}
             delta={null}
             caption={
