@@ -152,7 +152,7 @@ export function BannerRow({
           <button
             type="button"
             onClick={() => setExpanded((v) => !v)}
-            className="inline-flex min-h-11 shrink-0 items-center px-1 text-label font-medium text-[var(--link)] underline underline-offset-2 sm:hidden"
+            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center px-1 text-label font-medium text-[var(--link)] underline underline-offset-2 sm:hidden"
           >
             {expanded ? "Less" : "More"}
           </button>
