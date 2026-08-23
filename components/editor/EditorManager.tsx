@@ -186,7 +186,7 @@ export function EditorManager({
       )}
 
       {error && (
-        <div className="rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/5 px-4 py-2 text-sm text-[var(--color-danger)]">
+        <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-4 py-2 text-sm text-[var(--color-danger)]">
           {error}
         </div>
       )}
@@ -308,7 +308,7 @@ export function EditorManager({
                           key={sid}
                           className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-themed ${
                             s?.preferredEditorUserId === editor.userId
-                              ? "bg-[var(--color-primary)]/10 ring-1 ring-[var(--color-primary)]/30"
+                              ? "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] ring-1 ring-[var(--color-primary)]"
                               : "bg-[var(--surface-secondary)]"
                           }`}
                         >

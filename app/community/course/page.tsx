@@ -265,7 +265,7 @@ function ReorderError({ message, onDismiss }: { message: string; onDismiss: () =
   return (
     <div
       role="alert"
-      className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-500"
+      className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-xs text-[var(--color-danger)]"
     >
       <span>{message}</span>
       <button
@@ -345,7 +345,7 @@ export default function CourseBuilderPage({
           onChange={(e) => setNewCourse(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && void createCourse()}
           placeholder={copy.placeholder}
-          className="flex-1 rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40"
+          className="flex-1 rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
         />
         <button
           onClick={() => void createCourse()}
@@ -446,7 +446,7 @@ function CourseCard({
             }}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
               course.published
-                ? "bg-emerald-500/15 text-emerald-500"
+                ? "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]"
                 : "surface-secondary text-themed-muted"
             }`}
           >
@@ -459,7 +459,7 @@ function CourseCard({
               await api(`/api/community/courses/${course.id}`, "DELETE");
               onChange();
             }}
-            className="rounded-lg p-1.5 text-red-400/70 hover:bg-red-500/10 hover:text-red-400"
+            className="rounded-lg p-1.5 text-[var(--color-danger)] hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] hover:text-[color-mix(in_srgb,var(--color-danger)_78%,var(--foreground))]"
             aria-label="Delete course"
           >
             <Trash2 className="h-4 w-4" />
@@ -511,7 +511,7 @@ function CourseCard({
                   return m ? (
                     <div
                       data-dnd-id={m.id}
-                      className="flex items-center gap-2 rounded-xl border border-themed surface-card px-4 py-3 shadow-2xl ring-1 ring-[var(--color-primary)]/50"
+                      className="flex items-center gap-2 rounded-xl border border-themed surface-card px-4 py-3 shadow-2xl ring-1 ring-[var(--color-primary)]"
                     >
                       <GripVertical className="h-4 w-4 shrink-0 text-themed-dim" />
                       <span className="truncate text-sm font-semibold text-themed">{m.title}</span>
@@ -729,7 +729,7 @@ function ModuleBlock({
             await api(`/api/community/courses/modules/${mod.id}`, "DELETE");
             onChange();
           }}
-          className="inline-flex shrink-0 min-h-[44px] min-w-[44px] items-center justify-center -my-2 rounded text-red-400/70 hover:text-red-400"
+          className="inline-flex shrink-0 min-h-[44px] min-w-[44px] items-center justify-center -my-2 rounded text-[var(--color-danger)] hover:text-[color-mix(in_srgb,var(--color-danger)_78%,var(--foreground))]"
           aria-label="Delete section"
         >
           <Trash2 className="h-3.5 w-3.5" />
@@ -771,7 +771,7 @@ function ModuleBlock({
                 return l ? (
                   <div
                     data-dnd-id={l.id}
-                    className="flex items-center gap-2 rounded-lg surface-secondary px-3 py-3 shadow-2xl ring-1 ring-[var(--color-primary)]/50"
+                    className="flex items-center gap-2 rounded-lg surface-secondary px-3 py-3 shadow-2xl ring-1 ring-[var(--color-primary)]"
                   >
                     <GripVertical className="h-4 w-4 shrink-0 text-themed-dim" />
                     <span className="truncate text-sm text-themed">{l.title}</span>
@@ -1073,7 +1073,7 @@ function LessonRow({
               await api(`/api/community/courses/lessons/${lesson.id}`, "DELETE");
               onChange();
             }}
-            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center -my-2 rounded text-red-400/70 hover:text-red-400"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center -my-2 rounded text-[var(--color-danger)] hover:text-[color-mix(in_srgb,var(--color-danger)_78%,var(--foreground))]"
             aria-label="Delete lesson"
           >
             <Trash2 className="h-3.5 w-3.5" />
@@ -1082,7 +1082,7 @@ function LessonRow({
       </div>
 
       {error && (
-        <p role="alert" className="rounded-md bg-red-500/10 px-2.5 py-1.5 text-xs text-red-400">
+        <p role="alert" className="rounded-md bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-2.5 py-1.5 text-xs text-[var(--color-danger)]">
           {error}
         </p>
       )}
@@ -1146,7 +1146,7 @@ function LessonRow({
           {lesson.hasText && (
             <button
               onClick={() => void clearText()}
-              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center -my-2 rounded text-red-400/70 hover:text-red-400 focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]/40"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center -my-2 rounded text-[var(--color-danger)] hover:text-[color-mix(in_srgb,var(--color-danger)_78%,var(--foreground))] focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
               aria-label="Clear text"
             >
               <Trash2 className="h-3 w-3" />

@@ -152,7 +152,7 @@ export default function AdminPortfoliosPage() {
                 </div>
 
                 {p.jobs[0]?.errorMessage && (
-                  <p className="mt-2 rounded bg-[var(--color-danger)]/10 px-2 py-1 text-xs text-[var(--color-danger)]">
+                  <p className="mt-2 rounded bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-2 py-1 text-xs text-[var(--color-danger)]">
                     {p.jobs[0].errorMessage.slice(0, 200)}
                   </p>
                 )}

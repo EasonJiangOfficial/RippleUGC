@@ -276,7 +276,7 @@ export default function AdminCostsPerUserSection() {
               id="cost-dashboard-community"
               value={community}
               onChange={(e) => handleCommunityChange(e.target.value)}
-              className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed max-w-[10rem] focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+              className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed max-w-[10rem] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
             >
               <option value="">All communities</option>
               {data?.orgs.communities.map((name) => (
@@ -295,7 +295,7 @@ export default function AdminCostsPerUserSection() {
               id="cost-dashboard-brand"
               value={brand}
               onChange={(e) => handleBrandChange(e.target.value)}
-              className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed max-w-[10rem] focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+              className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed max-w-[10rem] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
             >
               <option value="">All brands</option>
               {data?.orgs.brands.map((name) => (
@@ -344,7 +344,7 @@ export default function AdminCostsPerUserSection() {
               {formatCents(data.selectionCostCents)}
             </span>
             <span className="text-themed-dim text-xs uppercase tracking-wider">MRR</span>
-            <span className="font-semibold tabular-nums text-emerald-500">
+            <span className="font-semibold tabular-nums text-[var(--color-success)]">
               {formatCents(data.selectionMrrCents)}
             </span>
           </span>
@@ -362,7 +362,7 @@ export default function AdminCostsPerUserSection() {
       )}
 
       {showPartialCoverageNotice && (
-        <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-400">
+        <div className="flex items-start gap-2 rounded-lg border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] px-3 py-2 text-xs text-[var(--color-warning)]">
           <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
           <span>
             Selected month is before metering coverage started — API usage figures below are
@@ -379,12 +379,12 @@ export default function AdminCostsPerUserSection() {
 
       {error && (
         <div className="text-center py-8">
-          <AlertCircle className="w-6 h-6 text-red-400 mx-auto mb-2" />
-          <p className="text-sm text-red-400">{error}</p>
+          <AlertCircle className="w-6 h-6 text-[var(--color-danger)] mx-auto mb-2" />
+          <p className="text-sm text-[var(--color-danger)]">{error}</p>
           <button
             type="button"
             onClick={() => fetchPage(query)}
-            className="mt-2 text-xs text-blue-400 hover:text-blue-300"
+            className="mt-2 text-xs text-[var(--color-primary)] hover:text-[color-mix(in_srgb,var(--color-primary)_78%,var(--foreground))]"
           >
             Retry
           </button>
@@ -481,7 +481,7 @@ export default function AdminCostsPerUserSection() {
                     </td>
                     <td
                       className={`px-3 py-2 text-right tabular-nums whitespace-nowrap ${
-                        row.marginCents >= 0 ? "text-emerald-500" : "text-red-400"
+                        row.marginCents >= 0 ? "text-[var(--color-success)]" : "text-[var(--color-danger)]"
                       }`}
                     >
                       {formatCents(row.marginCents)}
@@ -570,7 +570,7 @@ function SortableHeader({
       <button
         type="button"
         onClick={() => onSort(sortKey)}
-        className={`flex w-full items-center gap-1 px-3 py-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600/50 ${
+        className={`flex w-full items-center gap-1 px-3 py-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-primary)] ${
           active ? "text-themed" : "text-themed-dim hover:text-themed"
         } ${align === "left" ? "justify-start" : "justify-end"}`}
       >

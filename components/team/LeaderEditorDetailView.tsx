@@ -195,7 +195,7 @@ export function LeaderEditorDetailView({
                       key={video.id}
                       className="flex items-start gap-3 rounded-lg bg-[var(--surface-secondary)] p-3"
                     >
-                      <div className="h-12 w-12 shrink-0 overflow-hidden rounded-md bg-black/5">
+                      <div className="h-12 w-12 shrink-0 overflow-hidden rounded-md bg-[var(--surface-hover)]">
                         {video.video?.id ? (
                           <VideoThumbnail
                             videoId={video.video.id}

@@ -209,7 +209,7 @@ export default function AdminStatsTab({
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-xl font-bold text-themed flex items-center gap-2">
-            <Zap className="w-5 h-5 text-blue-600 dark:text-blue-500" />
+            <Zap className="w-5 h-5 text-[var(--color-primary)]" />
             Service &amp; API Usage
           </h2>
           <p className="text-sm text-themed-muted mt-1">
@@ -223,7 +223,7 @@ export default function AdminStatsTab({
               onClick={() => onSetUsageRange(range)}
               className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
                 usageRange === range
-                  ? "bg-blue-600 text-white"
+                  ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
                   : "text-themed-muted hover:text-themed"
               }`}
             >
@@ -283,7 +283,7 @@ export default function AdminStatsTab({
             >
               <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
                 <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-                  <Activity className="text-blue-600 dark:text-blue-500 h-5 w-5" />
+                  <Activity className="text-[var(--color-primary)] h-5 w-5" />
                   <h3 className="text-lg font-semibold text-themed">
                     Usage Over Time
                   </h3>
@@ -327,11 +327,11 @@ export default function AdminStatsTab({
                 )}
                 <div className="flex items-center gap-6 mt-4 pt-4 border-t border-themed">
                   <div className="flex items-center gap-2">
-                    <span className="inline-block h-3 w-3 rounded-full bg-blue-600" />
+                    <span className="inline-block h-3 w-3 rounded-full bg-[var(--color-primary)]" />
                     <span className="text-xs text-themed-muted">Posts Created</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="inline-block h-3 w-3 rounded-full bg-emerald-500" />
+                    <span className="inline-block h-3 w-3 rounded-full bg-[var(--color-success)]" />
                     <span className="text-xs text-themed-muted">Videos Uploaded</span>
                   </div>
                 </div>
@@ -346,7 +346,7 @@ export default function AdminStatsTab({
             >
               <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
                 <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-                  <BarChart3 className="text-amber-500 dark:text-amber-400 h-5 w-5" />
+                  <BarChart3 className="text-[var(--color-warning)] h-5 w-5" />
                   <h3 className="text-lg font-semibold text-themed">
                     Platform Breakdown
                   </h3>
@@ -377,7 +377,7 @@ export default function AdminStatsTab({
                     }`}>
                       <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
                         <div className="flex items-center justify-center gap-2 mb-1">
-                          <Instagram className="h-4 w-4 text-blue-500" />
+                          <Instagram className="h-4 w-4 text-[var(--color-primary)]" />
                           <span className="text-xs text-themed-muted">Instagram</span>
                         </div>
                         <p className="text-xl font-bold text-themed font-mono tabular-nums">{usageData.apiCalls.instagram}</p>
@@ -392,7 +392,7 @@ export default function AdminStatsTab({
                       {(usageData.apiCalls.youtube ?? 0) > 0 && (
                         <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
                           <div className="flex items-center justify-center gap-2 mb-1">
-                            <YouTubeIcon className="h-4 w-4 text-red-500" />
+                            <YouTubeIcon className="h-4 w-4 text-[var(--color-danger)]" />
                             <span className="text-xs text-themed-muted">YouTube</span>
                           </div>
                           <p className="text-xl font-bold text-themed font-mono tabular-nums">{usageData.apiCalls.youtube ?? 0}</p>
@@ -417,7 +417,7 @@ export default function AdminStatsTab({
           >
             <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
               <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-                <Users className="text-emerald-500 dark:text-emerald-400 h-5 w-5" />
+                <Users className="text-[var(--color-success)] h-5 w-5" />
                 <h3 className="text-lg font-semibold text-themed">
                   User Growth
                 </h3>
@@ -482,7 +482,7 @@ export default function AdminStatsTab({
               )}
               <div className="flex items-center gap-6 mt-4 pt-4 border-t border-themed">
                 <div className="flex items-center gap-2">
-                  <span className="inline-block h-3 w-3 rounded-full bg-emerald-500" />
+                  <span className="inline-block h-3 w-3 rounded-full bg-[var(--color-success)]" />
                   <span className="text-xs text-themed-muted">New Users / Day</span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -501,7 +501,7 @@ export default function AdminStatsTab({
           >
             <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
               <div className="flex items-center gap-3 mb-4 pb-4 border-b border-themed">
-                <Database className="text-blue-600 dark:text-blue-500 h-5 w-5" />
+                <Database className="text-[var(--color-primary)] h-5 w-5" />
                 <h3 className="text-lg font-semibold text-themed">
                   Database Breakdown
                 </h3>
@@ -527,7 +527,7 @@ export default function AdminStatsTab({
         <div className="flex items-center justify-between mb-4">
           <div>
             <h2 className="text-xl font-bold text-themed flex items-center gap-2">
-              <Server className="w-5 h-5 text-blue-600 dark:text-blue-500" />
+              <Server className="w-5 h-5 text-[var(--color-primary)]" />
               Worker Services
             </h2>
             <p className="text-sm text-themed-muted mt-1">
@@ -542,7 +542,7 @@ export default function AdminStatsTab({
           <button
             onClick={loadWorkerStatus}
             disabled={workerLoading}
-            className="px-3 py-1.5 rounded-lg text-xs font-medium surface-secondary border border-themed hover:border-black/20 dark:hover:border-white/20 transition-colors flex items-center gap-1.5"
+            className="px-3 py-1.5 rounded-lg text-xs font-medium surface-secondary border border-themed hover:border-themed-strong transition-colors flex items-center gap-1.5"
           >
             {workerLoading ? (
               <RippleLoader variant="inline" hideLabel color="current" label="Refreshing" size={14} />
@@ -559,24 +559,24 @@ export default function AdminStatsTab({
             const meta = SERVICE_LABELS[key] ?? { label: key, description: "" };
 
             const statusColor = !hb
-              ? "text-zinc-400"
+              ? "text-themed-muted"
               : hb.stale
-              ? "text-amber-400"
+              ? "text-[var(--color-warning)]"
               : hb.status === "ok"
-              ? "text-emerald-400"
+              ? "text-[var(--color-success)]"
               : hb.status === "error"
-              ? "text-red-400"
-              : "text-blue-400";
+              ? "text-[var(--color-danger)]"
+              : "text-[var(--color-primary)]";
 
             const statusBg = !hb
-              ? "bg-zinc-500/10"
+              ? "bg-[var(--surface-hover)]"
               : hb.stale
-              ? "bg-amber-500/10"
+              ? "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)]"
               : hb.status === "ok"
-              ? "bg-emerald-500/10"
+              ? "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)]"
               : hb.status === "error"
-              ? "bg-red-500/10"
-              : "bg-blue-500/10";
+              ? "bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)]"
+              : "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)]";
 
             const statusLabel = !hb
               ? "No data"
@@ -630,7 +630,7 @@ export default function AdminStatsTab({
                       </div>
                     )}
                     {hb.message && (
-                      <p className={`text-xs mt-1 ${hb.status === "error" ? "text-red-400" : "text-themed-dim"}`}>
+                      <p className={`text-xs mt-1 ${hb.status === "error" ? "text-[var(--color-danger)]" : "text-themed-dim"}`}>
                         {hb.message.length > 120 ? `${hb.message.slice(0, 120)}...` : hb.message}
                       </p>
                     )}
@@ -653,7 +653,7 @@ export default function AdminStatsTab({
       {/* Divider */}
       <div className="border-t border-themed pt-4">
         <h2 className="text-xl font-bold text-themed flex items-center gap-2 mb-2">
-          <BarChart3 className="w-5 h-5 text-blue-500" />
+          <BarChart3 className="w-5 h-5 text-[var(--color-primary)]" />
           Platform Analytics
         </h2>
         <p className="text-sm text-themed-muted">Detailed user, post, and engagement data</p>
@@ -668,7 +668,7 @@ export default function AdminStatsTab({
           {/* User Analytics */}
           <div>
             <h2 className="text-lg font-semibold text-themed mb-3 flex items-center gap-2">
-              <Users className="w-5 h-5 text-blue-500" />
+              <Users className="w-5 h-5 text-[var(--color-primary)]" />
               User Analytics
             </h2>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -709,11 +709,11 @@ export default function AdminStatsTab({
                       return (
                         <div
                           key={d.date}
-                          className="flex-1 bg-blue-600/30 rounded-t hover:bg-blue-600/50 transition-colors relative group"
+                          className="flex-1 bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] rounded-t hover:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] transition-colors relative group"
                           style={{ height: `${Math.max(pct, 4)}%` }}
                           title={`${d.date}: ${d.count}`}
                         >
-                          <div className="absolute -top-6 left-1/2 -translate-x-1/2 hidden group-hover:block text-xs text-themed bg-zinc-800 px-1.5 py-0.5 rounded whitespace-nowrap font-mono tabular-nums">
+                          <div className="absolute -top-6 left-1/2 -translate-x-1/2 hidden group-hover:block text-xs text-themed bg-[var(--surface-secondary)] px-1.5 py-0.5 rounded whitespace-nowrap font-mono tabular-nums">
                             {d.count}
                           </div>
                         </div>
@@ -728,7 +728,7 @@ export default function AdminStatsTab({
           {/* Posting Analytics */}
           <div>
             <h2 className="text-lg font-semibold text-themed mb-3 flex items-center gap-2">
-              <Send className="w-5 h-5 text-blue-400" />
+              <Send className="w-5 h-5 text-[var(--color-primary)]" />
               Posting Analytics
             </h2>
             <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
@@ -781,7 +781,7 @@ export default function AdminStatsTab({
                           onClick={() => onTogglePlan(u.id, u.plan)}
                           disabled={togglingPlanId === u.id}
                           className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
-                            u.plan === "ADMIN" ? "bg-red-500/20 text-red-300" : u.plan === "MAX" ? "bg-blue-500/20 text-blue-400" : u.plan === "PRO" ? "bg-amber-500/20 text-amber-300" : "bg-zinc-500/20 text-themed-muted"
+                            u.plan === "ADMIN" ? "bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)]" : u.plan === "MAX" ? "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]" : u.plan === "PRO" ? "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]" : "bg-[var(--surface-hover)] text-themed-muted"
                           }`}
                           title={`Plan (billing tier). Click to cycle: ${u.plan} → ${u.plan === "FREE" ? "PRO" : u.plan === "PRO" ? "ADMIN" : "FREE"}`}
                         >
@@ -792,8 +792,8 @@ export default function AdminStatsTab({
                           disabled={togglingAdminRoleId === u.id}
                           className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
                             u.adminRole === "ADMIN"
-                              ? "bg-blue-500/20 text-blue-400"
-                              : "bg-zinc-500/20 text-themed-dim"
+                              ? "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]"
+                              : "bg-[var(--surface-hover)] text-themed-dim"
                           }`}
                           title={`Admin role (platform permission, separate from plan). Click to flip ${u.adminRole} → ${u.adminRole === "ADMIN" ? "USER" : "ADMIN"}${u.id === currentUserId ? ". WARNING: this is YOUR account. Demoting locks you out of /admin." : ""}`}
                         >
@@ -803,7 +803,7 @@ export default function AdminStatsTab({
                           onClick={() => onToggleOnboarding(u.id, u.onboardingCompleted)}
                           disabled={togglingOnboardingId === u.id}
                           className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
-                            u.onboardingCompleted ? "bg-emerald-500/20 text-emerald-400" : "bg-amber-500/20 text-amber-400"
+                            u.onboardingCompleted ? "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]" : "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]"
                           }`}
                           title={`Onboarding ${u.onboardingCompleted ? "completed" : "not completed"}. Click to ${u.onboardingCompleted ? "reset" : "mark complete"}`}
                         >
@@ -821,7 +821,7 @@ export default function AdminStatsTab({
           {/* Bot Analytics */}
           <div>
             <h2 className="text-lg font-semibold text-themed mb-3 flex items-center gap-2">
-              <Bot className="w-5 h-5 text-emerald-500 dark:text-emerald-400" />
+              <Bot className="w-5 h-5 text-[var(--color-success)]" />
               Engagement Bot
             </h2>
             <div className="grid grid-cols-3 gap-4">
@@ -834,7 +834,7 @@ export default function AdminStatsTab({
           {/* Revenue */}
           <div>
             <h2 className="text-lg font-semibold text-themed mb-3 flex items-center gap-2">
-              <DollarSign className="w-5 h-5 text-amber-400" />
+              <DollarSign className="w-5 h-5 text-[var(--color-warning)]" />
               Revenue
             </h2>
             <div className="grid grid-cols-2 gap-4">
@@ -846,7 +846,7 @@ export default function AdminStatsTab({
           {/* Brand Analytics */}
           <div>
             <h2 className="text-lg font-semibold text-themed mb-3 flex items-center gap-2">
-              <Building2 className="w-5 h-5 text-blue-400" />
+              <Building2 className="w-5 h-5 text-[var(--color-primary)]" />
               Brand Analytics
             </h2>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -881,7 +881,7 @@ export default function AdminStatsTab({
                             <button
                               onClick={() => onDeleteBrand(b.id)}
                               disabled={deletingId === b.id}
-                              className="p-1 rounded-md text-red-400/60 hover:text-red-400 hover:bg-red-500/10 transition-colors disabled:opacity-50"
+                              className="p-1 rounded-md text-[var(--color-danger)] hover:text-[color-mix(in_srgb,var(--color-danger)_78%,var(--foreground))] hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] transition-colors disabled:opacity-50"
                               title="Delete brand"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -911,13 +911,13 @@ export default function AdminStatsTab({
           <div>
             <div className="flex items-center justify-between mb-3">
               <h2 className="text-lg font-semibold text-themed flex items-center gap-2">
-                <Sparkles className="w-5 h-5 text-amber-400" />
+                <Sparkles className="w-5 h-5 text-[var(--color-warning)]" />
                 Public Creators (Inspiration)
               </h2>
               <button
                 onClick={onBulkRefresh}
                 disabled={refreshingCreators}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600/20 hover:bg-amber-600/30 text-amber-400 text-xs font-medium transition-colors disabled:opacity-50"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] text-[var(--color-warning)] text-xs font-medium transition-colors disabled:opacity-50"
               >
                 {refreshingCreators ? (
                   <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
@@ -929,7 +929,7 @@ export default function AdminStatsTab({
             </div>
 
             {refreshResult && (
-              <div className="mb-4 px-3 py-2 rounded-lg bg-emerald-500/10 text-emerald-400 text-sm">
+              <div className="mb-4 px-3 py-2 rounded-lg bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)] text-sm">
                 {refreshResult}
               </div>
             )}
@@ -945,7 +945,7 @@ export default function AdminStatsTab({
                     onClick={() => onSetAddCreatorPlatform("INSTAGRAM")}
                     className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors ${
                       addCreatorPlatform === "INSTAGRAM"
-                        ? "bg-blue-500/30 text-blue-300"
+                        ? "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]"
                         : "bg-[var(--surface-secondary)] text-themed-muted hover:text-themed"
                     }`}
                   >
@@ -957,7 +957,7 @@ export default function AdminStatsTab({
                     onClick={() => onSetAddCreatorPlatform("TIKTOK")}
                     className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors ${
                       addCreatorPlatform === "TIKTOK"
-                        ? "bg-zinc-400/30 text-zinc-200"
+                        ? "bg-[var(--surface-hover)] text-themed"
                         : "bg-[var(--surface-secondary)] text-themed-muted hover:text-themed"
                     }`}
                   >
@@ -974,13 +974,13 @@ export default function AdminStatsTab({
                   onKeyDown={(e) => {
                     if (e.key === "Enter") onAddCreator();
                   }}
-                  className="flex-1 rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-1.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:border-blue-500/50"
+                  className="flex-1 rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-1.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]"
                 />
                 {/* Add button */}
                 <button
                   onClick={onAddCreator}
                   disabled={addingCreator || !addCreatorUsername.trim()}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-400 text-xs font-medium transition-colors disabled:opacity-50"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] text-[var(--color-success)] text-xs font-medium transition-colors disabled:opacity-50"
                 >
                   {addingCreator ? (
                     <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />

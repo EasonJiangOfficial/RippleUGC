@@ -44,17 +44,17 @@ interface FeedbackSummary {
 // text hue. Semantic tones (red = bug/danger, emerald = resolved/success,
 // zinc = dismissed/neutral) are kept; everything non-semantic stays blue.
 const CATEGORY_CONFIG = {
-  BUG: { label: "Bug", icon: Bug, color: "text-red-700 dark:text-red-300", bg: "bg-red-500/10" },
-  FEATURE_REQUEST: { label: "Feature", icon: Lightbulb, color: "text-blue-700 dark:text-blue-300", bg: "bg-blue-600/10" },
-  USABILITY: { label: "Usability", icon: AlertTriangle, color: "text-blue-700 dark:text-blue-300", bg: "bg-blue-300/10" },
-  OTHER: { label: "Other", icon: HelpCircle, color: "text-blue-700 dark:text-blue-300", bg: "bg-blue-500/10" },
+  BUG: { label: "Bug", icon: Bug, color: "text-[var(--color-danger)]", bg: "bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)]" },
+  FEATURE_REQUEST: { label: "Feature", icon: Lightbulb, color: "text-[var(--color-primary)]", bg: "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)]" },
+  USABILITY: { label: "Usability", icon: AlertTriangle, color: "text-[var(--color-primary)]", bg: "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)]" },
+  OTHER: { label: "Other", icon: HelpCircle, color: "text-[var(--color-primary)]", bg: "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)]" },
 };
 
 const STATUS_CONFIG = {
-  OPEN: { label: "Open", color: "text-blue-700 dark:text-blue-300", bg: "bg-blue-400/10" },
-  ACKNOWLEDGED: { label: "Acknowledged", color: "text-blue-700 dark:text-blue-300", bg: "bg-blue-600/10" },
-  RESOLVED: { label: "Resolved", color: "text-emerald-700 dark:text-emerald-300", bg: "bg-emerald-500/10" },
-  DISMISSED: { label: "Dismissed", color: "text-zinc-600 dark:text-zinc-400", bg: "bg-zinc-500/10" },
+  OPEN: { label: "Open", color: "text-[var(--color-primary)]", bg: "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)]" },
+  ACKNOWLEDGED: { label: "Acknowledged", color: "text-[var(--color-primary)]", bg: "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)]" },
+  RESOLVED: { label: "Resolved", color: "text-[var(--color-success)]", bg: "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)]" },
+  DISMISSED: { label: "Dismissed", color: "text-themed-muted", bg: "bg-[var(--surface-hover)]" },
 };
 
 export default function AdminFeedbackTab() {
@@ -149,10 +149,10 @@ export default function AdminFeedbackTab() {
           <div className="grid grid-cols-5 divide-x divide-[var(--glass-border)]">
             {[
               { label: "Total", value: summary.total, color: "text-themed" },
-              { label: "Open", value: summary.open, color: "text-yellow-400" },
-              { label: "Acknowledged", value: summary.acknowledged, color: "text-blue-400" },
-              { label: "Resolved", value: summary.resolved, color: "text-emerald-400" },
-              { label: "Dismissed", value: summary.dismissed, color: "text-zinc-400" },
+              { label: "Open", value: summary.open, color: "text-[var(--color-warning)]" },
+              { label: "Acknowledged", value: summary.acknowledged, color: "text-[var(--color-primary)]" },
+              { label: "Resolved", value: summary.resolved, color: "text-[var(--color-success)]" },
+              { label: "Dismissed", value: summary.dismissed, color: "text-themed-muted" },
             ].map((stat) => (
               <div key={stat.label} className="flex items-center gap-3 p-4">
                 <div>
@@ -174,7 +174,7 @@ export default function AdminFeedbackTab() {
             onClick={() => { setFilter(f); setPage(1); loadFeedback(f, 1); }}
             className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
               filter === f
-                ? "bg-blue-600/20 text-blue-400"
+                ? "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]"
                 : "text-themed-muted hover:text-themed"
             }`}
           >
@@ -303,7 +303,7 @@ export default function AdminFeedbackTab() {
                           setNoteEdits((prev) => ({ ...prev, [fb.id]: e.target.value }))
                         }
                         rows={2}
-                        className="w-full rounded-lg border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed resize-none focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        className="w-full rounded-lg border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed resize-none focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
                         placeholder="Add a note..."
                       />
                       {noteEdits[fb.id] !== undefined && noteEdits[fb.id] !== (fb.adminNote ?? "") && (
@@ -311,7 +311,7 @@ export default function AdminFeedbackTab() {
                           type="button"
                           onClick={() => handleSaveNote(fb.id)}
                           disabled={updatingId === fb.id}
-                          className="mt-1 rounded-lg bg-blue-600 px-3 py-1 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-40"
+                          className="mt-1 rounded-lg bg-[var(--color-primary)] px-3 py-1 text-xs font-medium text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)] disabled:opacity-40"
                         >
                           {updatingId === fb.id ? "Saving..." : "Save Note"}
                         </button>

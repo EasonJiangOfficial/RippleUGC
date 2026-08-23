@@ -112,7 +112,7 @@ export function VaApprovalQueue() {
       {actionError && (
         <div
           role="alert"
-          className="mb-4 flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-600 dark:text-red-300"
+          className="mb-4 flex items-start gap-2 rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-sm text-[var(--color-danger)]"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{actionError}</span>
@@ -132,7 +132,7 @@ export function VaApprovalQueue() {
           <button
             type="button"
             onClick={() => void load()}
-            className="text-sm font-medium text-blue-600 hover:underline dark:text-blue-400"
+            className="text-sm font-medium text-[var(--color-primary)] hover:underline"
           >
             Try again
           </button>

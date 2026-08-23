@@ -246,7 +246,7 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
                         is what the read scope actually enforces, so it is what
                         the badge must key off too. */}
                     {entry.authorRole === "LEADER" && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-amber-700 dark:text-amber-400">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] px-2 py-0.5 font-medium text-[var(--color-warning)]">
                         <Lock className="h-3 w-3" aria-hidden />
                         Private
                       </span>
@@ -261,7 +261,7 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
                     type="button"
                     onClick={() => void remove(entry.id)}
                     disabled={deletingId === entry.id}
-                    className="shrink-0 rounded-md p-1.5 text-themed-dim transition hover:text-red-500 disabled:opacity-40"
+                    className="shrink-0 rounded-md p-1.5 text-themed-dim transition hover:text-[var(--color-danger)] disabled:opacity-40"
                     aria-label="Delete entry"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -275,7 +275,7 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
               type="button"
               onClick={() => void loadMore()}
               disabled={loadingMore}
-              className="mt-3 text-sm font-medium text-blue-600 transition hover:underline disabled:opacity-40 dark:text-blue-400"
+              className="mt-3 text-sm font-medium text-[var(--color-primary)] transition hover:underline disabled:opacity-40"
             >
               {loadingMore ? "Loading…" : "Load more"}
             </button>

@@ -170,7 +170,7 @@ export function VaBrandApprovalCard({
             {post.student.name?.trim() || "Creator"}
           </span>
           {post.isBrandSponsored && post.campaign && (
-            <span className="inline-flex items-center rounded-md bg-blue-500/15 text-blue-700 dark:text-blue-300 px-2 py-0.5 text-xs font-medium">
+            <span className="inline-flex items-center rounded-md bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)] px-2 py-0.5 text-xs font-medium">
               {post.campaign.brandName?.trim() || post.campaign.name}
             </span>
           )}
@@ -219,7 +219,7 @@ export function VaBrandApprovalCard({
                 {copied ? "Copied link!" : "Send to brand"}
               </Button>
               {post.vaSentToBrandAt ? (
-                <span className="inline-flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400">
+                <span className="inline-flex items-center gap-1 text-xs text-[var(--color-success)]">
                   <Check className="w-3.5 h-3.5" />
                   Sent
                   {waitingHours !== null && waitingHours > 0 && (

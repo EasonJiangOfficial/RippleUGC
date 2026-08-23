@@ -132,7 +132,7 @@ export function CreatorEditorRoster({
                         {label}
                       </span>
                       {editor.assignedToYou ? (
-                        <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                        <span className="rounded-full bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-success)]">
                           Assigned to you
                         </span>
                       ) : null}
@@ -143,7 +143,7 @@ export function CreatorEditorRoster({
                         {editor.pendingEdits} in queue
                       </span>
                       {editor.yourPendingEdits > 0 ? (
-                        <span className="inline-flex items-center gap-1 tabular-nums text-amber-600 dark:text-amber-400">
+                        <span className="inline-flex items-center gap-1 tabular-nums text-[var(--color-warning)]">
                           {editor.yourPendingEdits} yours
                         </span>
                       ) : null}

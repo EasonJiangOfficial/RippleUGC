@@ -186,7 +186,7 @@ export function CostPerDownloadTile({ window }: CostPerDownloadTileProps) {
                 : `No downloads entered for the ${periodLabel}`}
           </p>
           {error && (
-            <p className="mt-1 text-[11px] font-medium text-rose-500">{error}</p>
+            <p className="mt-1 text-[11px] font-medium text-[var(--color-danger)]">{error}</p>
           )}
         </div>
 

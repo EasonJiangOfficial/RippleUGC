@@ -283,7 +283,7 @@ export default function BrandBalancePage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-themed">
             Your{" "}
-            <span className="font-display italic text-blue-600 dark:text-blue-400">
+            <span className="font-display italic text-[var(--color-primary)]">
               balance
             </span>
           </h1>

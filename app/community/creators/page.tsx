@@ -247,18 +247,18 @@ export default function CommunityCreatorsPage() {
 
   // Summary bar — Total Earnings intentionally DROPPED (CR-8). Money-free.
   const stats = [
-    { label: "Creators", value: String(creators.length), icon: Users, color: "text-blue-500" },
+    { label: "Creators", value: String(creators.length), icon: Users, color: "text-[var(--color-primary)]" },
     {
       label: "Total Videos",
       value: fmtCompact(creators.reduce((s, c) => s + c.videoCount, 0)),
       icon: Video,
-      color: "text-blue-500",
+      color: "text-[var(--color-primary)]",
     },
     {
       label: "Total Views",
       value: fmtCompact(creators.reduce((s, c) => s + c.totalViews, 0)),
       icon: Eye,
-      color: "text-blue-500",
+      color: "text-[var(--color-primary)]",
     },
   ];
 
@@ -267,7 +267,7 @@ export default function CommunityCreatorsPage() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-themed">
           Your{" "}
-          <span className="font-display italic text-blue-600 dark:text-blue-400">
+          <span className="font-display italic text-[var(--color-primary)]">
             creators
           </span>
         </h1>

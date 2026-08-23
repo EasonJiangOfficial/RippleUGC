@@ -115,7 +115,7 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
   return (
     <GlassCard>
       <div className="mb-4 flex items-center gap-3 border-b border-themed pb-4">
-        <Link2 className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+        <Link2 className="h-5 w-5 text-[var(--color-primary)]" />
         <div>
           <h2 className="text-base font-semibold text-themed">
             Shareable invite link
@@ -144,7 +144,7 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
       </div>
 
       {error && (
-        <p className="mb-3 text-sm text-red-500 dark:text-red-400">{error}</p>
+        <p className="mb-3 text-sm text-[var(--color-danger)]">{error}</p>
       )}
 
       {links.length === 0 ? (
@@ -158,7 +158,7 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
               key={link.id}
               className="flex flex-col gap-2 rounded-lg surface-secondary p-3 sm:flex-row sm:items-center"
             >
-              <span className="rounded-full bg-blue-500/10 px-2.5 py-1 text-xs font-semibold text-blue-600 dark:text-blue-400">
+              <span className="rounded-full bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] px-2.5 py-1 text-xs font-semibold text-[var(--color-primary)]">
                 {ROLE_LABEL[link.role] ?? link.role}
               </span>
               <input
@@ -175,12 +175,12 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
                 <button
                   type="button"
                   onClick={() => copy(link)}
-                  className="rounded-lg p-1.5 text-themed-muted transition-colors hover:bg-blue-500/10 hover:text-blue-500"
+                  className="rounded-lg p-1.5 text-themed-muted transition-colors hover:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] hover:text-[var(--color-primary)]"
                   title="Copy link"
                   aria-label="Copy link"
                 >
                   {copiedId === link.id ? (
-                    <Check className="h-4 w-4 text-emerald-500" />
+                    <Check className="h-4 w-4 text-[var(--color-success)]" />
                   ) : (
                     <Copy className="h-4 w-4" />
                   )}
@@ -189,7 +189,7 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
                   type="button"
                   onClick={() => revoke(link.id)}
                   disabled={busy}
-                  className="rounded-lg p-1.5 text-red-500 transition-colors hover:bg-red-500/10 disabled:opacity-50 dark:text-red-400"
+                  className="rounded-lg p-1.5 text-[var(--color-danger)] transition-colors hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] disabled:opacity-50"
                   title="Revoke link"
                   aria-label="Revoke link"
                 >

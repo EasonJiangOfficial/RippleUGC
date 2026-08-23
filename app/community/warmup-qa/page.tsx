@@ -142,7 +142,7 @@ export default function WarmupQaPage() {
   return (
     <div className="mx-auto max-w-4xl space-y-6 p-4 md:p-8">
       <header className="flex items-center gap-3">
-        <Flame className="h-6 w-6 text-orange-500" />
+        <Flame className="h-6 w-6 text-[var(--color-warning)]" />
         <div>
           <h1 className="text-xl font-semibold">Warmup QA</h1>
           <p className="text-sm text-[var(--muted-foreground)]">
@@ -156,7 +156,7 @@ export default function WarmupQaPage() {
         {entitlement?.active ? (
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-2">
-              <ShieldCheck className="h-5 w-5 text-emerald-500" />
+              <ShieldCheck className="h-5 w-5 text-[var(--color-success)]" />
               <span className="text-sm font-medium">
                 Warmup add-on active
               </span>
@@ -214,11 +214,11 @@ export default function WarmupQaPage() {
 
                 <div className="flex items-center gap-2">
                   {t.status === "QA_PASSED" ? (
-                    <span className="text-xs font-medium text-emerald-500">
+                    <span className="text-xs font-medium text-[var(--color-success)]">
                       Passed
                     </span>
                   ) : t.status === "QA_FAILED" ? (
-                    <span className="text-xs font-medium text-red-500">
+                    <span className="text-xs font-medium text-[var(--color-danger)]">
                       Flagged
                     </span>
                   ) : (
@@ -233,7 +233,7 @@ export default function WarmupQaPage() {
                     onClick={() => void review(t.id, "QA_PASSED")}
                     aria-label="Pass"
                   >
-                    <Check className="h-4 w-4 text-emerald-500" />
+                    <Check className="h-4 w-4 text-[var(--color-success)]" />
                   </Button>
                   <Button
                     variant="ghost"
@@ -242,7 +242,7 @@ export default function WarmupQaPage() {
                     onClick={() => void review(t.id, "QA_FAILED")}
                     aria-label="Flag"
                   >
-                    <X className="h-4 w-4 text-red-500" />
+                    <X className="h-4 w-4 text-[var(--color-danger)]" />
                   </Button>
                 </div>
               </div>

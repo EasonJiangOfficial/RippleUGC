@@ -98,7 +98,7 @@ function StatePill({ job }: { job: AdminEditJobDto }) {
 /** Present only while the editing round trip is unfinished. Copy comes from editor-hold. */
 function HeldNote({ reason }: { reason: string }) {
   return (
-    <p className="mt-1 text-xs text-amber-600 dark:text-amber-400" title={reason}>
+    <p className="mt-1 text-xs text-[var(--color-warning)]" title={reason}>
       On hold, not publishing yet
     </p>
   );
@@ -164,7 +164,7 @@ export default function AdminEditJobQueue() {
       />
 
       {error && (
-        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+        <p role="alert" className="text-sm text-[var(--color-danger)]">
           {error}
         </p>
       )}

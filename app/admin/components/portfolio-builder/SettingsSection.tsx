@@ -161,7 +161,7 @@ export default function SettingsSection() {
           type="button"
           onClick={save}
           disabled={saving}
-          className="flex items-center gap-2 rounded-xl bg-blue-700 px-6 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-600 disabled:opacity-50"
+          className="flex items-center gap-2 rounded-xl bg-[var(--color-primary)] px-6 py-2.5 text-sm font-medium text-[var(--color-primary-foreground)] transition-colors hover:bg-[var(--color-primary-hover)] disabled:opacity-50"
         >
           <Save className="h-4 w-4" />
           {saving ? "Saving..." : "Save settings"}
@@ -170,7 +170,7 @@ export default function SettingsSection() {
           <motion.span
             initial={{ opacity: 0, x: -10 }}
             animate={{ opacity: 1, x: 0 }}
-            className="flex items-center gap-1 text-sm text-emerald-400"
+            className="flex items-center gap-1 text-sm text-[var(--color-success)]"
           >
             <CheckCircle2 className="h-4 w-4" />
             Saved

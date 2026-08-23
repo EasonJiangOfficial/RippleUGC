@@ -193,7 +193,7 @@ export function OrgTeamPageView({ orgKind }: { orgKind: OrgKind }) {
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-themed">
           {copy.title}{" "}
-          <span className="font-display italic text-blue-600 dark:text-blue-400">
+          <span className="font-display italic text-[var(--color-primary)]">
             {copy.accent}
           </span>
         </h1>

@@ -29,15 +29,15 @@ const QUALITY_LABEL: Record<CostDataQuality, string> = {
 // text/bg pairs tuned for AA contrast against BOTH --surface (light: near-white,
 // dark: near-black) — solid opaque text colors (not translucent) on a
 // low-alpha tint background, matching the existing badge idiom in
-// AdminCostsTab.tsx (e.g. bg-emerald-500/10 text-emerald-400).
+// AdminCostsTab.tsx (e.g. bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]).
 const QUALITY_CLASSES: Record<CostDataQuality, string> = {
-  metered: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+  metered: "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]",
   // Teal — visibly distinct from the solid-green "Metered" so an estimate never
   // reads as an exact figure; AA-legible on both --surface themes.
-  "metered-estimate": "bg-teal-500/10 text-teal-700 dark:text-teal-300",
-  "derived-retained-data": "bg-blue-500/10 text-blue-600 dark:text-blue-400",
-  "snapshot-estimate": "bg-amber-500/10 text-amber-600 dark:text-amber-400",
-  "allocated-estimate": "bg-purple-500/10 text-purple-600 dark:text-purple-400",
+  "metered-estimate": "bg-[var(--surface-hover)] text-themed-muted",
+  "derived-retained-data": "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]",
+  "snapshot-estimate": "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]",
+  "allocated-estimate": "bg-[var(--surface-hover)] text-themed-muted",
   unavailable: "bg-[var(--surface-secondary)] text-themed-dim",
 };
 

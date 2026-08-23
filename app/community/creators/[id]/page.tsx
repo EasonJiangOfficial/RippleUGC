@@ -122,7 +122,7 @@ function initials(name: string | null, username: string | null): string {
 function SectionHeader({
   icon: Icon,
   title,
-  iconColor = "text-blue-500 dark:text-blue-400",
+  iconColor = "text-[var(--color-primary)]",
 }: {
   icon: React.ComponentType<React.SVGProps<SVGSVGElement>>;
   title: string;
@@ -282,10 +282,10 @@ export default function CommunityCreatorDetailPage({
 
   // Money-free stat strip: views, videos, platforms, brands (NO earnings).
   const stats = [
-    { label: "Total Views", value: formatNumber(creator.totalViews), icon: Eye, color: "text-blue-500" },
-    { label: "Total Videos", value: formatNumber(creator.videoCount), icon: Video, color: "text-blue-500" },
-    { label: "Platforms", value: String(creator.platforms.length), icon: Share2, color: "text-blue-500" },
-    { label: "Brands", value: String(creator.brandCount), icon: Building2, color: "text-amber-500" },
+    { label: "Total Views", value: formatNumber(creator.totalViews), icon: Eye, color: "text-[var(--color-primary)]" },
+    { label: "Total Videos", value: formatNumber(creator.videoCount), icon: Video, color: "text-[var(--color-primary)]" },
+    { label: "Platforms", value: String(creator.platforms.length), icon: Share2, color: "text-[var(--color-primary)]" },
+    { label: "Brands", value: String(creator.brandCount), icon: Building2, color: "text-[var(--color-warning)]" },
   ];
 
   return (
@@ -312,7 +312,7 @@ export default function CommunityCreatorDetailPage({
                 className="h-16 w-16 rounded-full object-cover border border-themed"
               />
             ) : (
-              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--color-primary)]/15 border border-themed text-lg font-bold text-themed">
+              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] border border-themed text-lg font-bold text-themed">
                 {initials(creator.name, creator.username)}
               </div>
             )}
@@ -431,7 +431,7 @@ export default function CommunityCreatorDetailPage({
           <SectionHeader
             icon={Building2}
             title="Brands & Campaigns"
-            iconColor="text-amber-500 dark:text-amber-400"
+            iconColor="text-[var(--color-warning)]"
           />
           <div className="space-y-4">
             <div>

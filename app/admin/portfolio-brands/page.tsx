@@ -174,7 +174,7 @@ export default function AdminPortfolioBrandsPage() {
                   onClick={() => toggleActive(b)}
                   className={`rounded-full px-2.5 py-1 text-xs font-medium ${
                     b.active
-                      ? "bg-[var(--color-success)]/10 text-[var(--color-success)]"
+                      ? "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]"
                       : "bg-[var(--surface-secondary)] text-[var(--glass-text-muted)]"
                   }`}
                 >

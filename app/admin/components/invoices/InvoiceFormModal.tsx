@@ -206,7 +206,7 @@ export default function InvoiceFormModal({ brands, initial, onClose, onSaved }: 
         </div>
 
         {error && (
-          <div className="mb-4 px-3 py-2 rounded-lg bg-red-500/20 text-red-400 text-sm">{error}</div>
+          <div className="mb-4 px-3 py-2 rounded-lg bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)] text-sm">{error}</div>
         )}
 
         <div className="space-y-4">
@@ -234,14 +234,14 @@ export default function InvoiceFormModal({ brands, initial, onClose, onSaved }: 
               <button
                 type="button"
                 onClick={() => setStructure("SEAT_BASED")}
-                className={`px-3 py-1.5 text-sm ${structure === "SEAT_BASED" ? "bg-blue-700 text-white" : "text-themed-muted"}`}
+                className={`px-3 py-1.5 text-sm ${structure === "SEAT_BASED" ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]" : "text-themed-muted"}`}
               >
                 Seat-based
               </button>
               <button
                 type="button"
                 onClick={() => setStructure("FLAT_MONTHLY")}
-                className={`px-3 py-1.5 text-sm ${structure === "FLAT_MONTHLY" ? "bg-blue-700 text-white" : "text-themed-muted"}`}
+                className={`px-3 py-1.5 text-sm ${structure === "FLAT_MONTHLY" ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]" : "text-themed-muted"}`}
               >
                 Flat monthly
               </button>
@@ -387,7 +387,7 @@ export default function InvoiceFormModal({ brands, initial, onClose, onSaved }: 
                 type="button"
                 onClick={addLineItem}
                 disabled={lineItems.length >= MAX_LINE_ITEMS}
-                className="inline-flex items-center gap-1 text-xs text-blue-400 disabled:opacity-40"
+                className="inline-flex items-center gap-1 text-xs text-[var(--color-primary)] disabled:opacity-40"
               >
                 <Plus className="w-3.5 h-3.5" /> Add item
               </button>
@@ -407,7 +407,7 @@ export default function InvoiceFormModal({ brands, initial, onClose, onSaved }: 
                       type="button"
                       onClick={() => removeLineItem(index)}
                       disabled={lineItems.length <= 1}
-                      className="p-1 rounded hover:bg-red-500/20 text-red-400 disabled:opacity-30"
+                      className="p-1 rounded hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] text-[var(--color-danger)] disabled:opacity-30"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -494,7 +494,7 @@ export default function InvoiceFormModal({ brands, initial, onClose, onSaved }: 
             <button
               onClick={handleSubmit}
               disabled={saving}
-              className="px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-600 text-white text-sm font-medium disabled:opacity-50"
+              className="px-4 py-2 rounded-lg bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-[var(--color-primary-foreground)] text-sm font-medium disabled:opacity-50"
             >
               {saving ? "Saving..." : isEdit ? "Save changes" : "Create invoice"}
             </button>

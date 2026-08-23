@@ -78,7 +78,7 @@ export function CommunityLeaderboard({
   return (
     <GlassCard className="p-0 overflow-hidden">
       <div className="px-5 py-4 border-b border-themed flex items-center gap-3">
-        <Trophy className="w-4 h-4 text-amber-500" />
+        <Trophy className="w-4 h-4 text-[var(--color-warning)]" />
         <h3 className="text-sm font-semibold text-themed">{title}</h3>
         <div className="ml-auto flex items-center gap-1 rounded-lg surface-secondary p-0.5">
           {WINDOWS.map((w) => (
@@ -102,10 +102,10 @@ export function CommunityLeaderboard({
         <div className="p-5 space-y-3">
           {Array.from({ length: 5 }).map((_, i) => (
             <div key={i} className="flex items-center gap-3 animate-pulse">
-              <div className="w-7 h-7 rounded-full bg-black/10 dark:bg-white/10" />
-              <div className="w-8 h-8 rounded-full bg-black/10 dark:bg-white/10" />
-              <div className="flex-1 h-4 rounded bg-black/10 dark:bg-white/10" />
-              <div className="w-16 h-4 rounded bg-black/10 dark:bg-white/10" />
+              <div className="w-7 h-7 rounded-full bg-[var(--surface-hover)]" />
+              <div className="w-8 h-8 rounded-full bg-[var(--surface-hover)]" />
+              <div className="flex-1 h-4 rounded bg-[var(--surface-hover)]" />
+              <div className="w-16 h-4 rounded bg-[var(--surface-hover)]" />
             </div>
           ))}
         </div>

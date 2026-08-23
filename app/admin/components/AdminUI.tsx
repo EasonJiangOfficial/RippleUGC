@@ -260,14 +260,19 @@ export function AnimatedNumber({ value }: { value: number }) {
 // ─── Stat Card ──────────────────────────────────────────────────────────────
 
 /**
- * StatCard — editorial metric tile (admin "clean editorial / mono" system).
+ * StatCard — the metric tile every admin tab opens with.
  *
- * Flat bordered card (no glass, no gradient), a mono-tracked uppercase label,
- * and the number set LARGE in a monospace face with tabular figures — reads
- * like a printed data sheet, not an AI candy-card. The neutral surface is the
- * default; `color` is used ONLY for a meaningful status tint on the icon
- * (red / amber / green), never as decorative per-card accent — a grid of these
- * stays a quiet, intentional row.
+ * RIPPLE x LINEAR redesign: the number was set at 28px in the MONO face.
+ * Spec §3 keeps mono for IDs, shortcuts and technical metadata, and the type
+ * scale has no 28px rung, so the figure now reads at the 24px heading role in
+ * Inter with tabular lining numerals (`.nums`) — still a data sheet, but in
+ * the same voice as the rest of the product. Padding drops 20 -> 16 and the
+ * gaps tighten, which is what "compact everywhere" means for a tile that
+ * appears eight-across.
+ *
+ * `color` still only ever tints the ICON, and only for a real status
+ * (red / amber / green). It is never a decorative per-card accent, so a grid
+ * of these stays one quiet row.
  */
 
 export type StatCardColor =
@@ -282,9 +287,9 @@ export type StatCardColor =
 
 // Only true status colors tint the icon; everything else is neutral ink.
 const STATUS_ICON: Partial<Record<StatCardColor, string>> = {
-  red: "text-red-500",
-  amber: "text-amber-500",
-  green: "text-emerald-500",
+  red: "text-[var(--color-danger)]",
+  amber: "text-[var(--color-warning)]",
+  green: "text-[var(--color-success)]",
 };
 
 export function StatCard({
@@ -301,19 +306,18 @@ export function StatCard({
   suffix?: string;
 }) {
   return (
-    <Card className="flex flex-col gap-3.5 p-5">
-      <div className="flex items-center justify-between">
-        <span className="font-mono text-[10px] font-medium uppercase tracking-[0.18em] text-themed-muted">
-          {label}
-        </span>
-        <Icon className={`h-4 w-4 ${STATUS_ICON[color] ?? "text-themed-dim"}`} aria-hidden />
+    <Card className="flex flex-col gap-3 p-4">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-micro uppercase text-themed-muted">{label}</span>
+        <Icon
+          className={`h-3.5 w-3.5 shrink-0 ${STATUS_ICON[color] ?? "text-themed-dim"}`}
+          aria-hidden
+        />
       </div>
-      <p className="font-mono text-[28px] font-semibold leading-none tabular-nums tracking-tight text-themed">
+      <p className="nums text-heading-3 leading-none text-themed">
         {value}
         {suffix && (
-          <span className="ml-1.5 font-sans text-sm font-normal text-themed-muted">
-            {suffix}
-          </span>
+          <span className="text-caption ml-1.5 text-themed-muted">{suffix}</span>
         )}
       </p>
     </Card>
@@ -333,7 +337,7 @@ export function SettingField({
 }) {
   return (
     <div>
-      <label className="block text-xs text-themed-muted mb-1.5">{label}</label>
+      <label className="text-label mb-1.5 block text-themed-muted">{label}</label>
       <input
         type="number"
         value={value}
@@ -341,7 +345,7 @@ export function SettingField({
           const n = parseInt(e.target.value, 10);
           if (!isNaN(n)) onChange(n);
         }}
-        className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] h-10 px-3 text-sm text-themed"
+        className="glass-input text-control h-9 w-full px-3 focus:outline-none"
         min={0}
       />
     </div>
@@ -365,13 +369,13 @@ export function SettingTextField({
 }) {
   return (
     <div>
-      <label className="block text-xs text-themed-muted mb-1.5">{label}</label>
+      <label className="text-label mb-1.5 block text-themed-muted">{label}</label>
       <input
         type="text"
         value={value}
         placeholder={placeholder}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] h-10 px-3 text-sm text-themed"
+        className="glass-input text-control h-9 w-full px-3 focus:outline-none"
       />
     </div>
   );
@@ -381,9 +385,9 @@ export function SettingTextField({
 
 export function DebugContextPill({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-lg surface-secondary border border-themed px-2.5 py-1.5">
-      <span className="block text-[10px] text-themed-dim uppercase">{label}</span>
-      <span className="text-xs text-themed font-medium truncate block">{value}</span>
+    <div className="rounded-md border border-themed bg-[var(--surface-secondary)] px-2.5 py-1.5">
+      <span className="text-micro block uppercase text-themed-dim">{label}</span>
+      <span className="text-label block truncate text-themed">{value}</span>
     </div>
   );
 }
@@ -392,9 +396,10 @@ export function DebugContextPill({ label, value }: { label: string; value: strin
 
 // Flat editorial tooltip — solid surface + 1px border, no glass blur.
 export const chartTooltipStyle = {
-  background: "var(--surface)",
-  border: "1px solid var(--input-border)",
-  borderRadius: "0.5rem",
+  background: "var(--surface-secondary)",
+  border: "1px solid var(--glass-border)",
+  borderRadius: "var(--radius-control)",
+  boxShadow: "var(--shadow-overlay)",
   color: "var(--foreground)",
   fontSize: "12px",
 };

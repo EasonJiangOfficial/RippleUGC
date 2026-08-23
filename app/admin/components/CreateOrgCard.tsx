@@ -217,8 +217,8 @@ export default function CreateOrgCard({
             <div
               className={`px-3 py-2 rounded-lg text-sm ${
                 msg.type === "success"
-                  ? "bg-emerald-500/10 text-emerald-400"
-                  : "bg-red-500/10 text-red-400"
+                  ? "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]"
+                  : "bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)]"
               }`}
             >
               {msg.text}

@@ -117,7 +117,10 @@ export function AdminNav({ items, activeTab, onSelect }: AdminNavProps) {
         ref={scrollerRef}
         role="tablist"
         aria-label="Admin sections"
-        className="surface-secondary -mx-1 flex w-full snap-x snap-mandatory items-center gap-1 overflow-x-auto rounded-2xl border border-themed p-1 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+        /* The track sits on rung 1 and the active pill on rung 2, so the
+           selected tab elevates in BOTH themes. The old pairing (track on
+           rung 2, pill on rung 1) elevated in dark and sank in light. */
+        className="-mx-1 flex w-full snap-x snap-mandatory items-center gap-1 overflow-x-auto rounded-xl border border-themed bg-[var(--surface)] p-1 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
       >
         {items.map((item) => {
           const isActive = item.id === activeTab;
@@ -131,32 +134,36 @@ export function AdminNav({ items, activeTab, onSelect }: AdminNavProps) {
               type="button"
               onClick={() => onSelect(item.id)}
               className={cn(
-                "relative inline-flex shrink-0 snap-start items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-medium transition-colors",
-                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
+                /* 44px tall on a thumb, 32px on a pointer — the hit area is
+                   padded, the visual box is not (spec §4). */
+                "text-control relative inline-flex min-h-[44px] shrink-0 snap-start items-center gap-1.5 rounded-md px-3 py-2 transition-colors duration-state ease-state sm:min-h-[32px]",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
                 isActive
                   ? "text-themed"
                   : "text-themed-muted hover:text-themed",
               )}
             >
-              {/* Layout-shared active pill — animates between tabs. */}
+              {/* Layout-shared active pill — animates between tabs. Elevation
+                  is the rung plus a hairline; the 1px drop shadow it used to
+                  carry is the kind of decorative depth spec §5 removes. */}
               {isActive && (
                 <motion.span
                   layoutId="admin-nav-active-pill"
-                  className="absolute inset-0 -z-10 rounded-xl bg-[var(--surface)] shadow-[0_1px_2px_rgba(0,0,0,0.04)] ring-1 ring-[var(--glass-border)]"
+                  className="absolute inset-0 -z-10 rounded-md bg-[var(--surface-secondary)] ring-1 ring-[var(--glass-border)]"
                   transition={{ type: "spring", stiffness: 350, damping: 30 }}
                 />
               )}
-              <Icon className="h-4 w-4 shrink-0" aria-hidden />
+              <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
               <span className="whitespace-nowrap">{item.label}</span>
               {typeof item.badge === "number" && item.badge > 0 && (
                 <span
                   className={cn(
-                    "ml-0.5 inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1 text-[10px] font-bold tabular-nums",
+                    "text-micro nums ml-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-sm px-1",
                     item.badgeTone === "muted"
-                      ? "bg-[var(--surface-secondary)] text-themed-muted"
+                      ? "bg-[var(--surface-hover)] text-themed-muted"
                       : item.badgeTone === "warning"
-                        ? "bg-amber-500 text-white"
-                        : "bg-red-500 text-white",
+                        ? "bg-[var(--color-warning)] text-white"
+                        : "bg-[var(--color-danger)] text-white",
                   )}
                   aria-label={
                     item.badgeTone === "warning"

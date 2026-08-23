@@ -109,7 +109,7 @@ function RemoveTeamMemberDialog({
     >
       <div className="space-y-5">
         <div className="flex gap-3">
-          <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-red-500/15 text-red-500">
+          <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)]">
             <AlertTriangle className="h-5 w-5" />
           </div>
           <p className="text-sm leading-relaxed text-themed-muted">
@@ -357,7 +357,7 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
     <div className="space-y-6">
       <GlassCard>
         <div className="mb-6 flex items-center gap-3 border-b border-themed pb-4">
-          <UserCog className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+          <UserCog className="h-5 w-5 text-[var(--color-primary)]" />
           <div>
             <h2 className="text-base font-semibold text-themed">
               Leadership team
@@ -406,17 +406,17 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
           </form>
         )}
         {inviteError && (
-          <p className="mb-3 text-sm text-red-500 dark:text-red-400">
+          <p className="mb-3 text-sm text-[var(--color-danger)]">
             {inviteError}
           </p>
         )}
         {inviteSuccess && (
-          <p className="mb-3 text-sm text-emerald-600 dark:text-emerald-400">
+          <p className="mb-3 text-sm text-[var(--color-success)]">
             {inviteSuccess}
           </p>
         )}
         {inviteWarning && (
-          <p className="mb-3 text-sm text-amber-600 dark:text-amber-400">
+          <p className="mb-3 text-sm text-[var(--color-warning)]">
             {inviteWarning}
           </p>
         )}
@@ -453,7 +453,7 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
                     className="h-10 w-10 rounded-full object-cover"
                   />
                 ) : (
-                  <div className="flex h-10 w-10 items-center justify-center rounded-full border border-themed bg-blue-600/15 text-sm font-medium text-themed">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-full border border-themed bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-sm font-medium text-themed">
                     {(member.name ?? member.email)[0]?.toUpperCase()}
                   </div>
                 )}
@@ -485,7 +485,7 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
                         handleToggleAlerts(member.id, e.target.checked)
                       }
                       aria-label={`Creator alert emails for ${member.email}`}
-                      className="h-4 w-4 shrink-0 cursor-pointer accent-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+                      className="h-4 w-4 shrink-0 cursor-pointer accent-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-50"
                     />
                     <span className="hidden sm:inline">
                       Creator alert emails
@@ -496,8 +496,8 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
                 <span
                   className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
                     member.role === "OWNER"
-                      ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
-                      : "bg-blue-500/10 text-blue-600 dark:text-blue-400"
+                      ? "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]"
+                      : "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]"
                   }`}
                 >
                   {member.role}
@@ -545,7 +545,7 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
                     <button
                       onClick={() => setPendingRemove(member)}
                       disabled={removingId === member.id}
-                      className="rounded-lg p-1.5 text-red-500 transition-colors hover:bg-red-500/10 disabled:opacity-50 dark:text-red-400"
+                      className="rounded-lg p-1.5 text-[var(--color-danger)] transition-colors hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] disabled:opacity-50"
                       title="Remove member"
                       aria-label="Remove member"
                     >

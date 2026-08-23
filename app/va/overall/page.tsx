@@ -40,7 +40,7 @@ export default function VaOverallPage() {
           label: "Completion rate",
           value: formatRate(todayTotal > 0 ? todayDone / todayTotal : null),
           icon: Percent,
-          colorClass: "text-emerald-500",
+          colorClass: "text-[var(--color-success)]",
         },
         {
           label: "Upcoming posts",

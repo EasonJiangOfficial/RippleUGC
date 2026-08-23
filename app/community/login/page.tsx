@@ -145,8 +145,8 @@ export default function CommunityLoginPage() {
       {twoFactor ? (
         <>
           <div className="mb-5 text-center">
-            <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-blue-500/20 bg-blue-500/10">
-              <ShieldCheck size={20} className="text-blue-400" />
+            <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)]">
+              <ShieldCheck size={20} className="text-[var(--color-primary)]" />
             </div>
             <h1 className="text-2xl font-bold tracking-tight text-themed">
               Enter your code
@@ -156,7 +156,7 @@ export default function CommunityLoginPage() {
               It expires in 10 minutes.
             </p>
             {codeDelayed && (
-              <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
+              <p className="mt-2 text-xs text-[var(--color-warning)]">
                 We&apos;re having trouble sending email right now, so your
                 code may take a minute or two to arrive.
               </p>
@@ -169,7 +169,7 @@ export default function CommunityLoginPage() {
                 <motion.div
                   initial={{ opacity: 0, y: -10 }}
                   animate={{ opacity: 1, y: 0 }}
-                  className="flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-2.5 text-sm text-red-400"
+                  className="flex items-center gap-2 rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] p-2.5 text-sm text-[var(--color-danger)]"
                 >
                   <AlertCircle size={16} />
                   <p>{error}</p>
@@ -241,7 +241,7 @@ export default function CommunityLoginPage() {
                 <motion.div
                   initial={{ opacity: 0, y: -10 }}
                   animate={{ opacity: 1, y: 0 }}
-                  className="flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-2.5 text-sm text-red-400"
+                  className="flex items-center gap-2 rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] p-2.5 text-sm text-[var(--color-danger)]"
                 >
                   <AlertCircle size={16} />
                   <p>{error}</p>
