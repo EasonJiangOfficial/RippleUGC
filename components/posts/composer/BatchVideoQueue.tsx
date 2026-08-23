@@ -25,6 +25,31 @@
  * that does not exist yet — which is why its files sit in the browser instead.
  * The whole-batch gate still runs BEFORE a single post is created either way.
  *
+ * ── ⛳ A FILE IS BOUND TO A VIDEO, NOT TO A POSITION ───────────────────────
+ * Owner, 2026-08-23: *"you can upload final video files to the flow but you
+ * cant assign it to the video"* and *"it shouldnt go by order"*.
+ *
+ * Every item here already carried the id of the video it fills (`key` IS the
+ * `videos` step's board id) — but that binding was decided purely by the order
+ * the browser handed the files over, and NOTHING on this screen showed it. A
+ * multi-select drop has an order the creator neither chooses nor sees, so the
+ * wrong cut published to the wrong slot, on the wrong date, under the wrong UGC
+ * deal, silently.
+ *
+ * The fix is one control and one line of context per row: a picker naming the
+ * video this file fills, and that video's schedule and deal underneath it. The
+ * binding is now readable BEFORE Continue, which is the only place it can be
+ * checked.
+ *
+ * ⛳ ORDER IS THE DEFAULT, NEVER THE RULE. Dropping N files for N empty videos
+ * still fills them in order in one action — the common case costs zero extra
+ * clicks. The picker is the override for when that guess is wrong.
+ *
+ * ⚠️ RE-PICKING SWAPS, IT DOES NOT DISPLACE. Two files can never claim one
+ * video (`batchVideos` looks its file up by video id, so a duplicate would make
+ * one file invisible), and a file must never be silently orphaned. Sending
+ * file A to a video that already holds file B therefore hands B A's old slot.
+ *
  * ⚠️ The retired spinner idiom is banned repo-wide (a guard scans every source
  * file for the literal, comments included). Progress here is a real bar and the
  * busy state is `RippleLoader`.
@@ -59,10 +84,24 @@ function tint(token: string, percent: number): string {
   return `color-mix(in srgb, var(${token}) ${percent}%, transparent)`;
 }
 
+/** One video on the `videos` step's list — what a file can be bound TO. */
+export interface BatchQueueSlot {
+  /** The board video id. Matches `BatchQueueItem.key` when it holds a file. */
+  readonly id: string;
+  /** Its name, or the "Video N" fallback. Already resolved by the composer. */
+  readonly label: string;
+  /** Its UGC deal's name, or null when it has none. */
+  readonly dealName: string | null;
+}
+
 export interface BatchVideoQueueProps {
   readonly items: readonly BatchQueueItem[];
+  /** Every video on the list, in list order. */
+  readonly videos: readonly BatchQueueSlot[];
   readonly onAdd: (files: readonly File[]) => void;
   readonly onRemove: (key: string) => void;
+  /** Bind this file to that video instead. Swaps when the target is taken. */
+  readonly onAssign: (key: string, videoId: string) => void;
   /**
    * The whole-batch refusal, worded by `lib/planner/batch-handoff.ts`.
    * Rendered as VISIBLE text next to the control it blocks, never a tooltip.
@@ -72,8 +111,10 @@ export interface BatchVideoQueueProps {
 
 export function BatchVideoQueue({
   items,
+  videos,
   onAdd,
   onRemove,
+  onAssign,
   blocked,
 }: BatchVideoQueueProps) {
   const [dragging, setDragging] = useState(false);
@@ -117,7 +158,7 @@ export function BatchVideoQueue({
         </p>
         <p className="mt-0.5 text-xs text-themed-dim">
           One post per file, up to {MAX_BATCH_HANDOFF_ITEMS} in a batch. MP4 or
-          MOV.
+          MOV. They fill your videos in order — change any of them below.
         </p>
         <Button
           type="button"
@@ -145,15 +186,32 @@ export function BatchVideoQueue({
 
       {items.length > 0 && (
         <ul className="rounded-xl border border-themed">
-          {items.map((item, i) => (
+          {/* ⛳ IN LIST ORDER, NOT UPLOAD ORDER. Once a file can be re-pointed
+              the queue's own order is the order the browser handed the files
+              over, which is exactly the thing the creator was never able to see
+              or control. The list is what they DID choose, so the list is what
+              this reads. */}
+          {[...items]
+            .sort(
+              (a, b) =>
+                videos.findIndex((v) => v.id === a.key) -
+                videos.findIndex((v) => v.id === b.key),
+            )
+            .map((item) => {
+            const slot = videos.findIndex((v) => v.id === item.key);
+            const bound = slot < 0 ? null : videos[slot]!;
+            return (
             <li
               key={item.key}
               data-testid={`batch-queue-${item.key}`}
               className="border-b border-themed px-3 py-2.5 last:border-b-0"
             >
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {/* THE VIDEO'S PLACE ON THE LIST, not this row's place in the
+                    queue. Once a file can be re-pointed the two differ, and the
+                    queue's own index would be a number that means nothing. */}
                 <span className="w-5 shrink-0 text-xs tabular-nums text-themed-dim">
-                  {i + 1}
+                  {slot < 0 ? "" : slot + 1}
                 </span>
                 {item.error ? (
                   <AlertTriangle
@@ -177,6 +235,27 @@ export function BatchVideoQueue({
                 <span className="hidden shrink-0 text-xs tabular-nums text-themed-dim sm:inline">
                   {formatBytes(item.sizeBytes)}
                 </span>
+                {/* ⛳ THE BINDING, AS A CONTROL. Reads "this file is Video 2",
+                    and changing it is one press — no drag, no re-drop, no
+                    re-upload. A picker rather than drag-to-reorder because the
+                    rows are already dense, drag has no keyboard story, and
+                    "which video is this" is a choice from a named list, which
+                    is what a select is for. */}
+                {bound && (
+                  <select
+                    value={item.key}
+                    onChange={(e) => onAssign(item.key, e.target.value)}
+                    aria-label={`Which video is ${item.filename}?`}
+                    data-testid={`batch-queue-assign-${item.key}`}
+                    className="min-h-8 max-w-[12rem] shrink-0 rounded-md border border-themed bg-transparent px-2 py-1 text-xs text-themed"
+                  >
+                    {videos.map((v, n) => (
+                      <option key={v.id} value={v.id}>
+                        {n + 1}. {v.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <button
                   type="button"
                   onClick={() => onRemove(item.key)}
@@ -219,16 +298,27 @@ export function BatchVideoQueue({
               {/* WHEN IT GOES OUT, on the row it belongs to. A batch whose
                   spacing you can only read as a start time and a gap is a
                   batch you have to do arithmetic on before you trust it. */}
-              {item.goesOut && !item.error && (
+              {/* ⛳ THE WHOLE BINDING ON ONE LINE — which video, when it goes
+                  out, and whose deal it lands on. Those are the three things a
+                  mis-bound file gets wrong, so they are the three things that
+                  have to be checkable without leaving this step. */}
+              {!item.error && (bound || item.goesOut) && (
                 <p
                   data-testid={`batch-queue-when-${item.key}`}
                   className="mt-1 pl-7 text-xs text-themed-dim"
                 >
-                  Goes out {item.goesOut}
+                  {[
+                    bound ? bound.label : null,
+                    item.goesOut ? `goes out ${item.goesOut}` : null,
+                    bound?.dealName ?? null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </p>
               )}
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
 
