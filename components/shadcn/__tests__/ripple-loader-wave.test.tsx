@@ -3,41 +3,140 @@ import { describe, expect, it } from "vitest"
 import { render, screen } from "@testing-library/react"
 
 import {
-  crest,
-  CRESTS,
-  FLOOR,
-  signal,
+  amplitude,
+  BIRTH_FRAC,
+  EMIT_MS,
+  LOOP_MS,
+  PEAK,
+  R0,
+  radius,
+  RINGS,
   RippleLoader,
-  travel,
+  strokeLerp,
+  strokePx,
 } from "@/components/shadcn/ripple-loader"
 
 /**
- * The wave packet is baked into a CSS keyframe at module load, so if signal()
- * drifts the animation silently changes shape with nothing else to catch it.
- * These four assertions pin the properties the design actually depends on.
+ * The wave is baked into a CSS keyframe at module load, so if amplitude(),
+ * radius() or strokeLerp() drift the animation silently changes shape with
+ * nothing else to catch it. These assertions pin the properties the design
+ * actually depends on — and each one is a PHYSICAL claim, so a change that
+ * breaks one is a change that stops the mark reading as water.
  */
-describe("RippleLoader wave packet", () => {
-  it("peaks at full brightness where the crest arrives", () => {
-    expect(signal(0.16)).toBeCloseTo(1, 3)
+describe("RippleLoader — the crest's radius", () => {
+  it("starts at the drop's own footprint, not at a mathematical point", () => {
+    expect(radius(0)).toBeCloseTo(R0, 6)
+    expect(R0).toBeGreaterThan(0.05)
   })
 
-  it("has a real trough: half a carrier period after the crest it is at rest", () => {
-    // WAVE_MS/2 = 150ms after the crest, at LOOP_MS 1400 -> 0.107 of a cycle.
-    expect(signal(0.16 + 150 / 1400)).toBeCloseTo(FLOOR, 3)
+  it("reaches the rim exactly as the crest dies", () => {
+    expect(radius(1)).toBeCloseTo(1, 6)
   })
 
-  it("carries a trailing crest at roughly half amplitude, not a second full ring", () => {
-    const echo = signal(0.16 + 300 / 1400)
-    expect(echo).toBeGreaterThan(0.55)
-    expect(echo).toBeLessThan(0.75)
+  it("is LINEAR in time — constant wave speed, the reason a ripple is a ripple", () => {
+    const v = radius(0.5) - radius(0.25)
+    expect(radius(0.75) - radius(0.5)).toBeCloseTo(v, 9)
+    expect(radius(0.25) - radius(0)).toBeCloseTo(v, 9)
+  })
+})
+
+describe("RippleLoader — the crest's amplitude", () => {
+  it("is a packet, not a band: outside its life the crest does not exist", () => {
+    expect(amplitude(-0.01)).toBe(0)
+    expect(amplitude(0)).toBe(0)
+    expect(amplitude(1)).toBe(0)
+    expect(amplitude(1.5)).toBe(0)
   })
 
-  it("loops seamlessly", () => {
-    expect(signal(0)).toBeCloseTo(signal(1), 6)
+  it("peaks the instant the impact ramp finishes, and never again", () => {
+    // A drop lands abruptly: the crest is at full height within BIRTH_FRAC of
+    // its life. PEAK is RippleField's own crest alpha (0.92); the damping has
+    // already taken a little off it by the time the ramp completes.
+    const peak = amplitude(BIRTH_FRAC)
+    expect(peak).toBeLessThanOrEqual(PEAK)
+    expect(peak).toBeGreaterThan(PEAK * 0.75)
+    for (let p = 0; p <= 1; p += 0.005) {
+      expect(amplitude(p)).toBeLessThanOrEqual(peak + 1e-9)
+    }
   })
 
-  it("never goes fully dark, so the mark is never a blank slot", () => {
-    for (let u = 0; u < 1; u += 0.005) expect(signal(u)).toBeGreaterThanOrEqual(FLOOR - 1e-9)
+  it("decays monotonically once it is born — energy only ever leaves", () => {
+    let prev = amplitude(BIRTH_FRAC)
+    for (let p = BIRTH_FRAC + 0.01; p < 1; p += 0.01) {
+      const a = amplitude(p)
+      expect(a).toBeLessThanOrEqual(prev + 1e-9)
+      prev = a
+    }
+  })
+
+  it("falls faster than 1/r alone: spreading AND viscosity, not one of them", () => {
+    // Pure geometric spreading would put the half-travel crest at
+    // 1/sqrt(radius(0.5)/R0) of its birth height. Real water is quieter than
+    // that, because it also loses energy to itself.
+    const spreadingOnly = PEAK / Math.sqrt(radius(0.5) / R0)
+    expect(amplitude(0.5)).toBeLessThan(spreadingOnly * 0.75)
+  })
+
+  it("is a genuinely damped TRAIN: the older crest has lost most of its height", () => {
+    // The live crests are one emission interval apart. If the older one is not
+    // much quieter than the new one, two rings read as a fixed pair of circles
+    // rather than as a wave leaving a disturbance behind.
+    const first = amplitude(BIRTH_FRAC)
+    const second = amplitude(BIRTH_FRAC + 1 / RINGS)
+    expect(second).toBeGreaterThan(0)
+    expect(second).toBeLessThan(first * 0.45)
+    // …and there is no third: a crest is dead before its second successor
+    // lands, which is what keeps at most two circles on screen at once.
+    expect(amplitude(BIRTH_FRAC + 2 / RINGS)).toBe(0)
+  })
+
+  it("never goes blank: a crest is always on screen, and the beat is the drip", () => {
+    let dimmest = 1
+    for (let u = 0; u < 1; u += 0.002) {
+      let brightest = 0
+      for (let k = 0; k < RINGS; k++) {
+        const p = (u + k / RINGS) % 1
+        brightest = Math.max(brightest, amplitude(p))
+      }
+      dimmest = Math.min(dimmest, brightest)
+    }
+    // The dimmest phase is the moment before a drop lands, when the surviving
+    // crest is half-way out. It is quiet, not blank — and that rise-and-fall
+    // IS the drip, which is the point. What must never happen is an empty box.
+    expect(dimmest).toBeGreaterThan(0.2)
+  })
+})
+
+describe("RippleLoader — the crest's stroke", () => {
+  it("thins as the ring grows, by the same spreading factor as the amplitude", () => {
+    expect(strokeLerp(0)).toBeCloseTo(0, 6)
+    expect(strokeLerp(1)).toBeCloseTo(1, 6)
+    for (let p = 0.05; p <= 1; p += 0.05) {
+      expect(strokeLerp(p)).toBeGreaterThan(strokeLerp(p - 0.05))
+    }
+  })
+
+  it("is thick enough at birth to be the drop's footprint at every size", () => {
+    for (const px of [12, 14, 16, 18, 24, 32, 48, 64, 96]) {
+      const { birth, rim } = strokePx(px)
+      // a newborn crest of diameter R0*px is fully inked by its own stroke
+      expect(2 * birth).toBeGreaterThanOrEqual(R0 * px)
+      // and the mature ring is a hairline that still survives at 12px
+      expect(rim).toBeGreaterThanOrEqual(1)
+      expect(rim).toBeLessThan(birth)
+    }
+  })
+})
+
+describe("RippleLoader — cadence", () => {
+  it("emits exactly RINGS crests per life, so RINGS are alive at once", () => {
+    expect(EMIT_MS * RINGS).toBe(LOOP_MS)
+    // At most two concurrent circles. Three photographed as a bullseye.
+    expect(RINGS).toBe(2)
+  })
+
+  it("is unhurried: a drop lands no more often than about once a second", () => {
+    expect(EMIT_MS).toBeGreaterThan(600)
   })
 })
 
@@ -54,12 +153,11 @@ describe("RippleLoader — public API surface", () => {
     expect(screen.queryByRole("status")).toBeNull()
   })
 
-  it("size changes the real layout box and the lattice resolution", () => {
+  it("size changes the real layout box", () => {
     const { rerender } = render(<RippleLoader size={18} hideLabel />)
-    expect(screen.getAllByTestId("ripple-crest")).toHaveLength(3)
+    expect(screen.getByTestId("ripple-mark")).toHaveStyle({ width: "18px", height: "18px" })
     rerender(<RippleLoader size={96} hideLabel />)
-    expect(screen.getAllByTestId("ripple-crest")).toHaveLength(9)
-    expect(screen.getByTestId("ripple-scan")).toHaveStyle({ width: "96px", height: "96px" })
+    expect(screen.getByTestId("ripple-mark")).toHaveStyle({ width: "96px", height: "96px" })
   })
 
   it("ships the reduced-motion guard in the markup, not only in JS", () => {
@@ -67,54 +165,5 @@ describe("RippleLoader — public API surface", () => {
     expect(container.querySelector("style")?.textContent).toContain(
       "@media (prefers-reduced-motion: reduce)"
     )
-  })
-})
-
-/**
- * Gauntlet round 2 pinned the travelling front. The failure these guard against
- * is silent: if the radius stops moving the mark still renders, still animates
- * opacity, and still looks broadly right in a static screenshot — it just goes
- * back to being a brightness chase over fixed geometry, which is the exact
- * defect three critics independently named.
- */
-describe("RippleLoader travelling front", () => {
-  it("is a packet, not a band: outside its travel window the front does not exist", () => {
-    expect(crest(-0.01)).toBe(0)
-    expect(crest(0)).toBe(0)
-    expect(crest(1)).toBe(0)
-    expect(crest(1.5)).toBe(0)
-    expect(crest(0.5)).toBeGreaterThan(0.3)
-  })
-
-  it("loses amplitude as it spreads, so the front dies outward", () => {
-    expect(crest(0.75)).toBeLessThan(crest(0.35))
-  })
-
-  it("never leaves a dead beat: some front is always visibly in flight", () => {
-    // This is what CRESTS is tuned for. At 2 fronts the worst phase falls to
-    // 0.119 and the mark visibly stalls at the handover.
-    let dimmest = 1
-    for (let u = 0; u < 1; u += 0.002) {
-      let brightest = 0
-      for (let k = 0; k < CRESTS; k++) brightest = Math.max(brightest, crest(travel(u + k / CRESTS)))
-      dimmest = Math.min(dimmest, brightest)
-    }
-    expect(dimmest).toBeGreaterThan(0.5)
-  })
-
-  it("ships a radius keyframe, so the wave travels instead of only brightening", () => {
-    const { container } = render(<RippleLoader />)
-    const css = container.querySelector("style")?.textContent ?? ""
-    expect(css).toContain("@keyframes ts-crest-r")
-    // born at the emitter (a per-element custom property) and dying at the rim
-    expect(css).toContain("scale(var(--ts-r0))")
-    expect(css).toContain("scale(1)")
-  })
-
-  it("renders one element per front, each with its own birth radius", () => {
-    render(<RippleLoader size={18} hideLabel />)
-    const fronts = screen.getAllByTestId("ripple-front")
-    expect(fronts).toHaveLength(CRESTS)
-    for (const f of fronts) expect(f.style.getPropertyValue("--ts-r0")).not.toBe("")
   })
 })

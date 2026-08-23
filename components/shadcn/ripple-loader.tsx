@@ -11,9 +11,6 @@ import { acquireRippleOverlay } from "@/components/shadcn/ripple-overlay"
  * ── What this is, and what it deliberately is NOT ──────────────────────────
  *
  * There are two ripple animations in this product and they do different jobs.
- * Owner, 2026-08-20: *"redo the loading animation for loading components, not
- * the realistic ripple page switching on … for ex the one when you switch to
- * post planner from new video tab, that animation looks like shit."*
  *
  *  - THE PAGE SWITCHING ON stays exactly as it is. `variant="drop"` in its
  *    MANAGED mode still delegates to `ripple-overlay.ts` — the body-mounted,
@@ -22,76 +19,87 @@ import { acquireRippleOverlay } from "@/components/shadcn/ripple-overlay"
  *    and body-mounted because Suspense yanks fallbacks the moment content
  *    resolves, so an in-tree animation could never finish.
  *  - THE LOADING MARK — every inline spot, every section-level gate, every
- *    bounded `loading.tsx` — is what changed. It used to be a falling droplet
- *    whose crests topped out at a measured 0.19 alpha: a faint pale circle.
+ *    bounded `loading.tsx` — is what this file draws.
  *
- * ── The mark: an instrument and a signal ("techno scan") ───────────────────
+ * ── What was deleted, and why ──────────────────────────────────────────────
  *
- * A fixed, cold lattice of concentric hairline rings is the INSTRUMENT. It is
- * always faintly visible, perfectly even, and never moves. A wave packet is
- * the SIGNAL: a crest front is born at the emitter node and expands smoothly
- * to the rim, thinning and dying — created out of nothing, exactly the way a
- * ring in `components/auth/RippleField.tsx` is created by a drop rather than
- * lit up in place. Its radius is continuous, not snapped to the lattice, so
- * the motion survives at sizes whose lattice has collapsed to two rings (12px
- * and 14px are ~100 of the call sites).
+ * The previous mark ("techno scan") drew a PERMANENT lattice of up to nine
+ * hairline detector rings, plus three travelling fronts, plus a filled dot at
+ * the centre — thirteen elements, twelve of them concentric circles, one of
+ * them never moving. Owner, 2026-08-20: *"it looks tacky, make it more simple
+ * and minimal but classy and elegant, physics water effect."*
  *
- * The lattice keeps its job: each ring brightens as the front crosses it, and
- * both run off the same distance-over-speed timing, so the ring that lights is
- * always the ring the crest is passing. A detector array responding to a
- * passing front is an instrument — that coherence is the whole idea.
+ * The diagnosis is geometric, not aesthetic: a FIXED set of concentric rings
+ * with a filled dot in the middle is a target. It is what a radar scope and a
+ * bullseye are made of, and no amount of good timing on top of it reads as
+ * water. Real water has no permanent rings. It has one disturbance, the rings
+ * that disturbance makes, and then nothing.
  *
- * Three properties are lifted from RippleField, which is the bar:
+ * So the lattice is gone, the centre dot is gone, and the separate "front"
+ * element is gone. What is left is the smallest thing that is still physics:
  *
- *  1. It is a cosine wave packet, not a gradient band. A gradient can only add
- *     ink, so it can never make a TROUGH. cos() alternates crest/trough/crest,
- *     which is the single biggest reason the field reads as water. Here a
- *     trough is a ring that goes dark.
- *  2. The envelope is asymmetric: steep leading face (sigma 115ms), long
- *     trailing tail (sigma 255ms, about 2.2x). Real surface waves do this. It
- *     is what makes a front feel like it ARRIVES rather than fades up.
- *  3. Geometric spreading: amplitude falls as 1/sqrt(r), so outer rings are
- *     dimmer than the core without ever being clipped off.
+ * ── The mark: a periodic point source on a damped surface ──────────────────
  *
- * What is deliberately NOT from RippleField: irregularity. The field spawns
- * drops at random intervals with randomised amplitude and damping — that is
- * water. This is an instrument, so the period is exact, the speed constant,
- * the lattice evenly spaced, and nothing is random. Exactness is the "techno".
+ * A drop lands every EMIT_MS. Each drop makes exactly ONE crest, which leaves
+ * at constant speed and dies. RINGS (2) elements are alive at any instant —
+ * the same element recycled, one per drop in flight. Nothing on screen is
+ * static. Every ring exists because a drop made it, and stops existing when
+ * the wave dies.
+ *
+ * Each parameter is a physical quantity, not a taste setting:
+ *
+ *  - RADIUS is LINEAR in time (`radius()`). Surface waves at a fixed
+ *    wavelength travel at a constant phase speed; that is the whole reason a
+ *    ripple is a circle expanding evenly rather than accelerating or easing.
+ *    It is also why the mark must be linear-timed: an eased loop pulses like a
+ *    heartbeat and reads as an alarm rather than as "working".
+ *  - AMPLITUDE falls by two independent mechanisms (`amplitude()`), which is
+ *    what makes the fade read as physics rather than as a fade-out:
+ *      1. geometric spreading — a fixed amount of energy is smeared around a
+ *         circumference that grows with r, so the crest height goes as
+ *         1/sqrt(r). Same law RippleField uses.
+ *      2. viscous damping — exp(-DAMP * r). Water loses energy to itself.
+ *    Together the crest is at 0.78 ink just after impact and 0.22 by the time
+ *    the next drop lands. That IS the damped train: the outer ring is
+ *    genuinely quieter, not drawn faint on purpose. That IS the damped train: the
+ *    outer rings are genuinely quieter, not drawn faint on purpose.
+ *  - STROKE THINS as the ring grows (`strokeLerp()`), by exactly the same
+ *    1/sqrt(r) spreading factor. At birth the disturbance is the drop's own
+ *    footprint — a stroke thicker than the ring's radius, so it renders as a
+ *    small filled blob — and it sharpens into a hairline as it spreads. That
+ *    blob is the source mark, and it earns its place because it is not a
+ *    permanent dot inside rings: it IS the newest ring, one frame old, and it
+ *    leaves. There is no bullseye centre because there is no centre element.
+ *  - CADENCE is exact, because a periodic source is periodic. EMIT_MS 800 is
+ *    slow enough to read as a drip rather than a flutter.
  *
  * ── Cost ──────────────────────────────────────────────────────────────────
  *
- * Zero JavaScript frames. Every lattice ring is one element animating opacity
- * only, off ONE shared keyframe, differing solely by animation-delay (a pure
- * travelling wave is the same waveform delayed by distance over speed) and by
- * a static border colour carrying its 1/sqrt(r) amplitude. Each front animates
- * opacity plus transform; its size enters only through the `--ts-r0` custom
- * property, so no keyframe is regenerated per size. Opacity and transform are
- * the two properties that run entirely on the compositor, so there is no rAF
- * loop to stop and a hidden loader produces no paint.
+ * Zero JavaScript frames, zero rAF, zero canvas. RINGS (2) spans, one shared
+ * keyframe, differing only by a negative animation-delay — a periodic source
+ * is one waveform delayed by one emission interval. Size never enters the
+ * keyframe: radius is a percentage of the mark's own box, and the two stroke
+ * endpoints arrive as per-element custom properties, so ONE stylesheet serves
+ * 12px and 96px. Opacity is composited; width/border-width repaint a box at
+ * most 96px on a side, and browsers do not paint offscreen elements or run
+ * animations on a hidden tab, so a loader nobody is looking at costs nothing.
  *
- * ── Motion policy ─────────────────────────────────────────────────────────
+ * ── Reduced motion ────────────────────────────────────────────────────────
  *
- * A loader is not a 200ms state change and it is not a spring: it is a steady
- * periodic readout that a user sees dozens of times an hour. It is linear and
- * exactly periodic on purpose — a spring or an ease would make the same mark
- * read differently on every glance, and an ease-in-out loop pulses like a
- * heartbeat, which reads as a status (alarm) rather than as "working". The
- * 200ms ease default still governs the mark's own APPEARANCE (`ts-appear`).
- *
- * `prefers-reduced-motion: reduce` is honoured in pure CSS below, so it is
- * correct BEFORE hydration too. Reduce kills the animation and each element
- * falls back to its inline opacity/transform, which is one frozen instant of a
- * real packet caught mid-lattice — computed by the same signal()/crest()
- * functions, not a hand-picked stub. Reduced motion means no motion, not no
- * indicator and not a worse picture.
+ * `prefers-reduced-motion: reduce` is honoured in pure CSS, so it is correct
+ * BEFORE hydration too. Every ring carries its still-frame `--rp-p`, `--rp-s`
+ * and opacity as inline styles; the animation overrides them while it runs and
+ * the @media rule stops it. What is left is one real instant of the wave train
+ * at phase STILL_U, computed by the same amplitude()/radius() functions the
+ * animation is baked from — not a hand-picked stub, and never an empty slot.
  */
 
 // Effect-based detection (starts false, resolves after mount) so SSR and the
 // hydrated client agree — no hydration mismatch — while RTL still flushes the
 // swap inside act(). Tests drive this by overriding window.matchMedia.
 // NOTE: this only stamps `data-reduced` for tests and tooling, and is exported
-// for other components (PlannerUndoSnackbar, the design-lab candidates). The
-// loader's VISUAL reduced behaviour is the @media rule in STYLES.
+// for other components (PlannerUndoSnackbar). The loader's VISUAL reduced
+// behaviour is the @media rule in STYLES.
 export function usePrefersReducedMotion(): boolean {
   const [reduced, setReduced] = React.useState(false)
 
@@ -113,178 +121,152 @@ export function usePrefersReducedMotion(): boolean {
 /* Wave parameters. Every one of these is a real physical quantity.    */
 /* ------------------------------------------------------------------ */
 
-/** One emission cycle. Exact and machine-like on purpose. */
-export const LOOP_MS = 1400
-/** Temporal period of the carrier at a fixed radius: crest, trough, crest. */
-const WAVE_MS = 300
-/** Steep leading face of the packet envelope. */
-const SIGMA_LEAD_MS = 115
-/** Long trailing tail. About 2.2x the lead, matching RippleField. */
-const SIGMA_TRAIL_MS = 255
-/** Resting lattice level: the instrument is visible even with no signal.
- *  Tuned against a dark capture — at 0.13 the lattice was legible on paper
- *  and effectively invisible on the near-black substrate, which is the
- *  standard ink-on-dark asymmetry. 0.20 holds in both. */
-export const FLOOR = 0.2
-/** Fraction of the cycle the packet takes to cross the whole lattice. */
-const CROSS_FRAC = 0.55
-/** Where in the cycle the crest reaches the innermost ring. */
-const ARRIVE_FRAC = 0.16
 /**
- * Peak ink at the innermost ring. RippleField's crest hits alpha 0.92; the
- * loader this replaces topped out at a measured 0.19, which is why it read as
- * "a faint pale circle". Bright is not the same as busy.
+ * Crests alive at once. One per drop still in flight.
+ *
+ * TWO, not three. Three was tried and photographed: at most phases it puts
+ * three concentric circles on screen at once, and a still of that — which is
+ * exactly what a page-load screenshot is — reads as a bullseye again, however
+ * good the motion is. Two is the smallest number that still shows a WAVE
+ * rather than a pulsing dot: a drop, and the ring its predecessor left.
  */
-const PEAK = 0.9
-/** Phase of the still frame used under prefers-reduced-motion. */
-const STILL_U = 0.53
-/** Radial fade-in of a newborn front, as a fraction of its travel. Short: a
- *  drop's ring appears abruptly, it does not swell into being. */
-const BIRTH_FRAC = 0.1
-/** Radial fade-out as the front dissipates into the rim. Long, so the wave
- *  dies by spreading rather than by being switched off at the edge. */
-const DEATH_FRAC = 0.34
+export const RINGS = 2
+/** One crest's whole life, birth to death. */
+export const LOOP_MS = 1600
+/** A drop lands this often. Exactly periodic, because the source is. */
+export const EMIT_MS = LOOP_MS / RINGS
 /**
- * Fronts in flight at once, evenly spaced around the loop.
- *
- * A single front crosses in CROSS_FRAC (0.55) of the cycle, leaving a 45%
- * interval with nothing travelling — a "dead beat" where the mark sits static
- * and dim. Two fronts cover the cycle in the sense that one always EXISTS, but
- * not in the sense that one is always VISIBLE: at the handover the outgoing
- * front is deep in its death fade and the incoming one has barely been born,
- * so the dimmest beat still fell to 0.119 ink.
- *
- * Measured over the loop, the brightest front at the worst phase is:
- *
- *     2 fronts -> 0.119     3 fronts -> 0.552     4 fronts -> 0.612
- *
- * Three is the knee: it lifts the dimmest beat 4.6x, and it does NOT make the
- * mark busier, because at most two fronts are ever visible at once at either
- * count. A fourth buys 0.06 and costs another element on every call site.
+ * Birth radius as a fraction of the mark's half-box: the drop's own footprint.
+ * The crest does not start at a mathematical point — it starts the size of the
+ * thing that made it.
  */
-export const CRESTS = 3
+export const R0 = 0.22
+/** Viscous damping over the crest's full travel. exp(-DAMP * p). */
+const DAMP = 1.6
+/** Crest ink at birth. RippleField's crest peaks at alpha 0.92; matched. */
+export const PEAK = 0.92
+/** Impact ramp. A drop lands abruptly; it does not swell into being. */
+export const BIRTH_FRAC = 0.05
+/** Final taper, so the crest reaches exactly zero at the rim rather than
+ *  being switched off while still visible. */
+const DEATH_FRAC = 0.12
+/** Phase of the still frame used under prefers-reduced-motion. Chosen so the
+ *  two rings sit at 0.10 and 0.60 — a young crest just after impact and the
+ *  previous one half-way out and fading. That is the instant that carries the
+ *  most information: a disturbance AND its wave. */
+export const STILL_U = 0.1
 
-/** One wave packet sampled at time offset x (ms) from its own crest. */
-function pulse(x: number): number {
-  const sigma = x < 0 ? SIGMA_LEAD_MS : SIGMA_TRAIL_MS
-  const envelope = Math.exp(-(x * x) / (2 * sigma * sigma))
-  const carrier = Math.cos((2 * Math.PI * x) / WAVE_MS)
-  // Negative half cycles clamp to zero: that is the trough, and a dark ring
-  // is how a trough is drawn when ink can only be added.
-  return Math.max(0, carrier) * envelope
+/** Radius of a crest at travel progress p, as a fraction of the half-box.
+ *  Linear in p: constant wave speed. */
+export function radius(p: number): number {
+  return R0 + (1 - R0) * p
 }
 
-/** Opacity of the innermost ring at phase u in [0,1). Seamless across the
- *  loop boundary because neighbouring cycles are folded in. */
-export function signal(u: number): number {
-  let v = 0
-  for (let k = -1; k <= 1; k++) {
-    v = Math.max(v, pulse((u + k - ARRIVE_FRAC) * LOOP_MS))
-  }
-  return FLOOR + (1 - FLOOR) * v
-}
-
-function wrap01(u: number): number {
-  return u - Math.floor(u)
+/** How far the crest has spread, relative to its birth radius. */
+function spread(p: number): number {
+  return radius(p) / R0
 }
 
 /**
- * Travel progress of a crest front at cycle phase u: 0 at the emitter node,
- * 1 at the rim. Outside [0,1] the front does not exist yet, or no longer does.
- * Linear in time because the wave speed is constant — that is the physics, and
- * it is also why the radius keyframe needs only its two endpoints.
+ * Crest ink at travel progress p. Geometric spreading (1/sqrt(r)) times
+ * viscous damping (exp(-DAMP*p)), with an abrupt impact ramp and a clean zero
+ * at the rim. Exactly 0 outside [0,1]: between drops there is nothing there,
+ * which is what makes this a wave rather than a rotating decoration.
  */
-export function travel(u: number): number {
-  return (wrap01(u) - ARRIVE_FRAC) / CROSS_FRAC
-}
-
-/**
- * Ink of a crest front at travel progress p. Geometric spreading (1/sqrt(r),
- * the same law the lattice uses) times a short birth ramp and a long death
- * fade. Returning exactly 0 outside the window is what makes this a wave
- * PACKET rather than a rotating band: between packets there is nothing there.
- */
-export function crest(p: number): number {
+export function amplitude(p: number): number {
   if (p <= 0 || p >= 1) return 0
-  const spread = 1 / Math.sqrt(1 + 2.2 * p)
+  const decay = Math.exp(-DAMP * p) / Math.sqrt(spread(p))
   const birth = Math.min(1, p / BIRTH_FRAC)
   const death = Math.min(1, (1 - p) / DEATH_FRAC)
-  return PEAK * spread * birth * death
+  return PEAK * decay * birth * death
 }
 
-/* The keyframe is generated once, at module load, from signal() above — the
- * physics is real, it is simply baked so the browser can run it without us. */
-const WAVE_KEYFRAMES = (() => {
-  const stops: string[] = []
-  for (let p = 0; p <= 100; p += 2) {
-    stops.push(`${p}%{opacity:${signal(p / 100).toFixed(3)}}`)
-  }
-  return `@keyframes ts-wave{${stops.join("")}}`
-})()
+/**
+ * Stroke interpolation 0..1 across the crest's life, following the SAME
+ * 1/sqrt(r) spreading factor as the amplitude: the crest's cross-section is
+ * drawn out thinner by the circumference it has to fill. Normalised so it
+ * reaches exactly 1 at the rim.
+ */
+export function strokeLerp(p: number): number {
+  const norm = 1 - 1 / Math.sqrt(spread(1))
+  return (1 - 1 / Math.sqrt(spread(Math.max(0, Math.min(1, p))))) / norm
+}
 
-/* The travelling front. Two keyframes, both size-independent:
- *  - ts-crest-o carries the amplitude envelope, sampled from crest() above.
- *  - ts-crest-r carries the radius. It needs only its two endpoints because a
- *    constant wave speed is linear in time; the element's own birth radius
- *    arrives as the custom property --ts-r0, which is why one shared keyframe
- *    serves every size. Outside the travel window the radius is held rather
- *    than reset, and opacity is 0 there, so nothing is drawn mid-rewind. */
-const CREST_KEYFRAMES = (() => {
+/* The keyframe is generated once, at module load, from the functions above —
+ * the physics is real, it is simply baked so the browser can run it without
+ * us. `--rp-p` drives the radius (a percentage of the element's own box) and
+ * `--rp-s` drives the stroke, so neither the keyframe nor the stylesheet ever
+ * mentions a pixel and one copy serves every size. */
+const RING_KEYFRAMES = (() => {
   const stops: string[] = []
-  for (let p = 0; p <= 100; p += 2) {
-    stops.push(`${p}%{opacity:${crest(travel(p / 100)).toFixed(3)}}`)
+  for (let i = 0; i <= 50; i++) {
+    const p = i / 50
+    stops.push(
+      `${(p * 100).toFixed(0)}%{--rp-p:${p.toFixed(3)};--rp-s:${strokeLerp(p).toFixed(
+        3
+      )};opacity:${amplitude(p).toFixed(3)}}`
+    )
   }
-  const born = (ARRIVE_FRAC * 100).toFixed(1)
-  const died = ((ARRIVE_FRAC + CROSS_FRAC) * 100).toFixed(1)
-  return (
-    `@keyframes ts-crest-o{${stops.join("")}}` +
-    `@keyframes ts-crest-r{0%,${born}%{transform:scale(var(--ts-r0))}` +
-    `${died}%,100%{transform:scale(1)}}`
-  )
+  return `@keyframes rp-ring{${stops.join("")}}`
 })()
 
 /** Every animated class this component emits. The reduced-motion guard has to
  *  name all of them, and the guard test asserts exactly that — a new animated
  *  class that forgets to join this list is the way reduce silently rots. */
-export const ANIMATED_CLASSES = ["ts-node", "ts-crest", "ts-appear"] as const
+export const ANIMATED_CLASSES = ["rp-ring", "rp-appear"] as const
 
 const STYLES = `
-${WAVE_KEYFRAMES}
-${CREST_KEYFRAMES}
-@keyframes ts-appear{from{opacity:0}to{opacity:1}}
-.ts-node{
-  animation-name:ts-wave;
+@property --rp-p{syntax:"<number>";inherits:false;initial-value:0;}
+@property --rp-s{syntax:"<number>";inherits:false;initial-value:0;}
+${RING_KEYFRAMES}
+@keyframes rp-appear{from{opacity:0}to{opacity:1}}
+.rp-ring{
+  position:absolute;
+  inset:0;
+  margin:auto;
+  border-radius:50%;
+  border-style:solid;
+  width:calc(100% * (${R0} + ${(1 - R0).toFixed(3)} * var(--rp-p)));
+  height:calc(100% * (${R0} + ${(1 - R0).toFixed(3)} * var(--rp-p)));
+  border-width:calc(var(--rp-w0) + (var(--rp-w1) - var(--rp-w0)) * var(--rp-s));
+  animation-name:rp-ring;
   animation-duration:${LOOP_MS}ms;
   animation-timing-function:linear;
   animation-iteration-count:infinite;
   will-change:opacity;
 }
-.ts-crest{
-  animation-name:ts-crest-r,ts-crest-o;
-  animation-duration:${LOOP_MS}ms,${LOOP_MS}ms;
-  animation-timing-function:linear,linear;
-  animation-iteration-count:infinite,infinite;
-  will-change:transform,opacity;
+.rp-appear{
+  animation-name:rp-appear;
+  animation-duration:200ms;
+  animation-timing-function:ease;
+  animation-fill-mode:both;
 }
 @media (prefers-reduced-motion: reduce){
-  .ts-node{animation:none !important;will-change:auto;}
-  .ts-crest{animation:none !important;will-change:auto;}
-  .ts-appear{animation:none !important;}
+  .rp-ring{animation:none !important;will-change:auto;}
+  .rp-appear{animation:none !important;}
 }
 `
 
-/** Lattice resolution by size. Below about 22px only three rings plus the
- *  emitter node are separable; past that more rings read as more resolution
- *  rather than more noise. */
-export function ringCount(size: number): number {
-  // Below 16px three rings crowd into a 6px radius and the lattice collapses
-  // into a donut; two rings plus the emitter still show a three-beat
-  // propagation and stay separable. Verified at 1x, both themes.
-  if (size < 16) return 2
-  if (size < 30) return 3
-  if (size < 52) return 4
-  if (size < 80) return 6
-  return 9
+/**
+ * The two stroke endpoints, in real pixels, for a mark of this size.
+ *
+ *  - birth: the newborn crest is the drop's footprint — a solid disc.
+ *  - rim: a hairline, with a 1px floor so the mature ring stays crisp at the
+ *    12-16px sizes that are ~100 of the call sites. This is why `size` is a
+ *    real layout box and not a transform: a scaled 96px mark would carry a
+ *    scaled 0.2px hairline and disappear.
+ */
+export function strokePx(size: number): { birth: number; rim: number } {
+  return {
+    // EXACTLY half the newborn crest's own diameter, so its two border walls
+    // meet in the middle and it renders as a clean filled disc. A hair more
+    // and the browser clamps the border against the box and the disc comes
+    // out as a rounded SQUARE — visible at 12-24px, and the reason R0 is as
+    // large as it is: the drop's footprint has to be wide enough that half of
+    // it is still thicker than the hairline it decays to.
+    birth: (R0 * size) / 2,
+    rim: Math.max(1, size * 0.018),
+  }
 }
 
 interface RippleLoaderProps {
@@ -304,9 +286,9 @@ interface RippleLoaderProps {
    *  matching every existing standalone call site. */
   color?: "primary" | "current"
   /** Visual size in px of the mark (default 18, the established inline
-   *  geometry). This is a REAL layout box, not a transform: the lattice
-   *  re-resolves with it, so 12px is a legible two-ring mark rather than a
-   *  shrunken nine-ring smudge. */
+   *  geometry). This is a REAL layout box, not a transform: the stroke
+   *  endpoints re-resolve with it, so 12px is a legible hairline ring rather
+   *  than a shrunken smudge. */
   size?: number
 }
 
@@ -315,10 +297,10 @@ const INLINE_BASE_PX = 18
 /** The mark's size in a full-panel / bounded-drop gate. */
 export const PANEL_PX = 96
 
-/** The mark itself: emitter node, concentric detector lattice, travelling
- *  crest fronts. Shared verbatim by both variants — inline and the bounded
- *  drop are the SAME animation at two sizes, never two different marks. */
-function ScanMark({
+/** The mark itself: a periodic point source and the crests it makes. Shared
+ *  verbatim by both variants — inline and the bounded drop are the SAME
+ *  animation at two sizes, never two different marks. */
+function RippleMark({
   size,
   colorVar,
   reduced,
@@ -327,120 +309,51 @@ function ScanMark({
   colorVar: string
   reduced: boolean
 }) {
-  const n = ringCount(size)
-  // Hairline, and deliberately sub-linear in size: a lattice that thickens
-  // with scale stops reading as an instrument and starts reading as a donut.
-  const stroke = Math.min(2, Math.max(0.85, (size / n) * 0.16))
-  const node = Math.max(2.5, size * 0.09)
+  const stroke = strokePx(size)
 
-  // The lattice starts partway out, not at the centre: packing rings all the
-  // way in fills the middle with ink and the mark reads as a dark disc rather
-  // than a lattice. Caught on the first capture pass, at 24px.
-  const innerFrac = n <= 2 ? 0.58 : 0.4
-
-  const rings = Array.from({ length: n }, (_, i) => {
-    const progress = n === 1 ? 0 : i / (n - 1)
-    // 1/sqrt(r) geometric spreading — the wave loses amplitude to the
-    // circumference it has to fill, exactly as in RippleField.
-    const amplitude = 1 / Math.sqrt(1 + 2.2 * progress)
+  const crests = Array.from({ length: RINGS }, (_, i) => {
+    // A periodic source is ONE waveform delayed by one emission interval.
+    // The delays are negative so the train is already established on the
+    // first frame — the old mark showed nothing for its first half second,
+    // which is most of a typical tab switch.
+    const offset = i / RINGS
+    const p = STILL_U + offset >= 1 ? STILL_U + offset - 1 : STILL_U + offset
     return {
       i,
-      diameter: `${((innerFrac + (1 - innerFrac) * progress) * 100).toFixed(3)}%`,
-      ink: `color-mix(in oklab, ${colorVar} ${(PEAK * amplitude * 100).toFixed(1)}%, transparent)`,
-      // A travelling wave is one waveform delayed by distance over speed.
-      // Negative delays start already advanced, so there is no dead interval
-      // on the first cycle — the old loader showed nothing for its first
-      // 560ms and that is most of a typical tab switch.
-      delay: `${((progress * CROSS_FRAC - 1) * LOOP_MS).toFixed(0)}ms`,
-      still: signal(wrap01(STILL_U - progress * CROSS_FRAC)).toFixed(3),
-    }
-  })
-
-  // The emitter fires a touch before the innermost ring receives it.
-  const nodeDelay = `${((-0.3 * CROSS_FRAC - 1) * LOOP_MS).toFixed(0)}ms`
-  const nodeStill = signal(wrap01(STILL_U + 0.3 * CROSS_FRAC)).toFixed(3)
-
-  // The travelling fronts. Each is a full-size ring scaled down to the emitter
-  // at birth, so the wave is CREATED at the drop and grows out of nothing
-  // rather than being lit up in place. Because scale is continuous, the motion
-  // survives at sizes whose lattice has collapsed to two rings.
-  const r0 = node / size
-  // A scaled element scales its border too, so the base is set for the stroke
-  // to read as a hairline around mid-travel; the front therefore broadens
-  // slightly as it dies, which is how a real crest dissipates.
-  const crestStroke = Math.max(1, stroke * 1.4)
-  const fronts = Array.from({ length: CRESTS }, (_, i) => {
-    const offset = i / CRESTS
-    const p = travel(STILL_U + offset)
-    return {
-      i,
-      // Negative delay starts this front already advanced, so the fronts are
-      // evenly spread around the loop and one is always in flight.
-      delay: `${(-offset * LOOP_MS).toFixed(0)}ms`,
-      stillInk: crest(p).toFixed(3),
-      stillScale: (p > 0 && p < 1 ? r0 + (1 - r0) * p : 1).toFixed(4),
+      delay: `${-Math.round(offset * LOOP_MS)}ms`,
+      stillP: p.toFixed(3),
+      stillS: strokeLerp(p).toFixed(3),
+      stillInk: amplitude(p).toFixed(3),
     }
   })
 
   return (
     <span
-      data-testid={reduced ? "ripple-still" : "ripple-scan"}
+      data-testid={reduced ? "ripple-still" : "ripple-mark"}
       data-mark-size={size}
       aria-hidden
       className="relative inline-flex shrink-0 items-center justify-center"
       style={{ width: size, height: size }}
     >
-      {rings.map((r) => (
+      {crests.map((c) => (
         <span
-          key={r.i}
+          key={c.i}
           data-testid="ripple-crest"
-          data-crest-index={r.i}
-          className="ts-node absolute rounded-full"
-          style={{
-            width: r.diameter,
-            height: r.diameter,
-            borderWidth: stroke,
-            borderStyle: "solid",
-            borderColor: r.ink,
-            animationDelay: r.delay,
-            opacity: Number(r.still),
-          }}
-        />
-      ))}
-      {fronts.map((f) => (
-        <span
-          key={`front-${f.i}`}
-          data-testid="ripple-front"
-          data-front-index={f.i}
-          className="ts-crest absolute rounded-full"
+          data-crest-index={c.i}
+          className="rp-ring"
           style={
             {
-              width: "100%",
-              height: "100%",
-              borderWidth: crestStroke,
-              borderStyle: "solid",
-              // Full-strength ink: the amplitude envelope is carried by the
-              // opacity keyframe, so the front can actually reach PEAK.
               borderColor: colorVar,
-              "--ts-r0": r0.toFixed(4),
-              animationDelay: `${f.delay},${f.delay}`,
-              opacity: Number(f.stillInk),
-              transform: `scale(${f.stillScale})`,
+              "--rp-w0": `${stroke.birth}px`,
+              "--rp-w1": `${stroke.rim}px`,
+              "--rp-p": c.stillP,
+              "--rp-s": c.stillS,
+              animationDelay: c.delay,
+              opacity: Number(c.stillInk),
             } as React.CSSProperties
           }
         />
       ))}
-      <span
-        data-testid="ripple-drop"
-        className="ts-node absolute rounded-full"
-        style={{
-          width: node,
-          height: node,
-          background: colorVar,
-          animationDelay: nodeDelay,
-          opacity: Number(nodeStill),
-        }}
-      />
     </span>
   )
 }
@@ -477,15 +390,15 @@ export function RippleLoader({
         data-managed={isBounded ? "false" : "true"}
         data-reduced={reduced ? "true" : "false"}
         className={cn(
-          "pointer-events-none fixed inset-0 z-50 flex flex-col items-center justify-center gap-5 overflow-hidden bg-background text-[color:var(--color-primary)]",
+          "pointer-events-none fixed inset-0 z-50 flex flex-col items-center justify-center gap-6 overflow-hidden bg-background text-[color:var(--color-primary)]",
           className
         )}
       >
         <style>{STYLES}</style>
         {isBounded ? (
           <>
-            <span className="ts-appear" style={{ animation: "ts-appear 200ms ease both" }}>
-              <ScanMark size={PANEL_PX} colorVar="var(--color-primary)" reduced={reduced} />
+            <span className="rp-appear">
+              <RippleMark size={PANEL_PX} colorVar="var(--color-primary)" reduced={reduced} />
             </span>
             {!hideLabel && (
               <span className="text-[11px] font-medium uppercase tracking-[0.22em] text-muted-foreground">
@@ -525,7 +438,7 @@ export function RippleLoader({
       )}
     >
       <style>{STYLES}</style>
-      <ScanMark size={size} colorVar={colorVar} reduced={reduced} />
+      <RippleMark size={size} colorVar={colorVar} reduced={reduced} />
       {!hideLabel && (
         <span className="text-[10px] font-medium uppercase tracking-[0.18em] text-muted-foreground">
           {label}

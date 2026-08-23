@@ -11,12 +11,12 @@
  * PortfolioEditView passes hideLabel). App-wide, not one page.
  *
  * "Reduce motion" means no motion, not no indicator, and not a worse picture.
- * The techno-scan mark needs no separate fallback markup at all: reduce is a
- * pure @media rule that stops the animation, and every element then falls back
- * to its INLINE opacity/transform, which is one frozen instant of a real wave
- * packet computed by the same signal()/crest() functions the animation uses.
- * That also means it is correct BEFORE hydration, which a JS branch can never
- * be.
+ * The mark needs no separate fallback markup at all: reduce is a pure @media
+ * rule that stops the animation, and every crest then falls back to its INLINE
+ * --rp-p / --rp-s / opacity, which is one frozen instant of a real wave train
+ * computed by the same amplitude()/radius()/strokeLerp() functions the
+ * animation is baked from. That also means it is correct BEFORE hydration,
+ * which a JS branch can never be.
  *
  * On the accessibility half of the review's claim, see the assertions at the
  * bottom: `hideLabel` deliberately keeps `aria-hidden`, because this loader is
@@ -26,14 +26,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { render, screen } from "@testing-library/react"
 
 import {
+  amplitude,
   ANIMATED_CLASSES,
-  crest,
-  CRESTS,
-  FLOOR,
-  ringCount,
+  BIRTH_FRAC,
+  radius,
+  RINGS,
   RippleLoader,
-  signal,
-  travel,
+  strokeLerp,
 } from "@/components/shadcn/ripple-loader"
 
 function setReducedMotion(matches: boolean) {
@@ -62,9 +61,7 @@ describe("inline loader under prefers-reduced-motion", () => {
     // The whole point: SOMETHING is painted — the full mark, not a stub.
     const still = screen.getByTestId("ripple-still")
     expect(loader).toContainElement(still)
-    expect(screen.getAllByTestId("ripple-crest")).toHaveLength(ringCount(18))
-    expect(screen.getAllByTestId("ripple-front")).toHaveLength(CRESTS)
-    expect(screen.getByTestId("ripple-drop")).toBeInTheDocument()
+    expect(screen.getAllByTestId("ripple-crest")).toHaveLength(RINGS)
   })
 
   it("is genuinely static: no element carries an inline animation of its own", () => {
@@ -87,37 +84,53 @@ describe("inline loader under prefers-reduced-motion", () => {
     // so a new animated class cannot be added without joining the list.
     const used = new Set<string>()
     for (const el of Array.from(container.querySelectorAll("span[class]"))) {
-      for (const c of el.className.split(/\s+/)) if (c.startsWith("ts-")) used.add(c)
+      for (const c of el.className.split(/\s+/)) if (c.startsWith("rp-")) used.add(c)
     }
     expect(used.size).toBeGreaterThan(0)
     for (const c of used) expect(ANIMATED_CLASSES as readonly string[]).toContain(c)
   })
 
-  it("the frozen frame is a REAL instant of the packet, not a hand-picked stub", () => {
+  it("the frozen frame is a REAL instant of the wave, not a hand-picked stub", () => {
     render(<RippleLoader hideLabel size={48} />)
-    const ringInk = screen.getAllByTestId("ripple-crest").map((r) => Number(r.style.opacity))
-    // Every ring sits on the physical curve: at or above the resting floor,
-    // never above full ink, and at least one is genuinely lit.
-    for (const ink of ringInk) {
-      expect(ink).toBeGreaterThanOrEqual(FLOOR - 1e-9)
+    const rings = screen.getAllByTestId("ripple-crest")
+
+    // Every ring's three frozen values are exactly what the physics gives at
+    // that ring's own phase — computed here independently of the component.
+    for (const ring of rings) {
+      const p = Number(ring.style.getPropertyValue("--rp-p"))
+      expect(p).toBeGreaterThan(0)
+      expect(p).toBeLessThan(1)
+      expect(Number(ring.style.opacity)).toBeCloseTo(amplitude(p), 2)
+      expect(Number(ring.style.getPropertyValue("--rp-s"))).toBeCloseTo(strokeLerp(p), 2)
+      // and its radius is inside the box, so nothing is drawn past the rim
+      expect(radius(p)).toBeLessThanOrEqual(1)
+    }
+
+    // The three rings are one emission interval apart — a real train caught
+    // mid-flight, not three copies of the same frame.
+    const phases = rings.map((r) => Number(r.style.getPropertyValue("--rp-p")))
+      .sort((a, b) => a - b)
+    for (let i = 1; i < phases.length; i++) {
+      expect(phases[i] - phases[i - 1]).toBeCloseTo(1 / RINGS, 2)
+    }
+
+    // …and the youngest crest is genuinely lit, so the slot is never blank.
+    const inks = rings.map((r) => Number(r.style.opacity))
+    expect(Math.max(...inks)).toBeGreaterThan(0.5)
+    for (const ink of inks) {
+      expect(ink).toBeGreaterThan(0)
       expect(ink).toBeLessThanOrEqual(1 + 1e-9)
     }
-    expect(Math.max(...ringInk)).toBeGreaterThan(FLOOR)
-    // …and at least one front is caught mid-travel, so the still shows a wave
-    // in flight rather than an empty lattice.
-    const fronts = screen.getAllByTestId("ripple-front")
-    const scales = fronts.map((f) => parseFloat(f.style.transform.replace(/[^0-9.]/g, "")))
-    expect(Math.min(...scales)).toBeGreaterThan(0)
-    expect(Math.max(...scales)).toBeLessThanOrEqual(1)
-    expect(fronts.some((f) => Number(f.style.opacity) > 0.1)).toBe(true)
   })
 
   it("keeps the physics functions the still frame is derived from honest", () => {
-    // The still frame is signal()/crest() evaluated at one phase. If those
-    // drift, both the animation and this fallback change shape silently.
-    expect(signal(0.16)).toBeCloseTo(1, 3)
-    expect(crest(travel(0.16))).toBe(0)
-    expect(crest(0.5)).toBeGreaterThan(0.3)
+    // If these drift, both the animation and this fallback change shape
+    // silently — the keyframe is baked from them at module load.
+    expect(amplitude(0)).toBe(0)
+    expect(amplitude(1)).toBe(0)
+    expect(amplitude(BIRTH_FRAC)).toBeGreaterThan(0.6)
+    expect(amplitude(0.7)).toBeLessThan(amplitude(0.2))
+    expect(radius(0) < radius(1)).toBe(true)
   })
 
   it("scales the static indicator with `size`, like the animated one", () => {
@@ -163,7 +176,7 @@ describe("without reduced motion nothing changes", () => {
   it("still renders the animated mark and no frozen fallback", () => {
     setReducedMotion(false)
     render(<RippleLoader hideLabel />)
-    expect(screen.getByTestId("ripple-scan")).not.toBeNull()
+    expect(screen.getByTestId("ripple-mark")).not.toBeNull()
     expect(screen.queryByTestId("ripple-still")).toBeNull()
   })
 })
