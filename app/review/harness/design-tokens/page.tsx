@@ -20,11 +20,16 @@ import { Input } from "@/components/shadcn/input";
  * `next dev`. It holds no data and makes no query.
  */
 
+/* THREE rungs, not four. --surface-3 / --surface-hover is a translucent
+   interaction TINT that composites onto whichever rung it lands on, so it
+   has no fixed place in a ladder — listing it as the fourth step made the
+   light ladder appear to climb #f1f2f4 -> #f8f9fa -> #ffffff and then DROP
+   to #ebecee, which on a 390px column reads grey, invisible, white, grey.
+   It gets its own section below, shown layered on each rung. */
 const SURFACES = [
   { token: "--background", alias: "--surface-0", role: "Page canvas" },
   { token: "--surface", alias: "--surface-1", role: "Cards, nav containers" },
   { token: "--surface-secondary", alias: "--surface-2", role: "Elevated / nested panels" },
-  { token: "--surface-hover", alias: "--surface-3", role: "Interactive tint, ghost fills" },
 ] as const;
 
 const TEXTS = [
@@ -104,23 +109,53 @@ export default function DesignTokensHarness() {
 
         <Section
           title="Surface ladder"
-          note="0 canvas, 1 card, 2 nested panel, 3 interactive tint. Each step is separated by a hairline, never a shadow."
+          note="Three rungs: 0 canvas, 1 card, 2 nested panel. Each step is separated by a hairline, never a shadow. These swatches sit directly on the canvas, not inside a panel, so rung 1 shows its own body rather than only its hairline."
         >
-          <Panel>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {SURFACES.map((s) => (
-                <div
-                  key={s.token}
-                  className="rounded-lg border border-themed p-4"
-                  style={{ background: `var(${s.token})` }}
-                >
-                  <p className="text-control text-themed">{s.role}</p>
-                  <p className="mt-2 font-mono text-micro text-themed-muted">{s.token}</p>
-                  <p className="font-mono text-micro text-themed-dim">{s.alias}</p>
+          <div className="grid gap-3 sm:grid-cols-3">
+            {SURFACES.map((s) => (
+              <div
+                key={s.token}
+                className="rounded-lg border border-themed p-4"
+                style={{ background: `var(${s.token})` }}
+              >
+                <p className="text-control text-themed">{s.role}</p>
+                <p className="mt-2 font-mono text-micro text-themed-muted">{s.token}</p>
+                <p className="font-mono text-micro text-themed-dim">{s.alias}</p>
+              </div>
+            ))}
+          </div>
+        </Section>
+
+        <Section
+          title="Interaction tint"
+          note="--surface-hover / --surface-3 is a tint layered ON a rung, not a rung of its own. Each pair below is the same rung, plain on the left and tinted on the right."
+        >
+          <div className="grid gap-3 sm:grid-cols-3">
+            {SURFACES.map((s) => (
+              <div
+                key={s.token}
+                className="overflow-hidden rounded-lg border border-themed"
+                style={{ background: `var(${s.token})` }}
+              >
+                <div className="grid grid-cols-2">
+                  <div className="p-4">
+                    <p className="text-control text-themed">Rest</p>
+                  </div>
+                  <div className="p-4" style={{ background: "var(--surface-hover)" }}>
+                    <p className="text-control text-themed">Hover</p>
+                  </div>
                 </div>
-              ))}
-            </div>
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                <p className="border-t border-themed px-4 py-2 font-mono text-micro text-themed-muted">
+                  {s.alias} + --surface-3
+                </p>
+              </div>
+            ))}
+          </div>
+        </Section>
+
+        <Section title="Borders" note="Elevation comes from these, never from a shadow.">
+          <Panel>
+            <div className="grid gap-3 sm:grid-cols-2">
               <div className="rounded-lg border border-themed p-4">
                 <p className="text-control text-themed">Hairline border</p>
                 <p className="font-mono text-micro text-themed-muted">--hairline / --border-hairline</p>

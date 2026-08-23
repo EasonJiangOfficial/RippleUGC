@@ -108,3 +108,63 @@ describe("semantic colour tokens clear WCAG AA (4.5:1) for text", () => {
     }
   }
 });
+
+/**
+ * The accent (--color-primary) and its label.
+ *
+ * The block above was green for the whole time dark mode shipped
+ * --color-primary: #3b82f6 with a #ffffff label at 3.68:1, because it only
+ * ever tested the semantic trio and --link. Every filled button in dark mode
+ * failed AA and nothing said so. These cases cover that pair.
+ *
+ * The accent is now ONE value used in both themes. The old 600/500 swap was
+ * the mechanism of the failure: stepping up the scale to stay visible on the
+ * dark canvas is exactly what dropped the label under 4.5:1.
+ */
+describe("the accent", () => {
+  const TAILWIND_BLUE = [
+    "#eff6ff", "#dbeafe", "#bfdbfe", "#93c5fd", "#60a5fa",
+    "#3b82f6", "#2563eb", "#1d4ed8", "#1e40af", "#1e3a8a", "#172554",
+  ];
+
+  it("is the same value in both themes", () => {
+    expect(DAY["--color-primary"]).toBe(NIGHT["--color-primary"]);
+  });
+
+  it("is a chosen value, not a framework default", () => {
+    expect(TAILWIND_BLUE).not.toContain(DAY["--color-primary"].toLowerCase());
+  });
+
+  for (const [themeName, theme] of THEMES) {
+    it(`${themeName} --color-primary-foreground on --color-primary clears ${AA_TEXT_FLOOR}:1`, () => {
+      const fg = hex(theme, "--color-primary-foreground", `${themeName} fg`);
+      const bg = hex(theme, "--color-primary", `${themeName} bg`);
+      expect(contrast(fg, bg)).toBeGreaterThanOrEqual(AA_TEXT_FLOOR);
+    });
+
+    it(`${themeName} --color-primary-hover keeps its label at ${AA_TEXT_FLOOR}:1`, () => {
+      const fg = hex(theme, "--color-primary-foreground", `${themeName} fg`);
+      const bg = hex(theme, "--color-primary-hover", `${themeName} hover`);
+      expect(contrast(fg, bg)).toBeGreaterThanOrEqual(AA_TEXT_FLOOR);
+    });
+
+    /* A filled accent is non-text UI, so its floor against the page is 3:1
+       (WCAG 1.4.11), not 4.5. One value has to clear it on BOTH canvases. */
+    it(`${themeName} --color-primary reads against --background at 3:1`, () => {
+      const fg = hex(theme, "--color-primary", `${themeName} primary`);
+      const bg = hex(theme, "--background", `${themeName} background`);
+      expect(contrast(fg, bg)).toBeGreaterThanOrEqual(3);
+    });
+  }
+
+  /* The old dark --chart-8 was blue-50 #eff6ff: 1.06:1 against white, so the
+     lightest data series read as a text highlight. Cap the light end. */
+  for (const [themeName, theme] of THEMES) {
+    for (let n = 1; n <= 8; n++) {
+      it(`${themeName} --chart-${n} is data, not white`, () => {
+        const c = hex(theme, `--chart-${n}`, `${themeName} --chart-${n}`);
+        expect(contrast(c, [255, 255, 255])).toBeGreaterThanOrEqual(1.4);
+      });
+    }
+  }
+});

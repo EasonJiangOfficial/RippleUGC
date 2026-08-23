@@ -147,9 +147,31 @@
        this repo it has always been --color-primary and 400+ call sites say
        so, and shadcn already owns the NAME `--accent` for its hover surface.
        So --color-primary IS the spec's accent and --color-primary-foreground
-       IS its --accent-fg. Values are the spec's exactly. */
-    --color-primary: #2563eb;
-    --color-primary-hover: #1d4ed8;
+       IS its --accent-fg.
+
+       ONE value, both themes. It used to step UP the Tailwind scale in dark
+       (blue-600 -> blue-500) so it would stay visible on the near-black
+       canvas, and that step is exactly what dropped white-on-accent to
+       3.68:1 — below the AA floor — for every filled button in dark mode.
+       A single value cannot be solved by swapping; it has to be CHOSEN, and
+       the band is narrow: white label >= 4.5:1 caps luminance from above,
+       and >= 3:1 against #08090a floors it from below.
+
+       #0a66ed is oklch(0.55 0.22 260) — the same blue family the owner
+       asked to keep, hue moved 3deg off blue-600's 263 and chroma pushed to
+       the sRGB edge, which drains the red channel (0x25 -> 0x0a) and gives a
+       purer cobalt rather than Tailwind's slightly indigo blue. It is in no
+       framework palette. Measured (both themes, one value):
+         white label            5.08   (blue-600 5.17, blue-500 3.68 FAIL)
+         on dark  --background  3.93
+         on light --background  4.53
+       Guarded by __tests__/design/palette-contrast.test.ts, which now
+       covers the primary-on-white pair that stayed green through the whole
+       blue-500 failure. */
+    --color-primary: #0a66ed;
+    /* Hover darkens in BOTH themes — oklch(0.47 0.22 260). Lightening on
+       dark would push white-on-accent back under AA (L .62 -> 3.74:1). */
+    --color-primary-hover: #0251c2;
     /* Readable text ON --color-primary. Mirrors the luminance-based switch
        lib/brand-theme.ts computes at runtime (primaryColorCss()): dark ink
        on a light/cream brand primary, white on a dark one. Only emitted here
@@ -185,25 +207,32 @@
     --link: #1350d6;
 
     /* ── Data-viz palette (dashboard charts) ──────────────
-       Monochromatic blue ramp — every DECORATIVE series colour is a shade of
-       the accent, varied by lightness only so adjacent series stay distinct.
+       Monochromatic ramp DERIVED FROM THE ACCENT: eight steps along
+       oklch lightness at the accent's own hue 260 and chroma 0.22, so
+       --chart-1 IS --color-primary and every other series is the same blue
+       moved on one axis. No framework palette is involved.
+
+       The ORDER is deliberately interleaved (anchor, +1, -1, +2, -2, +3,
+       -3, +4) rather than monotonic: this is a CATEGORICAL set, so adjacent
+       series must be far apart in lightness, not one smooth gradient. Do
+       not "fix" it into ascending order.
        Spec §2 forbids a second chromatic accent for charts.
        --chart-positive/-negative stay green/red: SEMANTIC (trend up/down),
        not decorative — see docs/DESIGN_SYSTEM.md. */
-    --chart-1: #2563eb; /* blue-600 — primary anchor */
-    --chart-2: #3b82f6; /* blue-500 */
-    --chart-3: #1d4ed8; /* blue-700 */
-    --chart-4: #60a5fa; /* blue-400 */
-    --chart-5: #1e40af; /* blue-800 */
-    --chart-6: #93c5fd; /* blue-300 */
-    --chart-7: #1e3a8a; /* blue-900 */
-    --chart-8: #bfdbfe; /* blue-200 */
+    --chart-1: #0a66ed; /* L .55 — the accent itself */
+    --chart-2: #317fff; /* L .62 */
+    --chart-3: #0053c9; /* L .48 */
+    --chart-4: #5d99fe; /* L .69 */
+    --chart-5: #0142a2; /* L .41 */
+    --chart-6: #83b2fe; /* L .76 */
+    --chart-7: #00317d; /* L .34 */
+    --chart-8: #a2c5ff; /* L .82 — the light cap */
 
     /* Semantic series accents (single-series charts + deltas). */
-    --chart-views: #3b82f6; /* blue-500 */
-    --chart-videos: #1d4ed8; /* blue-700 */
-    --chart-earnings: #1e40af; /* blue-800 */
-    --chart-members: #2563eb; /* blue-600 */
+    --chart-views: #317fff; /* L .62 */
+    --chart-videos: #0053c9; /* L .48 */
+    --chart-earnings: #0142a2; /* L .41 */
+    --chart-members: #0a66ed; /* L .55 — the accent */
     --chart-positive: #136c33; /* semantic success (trend up) */
     --chart-negative: #b31e1e; /* semantic danger (trend down) */
     --chart-neutral: #9299a3;
@@ -280,9 +309,10 @@
     --color-tiktok: #ffffff;
     --color-tiktok-accent: #6366f1;
 
-    /* ── The accent — see the light block for why this name ── */
-    --color-primary: #3b82f6;
-    --color-primary-hover: #2563eb;
+    /* ── The accent — IDENTICAL to light. See the light block: the old
+       600/500 swap is the defect, not the feature. ── */
+    --color-primary: #0a66ed;
+    --color-primary-hover: #0251c2;
     --color-primary-foreground: #ffffff;
 
     /* ── Semantic status trio (spec §2) ───────────────────
@@ -297,21 +327,26 @@
        dark ground. Worst-case 4.97; the accent itself only reaches 4.39. */
     --link: #4f8ff7;
 
-    /* ── Data-viz palette (dark) — same monochromatic blue ramp, lifted for
-       luminance on the near-black canvas so series stay distinct. */
-    --chart-1: #60a5fa; /* blue-400 */
-    --chart-2: #93c5fd; /* blue-300 */
-    --chart-3: #3b82f6; /* blue-500 */
-    --chart-4: #bfdbfe; /* blue-200 */
-    --chart-5: #2563eb; /* blue-600 */
-    --chart-6: #dbeafe; /* blue-100 */
-    --chart-7: #1d4ed8; /* blue-700 */
-    --chart-8: #eff6ff; /* blue-50 */
+    /* ── Data-viz palette (dark) — the SAME accent-derived ramp (hue 260,
+       chroma 0.22), anchored one notch lighter (L .62) so series separate
+       on the near-black canvas. Same interleaved categorical order.
+       The light end is CAPPED at L .83: the old dark --chart-8 was blue-50
+       #eff6ff, which sits at 1.06:1 against white and read as a text
+       highlight rather than as data. #a8c9fe is 1.69:1 against white and
+       still unmistakably blue. */
+    --chart-1: #317fff; /* L .62 — the accent, lifted for dark */
+    --chart-2: #5796fe; /* L .68 */
+    --chart-3: #106af1; /* L .56 */
+    --chart-4: #72a7ff; /* L .73 */
+    --chart-5: #0058d4; /* L .50 */
+    --chart-6: #8db8ff; /* L .78 */
+    --chart-7: #0149b2; /* L .44 */
+    --chart-8: #a8c9fe; /* L .83 — the dark cap */
 
-    --chart-views: #93c5fd; /* blue-300 */
-    --chart-videos: #3b82f6; /* blue-500 */
-    --chart-earnings: #2563eb; /* blue-600 */
-    --chart-members: #60a5fa; /* blue-400 */
+    --chart-views: #5796fe; /* L .68 */
+    --chart-videos: #106af1; /* L .56 */
+    --chart-earnings: #0058d4; /* L .50 */
+    --chart-members: #317fff; /* L .62 */
     --chart-positive: #27a644; /* semantic success (trend up) */
     --chart-negative: #eb5757; /* semantic danger (trend down) */
     --chart-neutral: #62666d;
