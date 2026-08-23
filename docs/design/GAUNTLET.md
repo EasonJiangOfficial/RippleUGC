@@ -36,7 +36,12 @@ Then look at the two surfaces that came out best.
 - Colour now means something. Blue is for actions. Green is for money that actually exists. A zero is grey.
 - Short cards no longer stretch. Before tonight, a card holding one switch was blown up to 407px and looked broken. It is 140px now. Seven card rows were fixed this way.
 - The light chart colours are fixed. This was the last gap the gauntlet named. In light mode three of the five series used to render as the same near-black line, because they had been darkened until they cleared a big contrast number against the card, and darkening a colour is how you take its hue away. The five series are now blue, teal, violet, amber and azure, all at roughly the same lightness, so hue is what tells them apart. You can see it on the campaign page under Engagement over time. The guard that let this through was rewritten too, so it now measures colour separation with lightness removed, and it goes red on the old values.
-- The test suite passes. Type check passes. Both were run tonight, in full, and both came back clean.
+- The whole app got tighter, and one line did most of it. The base text size was
+  set to grow with the window. On a normal laptop screen that made it 19.76px
+  instead of 16px, so every size in the app was about a quarter too big. Small
+  text was rendering at 17.3px. It is a flat 16px now. If the app looks denser
+  than you remember, this is why.
+- - The test suite passes. Type check passes. Both were run tonight, in full, and both came back clean.
 
 ### What is rough
 
@@ -52,14 +57,14 @@ Then look at the two surfaces that came out best.
 
 Be careful here. These parts were never judged by anyone.
 
-- Hover, pressed and focus states. Not once, in any of the twelve rounds. Nobody moved a mouse over a button and looked at what happened. This is the biggest hole.
+- Hover, pressed and focus states. Not once, in any of the fourteen rounds. Nobody moved a mouse over a button and looked at what happened. This is the biggest hole.
 - Phone width. 390px was only checked for things falling off the edge. Nobody asked whether it looks good.
 - Every analytics panel and every earnings panel was seen empty. The test account has zero published posts. Nobody has seen these with real numbers in them.
 - `/inspiration`, `/finances`, and the org and admin pages were never put through the gauntlet at all.
 
 ### The full trail
 
-Everything below this section is the twelve round record. Every verdict is in it, including the rounds where Linear won.
+Everything below this section is the fourteen round record. Every verdict is in it, including the rounds where Linear won.
 
 ---
 
