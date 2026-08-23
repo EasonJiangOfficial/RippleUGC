@@ -52,7 +52,41 @@ carries the same systemic flaw.
 | 1 | Token foundation + primitives | **Reference still wins.** Dark close, light loses, primitives unjudgeable. | The light surface ladder inverts | mostly, see round 2 |
 | 2 | Light ladder fix, both themes, 1440 + 390 | **Reference still wins, "by one decision now, not by a list of them."** | The accent is unmodified Tailwind blue, and dark primary fails WCAG AA | yes, round 3 |
 | 3 | Accent chosen + last inverted rung | build only | — | — |
-| 4 | Accent + primitive kit, FIRST judgement of the kit | **Reference still wins, "narrowly, and now on execution, not on thinking."** | The 8-colour chart ramp cannot produce 8 readable series | in progress |
+| 4 | Accent + primitive kit, FIRST judgement of the kit | **Reference still wins, "narrowly, and now on execution, not on thinking."** | The 8-colour chart ramp cannot produce 8 readable series | yes, round 5 |
+| 5 | Four functional defects | build only | — | — |
+
+### Round 5 build — and two root causes the critic had wrong
+
+**Charts: four hues, two steps each.** Floor is 3.97:1 light / 4.41:1 dark
+against each theme's own grounds. Crucially it also measured **CIE76 delta-E**,
+because a luminance ratio cannot see hue: closest pair in the whole set is 26.6
+light / 27.2 dark, and no adjacent pair is under 43. Interleaved order kept,
+`--chart-1` is still the accent.
+
+**The guard that let the failure through has been rewritten.** The old test
+asserted 1.4:1 against WHITE for both themes: it measured dark series on a
+canvas they never appear on, at a threshold far below the floor that made
+`--chart-8` invisible. It now asserts 3:1 on each theme's own grounds, pairwise
+delta-E of at least 25, and that disabled is darker than enabled.
+
+**The table premise in my brief was WRONG.** I said the Dense panel handled
+overflow correctly, copy it. The builder checked: *"The Dense panel does nothing
+special. It just has two columns, so it never overflows."* It fixed the shared
+`table.tsx` wrapper instead, so every table benefits: two `local` gradients that
+scroll with the content masking two `scroll` shadows, so a fade appears only on
+a side that really has more table and vanishes at the ends.
+
+**Disabled: it fixed the rule, not the token.** `--surface-3` is CORRECT as-is,
+because hover should advance, which means darkening in light and lightening in
+dark. Disabled was simply borrowing the wrong token. New `--field-disabled-bg`,
+darker than the input plate in both themes.
+
+**The keyboard trap was not Radix.** Round 4 blamed the always-open dropdown.
+The dropdown was innocent. It was **sonner's Toaster**, which restores focus into
+its own list on blur, with its viewport fixed at page level over the alert rows.
+Now `inert` and scoped to its section. Measured after: focus leaves in 3 presses
+and continues through the page. Overlap audit: 0 overlaps, 0 off-viewport at
+1440 and 390, both themes.
 
 ### Round 4 detail
 
@@ -268,7 +302,10 @@ Things that are true and unflattering go here, so the morning read is real:
 - Still unjudged after two rounds: hover, focus and active states; whether
   display 72px clamps on a real mobile heading (the harness word is too short to
   test it); and `Libre Caslon Display` is loaded on `<html>` but never used.
-- Hover and pressed states remain unjudged after FOUR rounds. Focus was the
+- **Round 5's full-suite run exited 1**, on 2 dashboard tests it proved were not
+  its own by stashing. Another agent was live in `app/dashboard/page.tsx` and
+  HEAD moved underneath it mid-run. Its own areas passed 276/276.
+- Hover and pressed states remain unjudged after FIVE rounds. Focus was the
   floor and is now covered; hover and active are not.
 - Round 4 read dark crops for only two primitive bands and inferred family
   consistency for the rest from light captures.
