@@ -74,11 +74,17 @@ export interface BatchSourceScreenProps {
   /**
    * The screen's OWN Continue.
    *
-   * ⛳ OPTIONAL SINCE 2026-08-23, and its absence is meaningful. This screen is
-   * now also a step BODY inside `NewVideoComposer`'s merged batch flow, where
-   * the composer's own Back / Continue drive the step — one navigation control,
-   * never two. That is the same rule `BatchOrganiseScreen` documents for the
-   * organiser next door. Omit it there; pass it in a standalone panel.
+   * ⛳ OPTIONAL SINCE 2026-08-23, and its absence is meaningful: it is the one
+   * signal that says "I am a step BODY, not a screen".
+   *
+   * This screen is now also the auto-editing-OFF half of the merged batch
+   * material step in `NewVideoComposer`, where the composer already prints the
+   * step's own heading and drives it with its own Back / Continue. So when
+   * `onNext` is absent this component renders NEITHER its footer button NOR its
+   * own header — one navigation control and one heading, never two of either.
+   * That is the same rule `BatchOrganiseScreen` documents next door.
+   *
+   * Pass it in a standalone panel; omit it as a step body.
    */
   readonly onNext?: () => void;
   /**
@@ -110,15 +116,23 @@ export function BatchSourceScreen({
 
   return (
     <div className="space-y-5" data-testid="batch-plan-source">
-      <div>
-        <h2 className="text-base font-semibold text-themed">
-          Add the videos you want to plan
-        </h2>
-        <p className="mt-1 text-sm text-themed-muted">
-          Each one becomes its own planner row. You write the caption and pick
-          the accounts on the row afterwards.
-        </p>
-      </div>
+      {/* ⚠️ SUPPRESSED AS A STEP BODY — see `onNext`. Embedded, the composer
+          has already written this step's title and hint one element up, and
+          printing them again gave the merged material step the SAME sentence
+          twice. The subtitle is also only true standalone: inside the merged
+          flow the caption and the accounts are collected on their own steps
+          two screens later, not "on the row afterwards". */}
+      {onNext && (
+        <div>
+          <h2 className="text-base font-semibold text-themed">
+            Add the videos you want to plan
+          </h2>
+          <p className="mt-1 text-sm text-themed-muted">
+            Each one becomes its own planner row. You write the caption and pick
+            the accounts on the row afterwards.
+          </p>
+        </div>
+      )}
 
       {/* ⚠️ TWO PEERS, NOT A FLOW. Upload is first and is the default: a
           creator with files on their laptop must never have to touch Google to

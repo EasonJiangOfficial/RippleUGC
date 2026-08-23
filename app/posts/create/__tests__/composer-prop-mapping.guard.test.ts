@@ -81,8 +81,10 @@ describe("app/posts/create/page.tsx forwards every composer prop", () => {
  * "nothing is wrong" and let a refused batch walk to the run.
  *
  * `onNext` is excluded on purpose and it is a real answer, not a forgotten
- * field: the composer's own Back and Continue drive this step, so the screen
- * deliberately renders no footer of its own. See `BatchSourceScreenProps`.
+ * field: its ABSENCE is what tells the screen it is a step body, so it renders
+ * neither its own header nor its own footer and the composer's single heading
+ * and single Continue stand. Passing it here would print both twice. See
+ * `BatchSourceScreenProps`.
  */
 describe("NewVideoComposer forwards every BatchSourceScreen prop", () => {
   it("declares the ones the screen cannot work without", () => {

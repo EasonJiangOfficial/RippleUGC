@@ -648,6 +648,35 @@ describe("the merged batch answer: material is optional", () => {
   });
 
   /**
+   * ⚠️ CAUGHT BY LOOKING AT IT, NOT BY A TEST — which is why it now has one.
+   *
+   * `BatchSourceScreen` came from the retired third card, where it was a whole
+   * SCREEN and printed its own heading. Reused as a step BODY it printed that
+   * heading a second time, directly under the composer's, so the merged
+   * material step said "Add the videos you want to plan" twice. Its old
+   * subtitle was wrong there too: inside the merged flow the caption and the
+   * accounts are collected on their own steps two screens later, not "on the
+   * row afterwards".
+   */
+  it("the finished-video body prints the step heading once, not twice", async () => {
+    const user = userEvent.setup();
+    await enter(user, "Plan", "Many at once");
+    await user.click(advance());
+    await user.click(screen.getByTestId("composer-batch-auto-editing"));
+
+    expect(heading()).toBe("Add the videos you want to plan");
+    expect(
+      screen.getAllByText("Add the videos you want to plan"),
+    ).toHaveLength(1);
+    // The sentence that is only true when this screen owns its own navigation.
+    expect(document.body.textContent).not.toContain(
+      "pick the accounts on the row afterwards",
+    );
+    // The staging control itself is still there.
+    expect(screen.getByTestId("batch-plan-source")).toBeTruthy();
+  });
+
+  /**
    * ⚠️ THE STANDING RULE. Owner: *"make sure if theres no editors assigned to
    * creators htey dont see a place to submit clips for videos to be edited
    * across all surfaces"*. No editor means no toggle and no matcher — not a
@@ -686,6 +715,12 @@ describe("the merged batch answer: material is optional", () => {
     await user.click(advance()); // caption -> platforms
     // NOTHING selected here. This is the step that used to make the merge
     // impossible.
+    expect(heading()).toBe("Where should they post?");
+    // ⛳ AND IT SAYS SO. An enabled Continue on a step that looks required
+    // reads as a bug, so the batch hint names the step as optional.
+    expect(document.body.textContent).toContain(
+      "Optional. Pick the accounts now, or leave it and choose them on each row later.",
+    );
     expect(advance()).not.toBeDisabled();
     await user.click(advance()); // platforms -> schedule
     expect(heading()).toBe("When should they go out?");

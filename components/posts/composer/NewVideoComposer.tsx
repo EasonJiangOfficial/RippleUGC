@@ -1906,7 +1906,9 @@ export function NewVideoComposer({
             : "Add the videos you want to plan"
         : step === "schedule"
           ? "When should they go out?"
-          : null;
+          : step === "platforms"
+            ? "Where should they post?"
+            : null;
   const batchHint =
     !batch
       ? null
@@ -1918,7 +1920,15 @@ export function NewVideoComposer({
             : "One planner row per video. Add them now, or make the rows and come back when they are ready."
         : step === "schedule"
           ? "The first one goes out at this time. The rest follow the gap you pick."
-          : null;
+          : step === "platforms"
+            ? // ⛳ SAYS THE STEP IS OPTIONAL, because as of the batch merge it
+              // is — `ComposerState.batch` drops the "pick at least one" rule so
+              // the rows the retired third card used to make (no caption, no
+              // accounts) can be made here. A Continue that is enabled with
+              // nothing picked, on a screen that does not say why, reads as a
+              // bug.
+              "Optional. Pick the accounts now, or leave it and choose them on each row later."
+            : null;
 
   /** `Sun 24 Aug, 09:00` for the row that will publish then. */
   const batchTimeLabel = (index: number): string | null => {
