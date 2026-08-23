@@ -44,7 +44,6 @@ import {
   ChevronDown,
   Type as TypeIcon,
   CalendarDays,
-  Plus,
   Search,
   Inbox,
   Image as ImageIcon,
@@ -2430,12 +2429,10 @@ export function PostPlannerTable({
                     }
                   />
                 ))}
-                <EmptyStatusRow
-                  phase={phaseGroup.phase}
-                  variant="footer"
-                  isPending={addRowPending}
-                  onAdd={() => handleAddToPhase(phaseGroup.phase)}
-                />
+                {/* NO footer here. Each BrandTable above already ends with
+                    the one add control, and it seeds the group's campaign —
+                    see the note at that call site. A second one here is the
+                    duplicate the owner reported on 2026-08-23. */}
               </>
             )}
           </PhaseSection>
@@ -2821,30 +2818,35 @@ function BrandTable({
                 );
               })()}
 
-              {/* Quiet, LEFT-aligned and tight to the rows it appends to.
-                  It used to be a full-width centred band with 8px above and
-                  16px below it, so every group ended in ~54px of near-empty
-                  space. `!mt-1` halves the wrapper's `space-y-2` gap (the plain
-                  utility loses to `space-y-*`, which also writes margin-top) and
-                  `py-0.5` takes the control itself from 30px to 22px.
+              {/* ── THE ONE ADD CONTROL IN THIS VIEW ────────────────────
+                  Owner, 2026-08-23: "why are there 2 add video buttons". There
+                  were. This raw "+ New video" line sat directly above the phase
+                  section's own `EmptyStatusRow` footer, 28px apart, and the two
+                  were NOT the same button:
 
-                  COPY: "New page" was Notion's noun, not ours, and "New row"
-                  (which replaced it) was ours and not the creator's — owner,
-                  2026-08-23: "no one knows what a row is". This creates the
-                  same planner row the flat view's control makes; the LABEL now
-                  says what the creator gets. See `EmptyStatusRow`'s docblock
-                  for the full copy history. */}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onNewInBrand(seedCampaignId, phase);
-                }}
-                className="!mt-1 w-full flex min-h-11 sm:min-h-0 items-center justify-start gap-1.5 px-3 py-0.5 text-[12px] text-themed-dim hover:text-[var(--link)] hover:bg-[var(--surface-hover)] transition-colors rounded-md"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                New video
-              </button>
+                    - this one seeds `seedCampaignId` — the campaign every row
+                      in THIS brand group already shares;
+                    - the section footer seeded `addRowCampaignId`, which is the
+                      creator's campaign only when they have exactly ONE.
+
+                  So on a creator with several deals the footer minted rows with
+                  NO campaign while the control right above it minted them on the
+                  right one. `campaignId` decides which accounts a row may post
+                  to and which hashtags it inherits, so the campaign-aware
+                  control is the one that survives — the footer is deleted below.
+
+                  It also takes the affordance the owner asked for: the dashed
+                  frame he could actually see, reading "Add video". `EmptyStatusRow`
+                  owns that styling, so this reuses it rather than growing a third
+                  copy of the same button. */}
+              <div className="!mt-1">
+                <EmptyStatusRow
+                  phase={phase}
+                  variant="footer"
+                  section={{ key: `${phase}-${brand.key}`, label: brand.label }}
+                  onAdd={() => onNewInBrand(seedCampaignId, phase)}
+                />
+              </div>
             </div>
           </motion.div>
         )}

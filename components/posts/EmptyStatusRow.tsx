@@ -1,13 +1,27 @@
 "use client";
 
 /**
- * EmptyStatusRow — the planner's "add a video" affordance, rendered inside the
- * section whose rows it adds to. (Component name retained for legacy import
- * sites; it used to live inside PostStatus sections.)
+ * EmptyStatusRow — the planner's ONE add-a-video affordance, rendered inside
+ * the section whose rows it adds to. (Component name retained for legacy
+ * import sites; it used to live inside PostStatus sections.)
  *
- * Two variants:
- *   1. `variant="empty"` — section is empty. Reads "Plan your first video".
- *   2. `variant="footer"` — section has rows. Reads "Add a video".
+ * ═══ ONE CONTROL, ONE LOOK, ONE LABEL ══════════════════════════════════════
+ * Owner, 2026-08-23: *"why are there 2 add video buttons"*, and earlier —
+ * *"there are two different components for it I like the bigger one. The ad
+ * video thing at the bottom of all the rows is too small. People won't be able
+ * to see. Replace it with the bigger one That says 'add first video'. Also
+ * replace 'add first video' with just 'add video'"*.
+ *
+ * So the `variant` split no longer decides the LOOK or the WORDS. Both read
+ * "Add video" and both wear the dashed frame. It survives only to key the test
+ * id, which distinguishes an empty section's control from a populated one's
+ * and is read by the planner suite and the e2e spec.
+ *
+ * ⚠️ The dashed frame WAS trimmed back on purpose once — a footer note here
+ * used to argue that "six dashed rectangles on a six-group board were the
+ * loudest thing on the planner". The owner has now overruled that directly:
+ * too quiet is worse than too loud when the control is the only way to add
+ * work. Do not re-quiet it without asking him.
  *
  * COPY HISTORY — "row" WAS the label, and is not any more.
  *   2026-08-09: labelled "Add row". The owner asked for the control by that
@@ -55,12 +69,15 @@ export interface EmptyStatusRowProps {
   readonly isPending?: boolean;
 }
 
+/**
+ * One label, both variants. `_variant` is kept in the signature so the call
+ * sites and their tests do not all have to change with the copy.
+ */
 export function emptyStatusRowLabel(
   _phase: CreativePhase,
-  variant: EmptyStatusRowVariant,
+  _variant: EmptyStatusRowVariant,
 ): string {
-  if (variant === "empty") return "Plan your first video";
-  return "Add a video";
+  return "Add video";
 }
 
 export function emptyStatusRowAriaLabel(
@@ -95,16 +112,11 @@ export function EmptyStatusRow({
           ? `empty-phase-row-${testKey}`
           : `add-post-footer-${testKey}`
       }
-      /* An EMPTY section has nothing to look at, so the control has to hold
-         the space and keeps its dashed frame. A section that already has rows
-         does not: the footer variant is one quiet line under a list that is
-         already framed by its own hairlines, and six dashed rectangles on a
-         six-group board were the loudest thing on the planner. */
-      className={`${
-        variant === "empty"
-          ? "w-full flex min-h-11 items-center gap-2 px-2.5 py-2.5 text-[12px] text-themed-dim hover:text-[var(--link)] hover:bg-[var(--surface-hover)] transition-colors border border-dashed border-themed rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
-          : "w-full flex min-h-11 sm:min-h-0 items-center gap-1.5 px-2.5 py-1.5 text-[12px] text-themed-dim hover:text-[var(--link)] hover:bg-[var(--surface-hover)] transition-colors rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
-      }${isPending ? " opacity-60 cursor-wait" : ""}`}
+      /* The dashed frame, in BOTH variants. It is the affordance the owner
+         picked; a populated section's control is the one he could not see. */
+      className={`w-full flex min-h-11 items-center gap-2 px-2.5 py-2.5 text-[12px] text-themed-dim hover:text-[var(--link)] hover:bg-[var(--surface-hover)] transition-colors border border-dashed border-themed rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]${
+        isPending ? " opacity-60 cursor-wait" : ""
+      }`}
     >
       <Plus className="w-3.5 h-3.5" />
       <span>{label}</span>

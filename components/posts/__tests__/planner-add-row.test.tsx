@@ -158,7 +158,7 @@ describe("PostPlannerTable — Add row is reachable in the DEFAULT (flat) view",
     render(<PostPlannerTable onRowClick={() => {}} />);
 
     const button = await screen.findByTestId("add-post-footer-upNext");
-    expect(button.textContent).toContain("Add a video");
+    expect(button.textContent).toContain("Add video");
     expect(button.getAttribute("aria-label")).toBe(
       "Add a video in Up next section",
     );
@@ -183,7 +183,7 @@ describe("PostPlannerTable — Add row is reachable in the DEFAULT (flat) view",
     render(<PostPlannerTable onRowClick={() => {}} />);
 
     const button = await screen.findByTestId("empty-phase-row-empty");
-    expect(button.textContent).toContain("Plan your first video");
+    expect(button.textContent).toContain("Add video");
   });
 
   /**
@@ -214,7 +214,7 @@ describe("PostPlannerTable — Add row is reachable in the DEFAULT (flat) view",
     expect(screen.queryByTestId("add-post-footer-posted")).toBeNull();
     // …but the creator is not stranded: the fallback carries the control.
     const button = await screen.findByTestId("empty-phase-row-empty");
-    expect(button.textContent).toContain("Plan your first video");
+    expect(button.textContent).toContain("Add video");
   });
 });
 
