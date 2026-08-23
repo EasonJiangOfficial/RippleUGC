@@ -43,7 +43,14 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { CalendarDays, Check, FileText, Play, Sparkles } from "lucide-react";
+import {
+  ArrowUpRight,
+  CalendarDays,
+  Check,
+  FileText,
+  Play,
+  Sparkles,
+} from "lucide-react";
 
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
@@ -275,7 +282,7 @@ export function AskProposalCard({ proposalId }: { proposalId: string }) {
           className="mt-2.5 inline-flex items-center gap-1 text-sm font-medium text-blue-600 hover:underline"
         >
           Open the planner
-          <Play className="h-3 w-3" aria-hidden />
+          <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
         </a>
       </div>
     );
@@ -374,12 +381,12 @@ export function AskProposalCard({ proposalId }: { proposalId: string }) {
         </p>
       )}
 
-      <div className="mt-3 flex items-center gap-3">
+      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
         <button
           type="button"
           onClick={() => void confirm()}
           disabled={confirming || Boolean(data.blocked)}
-          className="inline-flex items-center gap-2 rounded-lg bg-[var(--color-primary)] px-3.5 py-2 text-sm font-medium text-[var(--color-primary-foreground)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-[var(--color-primary)] px-3.5 py-2 text-sm font-medium text-[var(--color-primary-foreground)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {confirming && (
             <RippleLoader

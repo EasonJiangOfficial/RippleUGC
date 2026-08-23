@@ -1218,6 +1218,24 @@ const SURFACES: Surface[] = [
     path: "/review/harness/ask-panel-general-fallback",
     settleMs: 500,
   },
+  // ── Ask proposes planner rows ─────────────────────────────────────────────
+  // Five states on one page, four of which only exist as a server RESPONSE
+  // (see AskProposalHarness.tsx). The confirmed state is produced by pressing
+  // the real button rather than by hand-feeding a different fixture.
+  {
+    slug: "ask-proposal-card",
+    path: "/review/harness/ask-proposal",
+    settleMs: 400,
+    action: async (page) => {
+      await page
+        .locator('[data-testid="proposal-confirm-target"] button')
+        .click();
+      await page
+        .locator("text=/Added 3 rows to your planner/i")
+        .first()
+        .waitFor({ timeout: 5000 });
+    },
+  },
   // ── Link-only Ask (owner report 2026-08-20) ───────────────────────────────
   // A pasted link plus "give me the transcript" now skips corpus retrieval.
   // Both halves of that change are COPY — the wait bubble and the Sources

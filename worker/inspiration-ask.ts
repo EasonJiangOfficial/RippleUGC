@@ -1234,15 +1234,17 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
      * and no pasted links has nothing to put on a card, and granting a tool
      * whose every call would be refused only buys a wasted round trip.
      */
-    const proposableCitations = context.citations.filter(
-      (c) => c.kind === "video",
-    );
+    // `?? []` is not defensive noise: a LINK-ONLY ask skips retrieval outright
+    // and a job enqueued by an older deploy can arrive without the key, and
+    // neither is a reason to crash the whole ask on a `.filter` of undefined.
+    const askCitations = context.citations ?? [];
+    const proposableCitations = askCitations.filter((c) => c.kind === "video");
     const propose =
       job.data.canPropose === true &&
       (proposableCitations.length > 0 || videoResolution.items.length > 0)
         ? {
             userId: row.userId,
-            citations: context.citations,
+            citations: askCitations,
             links: videoResolution.items,
           }
         : null;
