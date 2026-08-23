@@ -1,0 +1,164 @@
+"use client";
+
+/**
+ * ONE row of the app-shell banner stack.
+ *
+ * RIPPLE x LINEAR redesign (docs/design/RIPPLE-LINEAR-SPEC.md). Six different
+ * banners can be mounted in the shell and, before this, each drew its own box:
+ * four of them were `fixed inset-x-0 top-0` with hand-picked z-indexes, so a
+ * second one did not stack under the first, it hid UNDER it — and all four sat
+ * ON TOP of the sidebar header and the mobile menu button. The other two were
+ * in flow. Five different Tailwind palette hues between them (amber, rose,
+ * indigo, teal, sky), none of them tokens, so none of them flipped with the
+ * theme or with a brand colour.
+ *
+ * This is the single row primitive they all render now. It is IN FLOW, so the
+ * shell reserves the height instead of covering the nav, and the stack reads as
+ * one strip rather than six unrelated boxes.
+ *
+ * TWO TREATMENTS, NOT FIVE HUES
+ * ─────────────────────────────
+ *   `identity` — "you are not yourself right now" (act-as / view-as / preview /
+ *     student view). A tinted plate so it cannot be mistaken for page chrome.
+ *   `notice`   — "something needs your attention" (posting paused, reconnect).
+ *     The plain card surface, with only the 2px inset edge and the icon
+ *     carrying the colour, so a notice never out-shouts an identity row.
+ *
+ * Tone is the SEMANTIC trio plus the accent (spec §2) and nothing else:
+ * danger for a session that can write as someone else, warning for read-only
+ * sessions and for degraded service, the accent for an actionable notice.
+ *
+ * The 2px inset accent edge + hairline frame is this repo's existing footer-card
+ * idiom (components/layout/JoinDiscordCard.tsx), reused rather than reinvented.
+ *
+ * MOBILE: `collapsible` clamps a long message to two lines below `sm` with a
+ * Show more toggle. The full text is always in the DOM, so assistive tech and
+ * the desktop layout are never given a shortened message — only the visual
+ * height is capped, which is what stops three stacked notices becoming a wall
+ * on a 390px screen.
+ */
+
+import { useState } from "react";
+import { X } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { cn } from "@/lib/utils";
+
+export type BannerTone = "danger" | "warning" | "accent";
+
+const TONE_TOKEN: Record<BannerTone, string> = {
+  danger: "var(--color-danger)",
+  warning: "var(--color-warning)",
+  accent: "var(--color-primary)",
+};
+
+/**
+ * A control inside a banner row: the Exit button every identity banner carries.
+ * Ghost, never a second filled accent (spec §6). The `after:` pseudo-element is
+ * the mobile hit area — spec §4 says pad the HIT area, not the visual box, so a
+ * 24px control still answers a 44px thumb.
+ */
+export function BannerButton({
+  className,
+  ...props
+}: React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button
+      {...props}
+      className={cn(
+        "relative inline-flex shrink-0 items-center gap-1.5 rounded-md border border-themed-strong",
+        "bg-[var(--surface-secondary)] px-2 py-1 text-label font-medium text-themed",
+        "transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--link)]",
+        "disabled:cursor-not-allowed disabled:opacity-60",
+        "after:absolute after:-inset-[10px] after:content-[''] sm:after:hidden",
+        className,
+      )}
+    />
+  );
+}
+
+export function BannerRow({
+  tone,
+  emphasis = "notice",
+  icon: Icon,
+  testId,
+  collapsible = false,
+  onDismiss,
+  dismissLabel,
+  action,
+  children,
+}: {
+  tone: BannerTone;
+  emphasis?: "identity" | "notice";
+  icon: LucideIcon;
+  testId?: string;
+  /** Clamp the message to two lines below `sm`, with a Show more toggle. */
+  collapsible?: boolean;
+  onDismiss?: () => void;
+  dismissLabel?: string;
+  /** Trailing control (an Exit button, a status pill). */
+  action?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const token = TONE_TOKEN[tone];
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      data-testid={testId}
+      className="shrink-0 border-b border-themed"
+      style={{
+        // Tailwind 3.4 compiles `bg-[var(--x)]/NN` to ZERO CSS, so alpha on a
+        // token can only come from color-mix (spec §7).
+        background:
+          emphasis === "identity"
+            ? `color-mix(in srgb, ${token} 13%, var(--surface))`
+            : "var(--surface)",
+        boxShadow: `inset 2px 0 0 ${token}`,
+      }}
+    >
+      {/* pr-14 reserves the width of GlobalNotificationBell, which is
+          `fixed top-2.5 right-3 z-40` and therefore floats over whichever row
+          happens to be at the top of the stack. Reserved on EVERY row (not just
+          the first) so the rows can appear in any combination without one of
+          them sliding under the bell. If the bell moves, move this with it. */}
+      <div className="mx-auto flex max-w-[1600px] items-start gap-2.5 py-2 pl-4 pr-14">
+        <Icon
+          className="mt-[3px] h-3.5 w-3.5 shrink-0"
+          style={{ color: token }}
+          aria-hidden="true"
+        />
+        <p
+          className={cn(
+            "min-w-0 flex-1 text-caption leading-snug text-themed-body",
+            collapsible && !expanded && "line-clamp-2 sm:line-clamp-none",
+          )}
+        >
+          {children}
+        </p>
+        {collapsible && (
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="relative shrink-0 text-label font-medium text-[var(--link)] underline underline-offset-2 after:absolute after:-inset-[10px] after:content-[''] sm:hidden"
+          >
+            {expanded ? "Less" : "More"}
+          </button>
+        )}
+        {action}
+        {onDismiss && (
+          <button
+            type="button"
+            onClick={onDismiss}
+            aria-label={dismissLabel}
+            className="relative shrink-0 rounded-md p-0.5 text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--link)] after:absolute after:-inset-[10px] after:content-[''] sm:after:hidden"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

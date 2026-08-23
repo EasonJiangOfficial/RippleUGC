@@ -9,14 +9,18 @@
  * owner is previewing a seat's permission surface, the seat's role, and the
  * previewed member's display name.
  *
- * A DISTINCT indigo tint (the View-as banner is amber) so the two read-only
- * modes never look identical. While previewing, the middleware blocks every
+ * Shares the WARNING tone with the other read-only modes (view-as, student
+ * view) and is set apart by its copy, not by a private hue: the redesign gives
+ * every shell banner one row primitive and one semantic tone scale
+ * (components/layout/BannerRow.tsx). Only the admin act-as row, which can
+ * WRITE as someone else, gets the danger tone. While previewing, the middleware blocks every
  * non-GET /api/ request (the security boundary) and requireOrgSession caps the
  * owner's effective teamRole — this banner is the visible affordance + exit.
  */
 import { useCallback, useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { Eye, LogOut } from "lucide-react";
+import { BannerRow, BannerButton } from "@/components/layout/BannerRow";
 
 interface PreviewStatus {
   previewing: boolean;
@@ -91,26 +95,23 @@ export function PreviewRoleBanner() {
   if (!status.previewing) return null;
 
   return (
-    <div
-      role="status"
-      aria-live="polite"
-      className="fixed inset-x-0 top-0 z-[60] flex items-center justify-center gap-3 border-b border-indigo-500/40 bg-indigo-600 px-4 py-2 text-sm font-medium text-indigo-50 shadow-md"
+    <BannerRow
+      tone="warning"
+      emphasis="identity"
+      icon={Eye}
+      testId="preview-role-banner"
+      action={
+        <BannerButton type="button" onClick={handleExit} disabled={exiting}>
+          <LogOut className="h-3 w-3" aria-hidden="true" />
+          {exiting ? "Exiting\u2026" : "Exit preview"}
+        </BannerButton>
+      }
     >
-      <Eye className="h-4 w-4 shrink-0" aria-hidden="true" />
-      <span className="truncate">
-        Viewing as{" "}
-        <span className="font-semibold">{status.name ?? "team member"}</span> (
-        {roleLabel(status.role)}) — read-only
-      </span>
-      <button
-        type="button"
-        onClick={handleExit}
-        disabled={exiting}
-        className="ml-2 inline-flex items-center gap-1.5 rounded-md bg-indigo-950/80 px-3 py-1 text-xs font-semibold text-indigo-50 transition-colors hover:bg-indigo-950 disabled:cursor-not-allowed disabled:opacity-60"
-      >
-        <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-        {exiting ? "Exiting…" : "Exit preview"}
-      </button>
-    </div>
+      Viewing as{" "}
+      <span className="font-medium text-themed">
+        {status.name ?? "team member"}
+      </span>{" "}
+      ({roleLabel(status.role)}) — read-only
+    </BannerRow>
   );
 }

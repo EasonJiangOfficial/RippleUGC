@@ -74,15 +74,17 @@ export const WorkspaceShell = ({
 
   return (
     <div className="flex h-screen overflow-hidden flex-col">
-      {/* Mobile top bar — visible below lg */}
-      <div className="flex items-center gap-3 px-4 h-14 shrink-0 glass-panel border-b border-themed lg:hidden">
+      {/* Mobile top bar. `.glass-panel` carried the 12px CARD radius, which is
+          wrong on a full-bleed bar: flat surface, one hairline, elevation from
+          the border (spec §5). Matches AppLayout's bar exactly. */}
+      <div className="flex items-center gap-3 px-3 h-14 shrink-0 bg-[var(--surface)] border-b border-themed lg:hidden">
         <button
           type="button"
           onClick={() => setMobileOpen(true)}
-          className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-themed-muted hover:bg-themed-hover hover:text-themed transition-colors"
+          className="inline-flex h-11 w-11 items-center justify-center rounded-md text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--link)]"
           aria-label="Open menu"
         >
-          <Menu className="h-5 w-5" />
+          <Menu className="h-[18px] w-[18px]" />
         </button>
         <Link href={homeHref} className="flex items-center">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -90,14 +92,14 @@ export const WorkspaceShell = ({
             src="/logo-black.webp"
             alt="RippleUGC logo"
             data-logo-variant="dark"
-            className="h-8 dark:hidden"
+            className="h-7 dark:hidden"
           />
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src="/logo-white.webp"
             alt="RippleUGC logo"
             data-logo-variant="light"
-            className="h-8 hidden dark:block"
+            className="h-7 hidden dark:block"
           />
         </Link>
         {mobileBadge}
