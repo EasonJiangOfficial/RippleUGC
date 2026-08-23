@@ -221,7 +221,7 @@ export default function PostedVideoDetailPage() {
           <Card className="p-5">
             <div className="space-y-3">
               <p className="text-themed leading-relaxed">
-                {video.caption || <span className="text-themed-dim italic">No caption</span>}
+                {video.caption || <span className="text-themed-dim">No caption</span>}
               </p>
 
               {/* Time + Campaign info */}
@@ -383,7 +383,7 @@ export default function PostedVideoDetailPage() {
                   <span className="text-xs font-medium text-themed-muted">{formatHandle(post.username)}</span>
                 </div>
                 <p className="text-sm text-themed-muted leading-relaxed">
-                  {post.caption || <span className="text-themed-dim italic">No caption</span>}
+                  {post.caption || <span className="text-themed-dim">No caption</span>}
                 </p>
               </div>
             ))}

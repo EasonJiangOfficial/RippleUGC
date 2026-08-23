@@ -321,7 +321,7 @@ export function CampaignAnalyticsSection({
 
           {/* Solo cohort: analytics still render — flag that peers are absent. */}
           {data.totalCreators <= 1 && (
-            <p className="text-xs text-themed-dim italic">
+            <p className="text-xs text-themed-dim">
               It&rsquo;s just you on this campaign so far. Peer comparisons
               appear as more creators join.
             </p>

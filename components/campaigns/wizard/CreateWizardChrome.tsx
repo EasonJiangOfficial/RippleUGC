@@ -78,7 +78,7 @@ export function CreateWizardShell({
   return (
     <div className="min-h-screen bg-[var(--background)] flex flex-col">
       {/* Top bar */}
-      <div className="sticky top-0 z-40 border-b border-themed bg-[var(--background)] backdrop-blur-md">
+      <div className="sticky top-0 z-40 border-b border-themed bg-[var(--background)]">
         <div className="mx-auto max-w-3xl px-4 sm:px-6 py-4 flex items-center justify-between gap-4">
           <button
             type="button"

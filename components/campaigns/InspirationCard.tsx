@@ -238,7 +238,7 @@ export function InspirationCard({
           <div className="flex-1 min-w-0">
             <p className="text-themed text-sm leading-relaxed line-clamp-2 mb-2">
               {caption || (
-                <span className="text-themed-dim italic">No caption</span>
+                <span className="text-themed-dim">No caption</span>
               )}
             </p>
 
@@ -296,7 +296,7 @@ export function InspirationCard({
 
             {/* Panel — elevated layer (z-[111]), above the planner panel. */}
             <motion.div
-              className="fixed inset-y-0 right-0 z-[111] w-full max-w-md flex flex-col bg-[var(--glass-bg)] backdrop-blur-xl border-l border-themed"
+              className="fixed inset-y-0 right-0 z-[111] w-full max-w-md flex flex-col bg-[var(--glass-bg)] border-l border-themed"
               initial={{ x: "100%" }}
               animate={{ x: 0 }}
               exit={{ x: "100%" }}

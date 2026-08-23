@@ -244,7 +244,7 @@ function CreatorRow({
               </div>
 
               {row.videos.length === 0 ? (
-                <p className="text-xs text-themed-dim italic">
+                <p className="text-xs text-themed-dim">
                   No videos on this campaign yet.
                 </p>
               ) : (
