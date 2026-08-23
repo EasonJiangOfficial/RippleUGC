@@ -330,6 +330,33 @@ function matchesQuery(
   return (post.description ?? "").toLowerCase().includes(q);
 }
 
+/**
+ * The campaign an "Add video" click in a SECTION should attach to.
+ *
+ * ⛳ DERIVED, NEVER GUESSED. It is the campaign every row already in that
+ * section shares — nothing else. A section whose rows sit on two different
+ * deals, or on none, yields "" and the row is planned with no deal, which is
+ * exactly what must happen: `campaignId` decides which accounts a post may
+ * publish to and which hashtags it inherits, so a row on the WRONG deal is
+ * worse than a row on none.
+ *
+ * This used to live inline in `BrandTable` and applied only there. The
+ * section footers used `addRowCampaignId` instead — the creator's campaign
+ * only when they have exactly ONE — so on a creator with several deals the
+ * big footer bar minted rows carrying no deal while the compact control
+ * inside the group got it right (owner report, 2026-08-23). One rule now,
+ * every organize view.
+ */
+function unanimousCampaignId(
+  posts: ReadonlyArray<{ campaignId?: string | null }>,
+): string {
+  const ids = new Set<string>();
+  for (const p of posts) if (p.campaignId) ids.add(p.campaignId);
+  if (ids.size !== 1) return "";
+  const only = ids.values().next().value;
+  return typeof only === "string" ? only : "";
+}
+
 export function PostPlannerTable({
   onRowClick,
   refreshKey,
@@ -2350,7 +2377,18 @@ export function PostPlannerTable({
                   variant="footer"
                   section={{ key: section.key, label: section.label }}
                   isPending={addRowPending}
-                  onAdd={() => handleAddToPhase("NOT_STARTED")}
+                  /* Seeded from THIS date's rows. A date section routinely
+                     mixes deals, and when it does `unanimousCampaignId`
+                     returns "" and the row gets none — see its docblock.
+                     `addRowCampaignId` is the fallback and not a guess: it is
+                     non-empty only when the creator has exactly one campaign,
+                     in which case there was never a second answer. */
+                  onAdd={() =>
+                    handleNewInBrand(
+                      unanimousCampaignId(section.posts) || addRowCampaignId,
+                      "NOT_STARTED",
+                    )
+                  }
                 />
               )}
             </DateSection>
@@ -2426,7 +2464,6 @@ export function PostPlannerTable({
                       handleToggleBrand(phaseGroup.phase, brand.key)
                     }
                     onRowClick={handleRowClick}
-                    onNewInBrand={handleNewInBrand}
                     onPhaseChange={handlePhaseChange}
                     onScheduleChange={handleInlineReschedule}
                     onFootageUpdate={handleFootageUpdate}
@@ -2440,10 +2477,32 @@ export function PostPlannerTable({
                     }
                   />
                 ))}
-                {/* NO footer here. Each BrandTable above already ends with
-                    the one add control, and it seeds the group's campaign —
-                    see the note at that call site. A second one here is the
-                    duplicate the owner reported on 2026-08-23. */}
+                {/* ── THE ONE ADD CONTROL, AT THE SECTION LEVEL ────────
+                    Owner, 2026-08-23: "theres only one now but I wanted the
+                    other bigger version", and "it should be standard across
+                    all organzie views".
+
+                    One bar per ORGANIZE SECTION — not one per brand group
+                    nested inside it. A "Not started" phase holding seven brand
+                    groups showed seven bars; the section is the unit the
+                    creator is looking at, and the flat view has always ended
+                    its date sections this way. Both modes now end the same. */}
+                <EmptyStatusRow
+                  phase={phaseGroup.phase}
+                  variant="footer"
+                  isPending={addRowPending}
+                  /* Campaign-aware, over EVERY row in the section — the fix
+                     that the compact per-group button used to be the only one
+                     to carry. Mixed deals resolve to none, never to a pick. */
+                  onAdd={() =>
+                    handleNewInBrand(
+                      unanimousCampaignId(
+                        phaseGroup.brandGroups.flatMap((g) => g.posts),
+                      ) || addRowCampaignId,
+                      phaseGroup.phase,
+                    )
+                  }
+                />
               </>
             )}
           </PhaseSection>
@@ -2670,7 +2729,6 @@ interface BrandTableProps {
   expanded: boolean;
   onToggle: () => void;
   onRowClick: (post: ApiPost) => void;
-  onNewInBrand: (campaignId: string, phase: CreativePhase) => void;
   onPhaseChange: (postId: string, next: CreativePhase) => void;
   /** Inline reschedule from a row's DATE cell (local `YYYY-MM-DDTHH:MM`). */
   onScheduleChange: (postId: string, nextLocalValue: string) => void;
@@ -2695,7 +2753,6 @@ function BrandTable({
   expanded,
   onToggle,
   onRowClick,
-  onNewInBrand,
   onPhaseChange,
   onScheduleChange,
   onFootageUpdate,
@@ -2706,20 +2763,6 @@ function BrandTable({
   isShowAll: isShowAllProp,
   onToggleShowAll,
 }: BrandTableProps) {
-  // `phase` is now forwarded into onNewInBrand so + Add inside a non-default
-  // section creates the draft directly under that phase.
-  const seedCampaignId = useMemo(() => {
-    const ids = new Set<string>();
-    for (const p of brand.posts) {
-      if (p.campaignId) ids.add(p.campaignId);
-    }
-    if (ids.size === 1) {
-      const only = ids.values().next().value;
-      return typeof only === "string" ? only : "";
-    }
-    return "";
-  }, [brand.posts]);
-
   return (
     <div>
       <button
@@ -2829,35 +2872,9 @@ function BrandTable({
                 );
               })()}
 
-              {/* ── THE ONE ADD CONTROL IN THIS VIEW ────────────────────
-                  Owner, 2026-08-23: "why are there 2 add video buttons". There
-                  were. This raw "+ New video" line sat directly above the phase
-                  section's own `EmptyStatusRow` footer, 28px apart, and the two
-                  were NOT the same button:
-
-                    - this one seeds `seedCampaignId` — the campaign every row
-                      in THIS brand group already shares;
-                    - the section footer seeded `addRowCampaignId`, which is the
-                      creator's campaign only when they have exactly ONE.
-
-                  So on a creator with several deals the footer minted rows with
-                  NO campaign while the control right above it minted them on the
-                  right one. `campaignId` decides which accounts a row may post
-                  to and which hashtags it inherits, so the campaign-aware
-                  control is the one that survives — the footer is deleted below.
-
-                  It also takes the affordance the owner asked for: the dashed
-                  frame he could actually see, reading "Add video". `EmptyStatusRow`
-                  owns that styling, so this reuses it rather than growing a third
-                  copy of the same button. */}
-              <div className="!mt-1">
-                <EmptyStatusRow
-                  phase={phase}
-                  variant="footer"
-                  section={{ key: `${phase}-${brand.key}`, label: brand.label }}
-                  onAdd={() => onNewInBrand(seedCampaignId, phase)}
-                />
-              </div>
+              {/* No add control inside the brand group. The ONE bar lives at
+                  the bottom of the section this group sits in — see the note at
+                  that call site. */}
             </div>
           </motion.div>
         )}
