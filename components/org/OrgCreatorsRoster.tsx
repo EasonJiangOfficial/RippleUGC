@@ -437,7 +437,13 @@ function CreatorCard({
         disabled={phaseSaving}
         onClick={(e) => e.stopPropagation()}
         onChange={(e) => onSetPhase(c.id, e.target.value === "" ? null : e.target.value)}
-        className="max-w-full rounded-full border border-themed bg-[var(--surface-secondary)] px-2 py-0.5 text-xs font-medium text-themed disabled:opacity-60"
+        // The house inline-picker surface (glass-input — the same class
+        // CreatorTracker's phase select and MemberStatusPicker use, so focus
+        // and both themes come from the shared input tokens), but with the
+        // CHIP geometry of the deals beside it: pill radius and py-0.5, not
+        // the taller rounded-lg py-1 a table cell can afford. Density must not
+        // loosen — this row replaced a row, it must not be heavier than one.
+        className="glass-input max-w-full rounded-full px-2 py-0.5 text-xs font-medium disabled:opacity-60"
       >
         <option value="">No phase</option>
         {phaseOptions.map((p) => (
