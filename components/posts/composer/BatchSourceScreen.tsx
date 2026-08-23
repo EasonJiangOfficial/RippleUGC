@@ -71,7 +71,16 @@ export interface BatchSourceScreenProps {
   readonly scanning: boolean;
   readonly scanError: string;
   readonly onScan: () => void;
-  readonly onNext: () => void;
+  /**
+   * The screen's OWN Continue.
+   *
+   * ⛳ OPTIONAL SINCE 2026-08-23, and its absence is meaningful. This screen is
+   * now also a step BODY inside `NewVideoComposer`'s merged batch flow, where
+   * the composer's own Back / Continue drive the step — one navigation control,
+   * never two. That is the same rule `BatchOrganiseScreen` documents for the
+   * organiser next door. Omit it there; pass it in a standalone panel.
+   */
+  readonly onNext?: () => void;
   /**
    * ⛳ THE WHOLE BATCH, REFUSED AS ONE SENTENCE, BEFORE A SINGLE BYTE MOVES.
    * `evaluateBatchPlan` returns exactly one reason; this renders exactly that.
@@ -290,20 +299,24 @@ export function BatchSourceScreen({
         </p>
       )}
 
+      {/* The count is always shown; the button only when this screen owns its
+          own navigation. See `onNext`. */}
       <div className="flex items-center justify-between gap-3">
         <span className="text-xs text-themed-dim">
           {items.length === 0
             ? "Nothing staged yet."
             : `${items.length} video${items.length === 1 ? "" : "s"} staged.`}
         </span>
-        <Button
-          type="button"
-          onClick={onNext}
-          disabled={items.length === 0 || blocked !== null}
-          data-testid="batch-plan-continue"
-        >
-          Continue
-        </Button>
+        {onNext && (
+          <Button
+            type="button"
+            onClick={onNext}
+            disabled={items.length === 0 || blocked !== null}
+            data-testid="batch-plan-continue"
+          >
+            Continue
+          </Button>
+        )}
       </div>
     </div>
   );

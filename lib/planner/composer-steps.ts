@@ -227,6 +227,27 @@ export interface ComposerState {
    * second copy to drift. What this module owns is WHERE the block happens.
    */
   readonly settingsGaps: ReadonlyArray<PlatformSettingsGap>;
+  /**
+   * Is this a BATCH rather than one post?
+   *
+   * ⛳ IT RELAXES EXACTLY ONE RULE: "pick at least one account" on the
+   * platforms step. Optional and defaulting FALSE so every existing caller
+   * keeps today's single-post behaviour.
+   *
+   * Owner, 2026-08-23, merging the Plan path's two batch answers into one:
+   * the answer that is going away ("Videos I already have") never rode this
+   * step machine at all, so it never met the platforms gate — it created
+   * planner rows with no caption and no accounts and the creator finished them
+   * on the row later. Folding it in here means the batch has to allow the same
+   * thing, or the merge silently deletes a shipped feature.
+   *
+   * ⚠️ NOT relaxed for one post, where the gate is still exactly right: a
+   * single post with no target can never publish, and the creator is standing
+   * on the screen that fixes it. And NOT relaxed for `settingsGaps` even in a
+   * batch — an account that IS selected must still carry what its platform
+   * demands, because that control is on this step too.
+   */
+  readonly batch?: boolean;
 }
 
 /**
@@ -242,6 +263,8 @@ export interface ComposerState {
  *                   the "targetless draft presenting as SCHEDULED" class the
  *                   planner already has to warn about) — AND every target it
  *                   does have must carry the settings its platform demands.
+ *                   ⚠️ The "at least one" half does NOT apply to a BATCH; see
+ *                   `ComposerState.batch`.
  *   - `schedule`  — a time is required to schedule.
  *
  * ── Why the platform settings are gated HERE and not at submit ─────────────
@@ -276,7 +299,13 @@ export function canAdvance(step: ComposerStepId, state: ComposerState): boolean 
     case "video":
       return Boolean(state.videoId);
     case "platforms":
-      return state.accountIds.length > 0 && state.settingsGaps.length === 0;
+      // A batch may be planned before its accounts are chosen — see
+      // `ComposerState.batch`. The settings-gap half of the rule holds either
+      // way: it is about an account already selected.
+      return (
+        (state.batch === true || state.accountIds.length > 0) &&
+        state.settingsGaps.length === 0
+      );
     case "schedule":
       return state.scheduledAt.trim().length > 0;
     // `clips` NEVER blocks, for the same reason `reference` does not: on the
@@ -304,7 +333,8 @@ export function blockedReason(
     case "platforms":
       // Order matters: with nothing selected there are no gaps to report, and
       // "pick an account" is the first thing to do anyway.
-      if (state.accountIds.length === 0) return "Pick at least one account.";
+      if (state.batch !== true && state.accountIds.length === 0)
+        return "Pick at least one account.";
       return state.settingsGaps[0]
         ? platformGapMessage(state.settingsGaps[0])
         : null;

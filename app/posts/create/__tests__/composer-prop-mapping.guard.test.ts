@@ -22,7 +22,7 @@ const read = (p: string) => readFileSync(join(process.cwd(), p), "utf8");
 
 const composer = read("components/posts/composer/NewVideoComposer.tsx");
 const page = read("app/posts/create/page.tsx");
-const planPanel = read("components/posts/composer/BatchPlanPanel.tsx");
+const sourceScreen = read("components/posts/composer/BatchSourceScreen.tsx");
 
 /** The prop names an interface declares, in whichever file holds it. */
 function declaredProps(
@@ -64,28 +64,39 @@ describe("app/posts/create/page.tsx forwards every composer prop", () => {
 });
 
 /**
- * ⛳ THE SAME HAZARD, ONE LEVEL DOWN. `NewVideoComposer` re-spells
- * `BatchPlanPanelProps` field by field the same way the page re-spells its own,
- * so a prop the panel starts requiring stops at that mapping and the panel
- * renders with it undefined. `gate` is the one that matters: undefined would
- * read as "not offered" forever, or — worse, if the check is ever loosened —
- * as an uncapped plan.
+ * ⛳ THE SAME HAZARD, ONE LEVEL DOWN.
+ *
+ * ⚠️ RETARGETED 2026-08-23 FROM `BatchPlanPanel` TO `BatchSourceScreen`, and
+ * the move is the point rather than a rename. The composer used to route the
+ * Plan count screen's third card ("Videos I already have") into
+ * `BatchPlanPanel`. That card is gone: the batch answers were merged into one
+ * and the panel's staging screen is now a step BODY inside the merged material
+ * step (see `autoEditing` in the composer). So the call site this guard has to
+ * watch moved with it.
+ *
+ * The hazard did not change. `NewVideoComposer` re-spells the screen's props
+ * field by field the same way the page re-spells its own, so a prop the screen
+ * starts requiring stops at that mapping and the screen renders with it
+ * undefined. `blocked` is the one that matters here: undefined would read as
+ * "nothing is wrong" and let a refused batch walk to the run.
+ *
+ * `onNext` is excluded on purpose and it is a real answer, not a forgotten
+ * field: the composer's own Back and Continue drive this step, so the screen
+ * deliberately renders no footer of its own. See `BatchSourceScreenProps`.
  */
-describe("NewVideoComposer forwards every BatchPlanPanel prop", () => {
-  it("declares the ones the panel cannot work without", () => {
-    const props = declaredProps(planPanel, "BatchPlanPanelProps");
-    expect(props).toContain("campaigns");
-    expect(props).toContain("gate");
-    expect(props).toContain("onBack");
-    expect(props).toContain("onPlanned");
+describe("NewVideoComposer forwards every BatchSourceScreen prop", () => {
+  it("declares the ones the screen cannot work without", () => {
+    const props = declaredProps(sourceScreen, "BatchSourceScreenProps");
+    expect(props).toContain("items");
+    expect(props).toContain("blocked");
+    expect(props).toContain("onAddFiles");
+    expect(props).toContain("onScan");
   });
 
   it("names each declared prop at the call site", () => {
-    const jsx = callSite(composer, "BatchPlanPanel");
-    const missing = declaredProps(planPanel, "BatchPlanPanelProps").filter(
-      // `runDeps` is a TEST/HARNESS seam and production deliberately omits it,
-      // which is a real answer rather than a forgotten field.
-      (p) => p !== "runDeps" && !jsx.includes(`${p}=`),
+    const jsx = callSite(composer, "BatchSourceScreen");
+    const missing = declaredProps(sourceScreen, "BatchSourceScreenProps").filter(
+      (p) => p !== "onNext" && !jsx.includes(`${p}=`),
     );
     expect(missing).toEqual([]);
   });

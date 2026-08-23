@@ -214,10 +214,20 @@ describe("assembly problems, reported LAST", () => {
     expect(offer.offered && offer.blocked?.detail).toContain("Take out 3");
   });
 
-  it("refuses a video with nothing in it", () => {
+  /**
+   * ⚠️ RETARGETED 2026-08-23, NOT WEAKENED. This asserted
+   * `VIDEO_WITHOUT_MATERIAL` — the gate that refused a batch until every video
+   * had a clip in it. That gate is gone (owner: *"for batching flow dont make
+   * the person uplaod a videos or a video"*), so the same board must now be
+   * ALLOWED, and this test pins the new contract exactly as strictly as it
+   * pinned the old one. The reasoning is in `lib/planner/batch-handoff.ts` at
+   * the removal site, and the merge it enabled is in
+   * `__tests__/lib/planner/batch-merge.test.ts`.
+   */
+  it("ALLOWS a video with nothing in it — an unfilmed row is the point of planning", () => {
     const { videos, material } = board(2);
     videos.push({ id: "video-3", materialPaths: [] });
-    expect(reasonOf(OPEN, videos, material)).toBe("VIDEO_WITHOUT_MATERIAL");
+    expect(reasonOf(OPEN, videos, material)).toBeNull();
   });
 
   it("refuses one clip filed under two videos", () => {

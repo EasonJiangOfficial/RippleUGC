@@ -168,6 +168,11 @@ beforeEach(() => {
   vi.clearAllMocks();
   uploadCount = 0;
   access.remainingPostsToday = null;
+  // Tests below flip these to prove the no-editor rule, so every test starts
+  // from the same assigned-editor baseline rather than from its predecessor.
+  access.allowed = true;
+  access.hasAssignedEditor = true;
+  access.editorName = "Mia";
   fetchMock = vi.fn(async (url: unknown) => ({
     ok: true,
     status: String(url).includes("/api/posts") ? 201 : 200,
@@ -349,7 +354,17 @@ describe("the organiser: one clip, one video", () => {
 
 // ═══════════════════════════════════════════════════════════════════════════
 describe("⛳ the whole batch is refused as ONE thing, before anything exists", () => {
-  it("an empty video blocks the step with one sentence and no server call", async () => {
+  /**
+   * ⚠️ RETARGETED 2026-08-23, NOT WEAKENED. This asserted that a video with no
+   * clips in it BLOCKED the step ("no clips in it", Continue disabled). That
+   * gate is gone — it is the one that split the batch feature into two cards
+   * and made the owner ask for one of them to be deleted. The same board must
+   * now go THROUGH, and the two things this test really guards are unchanged
+   * and still asserted: one sentence rather than one per video, and nothing
+   * created on the way past. The refusal it used to prove is proved on a rule
+   * that still exists (the day cap) in the very next test.
+   */
+  it("a video with no clips in it no longer blocks the step", async () => {
     const user = userEvent.setup();
     await enter(user, "Plan", "Many at once");
     await user.click(advance());
@@ -362,13 +377,11 @@ describe("⛳ the whole batch is refused as ONE thing, before anything exists", 
       target: { value: "video-1" },
     });
 
-    const blocked = screen.getByTestId("batch-organise-blocked");
-    expect(blocked.textContent).toContain("no clips in it");
-    expect((advance() as HTMLButtonElement).disabled).toBe(true);
-
-    // ⛳ ONE sentence, not one per video.
-    expect(screen.getAllByTestId("batch-organise-blocked")).toHaveLength(1);
-    // ⛳ And nothing was created on the way to being refused.
+    // video-2 is empty and that is now a planned row, not a mistake.
+    expect(screen.queryByTestId("batch-organise-blocked")).toBeNull();
+    expect((advance() as HTMLButtonElement).disabled).toBe(false);
+    expect(document.body.textContent).not.toContain("no clips in it");
+    // ⛳ Still nothing created just by standing on the step.
     expect(
       fetchMock.mock.calls.filter((c) => String(c[0]).includes("/api/posts")),
     ).toHaveLength(0);
@@ -526,50 +539,166 @@ describe("the Plan batch run", () => {
 
 // ═══════════════════════════════════════════════════════════════════════════
 /**
- * ⛳ THE THIRD ANSWER, AND IT IS ON THE SAME SCREEN. "Videos I already have"
- * extends the count screen that #1409 shipped rather than adding a second door
- * to batching. It exists on the PLAN path only: the Post path's "many" already
- * means finished videos, so a third card there would be the same card twice.
+ * ⛳ ONE BATCH ANSWER, AND THE MATERIAL STEP IS OPTIONAL.
+ *
+ * Owner, 2026-08-23: *"for batching flow dont make the person uplaod a videos
+ * or a video … for batching combine those 2 options of having vids vs not"*.
+ *
+ * The Plan count screen carried a third card, "Videos I already have", which
+ * existed only because "Many at once" REFUSED to continue until every video on
+ * the board had a clip in it. Remove that gate and the two answers are one
+ * flow, so the card is gone and the count screen is back to two answers on
+ * both paths.
+ *
+ * What must still be true after the merge — each of these was a capability of
+ * one of the two cards, and losing either is the failure this block guards:
+ *
+ *   from "Many at once"          the organiser, the matcher, the editor hand-off
+ *   from "Videos I already have" rows created with NO caption and NO accounts
+ *   new                          rows created with NOTHING attached at all
  */
-describe('"Videos I already have" is a third card on the Plan count screen', () => {
-  it("Plan offers it and it opens the batch-plan source screen", async () => {
+describe("the merged batch answer: material is optional", () => {
+  it("the Plan count screen is back to two answers", async () => {
     const user = userEvent.setup();
     renderComposer();
     await user.click(screen.getByRole("button", { name: /^Plan/ }));
 
-    const card = screen.getByRole("button", { name: /^Videos I already have/ });
-    await user.click(card);
-
-    expect(screen.getByTestId("batch-plan-source")).toBeTruthy();
-    // Nothing staged, nothing refused, and no server call: the empty state is
-    // mid-flow, not a rule being shouted.
-    expect(screen.getByText("Nothing staged yet.")).toBeTruthy();
-    expect(screen.queryByTestId("batch-plan-blocked")).toBeNull();
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("Post does not offer it, and the two shipped answers are untouched", async () => {
-    const user = userEvent.setup();
-    renderComposer();
-    await user.click(screen.getByRole("button", { name: /^Post/ }));
-
     expect(screen.getByRole("button", { name: /^Just one/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Many at once/ })).toBeTruthy();
+    // The card whose only reason for existing was the mandatory upload.
+    expect(
+      screen.queryByRole("button", { name: /^Finished videos/ }),
+    ).toBeNull();
     expect(
       screen.queryByRole("button", { name: /^Videos I already have/ }),
     ).toBeNull();
   });
 
-  it("Back from the batch-plan panel returns to the Plan count screen", async () => {
+  /**
+   * ⚠️ THE EXACT WORDS, PINNED. The count screen asks ONE question ("how
+   * many?") and the two cards must answer only that. The third card was
+   * deleted because its answer was really "which kind", and a screen that
+   * mixes two questions is the screen the owner could not read.
+   *
+   * The Plan subtitle now has to cover BOTH old answers, so it says the
+   * footage is optional. Loosening this to a substring re-opens the defect.
+   */
+  it("the two cards say how many, and the batch card says footage is optional", async () => {
     const user = userEvent.setup();
     renderComposer();
     await user.click(screen.getByRole("button", { name: /^Plan/ }));
-    await user.click(
-      screen.getByRole("button", { name: /^Videos I already have/ }),
-    );
-    await user.click(screen.getByRole("button", { name: /Back/ }));
 
-    expect(screen.getByRole("button", { name: /^Just one/ })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /^Many at once/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Just one/ }).textContent).toBe(
+      "Just oneOne video, step by step",
+    );
+    expect(
+      screen.getByRole("button", { name: /^Many at once/ }).textContent,
+    ).toBe("Many at onceSeveral videos in one go. Add the footage now or later.");
+  });
+
+  it("the Post count screen keeps its own 'Many at once' wording", async () => {
+    const user = userEvent.setup();
+    renderComposer();
+    await user.click(screen.getByRole("button", { name: /^Post/ }));
+    expect(
+      screen.getByRole("button", { name: /^Many at once/ }).textContent,
+    ).toBe("Many at onceUpload finished videos and space them out");
+  });
+
+  /**
+   * ⛳ THE GATE THAT CAUSED THE WHOLE CONFUSION, GONE FROM THE SCREEN.
+   * Three empty rows, nothing uploaded, and Continue works.
+   */
+  it("Continue is not blocked when nothing has been uploaded", async () => {
+    const user = userEvent.setup();
+    await enter(user, "Plan", "Many at once");
+    await user.click(advance());
+
+    await user.click(screen.getByTestId("batch-organise-new-video"));
+    await user.click(screen.getByTestId("batch-organise-new-video"));
+
+    expect(screen.getByTestId("batch-video-video-1")).toBeTruthy();
+    expect(screen.getByTestId("batch-video-video-2")).toBeTruthy();
+    expect(screen.queryByTestId("batch-organise-blocked")).toBeNull();
+    expect(advance()).not.toBeDisabled();
+  });
+
+  /**
+   * ⛳ THE AUTO-EDITING STEP, ON BY DEFAULT. Owner: *"add auto editing step too
+   * with a toggle thats on by defualt"* and *"it's on single one already but
+   * not on batch for some reason"*.
+   */
+  it("the material step carries a Send-to-editor toggle, ON by default", async () => {
+    const user = userEvent.setup();
+    await enter(user, "Plan", "Many at once");
+    await user.click(advance());
+
+    const toggle = screen.getByTestId("composer-batch-auto-editing");
+    expect(toggle.getAttribute("role")).toBe("switch");
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    // Named, so the creator knows WHO it goes to before they leave it on.
+    expect(screen.getByText("Send these to Mia")).toBeTruthy();
+
+    // Off swaps the body from the matcher to the finished-video tray, and the
+    // matcher is genuinely gone rather than hidden behind it.
+    await user.click(toggle);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(screen.queryByTestId("batch-organise")).toBeNull();
+    expect(screen.getByTestId("batch-plan-source")).toBeTruthy();
+  });
+
+  /**
+   * ⚠️ THE STANDING RULE. Owner: *"make sure if theres no editors assigned to
+   * creators htey dont see a place to submit clips for videos to be edited
+   * across all surfaces"*. No editor means no toggle and no matcher — not a
+   * disabled toggle, and not a matcher that quietly sends nowhere.
+   */
+  it("a creator with no editor sees no clips hand-off anywhere in the batch", async () => {
+    access.allowed = false;
+    access.hasAssignedEditor = false;
+    access.editorName = null as unknown as string;
+
+    const user = userEvent.setup();
+    await enter(user, "Plan", "Many at once");
+    await user.click(advance());
+
+    expect(screen.queryByTestId("composer-batch-auto-editing")).toBeNull();
+    expect(screen.queryByTestId("batch-organise")).toBeNull();
+    expect(screen.queryByTestId("clips-handoff-panel")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/send .*to (my|your) editor/i);
+  });
+
+  /**
+   * ⛳ THE #1430 CAPABILITY, INSIDE THE MERGED FLOW: rows with no caption and
+   * no accounts. The old third card created these through its own three
+   * screens; the merged flow has to create them through the step machine, so
+   * the platforms step must not block a batch.
+   */
+  it("a batch with nothing attached and no accounts still creates the rows", async () => {
+    const user = userEvent.setup();
+    await enter(user, "Plan", "Many at once");
+    await user.click(advance()); // reference -> material
+
+    await user.click(screen.getByTestId("batch-organise-new-video"));
+    await user.click(screen.getByTestId("batch-organise-new-video"));
+
+    await user.click(advance()); // material -> caption
+    await user.click(advance()); // caption -> platforms
+    // NOTHING selected here. This is the step that used to make the merge
+    // impossible.
+    expect(advance()).not.toBeDisabled();
+    await user.click(advance()); // platforms -> schedule
+    expect(heading()).toBe("When should they go out?");
+
+    await user.click(advance());
+
+    await waitFor(() => {
+      const drafts = fetchMock.mock.calls.filter(
+        (c) => String(c[0]) === "/api/posts/draft",
+      );
+      expect(drafts).toHaveLength(2);
+    });
+    // No clip was staged, so nothing was uploaded for either row.
+    expect(uploadEditAssetFile).not.toHaveBeenCalled();
   });
 });

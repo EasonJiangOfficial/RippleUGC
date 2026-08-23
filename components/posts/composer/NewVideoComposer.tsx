@@ -121,11 +121,18 @@ import {
   type BatchQueueItem,
 } from "@/components/posts/composer/BatchVideoQueue";
 import { BatchResults } from "@/components/posts/composer/BatchResults";
-import { BatchPlanPanel } from "@/components/posts/composer/BatchPlanPanel";
 import {
+  BatchSourceScreen,
+  nextStagedRef,
+  type StagedItem,
+} from "@/components/posts/composer/BatchSourceScreen";
+import {
+  evaluateBatchPlan,
   MAX_BATCH_ITEMS,
   type BatchPlanGate,
+  type BatchSource,
 } from "@/lib/planner/batch-plan";
+import { resolveItemSource } from "@/lib/planner/batch-plan-run";
 import {
   assignMaterial,
   dropMaterial,
@@ -304,21 +311,53 @@ export function NewVideoComposer({
   const [batch, setBatch] = useState(false);
 
   /**
-   * ⛳ THE THIRD ANSWER ON THE PLAN COUNT SCREEN — "Videos I already have".
+   * ⛳ AUTO EDITING — THE BATCH'S ONE FORK, AND IT REPLACED A WHOLE SECOND CARD.
    *
-   * It is NOT a second entry point: it is a third card on the SAME screen that
-   * already asks "how many are you planning?", so there is still exactly one
-   * place the question is asked.
+   * Owner, 2026-08-23: *"add auto editing step too with a toggle thats on by
+   * defualt, for batching combine those 2 options of having vids vs not"* and
+   * *"it's on single one already but not on batch for some reason"*.
    *
-   * It gets its own flag rather than riding `batch` because it does not ride
-   * the step machine at all. The other two answers walk campaign → material →
-   * caption → platforms → schedule; this one has no accounts, no caption and no
-   * platforms (a batch-planned row is the bulk twin of `POST /api/posts/draft`
-   * — a STUB), so it is `BatchPlanPanel`'s own three screens. Threading a flow
-   * with three of the five steps missing through `stepsForPath` would put two
-   * unrelated shapes in one machine.
+   * The Plan count screen used to carry a THIRD card, "Videos I already have",
+   * which ran its own three screens outside the step machine. It existed for
+   * one reason: "Many at once" refused to continue until every video on the
+   * board had a clip in it, so a creator holding finished cuts had nowhere to
+   * go. The owner read the two cards as duplicates and asked for one of them to
+   * be deleted.
+   *
+   * They were not duplicates — they were one job split by a gate. The gate is
+   * gone (`lib/planner/batch-handoff.ts`), and what is left of the difference
+   * is exactly this toggle:
+   *
+   *   ON  (default) the material you add is RAW FOOTAGE. The organiser board
+   *                 shows, you say which clips belong to which video, and each
+   *                 video's clips go to your editor. This is the old
+   *                 "Many at once".
+   *   OFF           the material you add is FINISHED VIDEOS, one per planner
+   *                 row, staged by upload or by one Google Drive folder scan.
+   *                 This is the old "Videos I already have".
+   *   either way    you may add NOTHING and still get the rows. That is the new
+   *                 capability, and it is the whole reason one card now works.
+   *
+   * ⚠️ ON BY DEFAULT, but only ever OFFERED to a creator who has an editor.
+   * `batchHandsOff` ANDs this with `canSeeAutoEditingUi`, so a creator with no
+   * editor assigned never sees the toggle, never sees the organiser, and has
+   * nowhere to submit clips — the standing rule, unchanged.
    */
-  const [planBatch, setPlanBatch] = useState(false);
+  const [autoEditing, setAutoEditing] = useState(true);
+
+  /**
+   * THE FINISHED-VIDEO TRAY — the auto-editing-OFF half of the material step.
+   *
+   * Straight from the retired third card, which is why it is `StagedItem` and
+   * `BatchSourceScreen` rather than a new shape: same staging model, same
+   * `MAX_BATCH_ITEMS` ceiling, same one-time Drive folder scan, same per-item
+   * `ref` that survives a retry.
+   */
+  const [planItems, setPlanItems] = useState<readonly StagedItem[]>([]);
+  const [planSource, setPlanSource] = useState<BatchSource>("upload");
+  const [folderUrl, setFolderUrl] = useState("");
+  const [scanning, setScanning] = useState(false);
+  const [scanError, setScanError] = useState("");
 
   /**
    * THE POST BATCH — finished videos, one post each.
@@ -594,13 +633,27 @@ export function NewVideoComposer({
    * nothing is handed anywhere, so there is no editor rule to apply and
    * `allowed` below is not a lie.
    */
-  const batchHandsOff =
+  /**
+   * MAY this creator hand a batch to an editor at all? The same predicate the
+   * single Plan flow uses, so the two flows can never disagree about who has an
+   * editor. When it is false there is no toggle, no organiser, and no clips
+   * surface of any kind — the standing rule.
+   */
+  const batchCanHandOff =
     batch &&
     path === "plan" &&
     canSeeAutoEditingUi(
       clipsAccess.hasAssignedEditor,
       clipsAccess.autoEditingEnabled,
     );
+
+  /**
+   * Does THIS batch end at an editor? `batchCanHandOff` AND the creator left
+   * the toggle on. This is the one boolean the merged material step forks on:
+   * true means raw clips and the organiser, false means finished videos and the
+   * staging tray.
+   */
+  const batchHandsOff = batchCanHandOff && autoEditing;
 
   const batchGate = useMemo<BatchHandoffGate | null>(() => {
     if (!batch) return null;
@@ -623,8 +676,8 @@ export function NewVideoComposer({
   );
 
   /**
-   * The day cap for the BATCH-PLAN panel, in the shape `evaluateBatchPlan`
-   * wants.
+   * The day cap for the finished-video half of the batch, in the shape
+   * `evaluateBatchPlan` wants.
    *
    * Read off the SAME `useSendClipsAccess` fetch every other allowance on this
    * surface reads, rather than a second endpoint: one number, one door. `null`
@@ -644,27 +697,60 @@ export function NewVideoComposer({
   const queueBroken = queue.some((q) => q.progress === null && !q.videoId);
 
   /**
+   * The finished-video half's own refusal, from the rule the retired third card
+   * already used. A different ceiling (`MAX_BATCH_ITEMS`, 50) because a row
+   * carrying a finished cut sends nothing to an editor: the 10-video bound
+   * exists for the editor's sake and does not apply here.
+   */
+  const planOffer = useMemo(
+    () =>
+      evaluateBatchPlan(
+        planBatchGate,
+        // Every staged item resolves to a finished `Video`, so every one of
+        // them counts against the day cap — the same shape the retired third
+        // card fed this function.
+        planItems.map((i) => ({ ref: i.ref, hasVideo: true })),
+      ),
+    [planBatchGate, planItems],
+  );
+
+  /**
    * ⛳ THE WHOLE BATCH, REFUSED AS ONE THING, BEFORE ANYTHING IS CREATED.
    *
-   * One sentence, written by `lib/planner/batch-handoff.ts`, shown next to the
-   * control it blocks. Never N-1 refusals after a partial success: this is
-   * evaluated on the step that HOLDS the files, so the batch cannot reach the
-   * run at all while it is refused.
+   * One sentence, shown next to the control it blocks. Never N-1 refusals after
+   * a partial success: this is evaluated on the step that HOLDS the files, so
+   * the batch cannot reach the run at all while it is refused.
+   *
+   * ⚠️ WHICH rule writes the sentence depends on the material step's fork.
+   * Raw clips heading to an editor are measured by
+   * `lib/planner/batch-handoff.ts` (10 videos, 4 GB, one clip in one video);
+   * finished videos heading nowhere but the planner are measured by
+   * `lib/planner/batch-plan.ts` (50 items, the day cap). Two branches, two
+   * ceilings, one sentence on screen.
    */
   const batchBlocked: string | null = !batch
     ? null
-    : !batchOffer.offered
-      ? batchOffer.detail
-      : batchOffer.videoCount === 0
-        ? path === "post"
-          ? "Add at least one video."
-          : "Make a video and put some material in it."
-        : (batchOffer.blocked?.detail ??
-          (queueUploading
-            ? "Wait for the uploads to finish."
-            : queueBroken
-              ? "One of these did not upload. Take it out, then try it again."
-              : null));
+    : batch && path === "plan" && !batchHandsOff
+      ? // ⛳ THE FINISHED-VIDEO BRANCH. An empty tray is NOT a refusal any more:
+        // a batch of empty planner rows is exactly what the owner asked for.
+        !planOffer.offered
+        ? planOffer.detail
+        : (planOffer.blocked?.detail ?? null)
+      : !batchOffer.offered
+        ? batchOffer.detail
+        : batchOffer.videoCount === 0
+          ? path === "post"
+            ? "Add at least one video."
+            : // ⚠️ NOT "put some material in it" any more. The board may be
+              // empty of clips on purpose; only a board with no VIDEOS on it
+              // has nothing to create.
+              "Add at least one video to the board."
+          : (batchOffer.blocked?.detail ??
+            (queueUploading
+              ? "Wait for the uploads to finish."
+              : queueBroken
+                ? "One of these did not upload. Take it out, then try it again."
+                : null));
 
   const state = {
     campaignId,
@@ -678,6 +764,10 @@ export function NewVideoComposer({
     accountIds,
     scheduledAt,
     settingsGaps,
+    // Relaxes exactly one rule — "pick at least one account" on the platforms
+    // step. It is how the retired third card's rows (no caption, no accounts)
+    // survive inside the step machine. See `ComposerState.batch`.
+    batch,
   };
   const isLastStep = path !== null && nextStep(path, step, flowOptions) === null;
 
@@ -843,6 +933,15 @@ export function NewVideoComposer({
     setQueue([]);
     setStaged([]);
     setBoard([]);
+    // The merged material step's other half, and its toggle. `autoEditing`
+    // goes back to ON because that is the DEFAULT, not the last answer: a
+    // creator who switched it off for one batch is not switching it off for
+    // every batch after it.
+    setAutoEditing(true);
+    setPlanItems([]);
+    setPlanSource("upload");
+    setFolderUrl("");
+    setScanError("");
     setGapHours(24);
     setOutcomes(null);
   }, [campaign]);
@@ -995,6 +1094,91 @@ export function NewVideoComposer({
     [],
   );
 
+  // ─── Batch: the finished-video tray (auto editing OFF) ────────────────────
+
+  /**
+   * Straight from the retired third card. DELIBERATELY NOT TRUNCATED at
+   * `MAX_BATCH_ITEMS`: dropping the extras silently discards files the creator
+   * picked on purpose and makes the "too many" rule unreachable. Staging the
+   * 51st and refusing the batch as ONE thing ("take out 1") says the same thing
+   * once, where the fix is.
+   */
+  const addPlanFiles = useCallback((files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setPlanItems((prev) => [
+      ...prev,
+      ...Array.from(files).map((file) => ({
+        ref: nextStagedRef(),
+        source: "upload" as const,
+        filename: file.name,
+        file,
+      })),
+    ]);
+  }, []);
+
+  const removePlanItem = useCallback((ref: string) => {
+    setPlanItems((prev) => prev.filter((i) => i.ref !== ref));
+  }, []);
+
+  /**
+   * ONE-TIME Drive folder scan — not the watched folder, which lives in
+   * Accounts. Ported unchanged from the retired third card so the capability
+   * survives the merge rather than being quietly dropped with the card.
+   */
+  const scanFolder = useCallback(async () => {
+    setScanError("");
+    setScanning(true);
+    try {
+      const res = await fetch("/api/videos/from-drive-folder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ folderUrl }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        files?: { id: string; name: string }[];
+        truncated?: boolean;
+        error?: unknown;
+      };
+      if (!res.ok) {
+        setScanError(
+          typeof body.error === "string"
+            ? body.error
+            : "Couldn't read that folder. Make sure it is shared with anyone who has the link.",
+        );
+        return;
+      }
+      const found = body.files ?? [];
+      if (found.length === 0) {
+        setScanError("No videos in that folder.");
+        return;
+      }
+      // ⚠️ THE SCAN IS CAPPED AND A HAND-PICKED UPLOAD IS NOT. 51 files chosen
+      // one by one is a mistake worth naming; a shared folder holding 300 cuts
+      // is not a mistake, it is a folder.
+      setPlanItems(
+        found.slice(0, MAX_BATCH_ITEMS).map((f) => ({
+          ref: nextStagedRef(),
+          source: "drive" as const,
+          filename: f.name,
+          driveFileId: f.id,
+        })),
+      );
+      if (body.truncated) {
+        toast.warning(
+          "That folder is very large, so only the first pages were read.",
+        );
+      } else if (found.length > MAX_BATCH_ITEMS) {
+        toast.warning(
+          `That folder has ${found.length} videos. The first ${MAX_BATCH_ITEMS} were staged.`,
+        );
+      }
+    } catch {
+      setScanError("Network error reading that folder.");
+    } finally {
+      setScanning(false);
+    }
+  }, [folderUrl, toast]);
+
   // ─── Batch: the run ───────────────────────────────────────────────────────
 
   /**
@@ -1013,6 +1197,22 @@ export function NewVideoComposer({
         files: [] as readonly File[],
       }));
     }
+    // ⛳ THE PLAN PATH'S TWO SHAPES, ONE ITEM MODEL. Auto editing ON reads the
+    // organiser board (raw clips, matched per video); OFF reads the finished
+    // video tray (one staged cut per row). Everything downstream — the labels,
+    // the results screen, the retry — sees the same `ref` + `label` shape, so
+    // only `runPlanItem` has to know which kind it is holding.
+    if (!batchHandsOff) {
+      return planItems.map((it, i) => ({
+        ref: it.ref,
+        label: it.filename || `Video ${i + 1}`,
+        videoId: null as string | null,
+        files: [] as readonly File[],
+        source: it.source,
+        file: it.file,
+        driveFileId: it.driveFileId,
+      }));
+    }
     const fileByPath = new Map(staged.map((m) => [m.storagePath, m.file]));
     return board.map((v, i) => ({
       ref: v.id,
@@ -1021,8 +1221,11 @@ export function NewVideoComposer({
       files: v.materialPaths
         .map((pth) => fileByPath.get(pth))
         .filter((f): f is File => Boolean(f)),
+      source: undefined as BatchSource | undefined,
+      file: undefined as File | undefined,
+      driveFileId: undefined as string | undefined,
     }));
-  }, [path, queue, staged, board]);
+  }, [path, queue, staged, board, batchHandsOff, planItems]);
 
   const batchLabels = useMemo(
     () => Object.fromEntries(batchItems.map((i) => [i.ref, i.label])),
@@ -1152,9 +1355,56 @@ export function NewVideoComposer({
    */
   const runPlanItem = useCallback(
     async (
-      item: { readonly ref: string; readonly files: readonly File[] },
+      item: {
+        readonly ref: string;
+        readonly files: readonly File[];
+        readonly source?: BatchSource;
+        readonly file?: File;
+        readonly driveFileId?: string;
+      },
       at: Date,
     ): Promise<BatchHandoffOutcome> => {
+      /**
+       * ⛳ SOURCE FIRST, ROW SECOND — the finished-video branch only.
+       *
+       * A row is committed the moment `POST /api/posts/draft` answers, and from
+       * there this function may never report `failed` again. So a finished cut
+       * has to become a `videoId` BEFORE the row exists: an upload that dies
+       * after the row was minted would otherwise leave an empty planner row
+       * with no way to report it as a failure. This is the same phase order the
+       * retired third card used, and the same shared resolver, so an upload and
+       * a Drive import behave identically here and there.
+       */
+      let finishedVideoId: string | null = null;
+      if (item.source) {
+        const sourced = await resolveItemSource(
+          { source: item.source, file: item.file, driveFileId: item.driveFileId },
+          {
+            uploadVideo: (file, onProgress, signal) =>
+              uploadVideoFile(file, { onProgress, signal }),
+            fetch: (...a: Parameters<typeof fetch>) => fetch(...a),
+            isCancelled: isUploadCancelled,
+          },
+          () => {},
+          undefined,
+        );
+        if (!sourced.ok) {
+          return {
+            ref: item.ref,
+            status: "failed",
+            phase: "upload",
+            code:
+              sourced.code === "RATE_LIMITED"
+                ? "RATE_LIMITED"
+                : sourced.code === "CANCELLED"
+                  ? "CANCELLED"
+                  : "UPLOAD_FAILED",
+            message: sourced.message,
+          };
+        }
+        finishedVideoId = sourced.videoId;
+      }
+
       let id: string;
       try {
         const res = await fetch("/api/posts/draft", {
@@ -1230,6 +1480,10 @@ export function NewVideoComposer({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             ...batchCommonBody(),
+            // Present only on the finished-video branch. Absent leaves the row
+            // exactly as `POST /api/posts/draft` made it, which is the stub the
+            // retired third card created and the planner has always carried.
+            ...(finishedVideoId ? { videoId: finishedVideoId } : {}),
             postToAccountIds: accountIds,
             scheduledAt: at.toISOString(),
           }),
@@ -1498,29 +1752,6 @@ export function NewVideoComposer({
 
   // ─── The fork (step 0) ────────────────────────────────────────────────────
 
-  // ─── Batch plan (step 0c) ─────────────────────────────────────────────────
-  // Its own three screens, not the step machine — see `planBatch`.
-  if (planBatch) {
-    return (
-      <BatchPlanPanel
-        campaigns={campaigns.map((c) => ({ id: c.id, name: c.name }))}
-        gate={planBatchGate}
-        onBack={() => {
-          setPlanBatch(false);
-          setCountFor("plan");
-        }}
-        onPlanned={() => {
-          setPlanBatch(false);
-          onCreated();
-        }}
-        // The watched Drive folder lives INSIDE the accounts modal
-        // (DriveAutoPostSettings, behind "Posting source"), which is what this
-        // opens. There is deliberately no second door to it.
-        onOpenDriveAutoPost={onConnectAccounts}
-      />
-    );
-  }
-
   // ─── The count (step 0b) ──────────────────────────────────────────────────
 
   if (path === null && countFor !== null) {
@@ -1563,7 +1794,7 @@ export function NewVideoComposer({
               )
             }
             title="Just one"
-            subtitle="Walk me through a single video"
+            subtitle="One video, step by step"
             onClick={() => startPath(countFor, false)}
           />
           <PathCard
@@ -1572,30 +1803,32 @@ export function NewVideoComposer({
             subtitle={
               many
                 ? "Upload finished videos and space them out"
-                : "Sort one pile of clips into several videos"
+                : // ⛳ ONE BATCH ANSWER NOW, so this sentence has to cover both
+                  // of the old ones. "Add the footage now or later" IS the
+                  // merge: the material step no longer demands anything.
+                  "Several videos in one go. Add the footage now or later."
             }
             onClick={() => startPath(countFor, true)}
           />
-          {/* ⛳ THE THIRD ANSWER, PLAN PATH ONLY. "Many at once" sorts one pile
-              of RAW clips into videos; this one takes videos that already
-              exist and spreads them across the planner. Two different jobs, so
-              two different cards rather than one card that means two things.
+          {/* ⛳ THE THIRD CARD IS GONE — 2026-08-23.
+              It read "Videos I already have" and it was deleted on the owner's
+              instruction: *"what does videos I already have mean isnt that just
+              the batching option, can you get rid of that option"*, then
+              *"for batching combine those 2 options of having vids vs not"*.
 
-              It spans both columns on purpose: three equal cards at 640px are
-              cramped, and this is genuinely the odd one out — the other two
-              are "how many", this one is "which kind". The card NAME is new,
-              so it collides with no existing selector. */}
-          {countFor === "plan" && (
-            <PathCard
-              icon={<Film className="h-4 w-4" />}
-              title="Videos I already have"
-              subtitle={`Stage up to ${MAX_BATCH_ITEMS} finished clips and spread them across your planner`}
-              onClick={() => {
-                setCountFor(null);
-                setPlanBatch(true);
-              }}
-            />
-          )}
+              It was NOT a duplicate of "Many at once" — it ran its own three
+              screens and made planner rows with no caption and no accounts. It
+              only LOOKED like one because the two cards were one job split by a
+              gate: "Many at once" refused to continue until every video on the
+              board had a clip in it, so a creator holding finished cuts needed
+              a second door.
+
+              The gate is gone (`lib/planner/batch-handoff.ts`), so the door is
+              gone too. Everything it could do now happens inside "Many at
+              once": finished videos, the Drive folder scan, up to
+              MAX_BATCH_ITEMS of them, and rows with nothing attached at all.
+              The fork is the auto-editing toggle on the material step — see
+              `autoEditing`. */}
         </div>
         {/* ⚠️ REMOVED 2026-08-21. This slot used to print "You have no editor
             assigned yet, so these stay in your planner with their material on
@@ -1668,7 +1901,9 @@ export function NewVideoComposer({
       : step === batchStep
         ? path === "post"
           ? "Add your videos"
-          : "Sort your material into videos"
+          : batchHandsOff
+            ? "Sort your material into videos"
+            : "Add the videos you want to plan"
         : step === "schedule"
           ? "When should they go out?"
           : null;
@@ -1678,7 +1913,9 @@ export function NewVideoComposer({
       : step === batchStep
         ? path === "post"
           ? "One post per file. Ripple spaces them out for you."
-          : "Drop everything you shot, then say which clips belong to which video."
+          : batchHandsOff
+            ? "Drop everything you shot, then say which clips belong to which video. A video you have not filmed yet can stay empty."
+            : "One planner row per video. Add them now, or make the rows and come back when they are ready."
         : step === "schedule"
           ? "The first one goes out at this time. The rest follow the gap you pick."
           : null;
@@ -1881,17 +2118,75 @@ export function NewVideoComposer({
               editing"*). Same two pieces as the clips AREA above, given a
               screen of their own because on this path there is no finished
               video to sit beside. */}
+          {/* ⛳ THE MERGED MATERIAL STEP. One step, one toggle, two bodies.
+              This is what replaced the Plan count screen's third card — see
+              `autoEditing` for the whole argument. */}
           {step === "clips" && batch && (
-            <BatchOrganiseScreen
-              material={staged}
-              videos={board}
-              onAdd={addStagedFiles}
-              onRemove={removeStagedFile}
-              onAssign={assignStagedFile}
-              onNewVideo={addBoardVideo}
-              onRemoveVideo={removeBoardVideo}
-              blocked={batchBlockHere}
-            />
+            <div className="space-y-4">
+              {/* ── Auto editing, ON by default ──────────────────────────
+                  Owner: *"add auto editing step too with a toggle thats on by
+                  defualt"* and *"it's on single one already but not on batch
+                  for some reason"*.
+
+                  ⚠️ RENDERED ONLY WHEN THERE IS AN EDITOR TO SEND TO. A
+                  creator with nobody assigned must not see anywhere to submit
+                  clips on any surface, so this is absent rather than disabled —
+                  and with it absent `batchHandsOff` is false, which puts them
+                  on the finished-video body with no clips control at all. */}
+              {batchCanHandOff && (
+                <Toggle
+                  checked={autoEditing}
+                  onChange={setAutoEditing}
+                  tone="blue"
+                  size="sm"
+                  className="rounded-xl border border-themed px-3 py-2.5 !mx-0"
+                  testId="composer-batch-auto-editing"
+                  label={
+                    clipsAccess.editorName
+                      ? `Send these to ${clipsAccess.editorName}`
+                      : "Send these to my editor"
+                  }
+                  description={
+                    autoEditing
+                      ? "On: add your raw footage and say which clips belong to which video. Each video goes to your editor with its own clips. You can leave a video empty and film it later."
+                      : "Off: add videos that are already finished, one per row. Nothing goes to your editor."
+                  }
+                />
+              )}
+
+              {batchHandsOff ? (
+                <BatchOrganiseScreen
+                  material={staged}
+                  videos={board}
+                  onAdd={addStagedFiles}
+                  onRemove={removeStagedFile}
+                  onAssign={assignStagedFile}
+                  onNewVideo={addBoardVideo}
+                  onRemoveVideo={removeBoardVideo}
+                  blocked={batchBlockHere}
+                />
+              ) : (
+                /* The retired third card's own screen, reused rather than
+                   rebuilt: same staging model, same MAX_BATCH_ITEMS ceiling,
+                   same one-time Drive folder scan. Its footer is suppressed
+                   because the composer's own Back and Continue drive this
+                   step — one navigation control, never two. */
+                <BatchSourceScreen
+                  source={planSource}
+                  onSource={setPlanSource}
+                  items={planItems}
+                  onAddFiles={addPlanFiles}
+                  onRemove={removePlanItem}
+                  folderUrl={folderUrl}
+                  onFolderUrl={setFolderUrl}
+                  scanning={scanning}
+                  scanError={scanError}
+                  onScan={() => void scanFolder()}
+                  blocked={batchBlockHere}
+                  onOpenDriveAutoPost={onConnectAccounts}
+                />
+              )}
+            </div>
           )}
 
           {step === "clips" && !batch && (

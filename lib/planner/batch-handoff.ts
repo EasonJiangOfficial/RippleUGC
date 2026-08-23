@@ -47,8 +47,11 @@
  *   V2 `batchEditCostNote` → DELETED. A batch hand-off costs nothing, so there
  *       is no total to quote and no sentence to write.
  *
- * KEPT VERBATIM: `TOO_MANY_VIDEOS`, `VIDEO_WITHOUT_MATERIAL`,
- * `MATERIAL_IN_TWO_VIDEOS`, the results model, and the ordering rule below.
+ * KEPT VERBATIM: `TOO_MANY_VIDEOS`, `MATERIAL_IN_TWO_VIDEOS`, the results
+ * model, and the ordering rule below.
+ *
+ * DROPPED 2026-08-23: V2's `VIDEO_WITHOUT_MATERIAL`. See the long note at the
+ * removal site — it is the gate that split one batch feature into two cards.
  *
  * NEW, not a port: {@link BATCH_TOO_LARGE} — see
  * {@link MAX_BATCH_HANDOFF_TOTAL_BYTES}.
@@ -58,9 +61,8 @@
  *   2. NO EDITOR        — binary, outranks everything.
  *   3. THE DAY CAP      ┐ QUANTITATIVE. A creator who is over a hard number
  *   4. THE BYTE CEILING ┘ must be told THAT, first.
- *   5. TOO MANY VIDEOS  ┐
- *   6. EMPTY VIDEO      ├ ASSEMBLY. Reported LAST, always, so a quantitative
- *   7. CLIP IN TWO      ┘ blocker is never hidden behind a fixable layout slip.
+ *   5. TOO MANY VIDEOS  ┐ ASSEMBLY. Reported LAST, always, so a quantitative
+ *   6. CLIP IN TWO      ┘ blocker is never hidden behind a fixable layout slip.
  *
  * ⚠️ NO TAILWIND CLASS NAMES LIVE HERE. `tailwind.config.ts`'s `content` globs
  * cover ./app and ./components only; a class literal in lib/ is silently
@@ -154,7 +156,6 @@ export type BatchHandoffBlockedReason =
   | "DAILY_POST_CAP"
   | "BATCH_TOO_LARGE"
   | "TOO_MANY_VIDEOS"
-  | "VIDEO_WITHOUT_MATERIAL"
   | "MATERIAL_IN_TWO_VIDEOS";
 
 /**
@@ -289,19 +290,28 @@ export function evaluateBatchHandoff(
     };
   }
 
-  const empty = videos.filter((v) => v.materialPaths.length === 0).length;
-  if (empty > 0) {
-    return {
-      ...base,
-      blocked: {
-        reason: "VIDEO_WITHOUT_MATERIAL",
-        detail:
-          empty === 1
-            ? "One of these videos has no clips in it. Put a clip in it, or take it off the board."
-            : `${empty} of these videos have no clips in them. Put a clip in each, or take them off the board.`,
-      },
-    };
-  }
+  // ⛳ AN EMPTY VIDEO IS A PLANNED ROW, NOT A MISTAKE — REMOVED 2026-08-23.
+  //
+  // This used to be `VIDEO_WITHOUT_MATERIAL`, refusing the whole batch with
+  // "2 of these videos have no clips in them. Put a clip in each, or take them
+  // off the board." It is gone, and it is the reason this module changed at
+  // all. Owner: *"for batching flow dont make the person uplaod a videos or a
+  // video … for batching combine those 2 options of having vids vs not"*.
+  //
+  // The rule assumed a batch is always footage looking for an editor. On the
+  // PLAN path that is backwards: planning is what you do BEFORE you film, so
+  // the gate made the batch flow unusable for its own path, and the product
+  // grew a second entry point ("Videos I already have") purely to route around
+  // it. Two cards, one job, and the owner read them as duplicates.
+  //
+  // Nothing downstream needs the guarantee. A video with no material creates a
+  // planner row with no material, which is exactly `POST /api/posts/draft` and
+  // is a shape the planner has always carried. The hand-off simply has nothing
+  // to send for that row.
+  //
+  // ⚠️ The rules BELOW and ABOVE are untouched. Removing "you must upload"
+  // is not removing "one clip cannot be in two videos" (a real corruption) or
+  // any of the quantitative ceilings.
 
   // `assignMaterial` removes a path from every video before adding it to the
   // target, so a board built by that function CANNOT reach this state. The
