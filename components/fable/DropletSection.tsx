@@ -65,7 +65,7 @@ export function DropletSection() {
       >
         <CssDroplet hidden={showCanvas && glReady} />
         {showCanvas ? (
-          <div aria-hidden="true" className="absolute inset-0 overflow-hidden rounded-[12px]">
+          <div aria-hidden="true" className="absolute inset-0 overflow-hidden rounded-xl">
             <CanvasBoundary fallback={null}>
               <DropletCanvas active={inView} still={reduced} onReady={handleReady} />
             </CanvasBoundary>

@@ -163,7 +163,7 @@ function ReferencePlate({ reference }: { reference: EditorialReference }) {
           <img
             src={reference.thumbnailUrl}
             alt=""
-            className="h-[104px] w-[68px] shrink-0 rounded-[2px] object-cover ring-1 ring-neutral-300 dark:ring-neutral-700"
+            className="h-[104px] w-[68px] shrink-0 rounded-sm object-cover ring-1 ring-neutral-300 dark:ring-neutral-700"
           />
         ) : null}
 
@@ -287,7 +287,7 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
               desktop so it breaks the masthead rule instead of sitting
               politely under it. */}
           <div className="lg:col-span-6 lg:-mt-9">
-            <div className="plate mx-auto w-fit rounded-[3px] lg:ml-0 lg:mr-auto bg-[#08090b] p-2 shadow-2xl ring-1 ring-neutral-300 dark:ring-neutral-800">
+            <div className="plate mx-auto w-fit rounded-sm lg:ml-0 lg:mr-auto bg-[#08090b] p-2 shadow-2xl ring-1 ring-neutral-300 dark:ring-neutral-800">
               {data.videoUrl ? (
                 // eslint-disable-next-line jsx-a11y/media-has-caption
                 <video
@@ -296,7 +296,7 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
                   preload="metadata"
                   poster={data.thumbnailUrl ?? undefined}
                   src={data.videoUrl}
-                  className="block h-[min(58vh,620px)] w-auto max-w-full rounded-[2px] lg:h-[min(76vh,780px)]"
+                  className="block h-[min(58vh,620px)] w-auto max-w-full rounded-sm lg:h-[min(76vh,780px)]"
                 />
               ) : (
                 <div className="flex h-[min(60vh,560px)] w-[min(84vw,320px)] flex-col items-center justify-center px-6 text-center">
@@ -383,7 +383,7 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
                     {data.hashtags.map((tag) => (
                       <li
                         key={tag}
-                        className="rounded-[2px] bg-neutral-900/[0.06] px-2 py-1 font-mono text-[13px] text-neutral-800 dark:bg-neutral-100/[0.08] dark:text-neutral-200"
+                        className="rounded-sm bg-neutral-900/[0.06] px-2 py-1 font-mono text-[13px] text-neutral-800 dark:bg-neutral-100/[0.08] dark:text-neutral-200"
                       >
                         {tag}
                       </li>
@@ -437,7 +437,7 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
                     rows={3}
                     placeholder="What would you change, or what worked?"
                     aria-label="Note for the creator, optional"
-                    className="mt-3 w-full max-w-md rounded-[2px] border border-neutral-700 bg-transparent p-3 text-[15px] text-[#f3f2ef] placeholder:text-neutral-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed] dark:border-neutral-400 dark:text-[#0b0c0e] dark:placeholder:text-neutral-500"
+                    className="mt-3 w-full max-w-md rounded-sm border border-neutral-700 bg-transparent p-3 text-[15px] text-[#f3f2ef] placeholder:text-neutral-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed] dark:border-neutral-400 dark:text-[#0b0c0e] dark:placeholder:text-neutral-500"
                   />
                 </details>
               </div>
@@ -448,14 +448,14 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
                 <button
                   type="button"
                   onClick={() => setDecided("DENIED")}
-                  className="flex-none rounded-[2px] border border-neutral-500 px-6 py-3.5 font-mono text-[12px] uppercase tracking-[0.18em] transition-opacity hover:opacity-70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed] dark:border-neutral-500"
+                  className="flex-none rounded-sm border border-neutral-500 px-6 py-3.5 font-mono text-[12px] uppercase tracking-[0.18em] transition-opacity hover:opacity-70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed] dark:border-neutral-500"
                 >
                   Deny
                 </button>
                 <button
                   type="button"
                   onClick={() => setDecided("APPROVED")}
-                  className="flex-1 rounded-[2px] bg-[#0a66ed] px-7 py-3.5 font-mono text-[12px] uppercase tracking-[0.18em] text-white transition-transform hover:scale-[1.015] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed] lg:flex-none"
+                  className="flex-1 rounded-sm bg-[#0a66ed] px-7 py-3.5 font-mono text-[12px] uppercase tracking-[0.18em] text-white transition-transform hover:scale-[1.015] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed] lg:flex-none"
                 >
                   Approve for publishing
                 </button>

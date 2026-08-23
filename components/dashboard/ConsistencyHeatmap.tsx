@@ -492,7 +492,7 @@ export function ConsistencyHeatmap() {
                       return (
                         <div
                           key={cellKey}
-                          className="rounded-[3px]"
+                          className="rounded-sm"
                         />
                       );
                     }
@@ -501,7 +501,7 @@ export function ConsistencyHeatmap() {
                       <div
                         key={cellKey}
                         title={title}
-                        className={`rounded-[3px] transition-transform hover:scale-125 cursor-default ${intensityClass(day.count)}`}
+                        className={`rounded-sm transition-transform hover:scale-125 cursor-default ${intensityClass(day.count)}`}
                       />
                     );
                   }),
