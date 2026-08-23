@@ -2,7 +2,14 @@
 import { describe, expect, it } from "vitest"
 import { render, screen } from "@testing-library/react"
 
-import { FLOOR, signal, TechnoScanLoader } from "@/components/shadcn/techno-scan-loader"
+import {
+  crest,
+  CRESTS,
+  FLOOR,
+  signal,
+  TechnoScanLoader,
+  travel,
+} from "@/components/shadcn/techno-scan-loader"
 
 /**
  * The wave packet is baked into a CSS keyframe at module load, so if signal()
@@ -60,5 +67,54 @@ describe("TechnoScanLoader API", () => {
     expect(container.querySelector("style")?.textContent).toContain(
       "@media (prefers-reduced-motion: reduce)"
     )
+  })
+})
+
+/**
+ * Gauntlet round 2 pinned the travelling front. The failure these guard against
+ * is silent: if the radius stops moving the mark still renders, still animates
+ * opacity, and still looks broadly right in a static screenshot — it just goes
+ * back to being a brightness chase over fixed geometry, which is the exact
+ * defect three critics independently named.
+ */
+describe("techno-scan travelling front", () => {
+  it("is a packet, not a band: outside its travel window the front does not exist", () => {
+    expect(crest(-0.01)).toBe(0)
+    expect(crest(0)).toBe(0)
+    expect(crest(1)).toBe(0)
+    expect(crest(1.5)).toBe(0)
+    expect(crest(0.5)).toBeGreaterThan(0.3)
+  })
+
+  it("loses amplitude as it spreads, so the front dies outward", () => {
+    expect(crest(0.75)).toBeLessThan(crest(0.35))
+  })
+
+  it("never leaves a dead beat: some front is always visibly in flight", () => {
+    // This is what CRESTS is tuned for. At 2 fronts the worst phase falls to
+    // 0.119 and the mark visibly stalls at the handover.
+    let dimmest = 1
+    for (let u = 0; u < 1; u += 0.002) {
+      let brightest = 0
+      for (let k = 0; k < CRESTS; k++) brightest = Math.max(brightest, crest(travel(u + k / CRESTS)))
+      dimmest = Math.min(dimmest, brightest)
+    }
+    expect(dimmest).toBeGreaterThan(0.5)
+  })
+
+  it("ships a radius keyframe, so the wave travels instead of only brightening", () => {
+    const { container } = render(<TechnoScanLoader />)
+    const css = container.querySelector("style")?.textContent ?? ""
+    expect(css).toContain("@keyframes ts-crest-r")
+    // born at the emitter (a per-element custom property) and dying at the rim
+    expect(css).toContain("scale(var(--ts-r0))")
+    expect(css).toContain("scale(1)")
+  })
+
+  it("renders one element per front, each with its own birth radius", () => {
+    render(<TechnoScanLoader size={18} hideLabel />)
+    const fronts = screen.getAllByTestId("ripple-front")
+    expect(fronts).toHaveLength(CRESTS)
+    for (const f of fronts) expect(f.style.getPropertyValue("--ts-r0")).not.toBe("")
   })
 })

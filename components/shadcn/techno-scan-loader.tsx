@@ -13,6 +13,35 @@ import { cn } from "@/lib/utils"
  * from a centre node and propagates outward THROUGH the lattice at constant
  * speed, lighting each ring as its crest arrives.
  *
+ * ── Gauntlet round 2: the crest is now a real travelling front ──────────────
+ *
+ * Three critics, judging through different lenses, named one defect in three
+ * vocabularies: the lattice was pre-drawn, so nothing's RADIUS ever changed —
+ * the wave only illuminated geometry that was already there. The mark read as
+ * a dartboard with a brightness chase rather than as water, it had dead beats
+ * where no ring was lit, and at 12-16px (where most call sites live) a lattice
+ * of only two rings reduced the whole animation to a two-state blink.
+ *
+ * Those are one defect, not three. A brightness chase quantised to lattice
+ * positions has exactly as many states as there are rings, so at two rings it
+ * stops reading as motion at all. The fix is therefore also one: give the wave
+ * a CONTINUOUS radius of its own.
+ *
+ * So a crest front is now born at the emitter node and expands smoothly to the
+ * rim, thinning and dying as it goes — it is created out of nothing, exactly
+ * as a ring in RippleField is created by a drop rather than lit up in place.
+ * Its radius is not snapped to the lattice; it travels BETWEEN lattice rings,
+ * so the motion is continuous at every size, including sizes whose lattice has
+ * collapsed to two rings.
+ *
+ * The lattice keeps its job and its identity: each ring still brightens as the
+ * front crosses it, and because both are driven by the same distance-over-
+ * speed timing, the ring that lights is always the ring the crest is passing.
+ * That coherence is the point — a detector array responding to a passing front
+ * is an instrument, which is the one word ("techno") this mark owns. Several
+ * fronts are in flight at any moment (see CRESTS) so there is never a beat
+ * where the mark sits still and dim.
+ *
  * Where the physics comes from: components/auth/RippleField.tsx, which the
  * owner likes and which is the bar. Three of its properties are load bearing
  * and are reproduced here exactly:
@@ -34,12 +63,15 @@ import { cn } from "@/lib/utils"
  * constant, the lattice is evenly spaced and nothing is random. Exactness is
  * the "techno" in techno scan.
  *
- * Cost: zero JavaScript frames. Every ring is one element animating opacity
- * only, off one shared keyframe, differing solely by animation-delay (a pure
- * travelling wave is the same waveform delayed by distance over speed) and by
- * a static border colour carrying its 1/sqrt(r) amplitude. Opacity animations
- * run on the compositor, so main thread cost per frame is nil, there is no
- * rAF loop to stop, and an off-screen or hidden loader produces no paint.
+ * Cost: zero JavaScript frames. Every lattice ring is one element animating
+ * opacity only, off one shared keyframe, differing solely by animation-delay
+ * (a pure travelling wave is the same waveform delayed by distance over speed)
+ * and by a static border colour carrying its 1/sqrt(r) amplitude. Each crest
+ * front animates opacity plus transform, also off shared keyframes; its size
+ * enters only through the custom property --ts-r0, so no keyframe has to be
+ * regenerated per size. Opacity and transform are the two properties that run
+ * entirely on the compositor, so main thread cost per frame is still nil,
+ * there is no rAF loop to stop, and a hidden loader produces no paint.
  *
  * prefers-reduced-motion: the CSS below kills the animation, and each ring
  * falls back to its inline opacity, which is one frozen instant of a real
@@ -78,6 +110,32 @@ const ARRIVE_FRAC = 0.16
 const PEAK = 0.9
 /** Phase of the still frame used under prefers-reduced-motion. */
 const STILL_U = 0.53
+/** Radial fade-in of a newborn front, as a fraction of its travel. Short: a
+ *  drop's ring appears abruptly, it does not swell into being. */
+const BIRTH_FRAC = 0.1
+/** Radial fade-out as the front dissipates into the rim. Long, so the wave
+ *  dies by spreading rather than by being switched off at the edge. */
+const DEATH_FRAC = 0.34
+/**
+ * Fronts in flight at once, evenly spaced around the loop.
+ *
+ * A single front crosses in CROSS_FRAC (0.55) of the cycle, leaving a 45%
+ * interval with nothing travelling — the "dead beat" where the old mark sat
+ * static and dim. Two fronts cover the cycle in the sense that one always
+ * EXISTS, but not in the sense that one is always VISIBLE: at the handover the
+ * outgoing front is deep in its death fade and the incoming one has barely
+ * been born, so the dimmest beat still fell to 0.119 ink.
+ *
+ * Measured over the loop, the brightest front at the worst phase is:
+ *
+ *     2 fronts -> 0.119     3 fronts -> 0.552     4 fronts -> 0.612
+ *
+ * Three is the knee: it lifts the dimmest beat 4.6x, and it does NOT make the
+ * mark busier, because at most two fronts are ever visible at once at either
+ * count. A fourth buys 0.06 and costs another element on every one of the
+ * call sites this loader serves.
+ */
+export const CRESTS = 3
 
 /** One wave packet sampled at time offset x (ms) from its own crest. */
 function pulse(x: number): number {
@@ -103,6 +161,30 @@ function wrap01(u: number): number {
   return u - Math.floor(u)
 }
 
+/**
+ * Travel progress of a crest front at cycle phase u: 0 at the emitter node,
+ * 1 at the rim. Outside [0,1] the front does not exist yet, or no longer does.
+ * Linear in time because the wave speed is constant — that is the physics, and
+ * it is also why the radius keyframe needs only its two endpoints.
+ */
+export function travel(u: number): number {
+  return (wrap01(u) - ARRIVE_FRAC) / CROSS_FRAC
+}
+
+/**
+ * Ink of a crest front at travel progress p. Geometric spreading (1/sqrt(r),
+ * the same law the lattice uses) times a short birth ramp and a long death
+ * fade. Returning exactly 0 outside the window is what makes this a wave
+ * PACKET rather than a rotating band: between packets there is nothing there.
+ */
+export function crest(p: number): number {
+  if (p <= 0 || p >= 1) return 0
+  const spread = 1 / Math.sqrt(1 + 2.2 * p)
+  const birth = Math.min(1, p / BIRTH_FRAC)
+  const death = Math.min(1, (1 - p) / DEATH_FRAC)
+  return PEAK * spread * birth * death
+}
+
 /* The keyframe is generated once, at module load, from signal() above — the
  * physics is real, it is simply baked so the browser can run it without us. */
 const WAVE_KEYFRAMES = (() => {
@@ -113,8 +195,30 @@ const WAVE_KEYFRAMES = (() => {
   return `@keyframes ts-wave{${stops.join("")}}`
 })()
 
+/* The travelling front. Two keyframes, both size-independent:
+ *  - ts-crest-o carries the amplitude envelope, sampled from crest() above.
+ *  - ts-crest-r carries the radius. It needs only its two endpoints because a
+ *    constant wave speed is linear in time; the element's own birth radius
+ *    arrives as the custom property --ts-r0, which is why one shared keyframe
+ *    serves every size. Outside the travel window the radius is held rather
+ *    than reset, and opacity is 0 there, so nothing is drawn mid-rewind. */
+const CREST_KEYFRAMES = (() => {
+  const stops: string[] = []
+  for (let p = 0; p <= 100; p += 2) {
+    stops.push(`${p}%{opacity:${crest(travel(p / 100)).toFixed(3)}}`)
+  }
+  const born = (ARRIVE_FRAC * 100).toFixed(1)
+  const died = ((ARRIVE_FRAC + CROSS_FRAC) * 100).toFixed(1)
+  return (
+    `@keyframes ts-crest-o{${stops.join("")}}` +
+    `@keyframes ts-crest-r{0%,${born}%{transform:scale(var(--ts-r0))}` +
+    `${died}%,100%{transform:scale(1)}}`
+  )
+})()
+
 const STYLES = `
 ${WAVE_KEYFRAMES}
+${CREST_KEYFRAMES}
 @keyframes ts-appear{from{opacity:0}to{opacity:1}}
 .ts-node{
   animation-name:ts-wave;
@@ -123,8 +227,16 @@ ${WAVE_KEYFRAMES}
   animation-iteration-count:infinite;
   will-change:opacity;
 }
+.ts-crest{
+  animation-name:ts-crest-r,ts-crest-o;
+  animation-duration:${LOOP_MS}ms,${LOOP_MS}ms;
+  animation-timing-function:linear,linear;
+  animation-iteration-count:infinite,infinite;
+  will-change:transform,opacity;
+}
 @media (prefers-reduced-motion: reduce){
   .ts-node{animation:none !important;will-change:auto;}
+  .ts-crest{animation:none !important;will-change:auto;}
   .ts-appear{animation:none !important;}
 }
 `
@@ -198,6 +310,28 @@ function ScanMark({
   const nodeDelay = `${((-0.3 * CROSS_FRAC - 1) * LOOP_MS).toFixed(0)}ms`
   const nodeStill = signal(wrap01(STILL_U + 0.3 * CROSS_FRAC)).toFixed(3)
 
+  // The travelling fronts. Each is a full-size ring scaled down to the emitter
+  // at birth, so the wave is CREATED at the drop and grows out of nothing
+  // rather than being lit up in place. Because scale is continuous, the motion
+  // survives at sizes whose lattice has collapsed to two rings.
+  const r0 = node / size
+  // A scaled element scales its border too, so the base is set for the stroke
+  // to read as a hairline around mid-travel; the front therefore broadens
+  // slightly as it dies, which is how a real crest dissipates.
+  const crestStroke = Math.max(1, stroke * 1.4)
+  const fronts = Array.from({ length: CRESTS }, (_, i) => {
+    const offset = i / CRESTS
+    const p = travel(STILL_U + offset)
+    return {
+      i,
+      // Negative delay starts this front already advanced, so the fronts are
+      // evenly spread around the loop and one is always in flight.
+      delay: `${(-offset * LOOP_MS).toFixed(0)}ms`,
+      stillInk: crest(p).toFixed(3),
+      stillScale: (p > 0 && p < 1 ? r0 + (1 - r0) * p : 1).toFixed(4),
+    }
+  })
+
   return (
     <span
       data-testid={reduced ? "ripple-still" : "ripple-scan"}
@@ -220,6 +354,29 @@ function ScanMark({
             animationDelay: r.delay,
             opacity: Number(r.still),
           }}
+        />
+      ))}
+      {fronts.map((f) => (
+        <span
+          key={`front-${f.i}`}
+          data-testid="ripple-front"
+          data-front-index={f.i}
+          className="ts-crest absolute rounded-full"
+          style={
+            {
+              width: "100%",
+              height: "100%",
+              borderWidth: crestStroke,
+              borderStyle: "solid",
+              // Full-strength ink: the amplitude envelope is carried by the
+              // opacity keyframe, so the front can actually reach PEAK.
+              borderColor: colorVar,
+              "--ts-r0": r0.toFixed(4),
+              animationDelay: `${f.delay},${f.delay}`,
+              opacity: Number(f.stillInk),
+              transform: `scale(${f.stillScale})`,
+            } as React.CSSProperties
+          }
         />
       ))}
       <span
