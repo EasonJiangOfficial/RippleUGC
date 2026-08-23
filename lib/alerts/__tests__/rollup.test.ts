@@ -156,7 +156,8 @@ describe("runAlertRollup — per-alert failure isolation", () => {
       alert({ fingerprint: "ok-after", occurrenceCount: 4, lastRolledCount: 1 }),
     ]);
     // Only the middle alert's transaction blows up.
-    mockTx.mockImplementation(async (ops: unknown[]) => {
+    mockTx.mockImplementation(async (...args: unknown[]) => {
+      const ops = args[0];
       const upsertArg = mockUpsert.mock.calls.at(-1)?.[0];
       if (upsertArg?.where?.hourBucket_fingerprint?.fingerprint === "times-out") {
         throw timeout();
@@ -206,7 +207,7 @@ describe("runAlertRollup — per-alert failure isolation", () => {
     mockFindMany.mockResolvedValue([
       alert({ fingerprint: "h1", occurrenceCount: 8, lastRolledCount: 5 }),
     ]);
-    mockTx.mockImplementation(async (ops: unknown[]) => ops);
+    mockTx.mockImplementation(async (...args: unknown[]) => args[0]);
     const r = await runAlertRollup(NOW);
     expect(r.failed).toBe(0);
     expect(r.rolled).toBe(1);
