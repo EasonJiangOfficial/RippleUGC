@@ -7,16 +7,16 @@ import {
   CRESTS,
   FLOOR,
   signal,
-  TechnoScanLoader,
+  RippleLoader,
   travel,
-} from "@/components/shadcn/techno-scan-loader"
+} from "@/components/shadcn/ripple-loader"
 
 /**
  * The wave packet is baked into a CSS keyframe at module load, so if signal()
  * drifts the animation silently changes shape with nothing else to catch it.
  * These four assertions pin the properties the design actually depends on.
  */
-describe("techno-scan wave packet", () => {
+describe("RippleLoader wave packet", () => {
   it("peaks at full brightness where the crest arrives", () => {
     expect(signal(0.16)).toBeCloseTo(1, 3)
   })
@@ -41,29 +41,29 @@ describe("techno-scan wave packet", () => {
   })
 })
 
-describe("TechnoScanLoader API", () => {
+describe("RippleLoader — public API surface", () => {
   it("defaults to an inline LOADING status", () => {
-    render(<TechnoScanLoader />)
+    render(<RippleLoader />)
     expect(screen.getByTestId("ripple-loader")).toHaveAttribute("data-variant", "inline")
     expect(screen.getByRole("status")).toHaveAttribute("aria-label", "LOADING")
   })
 
   it("hideLabel makes it decorative so it cannot poison a button's accessible name", () => {
-    render(<TechnoScanLoader hideLabel />)
+    render(<RippleLoader hideLabel />)
     expect(screen.getByTestId("ripple-loader")).toHaveAttribute("aria-hidden", "true")
     expect(screen.queryByRole("status")).toBeNull()
   })
 
   it("size changes the real layout box and the lattice resolution", () => {
-    const { rerender } = render(<TechnoScanLoader size={18} hideLabel />)
+    const { rerender } = render(<RippleLoader size={18} hideLabel />)
     expect(screen.getAllByTestId("ripple-crest")).toHaveLength(3)
-    rerender(<TechnoScanLoader size={96} hideLabel />)
+    rerender(<RippleLoader size={96} hideLabel />)
     expect(screen.getAllByTestId("ripple-crest")).toHaveLength(9)
     expect(screen.getByTestId("ripple-scan")).toHaveStyle({ width: "96px", height: "96px" })
   })
 
   it("ships the reduced-motion guard in the markup, not only in JS", () => {
-    const { container } = render(<TechnoScanLoader />)
+    const { container } = render(<RippleLoader />)
     expect(container.querySelector("style")?.textContent).toContain(
       "@media (prefers-reduced-motion: reduce)"
     )
@@ -77,7 +77,7 @@ describe("TechnoScanLoader API", () => {
  * back to being a brightness chase over fixed geometry, which is the exact
  * defect three critics independently named.
  */
-describe("techno-scan travelling front", () => {
+describe("RippleLoader travelling front", () => {
   it("is a packet, not a band: outside its travel window the front does not exist", () => {
     expect(crest(-0.01)).toBe(0)
     expect(crest(0)).toBe(0)
@@ -103,7 +103,7 @@ describe("techno-scan travelling front", () => {
   })
 
   it("ships a radius keyframe, so the wave travels instead of only brightening", () => {
-    const { container } = render(<TechnoScanLoader />)
+    const { container } = render(<RippleLoader />)
     const css = container.querySelector("style")?.textContent ?? ""
     expect(css).toContain("@keyframes ts-crest-r")
     // born at the emitter (a per-element custom property) and dying at the rim
@@ -112,7 +112,7 @@ describe("techno-scan travelling front", () => {
   })
 
   it("renders one element per front, each with its own birth radius", () => {
-    render(<TechnoScanLoader size={18} hideLabel />)
+    render(<RippleLoader size={18} hideLabel />)
     const fronts = screen.getAllByTestId("ripple-front")
     expect(fronts).toHaveLength(CRESTS)
     for (const f of fronts) expect(f.style.getPropertyValue("--ts-r0")).not.toBe("")

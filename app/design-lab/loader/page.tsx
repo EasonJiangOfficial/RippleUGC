@@ -4,8 +4,6 @@ import { useEffect, useState } from "react"
 
 import { RippleLoader } from "@/components/shadcn/ripple-loader"
 import { SingleRippleDecay } from "@/components/shadcn/single-ripple-decay"
-// gauntlet candidate: techno-scan (self-contained block below, additive)
-import { TechnoScanLoader } from "@/components/shadcn/techno-scan-loader"
 import { WaveInterferenceLoader } from "@/components/shadcn/wave-interference-loader"
 
 /**
@@ -124,35 +122,36 @@ export default function LoaderPreviewPage() {
         className="relative z-[60] w-full bg-[var(--background)] px-8 py-10 text-[color:var(--foreground)]"
       >
         <h2 className="mb-1 text-sm font-medium uppercase tracking-[0.18em] text-muted-foreground">
-          Candidate: techno scan
+          Techno scan (SHIPPED)
         </h2>
         <p className="mb-8 max-w-xl text-xs text-muted-foreground">
           One emitter node, one lattice of detector rings, one wave packet
           crossing it at constant speed. Cosine carrier, so rings go dark
-          between crests.
+          between crests. This won the round and IS RippleLoader now, so the
+          block below renders the real shipped component, not a copy.
         </p>
 
         <div className="flex flex-wrap items-end gap-10">
           {[12, 14, 18, 24, 32, 48, 64].map((s) => (
             <div key={s} className="flex flex-col items-center gap-3">
-              <TechnoScanLoader size={s} hideLabel />
+              <RippleLoader size={s} hideLabel />
               <span className="text-[10px] tabular-nums text-muted-foreground">{s}px</span>
             </div>
           ))}
         </div>
 
         <div className="mt-10 flex flex-wrap items-center gap-8">
-          <TechnoScanLoader size={18} />
-          <TechnoScanLoader size={24} label="SAVING" />
+          <RippleLoader size={18} />
+          <RippleLoader size={24} label="SAVING" />
           <button
             type="button"
             className="inline-flex items-center gap-2 rounded-[8px] bg-[var(--color-primary)] px-3 py-2 text-[13px] font-medium text-[color:var(--color-primary-foreground)]"
           >
-            <TechnoScanLoader size={14} color="current" hideLabel />
+            <RippleLoader size={14} color="current" hideLabel />
             On a filled button
           </button>
           <span className="inline-flex items-center gap-2 rounded-[8px] border border-[var(--glass-border)] px-3 py-2 text-[13px]">
-            <TechnoScanLoader size={14} color="current" hideLabel />
+            <RippleLoader size={14} color="current" hideLabel />
             currentColor on surface
           </span>
         </div>
@@ -161,7 +160,7 @@ export default function LoaderPreviewPage() {
           data-testid="techno-scan-panel"
           className="relative mt-10 h-[320px] w-full overflow-hidden rounded-[12px] border border-[var(--glass-border)]"
         >
-          <TechnoScanLoader variant="drop" className="absolute" />
+          <RippleLoader variant="drop" className="absolute" />
         </div>
       </section>
 
