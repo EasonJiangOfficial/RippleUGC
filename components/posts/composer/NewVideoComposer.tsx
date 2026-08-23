@@ -1872,13 +1872,30 @@ export function NewVideoComposer({
         }
       }
 
+      /**
+       * ⚠️ AN UPLOAD FAILURE IS CARRIED, NEVER RETURNED — the same contract the
+       * reference above already runs under, and for the same reason.
+       *
+       * Returning here USED TO SKIP THE CAPTION PATCH BELOW. The creator typed
+       * a caption, one clip failed, and their text was destroyed — with nothing
+       * on screen naming it, because the message they got was about the upload.
+       * The row is already committed and cannot be rolled back from here (see
+       * this function's header), and the caption is the only part of the item
+       * that exists nowhere but this component's state, so it is SAVED and the
+       * upload failure is reported as a sentence.
+       *
+       * The loop still STOPS at the first failure: the usual cause is a cap
+       * refusal or a dead connection, both of which apply to every file behind
+       * it (the same reasoning as ClipsHandoffPanel's `break`), and a video
+       * with a missing clip is incomplete however many of the rest landed.
+       */
+      let uploadFailure: string | null = null;
       for (const file of item.files) {
         try {
           await uploadEditAssetFile(id, file);
         } catch {
-          return landed(
-            `${file.name} did not upload, so this one was not sent. Open the video to add it.`,
-          );
+          uploadFailure = `${file.name} did not upload, so this one was not sent. Open the video to add it.`;
+          break;
         }
       }
 
@@ -1930,6 +1947,11 @@ export function NewVideoComposer({
       // creator switched auto editing OFF, which is the whole meaning of that
       // toggle: the clips above ARE already uploaded and attached to this
       // planned video, and only this last request is skipped.
+      // ⛳ NO HAND-OFF ON INCOMPLETE MATERIAL. This is what the old early
+      // return was really protecting, kept — an editor must never be sent a
+      // video whose clips are missing. The upload sentence wins over the
+      // reference one: a video that was not sent is the bigger fact.
+      if (uploadFailure) return landed(uploadFailure);
       if (!batchHandsOff) return landed(softFailure ?? undefined);
       /**
        * ⛳ NO CLIPS, NO HAND-OFF. Since the material step became optional a

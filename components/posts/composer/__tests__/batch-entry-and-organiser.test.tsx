@@ -666,6 +666,110 @@ describe("the clips step: the toggle, the editor, and what OFF keeps", () => {
 
 // ═══════════════════════════════════════════════════════════════════════════
 /**
+ * ⛳ A FAILED CLIP UPLOAD MAY NOT DESTROY THE CAPTION.
+ *
+ * `runPlanItem` uploads the clips and THEN PATCHes the caption, the hashtags
+ * and the accounts onto the row. A `return` inside the upload loop therefore
+ * skipped the PATCH entirely: the creator wrote a caption, one clip failed,
+ * and the text they typed was gone. What they saw was an upload problem —
+ * nothing named the caption, so nothing told them to type it again.
+ *
+ * ─── THE RULING: the caption is SAVED, not rolled back ──────────────────────
+ * Both are defensible in the abstract; here only one is available. The planner
+ * row is already committed by the time any clip is uploaded, and this function
+ * contractually never returns `failed` after that point (a second `failed`
+ * mints a duplicate row for the same clips — see `runPlanItem`'s header). So
+ * "roll the whole item back" is not a thing this seam can do. The caption is
+ * also the ONLY part of the item that exists nowhere else: the clips are still
+ * on disk and the row is in the planner, but the typed text is in this
+ * component's state and nothing else. It is saved, and the failure is reported
+ * as the sentence on the results screen.
+ *
+ * The hand-off is still skipped — a video whose clips are incomplete must not
+ * be sent to an editor — which is what the early `return` was really for.
+ */
+describe("a clip that fails to upload", () => {
+  it("still saves the caption, and says the clip did not go", async () => {
+    const user = userEvent.setup();
+    await toClips(user);
+    fireEvent.change(screen.getByTestId("batch-organise-input"), {
+      target: { files: [videoFile("a.mp4")] },
+    });
+    fireEvent.change(screen.getByTestId("batch-assign-staged-1"), {
+      target: { value: "video-1" },
+    });
+    await user.click(advance()); // -> reference
+    await pickReferenceFor(user, "video-1");
+    await user.click(advance()); // -> caption
+    await user.type(screen.getByLabelText("Caption"), "day 3 of my glow routine");
+    await user.click(advance()); // -> platforms
+    await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
+    await user.click(advance()); // -> schedule
+
+    uploadEditAssetFile.mockRejectedValueOnce(new Error("network died"));
+    await user.click(advance()); // submit
+    await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());
+
+    // ⛳ THE CAPTION REACHED THE SERVER. This is the whole test.
+    const captions = patchBodies()
+      .map((b) => b.description)
+      .filter(Boolean);
+    expect(captions).toEqual(["day 3 of my glow routine"]);
+    expect(patchBodies().find((b) => b.description)).toMatchObject({
+      description: "day 3 of my glow routine",
+      hashtags: "#glow",
+      postToAccountIds: ["acc-tiktok"],
+    });
+
+    // ⛳ AND THE CLIP FAILURE IS STILL REPORTED, BY NAME.
+    expect(document.body.textContent).toContain("a.mp4");
+
+    // ⛳ AND NOTHING WAS HANDED TO THE EDITOR — incomplete material must not
+    // reach one, which is what the early return was protecting.
+    expect(
+      fetchMock.mock.calls.filter((c) =>
+        String((c[1] as RequestInit)?.body ?? "").includes("HAND_OFF"),
+      ),
+    ).toHaveLength(0);
+  });
+
+  /**
+   * The sibling case: several clips, the FIRST fails. The loop must not carry
+   * on uploading into a video that is already incomplete, and the caption must
+   * still land.
+   */
+  it("stops after the first failure and still saves the caption", async () => {
+    const user = userEvent.setup();
+    await toClips(user);
+    fireEvent.change(screen.getByTestId("batch-organise-input"), {
+      target: { files: [videoFile("a.mp4"), videoFile("b.mp4")] },
+    });
+    fireEvent.change(screen.getByTestId("batch-assign-staged-1"), {
+      target: { value: "video-1" },
+    });
+    fireEvent.change(screen.getByTestId("batch-assign-staged-2"), {
+      target: { value: "video-1" },
+    });
+    await user.click(advance()); // -> reference
+    await pickReferenceFor(user, "video-1");
+    await user.click(advance()); // -> caption
+    await user.type(screen.getByLabelText("Caption"), "two clips one caption");
+    await user.click(advance()); // -> platforms
+    await user.click(advance()); // -> schedule
+
+    uploadEditAssetFile.mockRejectedValueOnce(new Error("network died"));
+    await user.click(advance()); // submit
+    await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());
+
+    expect(uploadEditAssetFile).toHaveBeenCalledTimes(1);
+    expect(patchBodies().map((b) => b.description).filter(Boolean)).toEqual([
+      "two clips one caption",
+    ]);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
  * ⛳ A REFERENCE IS REQUIRED ONLY FOR A VIDEO GOING TO AN EDITOR, and the rule
  * is PER VIDEO — a mixed batch is legitimate and only the hand-offs are held.
  */
