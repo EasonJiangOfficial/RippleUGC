@@ -665,6 +665,21 @@ interface ProposeToolContext {
    * {@link listRemovableRows}, which is the ONLY place the removal line lives.
    */
   plannerRows: RemovablePlannerRow[];
+  /**
+   * The deal the ROUTE already resolved from the question (`resolveAskCampaign`
+   * → `matchAskCampaign`), carried here on `AskRetrievalContext.campaignName`.
+   * Null when the question named none.
+   *
+   * ⛳ THIS IS THE DEFAULT, NOT AN OVERRIDE — the model's own `campaignName`
+   * still wins when it sends one. It exists because the answer and the write
+   * used to disagree: retrieval narrowed to "Phrasly", the model told the
+   * creator so, and then omitted `campaignName` from its tool call, so the six
+   * rows landed with no deal. Both now read the same value.
+   *
+   * It is still resolved to an id by the SAME owner-scoped name lookup below,
+   * so this cannot attach a deal the caller does not own.
+   */
+  campaignName: string | null;
 }
 
 /**
@@ -862,7 +877,10 @@ export async function executeProposeTool(
   const requestedCampaign =
     typeof args.campaignName === "string" && args.campaignName.trim().length > 0
       ? args.campaignName.trim()
-      : null;
+      : // ⛳ NEVER A GUESS. `ctx.campaignName` is null unless the QUESTION named
+        // a deal the caller owns, so a question naming none still plans rows
+        // with none — exactly as before.
+        ctx.campaignName;
   let campaignId: string | null = null;
   if (requestedCampaign) {
     const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
@@ -1502,6 +1520,7 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
             citations: askCitations,
             links: videoResolution.items,
             plannerRows,
+            campaignName: context.campaignName ?? null,
           }
         : null;
 

@@ -626,6 +626,23 @@ export interface AskRetrievalContext {
    * reads as the pre-change behaviour ("not widened"); treat it as a boolean.
    */
   widened: boolean;
+  /**
+   * The campaign this retrieval was narrowed to, EXACTLY as it is named in the
+   * caller's own `Campaign.name` — or null when the question named none.
+   *
+   * ⛳ THE SAME VALUE THE ANSWER PROSE USES. `scopeNote` already tells the model
+   * "restricted to your Phrasly deal", and the model then says so to the
+   * creator. Before this existed the resolved campaign died inside
+   * `app/api/inspiration/ask/route.ts` and never reached the worker, so
+   * `propose_planner_rows` could only attach a deal when the MODEL chose to
+   * repeat the name back in its tool arguments. It usually did not, and the
+   * rows landed with no deal under an answer that had just promised one. The
+   * claim and the write now come from one value.
+   *
+   * Optional on the wire because a job enqueued before this shipped won't
+   * carry it; absent reads as "no campaign", which is the old behaviour.
+   */
+  campaignName?: string | null;
 }
 
 /**
@@ -1848,6 +1865,7 @@ export async function retrieveAskContext(
       // `corpusEmpty` flag (app/api/inspiration/ask/route.ts) is what routes
       // this case to the web tier.
       widened: false,
+      campaignName: filters.campaignName ?? null,
     };
   }
 
@@ -1897,6 +1915,7 @@ export async function retrieveAskContext(
     intent,
     scopeNote,
     widened,
+    campaignName: filters.campaignName ?? null,
   };
 }
 
