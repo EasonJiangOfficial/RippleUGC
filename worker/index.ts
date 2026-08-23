@@ -3559,9 +3559,9 @@ if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
     try {
       const { runAlertRollup } = await import("@/lib/alerts/rollup");
       const r = await runAlertRollup();
-      if (r.rolled > 0 || r.baselined > 0) {
+      if (r.rolled > 0 || r.baselined > 0 || r.failed > 0) {
         console.log(
-          `[cron] Alert rollup: ${r.rolled} rolled (+${r.addedOccurrences} occ), ${r.baselined} baselined, ${r.scanned} scanned`,
+          `[cron] Alert rollup: ${r.rolled} rolled (+${r.addedOccurrences} occ), ${r.baselined} baselined, ${r.failed} skipped, ${r.scanned} scanned`,
         );
       }
     } catch (err) {

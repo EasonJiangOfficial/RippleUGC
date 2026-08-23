@@ -2058,7 +2058,7 @@ export const ASK_EMPTY_CORPUS_NOTE =
  * Context note threaded into the prompt when the route SKIPPED retrieval
  * because the ask was about the pasted links and nothing else — see
  * lib/queue.ts#InspirationAskJobData's `linkOnly` and
- * lib/agent/ripple-agent-route.ts#isLinkOnlyAsk.
+ * lib/agent/ripple-agent-route.ts#referencesSpecificVideos.
  *
  * It exists because `buildAskUserPrompt` renders an empty context as
  * "(no items were retrieved for this question)", which on this path is TRUE
@@ -2073,9 +2073,13 @@ export const ASK_EMPTY_CORPUS_NOTE =
  * FENCES it off because the evidence is complete.
  */
 export const ASK_LINK_ONLY_NOTE =
-  "This question is about the user-provided video(s) below and nothing else, " +
-  "so no corpus retrieval was performed and there are no [N] citations to " +
-  "make. Answer only from the provided transcripts. Do not apologise for a " +
-  "lack of retrieved items, do not compare against trends or other creators, " +
-  "and do not pad the answer with general advice that the transcripts do not " +
-  "support. If the ask is for a transcript, give the transcript.";
+  "This question REFERENCES specific videos, so those videos are the only " +
+  "sources: no corpus retrieval was performed and there are no [N] citations " +
+  "to make. Answer only from the provided transcripts. Do not compare against " +
+  "trends or other creators, do not name or describe any video that is not " +
+  "provided below, and do not pad the answer with general advice the " +
+  "transcripts do not support. If the ask is for a transcript, give the " +
+  "transcript. If the question asks for a comparison the provided videos " +
+  "cannot support, say plainly that the answer is scoped to the videos the " +
+  "user referenced. If a note below says a referenced link could not be " +
+  "processed, SAY SO in the answer and do not answer as if you had read it.";

@@ -484,3 +484,33 @@ describe("redactForAlert — primitive passthrough", () => {
     expect(redactForAlert("hello").truncated).toBe(false);
   });
 });
+
+/**
+ * Regression: a LIVE rotating-proxy credential reached the production alert
+ * table in the clear. `api/reference-attach` echoes the yt-dlp command line
+ * into the alert context, and that command line carries the proxy URL with
+ * inline basic-auth credentials. The redactor covered `mongodb://` and
+ * `postgres://` URLs-with-credentials but had no generic `http(s)://user:pass@`
+ * pattern, so the secret was stored verbatim — and alert contexts are rendered
+ * into admin digest emails, so it left the database too.
+ */
+describe("redactForAlert — inline http(s) basic-auth credentials", () => {
+  it("redacts a proxy URL carrying user:pass@host", () => {
+    const out = redactForAlert({
+      cmd: "yt-dlp --proxy http://someuser:s3cr3tpassw0rd_country-us@geo.example.com:12321 https://www.instagram.com/p/abc",
+    });
+    const s = JSON.stringify(out.value);
+    expect(s).not.toContain("s3cr3tpassw0rd");
+    expect(s).not.toContain("someuser");
+  });
+
+  it("redacts https:// basic-auth too", () => {
+    const out = redactForAlert({ url: "https://admin:hunter2@internal.example.com/x" });
+    expect(JSON.stringify(out.value)).not.toContain("hunter2");
+  });
+
+  it("leaves an ordinary credential-free URL alone", () => {
+    const out = redactForAlert({ url: "https://www.instagram.com/p/abc123" });
+    expect(JSON.stringify(out.value)).toContain("instagram.com/p/abc123");
+  });
+});

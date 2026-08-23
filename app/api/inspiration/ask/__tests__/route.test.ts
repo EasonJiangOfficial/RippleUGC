@@ -9,6 +9,7 @@ const {
   trendAskQueryFindManyMock,
   campaignFindManyMock,
   nicheFindUniqueMock,
+  nicheFindManyMock,
   MissingOpenAIKeyError,
 } = vi.hoisted(() => {
   class MissingOpenAIKeyError extends Error {
@@ -25,6 +26,7 @@ const {
     trendAskQueryFindManyMock: vi.fn(),
     campaignFindManyMock: vi.fn(),
     nicheFindUniqueMock: vi.fn(),
+    nicheFindManyMock: vi.fn(),
     MissingOpenAIKeyError,
   };
 });
@@ -45,7 +47,7 @@ vi.mock("@/lib/prisma", () => ({
     // 2026-07-29: the route now resolves the campaign a question names, so it
     // can scope retrieval to the creators actually attached to that campaign.
     campaign: { findMany: campaignFindManyMock },
-    niche: { findUnique: nicheFindUniqueMock },
+    niche: { findUnique: nicheFindUniqueMock, findMany: nicheFindManyMock },
   },
 }));
 vi.mock("@/lib/queue", () => ({
@@ -97,6 +99,9 @@ beforeEach(() => {
   // Default: the caller has no campaigns, so no campaign scope is resolved.
   campaignFindManyMock.mockResolvedValue([]);
   nicheFindUniqueMock.mockResolvedValue(null);
+  // The prose branch: with no `nicheId` posted, the route reads the (global,
+  // admin-authored) niche list and looks for a name the question mentions.
+  nicheFindManyMock.mockResolvedValue([]);
 });
 
 describe("GET /api/inspiration/ask", () => {
@@ -528,7 +533,7 @@ describe("POST /api/inspiration/ask — campaign scope", () => {
 // retrieval was NEVER ASKED. Asserting the citations alone would still pass if
 // the embedding + pgvector query ran and its result was thrown away, which
 // leaves the 23 seconds and the cost exactly where they were.
-describe("POST /api/inspiration/ask — link-only asks skip retrieval", () => {
+describe("POST /api/inspiration/ask — a reference skips retrieval", () => {
   const IG = "https://www.instagram.com/p/DcUI7_MSZJ0/";
 
   beforeEach(() => {
@@ -602,26 +607,6 @@ describe("POST /api/inspiration/ask — link-only asks skip retrieval", () => {
     expect((await res.json()).citations).toEqual([]);
   });
 
-  it("a COMPARATIVE question with the same link still retrieves", async () => {
-    const res = await POST(
-      makeReq({ question: `how does this compare to what's trending ${IG}` }),
-    );
-
-    expect(res.status).toBe(200);
-    expect(retrieveAskContextMock).toHaveBeenCalledTimes(1);
-    expect(askQueueAddMock.mock.calls[0][1].linkOnly).toBeUndefined();
-    expect((await res.json()).citations).toEqual([citation]);
-  });
-
-  it("an AMBIGUOUS question with a link defaults to retrieval", async () => {
-    // A bare link says nothing about what is wanted. Withholding the corpus
-    // here would be the worse, quieter bug — see isLinkOnlyAsk's docblock.
-    await POST(makeReq({ question: `thoughts on this? ${IG}` }));
-
-    expect(retrieveAskContextMock).toHaveBeenCalledTimes(1);
-    expect(askQueueAddMock.mock.calls[0][1].linkOnly).toBeUndefined();
-  });
-
   it("a question with NO link is completely unchanged", async () => {
     await POST(makeReq({ question: "give me the transcript of this video" }));
 
@@ -656,5 +641,91 @@ describe("the ask route never resolves a pasted link itself", () => {
     ]) {
       expect(source).not.toContain(workerOnly);
     }
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// OWNER REPORT (2026-08-23, the SECOND time): *"i dont think the issue of
+// referncing a specific video in the ripple agent and the corpus still
+// sourcing from other videos is fixed — if I refernce one or a few videos only
+// those videos should load, it shouldnt use and show other videos as sources"*
+//
+// The 2026-08-20 fix scoped retrieval only for an ALLOWLIST of read-the-clip
+// verbs ("transcript", "summarise", "break this down") and let ANY
+// comparative / freshness / corpus word veto the scope. Every other phrasing
+// with a pasted link — "make me a script based on this", "thoughts on this?",
+// a bare link — fell through to full corpus retrieval and cited eight
+// strangers next to the referenced video. That default is the bug, not a
+// safety margin.
+//
+// THE RULE NOW: a question that references specific videos is scoped to
+// exactly those videos. No embedding, no pgvector, no other citations.
+describe("POST /api/inspiration/ask — a referenced video is the ONLY source", () => {
+  const IG = "https://www.instagram.com/p/DcUI7_MSZJ0/";
+  const TT = "https://www.tiktok.com/@someone/video/7412345678901234567";
+
+  beforeEach(() => {
+    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    retrieveAskContextMock.mockResolvedValue({
+      citations: [citation],
+      videoBlocks: ["[1] ..."],
+      contextBlocks: ["[1] ..."],
+    });
+    trendAskQueryCreateMock.mockResolvedValue({ id: "q1", status: "pending" });
+  });
+
+  // The phrasing the owner actually uses. It carries no allowlisted verb, so
+  // the old rule retrieved the whole corpus behind it.
+  it("a non-transcript ask about a pasted video retrieves nothing", async () => {
+    const res = await POST(
+      makeReq({ question: `make me a script based on this video ${IG}` }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(retrieveAskContextMock).not.toHaveBeenCalled();
+    expect(trendAskQueryCreateMock.mock.calls[0][0].data.citations).toEqual([]);
+    expect((await res.json()).citations).toEqual([]);
+    expect(askQueueAddMock.mock.calls[0][1].linkOnly).toBe(true);
+  });
+
+  it("a COMPARATIVE word no longer re-opens the corpus", async () => {
+    const res = await POST(
+      makeReq({ question: `how does this compare to what's trending ${IG}` }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(retrieveAskContextMock).not.toHaveBeenCalled();
+    expect((await res.json()).citations).toEqual([]);
+  });
+
+  it("a bare link is a reference, not an ambiguous question", async () => {
+    await POST(makeReq({ question: `thoughts on this? ${IG}` }));
+
+    expect(retrieveAskContextMock).not.toHaveBeenCalled();
+    expect(askQueueAddMock.mock.calls[0][1].linkOnly).toBe(true);
+  });
+
+  // "one or a FEW videos" — all of them, none besides.
+  it("SEVERAL references scope to all of them and nothing else", async () => {
+    const res = await POST(
+      makeReq({ question: `compare the hooks in ${IG} and ${TT}` }),
+    );
+
+    expect(retrieveAskContextMock).not.toHaveBeenCalled();
+    const job = askQueueAddMock.mock.calls[0][1];
+    expect(job.videoUrls).toEqual([IG, TT]);
+    expect(job.linkOnly).toBe(true);
+    expect((await res.json()).citations).toEqual([]);
+  });
+
+  // The main path must not be broken to fix the referenced one.
+  it("a question with NO reference still gets normal corpus retrieval", async () => {
+    const res = await POST(makeReq({ question: "what hooks are trending?" }));
+
+    expect(retrieveAskContextMock).toHaveBeenCalledTimes(1);
+    const job = askQueueAddMock.mock.calls[0][1];
+    expect(job.linkOnly).toBeUndefined();
+    expect(job.videoUrls).toBeUndefined();
+    expect((await res.json()).citations).toEqual([citation]);
   });
 });

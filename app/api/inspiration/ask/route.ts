@@ -19,7 +19,7 @@
  *       UNLESS the ask is LINK-ONLY (a pasted link plus a question about that
  *       video and nothing else, e.g. "give me the transcript of this"). Then
  *       retrieval is skipped outright: see lib/agent/ripple-agent-route.ts's
- *       `isLinkOnlyAsk`. The citations column is left empty here and written
+ *       `referencesSpecificVideos`. The citations column is left empty here and written
  *       by the worker once the pasted links resolve.
  *   2. Creates a pending TrendAskQuery row.
  *   3. Enqueues an inspiration-ask job carrying the question + retrieved
@@ -54,10 +54,10 @@ import { retrieveAskContext, type AskRetrievalContext } from "@/lib/inspiration/
 import {
   campaignNameTokens,
   matchAskCampaign,
+  matchAskNiche,
   type AskCampaignScope,
 } from "@/lib/inspiration/ask-intent";
 import { extractVideoUrls } from "@/lib/inspiration/ask-links";
-import { isLinkOnlyAsk } from "@/lib/agent/ripple-agent-route";
 import { MissingOpenAIKeyError } from "@/lib/inspiration/search";
 import { INSPIRATION_ASK_DISABLED } from "@/lib/feature-flags";
 
@@ -263,18 +263,28 @@ export async function POST(req: NextRequest) {
     //    step 1b now needs the answer to decide whether retrieval runs at all.
     const { urls: videoUrls, excess } = extractVideoUrls(parsed.data.question);
 
-    // 1b. LINK-ONLY: the question is about the pasted videos and nothing else
-    //     ("give me the transcript of this video"). Skip retrieval entirely —
-    //     no embedding, no pgvector query, no campaign resolution, no
-    //     citations. See lib/agent/ripple-agent-route.ts#isLinkOnlyAsk for the
-    //     rule, the owner report behind it, and why every ambiguous question
-    //     still retrieves.
+    // 1b. REFERENCED-VIDEO SCOPE: the question references specific videos, so
+    //     those videos are the ONLY sources. Skip retrieval entirely — no
+    //     embedding, no pgvector query, no campaign resolution, no citations.
+    //     The worker fills the Sources strip with the referenced videos once
+    //     it has resolved them.
     //
-    //     Skipping is the WHOLE fix: a transcript request carries no topical
-    //     signal, so embedding it matched eight unrelated talking-head videos
-    //     and cited them under a correct transcript. The worker fills the
-    //     Sources strip with the pasted videos once it has resolved them.
-    const linkOnly = videoUrls.length > 0 && isLinkOnlyAsk(parsed.data.question);
+    //     ⚠️ THE PREDICATE IS THE PRESENCE OF A REFERENCE, AND NOTHING ELSE.
+    //     The 2026-08-20 fix gated this on an allowlist of read-the-clip verbs
+    //     ("transcript", "summarise", "break this down") and let any
+    //     comparative/freshness word veto it, on the theory that withholding
+    //     the corpus from a question that wanted comparison was the worse bug.
+    //     The owner reported the SAME defect again on 2026-08-23 — *"if I
+    //     refernce one or a few videos only those videos should load, it
+    //     shouldnt use and show other videos as sources"* — so the default is
+    //     now the other way round. Do not reintroduce a phrasing allowlist
+    //     here: every phrasing it fails to anticipate brings back the strip of
+    //     eight strangers. See lib/agent/ripple-agent-route.ts.
+    //
+    //     `videoUrls` is the authoritative server-side parse
+    //     (`extractVideoUrls` → `parseVideoUrl`), so the scope decision and
+    //     the set of videos it scopes to can never disagree.
+    const linkOnly = videoUrls.length > 0;
 
     // 1c. Resolve campaign + niche scope, then retrieve grounding context.
     //     Retrieval is popular-creator-gated in SQL regardless; the campaign
@@ -287,14 +297,34 @@ export async function POST(req: NextRequest) {
             parsed.data.question,
             parsed.data.campaignId,
           );
-          const niche = parsed.data.nicheId
-            ? await prisma.niche.findUnique({
-                where: { id: parsed.data.nicheId },
-                select: { name: true },
-              })
-            : null;
+          // An explicit `nicheId` comes from the inspiration page's own filter
+          // UI and always wins. The agent panel posts free text with no ids at
+          // all, so *"pull 5 trending hooks from my finance niche"* used to
+          // reach retrieval with NO niche filter — silently, since nothing in
+          // the answer says which scope was applied. `matchAskNiche` recovers
+          // it from the prose exactly as `resolveAskCampaign` already does for
+          // campaigns. `Niche` is a global admin table (name unique, no
+          // owner), so reading the whole list here widens no tenancy.
+          // `nameTokens` is populated ONLY on the prose branch: an explicit
+          // `nicheId` from the filter UI consumed nothing out of the question,
+          // so there is nothing to keep out of keyword retrieval.
+          const niche: {
+            id: string;
+            name: string;
+            nameTokens: readonly string[];
+          } | null = parsed.data.nicheId
+            ? await prisma.niche
+                .findUnique({
+                  where: { id: parsed.data.nicheId },
+                  select: { id: true, name: true },
+                })
+                .then((n) => (n ? { ...n, nameTokens: [] } : null))
+            : matchAskNiche(
+                parsed.data.question,
+                await prisma.niche.findMany({ select: { id: true, name: true } }),
+              );
           return retrieveAskContext(parsed.data.question, {
-            nicheId: parsed.data.nicheId,
+            nicheId: niche?.id ?? parsed.data.nicheId,
             campaignIds: campaign?.ids,
             campaignName: campaign?.name ?? null,
             nicheName: niche?.name ?? null,
@@ -302,7 +332,12 @@ export async function POST(req: NextRequest) {
             // it must never re-enter retrieval as an ILIKE predicate. Leaving
             // "phrasly" in is what zeroed the format retrieval and produced
             // the Phrasly.AI web answer (2026-07-31 owner report).
-            consumedTokens: campaign?.nameTokens,
+            // A name that resolved to a campaign OR a niche is a SCOPE, not a
+            // keyword — see the 2026-07-31 report above. Both are consumed.
+            consumedTokens: [
+              ...(campaign?.nameTokens ?? []),
+              ...(niche?.nameTokens ?? []),
+            ],
           });
         })();
 

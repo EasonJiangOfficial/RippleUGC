@@ -517,7 +517,7 @@ export function AskWaitingBubble({
   /**
    * The ask is LINK-ONLY: retrieval was skipped and the agent is reading the
    * pasted video, not researching the corpus (see
-   * lib/agent/ripple-agent-route.ts#isLinkOnlyAsk).
+   * lib/agent/ripple-agent-route.ts#referencesSpecificVideos).
    *
    * The default copy is a LIE on that path in both halves — nothing is being
    * "researched", and it does not take several minutes; a cached transcript

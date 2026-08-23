@@ -69,7 +69,7 @@ export interface AskPanelFullPageProps {
   busy: boolean;
   /**
    * The waited-on ask is LINK-ONLY (retrieval skipped — see
-   * lib/agent/ripple-agent-route.ts#isLinkOnlyAsk). Owned by AskPanel and
+   * lib/agent/ripple-agent-route.ts#referencesSpecificVideos). Owned by AskPanel and
    * passed down, exactly like `pendingCitations`: both surfaces render one
    * wait state, they never classify it twice.
    */

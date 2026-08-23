@@ -122,3 +122,94 @@ describe("runAlertRollup", () => {
     expect(mockUpsert).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * Regression: production incident 2026-08-20 → 08-23 ("Alert rollup failed:
+ * Invalid `prisma.systemAlert.update()` invocation ... PostgresError 57014
+ * canceling statement due to statement timeout").
+ *
+ * The rollup loops one transaction per alert. Before this fix a SINGLE alert
+ * whose write timed out threw straight out of `runAlertRollup`, so every alert
+ * queued behind it was never rolled and the cron fired an ERROR alert on that
+ * tick. During the nightly 03:00–06:00 UTC cron convoy the DB pool browns out
+ * (siblings recorded `ECHECKOUTTIMEOUT ... in Transaction mode` in the same
+ * minutes), so the run aborted repeatedly and the incident never cleared.
+ *
+ * A per-alert timeout must now SKIP that alert and keep going. Skipping is
+ * safe because the cursor advance is transactional: an unrolled alert keeps
+ * its old `lastRolledCount`, so the next tick re-folds the identical delta.
+ */
+describe("runAlertRollup — per-alert failure isolation", () => {
+  const timeout = () =>
+    Object.assign(
+      new Error(
+        "Invalid `prisma.systemAlert.update()` invocation\n" +
+          'PostgresError { code: "57014", message: "canceling statement due to statement timeout" }',
+      ),
+      { code: "P2010" },
+    );
+
+  it("skips an alert whose write times out and still rolls the others", async () => {
+    mockFindMany.mockResolvedValue([
+      alert({ fingerprint: "ok-before", occurrenceCount: 8, lastRolledCount: 5 }),
+      alert({ fingerprint: "times-out", occurrenceCount: 40, lastRolledCount: 10 }),
+      alert({ fingerprint: "ok-after", occurrenceCount: 4, lastRolledCount: 1 }),
+    ]);
+    // Only the middle alert's transaction blows up.
+    mockTx.mockImplementation(async (...args: unknown[]) => {
+      const ops = args[0];
+      const upsertArg = mockUpsert.mock.calls.at(-1)?.[0];
+      if (upsertArg?.where?.hourBucket_fingerprint?.fingerprint === "times-out") {
+        throw timeout();
+      }
+      return ops;
+    });
+
+    const r = await runAlertRollup(NOW);
+
+    // Before the fix this call REJECTED and nothing below ran.
+    expect(r.failed).toBe(1);
+    expect(r.rolled).toBe(2);
+    // 3 from ok-before + 3 from ok-after. The 30 from times-out is NOT counted.
+    expect(r.addedOccurrences).toBe(6);
+
+    // The alert AFTER the failure must still have been processed — this is the
+    // whole point: one bad row no longer starves the rest of the run.
+    const rolledFingerprints = mockUpsert.mock.calls.map(
+      (c) => c[0].where.hourBucket_fingerprint.fingerprint,
+    );
+    expect(rolledFingerprints).toContain("ok-after");
+
+    // All three were ATTEMPTED — the loop did not bail out at the failure.
+    expect(mockTx).toHaveBeenCalledTimes(3);
+    // NOTE: we deliberately do NOT assert that systemAlert.update was never
+    // called for "times-out". In the array form of $transaction, Prisma's
+    // update() promise is CONSTRUCTED eagerly to build the batch, so the mock
+    // records the call even though the transaction then aborts. The cursor's
+    // safety is guaranteed by the transaction being atomic (the bucket
+    // increment and the cursor advance commit together or not at all), not by
+    // the call never being made.
+  });
+
+  it("still throws when EVERY alert fails — a total outage must page", async () => {
+    mockFindMany.mockResolvedValue([
+      alert({ fingerprint: "a", occurrenceCount: 8, lastRolledCount: 5 }),
+      alert({ fingerprint: "b", occurrenceCount: 9, lastRolledCount: 5 }),
+    ]);
+    mockTx.mockImplementation(async () => {
+      throw timeout();
+    });
+
+    await expect(runAlertRollup(NOW)).rejects.toThrow(/57014|statement timeout/);
+  });
+
+  it("a healthy run reports failed = 0", async () => {
+    mockFindMany.mockResolvedValue([
+      alert({ fingerprint: "h1", occurrenceCount: 8, lastRolledCount: 5 }),
+    ]);
+    mockTx.mockImplementation(async (...args: unknown[]) => args[0]);
+    const r = await runAlertRollup(NOW);
+    expect(r.failed).toBe(0);
+    expect(r.rolled).toBe(1);
+  });
+});

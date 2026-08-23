@@ -719,22 +719,87 @@ export interface AskCampaignScope {
  *   included. This function never widens visibility; passing a campaign the
  *   user cannot see would leak its name through the answer's scope note.
  */
+/**
+ * Normalise a name or a question to the same comparable shape: lowercase, all
+ * punctuation the two forms disagree about collapsed to single spaces.
+ * Apostrophes and hyphens survive because they are part of real names
+ * ("Chloe's", "Day-in-the-life"), not separators.
+ */
+function normaliseForNameMatch(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9\s'-]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Find the named row a question mentions: longest name first, whole-token
+ * match only, names shorter than {@link ASK_NAME_TOKEN_MIN_LENGTH} skipped.
+ *
+ * Shared by {@link matchAskCampaign} and {@link matchAskNiche} because those
+ * three rules are the SAME rules for the same reasons, and the one that
+ * matters most is the length floor: a two-letter name ("AI") matching the word
+ * "said" would silently scope a whole retrieval to the wrong thing, and a
+ * wrong scope is worse than no scope — no scope still leaves the
+ * popular-creator gate intact. Duplicating that floor in two functions is how
+ * it eventually gets loosened in one of them.
+ */
+function matchNamedRow<T extends { name: string }>(
+  question: string,
+  rows: readonly T[],
+): T | null {
+  const haystack = ` ${normaliseForNameMatch(question)} `;
+  const ranked = [...rows].sort((a, b) => b.name.length - a.name.length);
+  for (const row of ranked) {
+    const needle = normaliseForNameMatch(row.name);
+    if (needle.length < ASK_NAME_TOKEN_MIN_LENGTH) continue;
+    if (haystack.includes(` ${needle} `)) return row;
+  }
+  return null;
+}
+
+/**
+ * A niche named in the prose — *"pull 5 trending hooks from my finance
+ * niche"*.
+ *
+ * ⚠️ Until this existed, niche scope reached retrieval ONLY as an explicit
+ * `nicheId` posted by the inspiration page's own filter UI. A creator typing
+ * the niche name at the agent got no niche filter at all, silently — the
+ * answer came back scoped to their whole corpus and looked perfectly
+ * plausible. Campaigns have been recovered from prose since 2026-07-29
+ * ({@link matchAskCampaign}); niches were the same gap, unnoticed because
+ * nothing about the answer says which scope was applied.
+ *
+ * `Niche.name` is globally unique and admin-authored — the table is not
+ * per-user — so unlike campaigns there is no same-name group to collect and no
+ * tenancy question to answer: one name is one row.
+ *
+ * The matched name's tokens are returned for the same reason
+ * {@link AskCampaignScope.nameTokens} exists: a token that resolved to a
+ * platform entity is a SCOPE, not a keyword, and must be dropped from every
+ * keyword predicate before it zeroes the retrieval it was meant to narrow.
+ */
+export function matchAskNiche<T extends { id: string; name: string }>(
+  question: string,
+  niches: readonly T[],
+): { id: string; name: string; nameTokens: string[] } | null {
+  const found = matchNamedRow(question, niches);
+  if (!found) return null;
+  return {
+    id: found.id,
+    name: found.name,
+    nameTokens: campaignNameTokens(found.name),
+  };
+}
+
 export function matchAskCampaign<
   T extends { id: string; name: string; masterCampaignId?: string | null },
 >(question: string, campaigns: readonly T[]): AskCampaignScope | null {
-  const normalise = (s: string) =>
-    s.toLowerCase().replace(/[^a-z0-9\s'-]/g, " ").replace(/\s+/g, " ").trim();
-  const haystack = ` ${normalise(question)} `;
-  const ranked = [...campaigns].sort((a, b) => b.name.length - a.name.length);
-  for (const c of ranked) {
-    const needle = normalise(c.name);
-    if (needle.length < ASK_NAME_TOKEN_MIN_LENGTH) continue;
-    if (!haystack.includes(` ${needle} `)) continue;
+  const c = matchNamedRow(question, campaigns);
+  if (c) {
+    const needle = normaliseForNameMatch(c.name);
     // Collect the whole same-named group: the caller may own both a master and
     // a replica called "Phrasly", and only one of them carries the attachment.
     const ids = new Set<string>();
     for (const sibling of campaigns) {
-      if (normalise(sibling.name) !== needle) continue;
+      if (normaliseForNameMatch(sibling.name) !== needle) continue;
       ids.add(sibling.id);
       if (sibling.masterCampaignId) ids.add(sibling.masterCampaignId);
     }
