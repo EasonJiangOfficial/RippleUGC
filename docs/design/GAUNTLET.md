@@ -1,3 +1,67 @@
+## Good morning
+
+The app is already running. Open this:
+
+**http://localhost:3477**
+
+Sign in with `e2e-test@example.com` and the password `TestPassword123!`.
+
+Do not stop the dev server. It is part of what was left for you.
+
+### Switching light and dark
+
+Two ways.
+
+1. In the app. Go to Settings, find the Appearance card, click the Theme switch.
+2. By hand. Open the browser console and run `localStorage.setItem("theme","dark")`, then reload. Use `"light"` to go back. The setting adds or removes a `dark` class on the `html` tag, and everything follows from that class.
+
+### Where to look first
+
+Start with the two token pages. They show the whole visual language on one screen.
+
+- `http://localhost:3477/review/harness/design-tokens` is every colour, size and spacing value.
+- `http://localhost:3477/review/harness/design-primitives` is every button, badge, input and card.
+
+Then look at the two surfaces that came out best.
+
+- The scheduled post list at the bottom of a campaign page. Try `http://localhost:3477/campaigns/cmt0o777a0002s506flve1j9d`. Rows are 44px with hairline dividers. Thirteen posts fit without scrolling. This is denser than Linear's own list, which was the bar.
+- The stat strip at the top of `http://localhost:3477/dashboard`. Six numbers, one row, thin dividers, no boxes.
+
+### What is done
+
+- One set of colour and spacing tokens. Light and dark both work on every page that was checked.
+- Buttons, badges, inputs, cards and toggles all come from one place now.
+- Lists got tighter across the app. The campaign post list is the best example.
+- Loading uses the Ripple mark. The spinning circles are gone.
+- Colour now means something. Blue is for actions. Green is for money that actually exists. A zero is grey.
+- Short cards no longer stretch. Before tonight, a card holding one switch was blown up to 407px and looked broken. It is 140px now. Seven card rows were fixed this way.
+- The test suite passes. Type check passes. Both were run tonight, in full, and both came back clean.
+
+### What is rough
+
+- Some rows have a blank right half. The settings page has two: Auto editing, and Setup Guide. There are three cards in a two column row, so one card sits alone. It is empty space, not a broken card, but it is untidy.
+- The dashboard holds about 1500px of empty chart frames. The test account has never posted, so there is nothing to draw. It fills in the moment a real creator posts. It looks bad right now.
+- Six tiles sit in a four column grid on the dashboard. Two are left over on a second row.
+- The Ripple orb in the bottom right corner overlaps the page content by about 8px. Moving it shifts every page, so it was left alone.
+- `/analytics` and `/accounts` return 404. Those pages do not exist. That is a missing feature, not a design problem.
+- Some helper scripts are sitting loose in the folder. Files starting with a dot and ending in `.mjs`. They are screenshot tools written by the agents. They are not committed and they are safe to delete.
+- One file holds a live login session and must never be committed: `e2e/visual/screenshots/redesign-slice/.storage-state.json`.
+
+### What was never reached
+
+Be careful here. These parts were never judged by anyone.
+
+- Hover, pressed and focus states. Not once, in any of the twelve rounds. Nobody moved a mouse over a button and looked at what happened. This is the biggest hole.
+- Phone width. 390px was only checked for things falling off the edge. Nobody asked whether it looks good.
+- Every analytics panel and every earnings panel was seen empty. The test account has zero published posts. Nobody has seen these with real numbers in them.
+- `/inspiration`, `/finances`, and the org and admin pages were never put through the gauntlet at all.
+
+### The full trail
+
+Everything below this section is the twelve round record. Every verdict is in it, including the rounds where Linear won.
+
+---
+
 # The gauntlet — Ripple vs Linear
 
 > Live trail. Every round: what changed, what the critic said, what is next.
