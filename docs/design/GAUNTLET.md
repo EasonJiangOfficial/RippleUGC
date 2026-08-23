@@ -124,7 +124,63 @@ carries the same systemic flaw.
 | 9 | Accent given back to actions | build only | — | — |
 | 10 | Accent verification + plateau check, 4 routes, both themes | **Reference still wins, "but the margin is now one page, not the whole app."** | The campaign-detail post list is 154px bordered cards while the planner is already 50px hairline rows | yes, round 11 |
 | 11 | List treatment propagated | build only | — | — |
-| 12 | PLATEAU CHECK, 5 routes, both themes, scrolled | **Reference still wins "but only just, and only on one axis": whitespace discipline.** NOT plateaued. | Two-column card rows stretch the short card to the tall card's height | in progress |
+| 12 | PLATEAU CHECK, 5 routes, both themes, scrolled | **Reference still wins "but only just, and only on one axis": whitespace discipline.** NOT plateaued. | Two-column card rows stretch the short card to the tall card's height | yes, round 13 verified |
+| 13 | Final confirmation, 3 routes, both themes, scrolled and stitched | Stretch fix **landed and nothing regressed**. **NOT plateaued.** | In LIGHT mode three of five chart series render as the same near-black line | in progress |
+
+### Round 13 detail — the same failure mode as round 1, on a different axis
+
+**The stretch fix verified live**, grid classes read out of the DOM and heights
+measured with `getBoundingClientRect`: Appearance 407 -> **140**, Earnings
+breakdown 648 -> **135**, YouTube 280 -> **209**. Nothing clipped, nothing
+collapsed below its content, both themes painting the right background.
+
+Two rows are now ragged and the critic judged both the right trade: YouTube sits
+71px shorter than Facebook because Facebook genuinely has more empty-state copy,
+and Revenue Tracking's right column is empty below the Earnings card, which was
+previously an over-tall empty bordered box. **Losing the border is an
+improvement, not a regression.**
+
+**The remaining gap, and why every guard missed it:**
+
+```
+light   --chart-1  #0a66ed  L* 46.6  C* 79.5  blue     reads blue
+        --chart-2  #03343c  L* 19.2  C* 15.3  "teal"   reads BLACK
+        --chart-3  #8046c9  L* 43.0  C* 77.9  violet   reads violet
+        --chart-4  #5a3400  L* 25.7  C* 37.9  "amber"  reads BLACK
+        --chart-5  #002357  L* 14.9  C* 36.7  "blue"   reads BLACK
+
+dark    L* 55-73 across the set, every series a real colour
+```
+
+Round 5 measured these against the **background** and recorded 12.02:1, 9.73:1
+and 13.60:1 in the comments beside them. **That is the wrong axis for a
+categorical palette.** Those ratios were achieved precisely by making three
+series nearly black. Round 5 also measured delta-E between neighbours and passed
+at 26.6 minimum, but delta-E counts lightness, so three colours all sitting at
+L* 15-26 can be far apart numerically and still every one of them reads as black
+in a 2px stroke. `--chart-2` at C* 15.3 is functionally a dark grey.
+
+**This is the same failure mode as round 1's inverted ladder: a correct
+measurement on the wrong axis, passing a guard that was asking the wrong
+question.**
+
+**It was proved, not asserted.** The critic took the one chart on the page with
+real data, swapped only its two stroke tokens to `--chart-2` and `--chart-4` as a
+page-level style with no code touched, and captured both. Real tokens gave a pink
+curve and a cyan baseline, both legible; the swapped tokens gave two black lines
+indistinguishable from each other.
+
+**Why no earlier round could have caught it:** the test account has zero
+engagement data, so no filled multi-series chart existed to look at until
+someone forced one.
+
+**Where a creator hits it:** `/campaigns/[id]` "Engagement over time" assigns
+exactly these five tokens to Views, Likes, Comments, Shares and Saved.
+
+**A near-miss the critic checked and did NOT file:** the two dashboard selects
+looked like light-grey pills on a dark card in the 1x capture. Re-shot at 2x and
+with a tight 1x clip, both render dark with white text, correctly. It was a
+downscaling artifact.
 
 ### Round 12 detail — the plateau check says not yet
 
