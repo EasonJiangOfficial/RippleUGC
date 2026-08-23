@@ -236,6 +236,13 @@ export interface CreatorEditingStateMeta {
    * A token-based Tailwind text colour, never a raw hue — the same convention
    * V2's `CREATOR_REQUEST_STATE_META` used (one pigment plus ok/warn), so a
    * status reads in both themes instead of vanishing in one.
+   *
+   * ⚠️ NEVER --color-primary. Spec §6 (docs/design/RIPPLE-LINEAR-SPEC.md)
+   * reserves the blue for the ONE action per view plus nav/focus/selected, and
+   * "Editor working" used to take it — so the marker on a row the creator
+   * cannot act on was the same colour as the button on the row they can.
+   * A neutral state gets the neutral ladder; the semantic trio carries the
+   * rest.
    */
   readonly tone: string;
   /** TRUE when this state is the CREATOR's move, not the editor's. */
@@ -258,7 +265,10 @@ export const CREATOR_EDITING_STATE_META: Record<
   },
   EDITOR_WORKING: {
     label: "Editor working",
-    tone: "text-[var(--color-primary)]",
+    // A step up the neutral ladder from the two muted states above, so
+    // "someone is on it" still reads stronger than "queued" without spending
+    // the accent on a row that needs nothing from the creator.
+    tone: "text-themed-body",
     needsYou: false,
   },
   REVISING: {

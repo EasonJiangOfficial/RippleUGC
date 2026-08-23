@@ -1131,6 +1131,10 @@ export function AccountsContent({
           accounts.map((account, i) => (
             <motion.div
               key={account.id}
+              // h-full so the Card's own `h-full` has something to fill:
+              // without it a card whose handle wraps to two lines is taller
+              // than its neighbour and the row's bottom edges disagree.
+              className="h-full"
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               transition={{ delay: i * 0.1 }}
@@ -1140,11 +1144,20 @@ export function AccountsContent({
                   const platform = account.platform.toUpperCase();
                   const platformLabel =
                     platform.charAt(0) + platform.slice(1).toLowerCase();
-                  // Platform IDENTITY, on the platform tokens rather than the
-                  // ad-hoc mix of `text-instagram` and `text-[var(--chart-*)]`
-                  // this used to carry. This is the one non-blue hue on the
-                  // card and it names which network the row is, which is the
-                  // same carve-out spec §2 grants platform series in charts.
+                  // Platform IDENTITY, on the platform chart tokens rather
+                  // than the ad-hoc mix of utility classes this used to carry.
+                  // This is the one non-blue hue on the card and it names
+                  // which network the row is, which is the same carve-out
+                  // spec §2 grants platform series in charts.
+                  //
+                  // DO NOT write a wildcard token name inside a comment here.
+                  // tailwind.config content globs this file and the scanner
+                  // regex-matches class-shaped strings WITHOUT parsing
+                  // comments, so a "--chart-<star>" spelled the obvious way
+                  // emitted `color: var(--chart-*)` into the built stylesheet.
+                  // That is invalid CSS, so PostCSS failed the whole file and
+                  // EVERY route in the app 500'd. Vitest never sees Tailwind,
+                  // so the suite stayed green through it.
                   const tone =
                     platform === "INSTAGRAM"
                       ? "var(--chart-instagram)"
@@ -1206,7 +1219,12 @@ export function AccountsContent({
 
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1">
-                            <h3 className="truncate text-body-sm font-medium text-themed">
+                            {/* Two lines, not an ellipsis. Screenshot-checked
+                                in the accounts modal at 1440: the grid gives a
+                                card ~250px, and `truncate` cut a real handle
+                                to "@writingwit…" — the one string on the card
+                                that says WHICH account this is. */}
+                            <h3 className="line-clamp-2 break-all text-body-sm font-medium text-themed">
                               {account.displayName || handle}
                             </h3>
                             {canRename && (

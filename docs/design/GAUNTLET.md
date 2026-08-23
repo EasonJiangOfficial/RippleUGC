@@ -54,7 +54,47 @@ carries the same systemic flaw.
 | 3 | Accent chosen + last inverted rung | build only | — | — |
 | 4 | Accent + primitive kit, FIRST judgement of the kit | **Reference still wins, "narrowly, and now on execution, not on thinking."** | The 8-colour chart ramp cannot produce 8 readable series | yes, round 5 |
 | 5 | Four functional defects | build only | — | — |
-| 6 | REAL PAGES: /, /pricing, /login, /register, /verify-email, chrome | **Reference wins clearly on `/`. Close to a draw on /pricing and the chrome.** | The landing headline system: bold weight, and the same serif device eight times | in progress |
+| 6 | REAL PAGES: /, /pricing, /login, /register, /verify-email, chrome | **Reference wins clearly on `/`. Close to a draw on /pricing and the chrome.** | The landing headline system: bold weight, and the same serif device eight times | already fixed by a parallel agent, see round 7 |
+| 7 | Auth canvas + landing cleanup | build only | — | — |
+
+### Round 7 build — and a lesson about parallel agents
+
+**The auth white slab is fixed, and it was the only severe live bug.**
+`ThemeProvider` adds the `dark` class inside a `useEffect`, which runs AFTER the
+canvas mounts, so the canvas sampled `--surface` once, got light `#f8f9fa`, and
+never read again. Fixed with a `MutationObserver` on the `<html>` class list
+that re-reads `--surface` and `--color-primary`, covering both the animated path
+and the `prefers-reduced-motion` path. The misleading comment that dismissed
+this as a toggle problem was rewritten. Verified on clean loads with the theme
+set BEFORE navigating: 1440 body `rgb(8,9,10)`, and at 390 the white wordmark
+now reads on a dark navy band.
+
+**MOST OF ROUND 6's CRITIQUE WAS ALREADY STALE.** A parallel agent had rewritten
+`app/page.tsx` between the critic's capture and the builder's arrival. On
+inspection: headlines were already weight 500, there were ZERO serif italic
+words to remove, eyebrows were already neutral grey with no hues, stat chips
+were plain typography, only one pricing plan carried a badge and it was a tinted
+outline rather than a filled blue. The "Earnings Over Time" chart, the 390 hero
+overlap and the carousel **no longer exist on that page at all**.
+
+**My own standing ruling was stale too.** I had recorded "`/` is light-only ON
+PURPOSE, do not fix it". That forced light mode had since been deliberately
+removed, and `/` now renders correctly in dark. A ruling written from one
+snapshot outlived the snapshot.
+
+**This is the real cost of running builders and critics in parallel on one
+tree:** a critic judges a moment, and by the time a builder arrives the moment
+has passed. Nothing was broken by it, but roughly half of round 6's findings
+were spent on work already done.
+
+**Logo plates: fixed, and it was FOUR not two.** `turbo ai` and `bloom` carry
+dark plates, `ape` and `Methods` white ones; the strip's `grayscale dark:invert`
+then flips each plate rather than removing it, which is why only two looked
+wrong in dark. The builder keyed the plates out of the source webps with alpha
+feathering (a hard key left a halo), flipped the dark-plate marks to one
+polarity, and re-cropped each so `object-contain` sizes them alike.
+
+**Gate: fully green.** 2243 files, 28,632 tests passed, no `Errors` line.
 
 ### Round 6 detail — first judgement of real pages
 
@@ -371,7 +411,13 @@ Things that are true and unflattering go here, so the morning read is real:
   entire stylesheet. The critic worked around it on a copy rather than fixing it.
   A live agent has since fixed it; all seven routes now serve 200 with zero
   error markers.
-- Hover and pressed states remain unjudged after SIX rounds.
+- **A commit in round 7 swept in another agent's staged deletion** of
+  `components/landing/InteractiveDemo.tsx`, 1097 lines. `git add <path>` does not
+  limit what `git commit` takes from the index, and this is a shared worktree.
+  Verified harmless: the file is unreferenced, tsc is clean, the suite is green
+  and all routes serve 200. Flagged rather than unwound, because unwinding would
+  clobber whoever staged it.
+- Hover and pressed states remain unjudged after SEVEN rounds.
 - Round 6 read no signed-in page except the chrome harness. Focus was the
   floor and is now covered; hover and active are not.
 - Round 4 read dark crops for only two primitive bands and inferred family

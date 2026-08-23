@@ -970,8 +970,14 @@ export default function DashboardPage() {
             /* A creator with nothing posted yet lands here first, so the
                empty state says what will fill it rather than just naming the
                absence. Secondary button: the page's one filled accent is
-               Refresh Views (spec §6). */
-            <div className="flex h-[220px] flex-col items-center justify-center gap-2 text-center">
+               Refresh Views (spec §6).
+
+               It does NOT reserve the chart's 220px. Screenshot-checked at
+               1440 and 390: keeping the full chart height turned the biggest
+               card on a new creator's dashboard into 300px of void, which is
+               the opposite of "one focal point per screen" — the focal point
+               was the hole. An empty card should be short. */
+            <div className="flex flex-col items-center justify-center gap-2 py-8 text-center">
               <Folders className="h-6 w-6 text-themed-dim" aria-hidden="true" />
               <p className="text-body-sm font-medium text-themed">
                 No campaign data yet

@@ -412,10 +412,10 @@ export function CreatorSettingsSections() {
       {/* ── Profile ─────────────────────────────────────────── */}
       <Card className="p-4" data-tutorial="settings-profile">
         <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-xl bg-blue-600/10 border border-themed text-blue-600 dark:text-blue-500">
+          <div className="p-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] text-themed-muted">
             <User className="h-5 w-5" />
           </div>
-          <h2 className="text-lg font-semibold text-themed">Profile</h2>
+          <h2 className="text-body-sm font-medium text-themed">Profile</h2>
         </div>
 
         <div className="space-y-4">
@@ -431,7 +431,7 @@ export function CreatorSettingsSections() {
                     className="h-16 w-16 rounded-full object-cover border-2 border-themed"
                   />
                 ) : (
-                  <div className="flex h-16 w-16 items-center justify-center rounded-full bg-blue-600/20 dark:bg-blue-500/20 border-2 border-themed text-lg font-bold text-themed">
+                  <div className="flex h-14 w-14 items-center justify-center rounded-full border border-themed bg-[var(--surface-secondary)] text-body-sm font-medium text-themed-body">
                     {(profile?.name ?? profile?.email ?? "U")
                       .split(" ")
                       .map((w) => w[0])
@@ -462,7 +462,7 @@ export function CreatorSettingsSections() {
                 {profile?.image && (
                   <button
                     onClick={handleRemoveAvatar}
-                    className="flex items-center gap-1 text-xs text-red-500 hover:text-red-400 transition-colors"
+                    className="relative flex min-h-11 items-center gap-1 text-label font-medium text-[var(--color-danger)] transition-colors duration-state ease-state hover:underline sm:min-h-0"
                   >
                     <X className="h-3 w-3" />
                     Remove
@@ -521,11 +521,11 @@ export function CreatorSettingsSections() {
       <Card className="p-4">
         <div className="mb-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="rounded-xl border border-themed bg-blue-600/10 p-2.5 text-blue-600 dark:text-blue-500">
+            <div className="rounded-md border border-themed bg-[var(--surface-secondary)] p-2.5 text-themed-muted">
               <Pencil className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-lg font-semibold text-themed">About you</h2>
+              <h2 className="text-body-sm font-medium text-themed">About you</h2>
               <p className="text-xs text-themed-dim">
                 Shown to community leaders on your creator card.
               </p>
@@ -536,7 +536,7 @@ export function CreatorSettingsSections() {
               <button
                 type="button"
                 onClick={handleUseMarketplaceBio}
-                className="shrink-0 text-xs font-medium text-blue-600 transition hover:underline dark:text-blue-400"
+                className="shrink-0 text-label font-medium text-[var(--link)] transition-colors duration-state ease-state hover:underline"
               >
                 Use my marketplace bio
               </button>
@@ -605,10 +605,10 @@ export function CreatorSettingsSections() {
       {/* ── Appearance ──────────────────────────────────────── */}
       <Card className="p-4" data-tutorial="settings-appearance">
         <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-500 dark:text-blue-400">
+          <div className="p-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] text-themed-muted">
             {theme === "dark" ? <Moon className="h-5 w-5" /> : <Sun className="h-5 w-5" />}
           </div>
-          <h2 className="text-lg font-semibold text-themed">Appearance</h2>
+          <h2 className="text-body-sm font-medium text-themed">Appearance</h2>
         </div>
 
         <div className="flex items-center justify-between">
@@ -620,10 +620,10 @@ export function CreatorSettingsSections() {
           </div>
           <button
             onClick={toggle}
-            className="relative flex h-10 w-20 items-center rounded-full border border-themed bg-blue-600/10 p-1 transition-colors"
+            className="bg-primary-tint relative flex h-10 w-20 items-center rounded-full border border-themed p-1 transition-colors duration-state ease-state"
           >
             <div
-              className={`flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 dark:bg-blue-500 shadow-md transition-transform duration-300 ${
+              className={`flex h-8 w-8 items-center justify-center rounded-full bg-[var(--color-primary)] text-[var(--color-primary-foreground)] transition-transform duration-300 ${
                 theme === "light" ? "translate-x-0" : "translate-x-10"
               }`}
             >
@@ -668,10 +668,10 @@ export function CreatorSettingsSections() {
       {/* ── Plan & Billing ──────────────────────────────────── */}
       <Card className="p-4">
         <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-xl bg-blue-800/10 border border-themed text-blue-800 dark:text-blue-300">
+          <div className="p-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] text-themed-muted">
             <Crown className="h-5 w-5" />
           </div>
-          <h2 className="text-lg font-semibold text-themed">
+          <h2 className="text-body-sm font-medium text-themed">
             Plan & Billing
           </h2>
         </div>
@@ -761,8 +761,8 @@ export function CreatorSettingsSections() {
       {/* ── Connected Accounts ──────────────────────────────── */}
       <Card className="p-4" data-testid="connected-accounts-card">
         <div className="mb-3 flex items-center gap-2.5">
-          <Share2 className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-          <h2 className="text-base font-semibold text-themed">
+          <Share2 className="h-4 w-4 text-themed-dim" aria-hidden="true" />
+          <h2 className="text-body-sm font-medium text-themed">
             Connected Accounts
           </h2>
         </div>
@@ -770,7 +770,7 @@ export function CreatorSettingsSections() {
         {accounts.length === 0 ? (
           <p className="text-sm text-themed-dim">
             No accounts connected yet.{" "}
-            <a href={ACCOUNTS_SURFACE_PATH} className="text-blue-600 dark:text-blue-500 hover:underline">
+            <a href={ACCOUNTS_SURFACE_PATH} className="text-[var(--link)] hover:underline">
               Connect one
             </a>
             .
@@ -784,11 +784,7 @@ export function CreatorSettingsSections() {
                 className="flex min-h-11 items-center gap-2 rounded-lg border border-themed px-2.5 py-1.5 surface-secondary"
               >
                 <div
-                  className={`shrink-0 rounded-md p-1 ${
-                    account.platform.toUpperCase() === "INSTAGRAM"
-                      ? "text-blue-500 bg-blue-500/10"
-                      : "text-themed bg-black/5 dark:bg-white/10"
-                  }`}
+                  className="shrink-0 rounded-sm bg-[var(--surface-hover)] p-1 text-themed-body"
                 >
                   {account.platform.toUpperCase() === "INSTAGRAM" ? (
                     <Instagram className="h-3.5 w-3.5" />
@@ -837,10 +833,10 @@ export function CreatorSettingsSections() {
       {/* ── Setup guide ─────────────────────────────────────── */}
       <Card className="p-4" data-tutorial="replay-tutorial">
         <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-500 dark:text-blue-400">
+          <div className="p-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] text-themed-muted">
             <RotateCcw className="h-5 w-5" />
           </div>
-          <h2 className="text-lg font-semibold text-themed">Setup Guide</h2>
+          <h2 className="text-body-sm font-medium text-themed">Setup Guide</h2>
         </div>
         <div className="flex items-center justify-between">
           <div>
@@ -871,17 +867,25 @@ export function CreatorSettingsSections() {
       </div>
 
       {/* ── Danger Zone ─────────────────────────────────────── */}
-      <Card className="p-4 border-red-500/20">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-500 dark:text-red-400">
-            <Shield className="h-5 w-5" />
+      {/* The one card on this page that is allowed to carry a colour, because
+          what it does cannot be undone. On the danger TOKEN, and only on the
+          frame, the glyph and the heading. The dark override it used to carry
+          also made that heading semi-transparent, which is not a thing a
+          warning should ever be. */}
+      <Card className="border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] p-4">
+        <div className="mb-5 flex items-center gap-3">
+          <div
+            className="rounded-md border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,var(--surface))] p-2.5"
+            style={{ color: "var(--color-danger)" }}
+          >
+            <Shield className="h-5 w-5" aria-hidden="true" />
           </div>
-          <h2 className="text-lg font-semibold text-red-500 dark:text-red-300/90">
+          <h2 className="text-body-sm font-medium text-[var(--color-danger)]">
             Danger Zone
           </h2>
         </div>
 
-        <p className="text-sm text-themed-muted mb-4">
+        <p className="mb-4 max-w-prose text-caption leading-relaxed text-themed-muted">
           Permanently delete your account and all associated data. This action
           cannot be undone.
         </p>

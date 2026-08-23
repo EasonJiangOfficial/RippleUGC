@@ -40,10 +40,10 @@ export function EmailNotificationsCard({
   return (
     <Card className="p-4" data-tutorial="settings-email-notifications">
       <div className="flex items-center gap-3 mb-4">
-        <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-500 dark:text-blue-400">
+        <div className="p-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] text-themed-muted">
           <Bell className="h-5 w-5" />
         </div>
-        <h2 className="text-lg font-semibold text-themed">Email notifications</h2>
+        <h2 className="text-body-sm font-medium text-themed">Email notifications</h2>
       </div>
 
       <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
