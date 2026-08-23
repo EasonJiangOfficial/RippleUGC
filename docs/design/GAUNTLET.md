@@ -54,6 +54,66 @@ carries the same systemic flaw.
 | 3 | Accent chosen + last inverted rung | build only | — | — |
 | 4 | Accent + primitive kit, FIRST judgement of the kit | **Reference still wins, "narrowly, and now on execution, not on thinking."** | The 8-colour chart ramp cannot produce 8 readable series | yes, round 5 |
 | 5 | Four functional defects | build only | — | — |
+| 6 | REAL PAGES: /, /pricing, /login, /register, /verify-email, chrome | **Reference wins clearly on `/`. Close to a draw on /pricing and the chrome.** | The landing headline system: bold weight, and the same serif device eight times | in progress |
+
+### Round 6 detail — first judgement of real pages
+
+**Verdict, verbatim:** *"The accent is not a flashlight any more. It is room
+lighting."*
+
+Above the fold Linear has ONE filled thing, a white pill in the nav. Our `/`
+fold has a dark nav pill, a second dark pill in the hero, a blue italic serif
+word, and a full-bleed animated blue constellation whose lines run through the
+sub-headline text. Down the page: eyebrow chips in FOUR hues, six stat chips in
+six colours, three-across card rows, and a pricing band where **two of three
+plans wear a filled blue badge**, so neither reads as recommended. `/pricing`
+shows five saturated blue fills in one screen; Linear's has one filled button
+and ghosts the rest.
+
+**The named gap: `app/page.tsx`, the section headline system.** Eight bands, all
+the same device: bold sans plus one blue italic serif word.
+
+- **Weight.** Ours renders ~700-800. Linear's headline is large but NOT bold,
+  which is the single most copyable thing in the reference, and we did the
+  opposite. Drop landing headlines to 500, keep the size.
+- **Repetition.** Used once the serif word is a signature; used eight times it
+  is a tic, and it makes every band shout at one volume. That is WHY the page
+  reads flat despite plenty of white space. Keep it in the hero and the closing
+  CTA, delete the other six. The same edit kills the rainbow chips, which exist
+  only to give each band an identity the headline should carry.
+
+**A false defect the critic caught itself making:** `/` looks identical in dark
+because `app/page.tsx:1374` calls `setTheme("light")` on mount and restores on
+unmount. The landing page is light-only ON PURPOSE, as Linear's is dark-only.
+Not a bug.
+
+**Four more defects, the first more severe than the named gap:**
+
+1. **`components/auth/RippleField.tsx:53` paints a white slab over 67% of the
+   auth viewport in dark.** It reads `--surface` once at mount, before
+   ThemeProvider puts `dark` on `<html>`, so it paints `#f8f9fa` and never
+   repaints. Proof: resize by 1px and it renders correctly, revealing a genuinely
+   excellent navy pixel-ripple underneath. At 390 the band is 96px and the white
+   `Ripple` wordmark sits on it, invisible. The file's own comment predicted this
+   and waved it off.
+2. Landing "Earnings Over Time" chart **draws 22% of its plot**; both series stop
+   near Dec while the axis runs to Apr. Still broken after a 4s settle.
+3. **390 hero product shot has overlapping text** - the desktop dashboard is
+   scaled, not re-laid-out. `156` collides with `Earnings`, `$2,840` with the
+   `Failed` icon.
+4. Two logos in the creator strip carry their own grey plates while six are
+   transparent.
+
+**Genuinely good:** the **app chrome is done** - sidebar is pure typography, no
+boxes or pills, active item a thin blue bar plus blue text, receding exactly as
+asked in both themes and widths. The **closing CTA band** is the one band that
+matches the reference and is the template for the rest. `/pricing` is fully on
+the token system and correct in dark. **No horizontal scroll on any route at
+390.**
+
+**A product gap, not a design gap:** `/pricing` is the in-app plan picker with
+no nav, no footer, and a `< Settings` back link that means nothing to a
+logged-out visitor. It shows 2 tiers while the landing band shows 3.
 
 ### Round 5 build — and two root causes the critic had wrong
 
@@ -305,7 +365,14 @@ Things that are true and unflattering go here, so the morning read is real:
 - **Round 5's full-suite run exited 1**, on 2 dashboard tests it proved were not
   its own by stashing. Another agent was live in `app/dashboard/page.tsx` and
   HEAD moved underneath it mid-run. Its own areas passed 276/276.
-- Hover and pressed states remain unjudged after FIVE rounds. Focus was the
+- **The whole app was returning 500 during round 6.** A code comment in
+  `AccountsContent.tsx` contained a literal Tailwind class string with a `*` in
+  it; the scanner reads comments, emitted invalid CSS, and Turbopack failed the
+  entire stylesheet. The critic worked around it on a copy rather than fixing it.
+  A live agent has since fixed it; all seven routes now serve 200 with zero
+  error markers.
+- Hover and pressed states remain unjudged after SIX rounds.
+- Round 6 read no signed-in page except the chrome harness. Focus was the
   floor and is now covered; hover and active are not.
 - Round 4 read dark crops for only two primitive bands and inferred family
   consistency for the rest from light captures.
