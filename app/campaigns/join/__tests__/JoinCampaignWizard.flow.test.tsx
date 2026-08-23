@@ -280,11 +280,12 @@ describe("JoinCampaignWizard · CASE A brand replica (read-only 2-4, commit at f
 
     await user.click(screen.getByRole("button", { name: /continue/i }));
 
-    // Step 4 — pay base rate prefilled to 25 and disabled.
+    // Step 4 — the brand's pay is STATED, not offered as a dead input. A
+    // read-only pay structure renders as a summary, so "cannot be edited" is
+    // proved by the absence of the control rather than by a disabled one.
     await screen.findByRole("heading", { name: /pay structure/i });
-    const basePay = screen.getByLabelText(/base pay per video/i) as HTMLInputElement;
-    expect(basePay.value).toBe("25");
-    expect(basePay).toBeDisabled();
+    expect(screen.getByText("$25.00")).toBeInTheDocument();
+    expect(screen.queryByLabelText(/base pay per video/i)).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /continue/i }));
 

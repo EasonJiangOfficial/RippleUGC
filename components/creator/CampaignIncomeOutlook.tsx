@@ -73,8 +73,13 @@ export function CampaignIncomeOutlook({ campaignId }: { campaignId: string }) {
   const line = data?.line ?? null;
 
   return (
-    <div className="mt-6 bg-[var(--surface-secondary)] border border-themed rounded-xl p-4">
-      <div className="flex items-center justify-between mb-3">
+    /* Two figures, stated as a dense row. They were two nested bordered cards
+       inside this card — three stacked lines and 12px of padding each, to show
+       one number apiece — which spent about a third of the Revenue Tracking
+       panel's height on two amounts. A stat does not need a box of its own to
+       be a stat. Same numbers, same source, same display-only contract. */
+    <div className="mt-4 bg-[var(--surface-secondary)] border border-themed rounded-xl px-4 py-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <h3 className="text-xs text-themed-dim uppercase tracking-wider">
           Income outlook: this month
         </h3>
@@ -84,25 +89,23 @@ export function CampaignIncomeOutlook({ campaignId }: { campaignId: string }) {
       </div>
 
       {error ? (
-        <p className="text-sm text-themed-dim">{error}</p>
+        <p className="mt-2 text-sm text-themed-dim">{error}</p>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="mt-2 flex flex-wrap items-baseline gap-x-6 gap-y-1.5">
           {/* Current — exactly the canonical month earnings */}
-          <div className="rounded-lg surface-secondary border border-themed p-3">
-            <p className="text-xs text-themed-dim mb-1">Current</p>
-            <p className="text-lg font-medium text-themed tabular-nums">
+          <div className="flex items-baseline gap-2">
+            <span className="text-xs text-themed-dim">Earned so far</span>
+            <span className="text-base font-medium text-themed tabular-nums">
               {data ? fmtMoney(data.current) : "-"}
-            </p>
-            <p className="text-[11px] text-themed-dim mt-0.5">Earned so far</p>
+            </span>
           </div>
-
           {/* Projected — max posts × base pay (lib/finances/projection.ts) */}
-          <div className="rounded-lg surface-secondary border border-themed p-3">
-            <p className="text-xs text-themed-dim mb-1">Projected</p>
-            <p className="text-lg font-medium text-themed-muted tabular-nums">
+          <div className="flex flex-wrap items-baseline gap-2">
+            <span className="text-xs text-themed-dim">Projected</span>
+            <span className="text-base font-medium text-themed-muted tabular-nums">
               {line ? fmtMoney(line.projected) : "-"}
-            </p>
-            <p className="text-[11px] text-themed-dim mt-0.5">
+            </span>
+            <span className="text-[11px] text-themed-dim">
               {line
                 ? `${line.maxPosts} post${line.maxPosts === 1 ? "" : "s"} max${
                     line.basePayPerPost !== null
@@ -110,7 +113,7 @@ export function CampaignIncomeOutlook({ campaignId }: { campaignId: string }) {
                       : ""
                   }`
                 : "Max posts × base pay"}
-            </p>
+            </span>
           </div>
         </div>
       )}
