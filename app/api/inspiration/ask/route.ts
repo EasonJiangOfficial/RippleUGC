@@ -347,6 +347,11 @@ export async function POST(req: NextRequest) {
         excessVideoLinkCount: excess.length > 0 ? excess.length : undefined,
         corpusEmpty: corpusEmpty || undefined,
         linkOnly: linkOnly || undefined,
+        // ⛳ The research gate this route already applied (`requireMaxUser`),
+        // carried onto the queue so the worker grants the propose tool from the
+        // SAME predicate instead of re-deciding entitlement. See
+        // `canPropose` on InspirationAskJobData.
+        canPropose: true,
       } satisfies InspirationAskJobData,
       { jobId: `ask-${row.id}` },
     );

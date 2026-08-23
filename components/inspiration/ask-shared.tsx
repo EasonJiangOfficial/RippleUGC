@@ -66,6 +66,17 @@ export interface ChatTurn {
   helpRouted?: boolean;
   /** The user question that produced a `helpRouted` answer, for escalation. */
   sourceQuestion?: string;
+  /**
+   * The agent offered to add planner rows, and this is the server-held
+   * proposal's opaque id — stripped out of the answer text by
+   * `extractAskProposalMarker` (lib/inspiration/ask-intent.ts) at the moment
+   * the answer is read.
+   *
+   * ⚠️ AN ID, NEVER THE LIST. `AskProposalCard` fetches everything it renders
+   * from the read door; a turn that carried the rows would be a client that
+   * could change the rows.
+   */
+  proposalId?: string;
 }
 
 /** A single past ask as returned by GET /api/inspiration/ask. */

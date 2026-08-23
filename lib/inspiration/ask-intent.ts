@@ -679,3 +679,53 @@ export function isCorpusAnswerableAsk(question: string): boolean {
     question,
   );
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// PROPOSAL MARKER — how a stored proposal id reaches the browser
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * The agent's answer is a single `TrendAskQuery.answer` TEXT column, and that
+ * column is the ONLY channel the worker has to the panel: the poll route
+ * (`GET /api/inspiration/ask/[id]`) serves `{question, status, answer,
+ * citations}` and there is no column, and no field on that response, for a
+ * proposal id. So when the agent proposes planner rows, the worker appends
+ * this marker to the answer text and the panel strips it back off.
+ *
+ * It lives in THIS module because this module is PURE — no Prisma, no network
+ * — which is what lets a client component import it (the same reason
+ * `classifyRippleAgentRoute` reuses `classifyAskEntityIntent` from here). The
+ * store itself, `lib/inspiration/ask-proposal.ts`, imports Redis and can never
+ * be reached from a browser bundle.
+ *
+ * ⚠️ THE MARKER IS AN ID, NEVER A LIST. Everything the card renders comes back
+ * from `GET /api/inspiration/ask/proposal/[id]`, server-side. A client that
+ * carried the list would be a client that could change the list.
+ */
+const ASK_PROPOSAL_MARKER_RE = /\n*\[\[ripple-proposal:([0-9a-fA-F-]{36})\]\]\s*$/;
+
+/** Render the marker the worker appends to an answer that carries a proposal. */
+export function formatAskProposalMarker(proposalId: string): string {
+  return `\n\n[[ripple-proposal:${proposalId}]]`;
+}
+
+/**
+ * Split an answer into its display text and the proposal id, if any.
+ *
+ * ALWAYS returns the text with the marker removed — a client that ignores
+ * `proposalId` still renders clean prose, so an older panel against a newer
+ * worker degrades to "no confirm card" rather than to a visible token on
+ * screen.
+ */
+export function extractAskProposalMarker(answer: string | null | undefined): {
+  text: string;
+  proposalId: string | null;
+} {
+  if (!answer) return { text: answer ?? "", proposalId: null };
+  const m = ASK_PROPOSAL_MARKER_RE.exec(answer);
+  if (!m) return { text: answer, proposalId: null };
+  return {
+    text: answer.slice(0, m.index).trimEnd(),
+    proposalId: m[1]!.toLowerCase(),
+  };
+}

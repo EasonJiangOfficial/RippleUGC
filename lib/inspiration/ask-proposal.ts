@@ -1,0 +1,336 @@
+/**
+ * lib/inspiration/ask-proposal.ts — SERVER-HELD "ADD THESE TO MY PLANNER"
+ * PROPOSALS.
+ *
+ * ═══ THE GAP THIS CLOSES ════════════════════════════════════════════════════
+ * The owner asked the research agent twice — *"can you add this video in the
+ * planner as a phrasy video"* and *"can you add 5 phrasly rows to my post
+ * planner with some viral reference videos attached from that niche from this
+ * week?"* — and got INSTRUCTIONS FOR DOING IT BY HAND both times. The agent
+ * could answer and could not act. This module gives it exactly one action:
+ * propose rows the creator confirms.
+ *
+ * ═══ A PROPOSAL IS A SUGGESTION, NOT A PENDING WRITE ════════════════════════
+ * Nothing here touches Prisma. Creating a proposal writes ONE Redis key with a
+ * one-hour TTL and hands the browser an opaque id. The rows are minted only
+ * when the creator presses Confirm, and they are minted by
+ * `POST /api/posts/batch-plan` — the door that already owns the whole-batch
+ * refusal, the day cap, and `BatchOperation` idempotency.
+ *
+ * ═══ ⛳ WHY THE `batchRunId` IS MINTED HERE, ONCE ════════════════════════════
+ * `POST /api/posts/batch-plan` claims `(userId, flow, batchRunId, ref)` under a
+ * database unique index IN THE SAME TRANSACTION as each row. Minting the id at
+ * PROPOSAL time — not at press time — is what makes a double-press, a
+ * double-tab, or a retry after a dropped response return the ORIGINAL rows
+ * instead of a second set. It is stored on the blob and re-served on every read
+ * of the proposal, so every confirm attempt against one proposal carries one
+ * identity.
+ *
+ * ⚠️ V2 SOLVED THIS WITH A REDIS CLAIM KEY (`SET ... NX EX 120`) AND A
+ * `applying` / `applied` STATE MACHINE. None of that is ported: a claim expires,
+ * and V2's own docblock admits "a retry after it can duplicate". A row in a
+ * unique index does not expire. The claim, the applied-summary key, and the two
+ * extra lookup states are DELETED rather than adapted.
+ *
+ * ═══ ⛔ THIS READ FAILS CLOSED — THE OPPOSITE OF `checkRateLimit` ════════════
+ * `checkRateLimit` fails OPEN, because a limiter that denies during a Redis
+ * blip turns a blip into an outage. The worst case here is not one extra
+ * request — it is showing a confirm button for a proposal the server can no
+ * longer see. So every failure collapses to `"expired"`:
+ *
+ *   • the key is gone (TTL elapsed)          → "expired"
+ *   • Redis is unreachable or returns junk   → "expired"
+ *   • a DIFFERENT user asks for this id      → "expired"
+ *
+ * The wrong-user case answering identically to the missing case is deliberate:
+ * a distinct "forbidden" confirms the id EXISTS, which makes the id space
+ * enumerable. One indistinguishable answer means a probe learns nothing.
+ *
+ * ═══ ⛔ NO MODEL-WRITTEN TEXT IS STORED ═════════════════════════════════════
+ * Items carry `hasScript: boolean` and never script or transcript CONTENT. The
+ * script and the caption are filled by `linkReferenceVideo`
+ * (lib/posts/reference-video.ts) reading the SOURCE ROW at attach time, so a
+ * hallucinated script has no channel through which it can reach a planner row.
+ * Adding a `script` field here would open exactly that channel.
+ *
+ * ⚠️ NO CREDIT CONCEPT EXISTS ON THIS PATH. V2's card quoted "0 credits now"
+ * and its store carried a premium rail. There is no per-row charge on main and
+ * credits are permanently forbidden here, so the affordance is deleted rather
+ * than blanked.
+ */
+import { randomUUID } from "crypto";
+
+import { sharedRedis } from "@/lib/rate-limit";
+import { newBatchRunId, spreadSchedule } from "@/lib/planner/batch-plan";
+
+// ─── Tunables ────────────────────────────────────────────────────────────────
+
+/**
+ * Proposal lifetime (seconds). One hour: long enough to read the answer,
+ * reload the page, wander off for a coffee and still come back to a live
+ * confirm button. NOT long enough to survive a workday — deals get archived and
+ * plans lapse on workday timescales, and a proposal that outlives the world it
+ * was computed against is a proposal that plans the wrong thing.
+ */
+export const ASK_PROPOSAL_TTL_SECONDS = 3600;
+
+/**
+ * The most rows ONE proposal may carry.
+ *
+ * 20, deliberately TIGHTER than `MAX_BATCH_ITEMS` (50) on the manual batch
+ * route. Those two numbers are sized for different humans: 50 is for a creator
+ * who personally staged 50 files and is watching a progress bar. A proposal is
+ * read as a LIST IN A CHAT CARD, and 20 is about the most anyone reads before
+ * they stop reading and press.
+ *
+ * ⚠️ THIS IS THE ONLY VOLUME BOUND ON THE AGENT PATH. Nothing upstream limits
+ * how many videos the model names. Raise it if 20 proves too small; do not
+ * delete it.
+ */
+export const MAX_ASK_PROPOSAL_ROWS = 20;
+
+/** Rows per day the agent may ask for. Above this is clamped, never refused. */
+export const MAX_ASK_PROPOSAL_PER_DAY = MAX_ASK_PROPOSAL_ROWS;
+
+/**
+ * How far ahead the FIRST proposed row lands, in hours.
+ *
+ * ⛳ THE INSTANTS ARE COMPUTED AT PROPOSAL TIME AND STORED, not recomputed when
+ * the button is pressed. That is what lets the card print real dates next to a
+ * confirm button and be telling the truth: what is shown IS what is sent. A
+ * proposal lives one hour, so the earliest row is still in the future at the
+ * last moment it can be confirmed.
+ *
+ * ⚠️ V2 stored a `startDate` + `perDay` and expanded them inside the confirm
+ * door, which forced ~150 lines of untrusted-date normalisation (a real
+ * calendar date, strictly-future-in-US-Eastern, a refusal sentence handed back
+ * to the model) plus a timezone module, all to keep the card and the door
+ * agreeing. Storing the instants removes the disagreement instead of managing
+ * it. The agent consequently cannot promise a named START DAY — the tool
+ * description says so — only a cadence.
+ */
+const PROPOSAL_LEAD_HOURS = 1;
+
+// ─── Shape ───────────────────────────────────────────────────────────────────
+
+/** The two corpora a planner row's reference video may point at. */
+export type AskProposalReferenceType = "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO";
+
+export interface AskProposalItem {
+  /**
+   * Stable handle for this row, minted server-side as `${proposalId}:${i}`.
+   * This is the `ref` half of the `BatchOperation` unique key, so it must be
+   * stable across every confirm attempt — which it is, because it is stored.
+   */
+  ref: string;
+  /** The instant this row is scheduled for. ISO, computed once — see above. */
+  scheduledAt: string;
+
+  /**
+   * ⛳ THE REFERENCE VIDEO. ONE SHAPE COVERS BOTH SOURCES, AND THAT IS NOT AN
+   * OVERSIGHT.
+   *
+   * A row the agent CITED from the corpus is a `TrendVideo` /
+   * `PublicCreatorVideo` id, obviously. A link the CREATOR PASTED into the
+   * question is one too: `resolveUserVideoLinks` (lib/inspiration/ask-links.ts)
+   * find-or-creates the library row while it is transcribing, and hands back
+   * `{ id, source }` for it. So the owner's *"can you add this video in the
+   * planner"* case needs no second reference kind, no URL field on this blob,
+   * and no second attach door — `POST /api/posts/[id]/reference-video/from-url`
+   * (which would re-scrape the same link inline, for up to ~60s per row) is
+   * deliberately NOT used here.
+   *
+   * Either way it is evidence the model was HANDED, never something it
+   * invented: a corpus ref must be one of the `[n]` citations printed in its
+   * prompt, and a link ref must be one of the `[Provided video n]` blocks
+   * extracted from the creator's own question.
+   *
+   * Nullable because a row with no reference is still a legitimate planner row;
+   * the card says "no reference video" rather than pretending one is coming.
+   */
+  referenceType: AskProposalReferenceType | null;
+  referenceId: string | null;
+
+  /** Display only — enough to render the card without a second query. */
+  handle: string | null;
+  thumbnailUrl: string | null;
+  postUrl: string | null;
+  /** ISO date the source video was posted, or null when unknown. */
+  postedAt: string | null;
+  /** Whether a transcript exists to build a script FROM. Never the text. */
+  hasScript: boolean;
+}
+
+export interface AskProposal {
+  id: string;
+  userId: string;
+  /** ISO timestamp the proposal was minted. */
+  createdAt: string;
+  /** UGC deal the rows are planned under, or null for none. */
+  campaignId: string | null;
+  /**
+   * ⛳ THE IDEMPOTENCY KEY, MINTED ONCE. See the module docblock. Every confirm
+   * attempt for this proposal sends this value to `POST /api/posts/batch-plan`,
+   * so a second press cannot mint a second set of rows.
+   */
+  batchRunId: string;
+  items: AskProposalItem[];
+}
+
+export type AskProposalLookup =
+  /** Missing, expired, unreadable, or owned by someone else. See the docblock. */
+  | { status: "expired" }
+  | { status: "pending"; proposal: AskProposal };
+
+/**
+ * The one sentence every dead-proposal path says, so a creator who waited too
+ * long reads the same thing whichever door they knocked on.
+ *
+ * It OFFERS THE RE-ASK rather than only reporting the failure: an expired
+ * proposal must never silently write stale rows against a planner that has
+ * moved on, and "it's gone" with no next step is how a creator concludes the
+ * feature is broken.
+ */
+export const STALE_PROPOSAL_MESSAGE =
+  "This suggestion has expired, so nothing was added. Ask again and I will put a fresh one together.";
+
+// ─── Keys ────────────────────────────────────────────────────────────────────
+
+const key = (proposalId: string) => `ask-proposal:${proposalId}`;
+
+// ─── Schedule ────────────────────────────────────────────────────────────────
+
+/**
+ * `count` instants, `perDay` of them in each 24 hours, starting an hour out.
+ *
+ * `spreadSchedule` (lib/planner/batch-plan.ts) is REUSED rather than
+ * reimplemented — it already clamps the interval so two rows can never land on
+ * one instant, and reusing it means the agent path and the manual batch
+ * composer space their rows by the same arithmetic.
+ *
+ * @param now injected only so tests can pin the clock; production passes none.
+ */
+export function proposalSchedule(
+  count: number,
+  perDay: number,
+  now: Date = new Date(),
+): readonly string[] {
+  // Anything that is not a whole number >= 1 — 0, -3, 2.5, "3", NaN — becomes
+  // the default rather than a divide-by-zero or an infinite spread. CLAMPED,
+  // never refused: a rate is not a promise about a named day, so nothing the
+  // creator reads becomes false when 50 becomes 20.
+  const safePerDay =
+    typeof perDay === "number" && Number.isFinite(perDay) && perDay >= 1
+      ? Math.min(MAX_ASK_PROPOSAL_PER_DAY, Math.floor(perDay))
+      : 1;
+  return spreadSchedule({
+    startISO: new Date(
+      now.getTime() + PROPOSAL_LEAD_HOURS * 3_600_000,
+    ).toISOString(),
+    // One per day is 24h apart; four per day is 6h apart. `safePerDay` is a
+    // whole number >= 1 by construction, so this cannot divide by zero, and
+    // `spreadSchedule` clamps its own floor, so a huge perDay cannot stack rows
+    // on one instant.
+    intervalHours: 24 / safePerDay,
+    count,
+  });
+}
+
+// ─── Write ───────────────────────────────────────────────────────────────────
+
+export type AskProposalCreate =
+  | { ok: true; proposalId: string }
+  | { ok: false; reason: "empty" | "too_many" | "unavailable" };
+
+/**
+ * Store a proposal and return its opaque id.
+ *
+ * ⛔ REFUSES OVER-CAP AS ONE THING, NEVER TRUNCATES. Silently dropping rows 21+
+ * would show the creator a card that does not match what the answer said —
+ * the same whole-batch rule `evaluateBatchPlan` applies to a manual batch.
+ *
+ * `items` are accepted WITHOUT their `ref` and WITHOUT `scheduledAt`: both are
+ * minted here, so they are guaranteed to belong to this proposal and cannot be
+ * supplied by a caller.
+ */
+export async function createAskProposal(input: {
+  userId: string;
+  campaignId?: string | null;
+  /** Rows per day. Clamped by {@link proposalSchedule}; 1 when absent. */
+  perDay?: number;
+  items: Array<Omit<AskProposalItem, "ref" | "scheduledAt">>;
+  /** Injected only by tests to pin the schedule. */
+  now?: Date;
+}): Promise<AskProposalCreate> {
+  if (input.items.length === 0) return { ok: false, reason: "empty" };
+  if (input.items.length > MAX_ASK_PROPOSAL_ROWS) {
+    return { ok: false, reason: "too_many" };
+  }
+
+  const proposalId = randomUUID();
+  const times = proposalSchedule(
+    input.items.length,
+    input.perDay ?? 1,
+    input.now ?? new Date(),
+  );
+  const proposal: AskProposal = {
+    id: proposalId,
+    userId: input.userId,
+    createdAt: (input.now ?? new Date()).toISOString(),
+    campaignId: input.campaignId ?? null,
+    batchRunId: newBatchRunId(),
+    items: input.items.map((it, i) => ({
+      ...it,
+      ref: `${proposalId}:${i}`,
+      scheduledAt: times[i]!,
+    })),
+  };
+
+  try {
+    await sharedRedis().set(
+      key(proposalId),
+      JSON.stringify(proposal),
+      "EX",
+      ASK_PROPOSAL_TTL_SECONDS,
+    );
+  } catch (err) {
+    // Fail closed on the WRITE too: handing back an id we did not store would
+    // produce a confirm button guaranteed to answer "expired".
+    console.error("[ask-proposal] Redis error on create:", err);
+    return { ok: false, reason: "unavailable" };
+  }
+  return { ok: true, proposalId };
+}
+
+// ─── Read ────────────────────────────────────────────────────────────────────
+
+/**
+ * Read a proposal for rendering the card. Fails closed: every error path,
+ * including a foreign owner, returns `"expired"`.
+ */
+export async function readAskProposal(
+  proposalId: string,
+  userId: string,
+): Promise<AskProposalLookup> {
+  try {
+    const raw = await sharedRedis().get(key(proposalId));
+    if (!raw) return { status: "expired" };
+    let parsed: AskProposal;
+    try {
+      parsed = JSON.parse(raw) as AskProposal;
+    } catch {
+      return { status: "expired" };
+    }
+    // Wrong owner answers exactly like "gone" — see the module docblock.
+    if (!parsed || parsed.userId !== userId) return { status: "expired" };
+    // A blob without the idempotency key predates this field and cannot be
+    // confirmed safely. Treated as gone rather than confirmed without one.
+    if (!parsed.batchRunId || !Array.isArray(parsed.items)) {
+      return { status: "expired" };
+    }
+    return { status: "pending", proposal: parsed };
+  } catch (err) {
+    console.error("[ask-proposal] Redis error on read, failing CLOSED:", err);
+    return { status: "expired" };
+  }
+}

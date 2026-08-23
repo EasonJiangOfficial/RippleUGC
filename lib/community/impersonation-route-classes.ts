@@ -425,6 +425,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/help/feedback/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/help/screenshot/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/inspiration/ask/[id]/route.ts": "exempt: inspiration library (session; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
+  "app/api/inspiration/ask/proposal/[id]/route.ts": "exempt: inspiration library (session; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own Redis-held Ask proposal (requireMaxUser + owner check); cannot widen to the impersonated creator
   "app/api/inspiration/ask/route.ts": "exempt: inspiration library (session; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/inspiration/format-rankings/route.ts": "exempt: inspiration library (session; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/inspiration/niches/route.ts": "exempt: inspiration library (session; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator

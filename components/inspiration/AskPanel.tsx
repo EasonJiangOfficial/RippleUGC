@@ -13,6 +13,7 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { AskPanelFullPage } from "./AskPanelFullPage";
+import { AskProposalCard } from "./AskProposalCard";
 import type { AskCitation } from "@/lib/inspiration/ask";
 // Shared leaf — both this panel and AskPanelFullPage import from it instead
 // of from each other. See ./ask-shared.tsx for why (TDZ import cycle).
@@ -43,6 +44,11 @@ import {
   isLinkOnlyAsk,
   type RippleAgentAccess,
 } from "@/lib/agent/ripple-agent-route";
+// PURE and client-safe, same module and same reason as the router above: the
+// worker hands the proposal id back INSIDE the answer text (there is no column
+// and no poll-response field for it), so the marker is split off here, at the
+// read. See `extractAskProposalMarker`.
+import { extractAskProposalMarker } from "@/lib/inspiration/ask-intent";
 
 
 
@@ -521,13 +527,18 @@ export function AskPanel({
     setPendingCitations([]);
 
     const failed = item.status === "failed";
+    // A past ask can carry a proposal that is still alive (the blob lives an
+    // hour), so the card is offered again on a reload. If the hour has passed
+    // the card itself says so and offers a fresh ask — see AskProposalCard.
+    const past = extractAskProposalMarker(item.answer);
     setTurns([
       { role: "user", text: item.question },
       {
         role: "assistant",
-        text: item.answer ?? "",
+        text: past.text,
         citations: [],
         failed,
+        ...(failed || !past.proposalId ? {} : { proposalId: past.proposalId }),
       },
     ]);
 
@@ -663,13 +674,19 @@ export function AskPanel({
       const citations = seedCitations.length > 0 ? seedCitations : persisted;
       const failed = result.status === "failed";
 
+      // The marker is ALWAYS stripped, whether or not this panel renders a
+      // card, so an answer never shows a raw `[[ripple-proposal:…]]` token.
+      const answered = extractAskProposalMarker(result!.answer);
       setTurns((prev) => [
         ...prev,
         {
           role: "assistant",
-          text: result!.answer ?? "",
+          text: answered.text,
           citations: failed ? [] : citations,
           failed,
+          ...(failed || !answered.proposalId
+            ? {}
+            : { proposalId: answered.proposalId }),
         },
       ]);
 
@@ -1148,6 +1165,9 @@ export function AskPanel({
                             text={turn.text}
                             citations={turn.citations ?? []}
                           />
+                          {turn.proposalId && (
+                            <AskProposalCard proposalId={turn.proposalId} />
+                          )}
                           {turn.helpRouted &&
                             turn.sourceQuestion &&
                             canResearch &&
