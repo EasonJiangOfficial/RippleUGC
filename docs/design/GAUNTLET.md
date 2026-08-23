@@ -35,6 +35,7 @@ Then look at the two surfaces that came out best.
 - Loading uses the Ripple mark. The spinning circles are gone.
 - Colour now means something. Blue is for actions. Green is for money that actually exists. A zero is grey.
 - Short cards no longer stretch. Before tonight, a card holding one switch was blown up to 407px and looked broken. It is 140px now. Seven card rows were fixed this way.
+- The light chart colours are fixed. This was the last gap the gauntlet named. In light mode three of the five series used to render as the same near-black line, because they had been darkened until they cleared a big contrast number against the card, and darkening a colour is how you take its hue away. The five series are now blue, teal, violet, amber and azure, all at roughly the same lightness, so hue is what tells them apart. You can see it on the campaign page under Engagement over time. The guard that let this through was rewritten too, so it now measures colour separation with lightness removed, and it goes red on the old values.
 - The test suite passes. Type check passes. Both were run tonight, in full, and both came back clean.
 
 ### What is rough
@@ -44,8 +45,8 @@ Then look at the two surfaces that came out best.
 - Six tiles sit in a four column grid on the dashboard. Two are left over on a second row.
 - The Ripple orb in the bottom right corner overlaps the page content by about 8px. Moving it shifts every page, so it was left alone.
 - `/analytics` and `/accounts` return 404. Those pages do not exist. That is a missing feature, not a design problem.
-- Some helper scripts are sitting loose in the folder. Files starting with a dot and ending in `.mjs`. They are screenshot tools written by the agents. They are not committed and they are safe to delete.
-- One file holds a live login session and must never be committed: `e2e/visual/screenshots/redesign-slice/.storage-state.json`.
+- The loose helper scripts are dealt with. They were hidden `.mjs` files sitting at the top of the folder. They are now committed under `e2e/visual/tools/` with a README, because every round needed them.
+- The file holding a live login session, `e2e/visual/screenshots/redesign-slice/.storage-state.json`, is now in `.gitignore`, so git will not offer it up again.
 
 ### What was never reached
 
@@ -125,7 +126,8 @@ carries the same systemic flaw.
 | 10 | Accent verification + plateau check, 4 routes, both themes | **Reference still wins, "but the margin is now one page, not the whole app."** | The campaign-detail post list is 154px bordered cards while the planner is already 50px hairline rows | yes, round 11 |
 | 11 | List treatment propagated | build only | — | — |
 | 12 | PLATEAU CHECK, 5 routes, both themes, scrolled | **Reference still wins "but only just, and only on one axis": whitespace discipline.** NOT plateaued. | Two-column card rows stretch the short card to the tall card's height | yes, round 13 verified |
-| 13 | Final confirmation, 3 routes, both themes, scrolled and stitched | Stretch fix **landed and nothing regressed**. **NOT plateaued.** | In LIGHT mode three of five chart series render as the same near-black line | in progress |
+| 13 | Final confirmation, 3 routes, both themes, scrolled and stitched | Stretch fix **landed and nothing regressed**. **NOT plateaued.** | In LIGHT mode three of five chart series render as the same near-black line | yes, round 14 |
+| 14 | Light chart palette rebuilt, guard rewritten | build only | — | — |
 
 ### Round 13 detail — the same failure mode as round 1, on a different axis
 
@@ -181,6 +183,43 @@ exactly these five tokens to Views, Likes, Comments, Shares and Saved.
 looked like light-grey pills on a dark card in the 1x capture. Re-shot at 2x and
 with a tight 1x clip, both render dark with white text, correctly. It was a
 downscaling artifact.
+
+### Round 14 detail, the gap closed
+
+The four-hue two-lightness-step structure could not be rescued in light. A light
+series has to clear 3:1 on white, which caps it near L* 61.6, and the accent
+pins the other end at L* 46.6. Teal only reaches about C* 30 inside that band,
+so a teal PAIR had nothing but ~15 L* to separate it, which is why round 5 sent
+the second step downward into black. Dark keeps its families only because its
+band is 30 L* wide. Light now gets one hue per series.
+
+```
+light   --chart-1  #0a66ed  L* 46.6  C* 79.5  h 291  blue        the accent
+        --chart-2  #0e8188  L* 49.0  C* 28.6  h 205  teal
+        --chart-3  #a46bd3  L* 55.2  C* 61.8  h 313  violet
+        --chart-4  #a76a0c  L* 50.2  C* 57.8  h  72  amber
+        --chart-5  #038ecd  L* 55.9  C* 42.1  h 258  azure
+        --chart-6  #039c69  L* 56.9  C* 50.2  h 160  emerald
+        --chart-7  #c8389e  L* 49.0  C* 69.8  h 340  magenta
+        --chart-8  #d66039  L* 55.0  C* 62.2  h  45  terracotta
+
+        L* band 46.6 to 56.9, spread 10.3. Min C* 28.6. Min CIE76 dE 28.8.
+        Min dE with LIGHTNESS REMOVED 28.4. Every series clears 3:1 on
+        #ffffff, --surface and --background. Dark untouched.
+```
+
+**The guard was fixed, not just the values.** Three floors were added, scoped to
+series 1 to 5, which is the set `/campaigns/[id]` actually draws: chroma at
+least 25 C*, lightness spread at most 20 L*, and pairwise CIE76 dE with the
+lightness term removed at least 25. Reverting `globals.css` to the shipped
+values turns the first two red, which was checked by actually reverting them and
+running the test. Dark satisfies all three already, at C* 30.7, spread 18.1 and
+32.1. Nothing existing was weakened.
+
+**Proved the way it was disproved.** The five tokens were forced as 2px strokes
+onto the real light-mode Engagement over time chart and the capture was looked
+at: five distinct colours, no blacks. The rig is
+`e2e/visual/tools/forcechart.mjs`.
 
 ### Round 12 detail — the plateau check says not yet
 
