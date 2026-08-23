@@ -1453,11 +1453,31 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
     const plannerRows =
       job.data.canPropose === true ? await listRemovableRows(row.userId) : [];
 
+    /**
+     * ⛳ WHICH REFERENCED LINKS COULD NOT BE READ — IN THE PROMPT, not only
+     * appended to the finished answer.
+     *
+     * A referenced ask has no corpus behind it by design (`linkOnly`), so a
+     * link that failed to fetch or transcribe leaves the model with less
+     * evidence than the creator thinks it has. Told nothing, it writes a
+     * confident answer from whatever else is in the prompt and the failure
+     * shows up as a footnote underneath — which reads as the agent quietly
+     * substituting something else, the exact feel the owner reported. Built
+     * here (it needs only `failures` + `excessVideoLinkCount`, both known
+     * before the LLM call) so the model can say so in its own words, and
+     * STILL appended to the answer below as the deterministic receipt.
+     */
+    const linkNote = buildLinkNote(
+      videoResolution.failures,
+      excessVideoLinkCount ?? 0,
+    );
+
     const contextNote =
       [
         context.scopeNote ?? undefined,
         linkOnly ? ASK_LINK_ONLY_NOTE : undefined,
         corpusEmpty ? ASK_EMPTY_CORPUS_NOTE : undefined,
+        linkNote ?? undefined,
         formatPlannerRowsNote(plannerRows),
       ]
         .filter(Boolean)
@@ -1514,10 +1534,6 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
     );
     let answer = conversation.answer;
 
-    const linkNote = buildLinkNote(
-      videoResolution.failures,
-      excessVideoLinkCount ?? 0,
-    );
     if (linkNote) {
       answer = `${answer}\n\n${linkNote}`;
     }

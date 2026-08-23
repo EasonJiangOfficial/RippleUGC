@@ -52,7 +52,7 @@ import {
   formatAskProposalMarker,
   extractAskProposalMarker,
 } from "@/lib/inspiration/ask-intent";
-import { isLinkOnlyAsk } from "@/lib/agent/ripple-agent-route";
+import { referencesSpecificVideos } from "@/lib/agent/ripple-agent-route";
 import { parseAskTimeWindow } from "@/lib/inspiration/ask-time";
 
 const NOW = new Date("2026-08-22T12:00:00.000Z");
@@ -280,21 +280,31 @@ describe("a proposal request is not a link-only ask (#1420) and still retrieves"
     "can you add 5 phrasly rows to my post planner with some viral reference videos attached from that niche from this week?",
     "add these to my planner",
     "plan me 3 rows from the best hooks this week",
-    // The owner's other ask — a pasted link AND a request to act. The
-    // link-only shortcut must not fire here: it skips retrieval entirely, and
-    // a creator asking to PLAN wants the corpus consulted.
-    "can you add this video in the planner as a phrasly video https://www.instagram.com/reel/abc123/",
   ];
 
   for (const q of PROPOSAL_ASKS) {
     it(`retrieves for: ${q.slice(0, 48)}…`, () => {
-      expect(isLinkOnlyAsk(q)).toBe(false);
+      expect(referencesSpecificVideos(q)).toBe(false);
     });
   }
 
+  // The owner's other ask — a pasted link AND a request to act. Since
+  // 2026-08-23 the reference wins: "add THIS video" is scoped to the video
+  // that was referenced, so retrieval is skipped and the planner row is built
+  // from it. The propose tool is still granted — worker/inspiration-ask.ts
+  // grants it on RESOLVED LINKS as well as on corpus citations, so scoping
+  // retrieval away never takes the ability to act with it.
+  it("an add-to-planner ask about a REFERENCED video is scoped to that video", () => {
+    expect(
+      referencesSpecificVideos(
+        "can you add this video in the planner as a phrasly video https://www.instagram.com/reel/abc123/",
+      ),
+    ).toBe(true);
+  });
+
   it("still short-circuits a genuine transcript request, so this pin did not widen retrieval", () => {
     expect(
-      isLinkOnlyAsk(
+      referencesSpecificVideos(
         "can you give me the transcript of this video https://www.instagram.com/reel/abc123/",
       ),
     ).toBe(true);

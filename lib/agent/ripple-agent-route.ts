@@ -216,7 +216,7 @@ export function rippleAgentAccess(plan: {
 }
 
 /**
- * ═══ LINK-ONLY ASKS: ANSWER FROM THE PASTED VIDEO, SKIP THE CORPUS ═════════
+ * ═══ A REFERENCED VIDEO IS THE SCOPE: ANSWER FROM IT, SKIP THE CORPUS ══════
  *
  * Owner report (2026-08-20): pasting one Instagram link and asking *"can you
  * give me the transcript of this video"* returned SOURCES 8 — eight unrelated
@@ -225,106 +225,35 @@ export function rippleAgentAccess(plan: {
  * exactly as designed, and a transcript request carries no topical signal, so
  * it matched generic talking-head videos on nothing at all.
  *
- * `lib/inspiration/ask-links.ts` says so in its own docblock: a pasted link is
- * formatted as prompt context "alongside the normal corpus retrieval". Links
- * ADD grounding, they never replace it. Three costs followed — a 23 second
- * wait for a lookup that was already on the row, a prompt padded with
- * irrelevant transcripts that can pull the answer off-target, and a citation
- * strip that made a correct transcript look like it came from strangers.
+ * The first fix (2026-08-20) scoped retrieval only when an ALLOWLIST of
+ * read-the-clip verbs matched AND no comparative/freshness word vetoed it,
+ * reasoning that a silently corpus-blind answer was the worse bug.
  *
- * So there is a third outcome: the question is about the pasted videos AND
- * NOTHING ELSE. The route then skips retrieval entirely (no embedding, no
- * pgvector query, no citations) and the answer is grounded on the transcripts
- * alone.
+ * Owner report (2026-08-23), on the same behaviour, after that shipped:
+ * *"i dont think the issue of referncing a specific video in the ripple agent
+ * and the corpus still sourcing from other videos is fixed — if I refernce one
+ * or a few videos only those videos should load, it shouldnt use and show
+ * other videos as sources"*.
  *
- * ═══ THE TRIGGER IS NARROW ON PURPOSE, AND THE DEFAULT IS RETRIEVAL ════════
- * Withholding the corpus from a question that wanted comparison is a WORSE
- * bug than the one this fixes, and far harder to notice: the answer comes
- * back fast, confident, and complete-looking, with no visible sign that the
- * agent never looked at what else is out there. A slow answer with extra
- * sources is a cheap mistake; a silently corpus-blind answer is not.
+ * ═══ THE RULE, AS RULED ════════════════════════════════════════════════════
+ * A reference IS the scope. If the question references specific videos, those
+ * videos are the only sources — whatever else the prose says, comparative
+ * words included. The allowlist and the veto list are both gone: every
+ * phrasing the allowlist failed to anticipate ("make me a script based on
+ * this", "thoughts on this?", a bare link) came back with eight strangers in
+ * the citation strip, which is exactly what was reported twice.
  *
- * Hence: a POSITIVE about-this-video signal is REQUIRED (an allowlist —
- * {@link LINK_ONLY_INTENT_PATTERNS}), and ANY corpus/comparative/freshness
- * word VETOES it ({@link CORPUS_REFERENCE_PATTERNS}), even when an allowlist
- * pattern also fired. Everything else — including every genuinely ambiguous
- * question — keeps retrieval. Same asymmetry, same reasoning, as
- * `classifyRippleAgentRoute` preferring the fast path when in doubt; only the
- * direction of "cheap mistake" is reversed, so the default flips with it.
+ * ⚠️ Do not reintroduce a phrasing heuristic here. If a scoped answer needs
+ * corpus context to be useful, the honest move is to SAY the answer is scoped
+ * to the referenced videos (worker/inspiration-ask.ts threads
+ * `ASK_LINK_ONLY_NOTE` for exactly that) — never to quietly widen the sources.
+ *
+ * This host test is the CLIENT-side approximation, used by the agent panel to
+ * pick its wait copy. The server decides for real off `extractVideoUrls`
+ * (lib/inspiration/ask-links.ts), which is the same parser that produces the
+ * videos being scoped to — see `POST /api/inspiration/ask` step 1b. Pure — no
+ * I/O, no Prisma — so a client component can call it.
  */
-
-/**
- * Any reference to something OUTSIDE the pasted videos. A single match forces
- * full retrieval, whatever else the question says.
- *
- * Freshness vocabulary ("right now", "currently", "latest") is here because
- * "is this format working right now" is a corpus question wearing a
- * this-video costume — the subject is the pasted clip, but the ANSWER lives
- * in what else is performing. Same list, same words, as
- * `SOFT_FRESHNESS_PATTERNS` in lib/inspiration/ask.ts guards for the web tier.
- */
-const CORPUS_REFERENCE_PATTERNS: readonly RegExp[] = [
-  /\b(compare|compares|compared|comparison|versus|vs\.?)\b/i,
-  /\b(other|others|another|similar|similarly|else)\b/i,
-  /\b(trend|trends|trending|viral|blowing up)\b/i,
-  /\bwhat'?s working\b/i,
-  /\b(working|work|perform|performs|performing|performance|popular|best)\b/i,
-  /\b(right now|currently|latest|these days|this week|this month|lately|nowadays)\b/i,
-  /\b(corpus|library|database|index|feed|my (videos|niche|campaign|account))\b/i,
-  /\b(competitor|competitors|benchmark|benchmarks)\b/i,
-  /\b(everyone|anyone|who is|who'?s doing)\b/i,
-];
-
-/**
- * A positive "tell me about THIS video" signal. Required — no match means
- * retrieval stays on.
- *
- * These are read-the-clip verbs (transcript, summary, what it says, its hook)
- * rather than product nouns. A noun list would have to enumerate every way a
- * creator can name a video, and every word it forgot would silently keep the
- * eight-stranger citation strip.
- */
-const LINK_ONLY_INTENT_PATTERNS: readonly RegExp[] = [
-  /\b(transcript|transcripts|transcribe|transcription)\b/i,
-  /\b(summar(y|ise|ize|ising|izing)|recap|tl;?dr|sum (this|it) up)\b/i,
-  /\bwhat (does|do|did) (this|these|it|they|the video|the vid)\b/i,
-  /\bwhat (is|are|'?s|'?re) (this|these|it|they|the video|the vid)\b/i,
-  /\bwhat'?s (the|its|their) (hook|script|caption|cta|copy|structure|angle|message|point)\b/i,
-  /\b(the|its|their) (hook|script|caption|cta|copy|structure|angle) (in|of|for) (this|these|it|them|the video|the vid)\b/i,
-  /\bwhat happens (in|during) (this|these|it|the video|the vid)\b/i,
-  /\b(break|breaks|breaking) (this|these|it|them) down\b/i,
-  /\b(explain|describe|analyse|analyze|read|watch) (this|these|it|them|the video|the vid)\b/i,
-  /\bword for word\b/i,
-];
-
-/**
- * Is this ask answerable from the pasted videos alone, so corpus retrieval can
- * be skipped?
- *
- * TRUE — link-only:
- *   "can you give me the transcript of this video <url>"   (the owner's ask)
- *   "what does this say <url>"
- *   "summarise this video <url>"
- *   "what's the hook in this one <url>"
- *   "break this down for me <url>"
- *
- * FALSE — keep retrieval:
- *   "how does this compare to what's trending <url>"       (comparative)
- *   "is this format working right now <url>"               (freshness + corpus)
- *   "what niche is this and who else is doing it <url>"    (no allow match, and "else")
- *   "what hooks are trending?"                             (no link at all)
- *   "<url>"                                                (bare link, ambiguous)
- *
- * Pure — no I/O, no Prisma — so the client panel can call it to pick its wait
- * copy while the server calls it to decide the actual retrieval.
- */
-export function isLinkOnlyAsk(question: string): boolean {
-  if (!PASTED_VIDEO_LINK.test(question)) return false;
-  // Both pattern sets read the PROSE only. A URL is a bag of path segments and
-  // query keys that no author chose ("/explore/", "?feed=", "vs" inside a
-  // slug), and letting those land in a word-boundary match would veto or
-  // trigger link-only on characters the creator never typed.
-  const prose = question.replace(/https?:\/\/[^\s<>"')\]]+/gi, " ");
-  if (CORPUS_REFERENCE_PATTERNS.some((re) => re.test(prose))) return false;
-  return LINK_ONLY_INTENT_PATTERNS.some((re) => re.test(prose));
+export function referencesSpecificVideos(question: string): boolean {
+  return PASTED_VIDEO_LINK.test(question);
 }

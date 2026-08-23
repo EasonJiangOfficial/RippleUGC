@@ -13,7 +13,7 @@
 import { describe, it, expect } from "vitest";
 import {
   classifyRippleAgentRoute,
-  isLinkOnlyAsk,
+  referencesSpecificVideos,
   rippleAgentAccess,
 } from "@/lib/agent/ripple-agent-route";
 import { GENERAL_ASK_SUGGESTIONS } from "@/components/inspiration/ask-shared";
@@ -137,7 +137,7 @@ describe("rippleAgentAccess", () => {
 });
 
 /**
- * ═══ LINK-ONLY ═════════════════════════════════════════════════════════════
+ * ═══ A REFERENCE IS THE SCOPE ══════════════════════════════════════════════
  *
  * The owner pasted one Instagram link and asked for a transcript. The answer
  * arrived after 23 seconds with SOURCES 8 — eight unrelated creator videos
@@ -146,20 +146,26 @@ describe("rippleAgentAccess", () => {
  * transcript request simply carries no topical signal, so the embedding
  * matched generic talking-head videos on nothing at all.
  *
- * The asymmetry these cases protect: skipping retrieval on a question that
- * WANTED the corpus is the worse bug and the harder one to see, because the
- * answer comes back fast and confident with no sign anything was withheld. So
- * every case that is not clearly about the pasted video alone must come back
- * false, including the ones that are merely ambiguous.
+ * The first fix protected an asymmetry — skipping retrieval on a question
+ * that WANTED the corpus was judged the worse bug — so it required an
+ * allowlisted read-the-clip verb and let any comparative word veto the scope.
+ * The owner reported the same symptom again on 2026-08-23 and ruled the other
+ * way: *"if I refernce one or a few videos only those videos should load, it
+ * shouldnt use and show other videos as sources"*.
+ *
+ * So the cases below moved: a pasted link is the whole predicate. Everything
+ * that used to be "kept for retrieval because the wording was comparative or
+ * ambiguous" is now scoped, because every one of those wordings was a way for
+ * the eight strangers to come back.
  */
-describe("isLinkOnlyAsk", () => {
+describe("referencesSpecificVideos", () => {
   const IG = "https://www.instagram.com/p/DcUI7_MSZJ0/";
   const TT = "https://www.tiktok.com/@someone/video/7412345678901234567";
 
-  describe("link-only — retrieval is skipped", () => {
+  describe("a referenced video scopes retrieval away", () => {
     it("THE OWNER'S EXACT QUESTION (2026-08-20)", () => {
       expect(
-        isLinkOnlyAsk(`can you give me the transcript of this video ${IG}`),
+        referencesSpecificVideos(`can you give me the transcript of this video ${IG}`),
       ).toBe(true);
     });
 
@@ -175,34 +181,45 @@ describe("isLinkOnlyAsk", () => {
       `what is this video about ${IG}`,
       `transcript word for word please ${TT}`,
     ])("%s", (q) => {
-      expect(isLinkOnlyAsk(q)).toBe(true);
+      expect(referencesSpecificVideos(q)).toBe(true);
     });
   });
 
-  describe("still full research — retrieval is kept", () => {
+  // 2026-08-23: every case here used to assert `false` — the wording was
+  // comparative, or too ambiguous to scope on. Each one shipped the reported
+  // bug: a referenced video sitting in a citation strip with seven strangers.
+  describe("wording never widens a reference — all of these scope too", () => {
     it.each([
-      // Comparative: the pasted video is the SUBJECT, the corpus is the ANSWER.
       [`how does this compare to what's trending ${IG}`, "comparative"],
       [`is this format working right now ${TT}`, "freshness + performance"],
       [`what niche is this and who else is doing it ${IG}`, "corpus reference"],
       [
         `transcribe this and tell me what else is like it ${IG}`,
-        "an allowlist match VETOED by a corpus word in the same sentence",
+        "no corpus word can veto a reference any more",
       ],
       [
         `summarise this video and compare it to my niche ${TT}`,
-        "summary plus comparison is still comparison",
+        "summary plus comparison is still only about the referenced video",
       ],
-      [`is this hook popular ${IG}`, "a popularity judgement needs the corpus"],
-      // No positive signal at all — ambiguous, so the default holds.
-      [`${IG}`, "a bare pasted link says nothing about what is wanted"],
-      [`thoughts on this? ${TT}`, "too vague to skip the corpus on"],
-      [`${IG} what should I do with this`, "an advice ask, not a read-the-clip ask"],
-      // No link at all — this path was never in question, and stays untouched.
+      [`is this hook popular ${IG}`, "a popularity judgement about THIS video"],
+      [`${IG}`, "a bare pasted link is still a reference"],
+      [`thoughts on this? ${TT}`, "the owner's ordinary phrasing"],
+      [`${IG} what should I do with this`, "an advice ask about the reference"],
+      [`make me a script based on this video ${IG}`, "the reported phrasing"],
+    ])("%s (%s)", (q) => {
+      expect(referencesSpecificVideos(q)).toBe(true);
+    });
+  });
+
+  // The main path is untouched: with no reference there is nothing to scope
+  // to, so retrieval runs exactly as it always did.
+  describe("no reference — full corpus retrieval, unchanged", () => {
+    it.each([
       ["what hooks are trending right now?", "no link"],
       ["give me the transcript of this video", "transcript wording, but no link"],
+      ["what's working for my finance niche?", "a plain corpus question"],
     ])("%s (%s)", (q) => {
-      expect(isLinkOnlyAsk(q)).toBe(false);
+      expect(referencesSpecificVideos(q)).toBe(false);
     });
   });
 
@@ -211,22 +228,22 @@ describe("isLinkOnlyAsk", () => {
     // a link whose path happened to contain "explore" or "feed" would flip the
     // decision on words the creator never typed.
     expect(
-      isLinkOnlyAsk(
+      referencesSpecificVideos(
         "give me the transcript https://www.instagram.com/explore/trending/feed/reel/DcUI7_MSZJ0/",
       ),
     ).toBe(true);
   });
 
   it("never fires without a pasted link, whatever the wording", () => {
-    expect(isLinkOnlyAsk("summarise this video")).toBe(false);
-    expect(isLinkOnlyAsk("what does this say")).toBe(false);
+    expect(referencesSpecificVideos("summarise this video")).toBe(false);
+    expect(referencesSpecificVideos("what does this say")).toBe(false);
   });
 
-  it("a link-only ask is still ROUTED to research — it is a narrower research run, not a help answer", () => {
+  it("a scoped ask is still ROUTED to research — it is a narrower research run, not a help answer", () => {
     // Skipping retrieval must never be confused with skipping the research
     // path: only the worker can fetch and transcribe a pasted link.
     const q = `can you give me the transcript of this video ${IG}`;
     expect(classifyRippleAgentRoute(q)).toBe("research");
-    expect(isLinkOnlyAsk(q)).toBe(true);
+    expect(referencesSpecificVideos(q)).toBe(true);
   });
 });
