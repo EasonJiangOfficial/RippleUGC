@@ -27,6 +27,7 @@ import { Card } from "@/components/shadcn/card";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import { LayoutDashboard } from "lucide-react";
+import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 
 type HideField = "hideDashboardRoadmap" | "hideDashboardTodos";
 
@@ -104,12 +105,7 @@ export function MyDashboardVisibilityCard({
 
   return (
     <Card className="p-4">
-      <div className="flex items-center gap-3 mb-4">
-        <div className="p-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] text-themed-muted">
-          <LayoutDashboard className="h-5 w-5" />
-        </div>
-        <h2 className="text-body-sm font-medium text-themed">My dashboard</h2>
-      </div>
+      <SettingsCardHeader icon={LayoutDashboard} title="My dashboard" />
 
       <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
         <Toggle

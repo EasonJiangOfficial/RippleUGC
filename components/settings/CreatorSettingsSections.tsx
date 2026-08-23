@@ -64,6 +64,7 @@ import {
   SettingsShareRow,
   SettingsStack,
 } from "@/components/settings/SettingsLayout";
+import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 
 interface UserProfile {
   id: string;
@@ -419,12 +420,7 @@ export function CreatorSettingsSections() {
       <SettingsPair>
       {/* ── Profile ─────────────────────────────────────────── */}
       <Card className="p-4" data-tutorial="settings-profile">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] text-themed-muted">
-            <User className="h-5 w-5" />
-          </div>
-          <h2 className="text-body-sm font-medium text-themed">Profile</h2>
-        </div>
+        <SettingsCardHeader icon={User} title="Profile" />
 
         <div className="space-y-4">
           {/* Avatar */}
@@ -530,29 +526,24 @@ export function CreatorSettingsSections() {
 
       {/* ── About you (creator-written, shown on the community roster) ───── */}
       <Card className="p-4">
-        <div className="mb-6 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="rounded-md border border-themed bg-[var(--surface-secondary)] p-2.5 text-themed-muted">
-              <Pencil className="h-5 w-5" />
-            </div>
-            <div>
-              <h2 className="text-body-sm font-medium text-themed">About you</h2>
-              <p className="text-xs text-themed-dim">
-                Shown to community leaders on your creator card.
-              </p>
-            </div>
-          </div>
-          {profile?.marketplaceAbout &&
-            (profile.marketplaceAbout.headline || profile.marketplaceAbout.bio) && (
+        <SettingsCardHeader
+          icon={Pencil}
+          title="About you"
+          description="Shown to community leaders on your creator card."
+          action={
+            profile?.marketplaceAbout &&
+            (profile.marketplaceAbout.headline ||
+              profile.marketplaceAbout.bio) ? (
               <button
                 type="button"
                 onClick={handleUseMarketplaceBio}
-                className="shrink-0 text-label font-medium text-[var(--link)] transition-colors duration-state ease-state hover:underline"
+                className="text-label font-medium text-[var(--link)] transition-colors duration-state ease-state hover:underline"
               >
                 Use my marketplace bio
               </button>
-            )}
-        </div>
+            ) : undefined
+          }
+        />
 
         <div className="space-y-4">
           <div>
@@ -647,12 +638,7 @@ export function CreatorSettingsSections() {
       <SettingsShareRow>
       {/* ── Appearance ──────────────────────────────────────── */}
       <Card className="p-4" data-tutorial="settings-appearance">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] text-themed-muted">
-            {theme === "dark" ? <Moon className="h-5 w-5" /> : <Sun className="h-5 w-5" />}
-          </div>
-          <h2 className="text-body-sm font-medium text-themed">Appearance</h2>
-        </div>
+        <SettingsCardHeader icon={theme === "dark" ? Moon : Sun} title="Appearance" />
 
         <div className="flex items-center justify-between">
           <div>
@@ -694,12 +680,7 @@ export function CreatorSettingsSections() {
 
       {/* ── Setup guide ─────────────────────────────────────── */}
       <Card className="p-4" data-tutorial="replay-tutorial">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] text-themed-muted">
-            <RotateCcw className="h-5 w-5" />
-          </div>
-          <h2 className="text-body-sm font-medium text-themed">Setup Guide</h2>
-        </div>
+        <SettingsCardHeader icon={RotateCcw} title="Setup Guide" />
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
             <p className="text-sm font-medium text-themed">Replay Setup Guide</p>
@@ -733,14 +714,7 @@ export function CreatorSettingsSections() {
 
       {/* ── Plan & Billing ──────────────────────────────────── */}
       <Card className="p-4">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] text-themed-muted">
-            <Crown className="h-5 w-5" />
-          </div>
-          <h2 className="text-body-sm font-medium text-themed">
-            Plan & Billing
-          </h2>
-        </div>
+        <SettingsCardHeader icon={Crown} meaning="money" title="Plan & Billing" />
 
         {/* A right-aligned action beside left-aligned text is the shape that
             clips at 390: the label is `whitespace-nowrap`, so flex shrinking
@@ -846,12 +820,7 @@ export function CreatorSettingsSections() {
 
       {/* ── Connected Accounts ──────────────────────────────── */}
       <Card className="p-4" data-testid="connected-accounts-card">
-        <div className="mb-3 flex items-center gap-2.5">
-          <Share2 className="h-4 w-4 text-themed-dim" aria-hidden="true" />
-          <h2 className="text-body-sm font-medium text-themed">
-            Connected Accounts
-          </h2>
-        </div>
+        <SettingsCardHeader icon={Share2} title="Connected Accounts" />
 
         {accounts.length === 0 ? (
           <p className="text-sm text-themed-dim">
@@ -918,17 +887,7 @@ export function CreatorSettingsSections() {
           also made that heading semi-transparent, which is not a thing a
           warning should ever be. */}
       <Card className="border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] p-4">
-        <div className="mb-5 flex items-center gap-3">
-          <div
-            className="rounded-md border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,var(--surface))] p-2.5"
-            style={{ color: "var(--color-danger)" }}
-          >
-            <Shield className="h-5 w-5" aria-hidden="true" />
-          </div>
-          <h2 className="text-body-sm font-medium text-[var(--color-danger)]">
-            Danger Zone
-          </h2>
-        </div>
+        <SettingsCardHeader icon={Shield} tone="danger" title="Danger Zone" />
 
         <p className="mb-4 max-w-prose text-caption leading-relaxed text-themed-muted">
           Permanently delete your account and all associated data. This action
