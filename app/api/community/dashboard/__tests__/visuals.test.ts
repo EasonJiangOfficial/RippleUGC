@@ -41,7 +41,9 @@ const mockPrisma = vi.hoisted(() => ({
   scheduledPost: { findMany: vi.fn() },
   campaign: { findMany: vi.fn() },
   payment: { groupBy: vi.fn() },
-  platformPost: { findMany: vi.fn() },
+  // `findFirst` backs `fetchLifetimeContext` — the unbounded "most recent
+  // post" read that lets an empty chart say WHY it is empty. Series-free.
+  platformPost: { findMany: vi.fn(), findFirst: vi.fn() },
   postTarget: { findMany: vi.fn() },
   // @handle decoration for the TOP leaderboard rows (attachLeaderboardAccounts).
   connectedAccount: { findMany: vi.fn() },
@@ -147,6 +149,7 @@ beforeEach(() => {
   mockPrisma.campaign.findMany.mockResolvedValue([]);
   mockPrisma.payment.groupBy.mockResolvedValue([]);
   mockPrisma.platformPost.findMany.mockResolvedValue([]);
+  mockPrisma.platformPost.findFirst.mockResolvedValue(null);
   mockPrisma.postTarget.findMany.mockResolvedValue([]);
   mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
 });

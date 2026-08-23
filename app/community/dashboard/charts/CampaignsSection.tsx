@@ -189,7 +189,11 @@ export function CampaignsSection({
           delay={0.1}
         >
           {creatorItems.length === 0 ? (
-            <ChartEmpty icon={Users} message="No campaigns yet" />
+            <ChartEmpty
+              icon={Users}
+              message="No campaigns yet"
+              hint="Create a campaign and place creators in it, and the headcount per campaign shows up here."
+            />
           ) : (
             <RankedBarList items={creatorItems} limit={7} />
           )}
@@ -205,7 +209,11 @@ export function CampaignsSection({
           delay={0.15}
         >
           {leaderboard.length === 0 ? (
-            <ChartEmpty icon={Trophy} message="No ranked campaigns yet" />
+            <ChartEmpty
+              icon={Trophy}
+              message="No ranked campaigns yet"
+              hint="A campaign joins this ranking once its creators have published and those posts have views."
+            />
           ) : (
             <CampaignLeaderboard entries={leaderboard} />
           )}
@@ -435,7 +443,11 @@ function BrandCampaignSection({ data }: BrandCampaignSectionProps) {
           delay={0.1}
         >
           {creatorItems.length === 0 ? (
-            <ChartEmpty icon={Users} message="No creators yet" />
+            <ChartEmpty
+              icon={Users}
+              message="No creators yet"
+              hint="Place a creator on the campaign and their views roll up here."
+            />
           ) : (
             <RankedBarList items={creatorItems} limit={7} />
           )}
@@ -452,7 +464,11 @@ function BrandCampaignSection({ data }: BrandCampaignSectionProps) {
           delay={0.15}
         >
           {earnerItems.length === 0 ? (
-            <ChartEmpty icon={DollarSign} message="No earnings accrued yet" />
+            <ChartEmpty
+              icon={DollarSign}
+              message="No earnings accrued yet"
+              hint="Nobody on this campaign has earned yet. This fills in once creators publish and the campaign has a pay rate set."
+            />
           ) : (
             <RankedBarList items={earnerItems} limit={7} />
           )}

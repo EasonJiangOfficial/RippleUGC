@@ -220,7 +220,11 @@ export function ContentSection({
           cardKey="viewsByPlatform"
         >
           {platformSlices.length === 0 ? (
-            <ChartEmpty icon={PieIcon} message="No views to split yet" />
+            <ChartEmpty
+              icon={PieIcon}
+              message="No views to split yet"
+              hint="This splits total views by platform. It fills in once members' posts have views."
+            />
           ) : (
             <Donut
               slices={platformSlices}
@@ -248,6 +252,7 @@ export function ContentSection({
               <ChartEmpty
                 icon={Clapperboard}
                 message="No videos to split yet"
+                hint="This counts published posts per platform. Nobody in the community has published yet."
               />
             ) : (
               <Donut
@@ -272,7 +277,11 @@ export function ContentSection({
           cardKey="viewDistribution"
         >
           {histEmpty ? (
-            <ChartEmpty icon={BarChart3} message="No posts to bucket yet" />
+            <ChartEmpty
+              icon={BarChart3}
+              message="Nothing to group yet"
+              hint="This sorts posts into view-count buckets. It needs at least one published post."
+            />
           ) : (
             <ResponsiveContainer width="100%" height="100%">
               <BarChart

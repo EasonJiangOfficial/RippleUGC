@@ -1076,6 +1076,7 @@ export default function DashboardPage() {
         key={`bands-${refreshNonce}`}
         range={win}
         rangePending={customPending}
+        span={earningsSpanLabel(rangeKey)}
       />
 
       {/* ── Top Videos + Latest Posts (owner correction 2026-07-20) ──

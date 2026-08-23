@@ -125,7 +125,11 @@ function ViewsOverTimeCard({
       delay={0.05}
     >
       {empty ? (
-        <ChartEmpty icon={Eye} message="No views in this window" />
+        <ChartEmpty
+          icon={Eye}
+          message="No views in the last 90 days"
+          hint="Nothing this creator published in the last 90 days has views yet. Anything older sits outside this chart."
+        />
       ) : (
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart
@@ -202,7 +206,11 @@ function ViewsByPlatformCard({
       delay={0.1}
     >
       {slices.length === 0 ? (
-        <ChartEmpty icon={PieIcon} message="No views to split yet" />
+        <ChartEmpty
+          icon={PieIcon}
+          message="No views to split yet"
+          hint="This splits the creator's views across Instagram, TikTok and YouTube. It fills in once their posts have views."
+        />
       ) : (
         <Donut
           slices={slices}
@@ -235,7 +243,11 @@ function MonthlyEarningsCard({
       delay={0.15}
     >
       {empty ? (
-        <ChartEmpty icon={BarChart3} message="No earnings in this window" />
+        <ChartEmpty
+          icon={BarChart3}
+          message="No earnings in the last 12 months"
+          hint="This creator has not accrued anything in these months. Either they have not published on a paid campaign, or the campaign has no pay rate set."
+        />
       ) : (
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart
@@ -323,7 +335,11 @@ function PostingCadenceBarsCard({
       delay={0.15}
     >
       {empty ? (
-        <ChartEmpty icon={CalendarDays} message="No posts in this window" />
+        <ChartEmpty
+          icon={CalendarDays}
+          message="No posts in the last 90 days"
+          hint="This creator has not published in the last 90 days. Anything older sits outside this chart."
+        />
       ) : (
         <ResponsiveContainer width="100%" height="100%">
           <BarChart
