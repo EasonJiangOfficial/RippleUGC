@@ -122,8 +122,10 @@ const SECTIONS: ReadonlyArray<{
   {
     key: "finished",
     heading: (n) => `Finished (${n})`,
-    blurb: "The editor's cut is on the post and will publish at its slot.",
-    states: ["IN_USE"],
+    // Covers BOTH done states, so it cannot claim a cut is queued to publish
+    // on a row that already published (or was cancelled) months ago.
+    blurb: "Your editor is done with these and nothing is waiting on you.",
+    states: ["IN_USE", "EDITOR_FINISHED"],
   },
 ];
 
@@ -715,7 +717,7 @@ export function EditingQueueView() {
             className="mt-6 rounded-xl border border-themed bg-[var(--surface)] p-6 text-caption leading-relaxed text-themed-muted"
           >
             {activeTab === "DONE"
-              ? "No finished jobs yet. A job lands here once you use the cut your editor sent back."
+              ? "No finished jobs yet. A job lands here once your editor is done with it."
               : "Nothing is in progress. Everything you sent has come back and is on its post."}
           </p>
         ) : null}

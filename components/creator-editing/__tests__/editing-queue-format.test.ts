@@ -331,3 +331,98 @@ describe("editingTab", () => {
     }
   });
 });
+
+/**
+ * The regression this file did not cover: a job the editor really FINISHED
+ * leaves `creativePhase` EDITING behind (FINISH writes FEEDBACK, publishing
+ * writes POSTED), and every earlier branch keys on the phase. So every
+ * completed job resolved to `null` and the Done tab was empty on real data —
+ * 28 of the owner's own published posts carry `editorState: "DONE"`,
+ * `editedByUserId` and `editStartedAt`, and not one of them reached the page.
+ */
+describe("a finished job survives the post moving on", () => {
+  const finished = {
+    creativePhase: "POSTED",
+    status: "PUBLISHED",
+    editorState: "DONE",
+    editStartedAt: ago(5 * 86_400_000),
+    videoId: "vid_1",
+    editedVideoId: null,
+    editRevisionCount: 0,
+  };
+
+  it("resolves a published, editor-finished post to EDITOR_FINISHED", () => {
+    expect(resolveEditingState(finished)).toBe("EDITOR_FINISHED");
+  });
+
+  it("files it under Done, which is the tab the owner asked for", () => {
+    expect(editingTab(resolveEditingState(finished)!)).toBe("DONE");
+  });
+
+  it("keeps it out of the way once the editor's cut is the post's video", () => {
+    // The modern flow still wins: an accepted cut is IN_USE, not this state.
+    expect(
+      resolveEditingState({ ...finished, videoId: "v", editedVideoId: "v" }),
+    ).toBe("IN_USE");
+  });
+
+  it("still drops a plain posted video no editor ever touched", () => {
+    expect(
+      resolveEditingState({
+        creativePhase: "POSTED",
+        status: "PUBLISHED",
+        editorState: "NOT_STARTED",
+        videoId: "vid_2",
+        editedVideoId: null,
+        editRevisionCount: 0,
+        editAssetCount: 0,
+      }),
+    ).toBeNull();
+    // ...and the phase alone is still not evidence of an editor.
+    expect(
+      resolveEditingState({
+        creativePhase: "EDITING",
+        status: "PUBLISHED",
+        editorState: "NOT_STARTED",
+        editRevisionCount: 0,
+      }),
+    ).toBeNull();
+  });
+
+  it("does not steal a re-staged post back from Ready to send", () => {
+    // REQUEST_REVISION resets editorState but LEAVES editRevisionCount bumped,
+    // so a revised post sitting in FILMING with clips is still the creator's.
+    expect(
+      resolveEditingState({
+        creativePhase: "FILMING",
+        status: "SCHEDULED",
+        editorState: "NOT_STARTED",
+        editRevisionCount: 2,
+        editAssetCount: 3,
+      }),
+    ).toBe("READY_TO_SEND");
+  });
+
+  it("keeps an editor mid-work under In progress even off-phase", () => {
+    const state = resolveEditingState({
+      ...finished,
+      editorState: "IN_PROGRESS",
+      status: "SCHEDULED",
+    });
+    expect(state).toBe("EDITOR_WORKING");
+    expect(editingTab(state!)).toBe("IN_PROGRESS");
+  });
+
+  it("names the editor and promises no clock", () => {
+    const note = stateNote("EDITOR_FINISHED", { editorName: "Dana" }, NOW);
+    expect(note).toBe("Dana finished editing this one.");
+    expect(note).not.toMatch(/—/);
+  });
+
+  it("has meta like every other state", () => {
+    const meta = CREATOR_EDITING_STATE_META.EDITOR_FINISHED;
+    expect(meta.needsYou).toBe(false);
+    expect(meta.label).toBe("Editing finished");
+    expect(canWithdraw("EDITOR_FINISHED")).toBe(false);
+  });
+});
