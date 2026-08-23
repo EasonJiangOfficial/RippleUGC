@@ -111,7 +111,8 @@ export async function GET() {
 
   // Prefilter is a strict SUPERSET of the two hold predicates: reason 1 is
   // `creativePhase === EDITING`, reason 2 always needs a non-null
-  // `editedVideoId`. The predicates below do the real deciding.
+  // `editedVideoId`, plus the hard editor stamps that outlive both. The
+  // predicates below do the real deciding.
   //
   // It stays a superset on purpose. `resolveEditingState` is what decides
   // whether a row is, or ever was, an editing job — including the narrowing
@@ -128,9 +129,21 @@ export async function GET() {
         // the material a creator drops in on this page is invisible until they
         // press send, and a withdrawn post disappears off the page.
         { editAssets: { some: {} } },
+        // The HARD editor signals, so a FINISHED job survives the creator
+        // moving the post on. FINISH itself leaves EDITING (-> FEEDBACK) and
+        // publishing leaves it again (-> POSTED), so without these three arms
+        // every completed job fell out of the read and the Done tab was empty
+        // on real data. `editorTouched` in editing-queue-format.ts is what
+        // actually decides; these only make sure the rows are fetched.
+        { editorState: { not: "NOT_STARTED" } },
+        { editorDeliveredAt: { not: null } },
+        { editRevisionCount: { gt: 0 } },
       ],
     },
-    orderBy: { scheduledAt: "asc" },
+    // NEWEST first. It was `asc` when the read could only return live rows;
+    // now that finished jobs stay in it, oldest-first would spend the cap on
+    // last year's published posts and starve the work in flight.
+    orderBy: { scheduledAt: "desc" },
     take: MAX_ROWS,
     select: {
       id: true,
