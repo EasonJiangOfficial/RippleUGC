@@ -250,7 +250,7 @@ export function BatchOrganiseScreen({
           type="button"
           onClick={() => onRemove(path)}
           aria-label={`Remove ${m.filename}`}
-          className="shrink-0 rounded-md p-1 text-themed-dim transition-colors hover:bg-black/5 hover:text-themed dark:hover:bg-white/10"
+          className="shrink-0 rounded-md p-1 text-themed-dim transition-colors hover:bg-[var(--surface-hover)] hover:text-themed"
         >
           <X className="h-3.5 w-3.5" />
         </button>
@@ -442,8 +442,8 @@ export function BatchOrganiseScreen({
         <p
           role="status"
           data-testid="batch-organise-blocked"
-          className="rounded-xl border border-amber-500/40 px-3 py-2 text-xs text-themed"
-          style={{ backgroundColor: "color-mix(in srgb, #f59e0b 10%, transparent)" }}
+          className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] px-3 py-2 text-xs text-themed"
+          style={{ backgroundColor: "color-mix(in srgb, var(--color-warning) 10%, transparent)" }}
         >
           {blocked}
         </p>

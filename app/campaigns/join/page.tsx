@@ -436,7 +436,7 @@ export default function JoinCampaignWizardPage() {
 
   if (phase === "loading") {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[var(--background)]">
+      <div className="min-h-screen flex items-center justify-center bg-[var(--background)]">
         <div className="text-center">
           <Spinner size="lg" />
           <p className="mt-4 text-themed-muted text-sm animate-pulse">
@@ -449,7 +449,7 @@ export default function JoinCampaignWizardPage() {
 
   if (phase === "capped") {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[var(--background)] px-4">
+      <div className="min-h-screen flex items-center justify-center bg-[var(--background)] px-4">
         <GlassCard className="w-full max-w-md p-8 text-center space-y-4">
           <h1 className="text-xl font-bold text-themed">Campaign limit reached</h1>
           <p className="text-sm text-themed-muted">
@@ -480,7 +480,7 @@ export default function JoinCampaignWizardPage() {
   if (phase === "notCreator" || phase === "error") {
     const isNotCreator = phase === "notCreator";
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[var(--background)] px-4">
+      <div className="min-h-screen flex items-center justify-center bg-[var(--background)] px-4">
         <GlassCard className="w-full max-w-md p-8 text-center space-y-4">
           <h1 className="text-xl font-bold text-themed">
             {isNotCreator ? "Creator account required" : "Couldn't join"}

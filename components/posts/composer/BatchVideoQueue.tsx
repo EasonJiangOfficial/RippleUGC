@@ -162,7 +162,7 @@ export function BatchVideoQueue({
                   />
                 ) : item.videoId ? (
                   <Check
-                    className="h-3.5 w-3.5 shrink-0 text-emerald-500"
+                    className="h-3.5 w-3.5 shrink-0 text-[var(--color-success)]"
                     aria-hidden
                   />
                 ) : (
@@ -181,7 +181,7 @@ export function BatchVideoQueue({
                   type="button"
                   onClick={() => onRemove(item.key)}
                   aria-label={`Remove ${item.filename}`}
-                  className="shrink-0 rounded-md p-1 text-themed-dim transition-colors hover:bg-black/5 hover:text-themed dark:hover:bg-white/10"
+                  className="shrink-0 rounded-md p-1 text-themed-dim transition-colors hover:bg-[var(--surface-hover)] hover:text-themed"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -199,7 +199,7 @@ export function BatchVideoQueue({
                     />
                     Uploading {Math.round(item.progress)}%
                   </span>
-                  <div className="h-1 overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+                  <div className="h-1 overflow-hidden rounded-full bg-[var(--surface-secondary)]">
                     <div
                       className="h-full rounded-full bg-[var(--color-primary)] transition-all"
                       style={{
@@ -244,8 +244,8 @@ export function BatchVideoQueue({
         <p
           role="status"
           data-testid="batch-queue-blocked"
-          className="rounded-xl border border-amber-500/40 px-3 py-2 text-xs text-themed"
-          style={{ backgroundColor: "color-mix(in srgb, #f59e0b 10%, transparent)" }}
+          className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] px-3 py-2 text-xs text-themed"
+          style={{ backgroundColor: "color-mix(in srgb, var(--color-warning) 10%, transparent)" }}
         >
           {blocked}
         </p>

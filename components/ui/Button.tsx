@@ -44,7 +44,24 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     // label that wraps to two lines overflows the button (the squished
     // "Join / Brand/Community" look at narrow widths). Keep labels on one line;
     // callers that need wrapping can override via className.
-    const baseStyles = "inline-flex items-center justify-center whitespace-nowrap font-medium transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/20 disabled:pointer-events-none";
+    // THE contract base string (docs/design/RIPPLE-LINEAR-SPEC.md §6). 111
+    // files import this button, so this one line is what the whole product
+    // inherits. Three things it had to fix:
+    //  - `focus:` painted a ring under the mouse cursor on every click. Focus
+    //    rings are for keyboards, so it is `focus-visible:` now.
+    //  - `ring-blue-500/20` was a hardcoded #3b82f6 (the blue retired in
+    //    gauntlet round 3) at 20% alpha — a wash, not a ring, and invisible
+    //    in dark on the filled primary. It is `ring-ring` (= --color-primary,
+    //    #0a66ed) at 2px with a 1px offset: the same detached halo the
+    //    sidebar nav uses. Two focus idioms in the product, not seven.
+    //    The offset is 2px, not the shadcn kit's 1px: the primary variant is
+    //    a BLUE fill, so a blue ring 1px away from it reads as "the button
+    //    got slightly bigger". 2px of page background between the two is
+    //    what makes the halo detach and is what idiom 1 specifies.
+    //  - `transition-all` with no duration resolved to Tailwind's 150ms
+    //    cubic-bezier default, not the 200ms `ease` the language is built on.
+    const baseStyles =
+      "inline-flex items-center justify-center whitespace-nowrap font-medium transition-all duration-state ease-state focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] disabled:pointer-events-none";
 
     const variants = {
       // Text color comes from glass-button-primary's theme-aware

@@ -167,7 +167,7 @@ export function VaManager({
     <div className="space-y-6">
       {!hideHeader && (
         <div>
-          <h1 className="text-2xl font-bold text-themed">Virtual assistants</h1>
+          <h1 className="text-heading-3 text-themed">Virtual assistants</h1>
           <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
             Invite a VA and assign the creators whose posting &amp; warmup
             schedules they manage. A VA only ever sees their assigned creators,
@@ -176,13 +176,13 @@ export function VaManager({
         </div>
       )}
       {hideHeader && (
-        <h2 className="text-sm font-semibold text-themed">
+        <h2 className="text-caption text-themed">
           Creator assignments
         </h2>
       )}
 
       {error && (
-        <div className="rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/5 px-4 py-2 text-sm text-[var(--color-danger)]">
+        <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-4 py-2 text-sm text-[var(--color-danger)]">
           {error}
         </div>
       )}
@@ -190,7 +190,7 @@ export function VaManager({
       {/* Invite — hidden when folded onto the unified team page. */}
       {!hideInvite && (
         <GlassCard className="space-y-3">
-          <h2 className="flex items-center gap-1.5 text-sm font-semibold text-themed">
+          <h2 className="flex items-center gap-1.5 text-caption text-themed">
             <UserPlus className="h-4 w-4" /> Invite a VA
           </h2>
           <form onSubmit={inviteVa} className="flex flex-col gap-2 sm:flex-row">
@@ -200,19 +200,19 @@ export function VaManager({
               placeholder="va@email.com"
               value={inviteEmail}
               onChange={(e) => setInviteEmail(e.target.value)}
-              className="flex-1 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed outline-none focus:border-[var(--color-primary)]"
+              className="flex-1 rounded-md border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed outline-none focus:border-[var(--color-primary)]"
             />
             <input
               type="text"
               placeholder="Name (optional)"
               value={inviteName}
               onChange={(e) => setInviteName(e.target.value)}
-              className="rounded-xl border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed outline-none focus:border-[var(--color-primary)] sm:w-48"
+              className="rounded-md border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed outline-none focus:border-[var(--color-primary)] sm:w-48"
             />
             <button
               type="submit"
               disabled={busy}
-              className="rounded-xl bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] transition-opacity hover:opacity-90 disabled:opacity-50"
+              className="rounded-md bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] transition-opacity hover:bg-[var(--color-primary-hover)] disabled:opacity-50"
             >
               Invite
             </button>

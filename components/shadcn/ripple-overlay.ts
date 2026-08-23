@@ -47,18 +47,11 @@
  * SSR: acquiring on the server is a no-op returning a no-op.
  */
 
-/* ── v3 constants — still consumed by the BOUNDED (in-tree, section-level)
- *    mode in ripple-loader.tsx, which keeps the pure-CSS choreography ──── */
-export const RO_CALM_MS = 150
-export const RO_DROP_FALL_MS = 410
-export const RO_IMPACT_MS = RO_CALM_MS + RO_DROP_FALL_MS // 560
-export const RO_SPLASH_MS = 240
-export const RO_CREST_DELAYS_MS = [0, 210, 460] as const
-export const RO_CREST_TRAVEL_MS = [1450, 1900, 2400] as const
-export const RO_CREST_PEAK_OPACITY = [0.34, 0.22, 0.13] as const
-export const RO_CREST_FINAL_SCALE = [1, 0.9, 0.78] as const
-export const RO_WOBBLE_MS = 900
-export const RO_IDLE_AT_MS = 3000 // bounded-mode breathing swells only
+/* The v3 crest/droplet timing constants used to live here, exported only so
+ * the BOUNDED (in-tree) mode of ripple-loader.tsx could replay the same
+ * choreography in CSS. That mode now renders the techno-scan mark, which
+ * carries its own physics, so all ten were dead and are gone. The MANAGED
+ * overlay below — "the realistic ripple page switching on" — is unchanged. */
 
 /* ── v5 managed-overlay timeline ────────────────────────────────────────── */
 /** Droplet touches the surface (free-fall ends, cavity impulse fires). */

@@ -22,7 +22,9 @@ const read = (p: string) => readFileSync(join(process.cwd(), p), "utf8");
 
 const composer = read("components/posts/composer/NewVideoComposer.tsx");
 const page = read("app/posts/create/page.tsx");
-const planPanel = read("components/posts/composer/BatchPlanPanel.tsx");
+const finishedScreen = read(
+  "components/posts/composer/BatchFinishedScreen.tsx",
+);
 
 /** The prop names an interface declares, in whichever file holds it. */
 function declaredProps(
@@ -64,29 +66,41 @@ describe("app/posts/create/page.tsx forwards every composer prop", () => {
 });
 
 /**
- * ⛳ THE SAME HAZARD, ONE LEVEL DOWN. `NewVideoComposer` re-spells
- * `BatchPlanPanelProps` field by field the same way the page re-spells its own,
- * so a prop the panel starts requiring stops at that mapping and the panel
- * renders with it undefined. `gate` is the one that matters: undefined would
- * read as "not offered" forever, or — worse, if the check is ever loosened —
- * as an uncapped plan.
+ * ⛳ THE SAME HAZARD, ONE LEVEL DOWN.
+ *
+ * ⚠️ RETARGETED TWICE, and each move is the point rather than a rename.
+ * `BatchPlanPanel` → `BatchSourceScreen` (2026-08-23 morning) when the Plan
+ * count screen's third card was merged away and the panel's staging screen
+ * became a step body. Then `BatchSourceScreen` → `BatchFinishedScreen`
+ * (2026-08-23) when the merged material step SPLIT into two — `clips` for the
+ * footage an editor cuts, `finished` for the cuts that are already done.
+ * `BatchSourceScreen` makes its videos out of the files it is given, which
+ * cannot express "this video has clips, that one is already cut, this one is
+ * empty"; `BatchFinishedScreen` attaches a cut to a video the count screen
+ * already planned. The composer's call site moved with it.
+ *
+ * The hazard did not change. `NewVideoComposer` re-spells the screen's props
+ * field by field the same way the page re-spells its own, so a prop the screen
+ * starts requiring stops at that mapping and the screen renders with it
+ * undefined. `blocked` is the one that matters here: undefined would read as
+ * "nothing is wrong" and let a refused batch walk to the run.
  */
-describe("NewVideoComposer forwards every BatchPlanPanel prop", () => {
-  it("declares the ones the panel cannot work without", () => {
-    const props = declaredProps(planPanel, "BatchPlanPanelProps");
-    expect(props).toContain("campaigns");
-    expect(props).toContain("gate");
-    expect(props).toContain("onBack");
-    expect(props).toContain("onPlanned");
+describe("NewVideoComposer forwards every BatchFinishedScreen prop", () => {
+  it("declares the ones the screen cannot work without", () => {
+    const props = declaredProps(finishedScreen, "BatchFinishedScreenProps");
+    expect(props).toContain("videos");
+    expect(props).toContain("finished");
+    expect(props).toContain("blocked");
+    expect(props).toContain("onAddFiles");
+    expect(props).toContain("onScan");
   });
 
   it("names each declared prop at the call site", () => {
-    const jsx = callSite(composer, "BatchPlanPanel");
-    const missing = declaredProps(planPanel, "BatchPlanPanelProps").filter(
-      // `runDeps` is a TEST/HARNESS seam and production deliberately omits it,
-      // which is a real answer rather than a forgotten field.
-      (p) => p !== "runDeps" && !jsx.includes(`${p}=`),
-    );
+    const jsx = callSite(composer, "BatchFinishedScreen");
+    const missing = declaredProps(
+      finishedScreen,
+      "BatchFinishedScreenProps",
+    ).filter((p) => !jsx.includes(`${p}=`));
     expect(missing).toEqual([]);
   });
 });

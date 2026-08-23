@@ -126,17 +126,17 @@ export function CycleFundsCheck({ cycleTotalDollars }: CycleFundsCheckProps) {
 
   const accent = covers
     ? {
-        ring: "border-emerald-500/30",
-        wash: "bg-emerald-500/[0.05]",
-        text: "text-emerald-600 dark:text-emerald-400",
-        bar: "bg-emerald-500",
+        ring: "border-[color-mix(in_srgb,var(--color-success)_30%,transparent)]",
+        wash: "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)]",
+        text: "text-[var(--color-success)]",
+        bar: "bg-[var(--color-success)]",
         Icon: CheckCircle2,
       }
     : {
-        ring: "border-amber-500/40",
-        wash: "bg-amber-500/[0.06]",
-        text: "text-amber-600 dark:text-amber-400",
-        bar: "bg-amber-500",
+        ring: "border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)]",
+        wash: "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)]",
+        text: "text-[var(--color-warning)]",
+        bar: "bg-[var(--color-warning)]",
         Icon: AlertTriangle,
       };
 

@@ -349,7 +349,11 @@ function accountChipParts(platform: TopCreatorAccount["platform"]): {
   if (platform === "FACEBOOK") {
     return { Icon: FacebookIcon, tint: "text-[var(--chart-facebook)]" };
   }
-  return { Icon: YouTubeIcon, tint: "text-red-600 dark:text-red-400" };
+  // YouTube red is a PLATFORM identity, not a failure — --chart-youtube is
+  // the token for it, exactly as --chart-facebook is for the branch above.
+  // (Was `text-red-600 dark:text-red-400`, which read as an error tone and
+  // never flipped from a token.)
+  return { Icon: YouTubeIcon, tint: "text-[var(--chart-youtube)]" };
 }
 
 /**

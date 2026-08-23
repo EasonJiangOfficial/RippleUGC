@@ -668,28 +668,29 @@ export default function AdminPage() {
           transition={{ type: "spring", stiffness: 400, damping: 30 }}
           className="w-full max-w-sm"
         >
-          <div className="rounded-2xl border border-themed bg-[var(--surface)] p-8">
-            <div className="mb-6 flex flex-col items-center text-center">
-              <span className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--surface-secondary)]">
-                <Shield className="h-7 w-7 text-themed" />
-              </span>
-              <h1 className="text-xl font-bold text-themed [&_em]:font-display [&_em]:italic [&_em]:font-normal">
+          {/* RIPPLE x LINEAR: one framed panel, no 56px icon plate, no serif
+              display italic. The lock glyph beside the field is the only
+              ornament, and it labels the input rather than repeating the
+              title. */}
+          <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
+            <div className="mb-5">
+              <h1 className="text-heading-3 text-themed [&_em]:font-medium [&_em]:not-italic">
                 <em>Admin</em> Panel
               </h1>
-              <p className="mt-1 text-sm text-themed-muted">
+              <p className="text-caption mt-1 text-themed-muted">
                 Enter the admin password to continue
               </p>
             </div>
 
             <form onSubmit={handleLogin} className="space-y-4">
               <div className="relative">
-                <Lock className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-themed-muted" />
+                <Lock className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-themed-dim" />
                 <input
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Password"
-                  className="h-12 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 pl-10 text-sm text-themed"
+                  className="glass-input text-control h-11 w-full px-3 pl-9 focus:outline-none"
                   autoFocus
                 />
               </div>
@@ -697,7 +698,7 @@ export default function AdminPage() {
               {authError && (
                 <p
                   role="alert"
-                  className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-center text-sm text-red-600 dark:text-red-300"
+                  className="text-caption rounded-md border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-center text-[var(--color-danger)]"
                 >
                   {authError}
                 </p>
@@ -706,7 +707,7 @@ export default function AdminPage() {
               <button
                 type="submit"
                 disabled={authLoading || !password}
-                className="glass-button-primary h-11 w-full rounded-xl text-sm font-semibold transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+                className="glass-button-primary text-control h-11 w-full font-medium transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
               >
                 {authLoading ? "Verifying…" : "Unlock"}
               </button>
@@ -761,18 +762,17 @@ export default function AdminPage() {
       <div className="mx-auto max-w-7xl space-y-6">
         {/* Header — stacks on narrow viewports, splits on wide. */}
         <div className="space-y-4 lg:flex lg:items-start lg:justify-between lg:gap-6 lg:space-y-0">
-          <div className="flex items-start gap-3">
-            <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--surface-secondary)]">
-              <Shield className="h-5 w-5 text-themed" />
-            </span>
-            <div className="min-w-0">
-              <h1 className="text-2xl font-bold text-themed [&_em]:font-display [&_em]:italic [&_em]:font-normal">
-                <em>Admin</em> Panel
-              </h1>
-              <p className="mt-1 text-sm text-themed-muted">
-                Platform overview, site settings, and operations
-              </p>
-            </div>
+          <div className="min-w-0">
+            <p className="text-micro flex items-center gap-1.5 uppercase text-themed-dim">
+              <Shield className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              Platform
+            </p>
+            <h1 className="text-heading-2 mt-1.5 text-themed [&_em]:font-medium [&_em]:not-italic">
+              <em>Admin</em> Panel
+            </h1>
+            <p className="text-caption mt-1.5 text-themed-muted">
+              Platform overview, site settings, and operations
+            </p>
           </div>
         </div>
 

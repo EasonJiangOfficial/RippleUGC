@@ -665,7 +665,7 @@ export function PostPlannerTable({
 
   const visiblePosts: PlannerPost[] = useMemo(() => {
     // Empty drafts (no description, no video, no targets) are NOT hidden —
-    // they're real DB-backed user placeholders created by + New page /
+    // they're real DB-backed user placeholders created by + New row /
     // + Add to status clicks. The user controls their visibility via the
     // row-level X (deleteActionFor returns "delete" → /api/posts/[id]
     // DELETE). isOrphanDraft is still imported so its tests stay green
@@ -751,9 +751,22 @@ export function PostPlannerTable({
     for (const phaseGroup of filtered) {
       for (const brand of phaseGroup.brandGroups) flat.push(...brand.posts);
     }
-    return buildDateSections(sortPostsForMode(flat, sortMode), Date.now(), {
+    const built = buildDateSections(sortPostsForMode(flat, sortMode), Date.now(), {
       preserveOrder: true,
     });
+    // POSTED is an ARCHIVE, and it reads newest-first — "what did I just
+    // ship?" — which is the rule `buildDateSections` documents for itself and
+    // applies whenever it is allowed to order the buckets. The default sort is
+    // now soonest-first (see DEFAULT_PLANNER_SORT_MODE: it is what makes the
+    // bottom "Add row" button land its row at the bottom), and without this
+    // the flip would stand a 139-row archive on its head as a side effect.
+    // "custom" is left alone — that order is the user's own drag order.
+    if (sortMode === "custom") return built;
+    return built.map((section) =>
+      section.key === "posted"
+        ? { ...section, posts: sortPostsForMode(section.posts, "recent") }
+        : section,
+    );
     // `today` re-runs this at local midnight so "Up next" doesn't go stale on
     // a tab left open overnight.
   }, [filtered, sortMode, today]);
@@ -1449,7 +1462,7 @@ export function PostPlannerTable({
             ? coerceCreativePhase(overForPhase.creativePhase)
             : fromPhase;
         if (targetPhase !== fromPhase) {
-          toast.info("Open the row to change its phase.");
+          toast.info("Open the video to change its phase.");
           return;
         }
       }
@@ -1897,7 +1910,7 @@ export function PostPlannerTable({
    *   4. On error, roll back the optimistic row and toast the user.
    *
    * The two entry points (per-phase "+ Add" footer / placeholder, and
-   * per-brand "+ New page") share this exact orchestration so the UX is
+   * per-brand "+ New row") share this exact orchestration so the UX is
    * identical whichever button the user clicks. The optimistic placeholder
    * carries `creativePhase: NOT_STARTED` so it appears in the correct
    * phase section immediately, matching the server-side default applied
@@ -2001,7 +2014,7 @@ export function PostPlannerTable({
             typeof (body as { error: unknown }).error === "string" &&
             (body as { error: string }).error.trim()
               ? (body as { error: string }).error
-              : "Couldn't add a draft row.";
+              : "Couldn't add a video.";
           toast.error(serverMessage);
           return;
         }
@@ -2048,7 +2061,7 @@ export function PostPlannerTable({
         toast.error(
           err instanceof Error
             ? err.message
-            : "Network error: couldn't add a draft row.",
+            : "Network error: couldn't add a video.",
         );
       } finally {
         // Always release the click guard — even on error paths — so the
@@ -2071,7 +2084,7 @@ export function PostPlannerTable({
   }, [createDraftPost]);
 
   /**
-   * "+ New page" inside a brand group → create a real DB-backed draft
+   * "+ New row" inside a brand group → create a real DB-backed draft
    * row immediately (optimistic insert + POST /api/posts/draft), then
    * open the slideout in EDIT mode bound to that draft. Closing the
    * slideout without saving leaves the empty draft in place; editing
@@ -2082,16 +2095,24 @@ export function PostPlannerTable({
    */
   const handleNewInBrand = useCallback(
     (campaignId: string, phase: CreativePhase = "NOT_STARTED") => {
-      const scheduled = new Date();
-      scheduled.setHours(9, 0, 0, 0);
+      // Same slot rule as the flat view's "Add row": the first LOCAL hour in
+      // the creative window that no row occupies yet. A hard-coded 09:00
+      // stacked every new row on a slot the daily fill had usually already
+      // taken, and — because groups render soonest-first — dropped it at the
+      // TOP of a group holding any future-dated row, which is the same
+      // broken-position complaint the flat view had.
+      const slot = nextAddRowSlot({
+        today: format(new Date(), "yyyy-MM-dd"),
+        scheduledAtIsos: posts.map((p) => p.scheduledAt),
+      });
       void createDraftRef.current(
         campaignId,
-        scheduled.toISOString(),
+        slot.scheduledAt,
         QUICK_ADD_SLOT,
         phase,
       );
     },
-    [],
+    [posts],
   );
 
   /**
@@ -2196,14 +2217,14 @@ export function PostPlannerTable({
             the width race against the view switch and the two selects and
             collapsed to zero — an invisible search box, not a narrow one. */}
         <div className="relative order-last w-full min-w-0 sm:order-none sm:w-auto sm:flex-1 sm:max-w-xs">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-themed-dim" />
+          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-themed-dim" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search posts…"
             aria-label="Search posts or brands"
-            className="w-full pl-9 pr-3 py-2 rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-blue-600/40 transition-all"
+            className="w-full min-h-11 sm:min-h-0 pl-8 pr-2.5 py-1.5 rounded-md bg-[var(--input-bg)] border border-[var(--input-border)] text-[13px] text-themed placeholder:text-themed-dim focus:outline-none focus:border-[var(--color-primary)] focus:ring-1 focus:ring-[var(--color-primary)] transition-colors"
           />
         </div>
         {/* ── Group & sort & view: ONE compact custom menu, not two native
@@ -2480,14 +2501,14 @@ function PhaseSection({
       ref={setNodeRef}
       className={`rounded-xl transition-colors ${
         isDropHighlight
-          ? "ring-2 ring-blue-500/60 ring-offset-2 ring-offset-transparent bg-blue-500/[0.04]"
+          ? "ring-2 ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] ring-offset-2 ring-offset-transparent bg-[color-mix(in_srgb,var(--color-primary)_4%,transparent)]]"
           : ""
       }`}
     >
       <button
         type="button"
         onClick={onToggle}
-        className="group w-full flex items-center gap-2 py-2 hover:bg-black/[0.02] dark:hover:bg-white/[0.02] rounded-lg px-1 -mx-1 transition-colors"
+        className="group w-full flex items-center gap-2 py-2 hover:bg-[var(--surface-hover)] rounded-lg px-1 -mx-1 transition-colors"
         aria-expanded={expanded}
         aria-controls={`phase-content-${phase}`}
         id={`phase-${phase}`}
@@ -2507,7 +2528,7 @@ function PhaseSection({
         <span className="text-xs text-themed-dim">
           {totalPosts} {totalPosts === 1 ? "post" : "posts"}
         </span>
-        <div className="flex-1 h-px bg-black/5 dark:bg-white/5 ml-2" />
+        <div className="flex-1 h-px bg-[var(--surface-secondary)] ml-2" />
       </button>
 
       <AnimatePresence initial={false}>
@@ -2520,7 +2541,15 @@ function PhaseSection({
             transition={{ duration: 0.18, ease: "easeOut" }}
             className="overflow-hidden"
           >
-            <div className="pl-5 py-2 space-y-4">
+            {/* Inter-group rhythm. `space-y-4` put 16px between the end of
+                one brand group (its "+ New row" line) and the next group's
+                chip, and with six or seven groups in a status that repeated
+                band is what stopped the planner reading as a dense table
+                (owner, 2026-08-20: "in organzied view, theres weird gaps
+                between the table rows"). The ROWS are untouched — the 44px
+                row is a standing ruling — this only tightens the space
+                AROUND the groups. */}
+            <div className="pl-5 py-1 space-y-1.5">
               <SortableContext
                 items={sortableIds as string[]}
                 strategy={verticalListSortingStrategy}
@@ -2563,7 +2592,7 @@ function DateSection({
       <button
         type="button"
         onClick={onToggle}
-        className="group w-full flex items-center gap-2 py-2 px-1 -mx-1 rounded-lg hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors"
+        className="group w-full flex items-center gap-2 py-2 px-1 -mx-1 rounded-lg hover:bg-[var(--surface-hover)] transition-colors"
         aria-expanded={expanded}
         aria-controls={`date-section-content-${section.key}`}
         id={`date-section-${section.key}`}
@@ -2575,13 +2604,13 @@ function DateSection({
         >
           <ChevronRight className="w-3.5 h-3.5" />
         </motion.span>
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-themed-muted">
+        <span className="text-[11px] font-medium uppercase tracking-wider text-themed-muted">
           {section.label}
         </span>
         <span className="text-[11px] tabular-nums text-themed-dim">
           {section.totalPosts}
         </span>
-        <div className="flex-1 h-px bg-black/5 dark:bg-white/10 ml-1" />
+        <div className="flex-1 h-px bg-[var(--glass-border)] ml-1" />
         {!expanded && (
           <span className="text-[11px] font-medium text-themed-dim group-hover:text-themed-muted">
             Expand
@@ -2599,7 +2628,7 @@ function DateSection({
             transition={{ duration: 0.18, ease: "easeOut" }}
             className="overflow-hidden"
           >
-            <div className="pl-5 pb-2 space-y-2">
+            <div className="pl-5 pb-1">
               <SortableContext
                 items={sortableIds as string[]}
                 strategy={verticalListSortingStrategy}
@@ -2618,7 +2647,7 @@ function DateSection({
 
 function DragGhost({ title }: { title: string }) {
   return (
-    <div className="px-3 py-3 rounded-xl bg-white dark:bg-white/[0.08] border border-themed shadow-2xl scale-[1.02] opacity-90 max-w-md">
+    <div className="px-2.5 py-2 rounded-md bg-[var(--surface-secondary)] border border-themed overlay-shadow opacity-95 max-w-md">
       <div className="flex items-center gap-2 text-themed text-sm font-medium truncate">
         <GripVertical className="w-3.5 h-3.5 text-themed-dim shrink-0" />
         <span className="truncate">{title}</span>
@@ -2689,7 +2718,7 @@ function BrandTable({
         type="button"
         onClick={onToggle}
         aria-expanded={expanded}
-        className="group flex items-center gap-2 mb-1.5 hover:bg-black/[0.02] dark:hover:bg-white/[0.02] rounded-md px-1 -mx-1 py-0.5 transition-colors"
+        className="group flex items-center gap-2 mb-1.5 hover:bg-[var(--surface-hover)] rounded-md px-1 -mx-1 py-0.5 transition-colors"
       >
         <motion.span
           animate={{ rotate: expanded ? 90 : 0 }}
@@ -2783,7 +2812,7 @@ function BrandTable({
                       onToggleShowAll();
                     }}
                     aria-expanded={isShowAllProp}
-                    className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs text-themed-dim hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-600/5 transition-colors rounded-xl border border-dashed border-themed/60"
+                    className="w-full flex min-h-11 sm:min-h-0 items-center justify-center gap-1.5 px-2.5 py-1.5 text-[12px] text-themed-dim hover:text-[var(--link)] hover:bg-[var(--surface-hover)] transition-colors rounded-md"
                   >
                     {isShowAllProp
                       ? "Show less"
@@ -2792,16 +2821,29 @@ function BrandTable({
                 );
               })()}
 
+              {/* Quiet, LEFT-aligned and tight to the rows it appends to.
+                  It used to be a full-width centred band with 8px above and
+                  16px below it, so every group ended in ~54px of near-empty
+                  space. `!mt-1` halves the wrapper's `space-y-2` gap (the plain
+                  utility loses to `space-y-*`, which also writes margin-top) and
+                  `py-0.5` takes the control itself from 30px to 22px.
+
+                  COPY: "New page" was Notion's noun, not ours, and "New row"
+                  (which replaced it) was ours and not the creator's — owner,
+                  2026-08-23: "no one knows what a row is". This creates the
+                  same planner row the flat view's control makes; the LABEL now
+                  says what the creator gets. See `EmptyStatusRow`'s docblock
+                  for the full copy history. */}
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   onNewInBrand(seedCampaignId, phase);
                 }}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2.5 text-xs text-themed-dim hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-600/5 transition-colors rounded-xl border border-dashed border-themed"
+                className="!mt-1 w-full flex min-h-11 sm:min-h-0 items-center justify-start gap-1.5 px-3 py-0.5 text-[12px] text-themed-dim hover:text-[var(--link)] hover:bg-[var(--surface-hover)] transition-colors rounded-md"
               >
                 <Plus className="w-3.5 h-3.5" />
-                New page
+                New video
               </button>
             </div>
           </motion.div>
@@ -2997,12 +3039,11 @@ function Row({
       data-testid="planner-row"
       onClick={onClick}
       {...rowDragProps}
-      className={`group relative grid grid-cols-[44px_minmax(0,1fr)_auto] gap-x-3 gap-y-2 sm:grid-cols-[44px_minmax(0,3fr)_minmax(110px,1fr)_minmax(130px,165px)] sm:gap-3 px-3 py-3 text-xs items-center rounded-xl transition-all ${
+      className={`group relative grid grid-cols-[28px_minmax(0,1fr)_auto] gap-x-2.5 gap-y-1 sm:grid-cols-[28px_minmax(0,3fr)_minmax(110px,1fr)_minmax(130px,165px)] sm:gap-3 px-2.5 py-2 text-xs items-center transition-colors border-b ${
         isPlaceholder
-          ? "border border-dashed border-themed/60 bg-transparent hover:bg-black/[0.02] dark:hover:bg-white/[0.04] opacity-70 hover:opacity-100 cursor-pointer"
-          : `border border-themed bg-white dark:bg-white/[0.04] hover:shadow-md hover:bg-black/[0.02] dark:hover:bg-white/[0.07] hover:border-themed ${dragEnabled ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`
-      } ${isDragging ? "shadow-2xl" : ""}`}
-      style={{ borderLeft: `3px ${isPlaceholder ? "dashed" : "solid"} ${brandColor}` }}
+          ? "border-dashed border-themed bg-transparent text-themed-muted hover:bg-[var(--surface-hover)] cursor-pointer"
+          : `border-themed bg-[var(--surface)] hover:bg-[var(--surface-hover)] ${dragEnabled ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`
+      } ${isDragging ? "overlay-shadow rounded-md border-b-0" : ""}`}
     >
       {/* Drag-handle visual cue. The actual drag listeners live on the
           row container (above) — this icon is a discoverability + keyboard
@@ -3035,12 +3076,12 @@ function Row({
             // user activates the icon with Enter / Space.
             if (e.key === "Enter" || e.key === " ") e.stopPropagation();
           }}
-          className="absolute top-1.5 right-1.5 p-1 rounded-md text-themed-dim opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600/60 transition-opacity"
+          className="absolute top-1.5 right-1.5 p-1 rounded-md text-themed-dim opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--background)] transition-opacity"
         >
           <X className="w-3.5 h-3.5" />
         </button>
       )}
-      <div className="row-span-2 sm:row-span-1 w-11 h-11 rounded-lg overflow-hidden bg-black/5 dark:bg-white/10 flex items-center justify-center shrink-0">
+      <div className="row-span-2 sm:row-span-1 w-7 h-7 rounded overflow-hidden bg-[var(--surface-hover)] flex items-center justify-center shrink-0">
         {post.video?.id ? (
           // Uses the stored JPEG when present; otherwise lazily captures the
           // first frame from the video stream and caches it server-side.
@@ -3051,7 +3092,7 @@ function Row({
             preloadedUrl={thumb ?? undefined}
           />
         ) : (
-          <ImageIcon className="w-4 h-4 text-themed-dim" />
+          <ImageIcon className="w-3.5 h-3.5 text-themed-dim" />
         )}
       </div>
 
@@ -3062,7 +3103,7 @@ function Row({
             e.stopPropagation();
             onClick();
           }}
-          className={`text-left w-full truncate focus:outline-none focus-visible:underline focus-visible:decoration-blue-500 ${
+          className={`text-left w-full truncate rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--background)] ${
             isPlaceholder ? "text-themed-dim italic" : "text-themed font-medium"
           }`}
         >
@@ -3112,7 +3153,7 @@ function Row({
         )}
         {formatContext && (
           <span
-            className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-blue-800 dark:text-blue-300"
+            className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-[var(--link)]"
             title={formatContext.whyThisWorks ?? undefined}
             data-testid="format-context-marker"
           >
@@ -3144,7 +3185,14 @@ function Row({
       </div>
 
       <div
-        className="col-start-2 sm:col-start-3 min-w-0"
+        // The row action used to sit in a BLOCK stack under the status chip,
+        // which pushed those rows from 50px to ~78px — the planner's own
+        // density defect, on the two rows that most need to be scanned. The
+        // cell is a wrapping flex row instead, so the chip and the action
+        // share a line whenever the column is wide enough (it is, at every
+        // width the 4-column grid applies) and fall back to today's stack
+        // when it is not.
+        className="col-start-2 flex min-w-0 flex-wrap items-center gap-1.5 sm:col-start-3"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
@@ -3197,7 +3245,7 @@ function Row({
             />
             {post.footageApprovedAt && phase === "FEEDBACK" ? (
               <span
-                className="mt-1 inline-flex items-center rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300"
+                className="inline-flex items-center rounded-md bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-success)]"
                 data-testid="footage-approved-tag"
               >
                 Approved
@@ -3261,7 +3309,7 @@ function Row({
                 {scheduledLabel}
               </span>
             }
-            className="group/date -mx-1 -my-0.5 inline-flex max-w-full items-center rounded-lg px-1 py-0.5 text-themed-muted tabular-nums underline decoration-themed/40 underline-offset-2 transition-colors cursor-pointer hover:bg-black/[0.05] hover:text-themed hover:decoration-current focus-visible:bg-black/[0.05] focus-visible:text-themed dark:hover:bg-white/[0.07] dark:focus-visible:bg-white/[0.07] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+            className="group/date -mx-1 -my-0.5 inline-flex max-w-full items-center rounded-lg px-1 py-0.5 text-themed-muted tabular-nums underline decoration-themed/40 underline-offset-2 transition-colors cursor-pointer hover:bg-[var(--surface-hover)] hover:text-themed hover:decoration-current focus-visible:bg-[var(--surface-hover)] focus-visible:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--background)]"
           />
         ) : (
           /* Not reschedulable through PATCH /api/posts/[id] (published,

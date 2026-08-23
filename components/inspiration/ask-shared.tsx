@@ -119,7 +119,7 @@ export interface HistoryItem {
  *    naming the same campaign.
  *  - A campaign/niche whose name is blank or whitespace-only is dropped
  *    before indexing (so it never shifts another entity's phrasing or
- *    produces "...for  right now?").
+ *    produces "...for right now?").
  *  - The name goes in WHOLE, however long. It used to be clamped to 40 chars
  *    with a trailing "…" *inside the sentence*, and `AskPanel` submitted that
  *    sentence verbatim — so clicking the chip literally asked the research
@@ -221,10 +221,10 @@ export function AskSuggestionChip({
       type="button"
       title={question}
       onClick={() => onSelect(question)}
-      className="group inline-flex max-w-full items-center gap-1.5 rounded-full border border-themed px-3 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+      className="group inline-flex max-w-full items-center gap-1.5 rounded-full border border-themed px-3 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
     >
       <span className="min-w-0 truncate">{question}</span>
-      <ArrowUpRight className="h-3 w-3 shrink-0 text-themed-dim transition-colors group-hover:text-blue-500" />
+      <ArrowUpRight className="h-3 w-3 shrink-0 text-themed-dim transition-colors group-hover:text-[var(--color-primary)]" />
     </button>
   );
 }
@@ -245,7 +245,7 @@ export function AskEscalateButton({ onEscalate }: { onEscalate: () => void }) {
       type="button"
       onClick={onEscalate}
       data-testid="ask-escalate"
-      className="inline-flex items-center gap-1.5 rounded-full border border-themed px-2.5 py-1 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+      className="inline-flex items-center gap-1.5 rounded-full border border-themed px-2.5 py-1 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
     >
       <Search className="h-3 w-3 shrink-0" aria-hidden />
       Research this in my niches instead
@@ -268,7 +268,7 @@ export function formatAskElapsed(ms: number): string {
  * paid for and is still on its way. See lib/inspiration/ask-budgets.ts.
  */
 export const ASK_STILL_RUNNING_NOTICE =
-  "This is taking longer than usual, so we've stopped watching for it here. The research agent is still working — the answer will appear in History when it lands. No need to ask again.";
+  "This is taking longer than usual, so we've stopped watching for it here. The research agent is still working, and the answer will appear in History when it lands. No need to ask again.";
 
 /**
  * The honest wait state. Replaces a single static line ("Searching the trend
@@ -322,7 +322,7 @@ export function AskWaitingBubble({
         <p className="text-xs leading-relaxed text-themed-muted">
           {linkOnly
             ? "Only the video you pasted is being read, so the trend corpus is not searched. A video we have not seen before has to be transcribed first, which takes a little longer."
-            : "Deep research can take several minutes. You can leave this page — the answer is saved to History either way."}
+            : "Deep research can take several minutes. You can leave this page; the answer is saved to History either way."}
         </p>
       </div>
     </div>
@@ -336,7 +336,7 @@ export function AskWaitingBubble({
  */
 export function AskFailureNotice({ text }: { text: string }) {
   return (
-    <div className="rounded-2xl rounded-bl-sm border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/[0.06] px-4 py-3">
+    <div className="rounded-2xl rounded-bl-sm border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[var(--color-danger)]/[0.06] px-4 py-3">
       <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-danger)]">
         <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
         Research failed
@@ -517,7 +517,7 @@ function splitCitations(
           key={`${keyPrefix}-c-${key++}`}
           type="button"
           onClick={() => onClick(idx)}
-          className="relative -top-[0.35em] ml-0.5 inline-flex h-3.5 min-w-[0.875rem] items-center justify-center rounded-full bg-blue-500/15 px-[3px] align-baseline text-[9px] font-semibold leading-none text-blue-600 transition-colors hover:bg-blue-500/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 dark:text-blue-400"
+          className="relative -top-[0.35em] ml-0.5 inline-flex h-3.5 min-w-[0.875rem] items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] px-[3px] align-baseline text-[9px] font-semibold leading-none text-[var(--link)] transition-colors hover:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
           aria-label={`Jump to source ${idx}`}
         >
           {idx}
@@ -653,7 +653,7 @@ function CodeBlockCopyButton({ text }: { text: string }) {
     <button
       type="button"
       onClick={handleClick}
-      className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full border border-themed surface-card px-2 py-0.5 text-[10px] font-medium text-themed-muted shadow-sm transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+      className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full border border-themed surface-card px-2 py-0.5 text-[10px] font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
     >
       {copied ? (
         <>
@@ -729,7 +729,7 @@ function citationComponents(
     ),
     em: ({ children }) => <em className="italic">{wrap(children, "em")}</em>,
     blockquote: ({ children }) => (
-      <blockquote className="mb-2 border-l-2 border-blue-500/40 pl-2.5 italic text-themed-muted last:mb-0 dark:border-blue-400/40">
+      <blockquote className="mb-2 border-l-2 border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] pl-2.5 italic text-themed-muted last:mb-0">
         {wrap(children, "bq")}
       </blockquote>
     ),
@@ -738,7 +738,7 @@ function citationComponents(
         href={href}
         target="_blank"
         rel="noopener noreferrer"
-        className="text-blue-600 underline underline-offset-2 hover:text-blue-500 dark:text-blue-400"
+        className="text-[var(--link)] underline underline-offset-2 hover:text-[var(--color-primary)]"
       >
         {children}
       </a>
@@ -748,7 +748,7 @@ function citationComponents(
       if (!match) {
         return (
           <code
-            className="rounded bg-black/[0.06] px-1 py-0.5 font-mono text-[0.85em] text-themed dark:bg-white/[0.08]"
+            className="rounded bg-[var(--surface-hover)] $1"
             {...props}
           >
             {children}

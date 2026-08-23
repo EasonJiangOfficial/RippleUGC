@@ -34,7 +34,9 @@ vi.mock("@/lib/toast-context", async (importOriginal) => {
 
 import { ToastProvider } from "@/lib/toast-context";
 
-const COPY = "You'll upload the video later — this just plans it.";
+// Ripple x Linear redesign: the em dash is out of user-facing copy
+// (docs/design/RIPPLE-LINEAR-SPEC.md §7). Same sentence, same job.
+const COPY = "You'll upload the video later. This just plans it.";
 
 beforeEach(() => {
   // Zero campaigns drops the `campaign` step entirely (stepsForPath), so the

@@ -195,13 +195,13 @@ export function AdminVaShiftCard({ vaUserId, vaLabel }: AdminVaShiftCardProps) {
             <div className="flex flex-wrap items-center gap-2">
               <Badge
                 variant="default"
-                className={`tabular-nums ${capacity.timeFeasible ? "" : "text-red-400"}`}
+                className={`tabular-nums ${capacity.timeFeasible ? "" : "text-[var(--color-danger)]"}`}
               >
                 {capacity.usableMinutes}m usable / {capacity.requiredMinutes}m needed
               </Badge>
               <Badge
                 variant="default"
-                className={capacity.phaseFeasible ? "text-emerald-400" : "text-red-400"}
+                className={capacity.phaseFeasible ? "text-[var(--color-success)]" : "text-[var(--color-danger)]"}
               >
                 {capacity.phaseFeasible ? "phase OK" : "phase-infeasible"}
               </Badge>
@@ -211,12 +211,12 @@ export function AdminVaShiftCard({ vaUserId, vaLabel }: AdminVaShiftCardProps) {
       />
 
       {err && (
-        <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-600 dark:text-red-300">
+        <p role="alert" className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-sm text-[var(--color-danger)]">
           {err}
         </p>
       )}
       {msg && (
-        <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-600 dark:text-emerald-300">
+        <p className="rounded-lg border border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] px-3 py-2 text-sm text-[var(--color-success)]">
           {msg}
         </p>
       )}
@@ -265,7 +265,7 @@ export function AdminVaShiftCard({ vaUserId, vaLabel }: AdminVaShiftCardProps) {
                   <button
                     type="button"
                     onClick={() => setBreaks([...breaks, { start: "", end: "" }])}
-                    className="inline-flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400"
+                    className="inline-flex items-center gap-1 text-xs text-[var(--color-primary)] hover:text-[color-mix(in_srgb,var(--color-primary)_78%,var(--foreground))]"
                   >
                     <Plus className="h-3.5 w-3.5" /> Add break
                   </button>
@@ -294,7 +294,7 @@ export function AdminVaShiftCard({ vaUserId, vaLabel }: AdminVaShiftCardProps) {
                     <button
                       type="button"
                       onClick={() => setBreaks(breaks.filter((_, j) => j !== i))}
-                      className="text-red-400 hover:text-red-300"
+                      className="text-[var(--color-danger)] hover:text-[color-mix(in_srgb,var(--color-danger)_78%,var(--foreground))]"
                       aria-label="Remove break"
                     >
                       <Trash2 className="h-4 w-4" />
@@ -332,7 +332,7 @@ export function AdminVaShiftCard({ vaUserId, vaLabel }: AdminVaShiftCardProps) {
             type="button"
             disabled={saving}
             onClick={() => void save()}
-            className="glass-button-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold disabled:opacity-50"
+            className="glass-button-primary inline-flex items-center gap-1.5 rounded-md px-4 py-2 text-sm font-semibold disabled:opacity-50"
           >
             {saving ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} /> : <Clock className="h-4 w-4" />}
             Save shift

@@ -64,7 +64,7 @@ export function DebtPanel({ brandId, debts, onRepaid }: Props) {
 
   return (
     <section className="mb-8">
-      <h2 className="mb-2 flex items-center gap-1.5 text-sm font-semibold uppercase tracking-wide text-[var(--color-danger)]">
+      <h2 className="mb-2 flex items-center gap-1.5 text-caption uppercase tracking-wide text-[var(--color-danger)]">
         <AlertOctagon className="h-4 w-4" />
         Outstanding brand debt
       </h2>
@@ -75,7 +75,7 @@ export function DebtPanel({ brandId, debts, onRepaid }: Props) {
           return (
             <div
               key={d.id}
-              className="rounded-xl border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/5 p-3"
+              className="rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] p-3"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>

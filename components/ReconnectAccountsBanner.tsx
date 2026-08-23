@@ -63,8 +63,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { PlugZap, X } from "lucide-react";
+import { PlugZap } from "lucide-react";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
+import { BannerRow } from "@/components/layout/BannerRow";
 
 interface AccountSummary {
   id: string;
@@ -131,50 +132,30 @@ export function ReconnectAccountsBanner() {
         : `${platforms.slice(0, -1).join(", ")}, and ${platforms[platforms.length - 1]}`;
 
   return (
-    <div
-      role="status"
-      aria-live="polite"
-      data-testid="reconnect-accounts-banner"
-      /* pr-16: GlobalNotificationBell is `fixed top-2.5 right-3 z-40`. This
-         banner is the top one whenever posting is NOT paused, so it reserves
-         the bell's width on its right edge exactly as PostingPausedBanner
-         does. Keeping the reservation unconditional means the two banners can
-         stack in either state without one of them sliding under the bell. If
-         the bell's position changes, change this padding with it. */
-      className="shrink-0 border-b border-sky-500/40 bg-sky-500/15 py-2.5 pl-4 pr-16 text-sky-900 dark:text-sky-100"
+    <BannerRow
+      tone="accent"
+      icon={PlugZap}
+      testId="reconnect-accounts-banner"
+      collapsible
+      onDismiss={() => setDismissed(true)}
+      dismissLabel="Dismiss reconnect notice"
     >
-      <div className="mx-auto flex max-w-[1600px] items-start gap-3">
-        <PlugZap
-          className="mt-0.5 h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400"
-          aria-hidden="true"
-        />
-        <p className="min-w-0 flex-1 text-sm leading-relaxed">
-          <span className="font-semibold">
-            {stale.length === 1
-              ? `Reconnect your ${platformList} account.`
-              : `Reconnect your ${stale.length} social accounts (${platformList}).`}
-          </span>{" "}
-          {stale.length === 1
-            ? "We cannot publish to it until you connect it again."
-            : "We cannot publish to them until you connect them again."}{" "}
-          Your campaigns, drafts, scheduled posts, published videos and
-          earnings are not affected.{" "}
-          <Link
-            href={ACCOUNTS_SURFACE_PATH}
-            className="font-medium underline underline-offset-2 hover:text-sky-950 dark:hover:text-white"
-          >
-            Reconnect now
-          </Link>
-        </p>
-        <button
-          type="button"
-          onClick={() => setDismissed(true)}
-          aria-label="Dismiss reconnect notice"
-          className="shrink-0 rounded-md p-1 text-sky-700 transition-colors hover:bg-sky-500/20 dark:text-sky-300"
-        >
-          <X className="h-4 w-4" aria-hidden="true" />
-        </button>
-      </div>
-    </div>
+      <span className="font-medium text-themed">
+        {stale.length === 1
+          ? `Reconnect your ${platformList} account.`
+          : `Reconnect your ${stale.length} social accounts (${platformList}).`}
+      </span>{" "}
+      {stale.length === 1
+        ? "We cannot publish to it until you connect it again."
+        : "We cannot publish to them until you connect them again."}{" "}
+      Your campaigns, drafts, scheduled posts, published videos and earnings are
+      not affected.{" "}
+      <Link
+        href={ACCOUNTS_SURFACE_PATH}
+        className="rounded font-medium text-[var(--link)] underline underline-offset-2 transition-colors duration-state ease-state hover:text-[var(--color-primary-hover)]"
+      >
+        Reconnect now
+      </Link>
+    </BannerRow>
   );
 }

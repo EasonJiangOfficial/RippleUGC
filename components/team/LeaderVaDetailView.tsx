@@ -135,7 +135,7 @@ export function LeaderVaDetailView({
             <ChevronLeft className="h-3.5 w-3.5" />
             Team / VAs
           </Link>
-          <h1 className="mt-1 text-2xl font-bold text-themed">{label}</h1>
+          <h1 className="mt-1 text-heading-3 text-themed">{label}</h1>
           {va?.name && (
             <p className="text-xs text-[var(--glass-text-muted)]">{va.email}</p>
           )}
@@ -146,7 +146,7 @@ export function LeaderVaDetailView({
       <WorkspaceOverviewTiles tiles={tiles} loading={loading} columns={4} />
 
       <div className="space-y-4">
-        <h2 className="text-lg font-semibold text-themed">Assigned creators</h2>
+        <h2 className="text-body-sm text-themed">Assigned creators</h2>
         {creators.length === 0 ? (
           <GlassCard className="py-10 text-center text-sm text-[var(--glass-text-muted)]">
             No creators assigned to this VA yet.

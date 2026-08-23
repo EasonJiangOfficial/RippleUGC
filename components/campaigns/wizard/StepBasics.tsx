@@ -59,7 +59,7 @@ export function StepBasics({ onCreated }: StepBasicsProps) {
         throw new Error(msg);
       }
       const campaign = parseWizardCampaign(data);
-      if (!campaign) throw new Error("Unexpected response — please try again");
+      if (!campaign) throw new Error("Unexpected response. Please try again");
       onCreated(campaign);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create campaign");
@@ -74,7 +74,7 @@ export function StepBasics({ onCreated }: StepBasicsProps) {
         icon={Folders}
         kicker="Step 1"
         title="Create your campaign"
-        sub="A campaign groups everything for one content project — accounts, scheduled posts, views, and earnings. Give it a name and color; you'll set up the rest over the next few screens."
+        sub="A campaign groups everything for one content project: accounts, scheduled posts, views, and earnings. Give it a name and color; you'll set up the rest over the next few screens."
       />
 
       <motion.div variants={stepItemVariants}>
@@ -96,7 +96,7 @@ export function StepBasics({ onCreated }: StepBasicsProps) {
                 if (e.key === "Enter") void handleCreate();
               }}
               placeholder="e.g. Study Content, Fitness Clips…"
-              className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-500/50 rounded-xl px-4 py-3 text-themed text-sm focus:outline-none transition-all"
+              className="w-full bg-[var(--surface-hover)] border border-themed focus:border-[var(--color-primary)] rounded-xl px-4 py-3 text-themed text-sm focus:outline-none transition-all"
               autoFocus
             />
           </div>
@@ -115,7 +115,7 @@ export function StepBasics({ onCreated }: StepBasicsProps) {
                   className={cn(
                     "h-9 w-9 rounded-full flex items-center justify-center transition-transform",
                     color === c
-                      ? "ring-2 ring-offset-2 ring-blue-500 ring-offset-white dark:ring-offset-black scale-110"
+                      ? "ring-2 ring-offset-2 ring-[var(--color-primary)] ring-offset-[var(--background)] scale-110"
                       : "hover:scale-105",
                   )}
                   style={{ backgroundColor: c }}

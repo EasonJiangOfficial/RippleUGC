@@ -157,23 +157,30 @@ function EngagementTile({
   );
 
   return (
+    /* RIPPLE x LINEAR redesign: `highlight` used to paint the Earnings tile in
+       three separate Tailwind blues (blue-500 icon, blue-600/dark:blue-400
+       label AND value, blue-500/20 border), which made a plain total read as
+       the page's call to action. Spec §6 reserves blue for the one action per
+       view, so emphasis here is carried the way the spec says to carry it: a
+       stronger hairline and full-strength ink, not a hue. */
     <div
-      className={`surface-secondary p-3 rounded-lg min-w-0 flex flex-col ${
-        highlight ? "border border-blue-500/20" : ""
+      className={`flex min-w-0 flex-col rounded-md border p-3 ${
+        highlight
+          ? "border-themed-strong bg-[var(--surface-secondary)]"
+          : "border-themed bg-[var(--surface-secondary)]"
       }`}
     >
-      <div className="flex items-center justify-between gap-1.5 mb-1">
-        <div className="flex items-center gap-1.5 min-w-0">
+      <div className="mb-1.5 flex items-center justify-between gap-1.5">
+        <div className="flex min-w-0 items-center gap-1.5">
           <Icon
             className={`h-3.5 w-3.5 shrink-0 ${
-              highlight ? "text-blue-500" : "text-themed-dim"
+              highlight ? "text-themed-body" : "text-themed-dim"
             }`}
+            aria-hidden="true"
           />
           <span
-            className={`text-xs truncate ${
-              highlight
-                ? "text-blue-600 dark:text-blue-400"
-                : "text-themed-dim"
+            className={`text-label truncate ${
+              highlight ? "text-themed-body" : "text-themed-muted"
             }`}
           >
             {label}
@@ -188,9 +195,7 @@ function EngagementTile({
         )}
       </div>
       <p
-        className={`text-lg sm:text-xl 2xl:text-2xl font-semibold tabular-nums truncate ${
-          highlight ? "text-blue-600 dark:text-blue-400" : "text-themed"
-        }`}
+        className="nums truncate text-[20px] font-medium leading-none text-themed 2xl:text-[24px]"
         title={`${prefix ?? ""}${value.toLocaleString()}`}
       >
         {prefix}
@@ -259,11 +264,11 @@ export function EngagementCard({
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay }}
     >
-      <Card className="p-5 h-full flex flex-col">
-        <h2 className="text-sm font-semibold text-themed mb-4">
+      <Card className="flex h-full flex-col p-5">
+        <h2 className="mb-4 text-body-sm font-medium text-themed">
           Engagement
         </h2>
-        <div className="grid grid-cols-2 gap-3 flex-1 content-center">
+        <div className="grid flex-1 content-center grid-cols-2 gap-2">
           <EngagementTile
             icon={Eye}
             label="Views"

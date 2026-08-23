@@ -244,25 +244,27 @@ describe("BrandTopCreators · handle chip tints — re-homed from the leaderboar
       platform: "FACEBOOK",
       username: "alice_fb",
       expected: "chart-facebook",
-      forbidden: ["text-red", "color-tiktok-accent", "text-instagram"],
+      forbidden: ["chart-youtube", "color-tiktok-accent", "text-instagram"],
     },
     {
       platform: "YOUTUBE",
       username: "alice_yt",
-      expected: "text-red",
+      // RIPPLE x LINEAR redesign: YouTube's brand red is --chart-youtube now,
+      // not a raw Tailwind red that never flipped with the theme.
+      expected: "chart-youtube",
       forbidden: ["chart-facebook", "color-tiktok-accent", "text-instagram"],
     },
     {
       platform: "TIKTOK",
       username: "alice_tt",
       expected: "color-tiktok-accent",
-      forbidden: ["chart-facebook", "text-red", "text-instagram"],
+      forbidden: ["chart-facebook", "chart-youtube", "text-instagram"],
     },
     {
       platform: "INSTAGRAM",
       username: "alice_ig",
       expected: "text-instagram",
-      forbidden: ["chart-facebook", "text-red", "color-tiktok-accent"],
+      forbidden: ["chart-facebook", "chart-youtube", "color-tiktok-accent"],
     },
   ];
 

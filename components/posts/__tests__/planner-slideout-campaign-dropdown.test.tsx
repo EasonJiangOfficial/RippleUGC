@@ -122,9 +122,12 @@ describe("PlannerSlideout — campaign picker is a dropdown", () => {
     expect(screen.queryByRole("button", { name: "Fall Launch" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Holiday Push" })).not.toBeInTheDocument();
     // Unselected validation message still renders in its warning color.
+    // Ripple x Linear redesign (docs/design/RIPPLE-LINEAR-SPEC.md): this used
+    // to pin `text-amber-600 dark:text-amber-400`, a raw Tailwind pair that
+    // cannot follow a theme. The assertion is the same one, said in the way
+    // the design language says it: ONE warning token, both themes.
     const warning = screen.getByText("Select a campaign to continue");
-    expect(warning).toHaveClass("text-amber-600");
-    expect(warning).toHaveClass("dark:text-amber-400");
+    expect(warning).toHaveClass("text-[var(--color-warning)]");
   });
 
   it("selecting an option fires the same handler, shows the selected value, and re-seeds accounts from the campaign (filtering expired tokens)", async () => {

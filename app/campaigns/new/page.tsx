@@ -156,7 +156,7 @@ export default function CreateCampaignWizardPage() {
   // message, or null on success — same contract the onboarding steps expect.
   const saveCampaign = useCallback(
     async (data: Readonly<Record<string, unknown>>): Promise<string | null> => {
-      if (!campaign) return "No campaign yet — create one first";
+      if (!campaign) return "No campaign yet. Create one first";
       try {
         const res = await fetch(`/api/campaigns/${campaign.id}`, {
           method: "PATCH",
@@ -169,12 +169,12 @@ export default function CreateCampaignWizardPage() {
         // state — treat it as a step failure so the user retries.
         const updated = parseWizardCampaign(body);
         if (!updated) {
-          return "Saved, but the response was unexpected — please try again";
+          return "Saved, but the response was unexpected. Please try again";
         }
         setCampaign(updated);
         return null;
       } catch {
-        return "Failed to save — check your connection and try again";
+        return "Failed to save. Check your connection and try again";
       }
     },
     [campaign],
@@ -228,7 +228,7 @@ export default function CreateCampaignWizardPage() {
       if (!ok) {
         setDiscarding(false);
         setDiscardError(
-          "Couldn't discard this campaign — check your connection and try again.",
+          "Couldn't discard this campaign. Check your connection and try again.",
         );
         return;
       }
@@ -247,7 +247,7 @@ export default function CreateCampaignWizardPage() {
 
   if (phase === "capped") {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[var(--background)] px-4">
+      <div className="min-h-screen flex items-center justify-center bg-[var(--background)] px-4">
         <Card className="w-full max-w-md p-6 text-center space-y-4">
           <h1 className="text-xl font-bold text-themed">Campaign limit reached</h1>
           <p className="text-sm text-themed-muted">
@@ -352,7 +352,7 @@ export default function CreateCampaignWizardPage() {
             </div>
             {discardError && (
               <p
-                className="text-sm text-red-500 dark:text-red-400 text-center"
+                className="text-sm text-[var(--color-danger)] text-center"
                 role="alert"
               >
                 {discardError}

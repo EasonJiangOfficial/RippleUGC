@@ -171,12 +171,12 @@ export function ReviewOutcomePanel({
       {/* ── The outcome itself ────────────────────────────────────────────── */}
       {isDenied && (
         <div
-          className="rounded-xl border border-red-500/30 bg-red-500/10 p-4"
+          className="rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] p-4"
           data-testid="review-outcome-denied"
         >
           <div className="flex items-center gap-2">
-            <XCircle className="w-4 h-4 text-red-500 dark:text-red-400 shrink-0" />
-            <h3 className="text-sm font-semibold text-red-600 dark:text-red-400">
+            <XCircle className="w-4 h-4 text-[var(--color-danger)] shrink-0" />
+            <h3 className="text-[13px] font-medium text-[var(--color-danger)]">
               Denied by {attribution}
             </h3>
           </div>
@@ -198,12 +198,12 @@ export function ReviewOutcomePanel({
       {/* ── ACCEPTED — rendered ONLY against a recorded decision ───────────── */}
       {outcome === "ACCEPTED" && (
         <div
-          className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4"
+          className="rounded-xl border border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] p-4"
           data-testid="review-outcome-accepted"
         >
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-500 dark:text-emerald-400 shrink-0" />
-            <h3 className="text-sm font-semibold text-emerald-600 dark:text-emerald-400">
+            <CheckCircle2 className="w-4 h-4 text-[var(--color-success)] shrink-0" />
+            <h3 className="text-[13px] font-medium text-[var(--color-success)]">
               Accepted
             </h3>
           </div>
@@ -236,12 +236,12 @@ export function ReviewOutcomePanel({
           alone. */}
       {feedback && (
         <div
-          className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4"
+          className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_5%,transparent)] p-4"
           data-testid="review-outcome-feedback"
         >
           <div className="flex items-center gap-2 mb-1.5">
-            <MessageSquare className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+            <MessageSquare className="w-4 h-4 text-[var(--color-warning)] shrink-0" />
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--color-warning)]">
               Reviewer feedback
             </h3>
           </div>
@@ -270,7 +270,7 @@ export function ReviewOutcomePanel({
               type="button"
               onClick={onReplaceVideo}
               data-testid="review-outcome-replace"
-              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-themed px-3 py-2 text-xs font-medium text-themed transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-themed px-3 py-2 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)]"
             >
               <Upload className="w-3.5 h-3.5" />
               Replace video
@@ -283,7 +283,7 @@ export function ReviewOutcomePanel({
               disabled={isResubmitting || !resubmitGate.allowed}
               title={resubmitGate.allowed ? undefined : resubmitGate.reason}
               data-testid="review-outcome-resubmit"
-              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-2 text-xs font-semibold text-[var(--color-primary-foreground)] transition-colors hover:bg-[var(--color-primary-hover)] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {isResubmitting ? (
                 <RippleLoader
@@ -313,7 +313,7 @@ export function ReviewOutcomePanel({
           ) : (
             <span
               data-testid="review-outcome-resubmit-blocked"
-              className="text-xs text-amber-700 dark:text-amber-400"
+              className="text-xs text-[var(--color-warning)]"
             >
               {resubmitGate.reason}
             </span>

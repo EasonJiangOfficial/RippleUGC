@@ -153,10 +153,10 @@ function intensityClass(count: number): string {
   if (count === 0) {
     return "bg-black/[0.04] dark:bg-white/[0.05] border border-black/[0.04] dark:border-white/[0.04]";
   }
-  if (count === 1) return "bg-blue-500/25";
-  if (count <= 3) return "bg-blue-500/45";
-  if (count <= 5) return "bg-blue-500/70";
-  return "bg-blue-500";
+  if (count === 1) return "bg-[color-mix(in_srgb,var(--color-primary)_25%,transparent)]";
+  if (count <= 3) return "bg-[color-mix(in_srgb,var(--color-primary)_45%,transparent)]";
+  if (count <= 5) return "bg-[color-mix(in_srgb,var(--color-primary)_70%,transparent)]";
+  return "bg-[var(--color-primary)]";
 }
 
 function formatDateLabel(iso: string): string {
@@ -369,7 +369,7 @@ export function ConsistencyHeatmap() {
     <Card className="p-5">
       <div className="flex items-center justify-between mb-4 gap-3 flex-wrap">
         <div className="flex items-center gap-2 min-w-0">
-          <CalendarDays className="h-4 w-4 text-blue-500 shrink-0" />
+          <CalendarDays className="h-4 w-4 text-[var(--color-primary)] shrink-0" />
           <h2 className="text-sm font-semibold text-themed truncate">
             Posting consistency
           </h2>
@@ -380,14 +380,14 @@ export function ConsistencyHeatmap() {
         {data && (
           <div className="flex items-center gap-4 text-xs text-themed-muted">
             <span className="inline-flex items-center gap-1.5">
-              <Flame className="h-3.5 w-3.5 text-blue-500" />
+              <Flame className="h-3.5 w-3.5 text-[var(--color-primary)]" />
               <span className="tabular-nums font-medium text-themed">
                 {data.currentStreak}
               </span>{" "}
               <span className="text-themed-dim">day streak</span>
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <Trophy className="h-3.5 w-3.5 text-blue-700 dark:text-blue-300" />
+              <Trophy className="h-3.5 w-3.5 text-[var(--color-primary)]" />
               <span className="tabular-nums font-medium text-themed">
                 {data.longestStreak}
               </span>{" "}
@@ -509,7 +509,11 @@ export function ConsistencyHeatmap() {
               </div>
             </div>
 
-            {/* Legend */}
+            {/* Legend — only when there is a scale to explain. With zero posts
+                every cell is empty, so the swatches were the brightest blue on
+                the whole dashboard while describing nothing. Colour follows the
+                VALUE here too: no data, no colour key. */}
+            {data.totalPosts > 0 && (
             <div className="flex items-center justify-end gap-1.5 mt-3 text-[10px] text-themed-dim">
               <span>Less</span>
               <div className={`w-2.5 h-2.5 rounded-sm ${intensityClass(0)}`} />
@@ -519,6 +523,7 @@ export function ConsistencyHeatmap() {
               <div className={`w-2.5 h-2.5 rounded-sm ${intensityClass(6)}`} />
               <span>More</span>
             </div>
+            )}
           </div>
         </div>
       ) : null}

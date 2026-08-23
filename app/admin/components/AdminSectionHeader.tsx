@@ -4,23 +4,25 @@ import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /**
- * AdminSectionHeader — admin-page equivalent of the Inspiration
- * `SectionHeader`. Gives each section a distinct identity via an
- * accent-colored eyebrow + tinted icon chip while keeping the
- * title / description rhythm consistent across every admin tab.
+ * AdminSectionHeader — the title block that opens every admin section.
  *
- * See docs/DESIGN_SYSTEM.md → "Section Header Pattern".
+ * RIPPLE x LINEAR redesign (docs/design/RIPPLE-LINEAR-SPEC.md).
+ *
+ * What it was: a 40px tinted colour plate holding a 20px glyph, a coloured
+ * eyebrow with a coloured dot in front of it, and a title whose <em> word
+ * switched to a serif display italic. Four decorative devices carrying one
+ * line of text. Spec §8 asks for the opposite (nothing decorative that does
+ * not carry information) and §6 reserves a chromatic fill for the one action
+ * on the view, which a heading is not.
+ *
+ * What it is: a 14px neutral glyph, a micro uppercase eyebrow, the title at
+ * the 24px heading role, the description at 13px muted. The section still
+ * reads as a section; it stops competing with the controls beside it. The
+ * `accent` prop stays in the signature because 13 call sites pass it, but
+ * only `red` still changes anything, and only the eyebrow ink — a genuine
+ * "this section is about failures" signal, not decoration.
  */
 
-/**
- * Palette consolidation (redesign finishing round item 3): every DECORATIVE
- * section identity is a shade of the brand blue. `amber`/`emerald` were only
- * ever used as decorative per-section labels ("Ultra managed" cards picking
- * a different color for variety, never an actual warning/success message),
- * so both now remap to blue alongside the legacy `violet`/`cyan` values.
- * `red` stays reserved as the genuine semantic-danger slot. The legacy union
- * members are kept so existing callsites compile without a rename.
- */
 export type AdminSectionAccent =
   | "blue"
   | "amber"
@@ -29,33 +31,9 @@ export type AdminSectionAccent =
   | "violet"
   | "cyan";
 
-const ACCENT: Record<
-  "blue" | "red",
-  { text: string; iconBg: string; icon: string; dot: string }
-> = {
-  blue: {
-    text: "text-blue-600 dark:text-blue-400",
-    iconBg: "bg-blue-500/10",
-    icon: "text-blue-600 dark:text-blue-400",
-    dot: "bg-blue-500",
-  },
-  red: {
-    text: "text-red-600 dark:text-red-400",
-    iconBg: "bg-red-500/10",
-    icon: "text-red-500 dark:text-red-400",
-    dot: "bg-red-500",
-  },
-};
-
-/** Remap any accent to its on-palette equivalent (only `red` stays distinct). */
-function resolveAccent(accent: AdminSectionAccent): "blue" | "red" {
-  if (accent === "red") return "red";
-  return "blue";
-}
-
 interface AdminSectionHeaderProps {
   eyebrow: string;
-  /** Section title. Wrap one word in <em> for the display-font emphasis. */
+  /** Section title. `<em>` inside it is emphasis, not a second typeface. */
   title: React.ReactNode;
   description?: string;
   icon: LucideIcon;
@@ -72,38 +50,27 @@ export function AdminSectionHeader({
   accent,
   meta,
 }: AdminSectionHeaderProps) {
-  const a = ACCENT[resolveAccent(accent)];
+  const danger = accent === "red";
   return (
     <div className="flex flex-wrap items-start justify-between gap-4">
-      <div className="flex min-w-0 items-start gap-3.5">
-        <span
+      <div className="min-w-0 space-y-1.5">
+        <p
           className={cn(
-            "mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl",
-            a.iconBg,
+            "text-micro flex items-center gap-1.5 uppercase",
+            danger ? "text-[var(--color-danger)]" : "text-themed-dim",
           )}
-          aria-hidden
         >
-          <Icon className={cn("h-5 w-5", a.icon)} />
-        </span>
-        <div className="min-w-0 space-y-1">
-          <p
-            className={cn(
-              "flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em]",
-              a.text,
-            )}
-          >
-            <span className={cn("h-1.5 w-1.5 rounded-full", a.dot)} aria-hidden />
-            {eyebrow}
+          <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          {eyebrow}
+        </p>
+        <h2 className="text-heading-3 text-themed [&_em]:font-medium [&_em]:not-italic">
+          {title}
+        </h2>
+        {description && (
+          <p className="text-caption max-w-2xl leading-[1.5] text-themed-muted">
+            {description}
           </p>
-          <h2 className="text-xl font-semibold leading-tight text-themed [&_em]:font-display [&_em]:italic [&_em]:font-normal [&_em]:text-[1.08em]">
-            {title}
-          </h2>
-          {description && (
-            <p className="max-w-2xl text-sm leading-relaxed text-themed-muted">
-              {description}
-            </p>
-          )}
-        </div>
+        )}
       </div>
       {meta && <div className="shrink-0">{meta}</div>}
     </div>

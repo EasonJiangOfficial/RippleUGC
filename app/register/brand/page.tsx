@@ -2,17 +2,24 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { AuthShell, AuthCard } from "@/components/auth/AuthShell";
+import {
+  AUTH_LINK,
+  AUTH_LINK_MUTED,
+  AuthCard,
+  AuthHeading,
+  AuthNotice,
+  AuthShell,
+} from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { AlertCircle, Building2, CheckCircle2 } from "lucide-react";
+import { Building2, CheckCircle2 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
 /**
  * Talk to Sales (brand account request) — same AuthCard aesthetic as the
- * login/register forms: heading + icon above a white card, labeled fields,
- * footer strip. Submission behavior (POST /api/contact, sent/error states)
- * is unchanged.
+ * login/register forms: heading + icon above the card, labeled fields, footer
+ * strip. Submission behavior (POST /api/contact, sent/error states) is
+ * unchanged; the RIPPLE x LINEAR pass moved every colour onto a token.
  */
 export default function BrandRegisterPage() {
   const [name, setName] = useState("");
@@ -58,27 +65,16 @@ export default function BrandRegisterPage() {
             exit={{ opacity: 0, scale: 0.95 }}
             transition={{ duration: 0.25 }}
           >
-            <div className="mb-5 text-center">
-              <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-500/20 bg-emerald-500/10">
-                <CheckCircle2 size={20} className="text-emerald-400" />
-              </div>
-              <h1 className="text-2xl font-bold tracking-tight text-themed">
-                Message sent
-              </h1>
-              <p className="mt-1.5 text-sm text-themed-muted">
-                Thanks for reaching out! We&apos;ll get back to you shortly to set
-                up your brand account.
-              </p>
-            </div>
+            <AuthHeading icon={CheckCircle2} tone="success" title="Message sent">
+              Thanks for reaching out. We&apos;ll get back to you shortly to set
+              up your brand account.
+            </AuthHeading>
 
             <AuthCard
               footer={
                 <>
                   Already have an account?{" "}
-                  <Link
-                    href="/login/brand"
-                    className="font-medium text-blue-500 transition-colors hover:text-blue-400"
-                  >
+                  <Link href="/login/brand" className={AUTH_LINK}>
                     Sign in
                   </Link>
                 </>
@@ -99,43 +95,23 @@ export default function BrandRegisterPage() {
             exit={{ opacity: 0, x: -20 }}
             transition={{ duration: 0.25 }}
           >
-            <div className="mb-5 text-center">
-              <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-blue-500/20 bg-blue-500/10">
-                <Building2 size={20} className="text-blue-400" />
-              </div>
-              <h1 className="text-2xl font-bold tracking-tight text-themed">
-                Talk to Sales
-              </h1>
-              <p className="mt-1.5 text-sm text-themed-muted">
-                Brand accounts are set up by our team. Tell us about your needs
-                and we&apos;ll get you started.
-              </p>
-            </div>
+            <AuthHeading icon={Building2} title="Talk to Sales">
+              Brand accounts are set up by our team. Tell us about your needs
+              and we&apos;ll get you started.
+            </AuthHeading>
 
             <AuthCard
               footer={
                 <>
                   Already have an account?{" "}
-                  <Link
-                    href="/login/brand"
-                    className="font-medium text-blue-500 transition-colors hover:text-blue-400"
-                  >
+                  <Link href="/login/brand" className={AUTH_LINK}>
                     Sign in
                   </Link>
                 </>
               }
             >
               <form onSubmit={handleSubmit} className="space-y-4">
-                {error && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-2.5 text-sm text-red-400"
-                  >
-                    <AlertCircle size={16} />
-                    <p>{error}</p>
-                  </motion.div>
-                )}
+                {error && <AuthNotice>{error}</AuthNotice>}
 
                 <Input
                   label="Your name"
@@ -170,7 +146,7 @@ export default function BrandRegisterPage() {
                 <div className="w-full">
                   <label
                     htmlFor="brand-message"
-                    className="mb-1.5 block text-left text-sm font-medium text-themed"
+                    className="mb-1.5 block text-left text-sm font-medium text-[var(--text-primary)]"
                   >
                     Message
                   </label>
@@ -196,8 +172,8 @@ export default function BrandRegisterPage() {
               </form>
             </AuthCard>
 
-            <div className="mt-4 text-center text-xs text-themed-dim">
-              <Link href="/register" className="transition-colors hover:text-themed-muted">
+            <div className="mt-4 text-[13px]">
+              <Link href="/register" className={AUTH_LINK_MUTED}>
                 Looking to sign up as a Creator?
               </Link>
             </div>

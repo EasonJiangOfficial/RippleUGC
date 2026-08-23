@@ -27,6 +27,8 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Badge } from "@/components/ui/Badge";
 import { Spinner } from "@/components/ui/Spinner";
+import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
+import { platformLabel } from "@/lib/community/platform-labels";
 import { PasswordSection } from "@/components/settings/PasswordSection";
 import {
   EmailNotificationsCard,
@@ -412,10 +414,10 @@ export function CreatorSettingsSections() {
       {/* ── Profile ─────────────────────────────────────────── */}
       <Card className="p-4" data-tutorial="settings-profile">
         <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-xl bg-blue-600/10 border border-themed text-blue-600 dark:text-blue-500">
+          <div className="p-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] text-themed-muted">
             <User className="h-5 w-5" />
           </div>
-          <h2 className="text-lg font-semibold text-themed">Profile</h2>
+          <h2 className="text-body-sm font-medium text-themed">Profile</h2>
         </div>
 
         <div className="space-y-4">
@@ -424,22 +426,25 @@ export function CreatorSettingsSections() {
             <label className="text-sm text-themed-muted mb-1.5 block">Profile Picture</label>
             <div className="flex items-center gap-4">
               <div className="relative group">
-                {profile?.image ? (
-                  <img
-                    src={profile.image}
-                    alt="Profile"
-                    className="h-16 w-16 rounded-full object-cover border-2 border-themed"
-                  />
-                ) : (
-                  <div className="flex h-16 w-16 items-center justify-center rounded-full bg-blue-600/20 dark:bg-blue-500/20 border-2 border-themed text-lg font-bold text-themed">
-                    {(profile?.name ?? profile?.email ?? "U")
-                      .split(" ")
-                      .map((w) => w[0])
-                      .join("")
-                      .toUpperCase()
-                      .slice(0, 2)}
-                  </div>
-                )}
+                {/* A dead avatar URL used to paint its ALT TEXT ("Profile")
+                    out of the circle — see ImageWithFallback. The initials
+                    frame is the same 64px the image occupies, so the hover
+                    overlay lands on the same box either way. */}
+                <ImageWithFallback
+                  src={profile?.image}
+                  alt="Profile"
+                  className="h-16 w-16 overflow-hidden rounded-full border-2 border-themed object-cover"
+                  fallback={
+                    <div className="flex h-16 w-16 items-center justify-center rounded-full border border-themed bg-[var(--surface-secondary)] text-body-sm font-medium text-themed-body">
+                      {(profile?.name ?? profile?.email ?? "U")
+                        .split(" ")
+                        .map((w) => w[0])
+                        .join("")
+                        .toUpperCase()
+                        .slice(0, 2)}
+                    </div>
+                  }
+                />
                 <label className="absolute inset-0 flex items-center justify-center rounded-full bg-black/50 opacity-0 group-hover:opacity-100 cursor-pointer transition-opacity">
                   {isUploadingAvatar ? (
                     <Spinner size="sm" />
@@ -462,7 +467,7 @@ export function CreatorSettingsSections() {
                 {profile?.image && (
                   <button
                     onClick={handleRemoveAvatar}
-                    className="flex items-center gap-1 text-xs text-red-500 hover:text-red-400 transition-colors"
+                    className="relative flex min-h-11 items-center gap-1 text-label font-medium text-[var(--color-danger)] transition-colors duration-state ease-state hover:underline sm:min-h-0"
                   >
                     <X className="h-3 w-3" />
                     Remove
@@ -481,7 +486,7 @@ export function CreatorSettingsSections() {
                 placeholder="Your name"
               />
               <Button
-                variant="secondary"
+                variant="primary"
                 size="sm"
                 className="shrink-0 h-12"
                 onClick={handleSaveName}
@@ -521,11 +526,11 @@ export function CreatorSettingsSections() {
       <Card className="p-4">
         <div className="mb-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="rounded-xl border border-themed bg-blue-600/10 p-2.5 text-blue-600 dark:text-blue-500">
+            <div className="rounded-md border border-themed bg-[var(--surface-secondary)] p-2.5 text-themed-muted">
               <Pencil className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-lg font-semibold text-themed">About you</h2>
+              <h2 className="text-body-sm font-medium text-themed">About you</h2>
               <p className="text-xs text-themed-dim">
                 Shown to community leaders on your creator card.
               </p>
@@ -536,7 +541,7 @@ export function CreatorSettingsSections() {
               <button
                 type="button"
                 onClick={handleUseMarketplaceBio}
-                className="shrink-0 text-xs font-medium text-blue-600 transition hover:underline dark:text-blue-400"
+                className="shrink-0 text-label font-medium text-[var(--link)] transition-colors duration-state ease-state hover:underline"
               >
                 Use my marketplace bio
               </button>
@@ -582,7 +587,7 @@ export function CreatorSettingsSections() {
 
           <div className="flex justify-end">
             <Button
-              variant="secondary"
+              variant="primary"
               size="sm"
               onClick={handleSaveAbout}
               isLoading={isSavingAbout}
@@ -598,48 +603,57 @@ export function CreatorSettingsSections() {
       </Card>
       </div>
 
-      {/* ── Password ────────────────────────────────────────── */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      {/* ── HOW THIS PAGE IS LAID OUT (2026-08-23, owner: "theres weird
+          spacing gaps on the settings page") ─────────────────────────────
+          Three rules, and they are about WHICH cards share a row, never about
+          stretching a short card to match a tall one (that is ruled out — a
+          400px-tall card holding one toggle is worse than the gap):
+
+           1. FULL WIDTH when the card's content is horizontal or list-shaped:
+              a row list, a stat strip, an inline field + button. Plan &
+              Billing, Payouts, Connected Accounts, Danger Zone.
+           2. A PAIRED ROW only between cards of the same height class. Form
+              cards (a vertical stack of fields) pair with form cards:
+              Profile | About you, Password | Email notifications. A form card
+              never sits beside a single switch — that was the 400px void
+              beside Password, and the one beside Auto editing.
+           3. SHORT PREFERENCE CARDS (one row: a label, a description and one
+              control) sit together in ONE FLEX ROW that SHARES ITS WIDTH:
+              Appearance, Auto editing, Setup Guide. Every card grows to take
+              an equal share of whatever is left, so the row always ends flush
+              — with three cards, with two, with one.
+
+          ── WHY NOT MASONRY (2026-08-23, second report) ───────────────────
+          The first attempt put all four short cards in a two-column masonry
+          block. Masonry survives Auto editing rendering null (see below) but
+          it BALANCES BY TOTAL HEIGHT, so one card much taller than the rest
+          still ends one column early: 105px of dead column with Auto editing
+          present, 302px without it — the void the owner measured at "about
+          250px". Balancing was never going to fix it, because the block did
+          not hold peers.
+
+          Two changes make them peers, and remove the rag entirely:
+            - My dashboard carries two nested toggle cards and is twice the
+              height of any other preference card. It is not a peer, so it
+              goes FULL WIDTH under rule 1 (two toggle rows = list-shaped).
+              Full width also lets its own two-column inner grid breathe, so
+              the card gets SHORTER, not taller.
+            - The three remaining cards are one flex row with a per-card
+              basis and grow, not fixed columns. A card that renders null
+              leaves NO cell behind — the survivors simply take its share —
+              which is the same property masonry was chosen for, without the
+              ragged bottom.
+
+          Heights are NOT equalised: `items-start` keeps every card at its own
+          content height (a 400px card holding one toggle is worse than a gap).
+          Only the WIDTH is shared.
+
+          Density is untouched: same gap-4, same p-4, no new padding. */}
+
+      {/* ── Password | Email notifications — rule 2, two form cards ── */}
+      <div className="grid items-start grid-cols-1 gap-4 lg:grid-cols-2">
       <PasswordSection />
 
-      {/* ── Appearance ──────────────────────────────────────── */}
-      <Card className="p-4" data-tutorial="settings-appearance">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-500 dark:text-blue-400">
-            {theme === "dark" ? <Moon className="h-5 w-5" /> : <Sun className="h-5 w-5" />}
-          </div>
-          <h2 className="text-lg font-semibold text-themed">Appearance</h2>
-        </div>
-
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="text-sm font-medium text-themed">Theme</p>
-            <p className="text-xs text-themed-muted mt-0.5">
-              Switch between light and dark mode.
-            </p>
-          </div>
-          <button
-            onClick={toggle}
-            className="relative flex h-10 w-20 items-center rounded-full border border-themed bg-blue-600/10 p-1 transition-colors"
-          >
-            <div
-              className={`flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 dark:bg-blue-500 shadow-md transition-transform duration-300 ${
-                theme === "light" ? "translate-x-0" : "translate-x-10"
-              }`}
-            >
-              {theme === "dark" ? (
-                <Moon className="h-4 w-4 text-white" />
-              ) : (
-                <Sun className="h-4 w-4 text-white" />
-              )}
-            </div>
-          </button>
-        </div>
-      </Card>
-      </div>
-
-      {/* ── Email Notifications ─────────────────────────────── */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <EmailNotificationsCard
         prefs={{
           emailOnPostSuccess: profile?.emailOnPostSuccess ?? true,
@@ -650,34 +664,132 @@ export function CreatorSettingsSections() {
         savingPref={savingPref}
         onToggle={handleToggleEmailPref}
       />
+      </div>
 
-      {/* ── My dashboard (reversible self-hide for the roadmap / to-dos
-          blocks — the un-hide side of the CreatorWorkspaceHub affordance) ── */}
+      {/* ── My dashboard — rule 1, full width. Two toggle ROWS, i.e.
+          list-shaped, and by far the tallest preference card; beside a
+          one-row card it is what left the column short. Its own inner grid
+          is already two-up, so the extra width makes it shorter. ── */}
       <MyDashboardVisibilityCard
         hideRoadmap={profile?.hideDashboardRoadmap ?? false}
         hideTodos={profile?.hideDashboardTodos ?? false}
       />
+
+      {/* ── Preferences — rule 3. One flex row of equal shares. `basis-72`
+          is the width below which a card wraps to the next line and the
+          line's cards re-share the full width; there is never an empty
+          cell. ── */}
+      <div className="flex flex-wrap items-start gap-4 [&>*]:min-w-0 [&>*]:flex-1 [&>*]:basis-72">
+      {/* ── Appearance ──────────────────────────────────────── */}
+      <Card className="p-4" data-tutorial="settings-appearance">
+        <div className="flex items-center gap-3 mb-6">
+          <div className="p-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] text-themed-muted">
+            {theme === "dark" ? <Moon className="h-5 w-5" /> : <Sun className="h-5 w-5" />}
+          </div>
+          <h2 className="text-body-sm font-medium text-themed">Appearance</h2>
+        </div>
+
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-sm font-medium text-themed">Theme</p>
+            <p className="text-xs text-themed-muted mt-0.5">
+              Switch between light and dark mode.
+            </p>
+          </div>
+          {/* Neutral, like every other switch. This is a PREFERENCE that is
+              merely set, not the focal action of the page — it wore the accent
+              on both the track and the knob and was the loudest object in the
+              right-hand column, louder than any Save. Same neutral
+              foreground/background pair the canonical Toggle now uses. */}
+          <button
+            onClick={toggle}
+            aria-label="Switch between light and dark mode"
+            className="relative flex h-10 w-20 items-center rounded-full border border-themed bg-[var(--surface-secondary)] p-1 transition-colors duration-state ease-state focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+          >
+            <div
+              className={`flex h-8 w-8 items-center justify-center rounded-full bg-[var(--foreground)] text-[var(--background)] transition-transform duration-300 ${
+                theme === "light" ? "translate-x-0" : "translate-x-10"
+              }`}
+            >
+              {theme === "dark" ? (
+                <Moon className="h-4 w-4" />
+              ) : (
+                <Sun className="h-4 w-4" />
+              )}
+            </div>
+          </button>
+        </div>
+      </Card>
 
       {/* ── Auto editing (owner 2026-08-18) — default ON; off removes the
           clips hand-off from every composer and planner surface. ── */}
       <AutoEditingCard
         autoEditingEnabled={profile?.autoEditingEnabled ?? true}
       />
+
+      {/* ── Setup guide ─────────────────────────────────────── */}
+      <Card className="p-4" data-tutorial="replay-tutorial">
+        <div className="flex items-center gap-3 mb-6">
+          <div className="p-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] text-themed-muted">
+            <RotateCcw className="h-5 w-5" />
+          </div>
+          <h2 className="text-body-sm font-medium text-themed">Setup Guide</h2>
+        </div>
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-themed">Replay Setup Guide</p>
+            <p className="text-xs text-themed-muted mt-0.5">
+              Walk through the guided campaign setup again.
+            </p>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="shrink-0"
+            onClick={async () => {
+              // Re-arm the flag BEFORE routing — the wizard bounces
+              // already-onboarded visitors home, so this must land first.
+              await fetch("/api/user/onboarding-complete", {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ completed: false }),
+              }).catch(() => {});
+              router.push("/onboarding");
+            }}
+          >
+            {/* shrink-0: the card is now one of three sharing a row, and a
+                flex icon with no floor squashes to an ellipse there. */}
+            <RotateCcw className="h-4 w-4 mr-2 shrink-0" />
+            Replay
+          </Button>
+        </div>
+      </Card>
       </div>
 
       {/* ── Plan & Billing ──────────────────────────────────── */}
       <Card className="p-4">
         <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-xl bg-blue-800/10 border border-themed text-blue-800 dark:text-blue-300">
+          <div className="p-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] text-themed-muted">
             <Crown className="h-5 w-5" />
           </div>
-          <h2 className="text-lg font-semibold text-themed">
+          <h2 className="text-body-sm font-medium text-themed">
             Plan & Billing
           </h2>
         </div>
 
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
+        {/* A right-aligned action beside left-aligned text is the shape that
+            clips at 390: the label is `whitespace-nowrap`, so flex shrinking
+            the button does not reflow it, it CUTS IT OFF — the owner's
+            "anage Subscriptio", 27px lost. `shrink-0` stops the squeeze;
+            `flex-wrap` decides WHERE the width comes from. With shrink-0
+            alone the sentence gives it all up and ribbons into four one-word
+            lines; wrapping drops the button onto its own line instead and is
+            both easier to read AND 13px SHORTER at 390 (5117px -> 5104px).
+            Nothing changes at 1440, where both already fit on one line.
+            The Setup Guide row below does NOT wrap — its label is short
+            enough that wrapping only adds height. */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
             <Badge
               variant={
                 profile?.plan === "PRO" ||
@@ -704,8 +816,9 @@ export function CreatorSettingsSections() {
           profile?.plan === "MAX" ||
           profile?.plan === "ADMIN" ? (
             <Button
-              variant="secondary"
+              variant="primary"
               size="sm"
+              className="shrink-0"
               onClick={async () => {
                 try {
                   const res = await fetch("/api/stripe/portal", {
@@ -729,6 +842,7 @@ export function CreatorSettingsSections() {
             <Button
               variant="primary"
               size="sm"
+              className="shrink-0"
               onClick={() => router.push("/pricing")}
             >
               Upgrade to PRO
@@ -758,11 +872,18 @@ export function CreatorSettingsSections() {
         </div>
       </Card>
 
+      {/* ── Payouts (Stripe Connect) ────────────────────────────
+          Self-gating: renders nothing unless STRIPE_CONNECT_ENABLED is on
+          (the endpoint 404s otherwise). Skipped for BRAND/org accounts —
+          payouts are a creator surface; brands fund cycles on the payments
+          page. */}
+      {profile?.role !== "BRAND" && <ConnectPayoutsCard />}
+
       {/* ── Connected Accounts ──────────────────────────────── */}
       <Card className="p-4" data-testid="connected-accounts-card">
         <div className="mb-3 flex items-center gap-2.5">
-          <Share2 className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-          <h2 className="text-base font-semibold text-themed">
+          <Share2 className="h-4 w-4 text-themed-dim" aria-hidden="true" />
+          <h2 className="text-body-sm font-medium text-themed">
             Connected Accounts
           </h2>
         </div>
@@ -770,7 +891,7 @@ export function CreatorSettingsSections() {
         {accounts.length === 0 ? (
           <p className="text-sm text-themed-dim">
             No accounts connected yet.{" "}
-            <a href={ACCOUNTS_SURFACE_PATH} className="text-blue-600 dark:text-blue-500 hover:underline">
+            <a href={ACCOUNTS_SURFACE_PATH} className="text-[var(--link)] hover:underline">
               Connect one
             </a>
             .
@@ -784,11 +905,7 @@ export function CreatorSettingsSections() {
                 className="flex min-h-11 items-center gap-2 rounded-lg border border-themed px-2.5 py-1.5 surface-secondary"
               >
                 <div
-                  className={`shrink-0 rounded-md p-1 ${
-                    account.platform.toUpperCase() === "INSTAGRAM"
-                      ? "text-blue-500 bg-blue-500/10"
-                      : "text-themed bg-black/5 dark:bg-white/10"
-                  }`}
+                  className="shrink-0 rounded-sm bg-[var(--surface-hover)] p-1 text-themed-body"
                 >
                   {account.platform.toUpperCase() === "INSTAGRAM" ? (
                     <Instagram className="h-3.5 w-3.5" />
@@ -807,8 +924,11 @@ export function CreatorSettingsSections() {
                     {formatHandle(account.username || account.platformUserId)}
                   </p>
                   <p className="truncate text-xs text-themed-dim">
-                    {account.platform.charAt(0) +
-                      account.platform.slice(1).toLowerCase()}
+                    {/* Was charAt(0)+slice(1).toLowerCase(), which printed
+                        "Tiktok" and "Youtube" on the owner's own settings
+                        page. Brand casing is not derivable from the enum, so
+                        it comes from the ONE shared map. */}
+                    {platformLabel(account.platform)}
                   </p>
                 </div>
                 <Button
@@ -825,63 +945,27 @@ export function CreatorSettingsSections() {
         )}
       </Card>
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-
-      {/* ── Payouts (Stripe Connect) ────────────────────────────
-          Self-gating: renders nothing unless STRIPE_CONNECT_ENABLED is on
-          (the endpoint 404s otherwise). Skipped for BRAND/org accounts —
-          payouts are a creator surface; brands fund cycles on the payments
-          page. */}
-      {profile?.role !== "BRAND" && <ConnectPayoutsCard />}
-
-      {/* ── Setup guide ─────────────────────────────────────── */}
-      <Card className="p-4" data-tutorial="replay-tutorial">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-500 dark:text-blue-400">
-            <RotateCcw className="h-5 w-5" />
-          </div>
-          <h2 className="text-lg font-semibold text-themed">Setup Guide</h2>
-        </div>
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="text-sm font-medium text-themed">Replay Setup Guide</p>
-            <p className="text-xs text-themed-muted mt-0.5">
-              Walk through the guided campaign setup again.
-            </p>
-          </div>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={async () => {
-              // Re-arm the flag BEFORE routing — the wizard bounces
-              // already-onboarded visitors home, so this must land first.
-              await fetch("/api/user/onboarding-complete", {
-                method: "PATCH",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ completed: false }),
-              }).catch(() => {});
-              router.push("/onboarding");
-            }}
-          >
-            <RotateCcw className="h-4 w-4 mr-2" />
-            Replay
-          </Button>
-        </div>
-      </Card>
-      </div>
 
       {/* ── Danger Zone ─────────────────────────────────────── */}
-      <Card className="p-4 border-red-500/20">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-500 dark:text-red-400">
-            <Shield className="h-5 w-5" />
+      {/* The one card on this page that is allowed to carry a colour, because
+          what it does cannot be undone. On the danger TOKEN, and only on the
+          frame, the glyph and the heading. The dark override it used to carry
+          also made that heading semi-transparent, which is not a thing a
+          warning should ever be. */}
+      <Card className="border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] p-4">
+        <div className="mb-5 flex items-center gap-3">
+          <div
+            className="rounded-md border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,var(--surface))] p-2.5"
+            style={{ color: "var(--color-danger)" }}
+          >
+            <Shield className="h-5 w-5" aria-hidden="true" />
           </div>
-          <h2 className="text-lg font-semibold text-red-500 dark:text-red-300/90">
+          <h2 className="text-body-sm font-medium text-[var(--color-danger)]">
             Danger Zone
           </h2>
         </div>
 
-        <p className="text-sm text-themed-muted mb-4">
+        <p className="mb-4 max-w-prose text-caption leading-relaxed text-themed-muted">
           Permanently delete your account and all associated data. This action
           cannot be undone.
         </p>

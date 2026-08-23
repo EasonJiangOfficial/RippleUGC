@@ -10,8 +10,8 @@ import { formatHandle } from "@/lib/platform-display";
  * Two paths, forked by one question — "do you already have the video?" (D2):
  *
  *   Post → ① campaign  ② video      ③ caption + hashtags  ④ platforms  ⑤ schedule
- *   Plan → ① campaign  ② reference  ③ clips  ④ caption + hashtags  ⑤ platforms
- *          ⑥ schedule   (③ only when this creator can hand clips to an editor)
+ *   Plan → ① campaign  ② reference  ③ clips  ④ finished  ⑤ caption + hashtags
+ *          ⑥ platforms  ⑦ schedule  (③ only when this creator has an editor)
  *
  * ── Why the campaign comes FIRST (owner, 2026-08-02) ───────────────────────
  * *"since the flow is different when you plan a video or make it, the first
@@ -57,6 +57,7 @@ export type ComposerStepId =
   | "video"
   | "reference"
   | "clips"
+  | "finished"
   | "caption"
   | "platforms"
   | "schedule";
@@ -70,32 +71,41 @@ const POST_TAIL: ReadonlyArray<ComposerStepId> = [
 ];
 
 /**
- * ── Why the Plan path now has a `clips` step ──────────────────────────────
+ * ── Why the Plan path has TWO material steps ───────────────────────────────
  *
- * Owner, 2026-08-18: *"for the plan flow I still dont see the page for
- * uploading clips for auto editing, copy the same flow on v2"*.
+ * Owner, 2026-08-23: *"Also have two separate steps for uploading clips for
+ * sending to the editor for the video and then also a final video upload. They
+ * should not be a part of the same step. Both of them should be there though
+ * and both of them should be optional. In the planning flow"*.
  *
- * The Plan path deliberately has no `video` step — you are planning something
- * you have not shot. But that is not the same as having nothing to hand an
- * editor: raw footage is exactly what a planned row produces. Without a step
- * for it, a creator walked the whole Plan flow and never saw the words "upload
- * clips" (the report that produced the disabled-with-a-reason fix in #1340 —
- * this is the other half of it).
+ * They are two different jobs and they were one step forked by a toggle:
  *
- * V2 solved it with its own `assets` step between `reference` and `caption`,
- * over an EditRequest/EditRequestAsset multi-file substrate that does not
- * exist on this branch. The SHAPE is ported; the substrate is not. This step
- * uses the one footage slot main already has, plus the hand-off PATCH that
- * already exists.
+ *   `clips`    RAW FOOTAGE that goes to the editor, who sends the cut back.
+ *   `finished` A cut that is ALREADY DONE and only needs scheduling.
  *
- * It is the second data-dependent step (see `campaignCount` above): present
- * only when the creator can actually hand off, i.e. `autoEditingAvailable`.
- * A creator with no assigned editor, or with their own auto-editing switch
- * off, gets the flow exactly as it is today.
+ * A creator can do both in one plan — footage for one video, a finished cut for
+ * another, and a third with nothing on it yet. One step forked by a toggle
+ * could only ever express one of those at a time, which is why the toggle is
+ * gone: the step you are standing on says which kind of material you are
+ * adding, so there is nothing left for a switch to decide.
+ *
+ * NEITHER BLOCKS. On the Plan path the footage usually does not exist yet —
+ * that is what planning means. The number of videos comes from the count
+ * screen, not from what happened to be uploaded, so both steps can be walked
+ * past with nothing added and the creator still gets the videos they asked for.
+ *
+ * ⚠️ `clips` is STILL data-dependent, and that is the standing rule, not an
+ * optimisation: a creator with no editor assigned must see no clips hand-off on
+ * any surface. For them the step is ABSENT rather than present-and-empty — a
+ * screen titled "Clips for your editor" that then says "you have no editor" is
+ * a mention of a surface that does not exist for them, which is exactly what
+ * was deleted from the count screen on 2026-08-21. `finished` has no such
+ * dependency: everyone can hold a finished cut.
  */
 const PLAN_TAIL: ReadonlyArray<ComposerStepId> = [
   "reference",
   "clips",
+  "finished",
   "caption",
   "platforms",
   "schedule",
@@ -147,7 +157,8 @@ export const COMPOSER_STEP_TITLES: Record<ComposerStepId, string> = {
   campaign: "Which campaign is this for?",
   video: "Add your video",
   reference: "Start from a reference",
-  clips: "Hand your editor the clips",
+  clips: "Clips for your editor",
+  finished: "Videos that are already finished",
   caption: "What does this post say?",
   platforms: "Where should it post?",
   schedule: "When should it go out?",
@@ -159,7 +170,9 @@ export const COMPOSER_STEP_HINTS: Record<ComposerStepId, string> = {
   video: "Upload the file you want Ripple to post for you.",
   reference: "Optional — pick a video to model this one on, or skip it.",
   clips:
-    "Optional. Upload the raw footage now, or come back to this row once you have filmed it.",
+    "Optional, so you can skip this. Add the raw footage your editor will cut, now or once you have filmed it.",
+  finished:
+    "Optional, so you can skip this. Add a cut that is ready to post. Anything you leave empty waits in your planner.",
   caption: "The caption, and the hashtags that go under it. Both are editable later.",
   platforms: "Pick the accounts this video publishes to.",
   schedule: "Pick a time in the future. Ripple posts it for you.",
@@ -227,6 +240,27 @@ export interface ComposerState {
    * second copy to drift. What this module owns is WHERE the block happens.
    */
   readonly settingsGaps: ReadonlyArray<PlatformSettingsGap>;
+  /**
+   * Is this a BATCH rather than one post?
+   *
+   * ⛳ IT RELAXES EXACTLY ONE RULE: "pick at least one account" on the
+   * platforms step. Optional and defaulting FALSE so every existing caller
+   * keeps today's single-post behaviour.
+   *
+   * Owner, 2026-08-23, merging the Plan path's two batch answers into one:
+   * the answer that is going away ("Videos I already have") never rode this
+   * step machine at all, so it never met the platforms gate — it created
+   * planner rows with no caption and no accounts and the creator finished them
+   * on the row later. Folding it in here means the batch has to allow the same
+   * thing, or the merge silently deletes a shipped feature.
+   *
+   * ⚠️ NOT relaxed for one post, where the gate is still exactly right: a
+   * single post with no target can never publish, and the creator is standing
+   * on the screen that fixes it. And NOT relaxed for `settingsGaps` even in a
+   * batch — an account that IS selected must still carry what its platform
+   * demands, because that control is on this step too.
+   */
+  readonly batch?: boolean;
 }
 
 /**
@@ -242,6 +276,8 @@ export interface ComposerState {
  *                   the "targetless draft presenting as SCHEDULED" class the
  *                   planner already has to warn about) — AND every target it
  *                   does have must carry the settings its platform demands.
+ *                   ⚠️ The "at least one" half does NOT apply to a BATCH; see
+ *                   `ComposerState.batch`.
  *   - `schedule`  — a time is required to schedule.
  *
  * ── Why the platform settings are gated HERE and not at submit ─────────────
@@ -276,14 +312,23 @@ export function canAdvance(step: ComposerStepId, state: ComposerState): boolean 
     case "video":
       return Boolean(state.videoId);
     case "platforms":
-      return state.accountIds.length > 0 && state.settingsGaps.length === 0;
+      // A batch may be planned before its accounts are chosen — see
+      // `ComposerState.batch`. The settings-gap half of the rule holds either
+      // way: it is about an account already selected.
+      return (
+        (state.batch === true || state.accountIds.length > 0) &&
+        state.settingsGaps.length === 0
+      );
     case "schedule":
       return state.scheduledAt.trim().length > 0;
-    // `clips` NEVER blocks, for the same reason `reference` does not: on the
-    // Plan path the footage usually does not exist yet — that is what planning
-    // means. A required upload here would make the flow unfinishable for the
-    // exact creator it was added for.
+    // NEITHER MATERIAL STEP EVER BLOCKS, for the same reason `reference` does
+    // not: on the Plan path the footage usually does not exist yet, which is
+    // what planning means. The videos come from the count screen, so both of
+    // these can be walked past with nothing added and the creator still gets
+    // every video they asked for. A required upload here would make the flow
+    // unfinishable for the exact creator it exists for.
     case "clips":
+    case "finished":
     case "reference":
     case "caption":
       return true;
@@ -304,7 +349,8 @@ export function blockedReason(
     case "platforms":
       // Order matters: with nothing selected there are no gaps to report, and
       // "pick an account" is the first thing to do anyway.
-      if (state.accountIds.length === 0) return "Pick at least one account.";
+      if (state.batch !== true && state.accountIds.length === 0)
+        return "Pick at least one account.";
       return state.settingsGaps[0]
         ? platformGapMessage(state.settingsGaps[0])
         : null;

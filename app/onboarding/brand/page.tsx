@@ -1215,8 +1215,11 @@ function BrandCreatorsView() {
                 email: "maya@example.com",
                 sent: "Apr 4, 2026",
                 label: "Pending",
+                // Kept byte-identical to inviteStatusBadge() in
+                // components/org/OrgInviteCreatorsCard.tsx — the demo drifting
+                // from the real card is what invite-tour-card.test.tsx guards.
                 className:
-                  "bg-amber-500/10 text-amber-600 dark:text-amber-400",
+                  "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]",
                 Icon: Clock,
               },
               {
@@ -1224,7 +1227,7 @@ function BrandCreatorsView() {
                 sent: "Apr 1, 2026",
                 label: "Accepted",
                 className:
-                  "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+                  "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]",
                 Icon: CheckCircle2,
               },
             ].map((inv) => (

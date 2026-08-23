@@ -406,7 +406,7 @@ function CreatorCard({
           onNavigate();
         }
       }}
-      className="surface-card flex cursor-pointer flex-col gap-3 rounded-2xl p-4 transition-colors hover:bg-[var(--surface-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50"
+      className="surface-card flex cursor-pointer flex-col gap-3 rounded-2xl p-4 transition-colors hover:bg-[var(--surface-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
     >
       {/* Identity — the rank badge leads the card exactly as the Rank column
           led a brand table row (same badge, same canonical ordering). */}
@@ -430,7 +430,7 @@ function CreatorCard({
           <Link
             href={href}
             onClick={(e) => e.stopPropagation()}
-            className="block truncate font-semibold text-themed hover:text-blue-600 hover:underline dark:hover:text-blue-400"
+            className="block truncate font-semibold text-themed hover:text-[var(--color-primary)] hover:underline"
           >
             {c.name ?? "Unknown Member"}
           </Link>
@@ -463,7 +463,7 @@ function CreatorCard({
       {showEarnings && (
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-themed-muted">
           <span className="inline-flex items-center gap-1.5 text-themed">
-            <DollarSign className="h-3.5 w-3.5 text-emerald-500" />
+            <DollarSign className="h-3.5 w-3.5 text-[var(--color-success)]" />
             {fmtMoney(c.totalPaid ?? 0)} paid
           </span>
           <span title="Cost per 1,000 views (Total Paid ÷ Views × 1000)">
@@ -571,7 +571,7 @@ function CreatorCard({
           target="_blank"
           rel="noopener noreferrer"
           onClick={(e) => e.stopPropagation()}
-          className="inline-flex w-fit items-center gap-1.5 text-xs font-medium text-blue-600 transition hover:underline dark:text-blue-400"
+          className="inline-flex w-fit items-center gap-1.5 text-xs font-medium text-[var(--color-primary)] transition hover:underline"
         >
           <Link2 className="h-3.5 w-3.5" />
           Portfolio ↗

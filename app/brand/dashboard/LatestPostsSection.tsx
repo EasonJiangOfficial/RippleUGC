@@ -364,7 +364,7 @@ function PlatformHandle({
     );
   }
   return (
-    <span className="inline-flex min-w-0 items-center gap-1 font-medium text-red-600 dark:text-red-400">
+    <span className="inline-flex min-w-0 items-center gap-1 font-medium text-[var(--color-danger)]">
       <YouTubeIcon className={cls} />
       <span className="truncate">{text}</span>
     </span>

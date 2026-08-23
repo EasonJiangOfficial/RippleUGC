@@ -19,6 +19,7 @@
  */
 import { useEffect, useState, useCallback } from "react";
 import { Card } from "@/components/shadcn/card";
+import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -308,11 +309,11 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <div className="grid items-start grid-cols-1 gap-4 lg:grid-cols-2">
       {/* ── Community Profile ──────────────────────────────────────── */}
       <Card className="p-4">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Building2 className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+          <Building2 className="h-5 w-5 text-[var(--color-primary)]" />
           <h2 className="text-base font-semibold text-themed">
             Community Profile
           </h2>
@@ -383,16 +384,16 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
                   className="hidden"
                 />
                 <div className="h-20 w-20 rounded-xl overflow-hidden surface-card border border-themed flex items-center justify-center">
-                  {logoPreview ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={logoPreview}
-                      alt="Community logo"
-                      className="h-full w-full object-contain"
-                    />
-                  ) : (
-                    <ImageIcon className="h-8 w-8 text-themed-dim" />
-                  )}
+                  {/* /api/brand/logo 404s once a logo is removed, and a
+                      broken img paints its alt text — which ignores the
+                      frame's radius and clip. Fall back to the same glyph the
+                      no-logo branch renders. */}
+                  <ImageWithFallback
+                    src={logoPreview}
+                    alt="Community logo"
+                    className="h-full w-full object-contain"
+                    fallback={<ImageIcon className="h-8 w-8 text-themed-dim" />}
+                  />
                 </div>
                 <div className="absolute inset-0 rounded-xl bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                   <Upload className="h-5 w-5 text-white" />
@@ -416,7 +417,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
                     onClick={handleLogoDelete}
                     disabled={disabled}
                     title={disabled ? OWNER_ONLY_TITLE : undefined}
-                    className="mt-2 text-xs text-red-500 hover:text-red-400 disabled:opacity-50 disabled:hover:text-red-500 disabled:cursor-not-allowed"
+                    className="mt-2 text-xs text-[var(--color-danger)] hover:text-[color-mix(in_srgb,var(--color-danger)_80%,var(--foreground))] disabled:opacity-50 disabled:hover:text-[var(--color-danger)] disabled:cursor-not-allowed"
                   >
                     Remove logo
                   </button>
@@ -444,7 +445,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
       {/* ── Brand Colors ───────────────────────────────────────────── */}
       <Card className="p-4">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Palette className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+          <Palette className="h-5 w-5 text-[var(--color-primary)]" />
           <h2 className="text-base font-semibold text-themed">Brand Colors</h2>
         </div>
 
@@ -541,7 +542,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
               <button
                 type="button"
                 onClick={() => setColors({ ...colors, background: "#0B1020" })}
-                className="w-full rounded-xl border border-dashed border-themed px-4 py-3 text-sm text-themed-muted hover:text-themed hover:border-blue-500/50 transition-colors"
+                className="w-full rounded-xl border border-dashed border-themed px-4 py-3 text-sm text-themed-muted hover:text-themed hover:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] transition-colors"
               >
                 + Use a custom background
               </button>
@@ -569,15 +570,15 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
                 className={`flex items-center gap-4 ${colors.background ? "" : "p-0"}`}
               >
                 <div
-                  className="h-10 w-10 rounded-lg shadow-md border border-white/20"
+                  className="h-10 w-10 rounded-lg shadow-md border border-themed-strong"
                   style={{ backgroundColor: colors.primary }}
                 />
                 <div
-                  className="h-10 w-10 rounded-lg shadow-md border border-white/20"
+                  className="h-10 w-10 rounded-lg shadow-md border border-themed-strong"
                   style={{ backgroundColor: colors.secondary }}
                 />
                 <div
-                  className="h-10 flex-1 rounded-lg shadow-md border border-white/20"
+                  className="h-10 flex-1 rounded-lg shadow-md border border-themed-strong"
                   style={{
                     background: `linear-gradient(135deg, ${colors.primary}, ${colors.secondary})`,
                   }}
@@ -637,7 +638,21 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
         disabled={disabled}
       />
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      {/* Creator status and Tracker phases are BOTH FULL WIDTH, and they used
+          to be a paired row.
+
+          The pairing looked safe: two list editors of the same structural
+          class. It was not, because their heights are DATA-driven — this org
+          has 8 statuses and ZERO phases, and the row left a 363.7px dead
+          column at 1440. `items-start` (the standing ruling: a gap beats a
+          stretched hollow card) stopped the shell, not the void.
+
+          A row is only a valid pairing if the two cards are PEERS, and two
+          cards whose height is set by row COUNT are never guaranteed peers —
+          the empty variant is the one to measure, and it is unbounded. So
+          rule 1 applies instead: a row list goes full width. One column
+          cannot end early, whatever the data does, and the wider rows wrap
+          less text so each card is also shorter than it was. */}
       {/* ── Creator status (custom card statuses) ─────────────────── */}
       {/* Manager-OK: /api/org/member-statuses uses requireOrgSession (owner OR
           manager) with no owner-only field gate. */}
@@ -645,7 +660,6 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
 
       {/* ── Tracker phases (creator progress-tracker phases) ───────── */}
       <TrackerPhaseSettings orgKind="community" />
-      </div>
     </div>
   );
 }

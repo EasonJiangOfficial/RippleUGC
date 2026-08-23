@@ -481,7 +481,7 @@ function SortSelect({
     <select
       value={value}
       onChange={(e) => onChange(e.target.value as PanelSortOption)}
-      className="shrink-0 text-xs bg-[var(--surface)] border border-themed rounded-lg px-3 py-1.5 text-themed font-medium focus:outline-none focus:border-blue-500/50 cursor-pointer"
+      className="shrink-0 text-xs bg-[var(--surface)] border border-themed rounded-lg px-3 py-1.5 text-themed font-medium focus:outline-none focus:border-[var(--color-primary)] cursor-pointer"
       aria-label={ariaLabel}
     >
       {PANEL_SORT_OPTIONS.map((opt) => (
@@ -934,7 +934,7 @@ export function ManualMatchPanel({
             onChange={(e) => setEditValue(e.target.value)}
             onKeyDown={(e) => handlePayoutEditKeyDown(e, payout)}
             onBlur={() => commitPayoutEdit(payout)}
-            className="w-20 rounded-md border border-themed bg-transparent px-1.5 py-0.5 text-right text-[11px] text-themed focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+            className="w-20 rounded-md border border-themed bg-transparent px-1.5 py-0.5 text-right text-[11px] text-themed focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
           />
         </span>
       );
@@ -968,7 +968,7 @@ export function ManualMatchPanel({
           e.stopPropagation();
           void applyOverride(payout, null);
         }}
-        className="rounded-full p-0.5 hover:bg-amber-500/20 disabled:opacity-50"
+        className="rounded-full p-0.5 hover:bg-[color-mix(in_srgb,var(--color-warning)_14%,transparent)] disabled:opacity-50"
       >
         <X className="w-2.5 h-2.5" />
       </button>
@@ -981,10 +981,10 @@ export function ManualMatchPanel({
             <span
               title={
                 payout.overrideReason
-                  ? `${brandAdjustText} — ${payout.overrideReason}`
+                  ? `${brandAdjustText}. ${payout.overrideReason}`
                   : brandAdjustText
               }
-              className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-medium text-amber-500 shrink-0 max-w-[240px]"
+              className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_14%,transparent)] px-1.5 py-0.5 text-[9px] font-medium text-[var(--color-warning)] shrink-0 max-w-[240px]"
             >
               <span className="truncate">
                 {brandAdjustText}
@@ -995,7 +995,7 @@ export function ManualMatchPanel({
               {resetButton}
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-medium text-amber-500 shrink-0">
+            <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_14%,transparent)] px-1.5 py-0.5 text-[9px] font-medium text-[var(--color-warning)] shrink-0">
               Custom
               {resetButton}
             </span>
@@ -1178,9 +1178,9 @@ export function ManualMatchPanel({
           same number on the brand and creator lenses (and the same number the
           pay cycle pays). Rendered only when the earnings endpoint loaded. */}
       {earnings && (
-        <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-4 py-3">
+        <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-themed bg-[var(--surface-secondary)] px-4 py-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <DollarSign className="w-4 h-4 text-emerald-500 shrink-0" />
+            <DollarSign className="w-4 h-4 text-themed-dim shrink-0" />
             <div className="min-w-0">
               <p className="text-xs font-semibold text-themed">Total payout</p>
               <p className="text-[11px] text-themed-dim truncate">
@@ -1189,7 +1189,7 @@ export function ManualMatchPanel({
               </p>
             </div>
           </div>
-          <span className="text-base font-bold text-emerald-500 tabular-nums shrink-0">
+          <span className="text-base font-medium text-themed tabular-nums shrink-0">
             {fmtMoney(earnings.totalEarnings)}
           </span>
         </div>
@@ -1202,7 +1202,7 @@ export function ManualMatchPanel({
           onClick={() => setTab("matched")}
           className={`flex-1 pb-2.5 text-xs font-medium transition-colors border-b-2 ${
             tab === "matched"
-              ? "border-blue-500 text-blue-500"
+              ? "border-[var(--color-primary)] text-[var(--link)]"
               : "border-transparent text-themed-dim hover:text-themed"
           }`}
         >
@@ -1214,7 +1214,7 @@ export function ManualMatchPanel({
           onClick={() => setTab("unmatched")}
           className={`flex-1 pb-2.5 text-xs font-medium transition-colors border-b-2 ${
             tab === "unmatched"
-              ? "border-blue-500 text-blue-500"
+              ? "border-[var(--color-primary)] text-[var(--link)]"
               : "border-transparent text-themed-dim hover:text-themed"
           }`}
         >
@@ -1617,7 +1617,7 @@ function MatchedPostCard({
                 onClick={onRemove}
                 title="Remove this post from the match"
                 aria-label={`Remove ${post.platform} post from match`}
-                className="inline-flex items-center gap-1 text-[10px] font-medium text-themed-dim hover:text-red-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                className="inline-flex items-center gap-1 text-[10px] font-medium text-themed-dim hover:text-[var(--color-danger)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 {removing ? (
                   <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={10} />
@@ -1700,9 +1700,9 @@ function PlaceholderSlot({
         type="button"
         onClick={open ? onClose : onOpen}
         title={`Add a ${PLATFORM_LABEL[platform]} video to this match`}
-        className="w-full flex items-center gap-2 rounded-lg border border-dashed border-themed/60 bg-[var(--surface-secondary)] p-2 hover:border-blue-500/50 hover:bg-blue-500/5 transition-colors"
+        className="w-full flex items-center gap-2 rounded-lg border border-dashed border-themed/60 bg-[var(--surface-secondary)] p-2 hover:border-[color-mix(in_srgb,var(--color-primary)_52%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] transition-colors"
       >
-        <div className="w-10 h-10 rounded-md flex items-center justify-center bg-black/5 dark:bg-white/5 shrink-0">
+        <div className="w-10 h-10 rounded-md flex items-center justify-center bg-[var(--surface-hover)] shrink-0">
           <Plus className="w-4 h-4 text-themed/40" />
         </div>
         <div className="flex items-center gap-1 min-w-0">
@@ -1714,7 +1714,7 @@ function PlaceholderSlot({
       </button>
 
       {open && (
-        <div className="absolute z-20 mt-1 left-0 right-0 max-h-72 overflow-y-auto rounded-lg border border-themed bg-[var(--surface)] shadow-lg p-2 space-y-1.5">
+        <div className="absolute z-20 mt-1 left-0 right-0 max-h-72 overflow-y-auto rounded-lg border border-themed bg-[var(--surface)] overlay-shadow p-2 space-y-1.5">
           <div className="flex items-center justify-between px-1 pb-1">
             <span className="text-[11px] font-medium text-themed-dim">
               Pick a {PLATFORM_LABEL[platform]} video
@@ -1723,7 +1723,7 @@ function PlaceholderSlot({
               type="button"
               onClick={onClose}
               aria-label="Close picker"
-              className="p-0.5 rounded text-themed-dim hover:text-red-500 transition-colors"
+              className="p-0.5 rounded text-themed-dim hover:text-[var(--color-danger)] transition-colors"
             >
               <X className="w-3 h-3" />
             </button>
@@ -1767,7 +1767,7 @@ function PlaceholderSlot({
                       setAdding(null);
                     }
                   }}
-                  className={`w-full flex items-center gap-2 rounded-md border border-themed p-1.5 text-left hover:border-blue-500/40 hover:bg-blue-500/5 disabled:opacity-50 transition-colors ${
+                  className={`w-full flex items-center gap-2 rounded-md border border-themed p-1.5 text-left hover:border-[color-mix(in_srgb,var(--color-primary)_52%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] disabled:opacity-50 transition-colors ${
                     irrelevant || offCampaign ? "opacity-50 cursor-not-allowed" : ""
                   }`}
                 >
@@ -1919,7 +1919,7 @@ function UnmatchedTab({
                 <button
                   type="button"
                   onClick={() => onRemoveCommitted(i)}
-                  className="ml-auto p-0.5 rounded text-themed-dim hover:text-red-500 transition-colors shrink-0"
+                  className="ml-auto p-0.5 rounded text-themed-dim hover:text-[var(--color-danger)] transition-colors shrink-0"
                   aria-label="Remove match"
                 >
                   <X className="w-3 h-3" />
@@ -1959,7 +1959,7 @@ function UnmatchedTab({
                   <button
                     type="button"
                     onClick={() => onRemoveDraftSlot(pl)}
-                    className="p-0.5 rounded text-themed-dim hover:text-red-500 transition-colors shrink-0"
+                    className="p-0.5 rounded text-themed-dim hover:text-[var(--color-danger)] transition-colors shrink-0"
                     aria-label={`Remove ${PLATFORM_LABEL[pl]} from draft`}
                   >
                     <X className="w-3 h-3" />
@@ -2041,7 +2041,7 @@ function UnmatchedTab({
           type="button"
           onClick={onMatchAll}
           disabled={totalMatches === 0 || matching}
-          className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[var(--color-primary)] text-[var(--color-primary-foreground)] text-sm font-medium hover:bg-[var(--color-primary-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
         >
           {matching ? (
             <>
@@ -2077,7 +2077,7 @@ function Thumbnail({
 }) {
   return (
     <div
-      className="rounded-md overflow-hidden bg-black/5 dark:bg-white/5 shrink-0"
+      className="rounded-md overflow-hidden bg-[var(--surface-hover)] shrink-0"
       style={{ width: size, height: size }}
     >
       <PostThumbnail
@@ -2145,7 +2145,7 @@ function ThumbnailVideoLink({
       title={`Open this post on ${platformDisplayName(platform)}`}
       aria-label={`Open this post on ${platformDisplayName(platform)}`}
       onClick={(e) => e.stopPropagation()}
-      className="group/thumb relative block shrink-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50"
+      className="group/thumb relative block shrink-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
     >
       {children}
       <span className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-md bg-black/45 opacity-0 transition-opacity group-hover/thumb:opacity-100 group-focus-visible/thumb:opacity-100">
@@ -2181,7 +2181,7 @@ function PayoutChip({
   const className = `inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
     zeroed
       ? "bg-[var(--surface-secondary)] text-themed-dim"
-      : "bg-emerald-500/15 text-emerald-500"
+      : "bg-[color-mix(in_srgb,var(--color-success)_14%,transparent)] text-[var(--color-success)]"
   }`;
   const label = fmtMoney(zeroed ? 0 : payout.attributedTotal);
   if (onEdit) {
@@ -2194,7 +2194,7 @@ function PayoutChip({
           e.stopPropagation();
           onEdit();
         }}
-        className={`${className} underline decoration-dotted decoration-emerald-500/50 underline-offset-2 hover:ring-1 hover:ring-emerald-500/40 disabled:opacity-50 transition-shadow`}
+        className={`${className} underline decoration-dotted decoration-[color-mix(in_srgb,var(--color-success)_50%,transparent)] underline-offset-2 hover:ring-1 hover:ring-[color-mix(in_srgb,var(--color-success)_35%,transparent)] disabled:opacity-50 transition-shadow`}
       >
         {busy ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={10} className="mr-1" /> : null}
         {label}
@@ -2237,7 +2237,7 @@ function IrrelevantBadge({ by = null }: { by?: "BRAND" | "CREATOR" | null }) {
             ? "Marked irrelevant by your brand"
             : undefined
       }
-      className="inline-flex items-center gap-1 rounded-full bg-red-500/15 px-1.5 py-0.5 text-[9px] font-medium text-red-500 shrink-0"
+      className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-danger)_14%,transparent)] px-1.5 py-0.5 text-[9px] font-medium text-[var(--color-danger)] shrink-0"
     >
       <Ban className="w-2.5 h-2.5" /> Irrelevant{suffix}
     </span>
@@ -2256,9 +2256,9 @@ function OffCampaignBadge() {
   return (
     <span
       className="inline-flex items-center rounded-full bg-[var(--surface-secondary)] px-1.5 py-0.5 text-[9px] font-medium text-themed-dim shrink-0"
-      title="This video is on the creator's personal / unattached account, not one of your campaign's accounts — so it isn't counted toward their pay."
+      title="This video is on the creator's personal / unattached account, not one of your campaign's accounts, so it isn't counted toward their pay."
     >
-      Not on your campaign — not counted for pay
+      Not on your campaign, not counted for pay
     </span>
   );
 }
@@ -2294,7 +2294,7 @@ function IrrelevantToggle({
             ? "Undo: count this post in payouts and stats again"
             : "Mark irrelevant: exclude this post from payouts and every brand statistic"
       }
-      className="inline-flex items-center gap-1 text-[10px] font-medium text-red-500 hover:text-red-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:text-red-500 transition-colors"
+      className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--color-danger)] hover:text-[var(--color-danger)] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:text-[var(--color-danger)] transition-colors"
     >
       <Ban className="w-2.5 h-2.5" />
       {irrelevant ? "Undo irrelevant" : "Mark Irrelevant"}
@@ -2353,7 +2353,7 @@ function PostCard({
         className={`w-full rounded-lg border transition-all duration-150 ${
           style
             ? `${style.border} ${style.bg} ring-1 ${style.ring}`
-            : "border-themed hover:border-blue-500/30 bg-[var(--surface-secondary)]"
+            : "border-themed hover:border-[color-mix(in_srgb,var(--color-primary)_52%,transparent)] bg-[var(--surface-secondary)]"
         } ${disabled && !style ? "opacity-40" : ""} ${
           irrelevant ? "opacity-50" : ""
         }`}

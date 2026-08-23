@@ -171,7 +171,7 @@ export function EditorManager({
     <div className="space-y-6">
       {!hideHeader && (
         <div>
-          <h1 className="text-2xl font-bold text-themed">Video editors</h1>
+          <h1 className="text-heading-3 text-themed">Video editors</h1>
           <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
             Invite an editor and assign the students whose editing videos they
             work on. An editor only ever sees their assigned students&apos;
@@ -180,13 +180,13 @@ export function EditorManager({
         </div>
       )}
       {hideHeader && (
-        <h2 className="text-sm font-semibold text-themed">
+        <h2 className="text-caption text-themed">
           Student assignments
         </h2>
       )}
 
       {error && (
-        <div className="rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/5 px-4 py-2 text-sm text-[var(--color-danger)]">
+        <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-4 py-2 text-sm text-[var(--color-danger)]">
           {error}
         </div>
       )}
@@ -194,7 +194,7 @@ export function EditorManager({
       {/* Invite — hidden when folded onto the unified team page. */}
       {!hideInvite && (
         <GlassCard className="space-y-3">
-          <h2 className="flex items-center gap-1.5 text-sm font-semibold text-themed">
+          <h2 className="flex items-center gap-1.5 text-caption text-themed">
             <UserPlus className="h-4 w-4" /> Invite an editor
           </h2>
           <form onSubmit={inviteEditor} className="flex flex-col gap-2 sm:flex-row">
@@ -204,19 +204,19 @@ export function EditorManager({
               placeholder="editor@email.com"
               value={inviteEmail}
               onChange={(e) => setInviteEmail(e.target.value)}
-              className="flex-1 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed outline-none focus:border-[var(--color-primary)]"
+              className="flex-1 rounded-md border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed outline-none focus:border-[var(--color-primary)]"
             />
             <input
               type="text"
               placeholder="Name (optional)"
               value={inviteName}
               onChange={(e) => setInviteName(e.target.value)}
-              className="rounded-xl border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed outline-none focus:border-[var(--color-primary)] sm:w-48"
+              className="rounded-md border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed outline-none focus:border-[var(--color-primary)] sm:w-48"
             />
             <button
               type="submit"
               disabled={busy}
-              className="rounded-xl bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] transition-opacity hover:opacity-90 disabled:opacity-50"
+              className="rounded-md bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] transition-opacity hover:bg-[var(--color-primary-hover)] disabled:opacity-50"
             >
               Invite
             </button>
@@ -226,7 +226,7 @@ export function EditorManager({
 
       {!hidePreferences && studentsWithPreference.length > 0 ? (
         <GlassCard className="space-y-3">
-          <h2 className="text-sm font-semibold text-themed">
+          <h2 className="text-caption text-themed">
             Student editor preferences
           </h2>
           <p className="text-xs text-[var(--glass-text-muted)]">
@@ -246,7 +246,7 @@ export function EditorManager({
                     {student.name ?? student.email}
                   </span>
                   <span className="inline-flex items-center gap-1 text-themed-muted">
-                    <Star className="h-3 w-3 text-[var(--color-primary)]" />
+                    <Star className="h-3 w-3 text-themed-muted" />
                     {pref?.name ?? pref?.email ?? "Unknown editor"}
                   </span>
                 </li>
@@ -308,12 +308,12 @@ export function EditorManager({
                           key={sid}
                           className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-themed ${
                             s?.preferredEditorUserId === editor.userId
-                              ? "bg-[var(--color-primary)]/10 ring-1 ring-[var(--color-primary)]/30"
+                              ? "bg-[var(--surface-secondary)] ring-1 ring-[var(--border-strong)]"
                               : "bg-[var(--surface-secondary)]"
                           }`}
                         >
                           {s?.preferredEditorUserId === editor.userId ? (
-                            <Star className="h-3 w-3 fill-[var(--color-primary)] text-[var(--color-primary)]" aria-hidden />
+                            <Star className="h-3 w-3 fill-current text-themed" aria-hidden />
                           ) : null}
                           {s?.name ?? s?.email ?? sid}
                           <button

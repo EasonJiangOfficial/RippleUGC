@@ -96,6 +96,7 @@ vi.mock("@/components/posts/InstagramPostSettings", () => ({
   DEFAULT_INSTAGRAM_SETTINGS: {},
 }));
 
+import { campaignEdgeColors } from "@/lib/campaign-edge-color";
 import {
   NewVideoComposer,
   type ComposerCampaign,
@@ -250,10 +251,14 @@ describe("neither the one-campaign nor the no-campaign creator is trapped", () =
     // friction, not a decision.
     expect(stepHeading()).toBe("Start from a reference");
     expect(screen.queryByRole("radiogroup", { name: "Campaign" })).toBeNull();
-    expect(screen.getByText("1/4")).toBeTruthy();
+    // ⚠️ 1/5 SINCE 2026-08-23, not 1/4. The Plan path gained an optional
+    // finished-video step, so the rail and the counter had to move with it on
+    // EVERY branch. Pinned exactly, because a stale counter is the defect.
+    expect(screen.getByText("1/5")).toBeTruthy();
 
     // …and the flow is still SCOPED: the campaign's defaults seeded.
-    await user.click(continueButton());
+    await user.click(continueButton()); // → finished
+    await user.click(continueButton()); // → caption
     expect(
       (screen.getByLabelText("Hashtags") as HTMLInputElement).value,
     ).toBe("#glowskincare #grwm");
@@ -270,6 +275,7 @@ describe("neither the one-campaign nor the no-campaign creator is trapped", () =
     // a dead end, so there isn't one.
     expect(continueButton().hasAttribute("disabled")).toBe(false);
 
+    await user.click(continueButton()); // → finished
     await user.click(continueButton()); // → caption
     await user.click(continueButton()); // → platforms
     expect(stepHeading()).toBe("Where should it post?");
@@ -308,6 +314,7 @@ describe("caption and hashtags are ONE step", () => {
     await choosePath(user, "Plan");
     await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
     await user.click(continueButton()); // → reference
+    await user.click(continueButton()); // → finished
     await user.click(continueButton()); // → caption + hashtags
 
     expect(stepHeading()).toBe("What does this post say?");
@@ -320,15 +327,23 @@ describe("caption and hashtags are ONE step", () => {
     expect(stepHeading()).toBe("Where should it post?");
   });
 
-  it("the whole Plan flow is five screens, and hashtags is not one of them", async () => {
+  /**
+   * ⚠️ SIX SCREENS SINCE 2026-08-23, not five. The Plan path gained an optional
+   * finished-video step — owner: *"Also have two separate steps for uploading
+   * clips … and then also a final video upload"*. This creator has no editor,
+   * so `clips` is not in their flow and `finished` is. The list is still
+   * EXACT: what this test guards is that hashtags never gets a screen of its
+   * own, and that nothing else has quietly appeared either.
+   */
+  it("the whole Plan flow is six screens, and hashtags is not one of them", async () => {
     const user = userEvent.setup();
     renderComposer(TWO);
     await choosePath(user, "Plan");
     const seen: string[] = [];
     await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 5; i++) {
       seen.push(stepHeading()!);
-      if (i === 3) {
+      if (i === 4) {
         // platforms blocks until an account is picked
         await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
       }
@@ -338,11 +353,14 @@ describe("caption and hashtags are ONE step", () => {
     expect(seen).toEqual([
       "Which campaign is this for?",
       "Start from a reference",
+      "Videos that are already finished",
       "What does this post say?",
       "Where should it post?",
       "When should it go out?",
     ]);
     expect(seen).not.toContain("Add hashtags");
+    // The rail agrees with the walk on every branch.
+    expect(screen.getByText("6/6")).toBeTruthy();
   });
 });
 
@@ -353,6 +371,7 @@ describe("the platforms step keeps the accounts and loses the campaign control",
     await choosePath(user, "Plan");
     await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
     await user.click(continueButton()); // → reference
+    await user.click(continueButton()); // → finished
     await user.click(continueButton()); // → caption
     await user.click(continueButton()); // → platforms
 
@@ -369,9 +388,10 @@ describe("the platforms step keeps the accounts and loses the campaign control",
     renderComposer(TWO);
     await choosePath(user, "Plan");
     await user.click(screen.getByRole("radio", { name: /Northbound Coffee/ }));
-    await user.click(continueButton());
-    await user.click(continueButton());
-    await user.click(continueButton());
+    await user.click(continueButton()); // → reference
+    await user.click(continueButton()); // → finished
+    await user.click(continueButton()); // → caption
+    await user.click(continueButton()); // → platforms
 
     expect(screen.getByRole("button", { name: /@north\.bound/ })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /@sunnyhaul/ })).toBeNull();
@@ -386,6 +406,7 @@ describe("campaign default hashtags still seed, and still never overwrite typing
     await choosePath(user, "Plan");
     await user.click(screen.getByRole("radio", { name: campaignName }));
     await user.click(continueButton()); // → reference
+    await user.click(continueButton()); // → finished
     await user.click(continueButton()); // → caption
   }
 
@@ -407,11 +428,13 @@ describe("campaign default hashtags still seed, and still never overwrite typing
     fireEvent.change(box, { target: { value: "#mine #only" } });
 
     // Back to step ① and switch campaigns — the seeding effect re-runs.
+    await user.click(screen.getByRole("button", { name: /Back/ })); // → finished
     await user.click(screen.getByRole("button", { name: /Back/ })); // → reference
     await user.click(screen.getByRole("button", { name: /Back/ })); // → campaign
     await user.click(screen.getByRole("radio", { name: /Northbound Coffee/ }));
-    await user.click(continueButton());
-    await user.click(continueButton());
+    await user.click(continueButton()); // → reference
+    await user.click(continueButton()); // → finished
+    await user.click(continueButton()); // → caption
 
     expect(
       (screen.getByLabelText("Hashtags") as HTMLInputElement).value,
@@ -428,6 +451,7 @@ describe("campaign default hashtags still seed, and still never overwrite typing
     await choosePath(user, "Plan");
     await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
     await user.click(continueButton()); // → reference
+    await user.click(continueButton()); // → finished
     await user.click(continueButton()); // → caption
     await user.click(continueButton()); // → platforms
     await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
@@ -443,6 +467,7 @@ describe("campaign default hashtags still seed, and still never overwrite typing
 
     await choosePath(user, "Plan");
     await user.click(continueButton()); // campaign is remembered → reference
+    await user.click(continueButton()); // → finished
     await user.click(continueButton()); // → caption
     expect(
       (screen.getByLabelText("Hashtags") as HTMLInputElement).value,
@@ -457,13 +482,15 @@ describe("campaign default hashtags still seed, and still never overwrite typing
       (screen.getByLabelText("Hashtags") as HTMLInputElement).value,
     ).toBe("#glowskincare #grwm");
 
-    await user.click(screen.getByRole("button", { name: /Back/ }));
-    await user.click(screen.getByRole("button", { name: /Back/ }));
+    await user.click(screen.getByRole("button", { name: /Back/ })); // → finished
+    await user.click(screen.getByRole("button", { name: /Back/ })); // → reference
+    await user.click(screen.getByRole("button", { name: /Back/ })); // → campaign
     // Northbound has no defaults — leaving Glow's tags behind would silently
     // publish the wrong campaign's hashtags.
     await user.click(screen.getByRole("radio", { name: /Northbound Coffee/ }));
-    await user.click(continueButton());
-    await user.click(continueButton());
+    await user.click(continueButton()); // → reference
+    await user.click(continueButton()); // → finished
+    await user.click(continueButton()); // → caption
 
     expect((screen.getByLabelText("Hashtags") as HTMLInputElement).value).toBe("");
   });
@@ -490,5 +517,118 @@ describe("the draft row is minted with a campaign now that one is always chosen 
       expect(draft).toBeTruthy();
       expect(String((draft![1] as RequestInit).body)).toContain("camp-glow");
     });
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * ⛳ EACH CAMPAIGN ROW CARRIES ITS OWN IDENTITY.
+ *
+ * Owner, 2026-08-23, on the "Which campaign is this for?" step: *"this is kinda
+ * bland, show the camapign lgoo and the color somewhere on each component"*.
+ * The campaign already had both in the data and the row rendered neither.
+ */
+describe("the campaign step shows each campaign's colour and logo", () => {
+  const WITH_IDENTITY: ComposerCampaign[] = [
+    {
+      id: "camp-a",
+      name: "Glow Skincare",
+      color: "#ff5a5f",
+      logoUrl: "https://example.test/glow.png",
+      defaultHashtags: "#glow",
+      connectedAccounts: [],
+    },
+    {
+      id: "camp-b",
+      name: "Northbound Coffee",
+      // ⚠️ NEAR-WHITE ON PURPOSE. Rendered raw it vanishes into the light card,
+      // which is the exact defect `campaignEdgeColors` was written to fix.
+      color: "#fffdfa",
+      logoUrl: null,
+      defaultHashtags: null,
+      connectedAccounts: [],
+    },
+  ];
+
+  async function toCampaignStep(user: ReturnType<typeof userEvent.setup>) {
+    renderComposer(WITH_IDENTITY);
+    await choosePath(user, "Plan");
+    expect(stepHeading()).toBe("Which campaign is this for?");
+  }
+
+  it("renders the campaign's logo when it has one", async () => {
+    const user = userEvent.setup();
+    await toCampaignStep(user);
+    const row = screen.getByRole("radio", { name: /Glow Skincare/ });
+    const img = row.querySelector("img");
+    expect(img?.getAttribute("src")).toBe("https://example.test/glow.png");
+  });
+
+  /** No logo is a real state, not a failure: the tile keeps the campaign's own
+   *  colour and shows its initial. */
+  it("falls back to the initial, never to a broken image", async () => {
+    const user = userEvent.setup();
+    await toCampaignStep(user);
+    const row = screen.getByRole("radio", { name: /Northbound Coffee/ });
+    expect(row.querySelector("img")).toBeNull();
+    expect(row.textContent).toContain("N");
+  });
+
+  /**
+   * ⛳ THROUGH THE CLAMP, NEVER RAW. `campaignEdgeColors` moves a colour that
+   * cannot clear 3:1 against the card surface; reading `campaign.color`
+   * directly would put a near-white campaign's edge back into the light card
+   * where nobody can see it. There is a guard test on the helper itself; this
+   * one pins that this surface actually calls it.
+   */
+  it("paints the colour through the contrast clamp, per theme", async () => {
+    const user = userEvent.setup();
+    await toCampaignStep(user);
+
+    const clamped = campaignEdgeColors("#fffdfa");
+    const row = screen.getByRole("radio", { name: /Northbound Coffee/ });
+    expect(row.style.getPropertyValue("--campaign-edge")).toBe(clamped.light);
+    expect(row.style.getPropertyValue("--campaign-edge-dark")).toBe(clamped.dark);
+    // The stored value is NOT what is painted — that is the whole point.
+    expect(row.style.getPropertyValue("--campaign-edge")).not.toBe("#fffdfa");
+
+    // A colour that already clears the floor is passed through untouched.
+    const strong = campaignEdgeColors("#ff5a5f");
+    expect(
+      screen
+        .getByRole("radio", { name: /Glow Skincare/ })
+        .style.getPropertyValue("--campaign-edge"),
+    ).toBe(strong.light);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * ⛳ THE CAPTION IS THE HASHTAG FIELD'S SIBLING.
+ *
+ * Owner, 2026-08-23: *"caption field should be like the hashtag one it should
+ * be smaller"*. It was `rows={6}`, so a one-line caption reserved six lines and
+ * the two fields did not read as a pair.
+ */
+describe("the caption field starts small and grows", () => {
+  it("starts at one row, like the hashtag input, and is capped rather than endless", async () => {
+    const user = userEvent.setup();
+    renderComposer([GLOW]);
+    await choosePath(user, "Plan");
+    await user.click(continueButton()); // reference -> finished
+    await user.click(continueButton()); // finished -> caption
+
+    const box = screen.getByLabelText("Caption") as HTMLTextAreaElement;
+    expect(box.rows).toBe(1);
+    // It grows with the text rather than reserving the space up front, so the
+    // handle that let a creator drag it is gone.
+    expect(box.className).toContain("resize-none");
+    expect(box.className).toContain("max-h-52");
+    // The two fields share their shape.
+    const tags = screen.getByLabelText("Hashtags") as HTMLInputElement;
+    for (const cls of ["rounded-xl", "px-4", "py-3", "text-sm"]) {
+      expect(box.className).toContain(cls);
+      expect(tags.className).toContain(cls);
+    }
   });
 });

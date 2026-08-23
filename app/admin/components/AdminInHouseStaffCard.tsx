@@ -215,13 +215,13 @@ export function AdminInHouseStaffCard({
       {formError && (
         <p
           role="alert"
-          className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-600 dark:text-red-300"
+          className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-sm text-[var(--color-danger)]"
         >
           {formError}
         </p>
       )}
       {formOk && (
-        <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-600 dark:text-emerald-300">
+        <p className="rounded-lg border border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] px-3 py-2 text-sm text-[var(--color-success)]">
           {formOk}
         </p>
       )}
@@ -279,7 +279,7 @@ export function AdminInHouseStaffCard({
             className={inputCls}
           />
           {passwordTooShort && (
-            <span className="text-xs text-red-500">
+            <span className="text-xs text-[var(--color-danger)]">
               At least 12 characters.
             </span>
           )}
@@ -297,7 +297,7 @@ export function AdminInHouseStaffCard({
             className={inputCls}
           />
           {passwordMismatch && (
-            <span className="text-xs text-red-500">Passwords do not match.</span>
+            <span className="text-xs text-[var(--color-danger)]">Passwords do not match.</span>
           )}
         </label>
       </div>
@@ -349,7 +349,7 @@ export function AdminInHouseStaffCard({
         type="button"
         disabled={!canSubmit}
         onClick={() => void handleSubmit()}
-        className="glass-button-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold disabled:opacity-50"
+        className="glass-button-primary inline-flex items-center gap-1.5 rounded-md px-4 py-2 text-sm font-semibold disabled:opacity-50"
       >
         {submitting ? (
           <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
@@ -387,7 +387,7 @@ export function AdminInHouseStaffCard({
                 type="button"
                 disabled={revokingId === s.userId}
                 onClick={() => void handleRevoke(s.userId)}
-                className="inline-flex items-center gap-1 text-xs text-red-400 hover:text-red-300 disabled:opacity-50"
+                className="inline-flex items-center gap-1 text-xs text-[var(--color-danger)] hover:text-[color-mix(in_srgb,var(--color-danger)_78%,var(--foreground))] disabled:opacity-50"
               >
                 {revokingId === s.userId ? (
                   <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />

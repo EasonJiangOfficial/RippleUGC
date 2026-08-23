@@ -119,3 +119,99 @@ export function entersEditorHoldWithoutHandOff(
 ): boolean {
   return nextPhase === EDITOR_HOLD_PHASE && currentPhase !== EDITOR_HOLD_PHASE;
 }
+
+/**
+ * ── WHEN IS "SEND CLIPS TO YOUR EDITOR" WORTH OFFERING AT ALL? ─────────────
+ *
+ * Owner, 2026-08-23, verbatim: *"on teh post page why is there a send post to
+ * editor, if this post is already posted"*. A PUBLISHED post still rendered
+ * the editor picker and the "Send clips to {Name}" button, because the only
+ * gate this control had was the CREATIVE PHASE — and a published row whose
+ * phase is still FILMING/NOT_STARTED (the common case: nobody ever moved it)
+ * sailed straight through it.
+ *
+ * The rule is NOT "hide it on PUBLISHED". It is the lifecycle question the
+ * hand-off actually asks: **can what this post publishes still change?**
+ * Handing clips to an editor is a promise that the cut coming back will be
+ * the thing that goes out. Where that promise cannot be kept, the offer is a
+ * lie, not a refusal, so it is not rendered at all.
+ *
+ * Derived from `lib/posts/status-transitions.ts`, which already owns the
+ * lifecycle — this is that matrix read as "is a future publish still
+ * reachable for this row?", not a second opinion about it:
+ *
+ *   SCHEDULED         OFFER  — nothing is out yet; the slot is still ahead.
+ *   PENDING_APPROVAL  OFFER  — held for a brand decision, nothing published.
+ *                              A better cut is exactly what helps it pass.
+ *   FAILED            OFFER  — `FAILED → SCHEDULED` is a USER transition
+ *                              (retry). Nothing went live, and re-cutting
+ *                              before the retry is the sensible repair.
+ *   REJECTED          OFFER  — the one exit is `resubmitForReview`, which
+ *                              REFUSES unless the video actually changed
+ *                              (lib/review-link/resubmit-gate). An editor is
+ *                              the main way a creator changes it.
+ *
+ *   PUBLISHING        HIDE   — the worker owns the row and is uploading the
+ *                              CURRENT file right now. A cut that comes back
+ *                              in ten minutes cannot overtake it, and every
+ *                              user transition out of PUBLISHING is blocked.
+ *   PUBLISHED         HIDE   — terminal success. The video is live on the
+ *                              creator's real accounts; no edit can reach it.
+ *                              This is the reported bug.
+ *   PARTIALLY_PUBLISHED HIDE — live on at least one platform. The remaining
+ *                              targets are repaired by the retry-target API,
+ *                              which re-posts THE SAME file; swapping in an
+ *                              editor's cut mid-way would publish two
+ *                              different videos under one post.
+ *   CANCELLED         HIDE   — terminal with no exit at all. The editor's cut
+ *                              would come back to a post that will never
+ *                              publish it.
+ *
+ * An UNKNOWN or absent status means "there is no row yet" — the New video
+ * composer and the /editing submit panel both mount the control before the
+ * post exists — and MUST stay offerable. Failing open here is deliberate: the
+ * cost of a wrong hide is the owner's 2026-08-18 bug (*"in the plan flow I
+ * didnt see uploading clips"*), where a missing fact blanked the feature.
+ */
+export const SEND_CLIPS_STATUSES = [
+  "SCHEDULED",
+  "PENDING_APPROVAL",
+  "FAILED",
+  "REJECTED",
+] as const;
+
+/**
+ * The CREATIVE-PHASE half, unchanged in meaning and moved here so it sits with
+ * the status half instead of inside a component.
+ *
+ * `EDITOR_HOLD_PHASE` is this module's own constant, not a copy of one, and
+ * callers import it from here rather than spelling "EDITING" out. It is
+ * absent from this allowlist for the reason reason 1 at the top of the file
+ * gives: a row in that phase is already AT the editor. FEEDBACK and DONE are out for
+ * the mirror reason — the cut already came back. Only a post nobody has handed
+ * off yet (or one with no phase recorded at all) can be handed off.
+ */
+const HAND_OFF_PHASES = ["FILMING", "NOT_STARTED"] as const;
+
+export interface SendClipsRow {
+  /** `ScheduledPost.status`. Absent means "no row yet" — see above. */
+  readonly status?: string | null;
+  readonly creativePhase?: string | null;
+}
+
+/**
+ * THE single predicate for whether the hand-off control is offered anywhere.
+ * Every surface (post page, planner slide-out, New video composer, /editing)
+ * mounts `SendClipsToEditorButton`, and that component is this function's only
+ * caller, so no surface can grow its own answer.
+ */
+export function canSendClipsToEditor(row: SendClipsRow): boolean {
+  if (
+    row.status &&
+    !(SEND_CLIPS_STATUSES as readonly string[]).includes(row.status)
+  ) {
+    return false;
+  }
+  if (!row.creativePhase) return true;
+  return (HAND_OFF_PHASES as readonly string[]).includes(row.creativePhase);
+}

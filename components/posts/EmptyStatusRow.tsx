@@ -1,19 +1,24 @@
 "use client";
 
 /**
- * EmptyStatusRow — the planner's "Add row" affordance, rendered inside the
+ * EmptyStatusRow — the planner's "add a video" affordance, rendered inside the
  * section whose rows it adds to. (Component name retained for legacy import
  * sites; it used to live inside PostStatus sections.)
  *
  * Two variants:
- *   1. `variant="empty"` — section is empty. Reads "Add your first row".
- *   2. `variant="footer"` — section has rows. Reads "Add row".
+ *   1. `variant="empty"` — section is empty. Reads "Plan your first video".
+ *   2. `variant="footer"` — section has rows. Reads "Add a video".
  *
- * WHY "row" AND NOT "post" (2026-08-09). The owner asked for this control by
- * name — "on the planner page what happened to add row button" — and a
- * planner row is not yet a post: it has no video and no targets, and it is
- * only a post once it is filled in. Naming the button after the thing it
- * actually creates is also what makes it findable.
+ * COPY HISTORY — "row" WAS the label, and is not any more.
+ *   2026-08-09: labelled "Add row". The owner asked for the control by that
+ *   name ("on the planner page what happened to add row button"), and the
+ *   argument was that a planner row is not yet a post — no video, no targets
+ *   — so naming the button after the thing it creates made it findable.
+ *   2026-08-23 — REVERSED by the owner: "you use the language 'new row' but
+ *   no one knows what a row is". "row" is our word for the record, not the
+ *   creator's word for the work. A creator plans VIDEOS. The internal names
+ *   below (component, props, testids) still say row on purpose; only the
+ *   words a creator reads changed.
  *
  * Click invokes onAdd(); copy is generic because the slideout doesn't
  * accept a phase prefill (new rows always land in NOT_STARTED).
@@ -54,15 +59,15 @@ export function emptyStatusRowLabel(
   _phase: CreativePhase,
   variant: EmptyStatusRowVariant,
 ): string {
-  if (variant === "empty") return "Add your first row";
-  return "Add row";
+  if (variant === "empty") return "Plan your first video";
+  return "Add a video";
 }
 
 export function emptyStatusRowAriaLabel(
   phase: CreativePhase,
   sectionLabel?: string,
 ): string {
-  return `Add row in ${sectionLabel ?? PHASE_PILL_STYLES[phase].label} section`;
+  return `Add a video in ${sectionLabel ?? PHASE_PILL_STYLES[phase].label} section`;
 }
 
 export function EmptyStatusRow({
@@ -90,10 +95,15 @@ export function EmptyStatusRow({
           ? `empty-phase-row-${testKey}`
           : `add-post-footer-${testKey}`
       }
+      /* An EMPTY section has nothing to look at, so the control has to hold
+         the space and keeps its dashed frame. A section that already has rows
+         does not: the footer variant is one quiet line under a list that is
+         already framed by its own hairlines, and six dashed rectangles on a
+         six-group board were the loudest thing on the planner. */
       className={`${
         variant === "empty"
-          ? "w-full flex items-center gap-2 px-3 py-3 text-xs text-themed-dim hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-600/5 transition-colors border border-dashed border-themed rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
-          : "w-full flex items-center gap-2 px-3 py-2 text-xs text-themed-dim hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-600/5 transition-colors rounded-md border border-dashed border-themed/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+          ? "w-full flex min-h-11 items-center gap-2 px-2.5 py-2.5 text-[12px] text-themed-dim hover:text-[var(--link)] hover:bg-[var(--surface-hover)] transition-colors border border-dashed border-themed rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+          : "w-full flex min-h-11 sm:min-h-0 items-center gap-1.5 px-2.5 py-1.5 text-[12px] text-themed-dim hover:text-[var(--link)] hover:bg-[var(--surface-hover)] transition-colors rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
       }${isPending ? " opacity-60 cursor-wait" : ""}`}
     >
       <Plus className="w-3.5 h-3.5" />

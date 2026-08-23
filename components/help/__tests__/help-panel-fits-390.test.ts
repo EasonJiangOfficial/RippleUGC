@@ -44,13 +44,22 @@ const CODE = SRC.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
 describe("the Ripple agent trigger fits a 390px viewport", () => {
   it("read the source (guards the guard)", () => {
     expect(SRC.length).toBeGreaterThan(1000);
-    expect(CODE).toContain("fixed bottom-6 right-6");
+    expect(CODE).toContain("fixed bottom-6 right-4");
   });
 
   it("the trigger is a fixed-size circle, not a right-anchored panel", () => {
-    // h-12 w-12 is 48px: it fits any viewport with the 24px gutter to spare,
+    // h-12 w-12 is 48px: it fits any viewport with the gutter to spare,
     // which is what retires the old clamp rather than weakening it.
-    expect(CODE).toMatch(/fixed bottom-6 right-6 z-40 flex h-12 w-12/);
+    //
+    // The gutter is 16px, not the original 24px. At 24px the trigger's left
+    // edge landed 1px from the "3 videos per day" VALUE on campaign detail —
+    // decorative chrome parked on live data, and in dark the brightest
+    // object on the screen. The layout reserves no column for a persistent
+    // FAB (at xl the content box ends 56px from the viewport edge and the
+    // trigger needs 72px), so the trigger takes the clearance instead. The
+    // property this test exists for is unchanged: a fixed-size circle, never
+    // a right-anchored panel with a bare pixel width.
+    expect(CODE).toMatch(/fixed bottom-6 right-4 z-40 flex h-12 w-12/);
   });
 
   it("does NOT pin any bare pixel width on a right-anchored fixed element", () => {

@@ -3,14 +3,40 @@
 import { useState } from "react";
 import { TRIAL_INCLUDES_SENTENCE, TRIAL_LIMIT_SENTENCE } from "@/app/trial-copy";
 import { useRouter } from "next/navigation";
-import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { Toggle } from "@/components/ui/Toggle";
-import { Check, Crown, Sparkles, ChevronLeft, X, Rocket } from "lucide-react";
+import { Check, ChevronLeft, X } from "lucide-react";
 import Link from "next/link";
+import { cn } from "@/lib/utils";
 import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
-import { PRICING, UGC_VIDEO_RATE, vidsForPrice } from "@/lib/pricing-display";
+import {
+  PLAN_CARD_TAGLINES,
+  PRICING,
+  UGC_VIDEO_RATE,
+  vidsForPrice,
+} from "@/lib/pricing-display";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
+
+/**
+ * RIPPLE x LINEAR redesign (docs/design/RIPPLE-LINEAR-SPEC.md) — the in-app
+ * upgrade page, reached from Settings.
+ *
+ * The old page put a FILLED BLUE button on both cards, which is the exact
+ * thing spec §6 rules out: "If a screen appears to need two blue buttons, one
+ * of them is not primary." Pro was already flagged `highlighted` and labelled
+ * Most Popular, so Pro keeps the one filled accent and Max takes the neutral
+ * ghost. Both still start the same checkout; only the fill changed.
+ *
+ * Also gone: the `glowColor="primary"` GlassCard halo (decorative elevation —
+ * this language uses the surface ladder and a hairline), the fixed
+ * `blue-500/30` and `emerald-500` literals that could not flip with the theme,
+ * and the `text-red-400/50` cross beside an excluded feature. A cross that
+ * says "not in this plan" is a LABEL, not a failure, so it is neutral now;
+ * red is reserved for state that has actually gone wrong.
+ *
+ * Behaviour is untouched: POST /api/stripe/checkout with { tier, interval },
+ * the "Already subscribed" bounce to /dashboard, and the alert() failure path.
+ */
 
 type Interval = "monthly" | "yearly";
 type Tier = "PRO" | "MAX";
@@ -56,197 +82,201 @@ export default function PricingPage() {
     key: "pro" | "max";
     label: string;
     badge: string;
-    badgeIcon: typeof Sparkles;
-    accent: string; // tailwind text color
-    btn: string; // tailwind bg
-    highlighted: boolean;
+    /** The ONE filled accent on this view (spec §6). */
+    primary: boolean;
   }> = [
     {
       tier: "PRO",
       key: "pro",
       label: "Creator Pro",
-      badge: "Most Popular",
-      badgeIcon: Sparkles,
-      accent: "text-blue-500",
-      btn: "bg-blue-600 hover:bg-blue-500",
-      highlighted: true,
+      badge: "Most popular",
+      primary: true,
     },
     {
       tier: "MAX",
       key: "max",
       label: "Ripple Max",
-      badge: "Power Creator",
-      badgeIcon: Rocket,
-      accent: "text-blue-500",
-      btn: "bg-blue-600 hover:bg-blue-500",
-      highlighted: false,
+      badge: "Power creator",
+      primary: false,
     },
   ];
 
+  const yearly = interval === "yearly";
+
   return (
-    <div className="min-h-[80vh] flex flex-col items-center animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <div className="w-full max-w-4xl px-4 py-8">
-        <Link
-          href="/settings"
-          className="inline-flex items-center gap-1.5 text-sm text-themed-dim hover:text-themed-muted transition-colors mb-8"
-        >
-          <ChevronLeft className="w-4 h-4" />
-          Settings
-        </Link>
+    <div className="mx-auto w-full max-w-[860px] px-6 py-12 sm:py-16">
+      <Link
+        href="/settings"
+        className="inline-flex items-center gap-1 text-[13px] text-[var(--text-muted)] transition-colors duration-state ease-state hover:text-[var(--text-primary)]"
+      >
+        <ChevronLeft className="h-3.5 w-3.5" />
+        Settings
+      </Link>
 
-        <div className="text-center mb-8">
-          <div className="flex flex-wrap items-center justify-center gap-2 mb-4">
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs font-semibold">
-              <Sparkles className="w-3 h-3" />
-              {TRIAL_INCLUDES_SENTENCE}
-            </div>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-themed">
-            Pick your plan
-          </h1>
-          <p className="mt-2 text-themed-muted">
-            {TRIAL_LIMIT_SENTENCE} Cancel anytime.
-          </p>
-        </div>
-
-        {/* Billing toggle */}
-        <div className="flex items-center justify-center gap-3 mb-8">
-          <span
-            className={`text-sm font-medium transition-colors ${
-              interval === "monthly" ? "text-themed" : "text-themed-dim"
-            }`}
-          >
-            Monthly
-          </span>
-          <Toggle
-            checked={interval === "yearly"}
-            onChange={(next) => setInterval(next ? "yearly" : "monthly")}
-            ariaLabel="Toggle yearly billing"
-            tone="blue"
-          />
-          <span
-            className={`text-sm font-medium transition-colors ${
-              interval === "yearly" ? "text-themed" : "text-themed-dim"
-            }`}
-          >
-            Yearly
-            <span className="ml-1.5 text-xs text-emerald-500 font-semibold">
-              Save up to 29%
-            </span>
-          </span>
-        </div>
-
-        {/* Tier cards — Pro + Max side by side */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5 max-w-3xl mx-auto">
-          {cards.map((c) => {
-            const price = PRICING[c.key];
-            const BadgeIcon = c.badgeIcon;
-            return (
-              <GlassCard
-                key={c.tier}
-                glowColor={c.highlighted ? "primary" : undefined}
-                className={`p-7 relative flex flex-col ${
-                  c.highlighted ? "border-blue-500/30" : "border-blue-500/20"
-                }`}
-              >
-                <div className="absolute -top-3.5 left-1/2 -translate-x-1/2">
-                  <span
-                    className={`inline-flex items-center gap-1.5 text-xs font-bold px-4 py-1.5 rounded-full text-white whitespace-nowrap ${
-                      c.highlighted ? "bg-blue-600" : "bg-blue-500"
-                    }`}
-                  >
-                    <BadgeIcon className="w-3 h-3" />
-                    {c.badge}
-                  </span>
-                </div>
-
-                <div className="mb-5">
-                  <p className={`text-xs font-semibold uppercase tracking-widest mb-2 ${c.accent}`}>
-                    {c.label}
-                  </p>
-                  <div className="flex items-end gap-1">
-                    <span className="text-4xl font-extrabold text-themed">
-                      {vidsForPrice(interval === "yearly" ? price.yearlyMonthly : price.monthly)}
-                    </span>
-                    <span className="text-themed mb-0.5 text-lg font-bold">
-                      UGC videos<span className="text-sm font-medium text-themed-dim"> /mo</span>
-                    </span>
-                  </div>
-                  <p className="text-sm text-themed-dim mt-1">
-                    ${interval === "yearly" ? price.yearlyMonthly : price.monthly}/mo — the price of{" "}
-                    {vidsForPrice(interval === "yearly" ? price.yearlyMonthly : price.monthly)} UGC videos at ${UGC_VIDEO_RATE} each
-                  </p>
-                  {interval === "yearly" ? (
-                    <p className="text-sm text-emerald-500 mt-1">
-                      ${price.yearlyTotal}/year billed annually
-                    </p>
-                  ) : (
-                    <p className="text-sm text-themed-dim mt-1">Billed monthly</p>
-                  )}
-                  <PlanEarningsBadge plan={c.key} variant="themed" className="mt-3" />
-                </div>
-
-                <ul className="flex flex-col gap-2.5 text-sm text-themed-muted mb-7 flex-1">
-                  {PLAN_FEATURES.map((f) => {
-                    const line = tierValue(f, c.key);
-                    if (!line) {
-                      return (
-                        <li
-                          key={f.name}
-                          className="flex items-center gap-2.5 text-themed-dim/70"
-                        >
-                          <X className="w-4 h-4 text-red-400/50 shrink-0" />
-                          <span className="line-through decoration-themed-dim/40">
-                            {f.name}
-                          </span>
-                        </li>
-                      );
-                    }
-                    return (
-                      <li key={f.name} className="flex items-center gap-2.5">
-                        <Check className={`w-4 h-4 shrink-0 ${c.accent}`} />
-                        {line}
-                      </li>
-                    );
-                  })}
-                </ul>
-
-                <button
-                  onClick={() => handleUpgrade(c.tier)}
-                  disabled={loading !== null}
-                  className={`w-full py-3.5 rounded-xl text-sm font-semibold text-white disabled:opacity-60 transition-all flex items-center justify-center gap-2 ${c.btn}`}
-                >
-                  {loading === c.tier ? (
-                    <>
-                      <Spinner size="sm" />
-                      Redirecting...
-                    </>
-                  ) : (
-                    <>
-                      {c.highlighted ? (
-                        <Crown className="w-4 h-4" />
-                      ) : (
-                        <Rocket className="w-4 h-4" />
-                      )}
-                      Get {c.label}
-                    </>
-                  )}
-                </button>
-              </GlassCard>
-            );
-          })}
-        </div>
-
-        {/* Free fallback note */}
-        <p className="text-center text-xs text-themed-dim mt-6 max-w-lg mx-auto">
-          No subscription after your trial? You drop to the Free plan:{" "}
-          {PLAN_FEATURES.filter((f) => f.free !== false)
-            .slice(1, 4)
-            .map((f) => (typeof f.free === "string" ? f.free : f.name))
-            .join(" · ")}
-          . No inspiration page or research agent.
+      {/* ── One focal heading, left-aligned ─────────────────────────── */}
+      <div className="mt-8 max-w-[560px]">
+        <h1 className="text-[32px] font-normal leading-[1.13] tracking-[-0.022em] text-[var(--text-primary)]">
+          Pick your plan
+        </h1>
+        <p className="mt-3 text-[15px] leading-[1.6] tracking-[-0.011em] text-[var(--text-muted)]">
+          {TRIAL_INCLUDES_SENTENCE} {TRIAL_LIMIT_SENTENCE} Cancel anytime.
         </p>
       </div>
+
+      {/* ── Billing interval ────────────────────────────────────────── */}
+      <div className="mt-8 flex items-center gap-3">
+        <span
+          className={cn(
+            "text-[13px] transition-colors duration-state ease-state",
+            yearly ? "text-[var(--text-muted)]" : "text-[var(--text-primary)]",
+          )}
+        >
+          Monthly
+        </span>
+        <Toggle
+          checked={yearly}
+          onChange={(next) => setInterval(next ? "yearly" : "monthly")}
+          ariaLabel="Toggle yearly billing"
+          tone="blue"
+        />
+        <span
+          className={cn(
+            "text-[13px] transition-colors duration-state ease-state",
+            yearly ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]",
+          )}
+        >
+          Yearly
+        </span>
+        {/* Neutral, not the success token: a discount label is a LABEL, not
+            state (spec §2). The single "money goes up" signal on this view is
+            PlanEarningsBadge. */}
+        <span className="text-[13px] text-[var(--text-faint)]">
+          Save up to 29%
+        </span>
+      </div>
+
+      {/* ── Tier panels — Pro + Max ─────────────────────────────────── */}
+      <div className="mt-8 grid grid-cols-1 gap-4 md:grid-cols-2">
+        {cards.map((c) => {
+          const price = PRICING[c.key];
+          const monthly = yearly ? price.yearlyMonthly : price.monthly;
+          const videos = vidsForPrice(monthly);
+          return (
+            <div
+              key={c.tier}
+              className={cn(
+                "flex flex-col rounded-xl border bg-[var(--surface)] p-6",
+                c.primary
+                  ? "border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
+                  : "border-[var(--glass-border)]",
+              )}
+            >
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-[15px] font-medium text-[var(--text-primary)]">
+                  {c.label}
+                </h2>
+                <span
+                  className={cn(
+                    "inline-flex h-5 shrink-0 items-center rounded-sm border px-1.5 text-[12px] leading-none",
+                    c.primary
+                      ? "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] text-[var(--link)]"
+                      : "border-[var(--glass-border)] bg-[var(--surface-hover)] text-[var(--text-muted)]",
+                  )}
+                >
+                  {c.badge}
+                </span>
+              </div>
+              <p className="mt-1.5 text-[13px] leading-[1.45] text-[var(--text-muted)]">
+                {PLAN_CARD_TAGLINES[c.key]}
+              </p>
+
+              <div className="mt-6 flex items-baseline gap-2">
+                <span className="nums text-[44px] font-medium leading-none tracking-[-0.022em] text-[var(--text-primary)]">
+                  {videos}
+                </span>
+                <span className="text-[15px] text-[var(--text-body)]">
+                  UGC videos
+                  <span className="text-[13px] text-[var(--text-muted)]">
+                    {" "}
+                    /mo
+                  </span>
+                </span>
+              </div>
+              <p className="mt-2 text-[13px] leading-[1.45] text-[var(--text-muted)]">
+                ${monthly}/mo, the price of {videos} UGC videos at $
+                {UGC_VIDEO_RATE} each
+              </p>
+              <p className="mt-1 text-[13px] text-[var(--text-faint)]">
+                {yearly
+                  ? `$${price.yearlyTotal}/year billed annually`
+                  : "Billed monthly"}
+              </p>
+
+              <PlanEarningsBadge plan={c.key} className="mt-4" />
+
+              <ul className="mt-6 flex flex-1 flex-col gap-2.5 border-t border-[var(--glass-border)] pt-6 text-[13px] leading-[1.45]">
+                {PLAN_FEATURES.map((f) => {
+                  const line = tierValue(f, c.key);
+                  return (
+                    <li
+                      key={f.name}
+                      className={cn(
+                        "flex items-start gap-2.5",
+                        line
+                          ? "text-[var(--text-body)]"
+                          : "text-[var(--text-faint)]",
+                      )}
+                    >
+                      {line ? (
+                        <Check className="mt-px h-3.5 w-3.5 shrink-0 text-[var(--color-primary)]" />
+                      ) : (
+                        /* A cross here means "not in this plan" — a label, not
+                           a failure. Neutral, never the danger token. */
+                        <X className="mt-px h-3.5 w-3.5 shrink-0" />
+                      )}
+                      <span>{line ?? f.name}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+
+              <button
+                onClick={() => handleUpgrade(c.tier)}
+                disabled={loading !== null}
+                className={cn(
+                  "mt-6 flex h-9 w-full items-center justify-center gap-2 rounded-md text-[13px] font-medium transition-colors duration-state ease-state",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--surface)]",
+                  "disabled:pointer-events-none disabled:opacity-60",
+                  // Mobile touch target: pad the HIT AREA, not the visual box.
+                  "after:content-[''] max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-1 relative",
+                  c.primary
+                    ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)]"
+                    : "border border-[var(--border-strong)] text-[var(--text-body)] hover:bg-[var(--surface-hover)]",
+                )}
+              >
+                {loading === c.tier ? (
+                  <>
+                    <Spinner size="sm" />
+                    Redirecting...
+                  </>
+                ) : (
+                  `Get ${c.label}`
+                )}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* ── What happens if you pick nothing ────────────────────────── */}
+      <p className="mt-6 max-w-[560px] text-[13px] leading-[1.6] text-[var(--text-faint)]">
+        No subscription after your trial? You drop to the Free plan:{" "}
+        {PLAN_FEATURES.filter((f) => f.free !== false)
+          .slice(1, 4)
+          .map((f) => (typeof f.free === "string" ? f.free : f.name))
+          .join(" · ")}
+        . No inspiration page or research agent.
+      </p>
     </div>
   );
 }

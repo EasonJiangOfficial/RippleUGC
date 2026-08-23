@@ -175,7 +175,7 @@ function IncomingAssets({ endpoint }: { readonly endpoint: string }) {
               style={TINT}
             >
               <Icon
-                className="h-4 w-4 shrink-0 text-blue-500 dark:text-blue-400"
+                className="h-4 w-4 shrink-0 text-[var(--color-primary)]"
                 aria-hidden
               />
               <div className="min-w-0 flex-1">
@@ -194,7 +194,7 @@ function IncomingAssets({ endpoint }: { readonly endpoint: string }) {
                   rel="noopener noreferrer"
                   data-testid="editor-clip-asset-download"
                   aria-label={`Download ${asset.filename}`}
-                  className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-md border border-themed px-2 text-[11px] font-medium text-themed hover:text-blue-600 dark:hover:text-blue-300"
+                  className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-md border border-themed px-2 text-[11px] font-medium text-themed hover:text-[var(--color-primary)]"
                 >
                   <Download className="h-3.5 w-3.5" aria-hidden />
                   Download
@@ -325,7 +325,7 @@ function DeliveryTray({ endpoint }: { readonly endpoint: string }) {
                 style={TINT}
               >
                 <Icon
-                  className="h-4 w-4 shrink-0 text-emerald-500 dark:text-emerald-400"
+                  className="h-4 w-4 shrink-0 text-[var(--color-success)]"
                   aria-hidden
                 />
                 <div className="min-w-0 flex-1">
@@ -343,7 +343,7 @@ function DeliveryTray({ endpoint }: { readonly endpoint: string }) {
                   disabled={busy !== null}
                   data-testid="editor-delivery-remove"
                   aria-label={`Remove ${row.filename}`}
-                  className="inline-flex min-h-9 shrink-0 items-center rounded-md border border-themed px-2 text-[11px] font-medium text-themed hover:text-red-600 disabled:opacity-50 dark:hover:text-red-300"
+                  className="inline-flex min-h-9 shrink-0 items-center rounded-md border border-themed px-2 text-[11px] font-medium text-themed hover:text-[var(--color-danger)] disabled:opacity-50"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden />
                 </button>
@@ -361,7 +361,7 @@ function DeliveryTray({ endpoint }: { readonly endpoint: string }) {
           </span>
         </div>
       ) : (
-        <label className="inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-md border border-themed px-2.5 py-2 text-[11px] font-medium text-themed hover:text-emerald-600 dark:hover:text-emerald-300">
+        <label className="inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-md border border-themed px-2.5 py-2 text-[11px] font-medium text-themed hover:text-[var(--color-success)]">
           <UploadCloud className="h-3.5 w-3.5" aria-hidden />
           Add delivery files
           <input

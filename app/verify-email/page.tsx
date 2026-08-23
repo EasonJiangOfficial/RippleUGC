@@ -3,10 +3,18 @@
 import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { AuthShell, AuthCard } from "@/components/auth/AuthShell";
+import {
+  AUTH_LINK,
+  AUTH_LINK_MUTED,
+  AuthCard,
+  AuthCodeInput,
+  AuthHeading,
+  AuthNotice,
+  AuthShell,
+} from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { AlertCircle, ShieldCheck } from "lucide-react";
+import { ShieldCheck } from "lucide-react";
 
 /**
  * /verify-email — the standalone, RETURNABLE half of email verification.
@@ -146,27 +154,16 @@ function VerifyEmailInner() {
 
   return (
     <AuthShell>
-      <div className="mb-5 text-center">
-        <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-blue-500/20 bg-blue-500/10">
-          <ShieldCheck size={20} className="text-blue-400" />
-        </div>
-        <h1 className="mb-1 text-2xl font-bold tracking-tight text-themed">
-          Verify your email
-        </h1>
-        <p className="text-sm text-themed-muted">
-          Enter the 6-digit code we emailed you. Codes last 15 minutes. If yours
-          has run out, send a new one.
-        </p>
-      </div>
+      <AuthHeading icon={ShieldCheck} title="Verify your email">
+        Enter the 6-digit code we emailed you. Codes last 15 minutes. If yours
+        has run out, send a new one.
+      </AuthHeading>
 
       <AuthCard
         footer={
           <>
             Already verified?{" "}
-            <Link
-              href="/login"
-              className="font-medium text-blue-500 transition-colors hover:text-blue-400"
-            >
+            <Link href="/login" className={AUTH_LINK}>
               Sign in
             </Link>
           </>
@@ -174,13 +171,7 @@ function VerifyEmailInner() {
       >
         <form onSubmit={handleVerify} className="space-y-3">
           {error && (
-            <div
-              data-testid="verify-email-error"
-              className="flex items-start gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-2.5 text-sm text-red-400"
-            >
-              <AlertCircle size={16} className="mt-0.5 shrink-0" />
-              <p>{error}</p>
-            </div>
+            <AuthNotice data-testid="verify-email-error">{error}</AuthNotice>
           )}
 
           <Input
@@ -194,17 +185,11 @@ function VerifyEmailInner() {
             required
           />
 
-          <input
-            type="text"
-            inputMode="numeric"
-            autoComplete="one-time-code"
+          <AuthCodeInput
             aria-label="6-digit code"
-            maxLength={6}
-            placeholder="000000"
             value={code}
             onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
             required
-            className="h-12 w-full rounded-lg border border-themed bg-black/5 text-center text-xl font-bold tracking-[0.25em] text-themed placeholder:text-themed-dim focus:border-white/30 focus:outline-none focus:ring-1 focus:ring-white/30 dark:bg-white/5 sm:text-2xl sm:tracking-[0.4em]"
           />
 
           <Button
@@ -218,11 +203,9 @@ function VerifyEmailInner() {
           </Button>
         </form>
 
-        <div className="mt-4 space-y-1.5 text-center text-sm text-themed-dim">
+        <div className="mt-4 space-y-1.5 text-[13px] leading-[1.45] text-[var(--text-muted)]">
           {resendNotice && (
-            <p data-testid="verify-email-resend-notice" className="text-themed-muted">
-              {resendNotice}
-            </p>
+            <p data-testid="verify-email-resend-notice">{resendNotice}</p>
           )}
           <p>
             Did not get it?{" "}
@@ -231,7 +214,7 @@ function VerifyEmailInner() {
               onClick={handleResend}
               disabled={resendCooldown > 0 || isResending || !email}
               data-testid="verify-email-resend"
-              className="font-medium text-blue-500 transition-colors hover:text-blue-400 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-blue-500"
+              className={`${AUTH_LINK} disabled:cursor-not-allowed disabled:no-underline disabled:opacity-50`}
             >
               {resendCooldown > 0 ? `Send a new code (${resendCooldown}s)` : "Send a new code"}
             </button>
@@ -239,11 +222,8 @@ function VerifyEmailInner() {
         </div>
       </AuthCard>
 
-      <div className="mt-6 text-center text-sm">
-        <Link
-          href="/register"
-          className="font-medium text-themed-dim transition-colors hover:text-themed"
-        >
+      <div className="mt-4 text-[13px]">
+        <Link href="/register" className={AUTH_LINK_MUTED}>
           Need a new account? Sign up
         </Link>
       </div>

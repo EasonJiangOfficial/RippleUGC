@@ -190,12 +190,15 @@ describe("CampaignDetailPage — Total Earnings card header (title vs. scope tog
     mockFetch();
     await renderPage();
 
-    // Default scope is "month" — see the component's own comment ("Defaults
-    // to 'month'"). The FULL title text must be present and visible, not
-    // just a clipped fragment ("E").
-    const title = screen.getByText("Earnings (This month)");
+    // RIPPLE x LINEAR redesign (9ccb3543f): the label is just "Earnings"
+    // now. The scope used to be spelled into the title AS WELL as shown on
+    // the pressed toggle button right beside it, which said the same thing
+    // twice and made this one tile's title twice as long as its three peers'.
+    // The FULL title text must still be present and visible, not a clipped
+    // fragment ("E") — that is the contract this file exists for.
+    const title = screen.getByText("Earnings");
     expect(title).toBeVisible();
-    expect(title.textContent).toBe("Earnings (This month)");
+    expect(title.textContent).toBe("Earnings");
 
     // The three range options render with their full accessible names.
     const group = screen.getByRole("group", { name: "Earnings range" });
@@ -204,34 +207,31 @@ describe("CampaignDetailPage — Total Earnings card header (title vs. scope tog
     expect(within(group).getByRole("button", { name: "All time" })).toBeVisible();
   });
 
-  it("uses the non-overlapping flex-wrap header layout (title truncates, toggle wraps below via ml-auto, never absolutely positioned)", async () => {
+  it("keeps the toggle off the title's line entirely, so the title cannot be crushed by it", async () => {
     mockFetch();
     await renderPage();
 
-    const title = screen.getByText("Earnings (This month)");
-    const headerRow = title.parentElement as HTMLElement;
-    expect(headerRow).not.toBeNull();
+    const title = screen.getByText("Earnings");
+    const column = title.parentElement as HTMLElement;
+    expect(column).not.toBeNull();
 
-    // The row must wrap (so the toggle can drop to its own line instead of
-    // crushing the title) and must NOT rely on `justify-between` on a
-    // non-wrapping row (which is what caused the collision) or on absolute
-    // positioning (which was ruled out as a possible root cause too).
-    expect(headerRow.className).toContain("flex-wrap");
-    expect(headerRow.className).not.toContain("absolute");
-    expect(headerRow.className).not.toMatch(/(?:^|\s)justify-between(?:\s|$)/);
-
-    // Title keeps its shrink-to-truncate behavior (min width handled via
-    // `overflow:hidden` from `truncate`, not an explicit min-w-0 on the
-    // <p>, but truncate alone is enough per the CSS flexbox auto-min-size
-    // rule — the important, testable contract is that it's still present).
-    expect(title.className).toContain("truncate");
-
-    // The toggle is pushed to the right on whichever line it lands on, via
-    // ml-auto — never negatively margined or overlaid.
+    // The ORIGINAL bug (#858) was the toggle sharing one non-wrapping row
+    // with the title and squeezing it to a sliver. That was fixed with
+    // `flex-wrap` + `ml-auto`; the redesign (9ccb3543f) went further and
+    // took the toggle OFF the title's line altogether — it is now a
+    // full-width row under the VALUE. So the assertion moved from "the row
+    // wraps" to the stronger "nothing shares the title's line", which is
+    // what actually makes the collision impossible.
     const group = screen.getByRole("group", { name: "Earnings range" });
-    expect(group.className).toContain("ml-auto");
+    expect(title.nextElementSibling).not.toBe(group);
+    expect(group.previousElementSibling?.textContent).toContain("$");
+    expect(group.className).toContain("w-full");
     expect(group.className).not.toContain("-ml-");
     expect(group.className).not.toContain("absolute");
+    expect(column.className).not.toContain("absolute");
+
+    // Title keeps its shrink-to-truncate behaviour.
+    expect(title.className).toContain("truncate");
   });
 
   it("clicking a range option switches scope: label + pressed state update (value region re-renders)", async () => {
@@ -239,7 +239,7 @@ describe("CampaignDetailPage — Total Earnings card header (title vs. scope tog
     await renderPage();
 
     // Starts on "This month".
-    expect(screen.getByText("Earnings (This month)")).toBeInTheDocument();
+    expect(screen.getByText("Earnings")).toBeInTheDocument();
     const monthBtn = screen.getByRole("button", { name: "This month" });
     const allTimeBtn = screen.getByRole("button", { name: "All time" });
     expect(monthBtn).toHaveAttribute("aria-pressed", "true");
@@ -247,14 +247,16 @@ describe("CampaignDetailPage — Total Earnings card header (title vs. scope tog
 
     fireEvent.click(allTimeBtn);
 
-    // Label swaps from the scoped "Earnings (This month)" to "Total
-    // Earnings" — this IS the value region reacting to the state change
-    // (with zero campaign videos in the fixture, the dollar amount itself
-    // stays $0.00 in both scopes, so the label swap is the observable,
-    // deterministic signal that setEarningsScope actually fired).
-    expect(screen.queryByText("Earnings (This month)")).not.toBeInTheDocument();
-    const totalEarningsLabel = screen.getByText("Total Earnings");
+    // The pressed state IS the observable signal now. The label used to
+    // swap ("Earnings (This month)" -> "Total Earnings") and that swap was
+    // what this assertion watched; the redesign removed it deliberately,
+    // because the toggle beside the label already says the scope. The
+    // label must therefore stay scope-FREE — asserted here so a future
+    // change cannot quietly start saying it twice again.
+    const totalEarningsLabel = screen.getByText("Earnings");
     expect(totalEarningsLabel).toBeInTheDocument();
+    expect(screen.queryByText(/Earnings \(/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Total Earnings")).not.toBeInTheDocument();
     const earningsCard = totalEarningsLabel.closest(
       '[class*="min-w-0 flex-1"]',
     ) as HTMLElement;
@@ -270,6 +272,10 @@ describe("CampaignDetailPage — Total Earnings card header (title vs. scope tog
 
     // And back to "Today".
     fireEvent.click(screen.getByRole("button", { name: "Today" }));
-    expect(screen.getByText("Earnings (Today)")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Today" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByText("Earnings")).toBeInTheDocument();
   });
 });

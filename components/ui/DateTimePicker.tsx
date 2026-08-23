@@ -822,7 +822,7 @@ export function DateTimePicker({
                             value={rawHour}
                             onChange={handleHourInput}
                             className={cn(
-                              "w-14 h-14 text-center text-2xl font-bold rounded-xl focus:outline-none focus:border-blue-500/50 focus:ring-1 focus:ring-blue-500/30",
+                              "w-14 h-14 text-center text-2xl font-bold rounded-xl focus:outline-none focus:border-[var(--input-focus-border)] focus:ring-1 focus:ring-[var(--input-focus-border)]",
                               isLight
                                 ? "bg-gray-100 border border-gray-200 text-gray-900"
                                 : "bg-white/5 border border-white/10 text-white"
@@ -864,7 +864,7 @@ export function DateTimePicker({
                             value={rawMinute}
                             onChange={handleMinuteInput}
                             className={cn(
-                              "w-14 h-14 text-center text-2xl font-bold rounded-xl focus:outline-none focus:border-blue-500/50 focus:ring-1 focus:ring-blue-500/30",
+                              "w-14 h-14 text-center text-2xl font-bold rounded-xl focus:outline-none focus:border-[var(--input-focus-border)] focus:ring-1 focus:ring-[var(--input-focus-border)]",
                               isLight
                                 ? "bg-gray-100 border border-gray-200 text-gray-900"
                                 : "bg-white/5 border border-white/10 text-white"

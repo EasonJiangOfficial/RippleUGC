@@ -66,7 +66,7 @@
  * here with its `?success=` toast instead of on a 404.
  */
 
-import { useState, useEffect, useCallback, Suspense } from "react";
+import { useState, useEffect, useCallback, useRef, Suspense } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -78,6 +78,7 @@ import { PlannerViewMenu } from "@/components/posts/PlannerViewMenu";
 import { AccountsModal } from "@/components/posts/AccountsModal";
 import { NewVideoComposer } from "@/components/posts/composer/NewVideoComposer";
 import { SendClipsAccessProvider } from "@/components/posts/SendClipsAccess";
+import { SLIDEOUT_EXIT_MS } from "@/components/ui/SlideoutPanel";
 import {
   FirstRunChecklist,
   TrendingInspirationStrip,
@@ -113,6 +114,8 @@ interface Campaign {
   id: string;
   name: string;
   color: string | null;
+  /** Signed display URL for the campaign's own logo, from `/api/campaigns`. */
+  logoUrl?: string | null;
   dailyVideos?: number;
   defaultHashtags?: string | null;
   connectedAccounts: CampaignAccount[];
@@ -275,6 +278,50 @@ function AutoPosterPageInner() {
   const [slideoutSlotIndex, setSlideoutSlotIndex] = useState<number>(0);
   const [plannerKey, setPlannerKey] = useState(0);
 
+  /**
+   * MOUNTED is not the same thing as OPEN.
+   *
+   * `slideoutOpen` used to be both, via `{slideoutOpen && <PlannerSlideout/>}`.
+   * That destroyed the panel — and the `AnimatePresence` inside
+   * `SlideoutPanel` that owns its slide-out — in the same commit that set
+   * `open` to false, so the exit animation never had a component to play on
+   * and the panel just disappeared (owner, 2026-08-23: *"when I click off of
+   * it theres no animation that goes back into the side of the screen"*).
+   *
+   * So: `slideoutOpen` drives the animation, `slideoutMounted` outlives it by
+   * the exit's duration. The panel is still NOT mounted before its first open
+   * — it owns a live EventSource and a mount-time plan fetch, neither of
+   * which should run on a planner the user never opened a row on.
+   */
+  const [slideoutMounted, setSlideoutMounted] = useState(false);
+  const slideoutExitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearSlideoutExitTimer = () => {
+    if (slideoutExitTimer.current !== null) {
+      clearTimeout(slideoutExitTimer.current);
+      slideoutExitTimer.current = null;
+    }
+  };
+
+  const openSlideout = useCallback(() => {
+    // Re-opening inside the exit window cancels the pending unmount, so a fast
+    // click → dismiss → click never tears down a panel that is open again.
+    clearSlideoutExitTimer();
+    setSlideoutMounted(true);
+    setSlideoutOpen(true);
+  }, []);
+
+  const closeSlideout = useCallback(() => {
+    setSlideoutOpen(false);
+    clearSlideoutExitTimer();
+    slideoutExitTimer.current = setTimeout(() => {
+      slideoutExitTimer.current = null;
+      setSlideoutMounted(false);
+    }, SLIDEOUT_EXIT_MS + 60);
+  }, []);
+
+  useEffect(() => clearSlideoutExitTimer, []);
+
   useEffect(() => {
     const handler = () => setPlannerKey((k) => k + 1);
     window.addEventListener("ripple:planner-refresh", handler);
@@ -368,8 +415,17 @@ function AutoPosterPageInner() {
     </div>
   ) : (
     <div data-tutorial="post-planner">
+      {/*
+        NO `key={plannerKey}` here. It used to sit beside `refreshKey` and the
+        two did the same job by opposite means: `refreshKey` asks the mounted
+        table to refetch and MERGE, while `key` threw the table away and built
+        a new one — which reset `posts` to [], collapsed the page to a fraction
+        of its height for a frame, and let the browser clamp the window's
+        scroll to 0. That is the second half of the owner's report ("it goes to
+        the top of the planner ... it should stay put"). The refetch is not
+        lost: PostPlannerTable watches `refreshKey` and calls `fetchData()`.
+      */}
       <PostPlannerTable
-        key={plannerKey}
         refreshKey={plannerKey}
         onViewChange={setPlannerView}
         onRowClick={(campaignId, date, postId, slotIndex) => {
@@ -377,7 +433,7 @@ function AutoPosterPageInner() {
           setSlideoutDate(date);
           setSlideoutPostId(postId);
           setSlideoutSlotIndex(slotIndex ?? 0);
-          setSlideoutOpen(true);
+          openSlideout();
         }}
       />
       {/* The "Your editors" roster cards used to hang HERE, below the planner
@@ -397,10 +453,10 @@ function AutoPosterPageInner() {
 
   return (
     <SendClipsAccessProvider>
-    <div className="max-w-7xl mx-auto space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+    <div className="max-w-7xl mx-auto space-y-4 animate-in fade-in slide-in-from-bottom-4 duration-500">
       {/* Header — a title, a quiet counter, one button. No subtitle. */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold text-themed">Auto Poster</h1>
+        <h1 className="text-[17px] font-medium tracking-[-0.012em] text-themed">Auto Poster</h1>
 
         {/* WRAPS. Adding the Drive button made this group 475px wide, which
             overflowed a 390px viewport and put the whole page into a sideways
@@ -425,10 +481,10 @@ function AutoPosterPageInner() {
                   Videos today
                 </span>
                 {nearLimit && (
-                  <div className="w-20 h-1 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+                  <div className="w-20 h-1 rounded-full bg-[var(--surface-hover)] overflow-hidden">
                     <div
                       className={`h-full rounded-full transition-all duration-300 ${
-                        counter.barColor === "red" ? "bg-red-500" : "bg-amber-500"
+                        counter.barColor === "red" ? "bg-[var(--color-danger)]" : "bg-[var(--color-warning)]"
                       }`}
                       style={{ width: `${counter.barWidthPct ?? 0}%` }}
                     />
@@ -437,7 +493,7 @@ function AutoPosterPageInner() {
                 <span
                   className={`text-xs tabular-nums whitespace-nowrap ${
                     counter.atOrOverLimit
-                      ? "font-semibold text-red-500"
+                      ? "font-semibold text-[var(--color-danger)]"
                       : "text-themed-dim"
                   }`}
                 >
@@ -468,11 +524,11 @@ function AutoPosterPageInner() {
       {/* ─── Three tabs. Campaigns came back 2026-08-02 by owner request. ───
           It wraps at 390px rather than scrolling sideways, so nothing is
           reachable only by a horizontal drag. */}
-      <div className="sticky top-0 z-10 -mx-2 px-2 py-2 backdrop-blur-md bg-[var(--background)]/70 border-b border-themed">
+      <div className="sticky top-0 z-10 -mx-2 px-2 py-1.5 bg-[var(--background)] border-b border-themed">
         <div
           role="tablist"
           aria-label="Auto Poster"
-          className="flex flex-wrap items-center gap-1 surface-secondary border border-themed rounded-xl p-1 w-fit max-w-full"
+          className="flex flex-wrap items-center gap-0.5 w-fit max-w-full"
         >
           {([
             { key: "new" as const, label: "New video", icon: Plus },
@@ -486,15 +542,21 @@ function AutoPosterPageInner() {
                 role="tab"
                 type="button"
                 onClick={() => setActiveTab(key)}
-                className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all ${
+                /* Active tab = the `/editing` tab idiom: a raised neutral
+                   plate with an inset hairline, accent on the LABEL only.
+                   Blue may mark an active nav state; it may not be the
+                   loudest FILL on the view, which is what a solid
+                   --color-primary tab was while the real row actions below
+                   it were quiet green and amber tints. */
+                className={`flex min-h-11 sm:min-h-0 items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] ${
                   isActive
-                    ? "bg-blue-600 text-white shadow-sm"
-                    : "text-themed-muted hover:text-themed hover:bg-black/5 dark:hover:bg-white/5"
+                    ? "bg-[var(--surface-secondary)] text-[var(--color-primary)] shadow-[inset_0_0_0_1px_var(--glass-border)]"
+                    : "text-themed-muted hover:text-themed hover:bg-[var(--surface-hover)]"
                 }`}
                 aria-selected={isActive}
                 aria-pressed={isActive}
               >
-                <Icon className="w-4 h-4" />
+                <Icon className="w-3.5 h-3.5" />
                 {label}
               </button>
             );
@@ -508,11 +570,11 @@ function AutoPosterPageInner() {
       {showReconnectPrompt && (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-3 py-2"
         >
-          <p className="text-sm text-themed">
-            No connected account — your scheduled posts can&apos;t publish until
-            you reconnect one. Your posts are safe.
+          <p className="text-[13px] text-themed">
+            No connected account. Your scheduled posts can&apos;t publish until
+            you reconnect one, and your posts are safe.
           </p>
           <Button
             type="button"
@@ -530,11 +592,11 @@ function AutoPosterPageInner() {
       {setupUnknown && (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-3 py-2"
         >
-          <p className="text-sm text-themed">
+          <p className="text-[13px] text-themed">
             We couldn&apos;t load your campaigns and accounts. Your scheduled
-            posts are safe — this is just the setup check.
+            posts are safe. This is just the setup check.
           </p>
           <Button
             type="button"
@@ -581,6 +643,12 @@ function AutoPosterPageInner() {
               campaigns={campaigns.map((c) => ({
                 id: c.id,
                 name: c.name,
+                // Owner, 2026-08-23: *"show the camapign lgoo and the color
+                // somewhere on each component"*. Both were already fetched and
+                // neither reached the composer, so its campaign step could
+                // only ever render a name.
+                color: c.color ?? null,
+                logoUrl: c.logoUrl ?? null,
                 defaultHashtags: c.defaultHashtags ?? null,
                 // `?? []` — the same guard the slide-out branch below has
                 // always had. `/api/campaigns` includes the relation today, so
@@ -631,15 +699,35 @@ function AutoPosterPageInner() {
 
       {/* Row slide-out — everything that left the table (platforms, reference,
           per-platform settings) is adjustable in here. */}
-      {slideoutOpen && (() => {
+      {slideoutMounted && (() => {
         const campaign = slideoutCampaignId
           ? campaigns.find((c) => c.id === slideoutCampaignId)
           : null;
         return (
+          /*
+            Its OWN Suspense boundary, and this is the first half of the
+            "it goes to the top of the planner" bug.
+
+            The whole page already sits under one Suspense (see the default
+            export — `useSearchParams` needs it). The slide-out subtree pulls
+            `next/dynamic` chunks (the inspiration picker, the reference-video
+            cell). When one of those suspends, React hides EVERY node inside
+            the nearest boundary with `display: none !important` and swaps in
+            the fallback. With the page-level boundary as the nearest one that
+            meant the planner — 1,200px of it — went to `display: none` for a
+            frame, the document collapsed to the viewport height, and the
+            browser clamped `window.scrollY` to 0. The content came back; the
+            scroll position did not.
+
+            Catching the suspension here keeps it inside the portal-rendered
+            panel. `fallback={null}` because the panel animates in over the
+            page anyway — there is nothing to hold a place for.
+          */
+          <Suspense fallback={null}>
           <PlannerSlideout
             open={slideoutOpen}
             onClose={() => {
-              setSlideoutOpen(false);
+              closeSlideout();
               // Bump plannerKey so the table refetches in case a post was
               // edited but the user dismissed instead of saving (the
               // ripple:planner-refresh event fires only on explicit changes).
@@ -647,7 +735,7 @@ function AutoPosterPageInner() {
             }}
             campaignId={campaign?.id ?? ""}
             campaignName={campaign?.name ?? ""}
-            campaignColor={campaign?.color ?? "#6366f1"}
+            campaignColor={campaign?.color ?? "var(--color-primary)"}
             campaignDefaultHashtags={campaign?.defaultHashtags ?? undefined}
             campaignAccounts={(campaign?.connectedAccounts ?? []).map((a) => ({
               id: a.id,
@@ -659,7 +747,7 @@ function AutoPosterPageInner() {
             campaigns={campaigns.map((c) => ({
               id: c.id,
               name: c.name,
-              color: c.color ?? "#6366f1",
+              color: c.color ?? "var(--color-primary)",
               defaultHashtags: c.defaultHashtags ?? undefined,
               connectedAccounts: (c.connectedAccounts ?? []).map((a) => ({
                 id: a.id,
@@ -682,13 +770,14 @@ function AutoPosterPageInner() {
             existingPostId={slideoutPostId}
             slotIndex={slideoutSlotIndex}
             onPostCreated={() => {
-              setSlideoutOpen(false);
+              closeSlideout();
               setPlannerKey((k) => k + 1);
             }}
             onPostUpdated={() => {
               setPlannerKey((k) => k + 1);
             }}
           />
+          </Suspense>
         );
       })()}
 

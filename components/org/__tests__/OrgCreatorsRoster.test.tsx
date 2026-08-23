@@ -883,7 +883,8 @@ describe("OrgCreatorsRoster · progress-log freshness", () => {
       ],
     });
     const chip = screen.getByText(/Last update 4d ago/i);
-    expect(chip.className).toMatch(/amber/);
+    // RIPPLE x LINEAR redesign: the stale tone is --color-warning now.
+    expect(chip.className).toMatch(/color-warning/);
   });
 
   it("renders nothing when the creator has never posted", () => {
@@ -908,7 +909,8 @@ describe("OrgCreatorsRoster · emerald is the money accent, not a link accent", 
     renderRoster();
     const nameLink = screen.getByRole("link", { name: "Alice" });
     expect(nameLink.getAttribute("href")).toBe("/brand/creators/alice");
-    expect(nameLink.className).toMatch(/hover:text-blue-600/);
+    // RIPPLE x LINEAR redesign: the link hover is the accent token.
+    expect(nameLink.className).toMatch(/hover:text-\[var\(--color-primary\)\]/);
     expect(nameLink.className).not.toMatch(/emerald/);
   });
 

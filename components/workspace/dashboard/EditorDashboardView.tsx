@@ -200,7 +200,7 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
         label: "Completed this week",
         value: o?.completedThisWeek ?? 0,
         icon: CheckCircle2,
-        colorClass: "text-emerald-500",
+        colorClass: "text-[var(--color-success)]",
       },
     ];
   }, [dashboard, hasOrgRelationship]);
@@ -223,7 +223,6 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
         email: s.email,
         image: s.image,
         href: `/editor/${s.id}`,
-        accentColor: "#6366f1",
         stats: [{ label: "in editing", value: s.videos.length, icon: Film }],
       })),
     [students],
@@ -251,7 +250,7 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-themed">
+          <h1 className="text-heading-3 text-themed">
             {greeting()}, {displayName.split(" ")[0]}
           </h1>
           <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
@@ -328,7 +327,7 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
 
       {hasOrgRelationship && (
         <div>
-          <h2 className="mb-4 text-lg font-semibold text-themed">Assigned clients</h2>
+          <h2 className="text-body-sm mb-4 text-themed">Assigned clients</h2>
           <AssignedPersonGrid
             people={people}
             emptyIcon={<Users className="h-8 w-8 text-[var(--glass-text-dim)]" />}

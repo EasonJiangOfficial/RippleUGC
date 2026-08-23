@@ -72,7 +72,7 @@ export function EscrowAutoTopupCard({ config, onSave }: EscrowAutoTopupCardProps
           disabled={saving}
           className={cn(
             "relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50",
-            enabled ? "bg-blue-600" : "bg-black/10 dark:bg-white/10",
+            enabled ? "bg-[var(--color-primary)]" : "bg-[var(--surface-hover)]",
           )}
         >
           <span

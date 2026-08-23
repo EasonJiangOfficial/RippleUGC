@@ -287,7 +287,12 @@ export function DiscordConnectionCardView({
         ) : status?.configured === false ? (
           <div
             data-testid="discord-not-configured"
-            className="rounded-lg border border-themed bg-[var(--surface-secondary)] p-3.5 shadow-[inset_2px_0_0_var(--color-danger)]"
+            /* Neutral left rule, not red. Nothing has failed here and the
+               copy says so in as many words ("You did nothing wrong") — this
+               is the site telling the creator a feature is not switched on
+               yet. Red for reassurance is backwards, and every false red
+               spends the credibility the real ones need. */
+            className="rounded-lg border border-themed bg-[var(--surface-secondary)] p-3.5 shadow-[inset_2px_0_0_var(--border-strong)]"
           >
             <p className="text-sm font-medium text-themed">
               Discord connecting is not switched on yet

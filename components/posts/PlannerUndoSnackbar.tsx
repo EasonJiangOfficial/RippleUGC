@@ -237,7 +237,7 @@ export function PlannerUndoSnackbar({
               data-state={item.phase}
               aria-hidden={item.phase === "leaving" ? true : undefined}
               className={cn(
-                "flex items-center gap-3 rounded-xl border border-themed bg-white dark:bg-white/[0.08] shadow-2xl px-3 py-2.5",
+                "flex items-center gap-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] overlay-shadow px-3 py-2",
                 "transition-[transform,opacity] duration-200 ease-out motion-reduce:transition-none",
                 item.phase === "leaving" && "pointer-events-none",
                 item.phase === "visible" ? "translate-y-0 opacity-100" : "translate-y-6 opacity-0",
@@ -251,7 +251,7 @@ export function PlannerUndoSnackbar({
                 type="button"
                 aria-label={`Undo delete of ${item.title}`}
                 onClick={() => onUndo(item.id)}
-                className="shrink-0 rounded-md p-1.5 text-themed-dim hover:bg-blue-600/10 hover:text-blue-600 dark:hover:text-blue-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 transition-colors"
+                className="shrink-0 rounded-md p-1.5 text-themed-dim hover:bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] hover:text-[var(--link)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] transition-colors"
               >
                 <Undo2 className="h-4 w-4" />
               </button>

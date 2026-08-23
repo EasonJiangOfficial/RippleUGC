@@ -141,8 +141,8 @@ export function ApprovalModeCard() {
 
   return (
     <GlassCard>
-      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-        <ShieldCheck className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
+      <div className="flex items-start gap-2.5 mb-6 pb-4 border-b border-themed">
+        <ShieldCheck className="h-5 w-5 text-[var(--color-success)]" />
         <h2 className="text-base font-semibold text-themed">Post Approval</h2>
       </div>
 
@@ -174,7 +174,7 @@ export function ApprovalModeCard() {
                     onClick={() => setMode(opt.value)}
                     className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-medium transition-colors ${
                       active
-                        ? "border-blue-500/60 bg-blue-500/15 text-blue-700 dark:text-blue-300"
+                        ? "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]"
                         : "border-themed text-themed-muted hover:text-themed hover:bg-themed-hover"
                     }`}
                   >

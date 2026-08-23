@@ -104,7 +104,7 @@ export function InspirationThumb({
           // loading tile still looked like an empty one. The explicit skeleton
           // fill plus `animate-pulse` is what actually makes "loading" read as
           // loading in BOTH themes; the sweep stays for continuity.
-          className="skeleton-shimmer absolute inset-0 h-full w-full animate-pulse bg-neutral-200 dark:bg-neutral-800"
+          className="skeleton-shimmer absolute inset-0 h-full w-full animate-pulse bg-[var(--surface-hover)]"
         />
       ) : null}
 

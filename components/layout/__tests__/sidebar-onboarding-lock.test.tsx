@@ -151,7 +151,7 @@ beforeEach(() => {
 describe("Sidebar · onboarding-locked items are RENDERED, not absent", () => {
   it.each([
     ["Finances", "/finances", "accounts" as const, "Locked — Connect your accounts to unlock"],
-    ["Analytics", "/dashboard", "plan" as const, "Locked — Plan your first week to unlock"],
+    ["Dashboard", "/dashboard", "plan" as const, "Locked — Plan your first week to unlock"],
   ])("%s is present, greyed, and href-neutralized when %s is incomplete", (name, href, stepId, reason) => {
     stubRoadmap(buildSteps({ [stepId]: { completed: false, skipped: false } }));
     render(<SidebarContent />);
@@ -190,7 +190,7 @@ describe("Sidebar · clicking a locked item never navigates", () => {
     const onNavigate = vi.fn();
     render(<SidebarContent onNavigate={onNavigate} />);
 
-    const link = screen.getByRole("link", { name: /analytics/i });
+    const link = screen.getByRole("link", { name: /dashboard/i });
     const notPrevented = fireEvent.click(link);
     expect(notPrevented).toBe(false);
     expect(onNavigate).not.toHaveBeenCalled();
@@ -243,7 +243,7 @@ describe("Sidebar · unlocked states render a normal link", () => {
     stubRoadmap(buildSteps({ plan: { completed: true, skipped: false } }));
     render(<SidebarContent />);
 
-    const link = screen.getByRole("link", { name: "Analytics" });
+    const link = screen.getByRole("link", { name: "Dashboard" });
     expect(link.getAttribute("href")).toBe("/dashboard");
     expect(link.getAttribute("aria-disabled")).toBeNull();
     expect(link.getAttribute("title")).toBeNull();

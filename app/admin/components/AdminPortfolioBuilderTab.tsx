@@ -44,7 +44,7 @@ export default function AdminPortfolioBuilderTab() {
               onClick={() => setSection(s.id)}
               className={`flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-medium transition-all ${
                 section === s.id
-                  ? "bg-blue-600/20 text-blue-400"
+                  ? "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]"
                   : "text-themed-muted hover:text-themed"
               }`}
             >

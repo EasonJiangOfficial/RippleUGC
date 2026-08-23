@@ -76,7 +76,7 @@ export function WorkspaceTrendChart({
   return (
     <section className="surface-card p-5">
       <div className="mb-4">
-        <h2 className="text-heading-3 text-themed">{label}</h2>
+        <h2 className="text-body-sm text-themed">{label}</h2>
         {subtitle && (
           <p className="mt-1 font-mono text-micro uppercase text-themed-muted">
             {subtitle}

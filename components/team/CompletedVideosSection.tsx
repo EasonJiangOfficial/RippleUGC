@@ -46,7 +46,7 @@ export interface CompletedVideosSectionProps {
 export function CompletedVideosSection({ posts, onSelect }: CompletedVideosSectionProps) {
   return (
     <div className="space-y-4">
-      <h2 className="text-lg font-semibold text-themed">Completed videos</h2>
+      <h2 className="text-body-sm text-themed">Completed videos</h2>
       {posts.length === 0 ? (
         <GlassCard className="py-10 text-center text-sm text-[var(--glass-text-muted)]">
           No completed videos in this period yet.
@@ -61,7 +61,7 @@ export function CompletedVideosSection({ posts, onSelect }: CompletedVideosSecti
             const rounds = cp.editRevisionCount ?? 0;
             const inner = (
               <div className="flex w-full items-start gap-3 text-left">
-                <div className="h-12 w-12 shrink-0 overflow-hidden rounded-md bg-black/5">
+                <div className="h-12 w-12 shrink-0 overflow-hidden rounded-md bg-[var(--surface-hover)]">
                   {cp.video?.id ? (
                     <VideoThumbnail
                       videoId={cp.video.id}
@@ -100,7 +100,7 @@ export function CompletedVideosSection({ posts, onSelect }: CompletedVideosSecti
                 type="button"
                 onClick={() => onSelect(clickablePost)}
                 data-testid="completed-post-row"
-                className="block w-full rounded-lg border border-transparent bg-[var(--surface-secondary)] p-3 transition hover:border-[var(--color-primary)]/40 hover:bg-black/[0.03] dark:hover:bg-white/[0.06]"
+                className="block w-full rounded-lg border border-transparent bg-[var(--surface-secondary)] p-3 transition hover:border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] hover:bg-[var(--surface-hover)]"
               >
                 {inner}
               </button>

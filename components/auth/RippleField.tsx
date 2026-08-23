@@ -34,7 +34,30 @@ const PIXEL = 8;
 const GAP = 1;
 const MAX_DROPS = 14;
 const POINTER_THROTTLE_MS = 160;
-const FIELD_BG = "#ffffff";
+/**
+ * The field ground. Was a hardcoded `#ffffff`, which painted a WHITE panel
+ * beside the dark auth column in the dark theme — the one surface in the app
+ * that did not flip. Read from the token instead, next to `--color-primary`,
+ * which this file already reads the same way.
+ *
+ * ponytail: read once per resize, not per frame (getComputedStyle in a
+ * requestAnimationFrame loop is a layout read every 16ms). Re-read is driven by
+ * a MutationObserver on the `<html>` class list instead. That is not a
+ * convenience for a theme toggle — it is the correctness fix for a MOUNT RACE:
+ * ThemeProvider adds the `dark` class in its own effect, which lands AFTER this
+ * canvas mounts, so a single read at mount returned the LIGHT `--surface`
+ * (#f8f9fa) and painted a white slab beside the dark auth form forever. Any
+ * later class change (theme flip) repaints through the same path.
+ */
+const FIELD_BG_FALLBACK = "#ffffff";
+
+function readFieldBg(): string {
+  return (
+    getComputedStyle(document.documentElement)
+      .getPropertyValue("--surface")
+      .trim() || FIELD_BG_FALLBACK
+  );
+}
 /** A crest below this height is invisible — the fade-out death threshold. */
 const MIN_VISIBLE = 0.012;
 const HEIGHT_GAIN = 0.6;
@@ -110,10 +133,12 @@ export function RippleField({ className }: { className?: string }) {
     let cols = 0;
     let rows = 0;
     let rippleRgb = readRippleRgb();
+    let fieldBg = readFieldBg();
     let height: Float32Array = new Float32Array(0);
 
     const resize = () => {
       rippleRgb = readRippleRgb();
+      fieldBg = readFieldBg();
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       w = canvas.clientWidth;
       h = canvas.clientHeight;
@@ -170,7 +195,7 @@ export function RippleField({ className }: { className?: string }) {
     };
 
     const drawBackground = () => {
-      c.fillStyle = FIELD_BG;
+      c.fillStyle = fieldBg;
       c.fillRect(0, 0, w, h);
     };
 
@@ -221,7 +246,15 @@ export function RippleField({ className }: { className?: string }) {
       };
       paintStatic();
       window.addEventListener("resize", paintStatic);
-      return () => window.removeEventListener("resize", paintStatic);
+      const themeObserver = new MutationObserver(paintStatic);
+      themeObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["class"],
+      });
+      return () => {
+        themeObserver.disconnect();
+        window.removeEventListener("resize", paintStatic);
+      };
     }
 
     const drops: Drop[] = [];
@@ -319,8 +352,21 @@ export function RippleField({ className }: { className?: string }) {
 
     window.addEventListener("resize", resize);
 
+    // The theme class lands on <html> after this canvas mounts; re-read the
+    // tokens whenever it changes so the next frame paints the right ground.
+    const readTheme = () => {
+      rippleRgb = readRippleRgb();
+      fieldBg = readFieldBg();
+    };
+    const themeObserver = new MutationObserver(readTheme);
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+
     return () => {
       running = false;
+      themeObserver.disconnect();
       cancelAnimationFrame(raf);
       window.clearTimeout(spawnTimer);
       canvas.removeEventListener("pointermove", onPointerMove);
@@ -332,8 +378,7 @@ export function RippleField({ className }: { className?: string }) {
 
   return (
     <div
-      className="relative h-full w-full overflow-hidden"
-      style={{ backgroundColor: FIELD_BG }}
+      className="relative h-full w-full overflow-hidden bg-[var(--surface)]"
     >
       <canvas
         ref={canvasRef}
