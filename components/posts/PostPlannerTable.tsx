@@ -2196,14 +2196,14 @@ export function PostPlannerTable({
             the width race against the view switch and the two selects and
             collapsed to zero — an invisible search box, not a narrow one. */}
         <div className="relative order-last w-full min-w-0 sm:order-none sm:w-auto sm:flex-1 sm:max-w-xs">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-themed-dim" />
+          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-themed-dim" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search posts…"
             aria-label="Search posts or brands"
-            className="w-full pl-9 pr-3 py-2 rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] transition-all"
+            className="w-full min-h-11 sm:min-h-0 pl-8 pr-2.5 py-1.5 rounded-md bg-[var(--input-bg)] border border-[var(--input-border)] text-[13px] text-themed placeholder:text-themed-dim focus:outline-none focus:border-[var(--color-primary)] focus:ring-1 focus:ring-[var(--color-primary)] transition-colors"
           />
         </div>
         {/* ── Group & sort & view: ONE compact custom menu, not two native
@@ -2575,13 +2575,13 @@ function DateSection({
         >
           <ChevronRight className="w-3.5 h-3.5" />
         </motion.span>
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-themed-muted">
+        <span className="text-[11px] font-medium uppercase tracking-wider text-themed-muted">
           {section.label}
         </span>
         <span className="text-[11px] tabular-nums text-themed-dim">
           {section.totalPosts}
         </span>
-        <div className="flex-1 h-px bg-black/5 dark:bg-white/10 ml-1" />
+        <div className="flex-1 h-px bg-[var(--glass-border)] ml-1" />
         {!expanded && (
           <span className="text-[11px] font-medium text-themed-dim group-hover:text-themed-muted">
             Expand
@@ -2599,7 +2599,7 @@ function DateSection({
             transition={{ duration: 0.18, ease: "easeOut" }}
             className="overflow-hidden"
           >
-            <div className="pl-5 pb-2 space-y-2">
+            <div className="pl-5 pb-1">
               <SortableContext
                 items={sortableIds as string[]}
                 strategy={verticalListSortingStrategy}
@@ -2783,7 +2783,7 @@ function BrandTable({
                       onToggleShowAll();
                     }}
                     aria-expanded={isShowAllProp}
-                    className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs text-themed-dim hover:text-[var(--link)] hover:bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] transition-colors rounded-xl border border-dashed border-themed/60"
+                    className="w-full flex min-h-11 sm:min-h-0 items-center justify-center gap-1.5 px-2.5 py-1.5 text-[12px] text-themed-dim hover:text-[var(--link)] hover:bg-[var(--surface-hover)] transition-colors rounded-md"
                   >
                     {isShowAllProp
                       ? "Show less"
@@ -2798,7 +2798,7 @@ function BrandTable({
                   e.stopPropagation();
                   onNewInBrand(seedCampaignId, phase);
                 }}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2.5 text-xs text-themed-dim hover:text-[var(--link)] hover:bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] transition-colors rounded-xl border border-dashed border-themed"
+                className="w-full flex min-h-11 sm:min-h-0 items-center justify-center gap-1.5 px-2.5 py-1.5 text-[12px] text-themed-dim hover:text-[var(--link)] hover:bg-[var(--surface-hover)] transition-colors rounded-md"
               >
                 <Plus className="w-3.5 h-3.5" />
                 New page
@@ -2997,12 +2997,11 @@ function Row({
       data-testid="planner-row"
       onClick={onClick}
       {...rowDragProps}
-      className={`group relative grid grid-cols-[44px_minmax(0,1fr)_auto] gap-x-3 gap-y-2 sm:grid-cols-[44px_minmax(0,3fr)_minmax(110px,1fr)_minmax(130px,165px)] sm:gap-3 px-3 py-3 text-xs items-center rounded-xl transition-all ${
+      className={`group relative grid grid-cols-[28px_minmax(0,1fr)_auto] gap-x-2.5 gap-y-1 sm:grid-cols-[28px_minmax(0,3fr)_minmax(110px,1fr)_minmax(130px,165px)] sm:gap-3 px-2.5 py-2 text-xs items-center transition-colors border-b ${
         isPlaceholder
-          ? "border border-dashed border-themed/60 bg-transparent hover:bg-[var(--surface-hover)] opacity-70 hover:opacity-100 cursor-pointer"
-          : `border border-themed bg-white dark:bg-white/[0.04] hover:shadow-md hover:bg-[var(--surface-hover)] hover:border-themed ${dragEnabled ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`
-      } ${isDragging ? "shadow-2xl" : ""}`}
-      style={{ borderLeft: `3px ${isPlaceholder ? "dashed" : "solid"} ${brandColor}` }}
+          ? "border-dashed border-themed bg-transparent text-themed-muted hover:bg-[var(--surface-hover)] cursor-pointer"
+          : `border-themed bg-[var(--surface)] hover:bg-[var(--surface-hover)] ${dragEnabled ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`
+      } ${isDragging ? "overlay-shadow rounded-md border-b-0" : ""}`}
     >
       {/* Drag-handle visual cue. The actual drag listeners live on the
           row container (above) — this icon is a discoverability + keyboard
@@ -3040,7 +3039,7 @@ function Row({
           <X className="w-3.5 h-3.5" />
         </button>
       )}
-      <div className="row-span-2 sm:row-span-1 w-11 h-11 rounded-lg overflow-hidden bg-black/5 dark:bg-white/10 flex items-center justify-center shrink-0">
+      <div className="row-span-2 sm:row-span-1 w-7 h-7 rounded overflow-hidden bg-[var(--surface-hover)] flex items-center justify-center shrink-0">
         {post.video?.id ? (
           // Uses the stored JPEG when present; otherwise lazily captures the
           // first frame from the video stream and caches it server-side.
@@ -3051,7 +3050,7 @@ function Row({
             preloadedUrl={thumb ?? undefined}
           />
         ) : (
-          <ImageIcon className="w-4 h-4 text-themed-dim" />
+          <ImageIcon className="w-3.5 h-3.5 text-themed-dim" />
         )}
       </div>
 

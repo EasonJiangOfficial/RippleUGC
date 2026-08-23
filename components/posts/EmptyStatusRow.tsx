@@ -90,10 +90,15 @@ export function EmptyStatusRow({
           ? `empty-phase-row-${testKey}`
           : `add-post-footer-${testKey}`
       }
+      /* An EMPTY section has nothing to look at, so the control has to hold
+         the space and keeps its dashed frame. A section that already has rows
+         does not: the footer variant is one quiet line under a list that is
+         already framed by its own hairlines, and six dashed rectangles on a
+         six-group board were the loudest thing on the planner. */
       className={`${
         variant === "empty"
-          ? "w-full flex items-center gap-2 px-3 py-3 text-xs text-themed-dim hover:text-[var(--link)] hover:bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] transition-colors border border-dashed border-themed rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
-          : "w-full flex items-center gap-2 px-3 py-2 text-xs text-themed-dim hover:text-[var(--link)] hover:bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] transition-colors rounded-md border border-dashed border-themed/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+          ? "w-full flex min-h-11 items-center gap-2 px-2.5 py-2.5 text-[12px] text-themed-dim hover:text-[var(--link)] hover:bg-[var(--surface-hover)] transition-colors border border-dashed border-themed rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+          : "w-full flex min-h-11 sm:min-h-0 items-center gap-1.5 px-2.5 py-1.5 text-[12px] text-themed-dim hover:text-[var(--link)] hover:bg-[var(--surface-hover)] transition-colors rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
       }${isPending ? " opacity-60 cursor-wait" : ""}`}
     >
       <Plus className="w-3.5 h-3.5" />

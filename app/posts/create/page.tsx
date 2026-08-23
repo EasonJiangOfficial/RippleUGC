@@ -397,10 +397,10 @@ function AutoPosterPageInner() {
 
   return (
     <SendClipsAccessProvider>
-    <div className="max-w-7xl mx-auto space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+    <div className="max-w-7xl mx-auto space-y-4 animate-in fade-in slide-in-from-bottom-4 duration-500">
       {/* Header — a title, a quiet counter, one button. No subtitle. */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold text-themed">Auto Poster</h1>
+        <h1 className="text-[17px] font-medium tracking-[-0.012em] text-themed">Auto Poster</h1>
 
         {/* WRAPS. Adding the Drive button made this group 475px wide, which
             overflowed a 390px viewport and put the whole page into a sideways
@@ -425,7 +425,7 @@ function AutoPosterPageInner() {
                   Videos today
                 </span>
                 {nearLimit && (
-                  <div className="w-20 h-1 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+                  <div className="w-20 h-1 rounded-full bg-[var(--surface-hover)] overflow-hidden">
                     <div
                       className={`h-full rounded-full transition-all duration-300 ${
                         counter.barColor === "red" ? "bg-[var(--color-danger)]" : "bg-[var(--color-warning)]"
@@ -468,11 +468,11 @@ function AutoPosterPageInner() {
       {/* ─── Three tabs. Campaigns came back 2026-08-02 by owner request. ───
           It wraps at 390px rather than scrolling sideways, so nothing is
           reachable only by a horizontal drag. */}
-      <div className="sticky top-0 z-10 -mx-2 px-2 py-2 backdrop-blur-md bg-[var(--background)]/70 border-b border-themed">
+      <div className="sticky top-0 z-10 -mx-2 px-2 py-1.5 bg-[var(--background)] border-b border-themed">
         <div
           role="tablist"
           aria-label="Auto Poster"
-          className="flex flex-wrap items-center gap-1 surface-secondary border border-themed rounded-xl p-1 w-fit max-w-full"
+          className="flex flex-wrap items-center gap-0.5 w-fit max-w-full"
         >
           {([
             { key: "new" as const, label: "New video", icon: Plus },
@@ -486,15 +486,15 @@ function AutoPosterPageInner() {
                 role="tab"
                 type="button"
                 onClick={() => setActiveTab(key)}
-                className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all ${
+                className={`flex min-h-11 sm:min-h-0 items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[13px] font-medium transition-colors ${
                   isActive
-                    ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)] shadow-sm"
+                    ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
                     : "text-themed-muted hover:text-themed hover:bg-[var(--surface-hover)]"
                 }`}
                 aria-selected={isActive}
                 aria-pressed={isActive}
               >
-                <Icon className="w-4 h-4" />
+                <Icon className="w-3.5 h-3.5" />
                 {label}
               </button>
             );
@@ -508,11 +508,11 @@ function AutoPosterPageInner() {
       {showReconnectPrompt && (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-4 py-3"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-3 py-2"
         >
-          <p className="text-sm text-themed">
-            No connected account — your scheduled posts can&apos;t publish until
-            you reconnect one. Your posts are safe.
+          <p className="text-[13px] text-themed">
+            No connected account. Your scheduled posts can&apos;t publish until
+            you reconnect one, and your posts are safe.
           </p>
           <Button
             type="button"
@@ -530,11 +530,11 @@ function AutoPosterPageInner() {
       {setupUnknown && (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-4 py-3"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-3 py-2"
         >
-          <p className="text-sm text-themed">
+          <p className="text-[13px] text-themed">
             We couldn&apos;t load your campaigns and accounts. Your scheduled
-            posts are safe — this is just the setup check.
+            posts are safe. This is just the setup check.
           </p>
           <Button
             type="button"

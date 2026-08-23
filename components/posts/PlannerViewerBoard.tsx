@@ -233,7 +233,7 @@ function ViewerRow({
           onOpen(post);
         }
       }}
-      className="flex cursor-pointer flex-col gap-3 rounded-xl border border-themed bg-white p-3 text-left transition-colors hover:border-[var(--color-primary)]/40 hover:bg-black/[0.02] dark:bg-white/[0.04] dark:hover:bg-white/[0.06] sm:flex-row sm:items-start"
+      className="flex cursor-pointer flex-col gap-2.5 rounded-md border border-themed bg-[var(--surface)] p-2.5 text-left transition-colors hover:border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] hover:bg-[var(--surface-hover)] sm:flex-row sm:items-start"
       style={{ borderLeft: `3px solid ${brandColor}` }}
     >
       {/* Thumbnail — the creator's own uploaded video. */}

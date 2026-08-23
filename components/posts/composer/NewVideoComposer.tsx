@@ -1526,21 +1526,22 @@ export function NewVideoComposer({
   if (path === null && countFor !== null) {
     const many = countFor === "post";
     return (
-      <div className="mx-auto w-full max-w-2xl py-4 sm:py-8">
-        <div className="mb-5 flex items-center gap-3">
+      <div className="mx-auto w-full max-w-md py-4 sm:py-8">
+        <div className="mb-2.5 flex items-center gap-3">
           <button
             type="button"
             onClick={() => setCountFor(null)}
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-themed-muted transition-colors hover:bg-black/5 hover:text-themed dark:hover:bg-white/5"
+            className="inline-flex min-h-11 sm:min-h-0 items-center gap-1 rounded-md px-2 py-1 text-[12px] font-medium text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             Back
           </button>
         </div>
-        <h2 className="text-center text-lg font-semibold text-themed">
+        <div className="rounded-xl border border-themed bg-[var(--surface)] p-4">
+        <h2 className="text-[15px] font-medium text-themed">
           {many ? "How many are you posting?" : "How many are you planning?"}
         </h2>
-        <p className="mt-1 text-center text-sm text-themed-muted">
+        <p className="mt-0.5 text-[13px] text-themed-muted">
           {/* ⚠️ THE POST LINE SAYS "GO OUT", AND THAT IS NOT DECORATION. Both
               answers on this screen publish for real, so the sentence that sets
               expectations has to say so before someone commits ten. The Plan
@@ -1552,13 +1553,13 @@ export function NewVideoComposer({
         {/* The card NAMES are shared between the two count screens on purpose:
             these are the same two answers to the same question, and they live
             on different screens so no selector is ambiguous. */}
-        <div className="mt-6 grid gap-3 sm:mt-8 sm:grid-cols-2 sm:gap-4">
+        <div className="mt-3 grid gap-2">
           <PathCard
             icon={
               many ? (
-                <UploadCloud className="h-6 w-6" />
+                <UploadCloud className="h-4 w-4" />
               ) : (
-                <Clapperboard className="h-6 w-6" />
+                <Clapperboard className="h-4 w-4" />
               )
             }
             title="Just one"
@@ -1566,7 +1567,7 @@ export function NewVideoComposer({
             onClick={() => startPath(countFor, false)}
           />
           <PathCard
-            icon={<Layers className="h-6 w-6" />}
+            icon={<Layers className="h-4 w-4" />}
             title="Many at once"
             subtitle={
               many
@@ -1586,10 +1587,9 @@ export function NewVideoComposer({
               so it collides with no existing selector. */}
           {countFor === "plan" && (
             <PathCard
-              icon={<Film className="h-6 w-6" />}
+              icon={<Film className="h-4 w-4" />}
               title="Videos I already have"
               subtitle={`Stage up to ${MAX_BATCH_ITEMS} finished clips and spread them across your planner`}
-              className="sm:col-span-2"
               onClick={() => {
                 setCountFor(null);
                 setPlanBatch(true);
@@ -1609,38 +1609,41 @@ export function NewVideoComposer({
             into planner rows, which is what it does for everyone. Nothing is
             handed anywhere (`batchHandsOff` is false without an assignment),
             so there is no missing outcome left to explain. */}
+        </div>
       </div>
     );
   }
 
   if (path === null) {
     return (
-      <div className="mx-auto w-full max-w-2xl py-4 sm:py-8">
-        <h2 className="text-center text-lg font-semibold text-themed">
+      <div className="mx-auto w-full max-w-md py-4 sm:py-8">
+        <div className="rounded-xl border border-themed bg-[var(--surface)] p-4">
+        <h2 className="text-[15px] font-medium text-themed">
           What are you making?
         </h2>
-        <p className="mt-1 text-center text-sm text-themed-muted">
-          Pick one — you can change everything later.
+        <p className="mt-0.5 text-[13px] text-themed-muted">
+          Pick one. You can change everything later.
         </p>
-        <div className="mt-6 grid gap-3 sm:mt-8 sm:grid-cols-2 sm:gap-4">
+        <div className="mt-3 grid gap-2">
           {/* The Post path ends in a publish, so maintenance mode closes it.
               The Plan path stays open on purpose: planning is the thing the
               pause is designed to preserve. */}
           <PathCard
-            icon={<UploadCloud className="h-6 w-6" />}
+            icon={<UploadCloud className="h-4 w-4" />}
             title="Post"
             subtitle="I have the video"
             onClick={() => setCountFor("post")}
             disabled={postingPausedNow}
           />
           <PathCard
-            icon={<Clapperboard className="h-6 w-6" />}
+            icon={<Clapperboard className="h-4 w-4" />}
             title="Plan"
             subtitle="I need to plan it"
             onClick={() => setCountFor("plan")}
           />
         </div>
-        <PostingPausedNote className="mt-3 text-center" />
+        </div>
+        <PostingPausedNote className="mt-2.5 text-[12px]" />
       </div>
     );
   }
@@ -2200,13 +2203,15 @@ function PathCard({
       type="button"
       onClick={onClick}
       {...postingPausedControlProps(disabled)}
-      className={`${className} group flex flex-col items-center gap-2 rounded-2xl border border-themed bg-white px-6 py-8 text-center transition-all hover:-translate-y-0.5 hover:border-[var(--color-primary)] hover:shadow-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] disabled:cursor-not-allowed disabled:opacity-100 disabled:hover:translate-y-0 disabled:hover:border-themed disabled:hover:shadow-none disabled:!bg-neutral-100 disabled:!text-neutral-500 dark:bg-white/[0.04] dark:hover:bg-white/[0.07] dark:disabled:!bg-neutral-900 dark:disabled:!text-neutral-500 dark:disabled:!border-neutral-800`}
+      className={`${className} group flex w-full items-center gap-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] px-3 py-2.5 text-left transition-colors hover:border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] hover:bg-[var(--surface-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] disabled:cursor-not-allowed disabled:border-themed disabled:bg-[var(--field-disabled-bg)] disabled:hover:bg-[var(--field-disabled-bg)]`}
     >
-      <span className="text-themed-muted transition-colors group-hover:text-[var(--color-primary)]">
+      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--surface-hover)] text-themed-muted transition-colors group-hover:text-[var(--link)] group-disabled:text-[var(--text-faint)]">
         {icon}
       </span>
-      <span className="text-base font-semibold text-themed">{title}</span>
-      <span className="text-sm text-themed-muted">{subtitle}</span>
+      <span className="min-w-0">
+        <span className="block text-[13px] font-medium text-themed group-disabled:text-[var(--text-faint)]">{title}</span>
+        <span className="block text-[12px] leading-snug text-themed-muted group-disabled:text-[var(--text-faint)]">{subtitle}</span>
+      </span>
     </button>
   );
 }
