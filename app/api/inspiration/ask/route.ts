@@ -54,6 +54,7 @@ import { retrieveAskContext, type AskRetrievalContext } from "@/lib/inspiration/
 import {
   campaignNameTokens,
   matchAskCampaign,
+  matchAskNiche,
   type AskCampaignScope,
 } from "@/lib/inspiration/ask-intent";
 import { extractVideoUrls } from "@/lib/inspiration/ask-links";
@@ -287,14 +288,34 @@ export async function POST(req: NextRequest) {
             parsed.data.question,
             parsed.data.campaignId,
           );
-          const niche = parsed.data.nicheId
-            ? await prisma.niche.findUnique({
-                where: { id: parsed.data.nicheId },
-                select: { name: true },
-              })
-            : null;
+          // An explicit `nicheId` comes from the inspiration page's own filter
+          // UI and always wins. The agent panel posts free text with no ids at
+          // all, so *"pull 5 trending hooks from my finance niche"* used to
+          // reach retrieval with NO niche filter — silently, since nothing in
+          // the answer says which scope was applied. `matchAskNiche` recovers
+          // it from the prose exactly as `resolveAskCampaign` already does for
+          // campaigns. `Niche` is a global admin table (name unique, no
+          // owner), so reading the whole list here widens no tenancy.
+          // `nameTokens` is populated ONLY on the prose branch: an explicit
+          // `nicheId` from the filter UI consumed nothing out of the question,
+          // so there is nothing to keep out of keyword retrieval.
+          const niche: {
+            id: string;
+            name: string;
+            nameTokens: readonly string[];
+          } | null = parsed.data.nicheId
+            ? await prisma.niche
+                .findUnique({
+                  where: { id: parsed.data.nicheId },
+                  select: { id: true, name: true },
+                })
+                .then((n) => (n ? { ...n, nameTokens: [] } : null))
+            : matchAskNiche(
+                parsed.data.question,
+                await prisma.niche.findMany({ select: { id: true, name: true } }),
+              );
           return retrieveAskContext(parsed.data.question, {
-            nicheId: parsed.data.nicheId,
+            nicheId: niche?.id ?? parsed.data.nicheId,
             campaignIds: campaign?.ids,
             campaignName: campaign?.name ?? null,
             nicheName: niche?.name ?? null,
@@ -302,7 +323,12 @@ export async function POST(req: NextRequest) {
             // it must never re-enter retrieval as an ILIKE predicate. Leaving
             // "phrasly" in is what zeroed the format retrieval and produced
             // the Phrasly.AI web answer (2026-07-31 owner report).
-            consumedTokens: campaign?.nameTokens,
+            // A name that resolved to a campaign OR a niche is a SCOPE, not a
+            // keyword — see the 2026-07-31 report above. Both are consumed.
+            consumedTokens: [
+              ...(campaign?.nameTokens ?? []),
+              ...(niche?.nameTokens ?? []),
+            ],
           });
         })();
 
