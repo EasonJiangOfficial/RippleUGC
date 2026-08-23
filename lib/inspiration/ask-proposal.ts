@@ -161,11 +161,42 @@ export interface AskProposalItem {
   hasScript: boolean;
 }
 
-export interface AskProposal {
+/**
+ * One row the agent offers to UN-PLAN.
+ *
+ * ⛔ `postId` IS SERVER-RESOLVED, ALWAYS. The model names a POSITION in the
+ * `[Planner row n]` block the worker printed from its own query
+ * (lib/inspiration/ask-planner-rows.ts); the worker maps that position to an
+ * id it already held. No id-shaped field is ever read off model JSON, which is
+ * the same argument the `[n]` citation indices make on the add path.
+ */
+export interface AskRemovalItem {
+  /** The `ScheduledPost.id`, resolved server-side. Never model input. */
+  postId: string;
+  /** The instant the row is currently scheduled for. ISO. */
+  scheduledAt: string;
+  /** The row's own caption, truncated, for the card. Never model-written. */
+  label: string;
+  /** Whether the row currently carries a reference video. */
+  hasReference: boolean;
+  /**
+   * `delete` removes the whole row; `detach` drops only its reference video
+   * and leaves the row. Both go through doors that already exist — see
+   * components/inspiration/AskProposalCard.tsx.
+   */
+  action: "delete" | "detach";
+}
+
+interface AskProposalCommon {
   id: string;
   userId: string;
   /** ISO timestamp the proposal was minted. */
   createdAt: string;
+}
+
+/** The ADD proposal — rows to create. Unchanged from #1431 apart from `kind`. */
+export interface AskAddProposal extends AskProposalCommon {
+  kind: "add";
   /** UGC deal the rows are planned under, or null for none. */
   campaignId: string | null;
   /**
@@ -176,6 +207,22 @@ export interface AskProposal {
   batchRunId: string;
   items: AskProposalItem[];
 }
+
+/**
+ * The REMOVE proposal — rows to un-plan.
+ *
+ * ⛳ CARRIES NO `batchRunId`, AND THAT IS NOT AN OVERSIGHT. A unique index
+ * stops a second press from MINTING a duplicate. There is no duplicate to
+ * mint here: `DELETE /api/posts/[id]` answers 404 for a row already gone and
+ * the detach is an update to nulls, so removal is idempotent by nature. Adding
+ * an identity would be machinery guarding a race that cannot happen.
+ */
+export interface AskRemovalProposal extends AskProposalCommon {
+  kind: "remove";
+  items: AskRemovalItem[];
+}
+
+export type AskProposal = AskAddProposal | AskRemovalProposal;
 
 export type AskProposalLookup =
   /** Missing, expired, unreadable, or owned by someone else. See the docblock. */
@@ -273,7 +320,8 @@ export async function createAskProposal(input: {
     input.perDay ?? 1,
     input.now ?? new Date(),
   );
-  const proposal: AskProposal = {
+  const proposal: AskAddProposal = {
+    kind: "add",
     id: proposalId,
     userId: input.userId,
     createdAt: (input.now ?? new Date()).toISOString(),
@@ -315,22 +363,80 @@ export async function readAskProposal(
   try {
     const raw = await sharedRedis().get(key(proposalId));
     if (!raw) return { status: "expired" };
-    let parsed: AskProposal;
+    // Read LOOSE, narrow deliberately: the blob is whatever a previous deploy
+    // wrote, so it is untrusted shape until the checks below have run.
+    let parsed: Record<string, unknown> | null;
     try {
-      parsed = JSON.parse(raw) as AskProposal;
+      parsed = JSON.parse(raw) as Record<string, unknown>;
     } catch {
       return { status: "expired" };
     }
     // Wrong owner answers exactly like "gone" — see the module docblock.
     if (!parsed || parsed.userId !== userId) return { status: "expired" };
-    // A blob without the idempotency key predates this field and cannot be
-    // confirmed safely. Treated as gone rather than confirmed without one.
-    if (!parsed.batchRunId || !Array.isArray(parsed.items)) {
-      return { status: "expired" };
+    if (!Array.isArray(parsed.items)) return { status: "expired" };
+
+    // ⛳ A BLOB WITH NO `kind` IS AN ADD. Blobs written by the deploy before
+    // this one carry no discriminator, and a card that blanks mid-deploy is a
+    // creator who thinks the feature broke. The store is a one-hour cache, so
+    // this is one release of tolerance, not a permanent branch.
+    if (parsed.kind === "remove") {
+      return {
+        status: "pending",
+        proposal: parsed as unknown as AskRemovalProposal,
+      };
     }
-    return { status: "pending", proposal: parsed };
+    // The idempotency key is required on the ADD path ONLY: a blob without it
+    // predates that field and cannot be confirmed safely. Removals never carry
+    // one — see AskRemovalProposal.
+    if (!parsed.batchRunId) return { status: "expired" };
+    return {
+      status: "pending",
+      proposal: { ...(parsed as unknown as AskAddProposal), kind: "add" },
+    };
   } catch (err) {
     console.error("[ask-proposal] Redis error on read, failing CLOSED:", err);
     return { status: "expired" };
   }
+}
+
+/**
+ * Store a REMOVAL proposal and return its opaque id.
+ *
+ * Same key namespace, same TTL, same failure semantics as
+ * {@link createAskProposal} — the two differ only in what the blob carries.
+ * `items` arrive already resolved to `postId`s by the worker; nothing here is
+ * read off model JSON.
+ */
+export async function createAskRemovalProposal(input: {
+  userId: string;
+  items: AskRemovalItem[];
+  /** Injected only by tests to pin `createdAt`. */
+  now?: Date;
+}): Promise<AskProposalCreate> {
+  if (input.items.length === 0) return { ok: false, reason: "empty" };
+  if (input.items.length > MAX_ASK_PROPOSAL_ROWS) {
+    return { ok: false, reason: "too_many" };
+  }
+
+  const proposalId = randomUUID();
+  const proposal: AskRemovalProposal = {
+    kind: "remove",
+    id: proposalId,
+    userId: input.userId,
+    createdAt: (input.now ?? new Date()).toISOString(),
+    items: input.items,
+  };
+
+  try {
+    await sharedRedis().set(
+      key(proposalId),
+      JSON.stringify(proposal),
+      "EX",
+      ASK_PROPOSAL_TTL_SECONDS,
+    );
+  } catch (err) {
+    console.error("[ask-proposal] Redis error on create (removal):", err);
+    return { ok: false, reason: "unavailable" };
+  }
+  return { ok: true, proposalId };
 }

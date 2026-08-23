@@ -67,10 +67,17 @@ import {
 } from "@/lib/inspiration/ask";
 import {
   createAskProposal,
+  createAskRemovalProposal,
   MAX_ASK_PROPOSAL_ROWS,
   MAX_ASK_PROPOSAL_PER_DAY,
   type AskProposalReferenceType,
+  type AskRemovalItem,
 } from "@/lib/inspiration/ask-proposal";
+import {
+  listRemovableRows,
+  formatPlannerRowsNote,
+  type RemovablePlannerRow,
+} from "@/lib/inspiration/ask-planner-rows";
 import { formatAskProposalMarker } from "@/lib/inspiration/ask-intent";
 import {
   resolveUserVideoLinks,
@@ -652,6 +659,12 @@ interface ProposeToolContext {
   citations: AskCitation[];
   /** The pasted videos printed as [Provided video 1..N] — by `linkRefs`. */
   links: UserVideoItem[];
+  /**
+   * The creator's own removable planner rows, printed as [Planner row 1..N] —
+   * addressed by `removeRefs` / `detachRefs`. Built by
+   * {@link listRemovableRows}, which is the ONLY place the removal line lives.
+   */
+  plannerRows: RemovablePlannerRow[];
 }
 
 /**
@@ -918,14 +931,217 @@ export async function executeProposeTool(
   };
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// unplan_planner_rows — the agent's SECOND write-shaped tool: "get rid of some"
+// ═══════════════════════════════════════════════════════════════════════════
+
+const UNPLAN_TOOL_NAME = "unplan_planner_rows";
+
+/**
+ * ⛳ SAME SAFETY ARGUMENT AS `propose_planner_rows`, AIMED THE OTHER WAY.
+ *
+ * `removeRefs` and `detachRefs` are INDICES into the `[Planner row n]` block
+ * the worker printed from its OWN query (lib/inspiration/ask-planner-rows.ts).
+ * The model never sees a `ScheduledPost.id` and has no field to put one in. An
+ * index outside the printed set is not "a row we cannot find" — it is proof the
+ * model went outside its evidence, and the whole call is REFUSED.
+ *
+ * The printed set already excludes every row with footage, every published or
+ * in-flight row, every past row and every row out at an editor. So the worst a
+ * perfectly-adversarial model can do with this tool is offer the creator a card
+ * proposing to un-plan their own empty future rows, which the creator then has
+ * to press.
+ */
+const UNPLAN_PLANNER_ROWS_TOOL: Record<string, unknown> = {
+  type: "function",
+  name: UNPLAN_TOOL_NAME,
+  description:
+    "Propose removing planner rows the creator no longer wants, or taking the " +
+    "reference video off a row while keeping the row. Call this ONCE, and only " +
+    "when the creator asked you to remove, clear, delete or tidy planner rows. " +
+    "NOTHING IS DELETED by calling it: the creator sees a card listing the rows " +
+    "and must press the button. Name rows ONLY by their number from the " +
+    "[Planner row n] list you were given — you cannot touch anything that is " +
+    "not on that list, and that list already excludes rows with footage, " +
+    "published rows, past rows and rows out at an editor.",
+  parameters: {
+    type: "object",
+    properties: {
+      removeRefs: {
+        type: "array",
+        items: { type: "integer" },
+        description:
+          "The [Planner row n] numbers to remove entirely, e.g. [1, 3].",
+      },
+      detachRefs: {
+        type: "array",
+        items: { type: "integer" },
+        description:
+          "The [Planner row n] numbers to keep, but with their reference video " +
+          "taken off.",
+      },
+    },
+    required: [],
+    additionalProperties: false,
+  },
+};
+
+/** What the unplan tool hands back to the model, verbatim. */
+type UnplanToolResult =
+  | { ok: true; proposalId: string; rowCount: number; note: string }
+  | { ok: false; error: string; detail: string };
+
+/**
+ * Turn one `unplan_planner_rows` call into a stored removal proposal.
+ *
+ * ⛔ REFUSES WHOLE, NEVER DROPS — the same rule `executeProposeTool` follows,
+ * for the same reason: a card that does not match what the answer said is worse
+ * than no card. The ONE exception is the re-check at the bottom, where a row
+ * that stopped being removable DURING the round trip is dropped rather than
+ * refusing the other nineteen; that window is a full LLM call wide and the
+ * creator did nothing wrong.
+ */
+export async function executeUnplanTool(
+  rawArgs: string,
+  ctx: ProposeToolContext,
+): Promise<UnplanToolResult> {
+  let args: Record<string, unknown>;
+  try {
+    args = JSON.parse(rawArgs) as Record<string, unknown>;
+  } catch {
+    return {
+      ok: false,
+      error: "bad_arguments",
+      detail: "Arguments were not valid JSON.",
+    };
+  }
+
+  // `parseProposeRefs` is REUSED, not re-written: "3" is not 3 and 3.5 is not 3
+  // on this path for exactly the same reason it is not on the add path.
+  const parsedRemove = parseProposeRefs(args.removeRefs, "removeRefs");
+  if (!parsedRemove.ok) {
+    return { ok: false, error: "bad_refs", detail: parsedRemove.detail };
+  }
+  const parsedDetach = parseProposeRefs(args.detachRefs, "detachRefs");
+  if (!parsedDetach.ok) {
+    return { ok: false, error: "bad_refs", detail: parsedDetach.detail };
+  }
+  const removeRefs = parsedRemove.refs;
+  const detachRefs = parsedDetach.refs;
+
+  if (removeRefs.length + detachRefs.length === 0) {
+    return {
+      ok: false,
+      error: "bad_refs",
+      detail:
+        "You named no rows. Give `removeRefs` or `detachRefs` (numbers from " +
+        "the [Planner row n] list). Nothing was proposed.",
+    };
+  }
+
+  const total = ctx.plannerRows.length;
+  const bad = [...removeRefs, ...detachRefs].filter((r) => r < 1 || r > total);
+  if (bad.length > 0) {
+    return {
+      ok: false,
+      error: "unknown_refs",
+      detail:
+        `${bad.join(", ")} ${bad.length === 1 ? "is not" : "are not"} a ` +
+        `[Planner row n] you were given. There ${total === 1 ? "is" : "are"} ` +
+        `${total}. Nothing was proposed — you may only name rows from that list.`,
+    };
+  }
+
+  // A row cannot be both removed and stripped of its reference. Refused rather
+  // than resolved, because either resolution is a guess about what was meant.
+  const overlap = removeRefs.filter((r) => detachRefs.includes(r));
+  if (overlap.length > 0) {
+    return {
+      ok: false,
+      error: "bad_refs",
+      detail:
+        `Row ${overlap.join(", ")} is in both \`removeRefs\` and ` +
+        "`detachRefs`. A row cannot be removed and kept. Nothing was proposed.",
+    };
+  }
+
+  // ⛳ NO SEPARATE CAP CHECK, AND NONE IS POSSIBLE TO NEED. `listRemovableRows`
+  // never prints more than `MAX_ASK_PROPOSAL_ROWS` rows, `parseProposeRefs`
+  // dedupes, and every index must be inside that printed set — so naming a
+  // 21st row is already `unknown_refs` above. `createAskRemovalProposal`
+  // re-asserts the cap at the store, which is where a future caller would meet
+  // it. A third copy here would be a branch no input can reach.
+
+  const picked: Array<{ row: RemovablePlannerRow; action: "delete" | "detach" }> = [
+    ...removeRefs.map((r) => ({
+      row: ctx.plannerRows[r - 1]!,
+      action: "delete" as const,
+    })),
+    ...detachRefs.map((r) => ({
+      row: ctx.plannerRows[r - 1]!,
+      action: "detach" as const,
+    })),
+  ];
+
+  // ⛳ RE-ASKED AFTER THE ROUND TRIP. The list was built before an LLM call that
+  // can take a minute; a row published, filmed or handed to an editor since
+  // then must not reach the card. `listRemovableRows` is re-run rather than a
+  // bespoke query written, so there is still exactly one definition of the line.
+  const stillRemovable = new Set(
+    (await listRemovableRows(ctx.userId)).map((r) => r.id),
+  );
+  const survivors = picked.filter((p) => stillRemovable.has(p.row.id));
+  if (survivors.length === 0) {
+    return {
+      ok: false,
+      error: "gone",
+      detail:
+        "Those rows are no longer removable — they were filmed, published or " +
+        "sent to an editor since you were shown them. Nothing was proposed.",
+    };
+  }
+
+  const items: AskRemovalItem[] = survivors.map((p) => ({
+    postId: p.row.id,
+    scheduledAt: p.row.scheduledAt.toISOString(),
+    label: p.row.description.trim().replace(/\s+/g, " ").slice(0, 80),
+    hasReference: p.row.referenceVideoId !== null,
+    action: p.action,
+  }));
+
+  const created = await createAskRemovalProposal({ userId: ctx.userId, items });
+  if (!created.ok) {
+    return {
+      ok: false,
+      error: created.reason,
+      detail:
+        "The suggestion could not be stored. Tell the creator to try again in a moment.",
+    };
+  }
+
+  const dropped = picked.length - survivors.length;
+  return {
+    ok: true,
+    proposalId: created.proposalId,
+    rowCount: items.length,
+    note:
+      (dropped > 0
+        ? `${dropped} of the rows you named is no longer removable and was left out. Say so. `
+        : "") +
+      `Nothing has been removed yet: the creator now sees a card listing ${items.length} ` +
+      `${items.length === 1 ? "row" : "rows"} and must press the button. Tell them that plainly.`,
+  };
+}
+
 /**
  * The whole model conversation for one ask — AT MOST TWO HTTP calls, each
  * independently metered by {@link callAskLlm}.
  *
- * Round 1 gets the tools. If it comes back with a `propose_planner_rows` call
- * we execute it and run round 2 with the tool output — and WITHOUT the propose
- * tool, which is what makes "one extra round trip" a structural property rather
- * than a promise someone has to keep. A round-1 answer with no tool call
+ * Round 1 gets the tools. If it comes back with a write-shaped call —
+ * `propose_planner_rows` or `unplan_planner_rows` — we execute THE FIRST ONE
+ * and run round 2 with NEITHER on the table, which is what makes "one extra
+ * round trip" and "one write-shaped action per ask" structural properties
+ * rather than promises someone has to keep. A round-1 answer with no tool call
  * returns immediately and costs exactly what an ask cost before this existed.
  *
  * @returns the answer text and the stored proposal id, if any. The id is NOT
@@ -944,22 +1160,43 @@ async function runAskConversation(
 ): Promise<{ answer: string; proposalId: string | null }> {
   const webSearch: Array<Record<string, unknown>> =
     tier === "generative" ? [{ type: "web_search" }] : [];
+  // Each write-shaped tool is granted only when it has something to act ON.
+  // Handing the model a tool whose every call would be refused buys nothing but
+  // a wasted round trip — the rule `canPropose` already followed for the add
+  // tool, now applied per tool.
+  const writeTools: Array<Record<string, unknown>> = propose
+    ? [
+        ...(propose.citations.some((c) => c.kind === "video") ||
+        propose.links.length > 0
+          ? [PROPOSE_PLANNER_ROWS_TOOL]
+          : []),
+        ...(propose.plannerRows.length > 0 ? [UNPLAN_PLANNER_ROWS_TOOL] : []),
+      ]
+    : [];
   const round1 = await callAskLlm(
     systemPrompt,
     userPrompt,
     tier,
-    propose ? [...webSearch, PROPOSE_PLANNER_ROWS_TOOL] : webSearch,
+    [...webSearch, ...writeTools],
     userId,
     userPrompt.length,
   );
 
-  const call = round1.functionCalls.find((c) => c.name === PROPOSE_TOOL_NAME);
+  // ⛳ ONE WRITE-SHAPED CALL PER ASK. A model that emits both tools in one round
+  // gets the FIRST executed and the other ignored; round 2 is offered neither,
+  // so there is no second chance to run the one that was dropped.
+  const call = round1.functionCalls.find(
+    (c) => c.name === PROPOSE_TOOL_NAME || c.name === UNPLAN_TOOL_NAME,
+  );
   if (!propose || !call) {
     if (!round1.text) throw new Error("OpenAI Ask returned an empty answer");
     return { answer: round1.text, proposalId: null };
   }
 
-  const result = await executeProposeTool(call.args, propose);
+  const result =
+    call.name === UNPLAN_TOOL_NAME
+      ? await executeUnplanTool(call.args, propose)
+      : await executeProposeTool(call.args, propose);
   const output = JSON.stringify(result);
   const followUp: unknown[] = [
     { role: "user", content: userPrompt },
@@ -976,8 +1213,8 @@ async function runAskConversation(
     systemPrompt,
     followUp,
     tier,
-    // ⛳ NO PROPOSE TOOL. The cap on the loop is that the tool is not on the
-    // table a second time — not a counter someone can forget to check.
+    // ⛳ NO WRITE TOOLS. The cap on the loop is that neither is on the table a
+    // second time — not a counter someone can forget to check.
     webSearch,
     userId,
     userPrompt.length + output.length,
@@ -1203,11 +1440,25 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
     //    sets `corpusEmpty` when there are no links, and only sets `linkOnly`
     //    when there are), and it carries no `scopeNote` because there was no
     //    retrieval to scope.
+    /**
+     * ⛳ THE CREATOR'S OWN REMOVABLE PLANNER ROWS, fetched only when this ask is
+     * allowed to act. `canPropose` is set by `POST /api/inspiration/ask` behind
+     * `requireMaxUser()` (see the note below), so a question that may not act
+     * never runs this query at all.
+     *
+     * Threaded through `contextNote` rather than a new `buildAskUserPrompt`
+     * parameter: the note slot already exists, already renders as its own
+     * section, and every existing caller keeps its exact prompt shape.
+     */
+    const plannerRows =
+      job.data.canPropose === true ? await listRemovableRows(row.userId) : [];
+
     const contextNote =
       [
         context.scopeNote ?? undefined,
         linkOnly ? ASK_LINK_ONLY_NOTE : undefined,
         corpusEmpty ? ASK_EMPTY_CORPUS_NOTE : undefined,
+        formatPlannerRowsNote(plannerRows),
       ]
         .filter(Boolean)
         .join("\n\n") || undefined;
@@ -1230,9 +1481,11 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
      * widened here (there is no PRO/LITE tiering on main, and
      * `lib/plan-entitlement.ts` does not exist).
      *
-     * There must also be something proposable. An ask with no video citations
-     * and no pasted links has nothing to put on a card, and granting a tool
-     * whose every call would be refused only buys a wasted round trip.
+     * There must also be something to act ON. An ask with no video citations,
+     * no pasted links and no removable planner rows has nothing to put on a
+     * card. `runAskConversation` then decides which of the two write tools each
+     * has evidence for, so a creator with an empty planner still gets the add
+     * tool and one with nothing cited still gets the remove tool.
      */
     // `?? []` is not defensive noise: a LINK-ONLY ask skips retrieval outright
     // and a job enqueued by an older deploy can arrive without the key, and
@@ -1241,11 +1494,14 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
     const proposableCitations = askCitations.filter((c) => c.kind === "video");
     const propose =
       job.data.canPropose === true &&
-      (proposableCitations.length > 0 || videoResolution.items.length > 0)
+      (proposableCitations.length > 0 ||
+        videoResolution.items.length > 0 ||
+        plannerRows.length > 0)
         ? {
             userId: row.userId,
             citations: askCitations,
             links: videoResolution.items,
+            plannerRows,
           }
         : null;
 
