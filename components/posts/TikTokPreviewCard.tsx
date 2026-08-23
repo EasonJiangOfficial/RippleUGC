@@ -66,6 +66,9 @@ function StyledCaption({ text }: { text: string }) {
       {parts.map((part, i) => {
         if (part.startsWith("#") || part.startsWith("@")) {
           return (
+            /* TikTok's OWN caption-link blue. This card simulates TikTok's
+               chrome, so the colour is theirs, not the palette's, and a
+               token here would make the preview lie about what will ship. */
             <span key={i} className="text-[#0050f0] dark:text-[#4d8bff]">
               {part}
             </span>

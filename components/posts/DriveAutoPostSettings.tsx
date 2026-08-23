@@ -340,7 +340,7 @@ function FolderSearchPicker({
       />
       <ChevronDown className={`absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-themed-dim pointer-events-none transition-transform ${open ? "rotate-180" : ""}`} />
       {open && (
-        <div className="absolute z-20 mt-1 w-full max-h-48 overflow-y-auto rounded-xl border border-themed bg-white dark:bg-[var(--background)] shadow-lg">
+        <div className="absolute z-20 mt-1 w-full max-h-48 overflow-y-auto rounded-md border border-themed bg-[var(--glass-bg)] overlay-shadow">
           {filtered.length === 0 ? (
             <div className="px-4 py-3 text-xs text-themed-dim">No folders found</div>
           ) : (

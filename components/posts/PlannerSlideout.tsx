@@ -4827,7 +4827,7 @@ export function PlannerSlideout({
 
         {showRecordConfirm && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-            <div className="surface-card rounded-xl p-6 max-w-sm mx-4 shadow-xl">
+            <div className="surface-card rounded-xl p-5 max-w-sm mx-4 overlay-shadow">
               <h3 className="text-[15px] font-medium text-themed mb-2">Enable Warmup Recording?</h3>
               <p className="text-sm text-themed-muted mb-4">
                 This will record the warmup bot scrolling for this post. Recording is intended for testing purposes only and is not recommended for regular use as it increases server load and storage usage.

@@ -34,7 +34,7 @@ function fmtViews(n: number): string {
 export const CustomTooltip = ({ active, payload, label }: any) => {
   if (!active || !payload?.length) return null;
   return (
-    <div className="bg-[var(--surface)] border border-themed rounded-xl p-3 text-sm shadow-xl">
+    <div className="bg-[var(--surface)] border border-themed rounded-md p-2.5 text-[13px] overlay-shadow">
       <p className="text-themed-muted mb-2 text-xs">{label}</p>
       {payload.map((entry: any) => (
         <div key={entry.name} className="flex items-center gap-2">

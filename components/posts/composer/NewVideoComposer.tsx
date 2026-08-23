@@ -228,7 +228,7 @@ function PlatformGlyph({ platform }: { readonly platform: string }) {
     case "YOUTUBE":
       return <YouTubeIcon className={cls} />;
     case "FACEBOOK":
-      return <FacebookIcon className={`${cls} text-[#1877F2]`} />;
+      return <FacebookIcon className={`${cls} text-[var(--chart-facebook)]`} />;
     default:
       return <Film className={`${cls} text-themed-dim`} />;
   }

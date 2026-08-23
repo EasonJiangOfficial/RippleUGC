@@ -103,7 +103,7 @@ function ChartTooltip({
   if (!active || !payload?.length) return null;
   const t = payload[0]?.payload?.t;
   return (
-    <div className="bg-white/95 dark:bg-[var(--background)] border border-themed rounded-xl p-3 text-sm shadow-xl">
+    <div className="bg-[var(--surface)] border border-themed rounded-md p-2.5 text-[13px] overlay-shadow">
       {typeof t === "number" && (
         <p className="text-themed-muted mb-2 text-xs">
           {format(new Date(t), "MMM d, yyyy · h:mm a")}
