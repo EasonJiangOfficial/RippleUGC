@@ -1750,6 +1750,10 @@ export function PostPlannerTable({
           placeholderScheduledAt(args.date, 0, 1),
           -placeholderClickCounterRef.current,
           coerceCreativePhase(post.creativePhase),
+          // Opt IN — this is the only caller that does. Clicking a row opens
+          // that row; see `openAfterCreate`. Every ADD affordance leaves this
+          // alone and therefore stays closed.
+          true,
         ).finally(() => {
           pendingPlaceholderClicksRef.current.delete(post.id);
         });
@@ -1903,9 +1907,8 @@ export function PostPlannerTable({
    *      so the table reflects the click without waiting on the network.
    *   2. POST /api/posts/draft. On 201, reconcile temp→real id so the row
    *      is wired to the DB (no duplicate, no flicker).
-   *   3. Open the slideout in EDIT mode with the real post id, ready for
-   *      optional editing. Closing without changes keeps the row — it's
-   *      already in the DB.
+   *   3. Leave the slide-out SHUT. Adding a video creates a row and nothing
+   *      else (see `openAfterCreate`); only a row CLICK opens the panel.
    *   4. On error, roll back the optimistic row and toast the user.
    *
    * The two entry points (per-phase "+ Add" footer / placeholder, and
@@ -1924,18 +1927,28 @@ export function PostPlannerTable({
       /**
        * Open the slide-out on the new row once it has a real id?
        *
-       * TRUE for the click paths that mean "I want to work on a post now" — an
-       * empty date cell, the quick-add on a row. FALSE for the "Add row"
-       * button, because the owner's whole point there is BACK-TO-BACK adds
-       * (2026-08-10: "when u add a new ropw it shpuldnt trigger the slideout
-       * the user should be able to add new roles back to back"). A slide-out
-       * that steals focus after every click makes laying out a week a
-       * click-close-click-close chore.
+       * ⛔ **DEFAULTS TO `false`, AND ADDING A VIDEO MUST NEVER FLIP IT.**
        *
-       * Defaulted to true so every existing caller keeps its behaviour and only
-       * the Add-row path opts out.
+       * Owner, repeatedly — 2026-08-10 ("when u add a new ropw it shpuldnt
+       * trigger the slideout the user should be able to add new roles back to
+       * back") and again: *"I've told you this multiple times now but when a
+       * person adds a video to their planner, it should not automatically
+       * trigger the slide out"*. Creating the row is the whole of what an add
+       * button does; the creator stays where they are and opens the row
+       * themselves if they want it.
+       *
+       * THE DEFAULT IS THE FIX. It used to be `true`, which is why every
+       * add-a-video affordance except "Add a video" auto-opened: each new call
+       * site inherited the wrong behaviour by saying nothing. Now silence means
+       * "don't open", so a future add button cannot regress this by omission.
+       *
+       * The ONE caller that passes `true` is `handleRowClick`'s placeholder
+       * branch — and that is a ROW CLICK, not an add. The creator clicked a
+       * dashed template row that was already on screen; minting the real draft
+       * is an implementation detail of opening it, and swallowing the slide-out
+       * there would make clicking a row look broken.
        */
-      openAfterCreate = true,
+      openAfterCreate = false,
     ): Promise<void> => {
       // In-flight guard: a single + Add button is keyed by its
       // (campaignId, slotIndex) so the user can click into different
@@ -2037,15 +2050,10 @@ export function PostPlannerTable({
         // touched by the polling preservation pass.
         pendingDraftRef.current.delete(tempId);
 
-        // 4. Open the slideout in EDIT mode with the REAL post id. The
-        //    slideout will fetch /api/posts/[id] and pre-load the draft
-        //    for the user to fill in. Closing without saving is fine —
-        //    the row is already persisted.
-        //
-        //    Skipped for the Add-row button (see `openAfterCreate`): the row is
-        //    already committed by this point, so not opening loses nothing. The
-        //    creator gets a row they can click when they are ready, and can
-        //    press Add row again immediately.
+        // 4. Open the slide-out — ONLY if this call opted in (a row click).
+        //    Every add-a-video affordance does not, so it stops here: the row
+        //    is already committed, so not opening loses nothing, and the
+        //    creator can press the button again immediately.
         if (openAfterCreate) {
           onRowClick(campaignId, scheduledAtIso.slice(0, 10), realPost.id, slotIndex);
         }
@@ -2104,6 +2112,9 @@ export function PostPlannerTable({
         today: format(new Date(), "yyyy-MM-dd"),
         scheduledAtIsos: posts.map((p) => p.scheduledAt),
       });
+      // No `openAfterCreate` argument — "+ New video" is an ADD, so it takes
+      // the `false` default and leaves the slide-out shut. This is the exact
+      // call that used to inherit `true` and pop the panel open on every click.
       void createDraftRef.current(
         campaignId,
         slot.scheduledAt,

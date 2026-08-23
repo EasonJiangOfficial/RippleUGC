@@ -50,6 +50,7 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { remainingPostsToday } from "@/lib/plan";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { PLANNER_OPTIMISTIC_DRAFTS } from "@/lib/feature-flags";
+import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import {
   evaluateBatchPlan,
@@ -280,6 +281,11 @@ export async function POST(req: NextRequest) {
                 description: item.description ?? "",
                 scheduledAt: new Date(item.scheduledAt),
                 status: "SCHEDULED",
+                // Approval defaults ON for every brand-new row, batch
+                // included — a default that applied on some creation paths and
+                // not others would make the behaviour unpredictable. Written
+                // explicitly, never as a column default (NEW_POST_REQUIRE_APPROVAL).
+                creatorRequireApproval: NEW_POST_REQUIRE_APPROVAL,
                 // A brand-new row cannot already be at an editor, so the batch
                 // never mints the editor-hold phase — see POST /api/posts/draft.
                 creativePhase: "NOT_STARTED",
