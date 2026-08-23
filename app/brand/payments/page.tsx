@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import { payoutRowDisabledReason } from "@/lib/brand/payout-row-status";
 import { GlassCard } from "@/components/ui/GlassCard";
+import { MeaningIcon } from "@/components/ui/MeaningIcon";
 import { Badge, type BadgeProps } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -1749,7 +1750,7 @@ export default function BrandCreatorPaymentsPage() {
             {/* Pay Cycle */}
             <GlassCard className="p-4">
               <div className="flex items-center gap-2 mb-4 pb-3 border-b border-themed">
-                <Calendar className="h-4 w-4 text-themed-muted" />
+                <MeaningIcon meaning="schedule" icon={Calendar} className="h-4 w-4" />
                 <h2 className="text-body-sm text-themed">Pay Cycle</h2>
               </div>
               <div className="space-y-3">
@@ -1857,7 +1858,7 @@ export default function BrandCreatorPaymentsPage() {
             {/* Payment Structure */}
             <GlassCard className="p-4">
               <div className="flex items-center gap-2 mb-4 pb-3 border-b border-themed">
-                <DollarSign className="h-4 w-4 text-themed-dim" />
+                <MeaningIcon meaning="money" icon={DollarSign} className="h-4 w-4" />
                 <h2 className="text-body-sm text-themed">
                   Payment Structure
                 </h2>
@@ -2533,7 +2534,7 @@ export default function BrandCreatorPaymentsPage() {
           ) : (
             <GlassCard>
               <div className="flex items-start gap-2.5 mb-6 pb-4 border-b border-themed">
-                <DollarSign className="text-themed-dim h-4 w-4" />
+                <MeaningIcon meaning="money" icon={DollarSign} className="h-4 w-4" />
                 <h2 className="text-body-sm text-themed">
                   All Payments
                 </h2>

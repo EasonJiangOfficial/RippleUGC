@@ -10,6 +10,7 @@ import {
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
+import { MeaningIcon } from "@/components/ui/MeaningIcon";
 import { VideoLinks } from "@/components/ui/VideoLinks";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import {
@@ -305,7 +306,7 @@ function ProjectionBySummary({
   return (
     <Card className="p-5">
       <h2 className="text-lg font-semibold text-themed mb-1 flex items-center gap-2">
-        <TrendingUp className="w-5 h-5 text-[var(--color-primary)]" />
+        <MeaningIcon meaning="performance" icon={TrendingUp} className="w-5 h-5" />
         Projected by Campaign
       </h2>
       <p className="text-xs text-themed-dim mb-4">
@@ -363,7 +364,7 @@ function BrandEarningsSummary({
   return (
     <Card className="p-5">
       <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
-        <DollarSign className="w-5 h-5 text-[var(--color-primary)]" />
+        <MeaningIcon meaning="money" icon={DollarSign} className="w-5 h-5" />
         Earnings by Campaign
       </h2>
       <div className="space-y-3">
@@ -1032,7 +1033,7 @@ export default function FinancesPage() {
             onClick={() => { setShowTimeDropdown(!showTimeDropdown); setShowCampaignDropdown(false); setShowSortDropdown(false); }}
             className="flex items-center gap-2 px-4 py-2 rounded-xl glass-panel text-sm text-themed hover:border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] transition-colors"
           >
-            <Calendar className="w-3.5 h-3.5 text-themed-dim" />
+            <MeaningIcon meaning="schedule" icon={Calendar} className="w-3.5 h-3.5" />
             {selectedTimeName}
             <ChevronDown className="w-3.5 h-3.5 text-themed-dim" />
           </button>
