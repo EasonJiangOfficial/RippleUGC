@@ -188,7 +188,7 @@ export function ViewsOverTimeChart({ series, isLoading }: ViewsOverTimeChartProp
     <Card className="p-5 space-y-4">
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-semibold text-themed">Views over time</h3>
-        <div className="flex gap-1 p-1 bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-xl">
+        <div className="flex gap-1 p-1 bg-black/5 dark:bg-white/5 border border-[var(--glass-border)] rounded-xl">
           {RANGES.map((r) => (
             <button
               key={r.value}

@@ -153,7 +153,7 @@ export function TikTokPreviewCard({ accounts, caption, videoThumbnailUrl }: Prop
                 <span>{interactionSummary(acc.settings)}</span>
               </div>
               {disclosure && (
-                <div className="text-[11px] text-blue-400 mt-0.5">
+                <div className="text-[11px] text-[var(--link)] mt-0.5">
                   {disclosure}
                 </div>
               )}

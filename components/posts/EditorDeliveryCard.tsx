@@ -189,14 +189,14 @@ export function EditorDeliveryCard({
   return (
     <section
       data-testid="editor-delivery-card"
-      className="mt-4 rounded-2xl border border-emerald-500/30 p-4"
+      className="mt-4 rounded-2xl border border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] p-4"
       style={{
         backgroundColor:
           "color-mix(in srgb, var(--color-success, #10b981) 8%, transparent)",
       }}
     >
       <h3 className="flex items-center gap-2 text-sm font-semibold text-themed">
-        <Scissors className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+        <Scissors className="h-4 w-4 text-[var(--color-success)]" />
         {editedVideo
           ? "Your editor sent the finished video"
           : "Your editor sent files back"}
@@ -244,7 +244,7 @@ export function EditorDeliveryCard({
                     rel="noopener noreferrer"
                     data-testid="editor-delivery-file-download"
                     aria-label={`Download ${file.filename}`}
-                    className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-md border border-themed px-2 text-[11px] font-medium text-themed hover:text-emerald-600 dark:hover:text-emerald-300"
+                    className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-md border border-themed px-2 text-[11px] font-medium text-themed hover:text-[var(--color-success)]"
                   >
                     <Download className="h-3.5 w-3.5" aria-hidden />
                     Download
@@ -271,7 +271,7 @@ export function EditorDeliveryCard({
       ) : inUse ? (
         <p
           data-testid="editor-delivery-in-use"
-          className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300"
+          className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-[var(--color-success)]"
         >
           <Check className="h-3.5 w-3.5" aria-hidden />
           This is the video the post publishes.
@@ -335,7 +335,7 @@ export function EditorDeliveryCard({
                 rows={3}
                 maxLength={1000}
                 placeholder="Cut the first 2 seconds, and use the second take of the hook."
-                className="w-full rounded-xl border border-themed bg-transparent px-3 py-2 text-xs text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+                className="w-full rounded-xl border border-themed bg-transparent px-3 py-2 text-xs text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-success)_40%,transparent)]"
               />
               <div className="flex flex-wrap gap-2">
                 <Button

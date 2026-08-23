@@ -87,10 +87,10 @@ function PlatformGlyph({
 }) {
   const p = platform.toLowerCase();
   if (p === "instagram") {
-    return <Instagram className={`${className ?? ""}${colored ? " text-blue-400" : ""}`} />;
+    return <Instagram className={`${className ?? ""}${colored ? " text-[var(--link)]" : ""}`} />;
   }
   if (p === "youtube") {
-    return <Youtube className={`${className ?? ""}${colored ? " text-red-500" : ""}`} />;
+    return <Youtube className={`${className ?? ""}${colored ? " text-[var(--color-danger)]" : ""}`} />;
   }
   if (p === "facebook") {
     return (
@@ -105,19 +105,19 @@ function PlatformGlyph({
 // ─── Status color helpers ───────────────────────────────────────────────────
 
 const STATUS_COLORS: Record<string, string> = {
-  PUBLISHED: "bg-emerald-500/20 border-emerald-500/40 text-emerald-400",
-  FAILED: "bg-red-500/20 border-red-500/40 text-red-400",
-  SCHEDULED: "bg-blue-600/20 border-blue-600/40 text-blue-500",
-  PUBLISHING: "bg-amber-500/20 border-amber-500/40 text-amber-400",
-  CANCELLED: "bg-zinc-500/20 border-zinc-500/40 text-zinc-400",
+  PUBLISHED: "bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] border-[color-mix(in_srgb,var(--color-success)_40%,transparent)] text-[var(--color-success)]",
+  FAILED: "bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] text-[var(--color-danger)]",
+  SCHEDULED: "bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] text-[var(--link)]",
+  PUBLISHING: "bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] text-[var(--color-warning)]",
+  CANCELLED: "bg-[color-mix(in_srgb,var(--foreground)_10%,transparent)] border-[var(--border-strong)] text-[var(--text-muted)]",
 };
 
 const STATUS_DOT_COLORS: Record<string, string> = {
-  PUBLISHED: "bg-emerald-400",
-  FAILED: "bg-red-400",
-  SCHEDULED: "bg-blue-500",
-  PUBLISHING: "bg-amber-400",
-  CANCELLED: "bg-zinc-400",
+  PUBLISHED: "bg-[var(--color-success)]",
+  FAILED: "bg-[var(--color-danger)]",
+  SCHEDULED: "bg-[var(--color-primary)]",
+  PUBLISHING: "bg-[var(--color-warning)]",
+  CANCELLED: "bg-[var(--text-faint)]",
 };
 
 function getStatusBadgeVariant(status: string) {
@@ -440,8 +440,8 @@ export function PostCalendar() {
     return (
       <div className="flex h-[50vh] items-center justify-center animate-in fade-in duration-500">
         <Card className="p-8 max-w-md text-center">
-          <div className="w-12 h-12 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-center justify-center mx-auto mb-4">
-            <CalendarDays className="w-6 h-6 text-red-400" />
+          <div className="w-12 h-12 rounded-2xl bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] flex items-center justify-center mx-auto mb-4">
+            <CalendarDays className="w-6 h-6 text-[var(--color-danger)]" />
           </div>
           <h2 className="text-lg font-semibold text-themed mb-2">Something went wrong</h2>
           <p className="text-sm text-themed-muted mb-5">{fetchError}</p>
@@ -479,8 +479,8 @@ export function PostCalendar() {
                 onClick={() => setViewMode(mode)}
                 className={`px-3 py-1.5 text-xs font-medium transition-all capitalize ${
                   viewMode === mode
-                    ? "bg-blue-600/20 text-blue-500"
-                    : "text-themed-muted hover:text-themed hover:bg-black/5 dark:hover:bg-white/5"
+                    ? "bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] text-[var(--link)]"
+                    : "text-themed-muted hover:text-themed hover:bg-[var(--surface-hover)]"
                 }`}
               >
                 {mode === "month" && <LayoutGrid className="w-3.5 h-3.5 inline mr-1" />}
@@ -507,7 +507,7 @@ export function PostCalendar() {
             <h2 className="text-lg font-bold text-themed">{headerLabel()}</h2>
             <button
               onClick={goToday}
-              className="text-xs px-2.5 py-1 rounded-lg border border-themed text-themed-muted hover:text-themed hover:bg-black/5 dark:hover:bg-white/5 transition-all"
+              className="text-xs px-2.5 py-1 rounded-lg border border-themed text-themed-muted hover:text-themed hover:bg-[var(--surface-hover)] transition-all"
             >
               Today
             </button>
@@ -525,8 +525,8 @@ export function PostCalendar() {
       {/* ═══════════ EMPTY STATE ═══════════ */}
       {posts.length === 0 && (
         <Card className="p-10 text-center">
-          <div className="w-14 h-14 rounded-2xl bg-blue-600/10 border border-blue-600/20 flex items-center justify-center mx-auto mb-4">
-            <CalendarDays className="w-7 h-7 text-blue-500" />
+          <div className="w-14 h-14 rounded-2xl bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] flex items-center justify-center mx-auto mb-4">
+            <CalendarDays className="w-7 h-7 text-[var(--link)]" />
           </div>
           <h3 className="text-lg font-semibold text-themed mb-2">
             No posts scheduled yet
@@ -600,10 +600,10 @@ export function PostCalendar() {
                     }}
                     className={`min-h-[112px] rounded-xl flex flex-col items-stretch pt-1.5 px-1 pb-1 gap-1 transition-all relative border cursor-pointer ${
                       isSelected
-                        ? "bg-blue-600/30 border-blue-600/50"
+                        ? "bg-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
                         : isToday
-                        ? "bg-black/10 dark:bg-white/10 border-black/20 dark:border-white/20"
-                        : "hover:bg-black/5 dark:hover:bg-white/5 border-transparent"
+                        ? "bg-black/10 dark:bg-white/10 border-[var(--border-strong)]"
+                        : "hover:bg-[var(--surface-hover)] border-transparent"
                     }`}
                   >
                     <span
@@ -693,7 +693,7 @@ export function PostCalendar() {
                 <Card className="p-5">
                   <div className="flex items-center justify-between mb-4 pb-3 border-b border-themed">
                     <div className="flex items-center gap-3">
-                      <CalendarDays className="w-5 h-5 text-blue-500" />
+                      <CalendarDays className="w-5 h-5 text-[var(--link)]" />
                       <h3 className="text-lg font-semibold text-themed">
                         {format(setDate(currentDate, selectedDay), "MMMM d, yyyy")}
                       </h3>
@@ -705,7 +705,7 @@ export function PostCalendar() {
                       onClick={() =>
                         handleCreateOnDate(new Date(year, month, selectedDay))
                       }
-                      className="flex items-center gap-1.5 text-xs text-blue-500 hover:text-blue-400 transition-colors"
+                      className="flex items-center gap-1.5 text-xs text-[var(--link)] hover:underline transition-colors"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       New Post
@@ -717,7 +717,7 @@ export function PostCalendar() {
                       <p>No posts scheduled for this day.</p>
                       <Link
                         href="/posts/create"
-                        className="inline-block mt-3 text-blue-500 hover:text-blue-400 text-sm transition-colors"
+                        className="inline-block mt-3 text-[var(--link)] hover:underline text-sm transition-colors"
                       >
                         Schedule a post →
                       </Link>
@@ -734,12 +734,12 @@ export function PostCalendar() {
                           <Link
                             key={post.id}
                             href={`/posts/${post.id}`}
-                            className="flex items-center justify-between p-3 rounded-xl surface-secondary border border-themed hover:border-blue-600/30 transition-all group"
+                            className="flex items-center justify-between p-3 rounded-xl surface-secondary border border-themed hover:border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] transition-all group"
                           >
                             <div className="flex items-center gap-3 flex-1 min-w-0">
                               {post.video && (
-                                <div className="w-8 h-8 rounded-lg bg-blue-600/10 border border-blue-600/20 flex items-center justify-center shrink-0">
-                                  <Video className="w-4 h-4 text-blue-500" />
+                                <div className="w-8 h-8 rounded-lg bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] flex items-center justify-center shrink-0">
+                                  <Video className="w-4 h-4 text-[var(--link)]" />
                                 </div>
                               )}
                               <div className="flex-1 min-w-0">
@@ -797,13 +797,13 @@ export function PostCalendar() {
                   <div
                     key={d.toString()}
                     className={`text-center py-2 rounded-lg ${
-                      isToday ? "bg-blue-600/10" : ""
+                      isToday ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]" : ""
                     }`}
                   >
                     <div className="text-xs font-medium text-themed-dim">{format(d, "EEE")}</div>
                     <div
                       className={`text-sm font-bold ${
-                        isToday ? "text-blue-500" : "text-themed-muted"
+                        isToday ? "text-[var(--link)]" : "text-themed-muted"
                       }`}
                     >
                       {format(d, "d")}
@@ -828,7 +828,7 @@ export function PostCalendar() {
                     return (
                       <div
                         key={`${d.toString()}-${hour}`}
-                        className="min-h-[40px] border-t border-themed/30 py-0.5 px-0.5 hover:bg-blue-600/5 transition-colors relative"
+                        className="min-h-[40px] border-t border-themed/30 py-0.5 px-0.5 hover:bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] transition-colors relative"
                         onDragOver={handleDragOver}
                         onDrop={() => handleDropOnHour(d, hour)}
                         onDoubleClick={() => handleCreateOnHour(d, hour)}
@@ -905,7 +905,7 @@ export function PostCalendar() {
                 <div
                   key={hour}
                   className={`flex gap-3 border-t border-themed/30 min-h-[60px] ${
-                    isCurrentHour ? "bg-blue-600/5" : ""
+                    isCurrentHour ? "bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)]" : ""
                   }`}
                   onDragOver={handleDragOver}
                   onDrop={() => handleDropOnHour(currentDate, hour)}
@@ -914,7 +914,7 @@ export function PostCalendar() {
                   <div className="w-16 shrink-0 text-right pr-3 py-3">
                     <span
                       className={`text-xs font-medium ${
-                        isCurrentHour ? "text-blue-500" : "text-themed-dim"
+                        isCurrentHour ? "text-[var(--link)]" : "text-themed-dim"
                       }`}
                     >
                       {format(set(new Date(), { hours: hour }), "h:00 a")}
@@ -923,7 +923,7 @@ export function PostCalendar() {
 
                   {/* Posts */}
                   <div
-                    className="flex-1 py-1.5 space-y-1 hover:bg-blue-600/5 transition-colors rounded-lg px-2"
+                    className="flex-1 py-1.5 space-y-1 hover:bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] transition-colors rounded-lg px-2"
                     onDoubleClick={() => handleCreateOnHour(currentDate, hour)}
                   >
                     {hourPosts.length > 0 ? (

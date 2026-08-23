@@ -371,7 +371,7 @@ export function ClipsHandoffPanel({
         data-dragging={dragging ? "true" : "false"}
         className={`rounded-xl border-2 border-dashed px-4 py-6 text-center transition-colors ${
           full ? "opacity-60" : ""
-        } ${dragging ? "border-blue-500" : "border-themed"}`}
+        } ${dragging ? "border-[var(--color-primary)]" : "border-themed"}`}
         style={
           dragging
             ? { backgroundColor: tint("--color-primary", 10) }
@@ -379,7 +379,7 @@ export function ClipsHandoffPanel({
         }
       >
         <UploadCloud
-          className="mx-auto h-6 w-6 text-blue-500 dark:text-blue-400"
+          className="mx-auto h-6 w-6 text-[var(--link)]"
           aria-hidden
         />
         <p className="mt-2 text-sm font-medium text-themed">
@@ -422,7 +422,7 @@ export function ClipsHandoffPanel({
       {error ? (
         <p
           data-testid="clips-handoff-error"
-          className="rounded-lg px-3 py-2 text-xs text-red-700 dark:text-red-300"
+          className="rounded-lg px-3 py-2 text-xs text-[var(--color-danger)]"
           style={{ backgroundColor: tint("--color-danger", 12) }}
         >
           {error}
@@ -442,7 +442,7 @@ export function ClipsHandoffPanel({
                 className="flex items-center gap-2.5 rounded-lg border border-themed px-2.5 py-2"
               >
                 <Icon
-                  className="h-4 w-4 shrink-0 text-blue-500 dark:text-blue-400"
+                  className="h-4 w-4 shrink-0 text-[var(--link)]"
                   aria-hidden
                 />
                 <div className="min-w-0 flex-1">
@@ -459,7 +459,7 @@ export function ClipsHandoffPanel({
                       style={{ backgroundColor: tint("--color-primary", 15) }}
                     >
                       <div
-                        className="h-full rounded-full bg-blue-500"
+                        className="h-full rounded-full bg-[var(--color-primary)]"
                         style={{ width: `${row.progress ?? 0}%` }}
                         data-testid="clips-asset-progress"
                       />
@@ -472,7 +472,7 @@ export function ClipsHandoffPanel({
                   disabled={uploading}
                   aria-label={`Remove ${row.filename}`}
                   data-testid="clips-asset-remove"
-                  className="shrink-0 rounded-md p-1.5 text-themed-dim hover:text-red-600 disabled:opacity-40 dark:hover:text-red-400"
+                  className="shrink-0 rounded-md p-1.5 text-themed-dim hover:text-[var(--color-danger)] disabled:opacity-40 dark:hover:text-[var(--color-danger)]"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden />
                 </button>

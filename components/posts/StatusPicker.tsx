@@ -351,8 +351,8 @@ export function StatusPicker({
                   className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-left transition-colors ${
                     opt.enabled
                       ? isFocused
-                        ? "bg-blue-600/10"
-                        : "hover:bg-black/[0.04] dark:hover:bg-white/[0.04]"
+                        ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]"
+                        : "hover:bg-[var(--surface-hover)]"
                       : "cursor-not-allowed"
                   }`}
                 >
@@ -405,7 +405,7 @@ export function StatusPicker({
         // utility on the same element is a specificity coin-toss. A padded
         // trigger with a negative margin gives a hover "well" around the pill
         // and costs zero layout.
-        className="group/phase inline-flex items-center text-left rounded-lg -mx-1 -my-0.5 px-1 py-0.5 transition-colors cursor-pointer hover:bg-black/[0.05] focus-visible:bg-black/[0.05] dark:hover:bg-white/[0.07] dark:focus-visible:bg-white/[0.07] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 disabled:cursor-default disabled:hover:bg-transparent dark:disabled:hover:bg-transparent"
+        className="group/phase inline-flex items-center text-left rounded-lg -mx-1 -my-0.5 px-1 py-0.5 transition-colors cursor-pointer hover:bg-black/[0.05] focus-visible:bg-black/[0.05] dark:hover:bg-white/[0.07] dark:focus-visible:bg-white/[0.07] focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] disabled:cursor-default disabled:hover:bg-transparent dark:disabled:hover:bg-transparent"
       >
         {children}
       </button>

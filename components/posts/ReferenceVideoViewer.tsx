@@ -441,7 +441,7 @@ function ReferenceVideoBody({
             </span>
           )}
           {transcriptError && (
-            <div className="rounded-lg border border-red-500/40 bg-red-500/5 p-3 text-xs text-red-700 dark:text-red-300">
+            <div className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] p-3 text-xs text-[var(--color-danger)]">
               {transcriptError}
             </div>
           )}

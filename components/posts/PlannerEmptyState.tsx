@@ -94,7 +94,7 @@ export function FirstRunChecklist({
           <li key={step.label} className="flex items-start gap-3">
             {step.done ? (
               <Check
-                className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500"
+                className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-success)]"
                 aria-hidden
               />
             ) : (

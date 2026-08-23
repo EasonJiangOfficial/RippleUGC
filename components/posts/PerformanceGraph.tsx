@@ -105,7 +105,7 @@ export function PerformanceGraph() {
             <p className="text-2xl font-bold text-themed">{fmtViews(totalViews)}</p>
           </div>
         </div>
-        <div className="flex gap-1 p-1 bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-xl">
+        <div className="flex gap-1 p-1 bg-black/5 dark:bg-white/5 border border-[var(--glass-border)] rounded-xl">
           {(["7d", "30d", "90d"] as TimeRange[]).map((r) => (
             <button
               key={r}

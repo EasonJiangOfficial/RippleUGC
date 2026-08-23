@@ -104,8 +104,8 @@ export function InstagramPostSettings({
     >
       {/* Account identification — mirrors the TikTok/YouTube cards */}
       <div className="flex items-center gap-3 pb-2 border-b border-themed">
-        <div className="w-9 h-9 rounded-full bg-pink-600/15 flex items-center justify-center">
-          <Instagram className="w-5 h-5 text-pink-500" aria-hidden="true" />
+        <div className="w-9 h-9 rounded-full bg-[color-mix(in_srgb,var(--color-instagram)_15%,transparent)] flex items-center justify-center">
+          <Instagram className="w-5 h-5 text-[var(--color-instagram)]" aria-hidden="true" />
         </div>
         <div className="flex-1 min-w-0">
           <div className="text-sm font-medium text-themed truncate">

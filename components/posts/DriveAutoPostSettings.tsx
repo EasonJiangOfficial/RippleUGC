@@ -336,7 +336,7 @@ function FolderSearchPicker({
         placeholder="Search folders..."
         onFocus={() => { setOpen(true); setQuery(""); }}
         onChange={(e) => setQuery(e.target.value)}
-        className="w-full bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 transition-all"
+        className="w-full bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)] transition-all"
       />
       <ChevronDown className={`absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-themed-dim pointer-events-none transition-transform ${open ? "rotate-180" : ""}`} />
       {open && (
@@ -353,8 +353,8 @@ function FolderSearchPicker({
                   setQuery("");
                   setOpen(false);
                 }}
-                className={`w-full text-left px-4 py-2.5 text-sm hover:bg-blue-600/10 transition-colors ${
-                  f.id === selectedId ? "text-blue-500 font-medium" : "text-themed"
+                className={`w-full text-left px-4 py-2.5 text-sm hover:bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] transition-colors ${
+                  f.id === selectedId ? "text-[var(--link)] font-medium" : "text-themed"
                 }`}
               >
                 {f.name}
@@ -1107,7 +1107,7 @@ export function DriveAutoPostSettings({
               <button
                 type="button"
                 onClick={() => setShowInstructions(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-black/5 dark:bg-white/5 border border-themed hover:bg-black/10 dark:hover:bg-white/10 transition-all shrink-0"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-black/5 dark:bg-white/5 border border-themed hover:bg-[var(--surface-hover)] transition-all shrink-0"
               >
                 <Info className="w-3.5 h-3.5" />
                 How it works
@@ -1122,7 +1122,7 @@ export function DriveAutoPostSettings({
               {campaigns.length === 0 ? (
                 <p className="text-sm text-themed-muted bg-black/5 dark:bg-white/5 p-4 rounded-xl border border-themed">
                   No campaigns found.{" "}
-                  <a href="/campaigns" className="text-blue-500 hover:text-blue-400">
+                  <a href="/campaigns" className="text-[var(--link)] hover:underline">
                     Create one first
                   </a>
                 </p>
@@ -1131,13 +1131,13 @@ export function DriveAutoPostSettings({
                   <select
                     value={driveCampaignId}
                     onChange={(e) => setDriveCampaignId(e.target.value)}
-                    className="w-full appearance-none bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl px-4 py-3 text-themed text-sm focus:outline-none transition-all"
+                    className="w-full appearance-none bg-black/5 dark:bg-white/5 border border-themed focus:border-[var(--border-strong)] rounded-xl px-4 py-3 text-themed text-sm focus:outline-none transition-all"
                   >
-                    <option value="" className="bg-white dark:bg-zinc-900 text-gray-900 dark:text-white">
+                    <option value="" className="bg-[var(--surface)] text-[var(--foreground)]">
                       Select a campaign...
                     </option>
                     {campaigns.map((c) => (
-                      <option key={c.id} value={c.id} className="bg-white dark:bg-zinc-900 text-gray-900 dark:text-white">
+                      <option key={c.id} value={c.id} className="bg-[var(--surface)] text-[var(--foreground)]">
                         {c.name}
                       </option>
                     ))}
@@ -1190,9 +1190,9 @@ export function DriveAutoPostSettings({
                             <p className="text-xs text-themed-dim mt-0.5">
                               Status:{" "}
                               {driveWatch.isActive ? (
-                                <span className="text-emerald-500 dark:text-emerald-400">Watching</span>
+                                <span className="text-[var(--color-success)]">Watching</span>
                               ) : (
-                                <span className="text-amber-400">Paused</span>
+                                <span className="text-[var(--color-warning)]">Paused</span>
                               )}
                               {" -- last sync "}
                               {getTimeSinceLastSync()}
@@ -1203,14 +1203,14 @@ export function DriveAutoPostSettings({
                           <button
                             type="button"
                             onClick={() => { setShowFolderPicker(true); fetchDriveFolders(); }}
-                            className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-black/5 dark:bg-white/5 border border-themed hover:bg-black/10 dark:hover:bg-white/10 transition-all"
+                            className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-black/5 dark:bg-white/5 border border-themed hover:bg-[var(--surface-hover)] transition-all"
                           >
                             Change
                           </button>
                           <button
                             type="button"
                             onClick={handleDisconnect}
-                            className="px-3 py-1.5 rounded-lg text-xs font-medium text-red-400 hover:text-red-300 bg-red-500/5 border border-red-500/20 hover:bg-red-500/10 transition-all"
+                            className="px-3 py-1.5 rounded-lg text-xs font-medium text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] transition-all"
                           >
                             <Unlink className="w-3 h-3" />
                           </button>
@@ -1261,7 +1261,7 @@ export function DriveAutoPostSettings({
                                   }
                                 }}
                                 placeholder="https://drive.google.com/drive/folders/..."
-                                className="mt-2 w-full bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 transition-all"
+                                className="mt-2 w-full bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)] transition-all"
                               />
                             </>
                           )}
@@ -1447,7 +1447,7 @@ export function DriveAutoPostSettings({
                           <p className="text-sm text-themed-dim">No connected accounts.</p>
                           <a
                             href={`/campaigns/${driveCampaignId}`}
-                            className="text-xs text-blue-500 hover:text-blue-400 mt-1 inline-block"
+                            className="text-xs text-[var(--link)] hover:underline mt-1 inline-block"
                           >
                             Connect accounts
                           </a>
@@ -1460,8 +1460,8 @@ export function DriveAutoPostSettings({
                               key={acc.id}
                               className={`flex items-center gap-3 p-3 rounded-xl border transition-all cursor-pointer ${
                                 driveSelectedAccounts.has(acc.id)
-                                  ? "bg-blue-600/20 border-blue-600/40"
-                                  : "bg-black/5 dark:bg-white/5 border-themed hover:border-black/20 dark:hover:border-white/20 hover:bg-black/10 dark:hover:bg-white/10"
+                                  ? "bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
+                                  : "bg-black/5 dark:bg-white/5 border-themed hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)]"
                               }`}
                             >
                               <input
@@ -1472,9 +1472,9 @@ export function DriveAutoPostSettings({
                               />
                               <div className="w-7 h-7 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
                                 {acc.platform.toLowerCase() === "instagram" ? (
-                                  <Instagram className="w-3.5 h-3.5 text-blue-400" />
+                                  <Instagram className="w-3.5 h-3.5 text-[var(--link)]" />
                                 ) : acc.platform.toLowerCase() === "youtube" ? (
-                                  <Youtube className="w-3.5 h-3.5 text-red-500" />
+                                  <Youtube className="w-3.5 h-3.5 text-[var(--color-danger)]" />
                                 ) : acc.platform.toLowerCase() === "facebook" ? (
                                   <Facebook className="w-3.5 h-3.5 text-[var(--chart-facebook)]" />
                                 ) : (
@@ -1490,7 +1490,7 @@ export function DriveAutoPostSettings({
                                 </p>
                               </div>
                               {driveSelectedAccounts.has(acc.id) && (
-                                <CheckCircle2 className="w-4 h-4 text-blue-500 shrink-0" />
+                                <CheckCircle2 className="w-4 h-4 text-[var(--link)] shrink-0" />
                               )}
                             </label>
                           ))}
@@ -1554,7 +1554,7 @@ export function DriveAutoPostSettings({
                       return (
                         <div className="space-y-2">
                           <div className="flex items-center gap-2">
-                            <Youtube className="w-4 h-4 text-red-500" />
+                            <Youtube className="w-4 h-4 text-[var(--color-danger)]" />
                             <h3 className="text-sm font-medium text-themed-muted">
                               YouTube settings
                             </h3>
@@ -1670,7 +1670,7 @@ export function DriveAutoPostSettings({
                         the whole reason this bug was unreportable is that
                         nothing on screen said why. */}
                     {resumeBlocked && (
-                      <p className="text-xs text-amber-500 dark:text-amber-400">
+                      <p className="text-xs text-[var(--color-warning)]">
                         Auto-post can&apos;t resume yet: no Drive folder is saved
                         for this campaign. Pick a folder above, then press Save
                         Settings.
@@ -1720,55 +1720,55 @@ export function DriveAutoPostSettings({
               </button>
 
               <h3 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
-                <HardDrive className="w-5 h-5 text-blue-500" />
+                <HardDrive className="w-5 h-5 text-[var(--link)]" />
                 How Google Drive Auto-Post Works
               </h3>
 
               <ol className="space-y-3 text-sm text-themed-muted">
                 <li className="flex gap-3">
-                  <span className="flex-shrink-0 w-6 h-6 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center justify-center">1</span>
+                  <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--link)] text-xs font-bold flex items-center justify-center">1</span>
                   <div>
                     <span className="font-medium text-themed">Select a campaign</span>
                     {" -- choose which campaign to auto-post for"}
                   </div>
                 </li>
                 <li className="flex gap-3">
-                  <span className="flex-shrink-0 w-6 h-6 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center justify-center">2</span>
+                  <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--link)] text-xs font-bold flex items-center justify-center">2</span>
                   <div>
                     <span className="font-medium text-themed">Connect Google Drive</span>
                     {" -- link your Google account to grant read-only access to your Drive"}
                   </div>
                 </li>
                 <li className="flex gap-3">
-                  <span className="flex-shrink-0 w-6 h-6 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center justify-center">3</span>
+                  <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--link)] text-xs font-bold flex items-center justify-center">3</span>
                   <div>
                     <span className="font-medium text-themed">Choose a folder</span>
                     {" -- pick the folder where you'll drop your videos"}
                   </div>
                 </li>
                 <li className="flex gap-3">
-                  <span className="flex-shrink-0 w-6 h-6 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center justify-center">4</span>
+                  <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--link)] text-xs font-bold flex items-center justify-center">4</span>
                   <div>
                     <span className="font-medium text-themed">Set your schedule</span>
                     {" -- choose even intervals (every X hours) or custom times for each daily post"}
                   </div>
                 </li>
                 <li className="flex gap-3">
-                  <span className="flex-shrink-0 w-6 h-6 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center justify-center">5</span>
+                  <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--link)] text-xs font-bold flex items-center justify-center">5</span>
                   <div>
                     <span className="font-medium text-themed">Select accounts</span>
                     {" -- pick which Instagram/TikTok/YouTube accounts to post to"}
                   </div>
                 </li>
                 <li className="flex gap-3">
-                  <span className="flex-shrink-0 w-6 h-6 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center justify-center">6</span>
+                  <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--link)] text-xs font-bold flex items-center justify-center">6</span>
                   <div>
                     <span className="font-medium text-themed">Drop videos in the folder</span>
                     {" -- whenever you add a new video, RippleUGC automatically detects it and downloads it. If the file name matches the caption of a planned post in the Auto Poster, the video fills that post. Otherwise it is scheduled as a new post at the next available time slot, using the caption setting you picked"}
                   </div>
                 </li>
                 <li className="flex gap-3">
-                  <span className="flex-shrink-0 w-6 h-6 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center justify-center">7</span>
+                  <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--link)] text-xs font-bold flex items-center justify-center">7</span>
                   <div>
                     <span className="font-medium text-themed">Review before posting</span>
                     {" -- new videos appear as blocks in the Auto Poster above. Click any block to edit the caption, hashtags, or schedule time before it goes live"}
@@ -1780,7 +1780,7 @@ export function DriveAutoPostSettings({
                 <DriveUploaderInstructions />
               </div>
 
-              <div className="mt-2 p-3 rounded-xl bg-blue-600/5 border border-blue-600/10 text-xs text-themed-dim">
+              <div className="mt-2 p-3 rounded-xl bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-xs text-themed-dim">
                 New posts use the caption setting you pick above, plus your campaign&apos;s default hashtags.
                 You can edit any scheduled post before it publishes.
               </div>

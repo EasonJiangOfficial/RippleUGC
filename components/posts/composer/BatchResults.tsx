@@ -93,7 +93,7 @@ export function BatchResults({
                 />
               ) : (
                 <Check
-                  className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500"
+                  className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--color-success)]"
                   aria-hidden
                 />
               )}

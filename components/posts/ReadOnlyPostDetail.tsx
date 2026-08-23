@@ -51,15 +51,15 @@ export interface ReadOnlyPostDetailProps {
 const STATE_LABEL: Record<ViewerEditorState, { label: string; className: string }> = {
   NOT_STARTED: {
     label: "Not started editing",
-    className: "bg-slate-500/15 text-slate-600 dark:text-slate-300",
+    className: "bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] text-[var(--text-muted)]",
   },
   IN_PROGRESS: {
     label: "Editing",
-    className: "bg-blue-500/15 text-blue-600 dark:text-blue-300",
+    className: "bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--link)]",
   },
   DONE: {
     label: "Done",
-    className: "bg-green-500/15 text-green-600 dark:text-green-300",
+    className: "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]",
   },
 };
 

@@ -141,7 +141,7 @@ export function ReferenceFromUrlInput({
             placeholder="Paste a TikTok / Instagram / YouTube link"
             aria-label="Paste a reference video link"
             disabled={pending}
-            className="w-full pl-9 pr-3 py-2 rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-blue-600/40 disabled:opacity-60"
+            className="w-full pl-9 pr-3 py-2 rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] disabled:opacity-60"
           />
         </div>
         <Button
@@ -156,7 +156,7 @@ export function ReferenceFromUrlInput({
         </Button>
       </div>
       {error && (
-        <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+        <p role="alert" className="text-xs text-[var(--color-danger)]">
           {error}
         </p>
       )}

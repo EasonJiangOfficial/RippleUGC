@@ -124,7 +124,7 @@ export function PostCommentThread({ scheduledPostId }: PostCommentThreadProps) {
                   className="w-8 h-8 rounded-full shrink-0 object-cover"
                 />
               ) : (
-                <div className="w-8 h-8 rounded-full shrink-0 bg-blue-600/20 text-blue-500 flex items-center justify-center text-xs font-semibold">
+                <div className="w-8 h-8 rounded-full shrink-0 bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] text-[var(--link)] flex items-center justify-center text-xs font-semibold">
                   {getInitials(comment.author)}
                 </div>
               )}
@@ -157,7 +157,7 @@ export function PostCommentThread({ scheduledPostId }: PostCommentThreadProps) {
           onKeyDown={handleKeyDown}
           placeholder="Write a comment..."
           rows={1}
-          className="flex-1 px-3.5 py-2.5 rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-themed text-sm placeholder:text-themed-dim focus:outline-none focus:ring-1 focus:ring-blue-500 resize-none"
+          className="flex-1 px-3.5 py-2.5 rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-themed text-sm placeholder:text-themed-dim focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)] resize-none"
           style={{ fieldSizing: "content" } as React.CSSProperties}
         />
         <Button

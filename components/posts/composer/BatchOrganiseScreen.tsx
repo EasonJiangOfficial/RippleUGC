@@ -442,7 +442,7 @@ export function BatchOrganiseScreen({
         <p
           role="status"
           data-testid="batch-organise-blocked"
-          className="rounded-xl border border-amber-500/40 px-3 py-2 text-xs text-themed"
+          className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] px-3 py-2 text-xs text-themed"
           style={{ backgroundColor: "color-mix(in srgb, #f59e0b 10%, transparent)" }}
         >
           {blocked}

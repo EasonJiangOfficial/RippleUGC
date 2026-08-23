@@ -283,8 +283,8 @@ export function TikTokPostSettings({
 
   if (error || !info) {
     return (
-      <div className="border border-red-500/40 bg-red-500/5 rounded-xl p-3 text-sm">
-        <div className="flex items-center gap-2 text-red-400 font-medium mb-1">
+      <div className="border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] rounded-xl p-3 text-sm">
+        <div className="flex items-center gap-2 text-[var(--color-danger)] font-medium mb-1">
           <AlertCircle className="w-4 h-4" />
           TikTok settings unavailable for {formatHandle(username)}
         </div>
@@ -337,7 +337,7 @@ export function TikTokPostSettings({
 
       {/* Duration check (Point 1) */}
       {tooLong && (
-        <div className="flex items-start gap-2 text-xs text-red-400 bg-red-500/5 border border-red-500/40 rounded-lg p-2">
+        <div className="flex items-start gap-2 text-xs text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] rounded-lg p-2">
           <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
           <div>
             Video is {videoDurationSec}s, but TikTok allows up to{" "}
@@ -354,7 +354,7 @@ export function TikTokPostSettings({
           allow* to false here so the wire payload matches the UI. */}
       <div>
         <label className="block text-sm font-medium text-themed mb-1">
-          Who can view this video <span className="text-red-400">*</span>
+          Who can view this video <span className="text-[var(--color-danger)]">*</span>
         </label>
         <select
           value={selectedPrivacyValue}
@@ -374,7 +374,7 @@ export function TikTokPostSettings({
               update({ privacyLevel: next });
             }
           }}
-          className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
+          className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-[var(--color-primary)]"
           required
           disabled={!hasPrivacyOptions}
           aria-invalid={!hasPrivacyOptions || undefined}
@@ -405,7 +405,7 @@ export function TikTokPostSettings({
           })}
         </select>
         {!hasPrivacyOptions && (
-          <p className="text-xs text-red-400 bg-red-500/5 border border-red-500/40 rounded-lg p-2 mt-2">
+          <p className="text-xs text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] rounded-lg p-2 mt-2">
             TikTok did not return any privacy options for this account. Reconnect
             this TikTok account or try again later; publishing is blocked until
             TikTok returns an allowed privacy level.
@@ -418,7 +418,7 @@ export function TikTokPostSettings({
         )}
         {privacyClearedByBranded && (
           <p
-            className="text-xs text-amber-400 bg-amber-500/5 border border-amber-500/40 rounded-lg p-2 mt-2"
+            className="text-xs text-[var(--color-warning)] bg-[color-mix(in_srgb,var(--color-warning)_5%,transparent)] border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] rounded-lg p-2 mt-2"
             data-testid={`tiktok-privacy-cleared-${accountId}`}
           >
             Privacy was cleared because branded content cannot be private.
@@ -583,12 +583,12 @@ export function TikTokPostSettings({
               </div>
             </label>
             {labelNotice && (
-              <div className="text-xs text-blue-400 bg-blue-500/5 border border-blue-500/40 rounded-lg p-2">
+              <div className="text-xs text-[var(--link)] bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] rounded-lg p-2">
                 {labelNotice}
               </div>
             )}
             {disclosureNeedsSelection && (
-              <div className="text-xs text-amber-400 bg-amber-500/5 border border-amber-500/40 rounded-lg p-2">
+              <div className="text-xs text-[var(--color-warning)] bg-[color-mix(in_srgb,var(--color-warning)_5%,transparent)] border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] rounded-lg p-2">
                 You need to indicate if your content promotes yourself, a
                 third party, or both.
               </div>
@@ -624,7 +624,7 @@ export function TikTokDisclaimer({
             href="https://www.tiktok.com/legal/page/global/bc-policy/en"
             target="_blank"
             rel="noopener noreferrer"
-            className="text-blue-400 hover:underline"
+            className="text-[var(--link)] hover:underline"
           >
             Branded Content Policy
           </a>
@@ -635,7 +635,7 @@ export function TikTokDisclaimer({
         href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en"
         target="_blank"
         rel="noopener noreferrer"
-        className="text-blue-400 hover:underline"
+        className="text-[var(--link)] hover:underline"
       >
         Music Usage Confirmation
       </a>

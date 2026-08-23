@@ -130,7 +130,7 @@ export function FootageWorkflowActions({
           type="button"
           onClick={() => onReviewDelivery?.()}
           data-testid="review-editor-delivery"
-          className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2 py-1 text-[11px] font-medium text-amber-700 ring-1 ring-inset ring-amber-500/30 hover:bg-amber-500/25 dark:text-amber-300"
+          className="inline-flex items-center gap-1 rounded-md bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] px-2 py-1 text-[11px] font-medium text-[var(--color-warning)] ring-1 ring-inset ring-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-warning)_25%,transparent)] dark:text-[var(--color-warning)]"
         >
           <Scissors className="h-3 w-3" aria-hidden />
           Review the edit
@@ -151,12 +151,12 @@ export function FootageWorkflowActions({
           type="button"
           disabled={pending !== null}
           onClick={() => void runApprove()}
-          className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/25 disabled:opacity-50 dark:text-emerald-300"
+          className="inline-flex items-center gap-1 rounded-md bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] px-2 py-1 text-[11px] font-medium text-[var(--color-success)] hover:bg-[color-mix(in_srgb,var(--color-success)_25%,transparent)] disabled:opacity-50 dark:text-[var(--color-success)]"
         >
           <Check className="h-3 w-3" />
           {pending === "APPROVE" ? "Saving…" : "Approve video"}
         </button>
-        {error ? <span className="text-[10px] text-red-600">{error}</span> : null}
+        {error ? <span className="text-[10px] text-[var(--color-danger)]">{error}</span> : null}
       </div>
     );
   }

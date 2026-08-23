@@ -141,7 +141,7 @@ export function PostCard({
       // push the whole card past the viewport and shove the status badge
       // off-screen (seen at 390px). Inert under the block parent the campaign
       // page uses today; the guard is for any future flex container.
-      className="flex-1 min-w-0 flex gap-4 p-4 rounded-xl surface-secondary border border-themed hover:border-blue-600/30 dark:hover:border-blue-600/30 transition-colors cursor-pointer"
+      className="flex-1 min-w-0 flex gap-4 p-4 rounded-xl surface-secondary border border-themed hover:border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] transition-colors cursor-pointer"
     >
       {/* Video thumbnail */}
       {video?.id ? (
@@ -150,7 +150,7 @@ export function PostCard({
         </div>
       ) : (
         <div className="shrink-0 w-16 h-28 rounded-lg surface-secondary border border-themed flex items-center justify-center">
-          <VideoIcon className="w-5 h-5 text-blue-500/70" />
+          <VideoIcon className="w-5 h-5 text-[color-mix(in_srgb,var(--link)_70%,transparent)]" />
         </div>
       )}
 
@@ -202,7 +202,7 @@ export function PostCard({
               }
             >
               {status === "PUBLISHING" && (
-                <span className="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse mr-1.5" />
+                <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--color-warning)] animate-pulse mr-1.5" />
               )}
               {status}
             </Badge>
@@ -214,7 +214,7 @@ export function PostCard({
               (an empty icon+blank row read as broken; owner report). */}
           {video?.filename && (
             <div className="flex items-center gap-1.5 text-xs text-themed-dim">
-              <VideoIcon className="w-3.5 h-3.5 text-blue-500/70" />
+              <VideoIcon className="w-3.5 h-3.5 text-[color-mix(in_srgb,var(--link)_70%,transparent)]" />
               <span className="truncate max-w-[140px]">{video.filename}</span>
               <VideoLinks filename={video.filename} targets={targets} />
             </div>
@@ -248,7 +248,7 @@ export function PostCard({
           {/* Platform badges */}
           {igTarget && (
             <div className="flex items-center gap-1 text-xs text-themed-muted">
-              <InstagramIcon className="w-3.5 h-3.5 text-blue-400" />
+              <InstagramIcon className="w-3.5 h-3.5 text-[var(--link)]" />
               <span>{formatHandle(igTarget.connectedAccount.username)}</span>
               {igTarget.viewCount != null && (
                 <span className="text-themed-dim ml-1 flex items-center gap-0.5">
@@ -270,7 +270,7 @@ export function PostCard({
           )}
           {ytTarget && (
             <div className="flex items-center gap-1 text-xs text-themed-muted">
-              <Youtube className="w-3.5 h-3.5 text-red-500" />
+              <Youtube className="w-3.5 h-3.5 text-[var(--color-danger)]" />
               {status === "PUBLISHED" && ytTarget.platformPostId ? (
                 <a
                   href={`https://youtu.be/${ytTarget.platformPostId}`}
@@ -305,7 +305,7 @@ export function PostCard({
 
           {/* Total views */}
           {totalViews > 0 && (
-            <div className="flex items-center gap-1 text-xs text-emerald-400/80 ml-auto">
+            <div className="flex items-center gap-1 text-xs text-[color-mix(in_srgb,var(--color-success)_80%,transparent)] ml-auto">
               <TrendingUp className="w-3.5 h-3.5" />
               <span>{fmtViews(totalViews)} total views</span>
             </div>
@@ -313,7 +313,7 @@ export function PostCard({
 
           {/* Published tick */}
           {status === "PUBLISHED" && totalViews === 0 && (
-            <div className="flex items-center gap-1 text-xs text-emerald-400/60 ml-auto">
+            <div className="flex items-center gap-1 text-xs text-[color-mix(in_srgb,var(--color-success)_60%,transparent)] ml-auto">
               <CheckCircle2 className="w-3.5 h-3.5" />
               <span>Published</span>
             </div>

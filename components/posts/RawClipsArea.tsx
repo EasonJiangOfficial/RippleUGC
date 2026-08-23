@@ -170,7 +170,7 @@ export function RawClipsArea({
       className="mt-4 rounded-2xl border border-themed p-4"
     >
       <h3 className="flex items-center gap-2 text-sm font-semibold text-themed">
-        <Scissors className="h-4 w-4 text-blue-500 dark:text-blue-400" />
+        <Scissors className="h-4 w-4 text-[var(--link)]" />
         {RAW_CLIPS_AREA_TITLE}
       </h3>
       <p className="mt-0.5 mb-2 text-xs text-themed-dim">

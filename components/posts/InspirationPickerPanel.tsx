@@ -977,7 +977,7 @@ export function InspirationPickerPanel({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setTab(t.id)}
-                  className={`px-3 py-1 text-xs font-medium rounded-md transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 ${
+                  className={`px-3 py-1 text-xs font-medium rounded-md transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] ${
                     active
                       ? "bg-[var(--surface)] text-themed shadow-sm"
                       : "text-themed-dim hover:text-themed-muted"
@@ -1069,7 +1069,7 @@ export function InspirationPickerPanel({
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search by title or platform…"
             aria-label="Search reference videos"
-            className="w-full pl-9 pr-3 py-2 rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-blue-600/40"
+            className="w-full pl-9 pr-3 py-2 rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
           />
         </div>
 
@@ -1099,7 +1099,7 @@ export function InspirationPickerPanel({
           aria-label="Inspiration videos"
           tabIndex={0}
           onKeyDown={handleGridKeyDown}
-          className="grid grid-cols-2 gap-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40 rounded-lg p-0.5"
+          className="grid grid-cols-2 gap-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] rounded-lg p-0.5"
         >
           {filtered.map((card, idx) => (
             <div key={keyForCard(card)} role="listitem">
@@ -1128,7 +1128,7 @@ export function InspirationPickerPanel({
 
         {/* Error state */}
         {loadError && (
-          <div className="rounded-lg border border-red-500/40 bg-red-500/5 p-3 text-sm text-red-700 dark:text-red-300 flex items-start gap-2">
+          <div className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] p-3 text-sm text-[var(--color-danger)] flex items-start gap-2">
             <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
             <div className="flex-1">
               <div>{loadError}</div>
@@ -1239,7 +1239,7 @@ function PickerNotice({
               onChange={(e) => {
                 if (e.target.value) chooser.onChange(e.target.value);
               }}
-              className="w-full appearance-none rounded-xl border border-themed bg-black/5 py-2.5 pl-3 pr-9 text-sm text-themed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 dark:bg-white/5"
+              className="w-full appearance-none rounded-xl border border-themed bg-black/5 py-2.5 pl-3 pr-9 text-sm text-themed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] dark:bg-white/5"
             >
               <option value="">Select a campaign…</option>
               {chooser.options.map((c) => (
@@ -1316,8 +1316,8 @@ function Card({ card, focused, submitting, onClick }: CardProps) {
       aria-label={`Preview ${card.title?.trim() || "untitled"}`}
       onClick={onClick}
       disabled={submitting}
-      className={`group flex flex-col text-left w-full rounded-lg border border-themed overflow-hidden surface-card hover:border-blue-600/40 transition-colors ${
-        focused ? "ring-2 ring-blue-600/60" : ""
+      className={`group flex flex-col text-left w-full rounded-lg border border-themed overflow-hidden surface-card hover:border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] transition-colors ${
+        focused ? "ring-2 ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]" : ""
       } ${submitting ? "opacity-60 cursor-wait" : ""}`}
     >
       <div className="aspect-[9/16] bg-black/10 dark:bg-white/5 relative overflow-hidden">
@@ -1573,7 +1573,7 @@ function PickerPreview({ card, attaching, onBack, onAttach }: PickerPreviewProps
         onStoredTranscript={setStoredTranscript}
         transcriptExtra={
           transcriptError ? (
-            <div className="rounded-lg border border-red-500/40 bg-red-500/5 p-3 text-xs text-red-700 dark:text-red-300">
+            <div className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] p-3 text-xs text-[var(--color-danger)]">
               {transcriptError}
             </div>
           ) : undefined
@@ -1683,7 +1683,7 @@ function CampaignTabContent({
             onChange={(e) => onUsernameChange(e.target.value)}
             placeholder="@username"
             aria-label="Inspiration creator username"
-            className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-blue-600/40"
+            className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
           />
           <Button
             type="submit"
@@ -1701,7 +1701,7 @@ function CampaignTabContent({
           </Button>
         </div>
         {addError && (
-          <p className="text-[11px] text-red-600 dark:text-red-400">{addError}</p>
+          <p className="text-[11px] text-[var(--color-danger)]">{addError}</p>
         )}
       </form>
 
@@ -1736,7 +1736,7 @@ function CampaignTabContent({
 
       {/* Error */}
       {error && (
-        <div className="rounded-lg border border-red-500/40 bg-red-500/5 p-3 text-sm text-red-700 dark:text-red-300 flex items-start gap-2">
+        <div className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] p-3 text-sm text-[var(--color-danger)] flex items-start gap-2">
           <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
           <div className="flex-1">
             {error}
@@ -1825,7 +1825,7 @@ function CampaignCard({ card, submitting, onClick }: CampaignCardProps) {
       aria-label={`Preview ${card.caption?.trim() || "untitled"}`}
       onClick={onClick}
       disabled={submitting}
-      className={`group flex flex-col text-left w-full rounded-lg border border-themed overflow-hidden surface-card hover:border-blue-600/40 transition-colors ${
+      className={`group flex flex-col text-left w-full rounded-lg border border-themed overflow-hidden surface-card hover:border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] transition-colors ${
         submitting ? "opacity-60 cursor-wait" : ""
       }`}
     >

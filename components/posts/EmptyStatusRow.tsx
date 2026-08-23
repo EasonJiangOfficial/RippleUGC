@@ -92,8 +92,8 @@ export function EmptyStatusRow({
       }
       className={`${
         variant === "empty"
-          ? "w-full flex items-center gap-2 px-3 py-3 text-xs text-themed-dim hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-600/5 transition-colors border border-dashed border-themed rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
-          : "w-full flex items-center gap-2 px-3 py-2 text-xs text-themed-dim hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-600/5 transition-colors rounded-md border border-dashed border-themed/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+          ? "w-full flex items-center gap-2 px-3 py-3 text-xs text-themed-dim hover:text-[var(--link)] hover:bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] transition-colors border border-dashed border-themed rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+          : "w-full flex items-center gap-2 px-3 py-2 text-xs text-themed-dim hover:text-[var(--link)] hover:bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] transition-colors rounded-md border border-dashed border-themed/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
       }${isPending ? " opacity-60 cursor-wait" : ""}`}
     >
       <Plus className="w-3.5 h-3.5" />

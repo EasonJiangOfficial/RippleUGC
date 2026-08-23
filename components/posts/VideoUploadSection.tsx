@@ -26,11 +26,11 @@ function UploadSuccessCheck() {
         initial={{ scale: 0 }}
         animate={{ scale: 1 }}
         transition={{ type: "spring", stiffness: 400, damping: 15, delay: 0.1 }}
-        className="w-20 h-20 rounded-full bg-emerald-500/20 flex items-center justify-center"
+        className="w-20 h-20 rounded-full bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] flex items-center justify-center"
       >
         <motion.svg
           viewBox="0 0 24 24"
-          className="w-10 h-10 text-emerald-500"
+          className="w-10 h-10 text-[var(--color-success)]"
           fill="none"
           stroke="currentColor"
           strokeWidth="3"
@@ -237,7 +237,7 @@ export function VideoUploadSection({
   const content = (
     <div className={className}>
       <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
-        <VideoIcon className="w-5 h-5 text-blue-500" />
+        <VideoIcon className="w-5 h-5 text-[var(--link)]" />
         Video Asset
       </h2>
 
@@ -248,8 +248,8 @@ export function VideoUploadSection({
           onClick={() => setUploadMode("file")}
           className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
             uploadMode === "file"
-              ? "bg-blue-600/20 border border-blue-600/40 text-blue-400"
-              : "surface-secondary border border-themed text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
+              ? "bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] text-[var(--link)]"
+              : "surface-secondary border border-themed text-themed-muted hover:bg-[var(--surface-hover)]"
           }`}
         >
           <UploadCloud className="w-4 h-4" />
@@ -260,8 +260,8 @@ export function VideoUploadSection({
           onClick={() => setUploadMode("drive")}
           className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
             uploadMode === "drive"
-              ? "bg-blue-600/20 border border-blue-600/40 text-blue-400"
-              : "surface-secondary border border-themed text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
+              ? "bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] text-[var(--link)]"
+              : "surface-secondary border border-themed text-themed-muted hover:bg-[var(--surface-hover)]"
           }`}
         >
           <Link className="w-4 h-4" />
@@ -277,8 +277,8 @@ export function VideoUploadSection({
                 compact ? "p-4" : "p-8"
               } ${
                 isDragging
-                  ? "border-blue-500 bg-blue-600/10 scale-[1.02]"
-                  : "border-black/20 dark:border-white/20 hover:bg-black/5 dark:hover:bg-white/5 hover:border-blue-500/50"
+                  ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] scale-[1.02]"
+                  : "border-[var(--border-strong)] hover:bg-[var(--surface-hover)] hover:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
               }`}
               onDragOver={(e) => {
                 e.preventDefault();
@@ -295,7 +295,7 @@ export function VideoUploadSection({
                 ref={fileInputRef}
                 onChange={handleFileSelect}
               />
-              <div className="absolute inset-0 bg-gradient-to-b from-blue-600/5 to-blue-500/5 opacity-0 group-hover:opacity-100 transition-opacity rounded-2xl pointer-events-none" />
+              <div className="absolute inset-0 bg-gradient-to-b from-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] to-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] opacity-0 group-hover:opacity-100 transition-opacity rounded-2xl pointer-events-none" />
               <motion.div
                 animate={isDragging ? { scale: 1.1 } : { scale: 1 }}
                 className={`mx-auto rounded-full surface-secondary flex items-center justify-center mb-3 ${
@@ -305,8 +305,8 @@ export function VideoUploadSection({
                 <UploadCloud
                   className={`${compact ? "w-5 h-5" : "w-7 h-7"} ${
                     isDragging
-                      ? "text-blue-500"
-                      : "text-themed-muted group-hover:text-blue-500"
+                      ? "text-[var(--link)]"
+                      : "text-themed-muted group-hover:text-[var(--link)]"
                   }`}
                 />
               </motion.div>
@@ -337,7 +337,7 @@ export function VideoUploadSection({
 
               {/* File info */}
               <div className="relative rounded-xl bg-black/5 dark:bg-black/40 border border-themed p-4 flex items-center gap-4">
-                <div className="w-10 h-10 rounded-lg bg-blue-600/10 flex justify-center items-center border border-themed shrink-0">
+                <div className="w-10 h-10 rounded-lg bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] flex justify-center items-center border border-themed shrink-0">
                   <VideoIcon className="w-5 h-5 text-themed-muted" />
                 </div>
                 <div className="flex-1 min-w-0">
@@ -367,12 +367,12 @@ export function VideoUploadSection({
                 <div className="space-y-1.5">
                   <div className="h-1.5 w-full bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
                     <motion.div
-                      className="h-full bg-blue-600 dark:bg-blue-500"
+                      className="h-full bg-[var(--color-primary)]"
                       initial={{ width: 0 }}
                       animate={{ width: `${uploadProgress}%` }}
                     />
                   </div>
-                  <p className="text-xs text-blue-400 font-medium text-right">
+                  <p className="text-xs text-[var(--link)] font-medium text-right">
                     {uploadProgress}%
                   </p>
                 </div>
@@ -394,7 +394,7 @@ export function VideoUploadSection({
               type="button"
               onClick={handleUpload}
               disabled={isUploading || !driveUrl.trim()}
-              className="shrink-0 px-4 py-2 rounded-xl bg-blue-600/20 border border-blue-600/40 text-blue-400 text-sm font-medium hover:bg-blue-600/30 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+              className="shrink-0 px-4 py-2 rounded-xl bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] text-[var(--link)] text-sm font-medium hover:bg-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] transition-all disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <UploadCloud className="w-4 h-4" />
             </button>
@@ -406,13 +406,13 @@ export function VideoUploadSection({
             <div className="space-y-1.5">
               <div className="h-1.5 w-full bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
                 <motion.div
-                  className="h-full bg-blue-600 dark:bg-blue-500"
+                  className="h-full bg-[var(--color-primary)]"
                   initial={{ width: 0 }}
                   animate={{ width: `${uploadProgress}%` }}
                   transition={{ duration: 0.4, ease: "easeOut" }}
                 />
               </div>
-              <p className="text-xs text-blue-400 font-medium text-right">
+              <p className="text-xs text-[var(--link)] font-medium text-right">
                 Downloading from Drive... {uploadProgress}%
               </p>
             </div>
