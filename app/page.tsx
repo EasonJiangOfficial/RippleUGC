@@ -448,12 +448,14 @@ function CalendarPanel() {
               <span className="nums text-[10px] text-[var(--text-muted)]">
                 {day}
               </span>
+              {/* One dot per scheduled post. Both are the accent: a second
+                  hue here read as a near-black speck rather than a category. */}
               <span className="flex h-1 gap-0.5">
                 {CALENDAR_ONE.includes(day) || CALENDAR_TWO.includes(day) ? (
                   <span className="h-1 w-1 rounded-full bg-[var(--color-primary)]" />
                 ) : null}
                 {CALENDAR_TWO.includes(day) ? (
-                  <span className="h-1 w-1 rounded-full bg-[var(--chart-2)]" />
+                  <span className="h-1 w-1 rounded-full bg-[var(--color-primary)]" />
                 ) : null}
               </span>
             </div>
@@ -464,16 +466,41 @@ function CalendarPanel() {
   );
 }
 
+const DASHBOARD_ACTIVITY = [
+  ["Study_With_Me.mp4 posted to TikTok", "2 min ago"],
+  ["GRWM_Skincare.mp4 posted to Instagram", "18 min ago"],
+  ["Product_Unboxing.mp4 posted to YouTube", "1 hr ago"],
+];
+
 function DashboardPanel() {
   return (
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-      <StatTile label="Total posted" value="847" icon={CheckCircle2} />
-      <StatTile label="Scheduled" value="12" icon={CalendarDays} />
-      <StatTile label="Total views" value="2,483,219" icon={Eye} />
-      <StatTile label="Earnings" value="$18,725" icon={DollarSign} />
-      <StatTile label="This week" value="23" icon={BarChart3} />
-      <StatTile label="Failed" value="1" icon={Clock} />
-    </div>
+    <>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        <StatTile label="Total posted" value="847" icon={CheckCircle2} />
+        <StatTile label="Scheduled" value="12" icon={CalendarDays} />
+        <StatTile label="Total views" value="2,483,219" icon={Eye} />
+        <StatTile label="Earnings" value="$18,725" icon={DollarSign} />
+        <StatTile label="This week" value="23" icon={BarChart3} />
+        <StatTile label="Failed" value="1" icon={Clock} />
+      </div>
+
+      <PanelCard className="mt-2 divide-y divide-[var(--glass-border)] overflow-hidden">
+        <p className="px-3 py-2 text-[11px] text-[var(--text-muted)]">
+          Recent activity
+        </p>
+        {DASHBOARD_ACTIVITY.map(([what, when]) => (
+          <div key={what} className="flex items-center gap-3 px-3 py-2">
+            <CheckCircle2 className="h-3 w-3 shrink-0 text-[var(--color-success)]" />
+            <p className="min-w-0 flex-1 truncate text-[12px] text-[var(--text-body)]">
+              {what}
+            </p>
+            <span className="shrink-0 font-mono text-[11px] text-[var(--text-faint)]">
+              {when}
+            </span>
+          </div>
+        ))}
+      </PanelCard>
+    </>
   );
 }
 
@@ -522,9 +549,13 @@ function HeroProduct() {
         </div>
       }
     >
-      {tab === "planner" ? <PlannerPanel /> : null}
-      {tab === "calendar" ? <CalendarPanel /> : null}
-      {tab === "dashboard" ? <DashboardPanel /> : null}
+      {/* The three panels are different heights; without a floor the page
+          jumps every time a tab is clicked. */}
+      <div className="sm:min-h-[300px]">
+        {tab === "planner" ? <PlannerPanel /> : null}
+        {tab === "calendar" ? <CalendarPanel /> : null}
+        {tab === "dashboard" ? <DashboardPanel /> : null}
+      </div>
     </ProductFrame>
   );
 }
