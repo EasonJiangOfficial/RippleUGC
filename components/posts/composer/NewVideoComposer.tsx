@@ -124,6 +124,7 @@ import { BatchResults } from "@/components/posts/composer/BatchResults";
 import {
   BatchSourceScreen,
   nextStagedRef,
+  stagedItemLabel,
   type StagedItem,
 } from "@/components/posts/composer/BatchSourceScreen";
 import {
@@ -722,10 +723,11 @@ export function NewVideoComposer({
     () =>
       evaluateBatchPlan(
         planBatchGate,
-        // Every staged item resolves to a finished `Video`, so every one of
-        // them counts against the day cap — the same shape the retired third
-        // card fed this function.
-        planItems.map((i) => ({ ref: i.ref, hasVideo: true })),
+        // ⛳ ONLY A ROW THAT CARRIES A VIDEO COSTS QUOTA. `countPostsCreatedToday`
+        // counts rows with a non-null `videoId`, so a row staged with nothing
+        // attached is free — and it has to stay free, or planning an empty
+        // week would be refused by a cap it never consumes.
+        planItems.map((i) => ({ ref: i.ref, hasVideo: Boolean(i.source) })),
       ),
     [planBatchGate, planItems],
   );
@@ -753,7 +755,7 @@ export function NewVideoComposer({
         // videos is zero rows, and letting it through offered "Schedule 0
         // videos" and then a results screen reading "Nothing to send."
         planItems.length === 0
-        ? "Add at least one video."
+        ? "Add at least one video, or make a row to fill in later."
         : !planOffer.offered
         ? planOffer.detail
         : (planOffer.blocked?.detail ?? null)
@@ -1129,6 +1131,23 @@ export function NewVideoComposer({
    * 51st and refusing the batch as ONE thing ("take out 1") says the same thing
    * once, where the fix is.
    */
+  /**
+   * ⛳ ONE PLANNER ROW WITH NOTHING ATTACHED. The tray's answer to the
+   * organiser board's "New video", and what makes the material step genuinely
+   * optional on this branch — the only branch a creator with no editor sees.
+   *
+   * No `source`, so nothing uploads, nothing imports, and no day cap is
+   * charged. `runPlanItem` guards every upload on that field already.
+   */
+  const addEmptyPlanRow = useCallback(
+    () =>
+      setPlanItems((prev) => [
+        ...prev,
+        { ref: nextStagedRef(), filename: "" },
+      ]),
+    [],
+  );
+
   const addPlanFiles = useCallback((files: FileList | null) => {
     if (!files || files.length === 0) return;
     setPlanItems((prev) => [
@@ -1221,6 +1240,12 @@ export function NewVideoComposer({
         label: q.filename,
         videoId: q.videoId,
         files: [] as readonly File[],
+        // Declared so all three branches are ONE shape, as the note below
+        // promises. A Post batch is finished videos by definition, so it never
+        // carries a tray source.
+        source: undefined as BatchSource | undefined,
+        file: undefined as File | undefined,
+        driveFileId: undefined as string | undefined,
       }));
     }
     // ⛳ THE PLAN PATH'S TWO SHAPES, ONE ITEM MODEL. Auto editing ON reads the
@@ -1231,7 +1256,9 @@ export function NewVideoComposer({
     if (!batchHandsOff) {
       return planItems.map((it, i) => ({
         ref: it.ref,
-        label: it.filename || `Video ${i + 1}`,
+        // `stagedItemLabel` so a row with nothing attached is called the same
+        // thing on the results screen as it was in the tray.
+        label: stagedItemLabel(it, i),
         videoId: null as string | null,
         files: [] as readonly File[],
         source: it.source,
@@ -1252,6 +1279,23 @@ export function NewVideoComposer({
       driveFileId: undefined as string | undefined,
     }));
   }, [path, queue, staged, board, batchHandsOff, planItems]);
+
+  /**
+   * ⛳ "video" OR "row" — SAY WHICH ONE IS ACTUALLY THERE.
+   *
+   * The tray can now hold rows with nothing attached, and offering those as
+   * "Schedule 2 videos" is a lie on the one control that commits the batch.
+   * Same rule the tray's own count line uses: every item carries something, or
+   * they are rows. The hand-off branch is unaffected: a board video is called
+   * "Video 1" whether or not it has clips in it, and it has its own label.
+   */
+  const batchNoun = useMemo(
+    () =>
+      batchItems.every((i) => i.videoId || i.source || i.files.length > 0)
+        ? "video"
+        : "row",
+    [batchItems],
+  );
 
   const batchLabels = useMemo(
     () => Object.fromEntries(batchItems.map((i) => [i.ref, i.label])),
@@ -2279,6 +2323,7 @@ export function NewVideoComposer({
                   source={planSource}
                   onSource={setPlanSource}
                   items={planItems}
+                  onAddEmptyRow={addEmptyPlanRow}
                   onAddFiles={addPlanFiles}
                   onRemove={removePlanItem}
                   folderUrl={folderUrl}
@@ -2502,7 +2547,7 @@ export function NewVideoComposer({
                   size={14}
                 />
                 {running
-                  ? `Sending ${batchItems.length === 1 ? "1 video" : `${batchItems.length} videos`}…`
+                  ? `Sending ${batchItems.length} ${batchNoun}${batchItems.length === 1 ? "" : "s"}…`
                   : "Scheduling…"}
               </span>
             ) : isLastStep ? (
@@ -2512,9 +2557,9 @@ export function NewVideoComposer({
                   ? "Schedule it"
                   : batchHandsOff
                     ? batchHandoffLabel(batchItems.length, clipsAccess.editorName)
-                    : batchItems.length === 1
-                      ? "Schedule 1 video"
-                      : `Schedule ${batchItems.length} videos`}
+                    : `Schedule ${batchItems.length} ${batchNoun}${
+                        batchItems.length === 1 ? "" : "s"
+                      }`}
               </span>
             ) : (
               "Continue"

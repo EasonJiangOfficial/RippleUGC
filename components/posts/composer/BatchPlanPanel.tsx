@@ -340,7 +340,16 @@ export function BatchPlanPanel({
    */
   const buildRunItems = useCallback(
     (): readonly BatchRunItem[] =>
-      items.map((item, i) => ({
+      // ⛳ `StagedItem.source` became optional so the composer's tray can hold
+      // a row with nothing attached (see that type). THIS panel cannot: every
+      // item it holds came from a file picker or a Drive scan, and it does not
+      // render the "New row" control that would make one. The filter states
+      // that rather than assuming it.
+      items
+        .filter((it): it is StagedItem & { source: BatchSource } =>
+          Boolean(it.source),
+        )
+        .map((item, i) => ({
         ref: item.ref,
         source: item.source,
         file: item.file,

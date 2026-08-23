@@ -34,7 +34,7 @@
  * translucent fill below is `color-mix(in srgb, …)`.
  */
 import { useRef } from "react";
-import { AlertCircle, FolderSearch, Trash2, UploadCloud } from "lucide-react";
+import { AlertCircle, FolderSearch, Plus, Trash2, UploadCloud } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -49,11 +49,30 @@ import { MAX_BATCH_ITEMS, type BatchSource } from "@/lib/planner/batch-plan";
  */
 export interface StagedItem {
   readonly ref: string;
-  readonly source: BatchSource;
+  /**
+   * ⛳ ABSENT MEANS "A ROW WITH NOTHING ATTACHED YET", AND THAT IS A REAL ITEM.
+   *
+   * Owner, 2026-08-23: *"for batching flow dont make the person uplaod a videos
+   * or a video"*. The organiser board answers that with its "New video" button;
+   * this tray had no equivalent, so on the auto-editing-OFF branch a video was
+   * still mandatory — and that branch is the ONLY one a creator with no editor
+   * assigned ever sees, so for them the step was not optional at all.
+   *
+   * An item with no source uploads nothing, imports nothing, and costs no day
+   * cap. `runPlanItem` already guards every upload on this field, so the row it
+   * creates is exactly the empty planner row `POST /api/posts/batch-plan` makes
+   * from an item with no `videoId`.
+   */
+  readonly source?: BatchSource;
+  /** Empty for a row with nothing attached. Never rendered raw — see the list. */
   readonly filename: string;
   readonly file?: File;
   readonly driveFileId?: string;
 }
+
+/** What one staged item is called on screen. Rows are numbered from 1. */
+export const stagedItemLabel = (item: StagedItem, index: number): string =>
+  item.filename.trim() || `Row ${index + 1}`;
 
 let refSeq = 0;
 /** A fresh staged-item key. Unique across drops within one session. */
@@ -65,6 +84,15 @@ export interface BatchSourceScreenProps {
   readonly onSource: (s: BatchSource) => void;
   readonly items: readonly StagedItem[];
   readonly onAddFiles: (files: FileList | null) => void;
+  /**
+   * Adds one row with nothing attached, to fill in later. See `StagedItem.source`.
+   *
+   * ⛳ OPTIONAL, AND ITS ABSENCE IS MEANINGFUL — the same rule as `onNext`
+   * below. A caller that cannot carry an item without a video (the ask-proposal
+   * panel, whose whole input is a set of files) simply does not pass it, and
+   * the control is not rendered rather than rendered dead.
+   */
+  readonly onAddEmptyRow?: () => void;
   readonly onRemove: (ref: string) => void;
   readonly folderUrl: string;
   readonly onFolderUrl: (v: string) => void;
@@ -102,6 +130,7 @@ export function BatchSourceScreen({
   onSource,
   items,
   onAddFiles,
+  onAddEmptyRow,
   onRemove,
   folderUrl,
   onFolderUrl,
@@ -113,6 +142,12 @@ export function BatchSourceScreen({
   onOpenDriveAutoPost,
 }: BatchSourceScreenProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  /**
+   * ⚠️ THE DROP ZONE ASKS ABOUT VIDEOS, NOT ROWS. Keyed on `items.length` it
+   * collapsed to "Add more videos" as soon as a row with nothing attached was
+   * made, offering to add MORE of something none had been added of.
+   */
+  const videoCount = items.filter((it) => it.source).length;
 
   return (
     <div className="space-y-5" data-testid="batch-plan-source">
@@ -137,11 +172,12 @@ export function BatchSourceScreen({
       {/* ⚠️ TWO PEERS, NOT A FLOW. Upload is first and is the default: a
           creator with files on their laptop must never have to touch Google to
           use a batch. */}
-      <div
-        role="tablist"
-        aria-label="Where the videos come from"
-        className="inline-flex rounded-xl border border-themed p-0.5"
-      >
+      <div className="flex flex-wrap items-center gap-2">
+        <div
+          role="tablist"
+          aria-label="Where the videos come from"
+          className="inline-flex rounded-xl border border-themed p-0.5"
+        >
         {(
           [
             ["upload", "Upload files", UploadCloud],
@@ -173,6 +209,23 @@ export function BatchSourceScreen({
             {label}
           </button>
         ))}
+        </div>
+
+        {/* ⛳ THE STEP IS OPTIONAL, AND THIS IS WHAT MAKES IT TRUE HERE.
+            OUTSIDE the tablist on purpose: those two tabs answer "where does
+            the video come from", and this row has no video to come from. Named
+            for what it makes, matching the planner's own "+ New row". */}
+        {onAddEmptyRow && (
+        <button
+          type="button"
+          onClick={onAddEmptyRow}
+          data-testid="batch-plan-new-row"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-themed px-3 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] hover:text-themed"
+        >
+          <Plus className="h-3.5 w-3.5" aria-hidden />
+          New row
+        </button>
+        )}
       </div>
 
       {source === "upload" ? (
@@ -196,19 +249,19 @@ export function BatchSourceScreen({
             type="button"
             onClick={() => inputRef.current?.click()}
             className={`flex w-full items-center rounded-md border border-dashed border-themed transition-colors hover:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] hover:bg-[var(--surface-hover)] ${
-              items.length === 0
+              videoCount === 0
                 ? "flex-col gap-1.5 px-4 py-6 text-center"
                 : "min-h-11 gap-2 px-3 py-2 text-left"
             }`}
           >
             <UploadCloud
-              className={`shrink-0 text-themed-muted ${items.length === 0 ? "h-5 w-5" : "h-4 w-4"}`}
+              className={`shrink-0 text-themed-muted ${videoCount === 0 ? "h-5 w-5" : "h-4 w-4"}`}
               aria-hidden
             />
             <span className="text-[13px] font-medium text-themed">
-              {items.length === 0 ? "Choose videos" : "Add more videos"}
+              {videoCount === 0 ? "Choose videos" : "Add more videos"}
             </span>
-            {items.length === 0 && (
+            {videoCount === 0 && (
               <span className="text-[12px] text-themed-dim">
                 Up to {MAX_BATCH_ITEMS} at a time. No Google account needed.
               </span>
@@ -283,12 +336,17 @@ export function BatchSourceScreen({
                 {i + 1}
               </span>
               <span className="min-w-0 flex-1 truncate text-xs text-themed">
-                {item.filename}
+                {stagedItemLabel(item, i)}
+                {!item.source && (
+                  <span className="ml-2 text-themed-dim">
+                    Nothing attached yet
+                  </span>
+                )}
               </span>
               <button
                 type="button"
                 onClick={() => onRemove(item.ref)}
-                aria-label={`Remove ${item.filename}`}
+                aria-label={`Remove ${stagedItemLabel(item, i)}`}
                 className="shrink-0 rounded-md p-1.5 text-themed-dim transition-colors hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] hover:text-[var(--color-danger)]"
               >
                 <Trash2 className="h-3.5 w-3.5" />
@@ -319,7 +377,13 @@ export function BatchSourceScreen({
         <span className="text-xs text-themed-dim">
           {items.length === 0
             ? "Nothing staged yet."
-            : `${items.length} video${items.length === 1 ? "" : "s"} staged.`}
+            : items.every((it) => it.source)
+              ? `${items.length} video${items.length === 1 ? "" : "s"} staged.`
+              : /* Counting these as "videos staged" would be a lie about the
+                   rows that hold nothing. */
+                `${items.length} row${items.length === 1 ? "" : "s"} staged, ${
+                  items.filter((it) => !it.source).length
+                } to fill in later.`}
         </span>
         {onNext && (
           <Button
