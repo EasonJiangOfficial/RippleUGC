@@ -40,7 +40,7 @@ export function LoadingMarkHarness() {
 
       <div
         data-testid="mark-panel"
-        className="relative mt-12 h-[360px] w-full overflow-hidden rounded-[12px] border border-[var(--glass-border)]"
+        className="relative mt-12 h-[360px] w-full overflow-hidden rounded-xl border border-[var(--glass-border)]"
       >
         <RippleLoader variant="drop" className="absolute" />
       </div>

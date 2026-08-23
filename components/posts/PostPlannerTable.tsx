@@ -2165,13 +2165,34 @@ export function PostPlannerTable({
   );
 
   /**
-   * True while an Add-row draft POST is in flight. `createDraftPost` keys its
-   * in-flight guard by `${campaignId}:${slotIndex}`, so this mirrors the key
-   * every Add-row button uses — the button disables instead of looking inert
-   * on the debounced second click of a double-click.
+   * True while an Add-row draft POST for `campaignId` is in flight — the
+   * button disables instead of looking inert on the debounced second click of
+   * a double-click.
+   *
+   * ⚠️ A PREFIX MATCH, AND IT HAS TO BE. `createDraftPost` keys its in-flight
+   * guard by `${campaignId}:${slotIndex}:${scheduledAtIso}` — the timestamp is
+   * in there deliberately, so two back-to-back adds get distinct keys and both
+   * land (see the long note on `addKey`). This used to be an exact
+   * `pendingAdds.has(`${addRowCampaignId}:${QUICK_ADD_SLOT}`)`, a TWO-part key
+   * that no three-part entry can ever equal, so the pending state never lit
+   * for ANY creator — not just for those with several deals. The set only ever
+   * holds the handful of adds actually outstanding, so scanning it is cheaper
+   * than maintaining a second index.
+   *
+   * ⚠️ TAKES THE CAMPAIGN rather than reading one page-level id. Every
+   * organize-section bar sends the campaign `unanimousCampaignId` derives from
+   * THAT section's rows, and the pending state has to follow the same id or it
+   * reports some other bar's state. The old page-level `addRowCampaignId` is
+   * non-empty only when the creator has exactly one deal, so on a creator with
+   * several it was wrong on nearly every section.
    */
-  const addRowPending = pendingAdds.has(
-    `${addRowCampaignId}:${QUICK_ADD_SLOT}`,
+  const isAddPending = useCallback(
+    (campaignId: string) => {
+      const prefix = `${campaignId}:${QUICK_ADD_SLOT}:`;
+      for (const key of pendingAdds) if (key.startsWith(prefix)) return true;
+      return false;
+    },
+    [pendingAdds],
   );
 
   /**
@@ -2320,6 +2341,12 @@ export function PostPlannerTable({
           const expanded = section.defaultCollapsed
             ? dateSectionDeviations.has(section.key)
             : !dateSectionDeviations.has(section.key);
+          /* ⚠️ ONE binding, read by BOTH `isPending` and `onAdd` below. The
+             pending lookup and the draft POST must never be able to name two
+             different deals — that drift is the bug this fixes, and computing
+             the id twice is exactly how it came back. */
+          const sectionCampaignId =
+            unanimousCampaignId(section.posts) || addRowCampaignId;
           return (
             <DateSection
               key={section.key}
@@ -2376,7 +2403,7 @@ export function PostPlannerTable({
                   phase="NOT_STARTED"
                   variant="footer"
                   section={{ key: section.key, label: section.label }}
-                  isPending={addRowPending}
+                  isPending={isAddPending(sectionCampaignId)}
                   /* Seeded from THIS date's rows. A date section routinely
                      mixes deals, and when it does `unanimousCampaignId`
                      returns "" and the row gets none — see its docblock.
@@ -2384,10 +2411,7 @@ export function PostPlannerTable({
                      non-empty only when the creator has exactly one campaign,
                      in which case there was never a second answer. */
                   onAdd={() =>
-                    handleNewInBrand(
-                      unanimousCampaignId(section.posts) || addRowCampaignId,
-                      "NOT_STARTED",
-                    )
+                    handleNewInBrand(sectionCampaignId, "NOT_STARTED")
                   }
                 />
               )}
@@ -2417,7 +2441,9 @@ export function PostPlannerTable({
               phase="NOT_STARTED"
               variant="empty"
               section={{ key: "empty", label: "planner" }}
-              isPending={addRowPending}
+              /* `handleAddToPhase` sends `addRowCampaignId`, so that is the
+                 deal this bar's pending state belongs to. */
+              isPending={isAddPending(addRowCampaignId)}
               onAdd={() => handleAddToPhase("NOT_STARTED")}
             />
           </div>
@@ -2430,6 +2456,12 @@ export function PostPlannerTable({
         const expanded = isPhaseExpanded(phaseGroup.phase, deviations);
         const isDropHighlight = activeOverPhase === phaseGroup.phase && activeId !== null;
         const sortableIds = dndIdsByPhase.get(phaseGroup.phase) ?? [];
+        /* ⚠️ ONE binding for the section footer's `isPending` AND its
+           `onAdd` — see the identical note in the flat view above. */
+        const phaseCampaignId =
+          unanimousCampaignId(
+            phaseGroup.brandGroups.flatMap((g) => g.posts),
+          ) || addRowCampaignId;
 
         return (
           <PhaseSection
@@ -2445,7 +2477,8 @@ export function PostPlannerTable({
               <EmptyStatusRow
                 phase={phaseGroup.phase}
                 variant="empty"
-                isPending={addRowPending}
+                /* `handleAddToPhase` sends `addRowCampaignId` — same deal. */
+                isPending={isAddPending(addRowCampaignId)}
                 onAdd={() => handleAddToPhase(phaseGroup.phase)}
               />
             ) : (
@@ -2490,17 +2523,12 @@ export function PostPlannerTable({
                 <EmptyStatusRow
                   phase={phaseGroup.phase}
                   variant="footer"
-                  isPending={addRowPending}
+                  isPending={isAddPending(phaseCampaignId)}
                   /* Campaign-aware, over EVERY row in the section — the fix
                      that the compact per-group button used to be the only one
                      to carry. Mixed deals resolve to none, never to a pick. */
                   onAdd={() =>
-                    handleNewInBrand(
-                      unanimousCampaignId(
-                        phaseGroup.brandGroups.flatMap((g) => g.posts),
-                      ) || addRowCampaignId,
-                      phaseGroup.phase,
-                    )
+                    handleNewInBrand(phaseCampaignId, phaseGroup.phase)
                   }
                 />
               </>
