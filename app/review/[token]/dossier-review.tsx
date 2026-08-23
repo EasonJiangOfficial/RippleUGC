@@ -1,77 +1,48 @@
 "use client";
 
 /**
- * CANDIDATE REDESIGN of /review/[token] — direction: THE DOSSIER.
+ * THE DOSSIER — the rendering half of /review/[token], the anonymous public
+ * brand review page.
  *
- * Built in isolation. It does NOT touch `app/review/[token]/page.tsx`; three
- * candidates are in flight and only the winner ships. Rendered at
- * /review/harness/dossier (dev only, see ./page.tsx).
+ * WHO READS IT: a brand or client the creator sent a link to. They are outside
+ * the product, have no account, and may never see Ripple again. Their entire
+ * job is one confident decision: approve this video, or deny it.
  *
- * The thesis: the reader is a stranger with no account who has to make one
- * confident call. So the page is laid out as a case file handed to a
- * decision-maker — the ask stamped at the top at display scale, the four
- * facts that bound the decision on a ledger strip directly under it, then
- * the evidence: the submission and, when there is one, the reference video it
- * was modelled on, both under matching exhibit rules.
+ * THE THESIS: the page is a case file handed to a decision-maker. The ask is
+ * stamped at the top at display scale, the four facts that BOUND the decision
+ * sit on a ledger strip directly under it, and then the evidence — the
+ * submission, and when there is one the reference video it was modelled on —
+ * under matching exhibit rules. Structure is carried by hairline rules and
+ * inverted ground, never by five identical rounded cards, which is what made
+ * the previous page read flat.
  *
- * Structure is carried by hairline rules and inverted ground, never by five
- * identical rounded cards, which is what makes the live page read flat.
+ * THE DECISION IS PINNED AT EVERY WIDTH. That is the one change from the
+ * candidate this grew out of, and it is the whole point: the buttons live in a
+ * fixed bar carrying the consequence sentence, so a reviewer never scrolls
+ * hunting for the only two controls the page exists for. The candidate pinned
+ * it on phones only, which left desktop — the widest, most comfortable
+ * viewport — with Approve about 800px below the fold and no way to reach it
+ * without leaving the evidence behind.
  *
- * Nothing here is on recon's privacy denylist. Platform ENUMS only, never a
- * connected-account handle; display names only, never an email; no raw
- * PostStatus, no ids, no money, no brand-internal notes.
+ * WHY THIS PAGE MAY LOOK LIKE THIS AND NO OTHER MAY. The product is
+ * deliberately minimal and Linear-faithful, and `__tests__/design/
+ * interaction-contract.test.ts` exempts exactly this route: "the brand's
+ * public link page: a standalone, deliberately un-themed surface outside the
+ * app shell." It is the one page an external person sees. Do not copy this
+ * treatment into the app.
+ *
+ * PRIVACY: everything rendered here comes off `PublicReviewView`, which is
+ * built by one allowlist-only mapper (lib/review-link/public-view.ts) pinned
+ * by an exact-object-equality test. Platform ENUMS only, never a connected
+ * account handle; display names only, never an email; no raw PostStatus, no
+ * ids, no money, no brand-internal notes.
  */
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { formatReferenceMetric } from "@/lib/planner/reference-video";
-
-/** Public platform enum. Never the account handle behind it. */
-export type DossierPlatform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
-
-/** The reference video, snapshot fields plus a live-stats overlay. */
-export interface DossierReference {
-  readonly title: string | null;
-  readonly thumbnailUrl: string | null;
-  readonly postUrl: string | null;
-  readonly platform: string | null;
-  /** THIRD-PARTY public creator, not the submitting creator. Labelled as such. */
-  readonly creatorHandle: string | null;
-  readonly hook: string | null;
-  readonly postedAt: string | null;
-  /** Live lookup, and it may be missing: 23% of referenced rows lost their source. */
-  readonly viewCount: number | null;
-  readonly likeCount: number | null;
-  readonly commentCount: number | null;
-}
-
-/**
- * The wire shape this candidate wants. It is `PublicReviewView` plus the four
- * things recon proved the reviewer is missing — hashtags (79% coverage),
- * platforms, the publish time, and the reference — and nothing else.
- */
-export interface DossierView {
-  readonly status:
-    | "PENDING"
-    | "APPROVED"
-    | "ALREADY_PUBLISHED"
-    | "SCHEDULED_NO_APPROVAL_NEEDED"
-    | "NO_APPROVAL_NEEDED"
-    | "CHANGES_REQUESTED"
-    | "DENIED"
-    | "CLOSED";
-  readonly campaignName: string | null;
-  readonly creatorName: string | null;
-  readonly caption: string;
-  readonly hashtags: readonly string[];
-  readonly platforms: readonly DossierPlatform[];
-  readonly scheduledAt: string | null;
-  readonly expiresAt: string;
-  readonly videoUrl: string | null;
-  readonly thumbnailUrl: string | null;
-  readonly submittedFeedback: string | null;
-  readonly reference: DossierReference | null;
-}
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import type { PublicReviewView } from "@/lib/review-link/types";
 
 const PLATFORM_LABEL: Record<string, string> = {
   INSTAGRAM: "Instagram",
@@ -101,7 +72,9 @@ function fmtDate(iso: string | null, withTime: boolean): string | null {
 }
 
 /** The stamp at the top. Two short words beat one long one at display scale. */
-function verdict(status: DossierView["status"]): readonly [string, string?] {
+export function verdict(
+  status: PublicReviewView["status"],
+): readonly [string, string?] {
   switch (status) {
     case "PENDING":
       return ["Decision", "required"];
@@ -121,7 +94,7 @@ function verdict(status: DossierView["status"]): readonly [string, string?] {
 }
 
 /** What section 03 says once the answer is in. Never a repeat of the lede. */
-function settled(status: DossierView["status"]): string {
+function settled(status: PublicReviewView["status"]): string {
   switch (status) {
     case "APPROVED":
       return "Answered through this link. The record is closed and the creator has been told.";
@@ -134,18 +107,18 @@ function settled(status: DossierView["status"]): string {
     case "CLOSED":
       return "This file is closed. No answer is being asked for.";
     default:
-      return "No answer was ever needed. This campaign publishes without review.";
+      return "No answer was ever needed. This UGC deal publishes without review.";
   }
 }
 
-function lede(review: DossierView): string {
+function lede(review: PublicReviewView): string {
   const who = review.creatorName ?? "A creator";
   const where = review.campaignName ? ` for ${review.campaignName}` : "";
   switch (review.status) {
     case "PENDING":
-      return `${who} submitted one video${where}. Everything you need to judge it is on this page. Approve it or deny it at the bottom.`;
+      return `${who} submitted one video${where}. Everything you need to judge it is on this page, and the two answers stay with you as you read.`;
     case "APPROVED":
-      return `You approved this video${where}. It is scheduled to publish and nothing else is needed from you.`;
+      return `You approved this video${where}. The creator has been told and nothing else is needed from you.`;
     case "DENIED":
       return `This video was denied and will not be published. ${who} has been told.`;
     case "ALREADY_PUBLISHED":
@@ -159,7 +132,98 @@ function lede(review: DossierView): string {
   }
 }
 
-export function DossierReview({ review }: { review: DossierView }) {
+/** One injected stylesheet, shared by the file and the notice screens. */
+function DossierStyles() {
+  return <style dangerouslySetInnerHTML={{ __html: CSS }} />;
+}
+
+/** The wordmark + brand-contact row. Present on EVERY state of this route. */
+function DossierTopbar() {
+  return (
+    <div className="dsr-topbar">
+      <Link href="/" aria-label="Ripple home" className="dsr-mark">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/logo-white.webp" alt="" width={1353} height={341} />
+      </Link>
+      <Link href="/register/brand" className="dsr-contact">
+        Contact for brands
+      </Link>
+    </div>
+  );
+}
+
+/**
+ * Every NON-file screen: loading, and the four dead-link outcomes.
+ *
+ * It is the masthead and nothing else — same inverted ground, same display
+ * ramp, same lede column. A person holding a dead link lands somewhere that
+ * plainly belongs to the same page they were sent, and can still tell WHICH
+ * kind of dead it is from the two words stamped across it, which is the whole
+ * reason these screens were split apart in the first place.
+ */
+export function DossierNotice({
+  line1,
+  line2,
+  body,
+  children,
+}: {
+  line1: string;
+  line2?: string;
+  body?: string;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div className="dsr-root dsr-notice" data-pending="0">
+      <DossierStyles />
+      <header className="dsr-masthead dsr-masthead-tall">
+        <div className="dsr-wrap">
+          <DossierTopbar />
+          <p className="dsr-eyebrow dsr-rise" style={{ animationDelay: "40ms" }}>
+            Review file
+          </p>
+          {/* The two words are separate blocks so the second can be indented.
+              That leaves the accessible name as one run-together token
+              ("Decisionrequired"), so the label spells it properly. */}
+          <h1 className="dsr-display" aria-label={[line1, line2].filter(Boolean).join(" ")}>
+            <span className="dsr-rise" style={{ animationDelay: "90ms" }}>
+              {line1}
+            </span>
+            {line2 && (
+              <span className="dsr-rise" style={{ animationDelay: "170ms" }}>
+                {line2}
+              </span>
+            )}
+          </h1>
+          {body && (
+            <p className="dsr-lede dsr-rise" style={{ animationDelay: "250ms" }}>
+              {body}
+            </p>
+          )}
+          {children}
+        </div>
+      </header>
+    </div>
+  );
+}
+
+export interface DossierReviewProps {
+  readonly review: PublicReviewView;
+  /**
+   * Fires with the reviewer's optional note. Optional so the visual harness
+   * (/review/harness/dossier) can render every state without a button on a
+   * screenshot ever being able to approve a real post.
+   */
+  readonly onDecide?: (action: "approve" | "deny", feedback: string) => void;
+  readonly submitting?: boolean;
+  readonly actionError?: string | null;
+}
+
+export function DossierReview({
+  review,
+  onDecide,
+  submitting = false,
+  actionError = null,
+}: DossierReviewProps) {
   const [feedback, setFeedback] = useState("");
   const isPending = review.status === "PENDING";
   /**
@@ -168,24 +232,52 @@ export function DossierReview({ review }: { review: DossierView }) {
    * not watched, so Approve is withheld and says why. Deny stays available —
    * "I cannot see it" is a legitimate reason to refuse.
    */
-  const canApprove = isPending && Boolean(review.videoUrl);
+  const videoPlayable = Boolean(review.videoUrl);
+  const canApprove = isPending && videoPlayable && !submitting;
 
   const [line1, line2] = verdict(review.status);
-  const publishAt = useMemo(
-    () => fmtDate(review.scheduledAt, true),
-    [review.scheduledAt],
-  );
+  /**
+   * The publish moment, or null when there is nothing honest to print.
+   *
+   * A PENDING post whose scheduled time has already passed publishes as soon
+   * as it is approved — the queue does not wait for a date that is gone. So
+   * the date is DROPPED rather than printed: telling a reviewer on 23 August
+   * that approving publishes the video on 20 August is worse than saying
+   * nothing. `whenPhrase` below carries the truthful sentence instead.
+   *
+   * Computed on the client, which is safe here: this branch renders only after
+   * the fetch resolves in an effect, so the server never renders it and there
+   * is no markup for a clock to disagree with.
+   */
+  const publishAt = useMemo(() => {
+    if (!review.scheduledAt) return null;
+    const t = new Date(review.scheduledAt).getTime();
+    if (Number.isNaN(t) || t <= Date.now()) return null;
+    return fmtDate(review.scheduledAt, true);
+  }, [review.scheduledAt]);
+  /** How the buttons and the ledger both refer to that moment. */
+  const whenPhrase = publishAt ? `on ${publishAt}` : "as soon as you approve it";
   const expiresOn = useMemo(
     () => fmtDate(review.expiresAt, false),
     [review.expiresAt],
   );
   const channels = review.platforms.length
     ? review.platforms.map((p) => PLATFORM_LABEL[p] ?? p).join(", ")
-    : "Not set";
+    : null;
+  /** Named only when we actually know where it goes — never "to Not set". */
+  const destination = channels ? ` to ${channels}` : "";
 
   const ledger: readonly [string, string, string?][] = [
-    ["Publishes", publishAt ?? "Not scheduled", publishAt ? "UTC" : undefined],
-    ["Channels", channels, review.platforms.length > 1 ? "simultaneous" : undefined],
+    [
+      "Publishes",
+      publishAt ?? (isPending ? "On approval" : "Not scheduled"),
+      publishAt ? "UTC" : undefined,
+    ],
+    [
+      "Channels",
+      channels ?? "Not set",
+      review.platforms.length > 1 ? "simultaneous" : undefined,
+    ],
     [
       "Reference",
       review.reference ? "Attached" : "None",
@@ -193,7 +285,14 @@ export function DossierReview({ review }: { review: DossierView }) {
         ? (PLATFORM_LABEL[review.reference.platform] ?? review.reference.platform)
         : undefined,
     ],
-    ["This link expires", expiresOn ?? "Unknown", "then it stops working"],
+    /* Carries BOTH halves of what the old footer hint said, permanently and
+       in the open rather than behind a hover: when the link dies, and that
+       whoever holds it can act. A stranger should not have to discover that. */
+    [
+      "This link expires",
+      expiresOn ?? "Unknown",
+      isPending ? "anyone holding it can answer" : "anyone holding it can watch",
+    ],
   ];
 
   const views = formatReferenceMetric(review.reference?.viewCount ?? null);
@@ -203,22 +302,14 @@ export function DossierReview({ review }: { review: DossierView }) {
 
   return (
     <div className="dsr-root" data-pending={isPending ? "1" : "0"}>
-      <style dangerouslySetInnerHTML={{ __html: CSS }} />
+      <DossierStyles />
 
       {/* ── MASTHEAD ─────────────────────────────────────────────────────
           Inverted ground in BOTH themes. Stark contrast used as structure:
           this block is the ask, everything below it is the evidence. */}
       <header className="dsr-masthead">
         <div className="dsr-wrap">
-          <div className="dsr-topbar">
-            <Link href="/" aria-label="Ripple home" className="dsr-mark">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/logo-white.webp" alt="" width={1353} height={341} />
-            </Link>
-            <Link href="/register/brand" className="dsr-contact">
-              Contact for brands
-            </Link>
-          </div>
+          <DossierTopbar />
 
           <p className="dsr-eyebrow dsr-rise" style={{ animationDelay: "40ms" }}>
             Review file
@@ -226,7 +317,10 @@ export function DossierReview({ review }: { review: DossierView }) {
           </p>
 
           {/* STATEMENT MOMENT 1 — the ask, at display scale. */}
-          <h1 className="dsr-display">
+          {/* The two words are separate blocks so the second can be indented.
+              That leaves the accessible name as one run-together token
+              ("Decisionrequired"), so the label spells it properly. */}
+          <h1 className="dsr-display" aria-label={[line1, line2].filter(Boolean).join(" ")}>
             <span className="dsr-rise" style={{ animationDelay: "90ms" }}>
               {line1}
             </span>
@@ -432,6 +526,11 @@ export function DossierReview({ review }: { review: DossierView }) {
             </p>
 
             {isPending ? (
+              /* The BUTTONS are not here. They live in the pinned bar below,
+                 which is the one place they can be at every width — see the
+                 module docblock. What stays is the note, because writing one
+                 is a deliberate detour and pinning it would make a thin bar
+                 fat for the majority who never use it. */
               <>
                 <label className="dsr-ta-label" htmlFor="dsr-feedback">
                   A note for {review.creatorName ?? "the creator"}{" "}
@@ -442,37 +541,10 @@ export function DossierReview({ review }: { review: DossierView }) {
                   className="dsr-ta"
                   value={feedback}
                   maxLength={1000}
+                  disabled={submitting}
                   onChange={(e) => setFeedback(e.target.value)}
                   placeholder="Anything you want them to know."
                 />
-                {!canApprove && (
-                  <p className="dsr-warn" role="status">
-                    Approve is switched off because this video will not play.
-                    You should not sign off on something you cannot watch.
-                  </p>
-                )}
-                <div className="dsr-actions">
-                  <button
-                    type="button"
-                    className="dsr-btn dsr-approve"
-                    disabled={!canApprove}
-                    data-testid="dossier-approve"
-                  >
-                    Approve and publish
-                  </button>
-                  <button
-                    type="button"
-                    className="dsr-btn dsr-deny"
-                    data-testid="dossier-deny"
-                  >
-                    Deny
-                  </button>
-                </div>
-                <p className="dsr-note dsr-fine">
-                  Approving publishes this video to {channels} on{" "}
-                  {publishAt ?? "its scheduled date"}. Anyone holding this link
-                  can answer, once.
-                </p>
               </>
             ) : (
               <>
@@ -493,7 +565,57 @@ export function DossierReview({ review }: { review: DossierView }) {
         </div>
       </main>
 
-      {/* Keeps the last line clear of the phone action bar. */}
+      {/* ── THE DECISION, PINNED ────────────────────────────────────────
+          Fixed at every width, not just on phones. The reviewer builds
+          confidence by reading down the file; the two answers must not be
+          somewhere else when they arrive at it. The line beside the buttons
+          is the consequence — Stripe Checkout's rule, that a button which
+          commits you says what it commits you to — and it is the same slot
+          that explains a withheld Approve, so the reason is never a screen
+          away from the disabled control. */}
+      {isPending && (
+        <div className="dsr-bar">
+          <div className="dsr-bar-wrap">
+            <p className="dsr-bar-line" aria-live="polite">
+              {actionError ??
+                (videoPlayable
+                  ? `Approving publishes this video${destination} ${whenPhrase}. Anyone holding this link can answer, once.`
+                  : "Approve is switched off because this video will not play. You should not sign off on something you cannot watch.")}
+            </p>
+            <div className="dsr-actions">
+              <button
+                type="button"
+                className="dsr-btn dsr-deny"
+                disabled={submitting}
+                onClick={() => onDecide?.("deny", feedback)}
+                data-testid="review-deny"
+              >
+                Deny
+              </button>
+              <button
+                type="button"
+                className="dsr-btn dsr-approve"
+                disabled={!canApprove}
+                onClick={() => onDecide?.("approve", feedback)}
+                data-testid="review-approve"
+              >
+                {submitting && (
+                  <RippleLoader
+                    variant="inline"
+                    hideLabel
+                    color="current"
+                    label="Submitting"
+                    size={14}
+                  />
+                )}
+                Approve and publish
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Keeps the last line clear of the pinned bar. */}
       <div className="dsr-pad" aria-hidden="true" />
     </div>
   );
@@ -525,7 +647,11 @@ const CSS = `
   color:var(--dsr-ink);
   font-family:var(--dsr-sans);
   -webkit-font-smoothing:antialiased;
-  overflow-x:hidden;
+  /* clip, never hidden. Hidden makes this element a scroll container, which
+     silently kills position:sticky on the exhibit rail below — the video
+     would scroll away exactly when the reviewer starts reading the caption
+     they are judging it against. */
+  overflow-x:clip;
 }
 .dark .dsr-root{
   --dsr-bg:#08080a;
@@ -538,6 +664,11 @@ const CSS = `
   --dsr-panel-rule:#2e2e35;
 }
 .dsr-wrap{max-width:1280px;margin:0 auto;padding-inline:clamp(1rem,4vw,3.5rem);}
+/* A dead link gets the whole screen in inverted ground rather than a stub
+   band over an empty page. */
+.dsr-notice{background:var(--dsr-panel);}
+.dsr-masthead-tall{min-height:100vh;padding-bottom:clamp(3rem,8vw,6rem);}
+.dsr-loader{margin-top:clamp(2rem,4vw,3rem);color:var(--dsr-panel-muted);}
 
 /* ── masthead ───────────────────────────────────────────────────────── */
 .dsr-masthead{
@@ -602,7 +733,18 @@ const CSS = `
   font-family:var(--dsr-mono);font-size:.625rem;letter-spacing:.16em;
   text-transform:uppercase;color:var(--dsr-muted);
 }
-.dsr-on-panel{color:var(--dsr-panel-muted);}
+.dsr-on-panel{
+  /* This label is the ONE element that relies on overlapping the masthead
+     band: the exhibit rail is pulled up into it. Relying on that overlap for
+     legibility is fragile — change the band's height and a 10px label lands
+     cream-on-cream at 2.19:1. So it paints its own panel ground. Aligned with
+     the band it is invisible; misaligned it is a deliberate black strip. Light
+     on dark either way, which is the only property that matters. */
+  color:var(--dsr-panel-muted);
+  background:var(--dsr-panel);
+  padding:.375rem 0 .625rem;
+  margin-bottom:.375rem;
+}
 .dsr-video{
   display:block;width:100%;height:auto;max-height:74vh;
   border-radius:2px;background:#000;border:1px solid var(--dsr-panel-rule);
@@ -642,7 +784,6 @@ const CSS = `
 }
 .dsr-note{margin:.875rem 0 0;font-size:.8125rem;line-height:1.6;color:var(--dsr-muted);max-width:56ch;}
 .dsr-note-sep{margin-top:1.25rem;}
-.dsr-fine{margin-top:1rem;}
 .dsr-empty{
   margin:0;padding:1.125rem 1.25rem;border:1px dashed var(--dsr-rule);
   border-radius:2px;font-size:.9375rem;line-height:1.6;color:var(--dsr-muted);max-width:56ch;
@@ -684,11 +825,7 @@ const CSS = `
 }
 .dsr-ta::placeholder{color:var(--dsr-muted);}
 .dsr-ta:focus-visible{outline:2px solid var(--dsr-ink);outline-offset:2px;border-color:var(--dsr-ink);}
-.dsr-warn{
-  margin:1rem 0 0;padding:.75rem .9375rem;border-left:2px solid var(--dsr-ink);
-  font-size:.875rem;line-height:1.55;color:var(--dsr-ink);max-width:56ch;
-}
-.dsr-actions{display:flex;gap:.75rem;margin-top:1.5rem;}
+.dsr-actions{display:flex;gap:.75rem;}
 .dsr-btn{
   flex:1;display:inline-flex;align-items:center;justify-content:center;
   min-height:3.25rem;padding:0 1.25rem;border-radius:2px;cursor:pointer;
@@ -706,7 +843,32 @@ const CSS = `
   margin:.75rem 0 0;padding-left:.875rem;border-left:2px solid var(--dsr-rule);
   font-size:.9375rem;line-height:1.6;white-space:pre-wrap;max-width:56ch;
 }
+
+/* ── the pinned decision ────────────────────────────────────────────────
+   Fixed at EVERY width. It is the page's only pair of buttons, so it never
+   duplicates an in-flow control and can never drift out of sync with one. */
+.dsr-bar{
+  position:fixed;left:0;right:0;bottom:0;z-index:40;
+  background:var(--dsr-bg);border-top:1px solid var(--dsr-rule);
+  padding-bottom:env(safe-area-inset-bottom);
+}
+.dsr-bar-wrap{
+  max-width:1280px;margin:0 auto;
+  padding:.875rem clamp(1rem,4vw,3.5rem);
+  display:flex;align-items:center;justify-content:space-between;
+  gap:clamp(1rem,3vw,2.5rem);
+}
+.dsr-bar-line{
+  margin:0;max-width:62ch;font-size:.8125rem;line-height:1.5;
+  color:var(--dsr-muted);
+}
+.dsr-bar .dsr-actions{flex:0 0 auto;}
+.dsr-bar .dsr-btn{flex:0 0 auto;min-width:9.5rem;}
+/* Reserves the bar's own height so the last line of the file is readable
+   rather than sitting under it. Deliberately generous: an over-reserved
+   spacer costs a little whitespace, an under-reserved one hides content. */
 .dsr-pad{height:0;}
+.dsr-root[data-pending="1"] .dsr-pad{height:7rem;}
 
 /* ── narrow ─────────────────────────────────────────────────────────── */
 @media (max-width:899px){
@@ -717,14 +879,14 @@ const CSS = `
   .dsr-video-dead{width:100%;}
   .dsr-file{padding-top:.5rem;border-left:0;margin-left:0;padding-left:0;}
   .dsr-display span + span{margin-left:1.25rem;}
-  /* The two answers are pinned. On the live page Approve sits 173px below
-     the fold on a 390px phone; here it is never off screen. */
-  .dsr-root[data-pending="1"] .dsr-actions{
-    position:fixed;left:0;right:0;bottom:0;z-index:40;margin:0;
-    padding:.75rem clamp(1rem,4vw,3.5rem) calc(.75rem + env(safe-area-inset-bottom));
-    background:var(--dsr-bg);border-top:1px solid var(--dsr-rule);
+  /* The consequence sentence cannot sit beside the buttons at this width, so
+     it stacks above them and keeps its meaning. */
+  .dsr-bar-wrap{
+    flex-direction:column;align-items:stretch;gap:.625rem;
+    padding:.75rem clamp(1rem,4vw,3.5rem);
   }
-  .dsr-root[data-pending="1"] .dsr-pad{height:6rem;}
+  .dsr-bar .dsr-btn{flex:1;min-width:0;}
+  .dsr-root[data-pending="1"] .dsr-pad{height:10.5rem;}
 }
 @media (max-width:520px){
   /* The pinned bar is narrow. "Approve and publish" restates the commitment

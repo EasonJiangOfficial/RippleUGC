@@ -16,7 +16,7 @@
  * post is a public Instagram permalink, labelled as a reference so it can
  * never be mistaken for the submitting creator.
  */
-import type { DossierView } from "./dossier-review";
+import type { PublicReviewView } from "@/lib/review-link/types";
 
 const CDN = "https://media.rippleugc.com";
 
@@ -25,8 +25,9 @@ const CDN = "https://media.rippleugc.com";
  * copy (`PENDING_APPROVAL`), and it has NO reference video attached, which
  * is the common case: 1 of 925 tokened posts has one.
  */
-const LAUNCHPOINT: DossierView = {
+const LAUNCHPOINT: PublicReviewView = {
   status: "PENDING",
+  availableActions: ["APPROVE", "DENY", "FEEDBACK"],
   campaignName: "Launchpoint",
   creatorName: "Raden Ali",
   caption: "yooo",
@@ -52,8 +53,9 @@ const LAUNCHPOINT: DossierView = {
  * that is both pending and referenced. The DATA is real; the decision state
  * is the one a live pending link would be in.
  */
-const PHRASLY: DossierView = {
+const PHRASLY: PublicReviewView = {
   status: "PENDING",
+  availableActions: ["APPROVE", "DENY", "FEEDBACK"],
   campaignName: "Phrasly",
   creatorName: "Eason Jiang",
   caption: "WE all getting bread like this ✌️😭",
@@ -81,7 +83,7 @@ const PHRASLY: DossierView = {
 /** Every state this candidate can render, keyed by `?state=`. */
 export const DOSSIER_STATES: Record<
   string,
-  { readonly label: string; readonly review: DossierView }
+  { readonly label: string; readonly review: PublicReviewView }
 > = {
   pending: {
     label: "Awaiting a decision, no reference attached (Launchpoint)",
@@ -96,6 +98,7 @@ export const DOSSIER_STATES: Record<
     review: {
       ...LAUNCHPOINT,
       status: "APPROVED",
+      availableActions: [],
       submittedFeedback: "Looks great. Ship it.",
     },
   },
