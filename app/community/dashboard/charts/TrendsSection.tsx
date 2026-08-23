@@ -782,7 +782,7 @@ export function SectionHeading({ eyebrow, title, action }: SectionHeadingProps) 
         <p className="font-mono text-[11px] font-medium uppercase tracking-[0.16em] text-themed-dim">
           {eyebrow}
         </p>
-        <h2 className="text-xl font-bold leading-tight tracking-tight text-themed">
+        <h2 className="text-body-sm text-themed">
           {title}
         </h2>
       </div>

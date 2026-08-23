@@ -95,7 +95,14 @@ export interface ToggleProps {
  */
 const TONE_BG: Record<ToggleTone, string> = {
   emerald: "bg-[var(--color-success)]",
-  blue: "bg-[var(--color-primary)]",
+  // NOT the accent. A switch that is merely ON is a state, not the view's
+  // focal action, and a filled --color-primary track made every settings page
+  // louder at its toggles than at its Save buttons. The on-state is now the
+  // neutral high-contrast pair (foreground track / background thumb): still
+  // unmistakably on, but it never outranks the one filled accent on the view.
+  // The name stays `blue` because it is the DEFAULT tone key and every
+  // consumer relies on the default; the three semantic tones are unchanged.
+  blue: "bg-[var(--foreground)]",
   danger: "bg-[var(--color-danger)]",
   amber: "bg-[var(--color-warning)]",
 };
@@ -149,8 +156,12 @@ export function Toggle({
       <span
         aria-hidden
         className={cn(
-          "pointer-events-none inline-block rounded-full bg-white shadow-sm ring-0 transition-transform duration-200",
+          "pointer-events-none inline-block rounded-full shadow-sm ring-0 transition-transform duration-200",
           SIZE_THUMB[size],
+          // The thumb must contrast with whatever track it sits on. The
+          // neutral on-track is --foreground, so the thumb flips to
+          // --background there; every coloured tone keeps the white thumb.
+          checked && tone === "blue" ? "bg-[var(--background)]" : "bg-white",
           checked ? SIZE_ON[size] : SIZE_OFF[size],
         )}
       />

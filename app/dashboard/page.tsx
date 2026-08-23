@@ -756,7 +756,7 @@ export default function DashboardPage() {
                 {/* Bell moved to the global AppLayout header (owner 2026-07-02). */}
                 <div className="relative">
                   <Button
-                    variant="primary"
+                    variant="secondary"
                     size="sm"
                     onClick={handleRefresh}
                     isLoading={isRefreshing}
@@ -970,8 +970,11 @@ export default function DashboardPage() {
           ) : (
             /* A creator with nothing posted yet lands here first, so the
                empty state says what will fill it rather than just naming the
-               absence. Secondary button: the page's one filled accent is
-               Refresh Views (spec §6).
+               absence. THIS is the dashboard's one filled accent (spec §6):
+               a creator with no campaign data has exactly one thing to do
+               here, and it was rendering as a grey plate while blue sat on a
+               section eyebrow and the heatmap legend. Refresh Views is a
+               maintenance control and steps down to the ghost variant.
 
                It does NOT reserve the chart's 220px. Screenshot-checked at
                1440 and 390: keeping the full chart height turned the biggest
@@ -987,7 +990,7 @@ export default function DashboardPage() {
                 Views land here once a campaign of yours has published posts.
               </p>
               <Link href="/campaigns" className="mt-1">
-                <Button variant="secondary" size="sm">
+                <Button variant="primary" size="sm">
                   Create a campaign
                 </Button>
               </Link>

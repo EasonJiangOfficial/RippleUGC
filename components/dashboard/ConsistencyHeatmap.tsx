@@ -509,7 +509,11 @@ export function ConsistencyHeatmap() {
               </div>
             </div>
 
-            {/* Legend */}
+            {/* Legend — only when there is a scale to explain. With zero posts
+                every cell is empty, so the swatches were the brightest blue on
+                the whole dashboard while describing nothing. Colour follows the
+                VALUE here too: no data, no colour key. */}
+            {data.totalPosts > 0 && (
             <div className="flex items-center justify-end gap-1.5 mt-3 text-[10px] text-themed-dim">
               <span>Less</span>
               <div className={`w-2.5 h-2.5 rounded-sm ${intensityClass(0)}`} />
@@ -519,6 +523,7 @@ export function ConsistencyHeatmap() {
               <div className={`w-2.5 h-2.5 rounded-sm ${intensityClass(6)}`} />
               <span>More</span>
             </div>
+            )}
           </div>
         </div>
       ) : null}

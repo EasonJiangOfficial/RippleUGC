@@ -481,7 +481,7 @@ export function CreatorSettingsSections() {
                 placeholder="Your name"
               />
               <Button
-                variant="secondary"
+                variant="primary"
                 size="sm"
                 className="shrink-0 h-12"
                 onClick={handleSaveName}
@@ -582,7 +582,7 @@ export function CreatorSettingsSections() {
 
           <div className="flex justify-end">
             <Button
-              variant="secondary"
+              variant="primary"
               size="sm"
               onClick={handleSaveAbout}
               isLoading={isSavingAbout}
@@ -704,7 +704,7 @@ export function CreatorSettingsSections() {
           profile?.plan === "MAX" ||
           profile?.plan === "ADMIN" ? (
             <Button
-              variant="secondary"
+              variant="primary"
               size="sm"
               onClick={async () => {
                 try {

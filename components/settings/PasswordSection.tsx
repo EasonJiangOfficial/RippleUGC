@@ -140,7 +140,7 @@ export function PasswordSection() {
 
         <Button
           type="submit"
-          variant="secondary"
+          variant="primary"
           size="sm"
           isLoading={isSaving}
           disabled={!currentPassword || !newPassword || !confirmPassword}
