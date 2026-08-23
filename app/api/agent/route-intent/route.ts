@@ -50,9 +50,26 @@ import {
  * The whole point of the help path is that it answers in about a second, and
  * this call sits IN FRONT of it. A classifier that regularly adds two seconds
  * to every support question would have traded one bad experience for another.
- * Groq returns this ~120-token completion in a few hundred milliseconds; 2.5s
- * is generous headroom, and blowing through it costs only the fallback's
- * accuracy, never the answer.
+ * MEASURED, 2026-08-23, 80 real calls across two runs against
+ * `openai/gpt-oss-120b` with the parameters below
+ * (lib/agent/__tests__/ripple-agent-phrasing.test.ts): p50 ~570ms, p90 ~790ms.
+ * At the median 2.5s is ~4x headroom.
+ *
+ * ⚠️ THE TAIL IS THINNER THAN THE MEDIAN SUGGESTS. The slowest of those 80
+ * calls took 2157ms — 86% of the budget. Groq's `queue_time` moves far more
+ * than its generation time does, so the worst case is provider queueing, not
+ * sentence length, and it is not something a shorter prompt fixes. Expect a
+ * small share of real traffic to trip this timeout and route by keyword.
+ *
+ * That is ACCEPTABLE and is the reason the fallback exists: a trip costs the
+ * fallback's accuracy, never the answer. Raising the timeout to buy back that
+ * tail would be the wrong trade — it would add a second of dead air to the
+ * ~1s help path, which is the experience this endpoint sits in front of. Keep
+ * 2.5s; the tail is meant to fall through.
+ *
+ * Worth re-measuring if the model string or `reasoning_effort` changes: at the
+ * DEFAULT reasoning effort these same calls ran ~1200ms, which would have put
+ * the median at half the budget and made tail trips routine.
  */
 const CLASSIFY_TIMEOUT_MS = 2500;
 
@@ -118,9 +135,31 @@ export async function POST(req: NextRequest) {
         // Not streamed: there is no partial answer worth showing, and the
         // panel cannot act until the last brace arrives anyway.
         response_format: { type: "json_object" },
-        // ~120 tokens of JSON is the whole reply. A low ceiling is also the
-        // cheapest possible guard against a model that starts narrating.
-        max_tokens: 200,
+        // ⚠️ GROQ_CHAT_MODEL IS A REASONING MODEL, AND ITS THINKING IS BILLED
+        // AGAINST max_tokens. Measured live on 2026-08-23 against the owner's
+        // own sentence ("can you find 7 viral videos from phrasly creators and
+        // add them to my post planner"): at the default reasoning effort the
+        // model spent 187 of a 200-token budget thinking, left no room for the
+        // JSON, and Groq answered HTTP 400 `json_validate_failed` with an EMPTY
+        // `failed_generation`. That is not a 200 with a truncated body — it is
+        // a hard reject, and `classifyGroqFailure` correctly reads an
+        // unrecognised 400 as transient, so it stayed silent and every such
+        // sentence degraded to the keyword fallback with no symptom at all.
+        // The headline case of this whole change was the case that never
+        // reached the model.
+        //
+        // `reasoning_effort: "low"` is the fix, and it is better on every axis
+        // measured: reasoning 187 → 60 tokens, latency 1200ms → 492ms, total
+        // tokens 1057 → 930, same decision at the same confidence. Routing is a
+        // one-of-two choice over a short sentence; it does not need deep
+        // deliberation, and the halved latency buys real headroom under
+        // CLASSIFY_TIMEOUT_MS.
+        reasoning_effort: "low",
+        // Belt-and-braces above the ~110 tokens a low-effort reply actually
+        // uses. A ceiling only costs anything when it is hit, and being hit is
+        // precisely the 400 above — so the cheap guard against a narrating
+        // model was buying a much more expensive failure than it prevented.
+        max_tokens: 400,
         // Routing is a judgement that should not change between two identical
         // sentences typed a minute apart.
         temperature: 0,

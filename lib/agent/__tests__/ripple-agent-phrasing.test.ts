@@ -28,7 +28,36 @@
  *     All ten phrasings of one intent must produce ONE route. This is the
  *     property itself, and it is only meaningful against the real model, so it
  *     runs only where a key exists. It is skipped in CI and on any machine
- *     without one, by design — see the PR body for whether it was executed.
+ *     without one, by design.
+ *
+ * ═══ IT HAS NOW BEEN RUN. 40/40, 2026-08-23 ════════════════════════
+ * Executed against `openai/gpt-oss-120b` on a real key. Every group is 10/10,
+ * including the owner's own sentence, its misspelled twin, and the row that
+ * carries no word from the old keyword vocabulary at all.
+ *
+ * It did not start there. The first run found TWO defects that only a live
+ * call could have found, both recorded in the code they fixed:
+ *   1. `max_tokens: 200` in app/api/agent/route-intent/route.ts. The model
+ *      reasons, and reasoning is billed against that budget — 187 of 200 on
+ *      the owner's sentence — so Groq returned HTTP 400 `json_validate_failed`
+ *      and the headline case silently used the regex fallback. Fixed with
+ *      `reasoning_effort: "low"` (also 2.4x faster) and a 400-token ceiling.
+ *   2. The prompt described "help" as merely unable to look things up, so the
+ *      model answered "whats blowing up in finance" from general knowledge.
+ *      Research scored 6/10 until the prompt said help has never seen a video.
+ *
+ * Run TWICE end to end after the fixes — 40/40 both times, 80/80 calls — so
+ * the result is a property, not one lucky draw.
+ *
+ * Latency across those 80 calls: p50 ~570ms, p90 ~790ms, worst 2157ms. The
+ * median sits at about a quarter of CLASSIFY_TIMEOUT_MS (2500ms), so that
+ * timeout is now measured rather than assumed; the worst call reached 86% of
+ * it, which is recorded in the route as a deliberately accepted tail. Cost is
+ * ~1,153 prompt + ~97 completion tokens per call.
+ *
+ * ⚠️ It is NOT in the default suite and must not be added to it: it needs a
+ * key, it spends money, and it takes ~5 minutes because the org's Groq TPM
+ * ceiling forces it to run serially. See PACE_MS below.
  */
 import { describe, it, expect } from "vitest";
 import { classifyRippleAgentRoute } from "@/lib/agent/ripple-agent-route";
@@ -239,6 +268,33 @@ describe("the classifier prompt describes engines, not phrasings", () => {
   it("states the cost asymmetry, so unsure resolves to the cheap path", () => {
     expect(AGENT_ROUTE_SYSTEM_PROMPT).toMatch(/WHEN UNSURE, ANSWER "help"/);
   });
+
+  /**
+   * The two rules the live run of 2026-08-23 had to ADD, pinned so a later
+   * prompt edit cannot drop them without a red test. Both are statements about
+   * what an engine can DO, which is why they are allowed here — neither lists
+   * a sentence to match.
+   *
+   *   • Without the first, "whats blowing up in finance" and three siblings
+   *     went to HELP with 0.97 confidence: the model read a bare question with
+   *     no request in it as answerable from general knowledge. The research
+   *     group scored 6/10. Saying plainly that help has never seen a video
+   *     took it to 10/10.
+   *   • The second is that fix's own blast radius. Once a plain question could
+   *     be research, "can I schedule a post for Friday?" became research too —
+   *     a support question leaking to the EXPENSIVE path, the one direction
+   *     the cost asymmetry says must not happen. Stating that asking whether
+   *     something is possible is not asking for it took the matrix to 40/40.
+   */
+  it("tells the model that help cannot see any video", () => {
+    expect(AGENT_ROUTE_SYSTEM_PROMPT).toMatch(/never seen a video/i);
+  });
+
+  it("keeps a capability question on the cheap path", () => {
+    expect(AGENT_ROUTE_SYSTEM_PROMPT).toMatch(
+      /they want to know, not to have it happen/i,
+    );
+  });
 });
 
 describe("parseAgentRouteDecision falls back rather than guessing", () => {
@@ -347,7 +403,33 @@ describe("parseAgentRouteDecision falls back rather than guessing", () => {
 describe.skipIf(!process.env.GROQ_API_KEY)(
   "LIVE: ten phrasings of one intent route the same way",
   () => {
+    /**
+     * ⚠️ THE ORG'S GROQ TPM CEILING IS 8,000 AND ONE CALL COSTS ~1,250 TOKENS,
+     * so this whole file fits in roughly six calls per minute. The first live
+     * run of this matrix (2026-08-23) fanned all ten phrasings out with
+     * `Promise.all` and rate-limited itself on call six: 35 of 40 rows came
+     * back HTTP 429, which `parseAgentRouteDecision` reports as `null` —
+     * indistinguishable, from inside the assertion, from the model choosing
+     * the wrong route. A 0/10 group that is really "we throttled ourselves"
+     * is worse than no test.
+     *
+     * Hence: strictly serial, with a pause between calls that keeps the run
+     * under the ceiling. It makes the file slow (~5 minutes) and that is fine
+     * — it is not in the default suite. See PACE_MS.
+     */
+    const PACE_MS = 7_500;
+
     async function classifyLive(message: string) {
+      /**
+       * These request parameters MUST mirror
+       * `app/api/agent/route-intent/route.ts`. When they drifted, the drift
+       * was the whole finding: the route shipped `max_tokens: 200` with no
+       * reasoning budget, and GROQ_CHAT_MODEL spends its reasoning tokens out
+       * of that same allowance. On the owner's own sentence it burned 187 of
+       * 200 thinking, had nothing left for the JSON, and Groq answered
+       * HTTP 400 `json_validate_failed` — so the headline case of this change
+       * never reached the classifier at all and silently used the fallback.
+       */
       const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
         method: "POST",
         headers: {
@@ -361,23 +443,41 @@ describe.skipIf(!process.env.GROQ_API_KEY)(
             { role: "user", content: message },
           ],
           response_format: { type: "json_object" },
-          max_tokens: 200,
+          reasoning_effort: "low",
+          max_tokens: 400,
           temperature: 0,
         }),
       });
+      // A throttled or failed call is NOT a routing result. Surfacing it as
+      // `null` would read as "the model chose the fallback" and quietly turn
+      // an infrastructure problem into a phrasing failure.
+      if (!res.ok) {
+        throw new Error(
+          `Groq ${res.status} classifying ${JSON.stringify(message)}: ${(
+            await res.text()
+          ).slice(0, 300)}`,
+        );
+      }
       const json = (await res.json()) as {
         choices?: Array<{ message?: { content?: string } }>;
       };
       return parseAgentRouteDecision(json.choices?.[0]?.message?.content);
     }
 
+    async function classifyAllPaced(phrasings: readonly string[]) {
+      const out: Array<readonly [string, Awaited<ReturnType<typeof classifyLive>>]> = [];
+      for (const p of phrasings) {
+        out.push([p, await classifyLive(p)] as const);
+        await new Promise((r) => setTimeout(r, PACE_MS));
+      }
+      return out;
+    }
+
     for (const c of MATRIX) {
       it(
         `${c.intent} → ${c.want}, however it is said`,
         async () => {
-          const got = await Promise.all(
-            c.phrasings.map(async (p) => [p, await classifyLive(p)] as const),
-          );
+          const got = await classifyAllPaced(c.phrasings);
           const wrong = got.filter(([, d]) => d?.route !== c.want);
           // Naming every failing phrasing matters more than the count: the fix
           // for a miss is a clearer prompt, and that needs the sentence.
@@ -385,7 +485,7 @@ describe.skipIf(!process.env.GROQ_API_KEY)(
             wrong.map(([p, d]) => `${p} → ${d?.route ?? "fallback"}`),
           ).toEqual([]);
         },
-        60_000,
+        180_000,
       );
     }
 
@@ -395,8 +495,19 @@ describe.skipIf(!process.env.GROQ_API_KEY)(
       );
       expect(d?.route).toBe("research");
       expect(d?.quantity).toBe(7);
-      expect(d?.campaign?.toLowerCase()).toContain("phrasly");
       expect(d?.action).toBe("propose_rows");
-    });
+      // ⚠️ KNOWN LOOSENESS, measured rather than assumed. On the owner's exact
+      // sentence "phrasly" landed in `campaign` on every observed run. On
+      // OTHER phrasings of the same intent it sometimes lands in `niche`
+      // instead ("add seven of the best phrasly videos to my planner please" →
+      // niche: "phrasly"), because a creator's private brand name is not
+      // distinguishable from a topic without reading their campaign table —
+      // which this prompt deliberately cannot do (an id invented by a model
+      // would be a tenancy hole; see AgentRouteDecision). Asserting only that
+      // the name was RECOVERED somewhere reflects what the classifier can
+      // actually promise; the server-side name→row match is what disambiguates.
+      const recovered = `${d?.campaign ?? ""} ${d?.niche ?? ""}`.toLowerCase();
+      expect(recovered).toContain("phrasly");
+    }, 30_000);
   },
 );

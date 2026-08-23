@@ -184,6 +184,8 @@ THE TWO ENGINES
 
 "help" — a fast product-support bot. It knows how the product works and can explain any of it, but it cannot look anything up and cannot change anything. It answers in about one second and costs almost nothing. Anything about how to use the product, why something broke, an account, a plan, a password, billing, a connection that failed, or a post that did not go out, is help.
 
+What "help" does NOT know is video content. It has never seen a video. It cannot say what is trending, what hooks or formats are working, what any creator is posting, or how anything performed, because it has no access to a single video or a single number. Answering such a question from general knowledge would be making it up.
+
 "research" — a heavy background agent over the creator's own library of trending videos, creators and formats. It can search that library, compare, summarise, pull hooks and scripts, read a pasted video link, and it is the ONLY engine that can put rows on the creator's post planner, attach a reference video to a row, or take a row back off. It takes minutes and the creator only gets a few runs per hour.
 
 CHOOSING
@@ -192,20 +194,24 @@ Ask what the message WANTS, never how it is worded. A polite question aimed at t
 
 Anything that needs looking at real videos, real creators, real numbers, or that asks for something to be put on or taken off the planner, is research. Everything else is help.
 
+The mirror of that: a creator asking whether THEY can do something, or whether the product supports something at all, is asking what is possible — they want to know, not to have it happen. That is help, even when the thing they are asking about is the planner, scheduling, or posting. Wanting to know a capability exists is not asking to use it.
+
+A QUESTION CAN BE RESEARCH. It does not have to contain a request, a command or a verb aimed at you. Asking what is working, what is trending, what is performing, what creators are doing, or for content ideas in some subject area is a question ABOUT REAL VIDEOS, and research is the only engine that can see them — so it is research however plainly or lazily it is asked. Route on what answering it would REQUIRE, not on whether it was phrased as a request.
+
 WHEN UNSURE, ANSWER "help" AND LOWER THE CONFIDENCE. A wrong help answer costs the creator one second and one click to escalate. A wrong research answer costs them minutes and one of their few hourly runs.
 
 DETAILS TO EXTRACT
 
 Creators type fast and misspell things. Read through typos, missing apostrophes, missing punctuation and odd word order. Never require a keyword.
 
-action — what they want done to the planner, or null if they only want an answer:
+action — what they want done to the planner, or null if they only want an answer. Null unless they actually asked for their planner or schedule to change; wanting information about videos is not wanting rows added.
   "propose_rows"        put new rows on the planner
   "attach_references"   attach a reference video to a row that already exists
   "remove_rows"         take rows off the planner
   "detach_references"   remove a reference video, keeping the row
 quantity — a whole number if they asked for a specific count ("7 viral videos", "a couple more" is not a number, so null), else null.
-campaign — a campaign or brand name they scoped to, copied from their own words, else null.
-niche — a niche or topic they scoped to, copied from their own words, else null.
+campaign — the specific campaign, brand or client they scoped the request to, copied from their own words. A proper noun that only means something inside this creator's own account is a campaign, not a niche, even when they hang a word like "creators", "videos" or "clips" off it — copy just the name. Else null.
+niche — the broad subject area the content is about: its topic or vertical, the kind of category anyone outside this account would recognise. Copy it from their own words. Else null.
 timeWindow — a time period they scoped to, copied from their own words ("this week", "last 30 days", "since July"), else null.
 confidence — 0 to 1, how sure you are of "route".
 
