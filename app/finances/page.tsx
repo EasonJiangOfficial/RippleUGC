@@ -836,18 +836,18 @@ export default function FinancesPage() {
   const stats =
     incomeView === "current"
       ? [
-          { label: "Total Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, color: "text-[var(--color-primary)]" },
+          { label: "Total Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, meaning: "money" as const },
           // The API anchors summary.thisMonth to the window's effective end —
           // for a historical custom range the card shows the window's most
           // recent month, so relabel it (see lib/finances/earnings-report.ts).
-          { label: monthSummaryLabel(timePeriod, customEnd), value: fmtMoney(filteredSummary.thisMonth), icon: Calendar, color: "text-[var(--color-primary)]" },
-          { label: "Avg per Video", value: fmtMoney(filteredSummary.avgPerVideo), icon: TrendingUp, color: "text-[var(--color-primary)]" },
-          { label: "Total Videos", value: filteredSummary.totalVideos.toString(), icon: VideoIcon, color: "text-[var(--color-primary)]" },
+          { label: monthSummaryLabel(timePeriod, customEnd), value: fmtMoney(filteredSummary.thisMonth), icon: Calendar, meaning: "schedule" as const },
+          { label: "Avg per Video", value: fmtMoney(filteredSummary.avgPerVideo), icon: TrendingUp, meaning: "performance" as const },
+          { label: "Total Videos", value: filteredSummary.totalVideos.toString(), icon: VideoIcon, meaning: "content" as const },
         ]
       : [
-          { label: "Projected Earnings", value: projection ? fmtMoney(projection.totals.projected) : "-", icon: TrendingUp, color: "text-[var(--color-primary)]" },
-          { label: "Current Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, color: "text-[var(--color-primary)]" },
-          { label: "Max Posts", value: projection ? projection.totals.maxPosts.toLocaleString() : "-", icon: VideoIcon, color: "text-[var(--color-primary)]" },
+          { label: "Projected Earnings", value: projection ? fmtMoney(projection.totals.projected) : "-", icon: TrendingUp, meaning: "performance" as const },
+          { label: "Current Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, meaning: "money" as const },
+          { label: "Max Posts", value: projection ? projection.totals.maxPosts.toLocaleString() : "-", icon: VideoIcon, meaning: "content" as const },
           {
             label: "Avg Base Pay / Post",
             value:
@@ -855,7 +855,7 @@ export default function FinancesPage() {
                 ? fmtMoney(projection.totals.projected / projection.totals.maxPosts)
                 : "-",
             icon: DollarSign,
-            color: "text-[var(--color-primary)]",
+            meaning: "money" as const,
           },
         ];
 
@@ -912,9 +912,14 @@ export default function FinancesPage() {
           >
             <Card className="p-5 min-w-0">
               <div className="flex items-center gap-3 mb-3 min-w-0">
-                <div className={`p-2 rounded-xl surface-secondary shrink-0 ${stat.color}`}>
-                  <stat.icon className="w-4 h-4" />
-                </div>
+                <MeaningIcon
+                  meaning={stat.meaning}
+                  icon={stat.icon}
+                  tile
+                  tileSize={32}
+                  className="w-4 h-4"
+                  tileClassName="rounded-xl"
+                />
                 <span className="text-xs text-themed-dim truncate">{stat.label}</span>
               </div>
               <p
