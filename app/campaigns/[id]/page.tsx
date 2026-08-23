@@ -2069,12 +2069,15 @@ export default function CampaignDetailPage() {
           // SOMETHING TO REPORT. `toneForValue` below decides whether it gets
           // to wear it — see the note there.
           {
-            label:
-              earningsScope === "day"
-                ? "Earnings (Today)"
-                : earningsScope === "month"
-                  ? "Earnings (This month)"
-                  : "Total Earnings",
+            // Just "Earnings". The scope used to be spelled into the label
+            // as well ("Earnings (This month)", "Total Earnings"), which
+            // said the same thing as the pressed segment sitting 8px to its
+            // right AND made the label too wide to share a line with the
+            // toggle — so it wrapped, and the wrap is what stopped this tile
+            // being a peer of the other three: its label sat 15px higher and
+            // its value 15px lower than every sibling. The scope is still
+            // stated, by the control that sets it.
+            label: "Earnings",
             value: `$${fmt(displayedEarnings)}`,
             icon: DollarSign,
             color: "text-[var(--color-success)]",
@@ -2108,56 +2111,51 @@ export default function CampaignDetailPage() {
                   invisible motion.div wrapper matching height while the
                   Earnings card (taller — it carries the period toggle)
                   visibly towers over its siblings. */}
-              <Card className="flex items-center gap-3 p-4 min-w-0 h-full">
+              <Card className="flex items-start gap-3 p-4 min-w-0 h-full">
                 <div className={`p-2 rounded-md ${toneBg} border border-themed shrink-0`}>
                   <Icon className={`w-4 h-4 ${toneColor}`} />
                 </div>
                 <div className="min-w-0 flex-1">
-                  {/* flex-wrap (not justify-between on a single nowrap line):
-                      at narrow card widths (e.g. lg:grid-cols-4 on medium
-                      viewports) a `justify-between` row squeezes the title
-                      toward 0 width via its flex-shrink auto-min-size, since
-                      the 3-button toggle is shrink-0 and claims whatever
-                      space it needs — the title can end up reduced to a
-                      sliver of a single character sitting right against the
-                      toggle (looks like the toggle is "on top of" the
-                      title). Wrapping lets the toggle drop to its own line,
-                      right-aligned via ml-auto, so the title is always
-                      rendered at full (or gracefully truncated) width.
-                      This wrap is the proven (#858, owner-verified) fix for
-                      the overlap bug — kept as-is on purpose. Any resulting
-                      extra line only affects this card's *intrinsic*
-                      content height; the h-full/items-stretch above is what
-                      keeps all four cards' *rendered* height equal so the
-                      Earnings card never again reads as "bigger than the
-                      others" regardless of whether the toggle wraps. */}
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <p className="text-xs text-themed-dim truncate">{stat.label}</p>
-                    {"scopeToggle" in stat && stat.scopeToggle && (
-                      <div
-                        role="group"
-                        aria-label="Earnings range"
-                        className="flex gap-0.5 p-0.5 surface-secondary border border-themed rounded-md shrink-0 ml-auto"
-                      >
-                        {(["day", "month", "all"] as const).map((s) => (
-                          <button
-                            key={s}
-                            type="button"
-                            onClick={() => setEarningsScope(s)}
-                            aria-pressed={earningsScope === s}
-                            className={`px-1.5 py-0.5 rounded-sm text-[10px] font-medium transition-colors ${
-                              earningsScope === s
-                                ? "bg-[var(--surface-hover)] text-themed"
-                                : "text-themed-dim hover:text-themed-muted"
-                            }`}
-                          >
-                            {s === "day" ? "Today" : s === "month" ? "This month" : "All time"}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
+                  {/* The period toggle used to share the LABEL's line with
+                      `flex-wrap` + `ml-auto` — the proven (#858) fix for the
+                      overlap bug where the title was squeezed to a sliver
+                      against the toggle. That fix worked, but the wrap it
+                      relied on is exactly why this tile was not a peer of the
+                      other three: its label sat 15px higher and its value
+                      15px lower than every sibling, and the `$` icon read as
+                      floating at a different height. The toggle is now on its
+                      own full-width line UNDER the value, and the Card is
+                      `items-start`, so all four tiles put icon, label and
+                      value on the same baselines and an extra line in ONE
+                      tile can no longer move them. The overlap #858 fixed
+                      cannot return: nothing shares a line with the title any
+                      more. `h-full`/`items-stretch` still keeps the four
+                      rendered heights equal. */}
+                  <p className="text-xs text-themed-dim truncate">{stat.label}</p>
                   <p className="text-2xl font-bold text-themed truncate tabular-nums">{stat.value}</p>
+                  {"scopeToggle" in stat && stat.scopeToggle && (
+                    <div
+                      role="group"
+                      aria-label="Earnings range"
+                      className="mt-2 flex w-full justify-between gap-0.5 p-0.5 surface-secondary border border-themed rounded-md"
+                    >
+                      {(["day", "month", "all"] as const).map((s) => (
+                        <button
+                          key={s}
+                          type="button"
+                          onClick={() => setEarningsScope(s)}
+                          aria-pressed={earningsScope === s}
+                          className={`min-w-0 truncate rounded-sm px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+                            earningsScope === s
+                              ? "bg-[var(--surface-hover)] text-themed"
+                              : "text-themed-dim hover:text-themed-muted"
+                          }`}
+                        >
+                          {s === "day" ? "Today" : s === "month" ? "This month" : "All time"}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </Card>
             </motion.div>
@@ -2789,7 +2787,7 @@ export default function CampaignDetailPage() {
             <h3 className="text-xs text-themed-dim uppercase tracking-wider mb-3">Earnings breakdown</h3>
 
             {revenueByVideo.length === 0 ? (
-              <p className="text-sm text-themed-dim italic">No posted videos yet</p>
+              <p className="text-sm text-themed-dim">No posted videos yet</p>
             ) : (
               <div className="space-y-2">
                 {/* Base pay tier */}
