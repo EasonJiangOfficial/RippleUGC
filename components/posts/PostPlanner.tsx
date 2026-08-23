@@ -546,7 +546,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
               post,
               campaignId: campaign.id,
               campaignName: campaign.name,
-              campaignColor: campaign.color ?? "#3b82f6",
+              campaignColor: campaign.color ?? "var(--color-primary)",
               prefilled: false,
             });
           }
@@ -558,7 +558,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
               post,
               campaignId: campaign.id,
               campaignName: campaign.name,
-              campaignColor: campaign.color ?? "#3b82f6",
+              campaignColor: campaign.color ?? "var(--color-primary)",
               prefilled: i < target,
               label: post ? undefined : `Video ${i + 1}`,
             });
@@ -577,7 +577,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
             post,
             campaignId: cid,
             campaignName: campaign?.name ?? "Uncategorized",
-            campaignColor: campaign?.color ?? "#6b7280",
+            campaignColor: campaign?.color ?? "var(--text-muted)",
             prefilled: false,
           });
         }
@@ -778,7 +778,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
             <div key={campaign.id} className="flex items-center gap-1.5 text-xs text-themed-muted">
               <span
                 className="w-2.5 h-2.5 rounded-full shrink-0"
-                style={{ backgroundColor: campaign.color ?? "#3b82f6" }}
+                style={{ backgroundColor: campaign.color ?? "var(--color-primary)" }}
               />
               <span>{campaign.name}</span>
               <span className="text-themed-dim">({campaign.dailyVideos}/day)</span>
@@ -909,7 +909,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
               } else {
                 byBrand.set(groupKey, {
                   label: brandLabel,
-                  color: campaign?.color ?? "#6b7280",
+                  color: campaign?.color ?? "var(--text-muted)",
                   campaignId: campaign?.id ?? "",
                   posts: [post],
                 });
@@ -1245,7 +1245,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                 const draftCampaign = draft.selectedCampaignId
                   ? campaignMap.get(draft.selectedCampaignId)
                   : null;
-                const color = draftCampaign?.color ?? "#f59e0b";
+                const color = draftCampaign?.color ?? "var(--color-warning)";
                 const name = draftCampaign?.name ?? "No campaign";
 
                 return (

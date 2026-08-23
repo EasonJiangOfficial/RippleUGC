@@ -226,7 +226,7 @@ export function PostCard({
             <div className="flex items-center gap-1.5 text-xs text-themed-muted">
               <span
                 className="w-2 h-2 rounded-full shrink-0"
-                style={{ backgroundColor: campaign.color ?? "#6366f1" }}
+                style={{ backgroundColor: campaign.color ?? "var(--color-primary)" }}
               />
               <span className="truncate max-w-[140px]">{campaign.name}</span>
             </div>
@@ -293,7 +293,7 @@ export function PostCard({
           )}
           {fbTarget && (
             <div className="flex items-center gap-1 text-xs text-themed-muted">
-              <Facebook className="w-3.5 h-3.5 text-[#1877F2]" />
+              <Facebook className="w-3.5 h-3.5 text-[var(--chart-facebook)]" />
               <span>{formatHandle(fbTarget.connectedAccount.username)}</span>
               {fbTarget.viewCount != null && (
                 <span className="text-themed-dim ml-1 flex items-center gap-0.5">

@@ -120,6 +120,15 @@ export function FootageWorkflowActions({
     return null;
   }
 
+  // ── ONE treatment for both row actions ──────────────────────────────────
+  // "Review the edit" and "Approve video" do the same job — they are the
+  // decision this row is waiting on — so they look the same. They used to be
+  // an amber tint and a green tint: two status hues spent on ACTIONS, while
+  // the nav tab above them wore the solid accent. The row's own state is
+  // already said by its status chip and its left rule (the `/editing` idiom),
+  // so the button is now the neutral raised plate `/editing` uses for "Use
+  // this video", and no row action outranks the view's one filled accent.
+  //
   // An undecided delivery outranks everything else on this row, and it is NOT
   // gated on `footageApprovedAt`: a creator who already pressed the old
   // "Approve video" still has an unaccepted cut and still needs the way out.
@@ -130,7 +139,7 @@ export function FootageWorkflowActions({
           type="button"
           onClick={() => onReviewDelivery?.()}
           data-testid="review-editor-delivery"
-          className="inline-flex items-center gap-1 rounded-md bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] px-2 py-1 text-[11px] font-medium text-[var(--color-warning)] ring-1 ring-inset ring-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-warning)_25%,transparent)] dark:text-[var(--color-warning)]"
+          className="inline-flex items-center gap-1 rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-[11px] font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-50"
         >
           <Scissors className="h-3 w-3" aria-hidden />
           Review the edit
@@ -151,7 +160,7 @@ export function FootageWorkflowActions({
           type="button"
           disabled={pending !== null}
           onClick={() => void runApprove()}
-          className="inline-flex items-center gap-1 rounded-md bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] px-2 py-1 text-[11px] font-medium text-[var(--color-success)] hover:bg-[color-mix(in_srgb,var(--color-success)_25%,transparent)] disabled:opacity-50 dark:text-[var(--color-success)]"
+          className="inline-flex items-center gap-1 rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-[11px] font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-50"
         >
           <Check className="h-3 w-3" />
           {pending === "APPROVE" ? "Saving…" : "Approve video"}

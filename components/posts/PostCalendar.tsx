@@ -95,7 +95,7 @@ function PlatformGlyph({
   if (p === "facebook") {
     return (
       <Facebook
-        className={`${className ?? ""}${colored ? " text-[#1877F2]" : ""}`}
+        className={`${className ?? ""}${colored ? " text-[var(--chart-facebook)]" : ""}`}
       />
     );
   }

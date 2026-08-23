@@ -2478,7 +2478,7 @@ export function PlannerSlideout({
     const formatContext = formatContextFor(existingPost);
 
     return (
-      <div className="space-y-5">
+      <div className="space-y-4">
         {/* Header: Campaign + Status + Actions */}
         <div className="flex items-center justify-between">
           <Badge
@@ -2720,7 +2720,7 @@ export function PlannerSlideout({
             className="rounded-xl border border-dashed border-themed p-4 flex flex-col items-start gap-3 sm:flex-row sm:items-center"
           >
             <div className="flex items-start gap-3 min-w-0 flex-1 sm:items-center">
-              <div className="w-9 h-9 rounded-lg bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] flex items-center justify-center shrink-0">
+              <div className="w-7 h-7 rounded-md bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] flex items-center justify-center shrink-0">
                 <VideoIcon className="w-4 h-4 text-[var(--link)]" />
               </div>
               <div className="min-w-0">
@@ -2843,17 +2843,17 @@ export function PlannerSlideout({
           <div className="grid grid-cols-3 gap-2">
             <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
               <Eye className="w-4 h-4 mx-auto mb-1 text-[var(--link)]" />
-              <p className="text-lg font-bold text-themed">{fmtNumber(existingPost.totalViews)}</p>
+              <p className="text-[15px] font-medium text-themed">{fmtNumber(existingPost.totalViews)}</p>
               <p className="text-[10px] text-themed-dim">Views</p>
             </div>
             <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
               <Heart className="w-4 h-4 mx-auto mb-1 text-[var(--link)]" />
-              <p className="text-lg font-bold text-themed">{fmtNumber(totalLikes)}</p>
+              <p className="text-[15px] font-medium text-themed">{fmtNumber(totalLikes)}</p>
               <p className="text-[10px] text-themed-dim">Likes</p>
             </div>
             <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
               <MessageCircle className="w-4 h-4 mx-auto mb-1 text-[var(--link)]" />
-              <p className="text-lg font-bold text-themed">{fmtNumber(totalComments)}</p>
+              <p className="text-[15px] font-medium text-themed">{fmtNumber(totalComments)}</p>
               <p className="text-[10px] text-themed-dim">Comments</p>
             </div>
           </div>
@@ -2919,7 +2919,7 @@ export function PlannerSlideout({
                 value={editCaption}
                 onChange={(e) => setEditCaption(e.target.value)}
                 rows={3}
-                className="w-full surface-secondary border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)] resize-none"
+                className="w-full surface-secondary border border-themed rounded-md px-3 py-2 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)] resize-none"
                 placeholder="Write your caption..."
               />
               <div>
@@ -2928,7 +2928,7 @@ export function PlannerSlideout({
                   type="text"
                   value={editHashtags}
                   onChange={(e) => setEditHashtags(e.target.value)}
-                  className="w-full surface-secondary border border-themed rounded-xl px-4 py-2.5 text-sm text-[var(--link)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
+                  className="w-full surface-secondary border border-themed rounded-md px-3 py-2 text-sm text-[var(--link)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
                   placeholder="#hashtags #here"
                 />
               </div>
@@ -3052,7 +3052,7 @@ export function PlannerSlideout({
                 onClick={() => setReferenceViewerOpen(true)}
                 className="flex items-center gap-2 flex-1 min-w-0 rounded-xl surface-secondary border border-themed p-2.5 text-left hover:bg-[var(--surface-hover)] transition-colors"
               >
-                <span className="w-9 h-9 rounded-lg overflow-hidden bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+                <span className="w-7 h-7 rounded-md overflow-hidden bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
                   {attachedReference.snapshot.thumbnailUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
@@ -3674,7 +3674,7 @@ export function PlannerSlideout({
     // with no trendingFormatId.
     const formatContext = existingPost ? formatContextFor(existingPost) : null;
     return (
-      <form onSubmit={handleSubmit} className="space-y-5">
+      <form onSubmit={handleSubmit} className="space-y-4">
         {/* ─── Review outcome on a TARGET-LESS row ──────────────────────────
             THIS BRANCH IS THE OWNER'S BUG, and it is why the same panel is
             rendered twice rather than once.
@@ -3818,7 +3818,7 @@ export function PlannerSlideout({
                       <span className="flex items-center gap-2 min-w-0">
                         <span
                           className="w-3 h-3 rounded-full shrink-0"
-                          style={{ backgroundColor: campaignColor ?? "#3b82f6" }}
+                          style={{ backgroundColor: campaignColor ?? "var(--color-primary)" }}
                         />
                         <span className="truncate">{campaignName}</span>
                       </span>
@@ -3831,7 +3831,7 @@ export function PlannerSlideout({
                       <span className="flex items-center gap-2 min-w-0">
                         <span
                           className="w-3 h-3 rounded-full shrink-0"
-                          style={{ backgroundColor: c.color ?? "#3b82f6" }}
+                          style={{ backgroundColor: c.color ?? "var(--color-primary)" }}
                         />
                         <span className="truncate">{c.name}</span>
                       </span>
@@ -3891,7 +3891,7 @@ export function PlannerSlideout({
                   onClick={() => setReferenceViewerOpen(true)}
                   className="flex items-center gap-2 flex-1 min-w-0 rounded-xl surface-secondary border border-themed p-2.5 text-left hover:bg-[var(--surface-hover)] transition-colors"
                 >
-                  <span className="w-9 h-9 rounded-lg overflow-hidden bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+                  <span className="w-7 h-7 rounded-md overflow-hidden bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
                     {attachedReference.snapshot.thumbnailUrl ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
@@ -4828,7 +4828,7 @@ export function PlannerSlideout({
         {showRecordConfirm && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
             <div className="surface-card rounded-xl p-6 max-w-sm mx-4 shadow-xl">
-              <h3 className="text-lg font-semibold text-themed mb-2">Enable Warmup Recording?</h3>
+              <h3 className="text-[15px] font-medium text-themed mb-2">Enable Warmup Recording?</h3>
               <p className="text-sm text-themed-muted mb-4">
                 This will record the warmup bot scrolling for this post. Recording is intended for testing purposes only and is not recommended for regular use as it increases server load and storage usage.
               </p>

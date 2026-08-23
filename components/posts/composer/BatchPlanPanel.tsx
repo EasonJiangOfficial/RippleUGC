@@ -580,7 +580,7 @@ export function BatchPlanPanel({
                 className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] px-3 py-2 text-xs text-themed"
                 style={{
                   backgroundColor:
-                    "color-mix(in srgb, #f59e0b 10%, transparent)",
+                    "color-mix(in srgb, var(--color-warning) 10%, transparent)",
                 }}
               >
                 {blocked}
@@ -697,7 +697,7 @@ export function BatchPlanPanel({
                     </div>
 
                     {!outcome && p?.phase === "sourcing" && p.pct !== undefined && (
-                      <div className="mt-2 ml-6 h-1 overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+                      <div className="mt-2 ml-6 h-1 overflow-hidden rounded-full bg-[var(--surface-hover)]">
                         <div
                           className="h-full rounded-full bg-[var(--color-primary)] transition-all"
                           style={{

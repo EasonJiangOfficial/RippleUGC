@@ -486,9 +486,15 @@ function AutoPosterPageInner() {
                 role="tab"
                 type="button"
                 onClick={() => setActiveTab(key)}
-                className={`flex min-h-11 sm:min-h-0 items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[13px] font-medium transition-colors ${
+                /* Active tab = the `/editing` tab idiom: a raised neutral
+                   plate with an inset hairline, accent on the LABEL only.
+                   Blue may mark an active nav state; it may not be the
+                   loudest FILL on the view, which is what a solid
+                   --color-primary tab was while the real row actions below
+                   it were quiet green and amber tints. */
+                className={`flex min-h-11 sm:min-h-0 items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--link)] ${
                   isActive
-                    ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
+                    ? "bg-[var(--surface-secondary)] text-[var(--color-primary)] shadow-[inset_0_0_0_1px_var(--glass-border)]"
                     : "text-themed-muted hover:text-themed hover:bg-[var(--surface-hover)]"
                 }`}
                 aria-selected={isActive}
@@ -647,7 +653,7 @@ function AutoPosterPageInner() {
             }}
             campaignId={campaign?.id ?? ""}
             campaignName={campaign?.name ?? ""}
-            campaignColor={campaign?.color ?? "#6366f1"}
+            campaignColor={campaign?.color ?? "var(--color-primary)"}
             campaignDefaultHashtags={campaign?.defaultHashtags ?? undefined}
             campaignAccounts={(campaign?.connectedAccounts ?? []).map((a) => ({
               id: a.id,
@@ -659,7 +665,7 @@ function AutoPosterPageInner() {
             campaigns={campaigns.map((c) => ({
               id: c.id,
               name: c.name,
-              color: c.color ?? "#6366f1",
+              color: c.color ?? "var(--color-primary)",
               defaultHashtags: c.defaultHashtags ?? undefined,
               connectedAccounts: (c.connectedAccounts ?? []).map((a) => ({
                 id: a.id,

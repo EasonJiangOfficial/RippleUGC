@@ -274,7 +274,7 @@ export function BatchSourceScreen({
           data-testid="batch-plan-blocked"
           className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] px-3 py-2 text-xs text-themed"
           style={{
-            backgroundColor: "color-mix(in srgb, #f59e0b 10%, transparent)",
+            backgroundColor: "color-mix(in srgb, var(--color-warning) 10%, transparent)",
           }}
         >
           {blocked}
