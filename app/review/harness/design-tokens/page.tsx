@@ -78,13 +78,16 @@ const WEIGHTS = [
 /* The accent cast (docs/design/NOTION-LAYER.md). Surfaces and pills only —
    there is deliberately no button, no link and no focus ring in this
    section. Each panel paints its own ink token, so what is on screen is the
-   pairing __tests__/design/accent-cast-contrast.test.ts measures. */
+   pairing __tests__/design/accent-cast-contrast.test.ts measures.
+
+   Seven, not the reference's eight: --accent-signal was dropped because it
+   read as a giant primary button. The guard test now enforces a minimum
+   distance from the action blue, so it cannot be re-added quietly. */
 const CAST = [
   { name: "marigold", role: "Feature panel" },
   { name: "coral", role: "Feature panel" },
   { name: "saffron", role: "Feature panel" },
   { name: "vermillion", role: "Feature panel" },
-  { name: "signal", role: "Feature panel" },
   { name: "sky", role: "Feature panel" },
   { name: "midnight", role: "Deep panel" },
   { name: "mocha", role: "Feature panel" },
@@ -281,7 +284,7 @@ export default function DesignTokensHarness() {
 
         <Section
           title="The accent cast"
-          note="Surfaces and pills only. Never a button fill, never a focus ring, never an active nav indicator, never a link — blue stays the only action colour. Each panel carries its own ink token, so the pairing shown here is the pairing the guard test measures. Light values come from the reference; the dark values were derived by holding each hue angle and re-targeting lightness for the near-black substrate."
+          note="Surfaces and pills only. Never a button fill, never a focus ring, never an active nav indicator, never a link — blue stays the only action colour. Each panel carries its own ink token, so the pairing shown here is the pairing the guard test measures. Light values come from the reference, minus its signal blue, which read as a primary button; the dark values were derived by holding each hue angle and re-targeting lightness for the near-black substrate."
         >
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {CAST.map((a) => (

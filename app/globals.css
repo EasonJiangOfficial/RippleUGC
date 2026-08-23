@@ -260,11 +260,15 @@
        substitute for semantic colour either: a coral panel never means
        "error", the status trio above still owns state.
 
-       Light values are the reference's, used verbatim. Each carries a
-       companion --accent-NAME-ink, because "black or white depending on the
-       fill" is a decision that must be made ONCE, here, where it can be
-       measured — not guessed at each call site. Seven of the eight take
-       black ink; midnight is the one dark-bodied panel and takes white.
+       Light values are the reference's, used verbatim — MINUS the
+       reference's --accent-signal #097fe8, which is dropped on purpose. See
+       the note under the token list below.
+
+       Each carries a companion --accent-NAME-ink, because "black or white
+       depending on the fill" is a decision that must be made ONCE, here,
+       where it can be measured — not guessed at each call site. Six of the
+       seven take black ink; midnight is the one dark-bodied panel and takes
+       white.
 
        Measured on the canvas #f4f2ef (guarded by
        __tests__/design/accent-cast-contrast.test.ts, which re-derives all
@@ -275,7 +279,6 @@
          coral       #f64932  56.7  82.1 black    5.92    3.18       81.0
          saffron     #e89d01  70.4  76.7 black    9.25    2.03       75.1
          vermillion  #e32d14  49.8  87.8 black    4.65    4.04       86.6
-         signal      #097fe8  53.0  61.8 black    5.21    3.61       63.5
          sky         #62aef0  68.9  40.3 black    8.83    2.13       42.0
          midnight    #02093a   4.6  35.2 white   19.04   17.04       36.6
          mocha       #b18164  58.0  27.4 black    6.19    3.03       25.9
@@ -289,12 +292,7 @@
 
        vermillion sits at 4.65:1 with black ink — real headroom over the 4.5
        floor, but not much. If it is ever nudged, the guard goes red rather
-       than the panel going illegible. That is the intended behaviour.
-
-       NOTE for whoever builds on this: --accent-signal #097fe8 is very
-       close to the action blue #0a66ed. A large signal-filled panel beside
-       a primary button will read as two blues doing one job. Prefer sky or
-       sky-tint when the surface is near an action. */
+       than the panel going illegible. That is the intended behaviour. */
     --accent-marigold: #ffb110;
     --accent-marigold-ink: #000000;
     --accent-coral: #f64932;
@@ -303,8 +301,22 @@
     --accent-saffron-ink: #000000;
     --accent-vermillion: #e32d14;
     --accent-vermillion-ink: #000000;
-    --accent-signal: #097fe8;
-    --accent-signal-ink: #000000;
+    /* The reference's --accent-signal #097fe8 is NOT here, and must not be
+       re-added from it. Measured against the action blue #0a66ed with the
+       lightness term removed it is 22.2 apart in light and 31.8 in dark —
+       far closer than any other member of the cast, whose nearest is
+       midnight at 44.7 and 42.9. Rendered, a signal-filled panel reads as a
+       giant primary button, which breaks the one rule this whole system
+       rests on: blue means action.
+
+       That was first written up as a warning comment telling authors to
+       "prefer sky or sky-tint near an action". Documented hazards get
+       missed — this project already shipped that exact failure once, with
+       primary actions wearing --secondary while toggles wore blue. So the
+       hazard is removed rather than managed, and
+       __tests__/design/accent-cast-contrast.test.ts now enforces a minimum
+       separation from --color-primary so it cannot come back quietly.
+       sky and sky-tint already cover the blue-family surface need. */
     --accent-sky: #62aef0;
     --accent-sky-ink: #000000;
     --accent-midnight: #02093a;
@@ -474,8 +486,10 @@
 
     /* ── The accent cast (dark) — DERIVED, not given ──────
        docs/design/NOTION-LAYER.md conflict 4: the Notion reference is
-       light-only, so there is no dark cast to copy. These eight were
-       derived from the light values and then measured.
+       light-only, so there is no dark cast to copy. These seven were
+       derived from the light values and then measured. (The reference lists
+       an eighth, --accent-signal; it is dropped from the system entirely —
+       see the light block.)
 
        Method: convert each light hue to CIE Lab, hold the HUE ANGLE fixed,
        re-target L* for the near-black substrate, and take the most chroma
@@ -495,7 +509,6 @@
          coral       #ce010a  43.0  87.0 white    5.78    3.45       87.4
          saffron     #654200  31.0  41.8 white    9.00    2.21       42.3
          vermillion  #910a00  30.0  67.0 white    9.34    2.13       67.4
-         signal      #015fb0  40.1  50.3 white    6.43    3.10       49.8
          sky         #0385ca  53.0  44.3 BLACK    4.95    4.95       43.8
          midnight    #33336b  24.1  37.0 white   11.50    1.73       36.6
          mocha       #8c3e00  36.0  55.7 white    7.49    2.66       56.1
@@ -527,8 +540,7 @@
     --accent-saffron-ink: #ffffff;
     --accent-vermillion: #910a00;
     --accent-vermillion-ink: #ffffff;
-    --accent-signal: #015fb0;
-    --accent-signal-ink: #ffffff;
+    /* No --accent-signal here either. See the light block. */
     --accent-sky: #0385ca;
     --accent-sky-ink: #08090a;
     --accent-midnight: #33336b;

@@ -130,22 +130,49 @@ const WASH_CHROMATIC_DE_FLOOR = 6;
 /** Light-to-dark hue drift. The dark cast is a re-lightening of the light
  *  cast, so a member that wandered off its hue was not derived. */
 const HUE_DRIFT_CEILING = 12;
+/** Minimum separation between any cast hue and the ACTION blue, in the
+ *  a*b* plane. See the describe block at the bottom for how 38 was chosen. */
+const ACTION_SEPARATION_FLOOR = 38;
 
 /** The grounds an accent surface actually lands on: the page canvas and a
  *  card. Both are checked, because a panel that works on one and vanishes
  *  on the other is still broken. */
 const GROUNDS = ["--background", "--surface"] as const;
 
+/** The solid cast: every --accent-NAME that is not the wash and not an ink
+ *  companion. */
 const CAST = [
   "marigold",
   "coral",
   "saffron",
   "vermillion",
-  "signal",
   "sky",
   "midnight",
   "mocha",
 ] as const;
+
+/**
+ * Every --accent-NAME token actually DEFINED in a theme block, discovered
+ * rather than listed.
+ *
+ * The list above is hand-written, which is fine for the per-hue cases —
+ * they need to know which token carries an ink companion and which is the
+ * wash. It is NOT fine for the action-blue rule at the bottom of this file:
+ * a hardcoded list can only guard hues someone remembered to add to it, so
+ * the one hue most likely to break the rule (a new one, added later, by
+ * someone who did not read this file) is exactly the one it would miss.
+ * Verified the hard way — re-adding --accent-signal to globals.css left the
+ * separation floor silent, because "signal" was no longer in the array.
+ *
+ * Excludes the -ink companions (they are deliberately black or white) and
+ * shadcn's own `--accent`, which is its hover SURFACE and unrelated to this
+ * cast.
+ */
+function discoverCast(theme: Record<string, string>): string[] {
+  return Object.keys(theme)
+    .filter((k) => k.startsWith("--accent-") && !k.endsWith("-ink"))
+    .sort();
+}
 
 const THEMES = [
   ["Day", DAY],
@@ -221,19 +248,76 @@ describe("the accent cast is legible on the surface it sits on, in both themes",
 
 /**
  * The cast is for SURFACES. Blue is still the only ACTION accent
- * (NOTION-LAYER.md conflict 2), so the two must not be the same value —
- * if an accent hue ever became --color-primary, "never a button fill"
- * would be unenforceable by inspection.
+ * (NOTION-LAYER.md conflict 2), and that rule is the one the whole system
+ * rests on: a user learns "blue means click here" in the first minute and
+ * then trusts it everywhere.
+ *
+ * Equality is the trivial half of this and is checked first. The half that
+ * actually bites is a hue that is not the action blue but reads as it. The
+ * reference's own --accent-signal #097fe8 was exactly that — rendered as a
+ * panel it looked like a giant primary button — and it was originally kept
+ * with a comment telling authors to avoid it near an action. That is not a
+ * safeguard. This project has already shipped the "colour meant the wrong
+ * thing" defect once (gauntlet round 8: primary actions wearing --secondary
+ * while toggles wore blue), which is what a documented-but-unenforced rule
+ * buys you.
+ *
+ * So signal was removed and this floor put in its place. Measured with the
+ * LIGHTNESS TERM REMOVED, because "does this read as the action colour" is
+ * a question about hue, not about how light the panel is — a pale blue and
+ * a deep blue still both say "blue" (that is the whole reason the ink token
+ * for dark sky is black and nobody notices).
+ *
+ * Distance from --color-primary #0a66ed, both themes:
+ *
+ *     signal (REMOVED)   light 22.2   dark 31.8
+ *     midnight           light 44.7   dark 42.9   <- nearest survivor
+ *     sky                light 47.4   dark 44.9
+ *     sky-tint           light 74.1   dark 72.7
+ *     mocha and warmer   light 98.1+  dark 116.3+
+ *
+ * 38 sits in the gap: above signal's worst case (31.8) by 6.2, below the
+ * nearest survivor (42.9) by 4.9. It is deliberately nearer the survivors,
+ * because the risk this guards is a hue added LATER, not the seven already
+ * measured — and sky and midnight are fixed values that will not drift into
+ * it on their own.
  */
-describe("the accent cast never becomes the action colour", () => {
+describe("the accent cast never becomes, or impersonates, the action colour", () => {
   for (const [themeName, theme] of THEMES) {
+    it(`${themeName} the discovered cast is exactly the cast this file guards`, () => {
+      expect(discoverCast(theme)).toEqual(
+        [...CAST, "sky-tint"].map((n) => `--accent-${n}`).sort()
+      );
+    });
+
     it(`${themeName} no accent-cast hue equals --color-primary`, () => {
       const primary = theme["--color-primary"];
-      for (const name of [...CAST, "sky-tint"]) {
-        expect(theme[`--accent-${name}`], `${themeName} --accent-${name}`).not.toBe(primary);
+      for (const token of discoverCast(theme)) {
+        expect(theme[token], `${themeName} ${token}`).not.toBe(primary);
+      }
+    });
+
+    it(`${themeName} no accent-cast hue reads as the action blue (>= ${ACTION_SEPARATION_FLOOR} in hue alone)`, () => {
+      const action = hex(theme, "--color-primary", `${themeName} --color-primary`);
+      const cast = discoverCast(theme);
+      expect(cast.length, `${themeName}: discovered no accent tokens at all`).toBeGreaterThan(0);
+      for (const token of cast) {
+        const fill = hex(theme, token, `${themeName} ${token}`);
+        expect(
+          chromaticDeltaE(fill, action),
+          `${themeName} ${token} vs the action blue`
+        ).toBeGreaterThanOrEqual(ACTION_SEPARATION_FLOOR);
       }
     });
   }
+
+  /* The specific hue this rule exists to keep out. If a later pass re-adds
+     it from the reference, the case above fails — this one says why. */
+  it("does not define --accent-signal at all", () => {
+    for (const [themeName, theme] of THEMES) {
+      expect(theme["--accent-signal"], `${themeName} --accent-signal`).toBeUndefined();
+    }
+  });
 });
 
 /**

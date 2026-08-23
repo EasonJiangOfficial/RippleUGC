@@ -176,12 +176,40 @@ Light values from the reference. **Every one needs a dark counterpart you
 derive and verify — the reference does not supply them.**
 
 ```
---accent-marigold   #ffb110     --accent-signal     #097fe8
---accent-coral      #f64932     --accent-sky        #62aef0
---accent-saffron    #e89d01     --accent-midnight   #02093a
---accent-vermillion #e32d14     --accent-mocha      #b18164
+--accent-marigold   #ffb110     --accent-sky        #62aef0
+--accent-coral      #f64932     --accent-midnight   #02093a
+--accent-saffron    #e89d01     --accent-mocha      #b18164
+--accent-vermillion #e32d14
 --accent-sky-tint   #e6f3fe     (ghost/secondary wash)
 ```
+
+### `--accent-signal` #097fe8 is NOT in the cast. Do not re-add it.
+
+An earlier draft of this file listed a ninth hue, `--accent-signal`
+`#097fe8`. It is gone, and it must not come back from the reference.
+
+Measured against the action blue `#0a66ed` with the lightness term removed
+— the only axis on which "does this read as blue" is a meaningful question —
+signal is **22.2** away in light and **31.8** in dark. Every other member of
+the cast is at least 42.9 away. Rendered as a panel it does not look like an
+accent surface, it looks like a very large primary button.
+
+That breaks the rule this entire system rests on: **blue means action.** A
+user learns that in the first minute and then trusts it everywhere.
+
+It was first kept with a warning comment telling authors to prefer `sky`
+near an action. Documented hazards get missed, and this project has already
+shipped that exact class of defect once (gauntlet round 8: primary actions
+wearing `--secondary` while toggles wore blue). So the hazard is removed
+rather than managed.
+
+`sky` and `sky-tint` already cover the blue-family surface need, and eight
+hues was more cast than any one screen should show anyway.
+
+`__tests__/design/accent-cast-contrast.test.ts` enforces this: every
+`--accent-` token DISCOVERED in `app/globals.css` (not a hand-written list,
+so a hue added later is covered too) must sit at least 38 away from
+`--color-primary` in the a\*b\* plane. Re-adding signal turns the suite red.
 
 Rules for using them:
 
@@ -240,7 +268,9 @@ Everything in the spec's section 9 still applies. Added:
 9.  Density is unchanged from the Linear pass. If a surface got roomier, it
     regressed.
 10. Any accent hue used is a token, has a verified dark counterpart, and is
-    on a SURFACE, not an action.
+    on a SURFACE, not an action. It also clears the guard's minimum distance
+    from the action blue — a surface hue that merely LOOKS like the action
+    colour breaks the rule just as thoroughly as one that is it.
 11. Weight above 590 appears only at 40px and up.
 12. A serif appears only on marketing or auth, never in product UI.
 13. Any new animation honours `prefers-reduced-motion`.
