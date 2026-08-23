@@ -123,11 +123,12 @@ const config: Config = {
   		divideColor: {
   			DEFAULT: 'var(--border)'
   		},
-  		// The ENTIRE radius vocabulary is five values (spec §4): cards 12 ·
-  		// buttons 6 · inputs 6 · badges 4 · pills 9999. Clamping the scale
+  		// The ENTIRE radius vocabulary is five values (spec §4, amended by
+  		// docs/design/NOTION-LAYER.md "Radius"): cards 12 · buttons 8 ·
+  		// inputs 8 · badges 4 · pills 9999. Clamping the scale
   		// here rather than editing call sites retunes every `rounded-*` in
   		// the app at once — `rounded-lg`/`rounded-md`/`rounded` (1442 uses)
-  		// become the 6px control radius, `rounded-xl`/`2xl`/`3xl` (818) the
+  		// become the 8px control radius, `rounded-xl`/`2xl`/`3xl` (818) the
   		// 12px card radius, `rounded-sm` the 4px badge radius. No 16px+ on
   		// a card is then true by construction.
   		borderRadius: {
@@ -141,10 +142,16 @@ const config: Config = {
   			'3xl': 'var(--radius-card)',
   			full: 'var(--radius-pill)'
   		},
-  		// "Nothing above weight 590. Ever." (spec §3). Capping the scale
-  		// here means no `font-bold`/`font-extrabold`/`font-black` anywhere
-  		// in 654 components can break the rule, without touching one of
-  		// them. Inter is loaded as a VARIABLE font (app/layout.tsx passes no
+  		// "Nothing above weight 590" (spec §3), amended by
+  		// docs/design/NOTION-LAYER.md §5 to allow 700 at DISPLAY SIZES ONLY
+  		// (40px and up). This cap stays exactly where it was, and it is what
+  		// makes that size condition enforceable rather than a convention:
+  		// 700 lives only as a literal inside the .text-display /
+  		// .text-hero / .text-heading-1 classes in app/globals.css, which
+  		// carry their own font-size. So no weight UTILITY can put 700 on
+  		// small text however it is combined. Raising this scale to 700
+  		// would break that; to make a heading heavier, use a display class.
+  		// Inter is loaded as a VARIABLE font (app/layout.tsx passes no
   		// `weight`), so 510/538/590 render as real weights, not synthesised.
   		fontWeight: {
   			thin: '400',
@@ -173,11 +180,14 @@ const config: Config = {
   			'2xl': ['1.5rem', { lineHeight: '1.33', letterSpacing: '-0.012em' }],
   			'3xl': ['1.875rem', { lineHeight: '1.2', letterSpacing: '-0.018em' }],
   			'4xl': ['2.25rem', { lineHeight: '1.1', letterSpacing: '-0.022em' }],
-  			'5xl': ['3rem', { lineHeight: '1', letterSpacing: '-0.022em' }],
-  			'6xl': ['3.75rem', { lineHeight: '1', letterSpacing: '-0.022em' }],
-  			'7xl': ['4.5rem', { lineHeight: '1', letterSpacing: '-0.022em' }],
-  			'8xl': ['4.5rem', { lineHeight: '1', letterSpacing: '-0.022em' }],
-  			'9xl': ['4.5rem', { lineHeight: '1', letterSpacing: '-0.022em' }]
+  			// 40px and up take Notion's tighter display tracking
+  			// (NOTION-LAYER.md §5). 4xl is 36px and stays at -0.022em with
+  			// everything below it: body and small text keep their tracking.
+  			'5xl': ['3rem', { lineHeight: '1', letterSpacing: '-0.035em' }],
+  			'6xl': ['3.75rem', { lineHeight: '1', letterSpacing: '-0.030em' }],
+  			'7xl': ['4.5rem', { lineHeight: '1', letterSpacing: '-0.028em' }],
+  			'8xl': ['4.5rem', { lineHeight: '1', letterSpacing: '-0.028em' }],
+  			'9xl': ['4.5rem', { lineHeight: '1', letterSpacing: '-0.028em' }]
   		},
   		transitionDuration: {
   			state: 'var(--duration-state)'

@@ -46,9 +46,9 @@ const STATUS = [
 ] as const;
 
 const TYPE = [
-  { cls: "text-display", label: "Display 72 / 510" },
-  { cls: "text-hero", label: "Hero 64 / 510" },
-  { cls: "text-heading-1", label: "Heading 1 48 / 510" },
+  { cls: "text-display", label: "Display 72 / 700 / -0.028em" },
+  { cls: "text-hero", label: "Hero 64 / 700 / -0.030em" },
+  { cls: "text-heading-1", label: "Heading 1 48 / 700 / -0.035em" },
   { cls: "text-heading-2", label: "Heading 2 32 / 400" },
   { cls: "text-heading-3", label: "Heading 3 24 / 400" },
   { cls: "text-body-lg", label: "Body emphasis 20 / 590" },
@@ -62,8 +62,8 @@ const TYPE = [
 
 const RADII = [
   { cls: "rounded-xl", label: "12 card" },
-  { cls: "rounded-lg", label: "6 button" },
-  { cls: "rounded-md", label: "6 input" },
+  { cls: "rounded-lg", label: "8 button" },
+  { cls: "rounded-md", label: "8 input" },
   { cls: "rounded-sm", label: "4 badge" },
   { cls: "rounded-full", label: "9999 pill" },
 ] as const;
@@ -72,7 +72,22 @@ const WEIGHTS = [
   { cls: "font-normal", label: "normal 400" },
   { cls: "font-medium", label: "medium 510" },
   { cls: "font-semibold", label: "semibold 538" },
-  { cls: "font-bold", label: "bold 590 (the ceiling)" },
+  { cls: "font-bold", label: "bold 590 (the utility ceiling)" },
+] as const;
+
+/* The accent cast (docs/design/NOTION-LAYER.md). Surfaces and pills only —
+   there is deliberately no button, no link and no focus ring in this
+   section. Each panel paints its own ink token, so what is on screen is the
+   pairing __tests__/design/accent-cast-contrast.test.ts measures. */
+const CAST = [
+  { name: "marigold", role: "Feature panel" },
+  { name: "coral", role: "Feature panel" },
+  { name: "saffron", role: "Feature panel" },
+  { name: "vermillion", role: "Feature panel" },
+  { name: "signal", role: "Feature panel" },
+  { name: "sky", role: "Feature panel" },
+  { name: "midnight", role: "Deep panel" },
+  { name: "mocha", role: "Feature panel" },
 ] as const;
 
 function Section({ title, note, children }: { title: string; note?: string; children: React.ReactNode }) {
@@ -101,9 +116,12 @@ export default function DesignTokensHarness() {
           <p className="text-micro uppercase text-themed-dim">Harness</p>
           <h1 className="text-heading-2 text-themed">Design token foundation</h1>
           <p className="text-body-sm text-themed-muted">
-            Ripple x Linear. Both themes, one token set. Blue is the only
-            chromatic colour; every other step is greyscale, and elevation
-            comes from hairlines rather than shadows.
+            Ripple x Linear, with the Notion layer on top. Linear decides the
+            skeleton, Notion decides the skin: the ladder is warm paper rather
+            than cool grey, the accent cast is allowed on surfaces and pills,
+            and display type reaches 700. Density is unchanged, blue is still
+            the only action colour, and elevation still comes from hairlines
+            rather than shadows.
           </p>
         </header>
 
@@ -261,7 +279,85 @@ export default function DesignTokensHarness() {
           </Panel>
         </Section>
 
-        <Section title="Type scale" note="Eleven roles. Nothing above weight 590.">
+        <Section
+          title="The accent cast"
+          note="Surfaces and pills only. Never a button fill, never a focus ring, never an active nav indicator, never a link — blue stays the only action colour. Each panel carries its own ink token, so the pairing shown here is the pairing the guard test measures. Light values come from the reference; the dark values were derived by holding each hue angle and re-targeting lightness for the near-black substrate."
+        >
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {CAST.map((a) => (
+              <div
+                key={a.name}
+                className="rounded-xl p-4"
+                style={{
+                  background: `var(--accent-${a.name})`,
+                  color: `var(--accent-${a.name}-ink)`,
+                  border: `1px solid color-mix(in srgb, var(--accent-${a.name}-ink) 18%, transparent)`,
+                }}
+              >
+                <p className="text-control">{a.role}</p>
+                <p className="mt-6 text-body-sm">The quick brown fox</p>
+                <p className="mt-1 font-mono text-micro">--accent-{a.name}</p>
+              </div>
+            ))}
+          </div>
+          <div
+            className="rounded-xl border border-themed p-4"
+            style={{ background: "var(--accent-sky-tint)" }}
+          >
+            <p className="text-control text-themed">Ghost wash</p>
+            <p className="mt-2 text-body-sm text-themed-body">
+              --accent-sky-tint has no ink token and no body of its own. It carries
+              ordinary foreground text and is held apart from the page by its cast
+              and a hairline, not by a value step.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {CAST.map((a) => (
+              <span
+                key={a.name}
+                className="rounded-full px-3 py-1 text-label"
+                style={{
+                  background: `var(--accent-${a.name})`,
+                  color: `var(--accent-${a.name}-ink)`,
+                }}
+              >
+                {a.name}
+              </span>
+            ))}
+          </div>
+        </Section>
+
+        <Section
+          title="Motion"
+          note="200ms ease is the default for hovers and state transitions. Hover any swatch. Under prefers-reduced-motion the duration token drops to 0ms, so every consumer stops at once."
+        >
+          <Panel>
+            <div className="flex flex-wrap gap-3">
+              {["--accent-marigold", "--accent-sky", "--accent-mocha"].map((t) => (
+                <div
+                  key={t}
+                  className="rounded-lg px-4 py-3 text-control transition-colors duration-state ease-state"
+                  style={{
+                    background: "var(--surface-secondary)",
+                    border: "1px solid var(--glass-border)",
+                    color: "var(--foreground)",
+                  }}
+                >
+                  <span
+                    className="mr-2 inline-block h-3 w-3 rounded-full align-middle"
+                    style={{ background: `var(${t})` }}
+                  />
+                  {t}
+                </div>
+              ))}
+            </div>
+            <p className="mt-3 font-mono text-micro text-themed-dim">
+              --duration-state 200ms · --ease-state ease
+            </p>
+          </Panel>
+        </Section>
+
+        <Section title="Type scale" note="Eleven roles. 700 at display sizes 40px and up; everything else is still capped at 590.">
           <Panel>
             <div className="space-y-4">
               {TYPE.map((t) => (
@@ -279,7 +375,7 @@ export default function DesignTokensHarness() {
           </Panel>
         </Section>
 
-        <Section title="Weights" note="The scale is capped at 590, so font-bold and font-black cannot exceed it.">
+        <Section title="Weights" note="The weight UTILITY scale is capped at 590, so font-bold and font-black cannot exceed it. 700 exists only inside the three display classes above, which carry their own size — that is what keeps the ceiling tied to 40px and up.">
           <Panel>
             <div className="space-y-2">
               {WEIGHTS.map((w) => (

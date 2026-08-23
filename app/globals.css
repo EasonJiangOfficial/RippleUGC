@@ -37,22 +37,32 @@
 
     /* ── Radius vocabulary (spec §4) ────────────────────────
        Five values, theme-independent, and NOTHING else:
-         cards 12 · buttons 6 · inputs 6 · badges 4 · pills 9999.
-       `--radius` is the CONTROL radius (6px) because every shadcn primitive
+         cards 12 · buttons 8 · inputs 8 · badges 4 · pills 9999.
+       Buttons and inputs moved 6px -> 8px per docs/design/NOTION-LAYER.md
+       ("Radius"): the one shape change the Notion layer asks for. Cards stay
+       12, badges 4, pills full — the vocabulary is still five values.
+       `--radius` is the CONTROL radius (8px) because every shadcn primitive
        that reads it is a control (button/input/select/dropdown item). Cards
        come from `rounded-xl` (see tailwind.config borderRadius, clamped to
        the same five values). */
-    --radius: 0.375rem;
+    --radius: 0.5rem;
     --radius-card: 0.75rem;
-    --radius-control: 0.375rem;
+    --radius-control: 0.5rem;
     --radius-badge: 0.25rem;
     --radius-pill: 9999px;
 
     /* Motion — one duration/easing pair for state changes. Exposed to
        Tailwind as `duration-state` / `ease-state` (tailwind.config), which
-       components/layout/JoinDiscordCard.tsx already applies. */
-    --duration-state: 140ms;
-    --ease-state: cubic-bezier(0.4, 0, 0.2, 1);
+       components/layout/JoinDiscordCard.tsx already applies.
+
+       200ms / ease per docs/design/NOTION-LAYER.md ("Motion"): Notion is
+       springy where Linear is restrained, and the owner asked for
+       playfulness, so the default hover/state transition slows from
+       Linear's 140ms cubic-bezier to Notion's 200ms ease. Zeroed under
+       `prefers-reduced-motion` at the bottom of this file, which is why the
+       duration is a TOKEN and not a literal at each call site. */
+    --duration-state: 200ms;
+    --ease-state: ease;
 
     /* Alias: components/workspace/dashboard/WorkspaceTrendChart.tsx and
        WorkspaceDistributionChart.tsx set `fontFamily: "var(--font-geist-mono),
@@ -85,9 +95,32 @@
        nested panel read raised in dark and sunken in light. Both are fixed
        by moving white to the top and dropping the canvas to #f1f2f4. Each
        light step is now 7/255, the same step dark takes
-       (#08090a -> #0f1011 -> #161718). */
-    --background: #f1f2f4;
-    --surface: #f8f9fa;
+       (#08090a -> #0f1011 -> #161718).
+
+       WARMED for the Notion layer (docs/design/NOTION-LAYER.md, conflict 3).
+       The SHAPE is unchanged and is not up for renegotiation — canvas below,
+       white on top, --surface-3 still an interaction tint rather than a
+       fourth rung. Only the TEMPERATURE moved, from a cool grey to Notion's
+       paper:
+
+         was  #f1f2f4 -> #f8f9fa -> #ffffff   R-B  -3, -2  (blue-cast grey)
+         now  #f4f2ef -> #faf9f7 -> #ffffff   R-B  +5, +3  (warm paper)
+
+       Notion's own canvas is #f6f5f4 (R-B +2). Ours carries a little more
+       warmth than that because ours sits LOWER — the canvas has to be dark
+       enough to leave room for two rungs beneath white, and a warm cast
+       reads weaker as a value darkens, so +5 at #f4f2ef is about the same
+       apparent warmth as Notion's +2 at #f6f5f4.
+
+       Lightness is deliberately a wash: L* 95.47 -> 95.57 canvas, 97.88 ->
+       97.95 card. Nothing about the ladder's contrast maths changes, the
+       steps stay 6/255 and 5/255 (were 7 and 7), and every semantic token
+       tuned against the old canvas still clears its floor (re-derived by
+       __tests__/design/palette-contrast.test.ts: the trio's worst case
+       improves 4.68 -> 4.69). The page background is NOT pure white and
+       must never become it. */
+    --background: #f4f2ef;
+    --surface: #faf9f7;
     --surface-secondary: #ffffff;
     /* Interaction tint, not a rung: translucent so it composites correctly
        on WHICHEVER rung it lands on (dark's opaque #23252a only works
@@ -111,16 +144,28 @@
     --border-strong: rgba(9, 9, 11, 0.16);
 
     /* ── Text ladder — primary / body / muted / faint ─────
-       Contrast on --background: body 8.90:1, muted 4.64:1, faint 2.57:1.
+       Contrast on --background: body 9.70:1, muted 4.94:1, faint 2.69:1.
        Faint is the DECORATIVE tier (disabled, timestamps beside a labelled
        value); it is deliberately below AA and must never carry the only
-       copy of a fact. */
+       copy of a fact.
+
+       The three sub-primary tiers were cool slate (#3d434c / #666d7b /
+       #9299a3 — all B > R). Warming the canvas without warming these leaves
+       blue-grey type on paper, which is the specific pairing that reads
+       dirty rather than warm: the eye takes the type's blue cast as the
+       reference neutral and the ground goes yellow behind it. Each is the
+       same tier re-cast warm (R > B), and each got slightly DARKER doing it,
+       so every contrast number went up rather than down (body 8.90 -> 9.70,
+       muted 4.64 -> 4.94, faint 2.57 -> 2.69).
+
+       --foreground stays #08090a. At that value a cast is not perceptible,
+       and it is shared with the dark theme's ink measurements. */
     --foreground: #08090a;
     --glass-text: #08090a;
-    --glass-text-muted: #666d7b;
-    --glass-text-dim: #9299a3;
+    --glass-text-muted: #6d6862;
+    --glass-text-dim: #9a948c;
     --text-primary: var(--foreground);
-    --text-body: #3d434c;
+    --text-body: #3f3d39;
     --text-muted: var(--glass-text-muted);
     --text-faint: var(--glass-text-dim);
 
@@ -206,6 +251,74 @@
        Worst-case 4.74. */
     --link: #1350d6;
 
+    /* ── The accent cast (docs/design/NOTION-LAYER.md) ────
+       SURFACES AND PILLS ONLY. Never a button fill, never a focus ring,
+       never an active nav indicator, never a link. Blue (--color-primary
+       #0a66ed) remains the only ACTION accent and is untouched by this
+       block; Notion's own rule says the same thing from the other side —
+       "colour variety belongs in card backgrounds". A hue here is not a
+       substitute for semantic colour either: a coral panel never means
+       "error", the status trio above still owns state.
+
+       Light values are the reference's, used verbatim. Each carries a
+       companion --accent-NAME-ink, because "black or white depending on the
+       fill" is a decision that must be made ONCE, here, where it can be
+       measured — not guessed at each call site. Seven of the eight take
+       black ink; midnight is the one dark-bodied panel and takes white.
+
+       Measured on the canvas #f4f2ef (guarded by
+       __tests__/design/accent-cast-contrast.test.ts, which re-derives all
+       of this at run time and asserts FLOORS, not these exact numbers):
+
+         name        hex      L*    C*   ink     ink:1  vs canvas  chromaDE
+         marigold    #ffb110  77.7  81.0 black   11.55    1.63       79.3
+         coral       #f64932  56.7  82.1 black    5.92    3.18       81.0
+         saffron     #e89d01  70.4  76.7 black    9.25    2.03       75.1
+         vermillion  #e32d14  49.8  87.8 black    4.65    4.04       86.6
+         signal      #097fe8  53.0  61.8 black    5.21    3.61       63.5
+         sky         #62aef0  68.9  40.3 black    8.83    2.13       42.0
+         midnight    #02093a   4.6  35.2 white   19.04   17.04       36.6
+         mocha       #b18164  58.0  27.4 black    6.19    3.03       25.9
+
+       chromaDE is CIE76 with the LIGHTNESS TERM REMOVED. That is the column
+       that matters: a plain contrast ratio says a panel is visible, and
+       says nothing about whether it still reads as a COLOUR. It is the
+       measurement that catches a hue which survives on paper and dies on
+       near-black, which is exactly the failure the dark cast below was
+       derived to avoid.
+
+       vermillion sits at 4.65:1 with black ink — real headroom over the 4.5
+       floor, but not much. If it is ever nudged, the guard goes red rather
+       than the panel going illegible. That is the intended behaviour.
+
+       NOTE for whoever builds on this: --accent-signal #097fe8 is very
+       close to the action blue #0a66ed. A large signal-filled panel beside
+       a primary button will read as two blues doing one job. Prefer sky or
+       sky-tint when the surface is near an action. */
+    --accent-marigold: #ffb110;
+    --accent-marigold-ink: #000000;
+    --accent-coral: #f64932;
+    --accent-coral-ink: #000000;
+    --accent-saffron: #e89d01;
+    --accent-saffron-ink: #000000;
+    --accent-vermillion: #e32d14;
+    --accent-vermillion-ink: #000000;
+    --accent-signal: #097fe8;
+    --accent-signal-ink: #000000;
+    --accent-sky: #62aef0;
+    --accent-sky-ink: #000000;
+    --accent-midnight: #02093a;
+    --accent-midnight-ink: #ffffff;
+    --accent-mocha: #b18164;
+    --accent-mocha-ink: #000000;
+    /* The ghost/secondary wash. Deliberately almost the canvas (1.01:1), so
+       it is the ONE member of the cast with no body of its own and no ink
+       token — it carries ordinary --foreground body text at 17.67:1 and is
+       held apart from the ground by its cool cast (chromaDE 8.8 against
+       warm paper) plus a hairline, not by a value step. Do not "fix" its
+       contrast; a wash that gains a body stops being a wash. */
+    --accent-sky-tint: #e6f3fe;
+
     /* ── Data-viz palette (dashboard charts) ──────────────
        EIGHT HUES AT ONE LIGHTNESS. A categorical series is told apart by
        HUE, not by lightness: in a 2px stroke the eye reads "which colour",
@@ -275,7 +388,7 @@
        An input is defined by its EDGE, not by a fill: the plate matches the
        card it sits on (--surface) and only the border reads. That is why
        the border is the STRONG hairline rather than the plain one. */
-    --input-bg: #f8f9fa;
+    --input-bg: #faf9f7;
     --input-border: var(--border-strong);
     /* A disabled field must RECEDE, and it needs its own token to do that.
        It used to borrow --surface-3, the INTERACTION tint: that token
@@ -285,7 +398,7 @@
        field became the loudest thing in the row. These two values are
        both darker than --input-bg in their own theme, so the plate sinks
        toward the page ground in BOTH themes. */
-    --field-disabled-bg: #e8e9ec;
+    --field-disabled-bg: #ebe8e4;
     --input-focus-border: var(--color-primary);
     --input-text: var(--foreground);
     --input-placeholder: var(--glass-text-dim);
@@ -358,6 +471,74 @@
     /* See --link in :root — same fixed link/focus blue, lightened for the
        dark ground. Worst-case 4.97; the accent itself only reaches 4.39. */
     --link: #4f8ff7;
+
+    /* ── The accent cast (dark) — DERIVED, not given ──────
+       docs/design/NOTION-LAYER.md conflict 4: the Notion reference is
+       light-only, so there is no dark cast to copy. These eight were
+       derived from the light values and then measured.
+
+       Method: convert each light hue to CIE Lab, hold the HUE ANGLE fixed,
+       re-target L* for the near-black substrate, and take the most chroma
+       that still fits sRGB at that lightness. Hue drift light-to-dark is
+       under 0.4 degrees for all eight, so a marigold panel is recognisably
+       the same marigold across a theme flip.
+
+       The L* targets are NOT uniform, and that is the point. The cast is
+       really four families with a bright and a deep member each — marigold
+       over saffron, coral over vermillion. Flattening every hue to one
+       lightness (the obvious derivation) collapses both pairs into a single
+       colour: at a uniform L* 34 marigold lands #6d4900 and saffron #6e4800,
+       one value apart. So each pair keeps its light-theme spacing instead.
+
+         name        hex      L*    C*   ink     ink:1  vs canvas  chromaDE
+         marigold    #8d5f00  44.0  53.2 white    5.57    3.58       53.7
+         coral       #ce010a  43.0  87.0 white    5.78    3.45       87.4
+         saffron     #654200  31.0  41.8 white    9.00    2.21       42.3
+         vermillion  #910a00  30.0  67.0 white    9.34    2.13       67.4
+         signal      #015fb0  40.1  50.3 white    6.43    3.10       49.8
+         sky         #0385ca  53.0  44.3 BLACK    4.95    4.95       43.8
+         midnight    #33336b  24.1  37.0 white   11.50    1.73       36.6
+         mocha       #8c3e00  36.0  55.7 white    7.49    2.66       56.1
+
+       Two of them needed a judgement rather than a formula:
+
+       sky is the only member that keeps BLACK ink in dark. It is the airy
+       pale blue of the cast, and the thing that makes it airy is being
+       light; pulling it down to L* 47 so white ink would clear 4.5:1 both
+       drains that and parks it on top of signal. Left at L* 53 it stays a
+       bright panel with dark type, which is what it is in light too, and
+       the ink token means no call site has to know.
+
+       midnight cannot stay near-black — #02093a on #08090a is 1.10:1 and is
+       simply not there. Lifted to L* 24 it becomes a deep indigo panel that
+       still reads as the darkest thing in the cast. Its chroma is pulled
+       back to about 55 percent of what sRGB allows at that lightness,
+       because the full-chroma derivation lands on #2242c0, a vivid royal
+       blue that competes directly with the action blue. midnight is a
+       ground, not a signal.
+
+       Everything here is a SURFACE colour. The dark CHART palette below is
+       a separate, already-correct set and is not touched by this pass. */
+    --accent-marigold: #8d5f00;
+    --accent-marigold-ink: #ffffff;
+    --accent-coral: #ce010a;
+    --accent-coral-ink: #ffffff;
+    --accent-saffron: #654200;
+    --accent-saffron-ink: #ffffff;
+    --accent-vermillion: #910a00;
+    --accent-vermillion-ink: #ffffff;
+    --accent-signal: #015fb0;
+    --accent-signal-ink: #ffffff;
+    --accent-sky: #0385ca;
+    --accent-sky-ink: #08090a;
+    --accent-midnight: #33336b;
+    --accent-midnight-ink: #ffffff;
+    --accent-mocha: #8c3e00;
+    --accent-mocha-ink: #ffffff;
+    /* The wash, same job as in light: no body of its own (1.24:1 on the
+       canvas), held apart by cast (chromaDE 8.4) and a hairline, carrying
+       ordinary --foreground text at 16.03:1. */
+    --accent-sky-tint: #15232d;
 
     /* ── Data-viz palette (dark) — the SAME four-hue set (blue, teal,
        violet, amber) lifted for the near-black canvas. Same interleaved
@@ -468,10 +649,29 @@
     border-radius: 4px;
   }
 
-  /* ══ Type scale (spec §3) ════════════════════════════════
+  /* ══ Type scale (spec §3, amended by NOTION-LAYER.md §5) ═
      Eleven roles, size + weight + line-height + tracking in one class.
-     NOTHING here is above weight 590; tailwind.config caps the whole
-     `font-*` scale at 590 too, so no combination can exceed it.
+
+     THE 590 CEILING NOW HAS ONE EXCEPTION, and it is bounded by SIZE:
+     display roles at 40px and up may reach 700; everything else — UI,
+     labels, body, nav, buttons, table text — is still capped at 590. Three
+     classes qualify: .text-display (72), .text-hero (64), .text-heading-1
+     (48). .text-heading-2 is 32px and stays at 400.
+
+     The cap is enforced in two places that cannot disagree, because they
+     work in opposite directions. tailwind.config.ts still clamps the whole
+     `font-` weight scale at 590, so no utility — not font-bold, not
+     font-black — can put 700 on anything. 700 exists ONLY as a literal
+     inside the three display classes below, which carry their own size. So
+     "weight above 590 appears only at 40px and up" is true by construction
+     rather than by review.
+
+     Tracking at display sizes tightens to Notion's, which is a large part
+     of why that type reads confident rather than airy. The reference table
+     gives 96/-0.048, 72/-0.028, 54/-0.035, 42/-0.036, 22/-0.011; the three
+     display classes take 72 -> -0.028, 64 -> -0.030 (between the 72 and 54
+     rows) and 48 -> -0.035 (the 54 row). Body and every size under 40px
+     keep the tracking they had. Do not track-tighten small text.
      `.text-heading-3`, `.text-body-sm`, `.text-control`, `.text-micro` and
      `.text-mono-data` were already being applied by
      components/workspace/dashboard/** and JoinDiscordCard while having NO
@@ -479,20 +679,20 @@
   .text-display {
     font-size: 4.5rem;      /* 72 */
     line-height: 1;
-    letter-spacing: -0.022em;
-    font-weight: 510;
+    letter-spacing: -0.028em;
+    font-weight: 700;
   }
   .text-hero {
     font-size: 4rem;        /* 64 */
     line-height: 1;
-    letter-spacing: -0.022em;
-    font-weight: 510;
+    letter-spacing: -0.030em;
+    font-weight: 700;
   }
   .text-heading-1 {
     font-size: 3rem;        /* 48 */
     line-height: 1;
-    letter-spacing: -0.022em;
-    font-weight: 510;
+    letter-spacing: -0.035em;
+    font-weight: 700;
   }
   .text-heading-2 {
     font-size: 2rem;        /* 32 */
@@ -913,8 +1113,19 @@
     border-radius: inherit;
   }
 
-  /* ── Reduced motion ───────────────────────────────────── */
+  /* ── Reduced motion ─────────────────────────────────────
+     Zeroing --duration-state here is what makes the new 200ms default safe
+     to hand to every hover and state transition in the app at once: the
+     duration is a token, so a single override switches all of them off,
+     and no component has to remember to ask. The class list below is the
+     older, per-animation opt-out and still stands. */
   @media (prefers-reduced-motion: reduce) {
+    :root,
+    .light,
+    .dark {
+      --duration-state: 0ms;
+    }
+
     .animate-scroll,
     .animate-blob {
       animation: none !important;
