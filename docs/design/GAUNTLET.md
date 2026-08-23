@@ -51,7 +51,82 @@ carries the same systemic flaw.
 |---|---|---|---|---|
 | 1 | Token foundation + primitives | **Reference still wins.** Dark close, light loses, primitives unjudgeable. | The light surface ladder inverts | mostly, see round 2 |
 | 2 | Light ladder fix, both themes, 1440 + 390 | **Reference still wins, "by one decision now, not by a list of them."** | The accent is unmodified Tailwind blue, and dark primary fails WCAG AA | yes, round 3 |
-| 3 | Accent chosen + last inverted rung | build only, awaiting round 4 | — | — |
+| 3 | Accent chosen + last inverted rung | build only | — | — |
+| 4 | Accent + primitive kit, FIRST judgement of the kit | **Reference still wins, "narrowly, and now on execution, not on thinking."** | The 8-colour chart ramp cannot produce 8 readable series | in progress |
+
+### Round 4 detail
+
+**Verdict, verbatim:** *"The system is right. Greyscale plus one blue. Hairlines
+instead of shadows. Weight capped at 590. A surface ladder that climbs. This is
+the same grammar Linear uses, and the artifact speaks it correctly. What Linear
+still has that this does not is finish."*
+
+**Two things the critic expected to fail, and PROVED pass:**
+
+- **Focus rings are complete.** 11 primitive types, both themes, all on the one
+  accent. Two deliberate idioms: controls get a detached halo, fields get a blue
+  edge. That split is correct and must not be "unified".
+- **Touch targets are genuinely handled.** Measured by `elementFromPoint`, not
+  bounding box: checkbox 16px visual / **45px hit**, radio 45, switch 46, button
+  50. A naive audit reports "90 of 96 targets under 44px" and is WRONG. Do not
+  "fix" the 16px checkboxes by enlarging them.
+
+**Method warning for later rounds:** the focus ring is transitioned. Reading
+`getComputedStyle().boxShadow` immediately after Tab returns transparent layers
+and looks like no ring. Wait ~400ms or screenshot. The critic nearly filed a
+false defect on this and caught itself.
+
+**The largest gap: eight series, one hue, does not work.**
+
+```
+--chart-8  #a2c5ff   1.75:1 vs white   invisible on a white card
+--chart-6  #83b2fe   2.15:1 vs white   nearly so
+closest pair 6/8     1.23:1 light, 1.19:1 dark
+four pairs under 1.35:1
+```
+
+One hue yields about five usable lightness steps above the 3:1 floor. Eight is
+not reachable. The set reads as roughly four series, not eight.
+
+**And the reference does not follow this rule.** Linear's own scatter plot uses
+two clearly different hues, blue and red-orange. The build adopted a discipline
+stricter than the thing it is measured against and paid legibility for it.
+
+**Three more functional defects, not cosmetic:**
+
+1. **The table loses a whole column at 390, silently.** Wrapper 308px, table
+   463px. The VIEWS column sits entirely outside the visible area and STATUS is
+   sliced mid-badge. It scrolls, but with no fade, no shadow, no sticky column,
+   and macOS hides overlay scrollbars, so nothing tells a user the data exists.
+   The Dense-panel table on the same page handles this correctly; the main one
+   does not.
+2. **In dark, a disabled field is ~3.8x BRIGHTER than an enabled one.** Disabled
+   uses `--surface-3`, the interaction tint. In light that tint darkens so
+   disabled recedes; in dark it lightens so disabled advances and becomes the
+   loudest field in the row. One token, opposite meanings.
+3. **The floating-overlays section traps keyboard focus.** An always-open Radix
+   menu captures Tab; 60 consecutive presses never escape it. Keyboard
+   navigation is dead on that page until it closes. Harness composition rather
+   than component quality, but it is what renders.
+
+Also: light alert plates out-shout the accent, breaking the kit's own flashlight
+rule. In dark the same alerts are restrained, so the light values are wrong, not
+the idea.
+
+**Seams, minor:** `sm 32` and `compact 32` are the same value under two names;
+Ghost and Secondary are near-indistinguishable at 1440; three different "current"
+idioms across tabs, pagination and the command palette.
+
+**Genuinely good, do not undo:** the accent reads as chosen; `--link` being
+theme-tuned while `--primary` stays fixed is the right instinct; the flashlight
+rule holds in every composed example; the ladder climbs with the tint separate
+and **no reversal remains**; the 44px hit-area technique; the focus rings; the
+empty/loading/error trio, called "the most Linear-like moment on either page";
+and the dark theme overall, which is close to finished. The sheet in dark is the
+best-looking screen in either page.
+
+**The critic explicitly says this has NOT plateaued.** Three functional defects
+justify one more focused round that fixes those values and nothing else.
 
 ### Round 3 build
 
@@ -193,6 +268,10 @@ Things that are true and unflattering go here, so the morning read is real:
 - Still unjudged after two rounds: hover, focus and active states; whether
   display 72px clamps on a real mobile heading (the harness word is too short to
   test it); and `Libre Caslon Display` is loaded on `<html>` but never used.
+- Hover and pressed states remain unjudged after FOUR rounds. Focus was the
+  floor and is now covered; hover and active are not.
+- Round 4 read dark crops for only two primitive bands and inferred family
+  consistency for the rest from light captures.
 - Primitives remained judged ZERO times through round 3. The harness crash is
   now FIXED (commit 3c893bcf9) and both harnesses render clean, so round 4 can
   judge the kit for the first time.
