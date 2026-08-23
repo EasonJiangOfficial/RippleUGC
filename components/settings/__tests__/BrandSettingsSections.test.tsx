@@ -74,6 +74,7 @@ vi.mock("@/components/settings/MemberStatusSettings", () => ({
 }));
 
 import { BrandSettingsSections } from "@/components/settings/BrandSettingsSections";
+import { expectListEditorsFullWidth } from "./list-editor-row-guard";
 
 const fetchMock = vi.fn();
 
@@ -223,5 +224,13 @@ describe("BrandSettingsSections · manager (isOwner=false)", () => {
     expect(screen.getByTestId("card-payout-cycle")).toBeTruthy();
     expect(screen.getByTestId("card-approval-mode")).toBeTruthy();
     expect(screen.getByTestId("card-member-statuses")).toBeTruthy();
+  });
+
+  it("keeps the two list editors FULL WIDTH, never paired (rule 1)", async () => {
+    await renderCard(true);
+    expectListEditorsFullWidth(
+      screen.getByTestId("card-member-statuses"),
+      screen.getByTestId("card-tracker-phases"),
+    );
   });
 });

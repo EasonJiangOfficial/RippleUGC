@@ -176,7 +176,7 @@ export function TrackerPhaseSettings({
   };
 
   return (
-    <Card className="p-4">
+    <Card className="p-4" data-testid="card-tracker-phases">
       <SettingsCardHeader
         icon={ListChecks}
         meaning="people"

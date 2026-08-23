@@ -264,7 +264,7 @@ export function MemberStatusSettings({
   };
 
   return (
-    <Card className="p-4">
+    <Card className="p-4" data-testid="card-member-statuses">
       <SettingsCardHeader
         icon={Tags}
         meaning="people"

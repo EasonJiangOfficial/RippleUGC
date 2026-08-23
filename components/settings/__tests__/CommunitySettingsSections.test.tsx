@@ -57,6 +57,7 @@ vi.mock("@/components/settings/MemberStatusSettings", () => ({
 }));
 
 import { CommunitySettingsSections } from "@/components/settings/CommunitySettingsSections";
+import { expectListEditorsFullWidth } from "./list-editor-row-guard";
 
 const fetchMock = vi.fn();
 
@@ -171,5 +172,13 @@ describe("CommunitySettingsSections · manager (isOwner=false)", () => {
   it("Member statuses card still renders, unaffected (manager-OK, requireOrgSession)", async () => {
     await renderCard(false);
     expect(screen.getByTestId("card-member-statuses")).toBeTruthy();
+  });
+
+  it("keeps the two list editors FULL WIDTH, never paired (rule 1)", async () => {
+    await renderCard(true);
+    expectListEditorsFullWidth(
+      screen.getByTestId("card-member-statuses"),
+      screen.getByTestId("card-tracker-phases"),
+    );
   });
 });
