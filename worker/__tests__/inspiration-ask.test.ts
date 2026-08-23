@@ -103,6 +103,9 @@ const prismaMock = vi.hoisted(() => ({
     update: vi.fn(),
     updateMany: vi.fn(),
   },
+  // The agent's removal candidates. Empty here: this suite is not about the
+  // unplan tool, and a creator with no removable rows is the ordinary case.
+  scheduledPost: { findMany: vi.fn(async () => []) },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 

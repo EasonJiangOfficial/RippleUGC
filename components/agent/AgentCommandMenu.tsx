@@ -24,18 +24,19 @@
  *    is FREE / PRO / MAX / ADMIN). Research access here is one line — see
  *    `rippleAgentAccess` — so a second, narrower flag inside it could never
  *    fire and would only be a lie waiting to be believed.
- *  · The DO group ("Fill my week", "Plan a campaign week"). Those sentences
- *    only mean anything against V2's propose-and-confirm planner layer
- *    (`AskProposalCard` over a proposal marker in the answer), which is not on
- *    this branch. A command that quietly does nothing turns curiosity into
- *    distrust on the first try, so it is absent rather than greyed with a
- *    reason that would not be true.
+ *  · The DO group used to be absent because "those sentences only mean anything
+ *    against V2's propose-and-confirm planner layer, which is not on this
+ *    branch". THAT STOPPED BEING TRUE. `AskProposalCard` over a proposal marker
+ *    shipped in #1431 (add + attach) and the removal card ships with this
+ *    change, so the DO group is restored — the sentences now reach a card the
+ *    creator can press. Its wording is deliberately CONCRETE about the one
+ *    thing removal can touch: empty rows the creator has not filmed.
  *  · Every credit / balance / per-message cost mention. There is no such
  *    concept here; the research path is metered by an hourly rate limit.
  */
 
 import { useEffect, useRef, useState } from "react";
-import { Search, Wand2, HelpCircle, Lock, Plus } from "lucide-react";
+import { Search, Wand2, HelpCircle, ListPlus, Lock, Plus } from "lucide-react";
 import type { RippleAgentAccess } from "@/lib/agent/ripple-agent-route";
 
 export interface AgentCommandMenuProps {
@@ -116,6 +117,34 @@ const MAKE_COMMANDS: readonly AgentCommand[] = [
 ];
 
 /**
+ * DO — the two write-shaped things the agent can offer.
+ *
+ * ⛳ EVERY SENTENCE HERE MUST ROUTE TO RESEARCH. `classifyRippleAgentRoute`
+ * sends anything without a positive research signal to the fast HELP path,
+ * which has no tools and would answer a request to act with a description of
+ * how to act — the exact failure this whole feature exists to close. Each
+ * sentence therefore carries a corpus noun ("viral", "videos") on purpose.
+ * `lib/agent/__tests__/` pins the routing; do not reword these blind.
+ *
+ * Neither sentence promises the act. The agent proposes, the creator presses.
+ */
+const DO_COMMANDS: readonly AgentCommand[] = [
+  {
+    id: "fill-my-week",
+    label: "Fill my week",
+    description: "Rows for the week, with references attached.",
+    sentence: `Fill my week with planner rows built on the videos going viral ${SCOPE} ${TIME}`,
+  },
+  {
+    id: "clear-empty-rows",
+    label: "Clear the rows I will not film",
+    description: "Empty, unfilmed rows only.",
+    sentence:
+      "Clear the empty planner rows I have not filmed, and take the reference videos off the ones I want to keep",
+  },
+];
+
+/**
  * LEARN — the FAST help path, never plan gated. Each sentence is the whole
  * question, phrased as a how-to so `classifyRippleAgentRoute` routes it to
  * help: what the creator reads is exactly what gets asked.
@@ -148,6 +177,7 @@ const GROUPS: readonly {
 }[] = [
   { verb: "Find", icon: <Search className="h-3 w-3" />, commands: FIND_COMMANDS },
   { verb: "Make", icon: <Wand2 className="h-3 w-3" />, commands: MAKE_COMMANDS },
+  { verb: "Do", icon: <ListPlus className="h-3 w-3" />, commands: DO_COMMANDS },
   {
     verb: "Learn",
     icon: <HelpCircle className="h-3 w-3" />,

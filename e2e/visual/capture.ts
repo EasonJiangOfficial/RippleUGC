@@ -1219,9 +1219,10 @@ const SURFACES: Surface[] = [
     settleMs: 500,
   },
   // ── Ask proposes planner rows ─────────────────────────────────────────────
-  // Five states on one page, four of which only exist as a server RESPONSE
-  // (see AskProposalHarness.tsx). The confirmed state is produced by pressing
-  // the real button rather than by hand-feeding a different fixture.
+  // Eight states on one page — the add card's five plus the removal card's
+  // three — nearly all of which only exist as a server RESPONSE (see
+  // AskProposalHarness.tsx). The confirmed and partially-failed states are
+  // produced by pressing the real buttons, never by hand-feeding a fixture.
   {
     slug: "ask-proposal-card",
     path: "/review/harness/ask-proposal",
@@ -1232,6 +1233,15 @@ const SURFACES: Surface[] = [
         .click();
       await page
         .locator("text=/Added 3 rows to your planner/i")
+        .first()
+        .waitFor({ timeout: 5000 });
+      // The removal card's PARTIAL result, produced the same way: press the
+      // real button against a door that answers 409 for one of the three rows.
+      await page
+        .locator('[data-testid="removal-confirm-target"] button')
+        .click();
+      await page
+        .locator("text=/being published right now/i")
         .first()
         .waitFor({ timeout: 5000 });
     },

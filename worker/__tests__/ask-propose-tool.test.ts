@@ -66,6 +66,9 @@ const prismaMock = vi.hoisted(() => ({
   },
   trendVideo: { findMany: vi.fn() },
   publicCreatorVideo: { findMany: vi.fn() },
+  // The agent's removal candidates. Empty here: this suite is not about the
+  // unplan tool, and a creator with no removable rows is the ordinary case.
+  scheduledPost: { findMany: vi.fn(async () => []) },
   campaign: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));

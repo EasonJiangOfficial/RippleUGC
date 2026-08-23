@@ -20,7 +20,10 @@ import {
   AgentCommandMenu,
   AGENT_COMMAND_LOCKED_REASON,
 } from "@/components/agent/AgentCommandMenu";
-import type { RippleAgentAccess } from "@/lib/agent/ripple-agent-route";
+import {
+  classifyRippleAgentRoute,
+  type RippleAgentAccess,
+} from "@/lib/agent/ripple-agent-route";
 
 /** Render the menu and OPEN it — closed, it is one icon. */
 function renderMenu(access: RippleAgentAccess) {
@@ -41,6 +44,10 @@ const RESEARCH_LABELS = [
   "Adapt a script",
   "Write hooks",
   "Why did this work",
+  // The DO group. Research-gated like the rest: both sentences go to
+  // `POST /api/inspiration/ask`, which is `requireMaxUser()`.
+  "Fill my week",
+  "Clear the rows I will not film",
 ];
 
 describe("Ripple agent commands, by plan", () => {
@@ -104,15 +111,43 @@ describe("Ripple agent commands, by plan", () => {
     expect(sentence).toContain("10");
   });
 
-  it("claims no capability this branch does not have", () => {
-    // V2's DO group ("Fill my week") rode on a propose-and-confirm planner
-    // layer that is not here. A command that quietly does nothing turns
-    // curiosity into distrust on the first try, so it is absent, not greyed.
+  /**
+   * ⚠️ THIS TEST USED TO ASSERT THE OPPOSITE, and its premise expired.
+   *
+   * It read: *"V2's DO group ('Fill my week') rode on a propose-and-confirm
+   * planner layer that is not here … so it is absent, not greyed."* That layer
+   * landed — `AskProposalCard` over a proposal marker (#1431 for add and
+   * attach, and the removal card with it) — so the sentences now reach a card
+   * the creator can press. The rule the old test was protecting is unchanged:
+   * NEVER OFFER A COMMAND THAT QUIETLY DOES NOTHING. What changed is which
+   * commands qualify.
+   */
+  it("offers the DO group, because the layer it needs is now here", () => {
     const { container } = renderMenu("full");
-    expect(container.textContent).not.toContain("planner");
-    expect(container.textContent).not.toContain("Fill my week");
-    // And no credit / balance / per-message-cost vocabulary came across either.
+    expect(container.textContent).toContain("Fill my week");
+    expect(container.textContent).toContain("Clear the rows I will not film");
+  });
+
+  it("⛳ every DO sentence routes to RESEARCH, never to the tool-less help path", () => {
+    // The help path has no tools and would answer a request to act with a
+    // description of how to act — the exact failure this feature closes.
+    // Rendered one at a time because using a command CLOSES the menu.
+    for (const label of ["Fill my week", "Clear the rows I will not film"]) {
+      const { onUseTemplate, unmount } = renderMenu("full");
+      fireEvent.click(screen.getByText(label).closest("button")!);
+      const sentence = onUseTemplate.mock.calls[0]![0] as string;
+      expect(classifyRippleAgentRoute(sentence)).toBe("research");
+      unmount();
+    }
+  });
+
+  it("still claims no capability this branch does not have", () => {
+    const { container } = renderMenu("full");
+    // No credit / balance / per-message-cost vocabulary came across from V2.
     expect(container.textContent).not.toMatch(/credit/i);
+    expect(container.textContent).not.toMatch(/balance/i);
+    // And no marketplace / payout / earnings vocabulary either.
+    expect(container.textContent).not.toMatch(/payout|earnings|marketplace/i);
   });
 
   it("is CLOSED until asked for", () => {

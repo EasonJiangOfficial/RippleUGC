@@ -125,12 +125,14 @@ describe("the batchRunId is minted ONCE and never changes", () => {
     const second = await readAskProposal(stored.id, "u1");
     expect(first.status).toBe("pending");
     expect(second.status).toBe("pending");
-    expect(
-      first.status === "pending" ? first.proposal.batchRunId : null,
-    ).toBe(stored.batchRunId);
-    expect(
-      second.status === "pending" ? second.proposal.batchRunId : null,
-    ).toBe(stored.batchRunId);
+    // The union narrows on `kind`: only an ADD proposal has an idempotency key,
+    // and a removal deliberately has none (delete is idempotent by nature).
+    const runIdOf = (l: Awaited<ReturnType<typeof readAskProposal>>) =>
+      l.status === "pending" && l.proposal.kind === "add"
+        ? l.proposal.batchRunId
+        : null;
+    expect(runIdOf(first)).toBe(stored.batchRunId);
+    expect(runIdOf(second)).toBe(stored.batchRunId);
   });
 
   it("gives two SEPARATE proposals two different ids — a fresh ask must get fresh rows", async () => {
