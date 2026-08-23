@@ -20,7 +20,7 @@ export const inputBaseClass = [
   "placeholder:text-[var(--input-placeholder)]",
   "focus-visible:outline-none focus-visible:border-[var(--input-focus-border)] focus-visible:ring-1 focus-visible:ring-ring",
   "aria-[invalid=true]:border-[var(--color-danger)] aria-[invalid=true]:focus-visible:ring-[var(--color-danger)]",
-  "disabled:cursor-not-allowed disabled:bg-[var(--surface-secondary)] disabled:text-[var(--text-faint)] disabled:opacity-60",
+  "disabled:cursor-not-allowed disabled:bg-[var(--surface-hover)] disabled:text-[var(--text-faint)] disabled:opacity-60",
 ].join(" ")
 
 export interface InputProps extends React.ComponentProps<"input"> {

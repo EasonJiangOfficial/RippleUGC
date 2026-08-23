@@ -18,7 +18,7 @@ const toggleVariants = cva(
     "text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-foreground",
     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
     "disabled:pointer-events-none disabled:opacity-50",
-    "data-[state=on]:bg-[var(--surface-hover)] data-[state=on]:text-foreground",
+    "data-[state=on]:bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] data-[state=on]:text-foreground",
     "[&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
     "after:content-[''] max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-1.5",
   ].join(" "),

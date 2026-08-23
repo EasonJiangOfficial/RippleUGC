@@ -27,7 +27,7 @@ const Switch = React.forwardRef<
       // The OFF track is mixed from --text-faint rather than --border-strong:
       // strong-hairline over white is #dfe0e2, and a white knob on that is a
       // 1.2:1 smudge. Read by eye in the light 1440 capture.
-      "data-[state=checked]:bg-primary data-[state=unchecked]:bg-[color-mix(in_srgb,var(--text-faint)_60%,var(--surface-hover))]",
+      "data-[state=checked]:bg-primary data-[state=unchecked]:bg-[color-mix(in_srgb,var(--text-faint)_70%,transparent)]",
       "after:content-[''] max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-3",
       className
     )}

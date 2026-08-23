@@ -24,9 +24,9 @@ const badgeVariants = cva(
     variants: {
       variant: {
         default:
-          "border-[var(--glass-border)] bg-[var(--surface-secondary)] text-[var(--text-body)]",
+          "border-[var(--glass-border)] bg-[var(--surface-hover)] text-[var(--text-body)]",
         secondary:
-          "border-transparent bg-[var(--surface-hover)] text-[var(--text-body)]",
+          "border-transparent bg-[color-mix(in_srgb,var(--foreground)_10%,transparent)] text-[var(--text-body)]",
         outline: "border-[var(--border-strong)] bg-transparent text-foreground",
         accent:
           "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] text-[var(--link)]",
@@ -37,7 +37,7 @@ const badgeVariants = cva(
         destructive:
           "border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_14%,transparent)] text-[var(--color-danger)]",
         // Pill geometry for count chips and filter tokens.
-        pill: "rounded-full border-[var(--glass-border)] bg-[var(--surface-secondary)] px-2 text-[var(--text-body)]",
+        pill: "rounded-full border-[var(--glass-border)] bg-[var(--surface-hover)] px-2 text-[var(--text-body)]",
       },
     },
     defaultVariants: {

@@ -62,9 +62,15 @@ describe("CampaignStatsCard — R3-W2 shadcn swap", () => {
     );
     expect(pulseBlocks.length).toBeGreaterThanOrEqual(9); // 1 title + 8 stat/chart blocks
     for (const block of pulseBlocks) {
+      // Token-driven background, not a pinned rung: which rung a skeleton
+      // sits on is a design decision that moves (the light ladder was
+      // reordered mid-redesign). What must never come back is a raw colour
+      // or an opacity modifier on a var-backed one, which compiles to
+      // nothing at all in Tailwind 3.4.
       expect(block.getAttribute("class") ?? "").toMatch(
-        /bg-\[var\(--surface-secondary\)\]/,
+        /bg-\[var\(--[a-z0-9-]+\)\]/,
       );
+      expect(block.getAttribute("class") ?? "").not.toMatch(/bg-\w+\/\d/);
     }
 
     // The retired hand-rolled skeleton background class must be gone.

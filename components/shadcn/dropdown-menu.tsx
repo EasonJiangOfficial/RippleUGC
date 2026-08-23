@@ -27,7 +27,7 @@ const DropdownMenuSubTrigger = React.forwardRef<
   <DropdownMenuPrimitive.SubTrigger
     ref={ref}
     className={cn(
-      "relative flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 text-[13px] tracking-[-0.006em] text-[var(--text-body)] outline-none transition-colors duration-state ease-state focus:bg-[var(--surface-hover)] focus:text-foreground data-[highlighted]:bg-[var(--surface-hover)] data-[highlighted]:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 max-sm:min-h-11 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-[var(--text-muted)] data-[state=open]:bg-[var(--surface-hover)] [&_svg]:pointer-events-none",
+      "relative flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 text-[13px] tracking-[-0.006em] text-[var(--text-body)] outline-none transition-colors duration-state ease-state focus:bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] focus:text-foreground data-[highlighted]:bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] data-[highlighted]:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 max-sm:min-h-11 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-[var(--text-muted)] data-[state=open]:bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] [&_svg]:pointer-events-none",
       inset && "pl-8",
       className
     )}
@@ -84,7 +84,7 @@ const DropdownMenuItem = React.forwardRef<
   <DropdownMenuPrimitive.Item
     ref={ref}
     className={cn(
-      "relative flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 text-[13px] tracking-[-0.006em] text-[var(--text-body)] outline-none transition-colors duration-state ease-state focus:bg-[var(--surface-hover)] focus:text-foreground data-[highlighted]:bg-[var(--surface-hover)] data-[highlighted]:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 max-sm:min-h-11 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-[var(--text-muted)]",
+      "relative flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 text-[13px] tracking-[-0.006em] text-[var(--text-body)] outline-none transition-colors duration-state ease-state focus:bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] focus:text-foreground data-[highlighted]:bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] data-[highlighted]:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 max-sm:min-h-11 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-[var(--text-muted)]",
       inset && "pl-8",
       className
     )}
@@ -100,7 +100,7 @@ const DropdownMenuCheckboxItem = React.forwardRef<
   <DropdownMenuPrimitive.CheckboxItem
     ref={ref}
     className={cn(
-      "relative flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 text-[13px] tracking-[-0.006em] text-[var(--text-body)] outline-none transition-colors duration-state ease-state focus:bg-[var(--surface-hover)] focus:text-foreground data-[highlighted]:bg-[var(--surface-hover)] data-[highlighted]:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 max-sm:min-h-11 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-[var(--text-muted)] pl-8 pr-2",
+      "relative flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 text-[13px] tracking-[-0.006em] text-[var(--text-body)] outline-none transition-colors duration-state ease-state focus:bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] focus:text-foreground data-[highlighted]:bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] data-[highlighted]:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 max-sm:min-h-11 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-[var(--text-muted)] pl-8 pr-2",
       className
     )}
     checked={checked}
@@ -124,7 +124,7 @@ const DropdownMenuRadioItem = React.forwardRef<
   <DropdownMenuPrimitive.RadioItem
     ref={ref}
     className={cn(
-      "relative flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 text-[13px] tracking-[-0.006em] text-[var(--text-body)] outline-none transition-colors duration-state ease-state focus:bg-[var(--surface-hover)] focus:text-foreground data-[highlighted]:bg-[var(--surface-hover)] data-[highlighted]:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 max-sm:min-h-11 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-[var(--text-muted)] pl-8 pr-2",
+      "relative flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 text-[13px] tracking-[-0.006em] text-[var(--text-body)] outline-none transition-colors duration-state ease-state focus:bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] focus:text-foreground data-[highlighted]:bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] data-[highlighted]:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 max-sm:min-h-11 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-[var(--text-muted)] pl-8 pr-2",
       className
     )}
     {...props}
