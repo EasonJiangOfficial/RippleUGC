@@ -44,7 +44,8 @@ Escrow payout kill switch.
   on   --actor <who> [--reason ...] ENGAGE — refuse every escrow payout.
   off  --actor <who> [--reason ...] DISENGAGE — resume escrow payouts.
 
---actor is REQUIRED for on/off: every flip is attributed and alerted CRITICAL.
+--actor is REQUIRED for on/off: engaging alerts CRITICAL, disengaging RESOLVES
+that same alert and stamps you as the one who cleared it.
 `.trim(),
   );
   process.exit(2);
@@ -107,7 +108,7 @@ async function main(): Promise<void> {
   console.log(
     engaged
       ? "\nA CRITICAL alert has been recorded. Takes effect on the next send (seconds)."
-      : "\nA CRITICAL alert has been recorded. Payouts resume on the next tick (<= 5 min).",
+      : "\nThe ENGAGED alert has been RESOLVED (cleared by you, in the alert feed). Payouts resume on the next tick (<= 5 min).",
   );
 }
 
