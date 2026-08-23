@@ -34,10 +34,9 @@
  * resolved per-request from the acting org, so a user may manage many orgs with
  * no such conflict. The guard therefore fires ONLY for confined target roles.
  *
- * NOTE (follow-up, out of scope for this change): two OTHER paths carry their
- * own inline copies of this cross-org VA/editor check — the Ultra VA-invite
- * accept route (app/api/ultra/va-invites/[token]/accept/route.ts) and the admin
- * Ultra-staff route. A later PR could route all four through this helper.
+ * NOTE (follow-up, out of scope for this change): other paths may carry their
+ * own inline copies of this cross-org VA/editor check. A later PR could route
+ * them all through this helper.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/prisma";

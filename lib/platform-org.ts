@@ -49,7 +49,7 @@ function isUniqueViolation(err: unknown): boolean {
     return err.code === "P2002";
   }
   // Duck-typed fallback (test mocks / raw index violations that surface a
-  // `code`), matching the repo convention (app/api/admin/ultra/staff/route.ts).
+  // `code`), matching the repo convention for staff-provisioning routes.
   if (typeof err === "object" && err !== null && "code" in err) {
     return (err as { code?: unknown }).code === "P2002";
   }

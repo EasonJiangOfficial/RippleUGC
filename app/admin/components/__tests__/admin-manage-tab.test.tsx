@@ -5,7 +5,6 @@
  * Per owner directive, staff creation moved OFF the Ultra tab to the neutral
  * admin Manage surface (where org creation lives): create staff centrally, then
  * assign them to campaigns/brands or to Ultra creators. This pins the mount
- * point; the card's own behavior is covered by admin-in-house-staff-card.test.tsx.
  * Children are mocked to inert sentinels so this file asserts ONLY placement.
  */
 import { createElement, type ReactNode } from "react";
@@ -32,10 +31,6 @@ vi.mock("framer-motion", () => ({
 
 vi.mock("@/app/admin/components/CreateOrgCard", () => ({
   default: () => createElement("div", { "data-testid": "create-org-card" }),
-}));
-vi.mock("@/app/admin/components/AdminInHouseStaffCard", () => ({
-  AdminInHouseStaffCard: () =>
-    createElement("div", { "data-testid": "in-house-staff-card" }),
 }));
 
 import AdminManageTab from "@/app/admin/components/AdminManageTab";
@@ -69,12 +64,7 @@ function renderTab() {
   );
 }
 
-describe("AdminManageTab — in-house staff card placement", () => {
-  it("renders the in-house staff card (staff creation lives on Manage)", () => {
-    renderTab();
-    expect(screen.getByTestId("in-house-staff-card")).toBeInTheDocument();
-  });
-
+describe("AdminManageTab — org-creation card placement", () => {
   it("still renders the org-creation cards alongside it", () => {
     renderTab();
     // Both Create Brand + Create Community cards remain.
