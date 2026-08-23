@@ -11,10 +11,11 @@ import {
   AnswerWithCitations,
   AskEscalateButton,
   AskFailureNotice,
-  AskSuggestionChip,
+  AskStarters,
   AskWaitingBubble,
   SourcesRail,
   relativeTime,
+  type AskSuggestion,
   type ChatTurn,
   type HistoryItem,
 } from "./ask-shared";
@@ -45,6 +46,14 @@ export interface AskPanelFullPageProps {
    *  Both surfaces render the identical list, not independently-fetched
    *  copies. */
   suggestions: string[];
+  /**
+   * The WRITE-shaped starters — pills that add rows to the planner, take the
+   * reference off a row, or clear empty rows. Built by
+   * `buildAskActionSuggestions` from the same campaigns/niches fetch as
+   * `suggestions`, and handed down for the same reason: one list, computed
+   * once, rendered identically by both surfaces.
+   */
+  actionSuggestions: AskSuggestion[];
   /**
    * Which of the two tiers this creator is on. Drives every difference between
    * the full Ripple agent and the help-only one — and the help-only one is
@@ -168,6 +177,18 @@ function RippleAgentUpgradeNotice({ access }: { access: RippleAgentAccess }) {
  * panel meant to stack under/over another overlay, so it uses the same base
  * layer other full-screen surfaces in this app use.
  */
+/**
+ * The reading column, shared by the empty state, the thread and the composer.
+ *
+ * 56rem / 896px, up from `max-w-3xl` (768px). The main column at 1440 is
+ * ~1200px wide, so 768 left ~215px of dead margin on each side of an answer
+ * area the owner read as *"a very wide empty answer area"* — while the chips
+ * directly beneath it wrapped onto three rows for want of about 100px. This
+ * is a REDISTRIBUTION, not a loosening: no padding, type size or gap changed
+ * anywhere in this file.
+ */
+const COLUMN = "max-w-[56rem]";
+
 export function AskPanelFullPage({
   open,
   onClose,
@@ -180,6 +201,7 @@ export function AskPanelFullPage({
   linkOnlyWait = false,
   input,
   suggestions,
+  actionSuggestions,
   access,
   busy,
   canEscalate,
@@ -275,7 +297,7 @@ export function AskPanelFullPage({
           <aside
             className={`${
               mobileSidebarOpen ? "flex" : "hidden"
-            } fixed inset-y-0 left-0 z-[102] w-72 flex-col border-r border-themed surface-card lg:static lg:z-auto lg:flex lg:w-72 lg:shrink-0`}
+            } fixed inset-y-0 left-0 z-[102] w-72 flex-col border-r border-themed surface-card lg:static lg:z-auto lg:flex lg:w-60 lg:shrink-0`}
           >
             <div className="flex items-center justify-between border-b border-themed px-4 py-3.5">
               <span className="flex items-center gap-2 text-sm font-semibold text-themed">
@@ -447,21 +469,49 @@ export function AskPanelFullPage({
             </div>
 
             {/* Thread */}
-            <div ref={scrollRef} className="flex-1 overflow-y-auto">
+            <div
+              ref={scrollRef}
+              data-thread-scroll=""
+              className="flex-1 overflow-y-auto"
+            >
               {!hasConversation ? (
-                <div className="flex h-full flex-col items-center justify-center px-4 text-center">
-                  <RippleMark className="mb-4 h-10 w-10 rounded-md" />
-                  <h2 className="text-lg font-medium tracking-[-0.012em] text-themed">
-                    Ask the Ripple agent
-                  </h2>
-                  <p className="mt-1.5 max-w-md text-sm text-themed-muted">
-                    {access === "full"
-                      ? "Ask how Ripple works and get an answer in a second. Ask what is working in your niches and get an answer grounded in real trending videos, creators, and formats, with sources you can open."
-                      : "Ask how Ripple works, how to connect an account, or how billing works, and get an answer in a second."}
-                  </p>
+                /* ⛳ THE EMPTY STATE OWNS THE STARTERS NOW.
+                   It used to centre four lines of copy in a ~600px void while
+                   the chips fought for a strip above the composer. Same
+                   density, same paddings: the block is simply where the room
+                   already was. Centred as a group, capped at the same column
+                   width as the conversation so the eye does not have to
+                   re-find the left edge when the first answer lands. */
+                <div className="flex min-h-full items-center justify-center px-4 py-8">
+                  <div className={`w-full ${COLUMN} space-y-6`}>
+                    <div className="text-center">
+                      <RippleMark className="mx-auto mb-3 h-9 w-9 rounded-md" />
+                      <h2 className="text-lg font-medium tracking-[-0.012em] text-themed">
+                        Ask the Ripple agent
+                      </h2>
+                      <p className="mx-auto mt-1.5 max-w-xl text-sm leading-relaxed text-themed-muted">
+                        {access === "full"
+                          ? "Ask what is working in your niches and get an answer grounded in real trending videos, creators, and formats. Or have the agent plan the rows for you."
+                          : "Ask how Ripple works, how to connect an account, or how billing works, and get an answer in a second."}
+                      </p>
+                    </div>
+
+                    {/* The chips are RESEARCH, and the action chips reach tools
+                        that only exist on the research path, so both are
+                        offered only to a creator whose questions will actually
+                        run. The help-only viewer gets the commands menu, whose
+                        Learn group is live for them. */}
+                    {access !== "help" && (
+                      <AskStarters
+                        actions={actionSuggestions}
+                        questions={suggestions}
+                        onSelect={onSubmit}
+                      />
+                    )}
+                  </div>
                 </div>
               ) : (
-                <div className="mx-auto w-full max-w-3xl space-y-5 px-4 py-8">
+                <div className={`mx-auto w-full ${COLUMN} space-y-5 px-4 py-8`}>
                   {turns.map((turn, i) => (
                     <div
                       key={i}
@@ -519,20 +569,8 @@ export function AskPanelFullPage({
             </div>
 
             {/* Docked composer */}
-            <div className="shrink-0 border-t border-themed px-4 py-4">
-              <div className="mx-auto w-full max-w-3xl">
-                {/* The chips are RESEARCH questions, so they are only offered
-                    to a creator whose research questions will actually run.
-                    The help-only viewer gets the commands menu instead, whose
-                    Learn group is live for them. */}
-                {!hasConversation && access !== "help" && (
-                  <div className="mb-3 flex flex-wrap justify-center gap-2">
-                    {suggestions.map((s) => (
-                      <AskSuggestionChip key={s} question={s} onSelect={onSubmit} />
-                    ))}
-                  </div>
-                )}
-
+            <div className="shrink-0 border-t border-themed px-4 py-3">
+              <div className={`mx-auto w-full ${COLUMN}`}>
                 {/* The way out of the tier limit, docked in both states. One
                     line, and never rendered for the full agent. */}
                 <RippleAgentUpgradeNotice access={access} />

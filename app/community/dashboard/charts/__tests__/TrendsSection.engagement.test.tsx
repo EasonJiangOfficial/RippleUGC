@@ -140,7 +140,7 @@ describe("TrendsSection · prop gating", () => {
         showEngagementRate
       />,
     );
-    expect(screen.getByText("No engagement in this window")).toBeInTheDocument();
+    expect(screen.getByText("No engagement in the last 30 days")).toBeInTheDocument();
   });
 
   it("a flat 0% rate over real reach still renders the chart (meaningful zero)", () => {
@@ -151,7 +151,7 @@ describe("TrendsSection · prop gating", () => {
         showEngagementRate
       />,
     );
-    expect(screen.queryByText("No engagement in this window")).toBeNull();
+    expect(screen.queryByText("No engagement in the last 30 days")).toBeNull();
   });
 
   it("tolerates an older payload with no engagementRate series (no crash → empty state)", () => {
@@ -163,6 +163,6 @@ describe("TrendsSection · prop gating", () => {
       />,
     );
     expect(screen.getByText("Engagement rate")).toBeInTheDocument();
-    expect(screen.getByText("No engagement in this window")).toBeInTheDocument();
+    expect(screen.getByText("No engagement in the last 30 days")).toBeInTheDocument();
   });
 });

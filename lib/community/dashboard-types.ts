@@ -128,6 +128,25 @@ export interface NewMembersPoint {
   cumulative: number;
 }
 
+/**
+ * All-time context for the trend cards' EMPTY states. Presentation only: no
+ * series, no maths, nothing any chart plots. It exists so an empty chart can
+ * tell the creator WHY it is empty — "you have never posted" and "you posted,
+ * just not in these dates" look identical without it, and that ambiguity read
+ * as a broken feature twice (owner, 2026-08-23).
+ *
+ * Scoped identically to the windowed series, so the two can never disagree.
+ */
+export interface TrendsLifetime {
+  /**
+   * ISO instant of the most recent published post in scope, or null when
+   * nothing has ever been published. Null IS the "never published" signal:
+   * `PlatformPost.postedAt` is non-null, so a scoped row is always a
+   * published post and a separate count would say nothing extra.
+   */
+  lastPostedAt: string | null;
+}
+
 /** Bundle of the trend series returned by `aggregateTrends`. */
 export interface TrendsData {
   window: DashboardWindow;
@@ -141,6 +160,12 @@ export interface TrendsData {
    */
   engagementRate?: EngagementRatePoint[];
   newMembers: NewMembersPoint[];
+  /**
+   * All-time context for the EMPTY states (see {@link TrendsLifetime}).
+   * Optional so pre-existing payload fixtures and the member-view path stay
+   * valid; `aggregateTrends` always populates it.
+   */
+  lifetime?: TrendsLifetime;
 }
 
 // ─────────────────────────── CREATORS HEALTH (5–8) ────────────────────────

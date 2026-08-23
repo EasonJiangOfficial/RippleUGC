@@ -27,7 +27,7 @@ export default function PlannerTargetlessStatusHarness() {
             and zero targets — the 2026-07-30 production-incident class — and
             must show a red &ldquo;Incomplete&rdquo; marker with an actionable
             reason, never a bare SCHEDULED promise. Row 2 is videoless and
-            targetless too, but carries a live campaign (exactly
+            targetless too, but carries a live UGC deal (exactly
             lib/posts/ensure-daily-rows.ts&apos;s daily planner-grid slot
             shape) — it must NOT be mislabeled Incomplete; it carries no marker
             at all. (Its attach affordance moved into the slide-out on

@@ -226,6 +226,7 @@ export default function CreatorShareSection({
           colorById={colorById}
           centerLabel="total videos"
           emptyMessage="No videos to split yet"
+          emptyHint="This counts published posts per creator. Nobody on this brand has published yet."
           valueFormatter={(n) => String(Math.round(n))}
           delay={0.05}
           cardKey="shareVideos"
@@ -241,6 +242,7 @@ export default function CreatorShareSection({
             colorById={colorById}
             centerLabel="total views"
             emptyMessage="No views on this platform yet"
+            emptyHint="Nothing published to this platform has views yet. Try another platform tab."
             delay={0.08 + i * 0.03}
             cardKey={SHARE_PLATFORM_KEYS[p]}
           />
@@ -254,6 +256,7 @@ export default function CreatorShareSection({
           colorById={colorById}
           centerLabel="total views"
           emptyMessage="No views to split yet"
+          emptyHint="This splits total views per creator. It fills in once their posts have views."
           delay={0.2}
           cardKey="shareTotalViews"
         />
@@ -267,6 +270,7 @@ export default function CreatorShareSection({
           colorById={colorById}
           centerLabel="likes + comments"
           emptyMessage="No engagement to split yet"
+          emptyHint="This splits likes and comments per creator. It fills in once their posts pick some up."
           delay={0.23}
           cardKey="shareEngagement"
         />

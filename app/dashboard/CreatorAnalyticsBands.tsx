@@ -58,6 +58,7 @@
  * rendered output byte-identical.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { chartEmptyCopy } from "@/lib/community/chart-empty-copy";
 import {
   BarChart,
   Bar,
@@ -75,7 +76,11 @@ import {
   BarChart3,
   Clapperboard,
 } from "lucide-react";
-import { EarningsCard, SectionHeading } from "@/app/community/dashboard/charts/TrendsSection";
+import {
+  EarningsCard,
+  SectionHeading,
+  trendsEmptyInput,
+} from "@/app/community/dashboard/charts/TrendsSection";
 import {
   ChartCard,
   ChartEmpty,
@@ -286,6 +291,7 @@ export function EarningsOverTimeCard({
       <EarningsCard
         earnings={data.trends.earnings}
         span={earningsSpan}
+        empty={trendsEmptyInput(data.trends, earningsSpan)}
         delay={delay}
       />
     </div>
@@ -309,6 +315,7 @@ export function EarningsOverTimeCard({
 export function CreatorAnalyticsBands({
   range = null,
   rangePending = false,
+  span = "selected dates",
 }: {
   /** The page-level range window (`app/dashboard/page.tsx`'s `win`,
    *  forwarded verbatim), or null for "All time" (the old hardcoded
@@ -317,6 +324,9 @@ export function CreatorAnalyticsBands({
   /** The page's `customPending` — a custom pick still missing a bound;
    *  skips the refetch and keeps the current data on screen. */
   rangePending?: boolean;
+  /** Human span for the empty states (e.g. "last 30 days") — the page's
+   *  `earningsSpanLabel(rangeKey)`, the SAME text the earnings card shows. */
+  span?: string;
 }) {
   const { data, error, retry, isRefetching } = useAnalyticsBandsData(
     range,
@@ -345,6 +355,10 @@ export function CreatorAnalyticsBands({
   }
 
   const { content } = data;
+  // The same all-time + in-range facts the earnings card uses, so these three
+  // cards say WHICH dates they cover and whether anything exists outside them
+  // instead of a bare "yet".
+  const emptyInput = trendsEmptyInput(data.trends, span);
   const totalPlatformViews = content.platformViews.reduce(
     (s, p) => s + p.views,
     0,
@@ -401,7 +415,10 @@ export function CreatorAnalyticsBands({
           className={refetchClassName}
         >
           {viewSlices.length === 0 ? (
-            <ChartEmpty icon={PieIcon} message="No views to split yet" />
+            <ChartEmpty
+              icon={PieIcon}
+              {...chartEmptyCopy("views", emptyInput)}
+            />
           ) : (
             <Donut
               slices={viewSlices}
@@ -421,7 +438,10 @@ export function CreatorAnalyticsBands({
           className={refetchClassName}
         >
           {videoSlices.length === 0 ? (
-            <ChartEmpty icon={Clapperboard} message="No videos to split yet" />
+            <ChartEmpty
+              icon={Clapperboard}
+              {...chartEmptyCopy("posts", emptyInput)}
+            />
           ) : (
             <Donut
               slices={videoSlices}
@@ -442,7 +462,11 @@ export function CreatorAnalyticsBands({
           className={refetchClassName}
         >
           {histEmpty ? (
-            <ChartEmpty icon={BarChart3} message="No posts to bucket yet" />
+            <ChartEmpty
+              icon={BarChart3}
+              message="Nothing to group yet"
+              hint={`This sorts your posts into view-count buckets. It needs at least one post in the ${span}.`}
+            />
           ) : (
             <ResponsiveContainer width="100%" height="100%">
               <BarChart

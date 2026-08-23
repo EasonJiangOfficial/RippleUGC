@@ -158,7 +158,7 @@ describe("PostPlannerTable — Add row is reachable in the DEFAULT (flat) view",
     render(<PostPlannerTable onRowClick={() => {}} />);
 
     const button = await screen.findByTestId("add-post-footer-upNext");
-    expect(button.textContent).toContain("Add a video");
+    expect(button.textContent).toContain("Add video");
     expect(button.getAttribute("aria-label")).toBe(
       "Add a video in Up next section",
     );
@@ -183,7 +183,7 @@ describe("PostPlannerTable — Add row is reachable in the DEFAULT (flat) view",
     render(<PostPlannerTable onRowClick={() => {}} />);
 
     const button = await screen.findByTestId("empty-phase-row-empty");
-    expect(button.textContent).toContain("Plan your first video");
+    expect(button.textContent).toContain("Add video");
   });
 
   /**
@@ -214,7 +214,7 @@ describe("PostPlannerTable — Add row is reachable in the DEFAULT (flat) view",
     expect(screen.queryByTestId("add-post-footer-posted")).toBeNull();
     // …but the creator is not stranded: the fallback carries the control.
     const button = await screen.findByTestId("empty-phase-row-empty");
-    expect(button.textContent).toContain("Plan your first video");
+    expect(button.textContent).toContain("Add video");
   });
 });
 
@@ -275,10 +275,46 @@ describe("PostPlannerTable — what Add row actually does", () => {
     expect(draftCalls[0].campaignId).toBe("camp-1");
   });
 
-  it("sends no campaign id when the choice is ambiguous — the slideout asks instead", async () => {
+  /**
+   * ⛳ THIS ASSERTION WAS INVERTED ON 2026-08-23, AND THE REASON MATTERS.
+   *
+   * It used to read "sends no campaign id when the choice is ambiguous — the
+   * slideout asks instead", on a creator with two campaigns. That rested on
+   * the slide-out opening after an add and asking. It does not any more: the
+   * owner asked repeatedly for adding a video to stop opening the panel, and
+   * `openAfterCreate` now defaults to false. So nothing asked. The row simply
+   * landed with no deal, silently — which is the bug the owner reported the
+   * same day ("why didnt it assign the videos in the planner to phrasly").
+   *
+   * The creator's campaign list being ambiguous is NOT the question. The
+   * question is what THIS SECTION is already about, and a section whose rows
+   * all sit on camp-1 has answered it. See `unanimousCampaignId`.
+   */
+  it("seeds the campaign this section's rows already share, even when the creator has several", async () => {
     stubFetch({
       campaigns: [campaign("camp-1", 3), campaign("camp-2", 1)],
       posts: [post("p-1", todayAt(9), "camp-1")],
+    });
+    render(<PostPlannerTable onRowClick={() => {}} />);
+
+    fireEvent.click(await screen.findByTestId("add-post-footer-upNext"));
+    await waitFor(() => expect(draftCalls.length).toBe(1));
+    expect(draftCalls[0].campaignId).toBe("camp-1");
+  });
+
+  /**
+   * The other half, and the one that keeps this honest: a MIXED section has
+   * no answer, so the row gets no deal rather than one of the two. A row on
+   * the wrong campaign publishes to the wrong accounts; a row on none does
+   * not. Never guess.
+   */
+  it("sends no campaign id when the section itself mixes deals", async () => {
+    stubFetch({
+      campaigns: [campaign("camp-1", 3), campaign("camp-2", 1)],
+      posts: [
+        post("p-1", todayAt(9), "camp-1"),
+        post("p-2", todayAt(13), "camp-2"),
+      ],
     });
     render(<PostPlannerTable onRowClick={() => {}} />);
 

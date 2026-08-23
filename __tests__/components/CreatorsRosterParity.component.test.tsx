@@ -417,9 +417,12 @@ describe("Creator-roster parity · both PAGES render the same roster, money asid
       // Community-card affordances.
       expect(w.getByText("Headline")).toBeTruthy();
       expect(w.getByText("Bio")).toBeTruthy();
+      // The connected-account platform summary is deliberately NOT here: it
+      // was removed from BOTH lenses (owner, 2026-08-20 — "get rid of attached
+      // accounts"), so its absence is parity, not a gap.
       expect(
-        w.getByRole("button", { name: /show connected accounts/i }),
-      ).toBeTruthy();
+        w.queryByRole("button", { name: /show connected accounts/i }),
+      ).toBeNull();
       expect(w.getByRole("link", { name: /portfolio/i })).toBeTruthy();
       expect(w.getByText("Campaign — Brand")).toBeTruthy();
       expect(w.getByRole("button", { name: /analytics/i })).toBeTruthy();

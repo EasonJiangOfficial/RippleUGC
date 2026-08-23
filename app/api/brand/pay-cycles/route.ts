@@ -491,7 +491,7 @@ export async function POST(req: NextRequest) {
   });
 
   if (!campaign || campaign.brandId !== brandId) {
-    return NextResponse.json({ error: "Campaign not found or access denied" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found or access denied" }, { status: 404 });
   }
 
   // Existing invariant, applied to every frequency including CUSTOM: a new

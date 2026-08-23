@@ -208,7 +208,7 @@ function AutoPosterPageInner() {
   const fetchCampaigns = useCallback(() => {
     fetch("/api/campaigns")
       .then((res) => {
-        if (!res.ok) throw new Error(`Campaigns API error: ${res.status}`);
+        if (!res.ok) throw new Error(`UGC Deals API error: ${res.status}`);
         return res.json();
       })
       .then((data: Campaign[]) => {
@@ -533,7 +533,7 @@ function AutoPosterPageInner() {
           {([
             { key: "new" as const, label: "New video", icon: Plus },
             { key: "planner" as const, label: "Planner", icon: ListVideo },
-            { key: "campaigns" as const, label: "Campaigns", icon: Folders },
+            { key: "campaigns" as const, label: "UGC Deals", icon: Folders },
           ]).map(({ key, label, icon: Icon }) => {
             const isActive = activeTab === key;
             return (
@@ -595,7 +595,7 @@ function AutoPosterPageInner() {
           className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-3 py-2"
         >
           <p className="text-[13px] text-themed">
-            We couldn&apos;t load your campaigns and accounts. Your scheduled
+            We couldn&apos;t load your UGC deals and accounts. Your scheduled
             posts are safe. This is just the setup check.
           </p>
           <Button
@@ -625,7 +625,7 @@ function AutoPosterPageInner() {
            `hideHeading` only drops its <h1>: this page already has one, and the
            New Campaign / Join Brand buttons stay. */
         <div data-testid="campaigns-tab-panel">
-          <SectionErrorBoundary name="campaigns" label="your campaigns">
+          <SectionErrorBoundary name="campaigns" label="your UGC deals">
             <CampaignsPageContent hideHeading />
           </SectionErrorBoundary>
         </div>

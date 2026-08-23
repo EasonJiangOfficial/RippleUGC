@@ -14,17 +14,23 @@ import {
 } from "@/components/posts/EmptyStatusRow";
 
 describe("emptyStatusRowLabel", () => {
-  it("empty variant says 'Plan your first video'", () => {
-    expect(emptyStatusRowLabel("FILMING", "empty")).toBe(
-      "Plan your first video",
-    );
-    expect(emptyStatusRowLabel("POSTED", "empty")).toBe(
-      "Plan your first video",
-    );
+  it("says 'Add video' — the SAME words in both variants", () => {
+    // Owner, 2026-08-23: "why are there 2 add video buttons", and
+    // "replace 'add first video' with just 'add video'". Two labels for one
+    // act is what made a single control read as two.
+    for (const variant of ["empty", "footer"] as const) {
+      expect(emptyStatusRowLabel("FILMING", variant)).toBe("Add video");
+      expect(emptyStatusRowLabel("POSTED", variant)).toBe("Add video");
+      expect(emptyStatusRowLabel("NOT_STARTED", variant)).toBe("Add video");
+    }
   });
-  it("footer variant says 'Add a video'", () => {
-    expect(emptyStatusRowLabel("NOT_STARTED", "footer")).toBe("Add a video");
-    expect(emptyStatusRowLabel("EDITING", "footer")).toBe("Add a video");
+  it("the two labels it replaced are pinned absent", () => {
+    expect(emptyStatusRowLabel("FILMING", "empty")).not.toBe(
+      "Plan your first video",
+    );
+    expect(emptyStatusRowLabel("NOT_STARTED", "footer")).not.toBe(
+      "Add a video",
+    );
   });
   it("no longer uses the old post-flavoured copy the owner could not find", () => {
     expect(emptyStatusRowLabel("NOT_STARTED", "footer")).not.toBe(

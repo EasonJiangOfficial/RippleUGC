@@ -365,7 +365,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
     e.preventDefault();
     if (!newUsername.trim()) return;
     if (!campaignId) {
-      setAddError("Select a campaign first.");
+      setAddError("Select a UGC deal first.");
       return;
     }
 
@@ -603,7 +603,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                 </p>
                 {manualSources.length === 0 ? (
                   <p className="text-xs text-themed/40">
-                    Add a competitor username above. Your campaign-mates appear below.
+                    Add a competitor username above. Your UGC deal-mates appear below.
                   </p>
                 ) : (
                   <div className="flex flex-wrap gap-2">
@@ -635,10 +635,10 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
               {campaignSources.length > 0 && (
                 <div className="space-y-2">
                   <p className="text-xs text-themed/50 font-medium uppercase tracking-wider">
-                    Same-Campaign Creators
+                    Same-UGC Deal Creators
                   </p>
                   <p className="text-[10px] text-themed/40">
-                    Auto-synced from campaign members and admin-assigned popular creators. Managed by sync, not removable here.
+                    Auto-synced from UGC deal members and admin-assigned popular creators. Managed by sync, not removable here.
                   </p>
                   <div className="flex flex-wrap gap-2">
                     {visibleCampaign.map((source) =>

@@ -51,7 +51,7 @@ export default function CampaignDetailError({
         <p className="text-sm text-[var(--text-muted)] mb-6">
           {chunk
             ? "The app was updated in the background. Reload to get the latest version."
-            : "This glitch was reported to us automatically, so there's nothing you need to do. Try again, or head back to your campaigns."}
+            : "This glitch was reported to us automatically, so there's nothing you need to do. Try again, or head back to your UGC deals."}
         </p>
         <div className="flex gap-3 justify-center">
           <button
@@ -64,7 +64,7 @@ export default function CampaignDetailError({
             onClick={() => (window.location.href = "/campaigns")}
             className="rounded-xl border border-[var(--glass-border)] px-6 py-2.5 text-sm font-medium text-[var(--text-body)] hover:bg-[var(--surface-hover)] transition-colors"
           >
-            Back to Campaigns
+            Back to UGC Deals
           </button>
         </div>
       </div>

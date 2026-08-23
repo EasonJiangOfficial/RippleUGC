@@ -130,7 +130,7 @@ export async function POST(req: NextRequest) {
   });
   if (existing) {
     return NextResponse.json(
-      { error: "A campaign with that name already exists" },
+      { error: "A UGC deal with that name already exists" },
       { status: 409 }
     );
   }

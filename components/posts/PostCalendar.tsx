@@ -6,6 +6,7 @@ import Link from "next/link";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Badge } from "@/components/ui/Badge";
+import { MeaningIcon } from "@/components/ui/MeaningIcon";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
 import { motion, AnimatePresence } from "framer-motion";
@@ -525,8 +526,8 @@ export function PostCalendar() {
       {/* ═══════════ EMPTY STATE ═══════════ */}
       {posts.length === 0 && (
         <Card className="p-10 text-center">
-          <div className="w-14 h-14 rounded-2xl bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] flex items-center justify-center mx-auto mb-4">
-            <CalendarDays className="w-7 h-7 text-[var(--link)]" />
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center">
+            <MeaningIcon meaning="schedule" icon={CalendarDays} tile tileSize={56} className="w-7 h-7" tileClassName="rounded-2xl" />
           </div>
           <h3 className="text-lg font-semibold text-themed mb-2">
             No posts scheduled yet
@@ -693,7 +694,7 @@ export function PostCalendar() {
                 <Card className="p-5">
                   <div className="flex items-center justify-between mb-4 pb-3 border-b border-themed">
                     <div className="flex items-center gap-3">
-                      <CalendarDays className="w-5 h-5 text-[var(--link)]" />
+                      <MeaningIcon meaning="schedule" icon={CalendarDays} className="w-5 h-5" />
                       <h3 className="text-lg font-semibold text-themed">
                         {format(setDate(currentDate, selectedDay), "MMMM d, yyyy")}
                       </h3>

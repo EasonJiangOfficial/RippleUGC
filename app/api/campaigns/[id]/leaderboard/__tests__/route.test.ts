@@ -511,7 +511,7 @@ describe("campaign leaderboard · impersonation (View as)", () => {
     // 404 (not 403) so a foreign campaign is indistinguishable from a missing one
     // — the impersonation guard must not be an existence oracle (P1-GATE2 F6).
     expect(res.status).toBe(404);
-    expect((await res.json()).error).toBe("Campaign not found");
+    expect((await res.json()).error).toBe("UGC Deal not found");
     // Blocked BEFORE the eligibility / board aggregation reads.
     expect(mockPrisma.user.findMany).not.toHaveBeenCalled();
   });
@@ -534,7 +534,7 @@ describe("campaign leaderboard · impersonation (View as)", () => {
 
     const res = await GET(new Request("http://t/"), ctx());
     expect(res.status).toBe(404);
-    expect((await res.json()).error).toBe("Campaign not found");
+    expect((await res.json()).error).toBe("UGC Deal not found");
     // The participant query never ran — the guard short-circuits it, so a
     // non-participant foreign campaign is indistinguishable from a missing id.
     expect(mockPrisma.connectedAccount.findFirst).not.toHaveBeenCalled();

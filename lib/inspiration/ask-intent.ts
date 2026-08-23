@@ -40,9 +40,99 @@
 // ./ask-time.ts is pure too (zero imports, no Prisma), so taking its type and
 // formatter here keeps this module's Prisma-free / client-importable promise.
 import {
+  COUNT_WORD_PATTERN,
   describeAskTimeWindow,
+  parseCountToken,
   type AskTimeWindow,
 } from "./ask-time";
+
+/**
+ * The most items ONE ask may retrieve, whatever number it names.
+ *
+ * ─── Why a ceiling exists at all ────────────────────────────────────────────
+ * Every retrieved entity is rendered into the RAG prompt as a numbered block,
+ * so the count is a direct prompt-budget multiplier. The repo already has a
+ * measured equivalence for that budget (./ask.ts#ASK_SCRIPT_EXCERPT_CHARS):
+ * the pasted-link path spends MAX_ASK_VIDEO_LINKS (5) x
+ * MAX_TRANSCRIPT_PROMPT_CHARS (6,000) = 30,000 chars on the SAME prompt, and
+ * ASK_LLM_TIMEOUT_MS was tuned against that. A script ask renders 1,200 chars
+ * per video, so 25 videos is exactly 30,000 — the ceiling is that equivalence,
+ * not a round number. Raising it means re-measuring the timeout.
+ *
+ * ─── Why it is DECLARED and not silent ──────────────────────────────────────
+ * The defect this replaces was a hard `RETRIEVAL_K = 8` pin: "find me 12
+ * videos" returned eight and said nothing. A cap the answer states is a limit
+ * the creator can work with; a cap it hides is a wrong answer delivered
+ * confidently. `describeAskScope`'s `requestedCount` is the honesty channel,
+ * the same contract `widenedTokens` and `widenedTimeWindow` already carry.
+ */
+export const ASK_MAX_REQUESTED_COUNT = 25;
+
+/** A count the question stated, and what retrieval could actually honour. */
+export interface AskRequestedCount {
+  /** What the question asked for, verbatim. */
+  readonly requested: number;
+  /** What retrieval will use — `min(requested, ASK_MAX_REQUESTED_COUNT)`. */
+  readonly resolved: number;
+  /** True when the ceiling bound, i.e. `resolved < requested`. */
+  readonly clamped: boolean;
+}
+
+/**
+ * Nouns that make a preceding number a COUNT OF THINGS TO RETRIEVE.
+ *
+ * The noun is REQUIRED, which is what keeps "the first 3 seconds" and "a
+ * 60-second video" out. Deliberately the retrievable entities and the things
+ * an answer is made of — never a unit of time or length.
+ */
+const COUNTABLE_NOUNS =
+  "videos?|vids?|clips?|reels?|posts?|creators?|accounts?|influencers?|" +
+  "channels?|profiles?|formats?|templates?|examples?|ideas?|hooks?|scripts?";
+
+/**
+ * Units that make a preceding number a SPAN, not a count. Checked as the word
+ * IMMEDIATELY after the number, so "the last 2 weeks of videos" is a two-week
+ * window and not a request for two videos — ./ask-time.ts owns that number and
+ * two parsers must never both claim it.
+ */
+const SPAN_UNITS =
+  "seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?";
+
+/**
+ * `\d{1,4}` in {@link COUNT_WORD_PATTERN} would let "find me 9999 videos"
+ * through to the clamp, which is correct — the clamp is the answer to a joke
+ * number, and {@link AskRequestedCount.requested} keeps what was actually
+ * typed so the scope note can quote it back.
+ *
+ * Up to three filler words are allowed between the number and the noun ("the
+ * top 10 best performing videos"); the span-unit guard runs on the FIRST of
+ * them, which is the only position a duration can occupy.
+ */
+const REQUESTED_COUNT_RE = new RegExp(
+  `\\b(${COUNT_WORD_PATTERN})\\s+((?:[a-z][a-z-]*\\s+){0,3}?)(?:${COUNTABLE_NOUNS})\\b`,
+  "i",
+);
+const SPAN_UNIT_RE = new RegExp(`^(?:${SPAN_UNITS})\\b`, "i");
+
+/**
+ * How many items the question asked for, or null when it named no number.
+ *
+ * Null is the load-bearing case: a question with no count must retrieve
+ * exactly as it did before this existed. Inventing a count would be this
+ * function's own version of the bug it fixes.
+ */
+export function parseAskRequestedCount(
+  question: string,
+): AskRequestedCount | null {
+  const match = REQUESTED_COUNT_RE.exec(question);
+  if (!match) return null;
+  // "in the last 2 weeks of videos" — the number belongs to ./ask-time.ts.
+  if (SPAN_UNIT_RE.test(match[2]!.trim())) return null;
+  const requested = parseCountToken(match[1]!);
+  if (requested === null) return null;
+  const resolved = Math.min(requested, ASK_MAX_REQUESTED_COUNT);
+  return { requested, resolved, clamped: resolved < requested };
+}
 
 /** Which entity type the user is asking about. */
 export type AskEntityIntent = "video" | "creator" | "format" | "mixed";
@@ -413,6 +503,13 @@ export function describeAskScope(
       campaignName: string;
       nicheNames: readonly string[];
     } | null;
+    /**
+     * The count the question named, when {@link ASK_MAX_REQUESTED_COUNT} had
+     * to bind. Present ONLY when retrieval delivered fewer than were asked
+     * for — a cap that did not bind is not news, and announcing one that did
+     * not apply is the same dishonesty as hiding one that did.
+     */
+    requestedCount?: AskRequestedCount | null;
   } = {},
 ): string {
   const parts: string[] = [];
@@ -497,6 +594,17 @@ export function describeAskScope(
             `creators carry no niche tags, so formats could not be narrowed to the ` +
             `campaign — the retrieved set is the platform-wide published trending ` +
             `format catalogue. Say so briefly, then answer from it.`,
+    );
+  }
+  if (scope.requestedCount?.clamped) {
+    parts.push(
+      `The question asked for ${scope.requestedCount.requested} items, but one ` +
+        `answer is capped at ${ASK_MAX_REQUESTED_COUNT}, so ` +
+        `${scope.requestedCount.resolved} were retrieved. SAY SO plainly in one ` +
+        `short clause — "here are the top ${scope.requestedCount.resolved}, ` +
+        `which is the most I can pull at once" — and offer to continue from ` +
+        `where the list stops. Never present these as all ` +
+        `${scope.requestedCount.requested}.`,
     );
   }
   if (scope.widenedTokens && scope.widenedTokens.length > 0) {

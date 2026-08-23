@@ -208,7 +208,7 @@ export default function AdminCampaignsTab() {
         fetch("/api/admin/campaigns"),
         fetch("/api/admin/niches"),
       ]);
-      if (!cRes.ok) throw new Error("Failed to load campaigns");
+      if (!cRes.ok) throw new Error("Failed to load UGC deals");
       const cData = (await cRes.json()) as {
         masters: MasterRow[];
         ungrouped: UngroupedRow[];
@@ -449,7 +449,7 @@ export default function AdminCampaignsTab() {
 
   const handleArchive = useCallback(
     async (id: string, name: string) => {
-      if (!confirm(`Archive campaign "${name}"? This is reversible — posts and data are kept.`)) return;
+      if (!confirm(`Archive UGC deal "${name}"? This is reversible — posts and data are kept.`)) return;
       const res = await fetch(`/api/admin/campaigns/${id}`, { method: "DELETE" });
       if (res.ok) {
         setExpandedId(null);
@@ -476,8 +476,8 @@ export default function AdminCampaignsTab() {
     async (sourceId: string, targetId: string, targetLabel: string, sourceIsBrandLinked: boolean) => {
       if (!targetId || absorbing) return;
       const confirmCopy = sourceIsBrandLinked
-        ? `Merge this brand master into "${targetLabel}" (same brand)? Its creator campaigns join that master directly — no join request — each renamed and re-branded to it. Empty duplicates are archived; this master is archived. Reversible per-row.`
-        : `Absorb this standalone master into "${targetLabel}"? Its creator campaigns join that master directly — no join request — each renamed and re-branded to it. Empty duplicates are archived; this standalone master is archived. Reversible per-row.`;
+        ? `Merge this brand master into "${targetLabel}" (same brand)? Its creator UGC deals join that master directly — no join request — each renamed and re-branded to it. Empty duplicates are archived; this master is archived. Reversible per-row.`
+        : `Absorb this standalone master into "${targetLabel}"? Its creator UGC deals join that master directly — no join request — each renamed and re-branded to it. Empty duplicates are archived; this standalone master is archived. Reversible per-row.`;
       if (!confirm(confirmCopy)) return;
       setAbsorbing(true);
       setAbsorbMsg(null);
@@ -506,7 +506,7 @@ export default function AdminCampaignsTab() {
         const archived = body?.archivedEmpty ?? 0;
         const skipped = body?.skipped ?? [];
         const parts = [
-          `${absorbed} campaign${absorbed === 1 ? "" : "s"} re-pointed and renamed`,
+          `${absorbed} UGC deal${absorbed === 1 ? "" : "s"} re-pointed and renamed`,
         ];
         if (kept > 0) parts.push(`${kept} kept its name (name already taken)`);
         if (archived > 0)
@@ -564,7 +564,7 @@ export default function AdminCampaignsTab() {
             typeof body?.error === "string" ? body.error : "Grouping failed",
           );
         }
-        setGroupMsg(`Grouped ${body?.grouped ?? rows.length} campaigns into one master.`);
+        setGroupMsg(`Grouped ${body?.grouped ?? rows.length} UGC deals into one master.`);
         // Reset the target picker — it is shared by EVERY cluster row, so a
         // sticky value silently folds the next, unrelated cluster into the
         // master you picked for this one. Matches handleGroupSelected, which
@@ -675,7 +675,7 @@ export default function AdminCampaignsTab() {
       }
       const extraNote = extraParts.length > 0 ? ` ${extraParts.join("; ")}.` : "";
       setSelectGroupMsg(
-        `Grouped ${body?.grouped ?? ids.length} campaigns into one master.${renamedNote}${extraNote}`,
+        `Grouped ${body?.grouped ?? ids.length} UGC deals into one master.${renamedNote}${extraNote}`,
       );
       setSelectedIds(new Set());
       setSelectTargetMasterId("");
@@ -713,7 +713,7 @@ export default function AdminCampaignsTab() {
   if (loading) {
     return (
       <Card className="p-5 text-sm text-themed-dim">
-        Loading campaigns…
+        Loading UGC deals…
       </Card>
     );
   }
@@ -731,12 +731,12 @@ export default function AdminCampaignsTab() {
       <Card className="p-5">
         <h2 className="text-body-sm text-themed mb-1 flex items-center gap-2">
           <Plus className="h-4 w-4 text-themed-dim" />
-          Create campaign
+          Create UGC deal
         </h2>
         <p className="text-xs text-themed-dim mb-4">
-          Publish an open campaign creators can browse and join — no need to group
-          existing creator campaigns first. Use private master for invite-code-only
-          campaigns.
+          Publish an open UGC deal creators can browse and join — no need to group
+          existing creator UGC deals first. Use private master for invite-code-only
+          UGC deals.
         </p>
         <div className="inline-flex rounded-lg border border-themed p-0.5 mb-4">
           <button
@@ -748,7 +748,7 @@ export default function AdminCampaignsTab() {
                 : "text-themed-muted hover:text-themed"
             }`}
           >
-            Open campaign
+            Open UGC deal
           </button>
           <button
             type="button"
@@ -764,7 +764,7 @@ export default function AdminCampaignsTab() {
         </div>
         <div className="flex flex-wrap items-end gap-3">
           <div className="flex-1 min-w-[200px]">
-            <label className={labelCls}>Campaign name</label>
+            <label className={labelCls}>UGC Deal name</label>
             <input
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
@@ -808,7 +808,7 @@ export default function AdminCampaignsTab() {
               type="color"
               value={newColor}
               onChange={(e) => setNewColor(e.target.value)}
-              aria-label="Campaign color"
+              aria-label="UGC Deal color"
               className="h-[34px] w-10 cursor-pointer rounded-lg border border-themed bg-transparent p-0.5"
             />
           </div>
@@ -820,13 +820,13 @@ export default function AdminCampaignsTab() {
             {creating
               ? "Creating…"
               : createMode === "open"
-                ? "Create open campaign"
+                ? "Create open UGC deal"
                 : "Create private master"}
           </button>
         </div>
         {createMode === "open" ? (
           <p className="mt-3 text-xs text-themed-dim">
-            Shows up in the creator &ldquo;Join a campaign&rdquo; tab immediately — creators
+            Shows up in the creator &ldquo;Join a UGC deal&rdquo; tab immediately — creators
             can join without an invite code.
           </p>
         ) : (
@@ -843,7 +843,7 @@ export default function AdminCampaignsTab() {
       {openMasters.length > 0 && (
         <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] p-6">
           <h2 className="text-body-sm text-themed mb-1">
-            Open campaigns ({openMasters.length})
+            Open UGC deals ({openMasters.length})
           </h2>
           <p className="text-xs text-themed-dim mb-4">
             Live on the creator join tab. Expand a row below to edit pay, niche, or branding.
@@ -874,7 +874,7 @@ export default function AdminCampaignsTab() {
       <Card className="p-5">
         <h2 className="text-body-sm text-themed mb-4 flex items-center gap-2">
           <Megaphone className="h-4 w-4 text-themed-dim" />
-          Master campaigns ({masters.length})
+          Master UGC deals ({masters.length})
           <button
             onClick={() => void load()}
             className="ml-auto text-themed-dim hover:text-themed transition-colors"
@@ -893,7 +893,7 @@ export default function AdminCampaignsTab() {
         )}
         {masters.length === 0 && (
           <p className="text-sm text-themed-dim">
-            No master campaigns yet — create an open campaign above.
+            No master UGC deals yet — create an open UGC deal above.
           </p>
         )}
         <div className="space-y-2">
@@ -978,7 +978,7 @@ export default function AdminCampaignsTab() {
                       onChange={(e) => setEditor({ ...editor, isJoinable: e.target.checked })}
                       className="rounded border-themed"
                     />
-                    Open join — creators can browse and join this campaign without an invite code
+                    Open join — creators can browse and join this UGC deal without an invite code
                   </label>
 
                   {/* Pay lane — leave a field blank to keep the current value. */}
@@ -1201,7 +1201,7 @@ export default function AdminCampaignsTab() {
                           <p className="text-[11px] text-themed-dim">
                             {m.brandId
                               ? `No eligible target — “${m.brandLabel}” has no other active master to merge this one into. A brand master can only absorb into another master under the same brand, so create or activate one first.`
-                              : "No eligible target — there is no other active master campaign to fold this one into. Create another master first."}
+                              : "No eligible target — there is no other active master UGC deal to fold this one into. Create another master first."}
                           </p>
                         ) : (
                           <>
@@ -1211,7 +1211,7 @@ export default function AdminCampaignsTab() {
                                 : "Fold this standalone master into another active master (brand-linked or standalone): its "}
                               {m.creatorCount} creator{m.creatorCount === 1 ? "" : "s"} join
                               the target directly (no join request), each re-pointed and
-                              renamed to the target campaign; empty duplicates and this
+                              renamed to the target UGC deal; empty duplicates and this
                               master are archived.
                             </p>
                             <div className="flex flex-wrap items-center gap-2">
@@ -1273,7 +1273,7 @@ export default function AdminCampaignsTab() {
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
                         src={`/api/admin/campaigns/${m.id}/logo`}
-                        alt="Campaign logo"
+                        alt="UGC Deal logo"
                         className="h-8 w-8 rounded object-cover border border-themed"
                       />
                     )}
@@ -1310,12 +1310,12 @@ export default function AdminCampaignsTab() {
       {/* ── Ungrouped manual campaigns (grouping preview) ─────────────── */}
       <Card className="p-5">
         <h2 className="text-body-sm text-themed mb-1">
-          Ungrouped creator campaigns ({ungrouped.length})
+          Ungrouped creator UGC deals ({ungrouped.length})
         </h2>
         <p className="text-xs text-themed-dim mb-4">
-          Optional: merge creator-made campaigns that share a name into one master, or
+          Optional: merge creator-made UGC deals that share a name into one master, or
           check any rows below — same name or not — and group them yourself. To launch
-          a new joinable campaign from scratch, use &ldquo;Create open campaign&rdquo;
+          a new joinable UGC deal from scratch, use &ldquo;Create open UGC deal&rdquo;
           above — grouping is not required.
         </p>
         {selectedIds.size > 0 && (
@@ -1360,7 +1360,7 @@ export default function AdminCampaignsTab() {
                   type="color"
                   value={groupColor}
                   onChange={(e) => setGroupColor(e.target.value)}
-                  aria-label="Master campaign color"
+                  aria-label="Master UGC deal color"
                   className="h-6 w-8 cursor-pointer rounded border border-themed bg-transparent p-0.5"
                 />
                 <button
@@ -1416,7 +1416,7 @@ export default function AdminCampaignsTab() {
                 onChange={(e) => setSelectRename(e.target.checked)}
                 className="rounded border-themed"
               />
-              Rename creators&apos; campaigns to the master name
+              Rename creators&apos; UGC deals to the master name
             </label>
           </div>
         )}
@@ -1466,8 +1466,8 @@ export default function AdminCampaignsTab() {
                     type="color"
                     value={groupColor}
                     onChange={(e) => setGroupColor(e.target.value)}
-                    aria-label="Default master campaign color"
-                    title="Default color for the new master campaign"
+                    aria-label="Default master UGC deal color"
+                    title="Default color for the new master UGC deal"
                     className="h-6 w-8 cursor-pointer rounded border border-themed bg-transparent p-0.5"
                   />
                 </span>
@@ -1492,7 +1492,7 @@ export default function AdminCampaignsTab() {
                   <button
                     onClick={() => void handleGroup(rows)}
                     disabled={groupingKey !== null}
-                    title={`Group these ${rows.length} campaigns under one master (keeps every creator's metrics)${groupTargetMasterId ? "" : " — new standalone master"}`}
+                    title={`Group these ${rows.length} UGC deals under one master (keeps every creator's metrics)${groupTargetMasterId ? "" : " — new standalone master"}`}
                     className="ml-auto px-2.5 py-1 rounded-lg bg-[var(--color-primary)] text-[var(--color-primary-foreground)] text-[11px] font-medium disabled:opacity-40 hover:bg-[var(--color-primary-hover)] transition-colors"
                   >
                     {groupingKey === rows[0].id ? "Grouping…" : "Group into master"}
@@ -1529,7 +1529,7 @@ export default function AdminCampaignsTab() {
             </div>
           ))}
           {ungrouped.length === 0 && (
-            <p className="text-sm text-themed-dim">None — every campaign is brand-linked.</p>
+            <p className="text-sm text-themed-dim">None — every UGC deal is brand-linked.</p>
           )}
         </div>
       </Card>

@@ -207,7 +207,7 @@ export default function JoinCampaignWizardPage() {
       const search = new URLSearchParams(window.location.search);
       const masterId = search.get("master");
       if (!masterId) {
-        setErrorMessage("No campaign was specified to join.");
+        setErrorMessage("No UGC deal was specified to join.");
         setPhase("error");
         return;
       }
@@ -440,7 +440,7 @@ export default function JoinCampaignWizardPage() {
         <div className="text-center">
           <Spinner size="lg" />
           <p className="mt-4 text-themed-muted text-sm animate-pulse">
-            Loading the campaign…
+            Loading the UGC deal…
           </p>
         </div>
       </div>
@@ -451,10 +451,10 @@ export default function JoinCampaignWizardPage() {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[var(--background)] px-4">
         <GlassCard className="w-full max-w-md p-8 text-center space-y-4">
-          <h1 className="text-xl font-bold text-themed">Campaign limit reached</h1>
+          <h1 className="text-xl font-bold text-themed">UGC Deal limit reached</h1>
           <p className="text-sm text-themed-muted">
-            You&apos;ve used every campaign your current plan allows. Upgrade to
-            join more, or archive a campaign you no longer need.
+            You&apos;ve used every UGC deal your current plan allows. Upgrade to
+            join more, or archive a UGC deal you no longer need.
           </p>
           <div className="flex gap-3 pt-2">
             <Button
@@ -462,7 +462,7 @@ export default function JoinCampaignWizardPage() {
               className="flex-1"
               onClick={() => router.push("/campaigns")}
             >
-              Back to campaigns
+              Back to UGC deals
             </Button>
             <Button
               variant="primary"
@@ -487,7 +487,7 @@ export default function JoinCampaignWizardPage() {
           </h1>
           <p className="text-sm text-themed-muted">
             {errorMessage ||
-              "Something went wrong joining this campaign. Please try again."}
+              "Something went wrong joining this UGC deal. Please try again."}
           </p>
           <div className="flex gap-3 pt-2">
             <Button
@@ -495,7 +495,7 @@ export default function JoinCampaignWizardPage() {
               className="flex-1"
               onClick={() => router.push("/campaigns")}
             >
-              Back to campaigns
+              Back to UGC deals
             </Button>
             {/* A load failure is often transient (offline, a slow API). Give it
                 a retry so the terminal state is recoverable instead of a dead

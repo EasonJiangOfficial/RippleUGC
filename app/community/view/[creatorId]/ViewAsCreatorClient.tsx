@@ -151,7 +151,7 @@ export function ViewAsCreatorClient({ creatorId }: { creatorId: string }) {
       {/* Active campaigns */}
       {data.campaigns.length > 0 && (
         <GlassCard className="p-6">
-          <h2 className="text-body-sm text-themed mb-4">Campaigns</h2>
+          <h2 className="text-body-sm text-themed mb-4">UGC Deals</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {data.campaigns.map((c) => (
               <div

@@ -136,11 +136,18 @@ describe("GET /api/community/creators · auth / tenancy", () => {
       (c) => !c[0]?.take,
     );
     expect(portfolioCall![0].where.brandId).toBe("community-A");
-    // Deals query EXCLUDES the community-as-brand (own community never a "deal").
+    // UGC DEALS query excludes EVERY community's own program campaign, not just
+    // the viewing one. Each community auto-creates a "<Community> UGC Program"
+    // campaign per member with brandId = the community, so a member who belongs
+    // to a second community used to get that community's membership vehicle
+    // rendered as a deal chip (owner, 2026-08-20). The predicate is stated
+    // positively on the brand's org type, which subsumes the old
+    // `NOT: { brandId: <viewing community> }`.
     const dealsCall = mockPrisma.campaign.findMany.mock.calls.find(
       (c) => c[0]?.where?.archivedAt === null,
     );
-    expect(dealsCall![0].where.NOT).toEqual({ brandId: "community-A" });
+    expect(dealsCall![0].where.brand).toEqual({ orgType: "BRAND" });
+    expect(dealsCall![0].where.NOT).toBeUndefined();
   });
 
   it("a leader of a DIFFERENT community only ever queries THAT community", async () => {

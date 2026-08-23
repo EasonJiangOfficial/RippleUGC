@@ -9,7 +9,7 @@
  * actions, with Remove hidden while impersonating (read-only).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent, within } from "@testing-library/react";
 
 vi.mock("framer-motion", () => {
   const React = require("react");
@@ -178,127 +178,158 @@ describe("CommunityCreatorsPage · CreatorCard footer overflow hardening", () =>
 });
 
 /**
- * Connected-account chips — collapse behind a click. Owner + community
- * leader Jomar report: a creator with 20+ accounts rendered every chip
- * (huge wall). Collapsed by default the card shows a compact platform-icon
- * + count summary; clicking the summary (a real <button aria-expanded>)
- * reveals the full @handle chip list. The toggle lives inside the card's
- * existing "role=link" onClick-to-navigate wrapper, so it must
- * stopPropagation like the other inner controls (status picker, portfolio
- * link, footer actions) — asserted below via the hoisted routerPush mock.
+ * The connected-account platform summary is GONE from the card (owner,
+ * 2026-08-20: "get rid of attached accounts replace with ugc deals theyre in
+ * … and also their phase thats changeable and set by the staff of the org").
+ * What took its place is the org-set PHASE, sharing one wrapping row with the
+ * member's UGC deal chips.
+ *
+ * These run through the PAGE, not the roster component alone, because the page
+ * is what loads /api/org/tracker-phases and decides `canEditPhase` from the
+ * impersonation state. The write itself is guarded server-side on
+ * PATCH /api/org/members/[creatorId]/tracker (requireOrgSession) — see
+ * app/api/org/members/[creatorId]/tracker/__tests__/route.test.ts.
  */
-describe("CommunityCreatorsPage · connected-account chips collapse", () => {
+const PAGE_PHASES = [
+  { id: "ph1", label: "Onboarding", sortOrder: 0 },
+  { id: "ph2", label: "Scaling", sortOrder: 1 },
+];
+
+/** URL-aware fetch: the roster, the phase list, and the tracker PATCH. */
+function mockFetchWithPhases(
+  creators: unknown[],
+  patch: { ok: boolean; status?: number } = { ok: true },
+) {
+  const fn = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.startsWith("/api/org/tracker-phases")) {
+      return { ok: true, json: async () => ({ phases: PAGE_PHASES }) };
+    }
+    if (url.includes("/tracker?")) {
+      const body = JSON.parse((init?.body as string) ?? "{}");
+      return {
+        ok: patch.ok,
+        status: patch.status ?? (patch.ok ? 200 : 403),
+        json: async () => ({
+          tracker: {
+            light: null,
+            startDate: null,
+            milestone: null,
+            notes: null,
+            phase: PAGE_PHASES.find((p) => p.id === body.phaseId) ?? null,
+          },
+        }),
+      };
+    }
+    return { ok: true, json: async () => ({ creators }) };
+  });
+  vi.stubGlobal("fetch", fn);
+  return fn;
+}
+
+describe("CommunityCreatorsPage · phase replaces the attached-accounts row", () => {
   beforeEach(() => {
     vi.unstubAllGlobals();
     routerPush.mockClear();
     readOnly.value = false;
   });
 
-  function manyAccounts() {
-    const ig = Array.from({ length: 5 }, (_, i) => ({
-      platform: "INSTAGRAM",
-      username: `ig${i + 1}`,
-      profileUrl: null,
-    }));
-    const tt = Array.from({ length: 6 }, (_, i) => ({
-      platform: "TIKTOK",
-      username: `tt${i + 1}`,
-      profileUrl: null,
-    }));
-    const yt = Array.from({ length: 3 }, (_, i) => ({
-      platform: "YOUTUBE",
-      username: `yt${i + 1}`,
-      profileUrl: null,
-    }));
-    return [...ig, ...tt, ...yt];
-  }
-
-  it("collapses to a platform-icon + count summary and hides individual handles", async () => {
-    mockFetch([creatorRow({ accounts: manyAccounts() })]);
-    render(<CommunityCreatorsPage />);
-
-    const toggle = await screen.findByRole("button", {
-      name: /show connected accounts for alice/i,
-    });
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-
-    // Compact summary text is visible…
-    expect(screen.getByText(/IG ×5/)).toBeTruthy();
-    expect(screen.getByText(/TT ×6/)).toBeTruthy();
-    expect(screen.getByText(/YT ×3/)).toBeTruthy();
-    expect(screen.getByText(/14 accounts/)).toBeTruthy();
-
-    // …but none of the 14 individual @handle chips render yet.
-    expect(screen.queryByText("@ig1")).toBeNull();
-    expect(screen.queryByText("@tt1")).toBeNull();
-    expect(screen.queryByText("@yt1")).toBeNull();
-  });
-
-  it("reveals every handle chip on click, and the toggle label flips to Hide", async () => {
-    mockFetch([creatorRow({ accounts: manyAccounts() })]);
-    render(<CommunityCreatorsPage />);
-
-    const toggle = await screen.findByRole("button", {
-      name: /show connected accounts for alice/i,
-    });
-    fireEvent.click(toggle);
-
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(
-      screen.getByRole("button", { name: /hide connected accounts for alice/i }),
-    ).toBe(toggle);
-
-    for (const handle of [
-      "@ig1", "@ig2", "@ig3", "@ig4", "@ig5",
-      "@tt1", "@tt2", "@tt3", "@tt4", "@tt5", "@tt6",
-      "@yt1", "@yt2", "@yt3",
-    ]) {
-      expect(screen.getByText(handle)).toBeTruthy();
-    }
-
-    // Clicking again collapses it back.
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByText("@ig1")).toBeNull();
-  });
-
-  it("does not navigate to the analytics page when the toggle is clicked (stopPropagation)", async () => {
-    mockFetch([creatorRow({ accounts: manyAccounts() })]);
-    render(<CommunityCreatorsPage />);
-
-    const toggle = await screen.findByRole("button", {
-      name: /show connected accounts for alice/i,
-    });
-    fireEvent.click(toggle);
-    expect(routerPush).not.toHaveBeenCalled();
-  });
-
-  it("keeps status picker, footer Analytics/View as/Remove all working with accounts present", async () => {
-    mockFetch([creatorRow({ accounts: manyAccounts() })]);
-    render(<CommunityCreatorsPage />);
-
-    await screen.findByRole("button", {
-      name: /show connected accounts for alice/i,
-    });
-
-    expect(screen.getByRole("button", { name: /analytics/i })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /view as/i })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /remove alice/i })).toBeTruthy();
-
-    // The footer's own actions still stopPropagation and never fire the
-    // toggle or the card nav.
-    fireEvent.click(screen.getByRole("button", { name: /analytics/i }));
-    expect(routerPush).toHaveBeenCalledWith("/community/creators/c1");
-  });
-
-  it("renders no toggle at all for a creator with zero connected accounts", async () => {
-    mockFetch([creatorRow({ accounts: [] })]);
+  it("renders NO account summary, count or handle chips", async () => {
+    mockFetchWithPhases([
+      creatorRow({
+        accounts: [
+          { platform: "INSTAGRAM", username: "ig1", profileUrl: null },
+          { platform: "TIKTOK", username: "tt1", profileUrl: null },
+        ],
+        connectedAccountCount: 2,
+      }),
+    ]);
     render(<CommunityCreatorsPage />);
 
     await screen.findByRole("button", { name: /analytics/i });
     expect(
       screen.queryByRole("button", { name: /connected accounts for alice/i }),
     ).toBeNull();
+    expect(screen.queryByText(/IG ×/)).toBeNull();
+    expect(screen.queryByText(/\d+ accounts?/)).toBeNull();
+    expect(screen.queryByText("@ig1")).toBeNull();
+  });
+
+  it("a staff leader sets a phase, and it PATCHes the guarded tracker route", async () => {
+    const fn = mockFetchWithPhases([creatorRow()]);
+    render(<CommunityCreatorsPage />);
+
+    const select = (await screen.findByLabelText(
+      "Set phase for Alice",
+    )) as HTMLSelectElement;
+    expect(select.value).toBe("");
+
+    fireEvent.change(select, { target: { value: "ph2" } });
+
+    await waitFor(() =>
+      expect(
+        fn.mock.calls.some(
+          ([u]) =>
+            u === "/api/org/members/c1/tracker?orgKind=community",
+        ),
+      ).toBe(true),
+    );
+    const call = fn.mock.calls.find(([u]) => (u as string).includes("/tracker?"))!;
+    const init = call[1] as RequestInit;
+    expect(init.method).toBe("PATCH");
+    expect(JSON.parse(init.body as string)).toEqual({ phaseId: "ph2" });
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText("Set phase for Alice") as HTMLSelectElement)
+          .value,
+      ).toBe("ph2"),
+    );
+  });
+
+  it("a refused (403) phase write rolls the picker back", async () => {
+    mockFetchWithPhases([creatorRow()], { ok: false, status: 403 });
+    render(<CommunityCreatorsPage />);
+
+    const select = (await screen.findByLabelText(
+      "Set phase for Alice",
+    )) as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: "ph2" } });
+
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText("Set phase for Alice") as HTMLSelectElement)
+          .value,
+      ).toBe(""),
+    );
+  });
+
+  it("a read-only (view-as) session gets no picker at all", async () => {
+    readOnly.value = true;
+    mockFetchWithPhases([creatorRow()]);
+    render(<CommunityCreatorsPage />);
+
+    await screen.findByRole("button", { name: /analytics/i });
+    expect(screen.queryByLabelText("Set phase for Alice")).toBeNull();
+    readOnly.value = false;
+  });
+
+  it("puts the phase and the member's UGC deals on ONE row", async () => {
+    mockFetchWithPhases([
+      creatorRow({ deals: [{ campaignName: "Spring Drop", brandName: "Acme" }] }),
+    ]);
+    render(<CommunityCreatorsPage />);
+
+    const row = await screen.findByLabelText("Phase and UGC deals for Alice");
+    expect(within(row).getByLabelText("Set phase for Alice")).toBeTruthy();
+    expect(within(row).getByText("Spring Drop — Acme")).toBeTruthy();
+  });
+
+  it("does not navigate the card when the phase picker is clicked", async () => {
+    mockFetchWithPhases([creatorRow()]);
+    render(<CommunityCreatorsPage />);
+
+    const select = await screen.findByLabelText("Set phase for Alice");
+    fireEvent.click(select);
+    expect(routerPush).not.toHaveBeenCalled();
   });
 });
 

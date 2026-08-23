@@ -71,6 +71,23 @@ export function deriveEffectiveStatus(
   return status;
 }
 
+
+/**
+ * The client-facing URL for a poster-attached opportunity image.
+ *
+ * The column stores a STORAGE PATH (or, historically, an absolute URL); the
+ * wire carries OUR route instead, exactly as `Campaign.logo` does. Two reasons:
+ * a signed bucket link expires while the page is still open, and the route can
+ * re-authorize the reader on every fetch. `null` column -> `null` URL, and the
+ * UI renders its monogram tile rather than a broken frame.
+ */
+export function opportunityImageUrl(
+  id: string,
+  imageUrl: string | null,
+): string | null {
+  return imageUrl ? `/api/community/opportunities/${id}/image` : null;
+}
+
 /* -------------------------------------------------------------------------- */
 /* LEADER select + mapper (full — may see the submitter)                       */
 /* -------------------------------------------------------------------------- */
@@ -88,6 +105,7 @@ export const LEADER_OPPORTUNITY_SELECT = {
   deadline: true,
   slots: true,
   externalLink: true,
+  imageUrl: true,
   kind: true,
   status: true,
   closeReason: true,
@@ -117,6 +135,7 @@ export interface LeaderOpportunityDTO {
   deadline: Date | null;
   slots: number | null;
   externalLink: string | null;
+  imageUrl: string | null;
   kind: CommunityOpportunityKind;
   status: CommunityOpportunityStatus;
   closeReason: string | null;
@@ -148,6 +167,7 @@ export function mapLeaderOpportunity(
     deadline: row.deadline,
     slots: row.slots,
     externalLink: safeExternalHttpUrl(row.externalLink),
+    imageUrl: opportunityImageUrl(row.id, row.imageUrl),
     kind: row.kind,
     status: row.status,
     closeReason: row.closeReason,
@@ -183,6 +203,7 @@ export const MEMBER_OPPORTUNITY_SELECT = {
   deadline: true,
   slots: true,
   externalLink: true,
+  imageUrl: true,
   kind: true,
   status: true,
   createdAt: true,
@@ -210,6 +231,7 @@ export interface MemberOpportunityDTO {
   deadline: Date | null;
   slots: number | null;
   externalLink: string | null;
+  imageUrl: string | null;
   kind: CommunityOpportunityKind;
   status: CommunityOpportunityStatus;
   createdAt: Date;
@@ -241,6 +263,7 @@ export function mapMemberOpportunity(
     deadline: row.deadline,
     slots: row.slots,
     externalLink: safeExternalHttpUrl(row.externalLink),
+    imageUrl: opportunityImageUrl(row.id, row.imageUrl),
     kind: row.kind,
     status: row.status,
     createdAt: row.createdAt,

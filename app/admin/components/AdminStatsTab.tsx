@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import { motion } from "framer-motion";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import {
@@ -29,11 +29,9 @@ import {
   Crown,
   Building2,
   CreditCard,
-  Sparkles,
   RefreshCw,
   Instagram,
 
-  Plus,
   Trash2,
   HardDrive,
   Database,
@@ -47,8 +45,8 @@ import {
   chartTooltipStyle,
   type AdminStats,
   type UsageData,
-  type InspirationStats,
 } from "./AdminUI";
+import { rankBrandsByActivity } from "@/lib/admin/brand-deal-summary";
 
 // ─── Props ──────────────────────────────────────────────────────────────────
 
@@ -57,22 +55,12 @@ interface AdminStatsTabProps {
   usageData: UsageData | null;
   usageRange: "7" | "30" | "90";
   usageLoading: boolean;
-  inspirationStats: InspirationStats | null;
-  refreshingCreators: boolean;
-  refreshResult: string | null;
-  addCreatorPlatform: "INSTAGRAM" | "TIKTOK";
-  addCreatorUsername: string;
-  addingCreator: boolean;
   deletingId: string | null;
   togglingPlanId: string | null;
   togglingAdminRoleId: string | null;
   togglingOnboardingId: string | null;
   currentUserId: string | null;
   onSetUsageRange: (range: "7" | "30" | "90") => void;
-  onSetAddCreatorPlatform: (platform: "INSTAGRAM" | "TIKTOK") => void;
-  onSetAddCreatorUsername: (username: string) => void;
-  onBulkRefresh: () => void;
-  onAddCreator: () => void;
   onDeleteBrand: (id: string) => void;
   onTogglePlan: (userId: string, currentPlan: string) => void;
   onToggleAdminRole: (userId: string, currentRole: string) => void;
@@ -86,27 +74,24 @@ export default function AdminStatsTab({
   usageData,
   usageRange,
   usageLoading,
-  inspirationStats,
-  refreshingCreators,
-  refreshResult,
-  addCreatorPlatform,
-  addCreatorUsername,
-  addingCreator,
   deletingId,
   togglingPlanId,
   togglingAdminRoleId,
   togglingOnboardingId,
   currentUserId,
   onSetUsageRange,
-  onSetAddCreatorPlatform,
-  onSetAddCreatorUsername,
-  onBulkRefresh,
-  onAddCreator,
   onDeleteBrand,
   onTogglePlan,
   onToggleAdminRole,
   onToggleOnboarding,
 }: AdminStatsTabProps) {
+  // Brands ranked by activity, with each brand's chip-worthy deals resolved.
+  // See lib/admin/brand-deal-summary.ts for the rule and the reason for it.
+  const rankedBrands = useMemo(
+    () => rankBrandsByActivity(stats?.brands.brandList ?? []),
+    [stats],
+  );
+
   // ─── Worker status ────────────────────────────────────────────────────────
 
   interface ServiceHB {
@@ -864,7 +849,36 @@ export default function AdminStatsTab({
               <StatCard label="Sent Volume" value={`$${stats.brands.payments.sentVolume.toLocaleString()}`} icon={DollarSign} color="green" />
             </div>
 
-            {/* Brand List */}
+            {/* ── Brands ───────────────────────────────────────────────
+                Owner ask (2026-08-20): "this section of the admin panel makes
+                no sense". It rendered EVERY UGC Deal of every brand as a chip
+                carrying the deal's name and post count — and the names repeat
+                verbatim inside a brand, so Creator Catalyst shipped 47 chips
+                reading "Creator Catalyst UGC Program (0)" forty-seven times.
+                Forty-seven identical chips say only "47 rows exist", which the
+                header already says, and they pushed the next brand a screen
+                and a half down.
+
+                What an admin actually needs here is: which brands exist, and
+                which of their deals are DOING anything. So:
+
+                  · the deal NAME is not a distinguishing field inside a brand
+                    (it repeats), so it is no longer the reason a chip renders.
+                    postCount is the only field the API returns that separates
+                    one deal from another, so it decides;
+                  · a chip renders ONLY for a deal with posts, biggest first,
+                    capped at LIVE_DEAL_CHIPS. Everything else collapses into
+                    one muted "+N idle" — Creator Catalyst's forty-seven zeroes
+                    become zero chips, because the header's "47 UGC Deals"
+                    already carries the count;
+                  · brands sort by total posts, so the ones with activity are
+                    at the top instead of wherever the user query happened to
+                    put them;
+                  · a brand is ONE row (name, email, count, delete). A brand
+                    with no deals therefore renders one line, not an empty
+                    bordered region.
+
+                "UGC Deals" is the product-wide rename of "campaigns". */}
             {stats.brands.brandList.length > 0 && (
               <motion.div
                 initial={{ opacity: 0, y: 20 }}
@@ -873,35 +887,61 @@ export default function AdminStatsTab({
                 className="mt-4"
               >
                 <div className="rounded-xl border border-themed bg-[var(--surface)] p-5">
-                  <h3 className="text-caption text-themed-muted mb-3">Brands</h3>
-                  <div className="space-y-3">
-                    {stats.brands.brandList.map((b) => (
-                      <div key={b.id} className="border border-themed rounded-lg p-3">
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="text-sm font-medium text-themed">{b.brandName || b.email}</span>
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs text-themed-muted">{b.campaignCount} campaign{b.campaignCount !== 1 ? "s" : ""}</span>
-                            <button
-                              onClick={() => onDeleteBrand(b.id)}
-                              disabled={deletingId === b.id}
-                              className="p-1 rounded-md text-[var(--color-danger)] hover:text-[color-mix(in_srgb,var(--color-danger)_78%,var(--foreground))] hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] transition-colors disabled:opacity-50"
-                              title="Delete brand"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                  <h3 className="text-caption text-themed-muted mb-2">Brands</h3>
+                  <div
+                    className="divide-y divide-[var(--border-hairline)]"
+                    data-testid="admin-brand-list"
+                  >
+                    {rankedBrands.map(({ brand: b, live, idle }) => (
+                      <div
+                        key={b.id}
+                        className="flex items-start justify-between gap-3 py-2 first:pt-0 last:pb-0"
+                        data-testid="admin-brand-row"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-baseline gap-x-2">
+                            <span className="text-sm font-medium text-themed">{b.brandName || b.email}</span>
+                            <span className="truncate text-xs text-themed-dim">{b.email}</span>
                           </div>
+                          {/* No live deals means NO second line at all: "15 idle"
+                              next to "15 UGC Deals" is the same fact twice, and
+                              two of the five real brands are in exactly that
+                              state. `idle` only earns its place beside a chip,
+                              where it says what the chips are NOT showing. */}
+                          {live.length > 0 && (
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5" data-testid="admin-brand-deals">
+                              {live.map((c) => (
+                                <span
+                                  key={c.id}
+                                  className="inline-flex max-w-[14rem] items-center gap-1 rounded-full border border-themed bg-[var(--surface-secondary)] px-2 py-0.5 text-xs text-themed"
+                                  data-testid="admin-brand-deal-chip"
+                                  title={c.name}
+                                >
+                                  <span className="truncate">{c.name}</span>
+                                  <span className="font-mono tabular-nums text-themed-muted">{c.postCount}</span>
+                                </span>
+                              ))}
+                              {idle > 0 && (
+                                <span className="text-xs text-themed-dim" data-testid="admin-brand-idle">
+                                  <span className="font-mono tabular-nums">{idle}</span> idle
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
-                        <span className="text-xs text-themed-dim">{b.email}</span>
-                        {b.campaigns.length > 0 && (
-                          <div className="mt-2 flex flex-wrap gap-2">
-                            {b.campaigns.map((c) => (
-                              <span key={c.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--surface-secondary)] border border-themed text-themed text-xs">
-                                {c.name}
-                                <span className="text-themed-dim font-mono tabular-nums">({c.postCount})</span>
-                              </span>
-                            ))}
-                          </div>
-                        )}
+                        <div className="flex shrink-0 items-center gap-2">
+                          <span className="text-xs text-themed-muted">
+                            <span className="font-mono tabular-nums">{b.campaignCount}</span> UGC Deal{b.campaignCount !== 1 ? "s" : ""}
+                          </span>
+                          <button
+                            onClick={() => onDeleteBrand(b.id)}
+                            disabled={deletingId === b.id}
+                            className="rounded-md p-1 text-[var(--color-danger)] transition-colors hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] hover:text-[color-mix(in_srgb,var(--color-danger)_78%,var(--foreground))] disabled:opacity-50"
+                            title="Delete brand"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -910,121 +950,6 @@ export default function AdminStatsTab({
             )}
           </div>
 
-          {/* Inspiration / Public Creators */}
-          <div>
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="text-body-sm text-themed flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-themed-dim" />
-                Public Creators (Inspiration)
-              </h2>
-              <button
-                onClick={onBulkRefresh}
-                disabled={refreshingCreators}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] text-[var(--color-warning)] text-xs font-medium transition-colors disabled:opacity-50"
-              >
-                {refreshingCreators ? (
-                  <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
-                ) : (
-                  <RefreshCw className="w-3.5 h-3.5" />
-                )}
-                Refresh All Creators
-              </button>
-            </div>
-
-            {refreshResult && (
-              <div className="mb-4 px-3 py-2 rounded-lg bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)] text-sm">
-                {refreshResult}
-              </div>
-            )}
-
-            {/* Add Creator Form */}
-            <div className="rounded-xl border border-themed bg-[var(--surface)] p-6 mb-4">
-              <h3 className="text-caption text-themed-muted mb-3">Add Public Creator</h3>
-              <div className="flex items-center gap-3">
-                {/* Platform toggle */}
-                <div className="flex rounded-lg overflow-hidden border border-themed">
-                  <button
-                    type="button"
-                    onClick={() => onSetAddCreatorPlatform("INSTAGRAM")}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors ${
-                      addCreatorPlatform === "INSTAGRAM"
-                        ? "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]"
-                        : "bg-[var(--surface-secondary)] text-themed-muted hover:text-themed"
-                    }`}
-                  >
-                    <Instagram className="w-3.5 h-3.5" />
-                    IG
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onSetAddCreatorPlatform("TIKTOK")}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors ${
-                      addCreatorPlatform === "TIKTOK"
-                        ? "bg-[var(--surface-hover)] text-themed"
-                        : "bg-[var(--surface-secondary)] text-themed-muted hover:text-themed"
-                    }`}
-                  >
-                    <Activity className="w-3.5 h-3.5" />
-                    TT
-                  </button>
-                </div>
-                {/* Username input */}
-                <input
-                  type="text"
-                  placeholder="username"
-                  value={addCreatorUsername}
-                  onChange={(e) => onSetAddCreatorUsername(e.target.value.toLowerCase())}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") onAddCreator();
-                  }}
-                  className="flex-1 rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-1.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]"
-                />
-                {/* Add button */}
-                <button
-                  onClick={onAddCreator}
-                  disabled={addingCreator || !addCreatorUsername.trim()}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] text-[var(--color-success)] text-xs font-medium transition-colors disabled:opacity-50"
-                >
-                  {addingCreator ? (
-                    <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
-                  ) : (
-                    <Plus className="w-3.5 h-3.5" />
-                  )}
-                  Add
-                </button>
-              </div>
-            </div>
-
-            {inspirationStats ? (
-              <>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                  <StatCard label="Total Creators" value={inspirationStats.stats.totalCreators} icon={Users} color="amber" />
-                  <StatCard label="Total Videos" value={inspirationStats.stats.totalVideos} icon={Sparkles} color="blue" />
-                  <StatCard label="Scraped (24h)" value={inspirationStats.stats.recentlyScraped} icon={CheckCircle2} color="green" />
-                  <StatCard label="With Errors" value={inspirationStats.stats.withErrors} icon={AlertTriangle} color="red" />
-                </div>
-
-                <div className="grid grid-cols-3 gap-4 mt-4">
-                  <StatCard label="Instagram Creators" value={inspirationStats.stats.igCreators} icon={Instagram} color="secondary" />
-                  <StatCard label="TikTok Creators" value={inspirationStats.stats.ttCreators} icon={Activity} color="primary" />
-                  <StatCard label="Campaigns Using" value={inspirationStats.stats.campaignsUsingInspiration} icon={BarChart3} color="green" />
-                </div>
-
-                {/* The per-creator list that used to live here has MOVED to
-                    the consolidated "All Creators" sub-view of the admin
-                    Inspiration tab (`AdminInspirationTab`) — owner ask
-                    2026-07-24 was that the same creator list shouldn't live on
-                    two separate pages, and a follow-up (2026-07-25) clarified
-                    it belongs under admin tooling, not on a page Pro users
-                    visit. The stat cards and the add-creator form stay here —
-                    they are authoring tools, not the duplicated list. */}
-              </>
-            ) : (
-              <div className="text-sm text-themed-muted">
-                Loading inspiration stats...
-              </div>
-            )}
-          </div>
         </>
       )}
     </motion.div>

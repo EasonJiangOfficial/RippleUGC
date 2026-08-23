@@ -319,7 +319,7 @@ describe("CreatorPaymentCustomizeCard — per-field override nullness", () => {
     await renderCard();
 
     // Base section seeded as Custom; flip it back to Campaign default.
-    fireEvent.click(screen.getAllByRole("button", { name: "Campaign default" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "UGC Deal default" })[0]);
 
     const body = await clickSave(putBodies);
 

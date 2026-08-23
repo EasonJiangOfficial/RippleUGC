@@ -32,6 +32,7 @@ import {
   rgbToHsl,
   hslToRgb,
   toHex,
+  type RGB,
 } from "@/lib/color";
 
 export { isValidHex };
@@ -151,13 +152,31 @@ const RUNG_STEP = 0.027;
  * against the surface it sits on, per theme. Same floor as the campaign
  * card edge (lib/campaign-edge-color.ts).
  *
- * ponytail: 3:1 is the FILL floor. `--color-primary` also reaches text via
- * the `.text-blue-*` remaps below, where 4.5:1 would be the text floor —
- * raise this to 4.5 once those call sites read the token directly, since
- * today a 4.5 floor would visibly restyle every org's buttons to fix a
- * minority text usage.
+ * 3:1 is the FILL floor and it stays the fill floor — raising it would
+ * restyle every org's buttons. Text gets its OWN clamp instead; see
+ * PRIMARY_TEXT_CONTRAST_FLOOR below.
  */
 export const ACTION_CONTRAST_FLOOR = 3;
+
+/**
+ * WCAG 2.1 AA for normal-size text. `--color-primary` does not only fill
+ * buttons: 257 call sites paint SMALL TEXT with `text-[var(--color-primary)]`
+ * and another 121 with a `text-blue-*` class this module remaps onto the same
+ * token. At the 3:1 fill floor those are all under AA, and for one real org it
+ * is not marginal — a stored cream #FDF0D5 clamps to #c08409, a dark ochre,
+ * which lands at 3.05:1 as text on the light card and 2.71:1 on its own 12%
+ * tint plate. That is the "dark brown, barely visible" class of defect the
+ * owner reported, and it is unreadable rather than merely low-contrast.
+ *
+ * So a SECOND rendering of the same stored colour is emitted:
+ * `--color-primary-text`, clamped to 4.5:1 instead of 3:1, used ONLY where the
+ * token paints ink. Fills keep `--color-primary` and keep their exact current
+ * appearance. Same rule as lib/campaign-edge-color.ts — lightness only, hue
+ * and saturation untouched, stored value never rewritten.
+ *
+ * Guarded by __tests__/design/brand-primary-text-contrast.test.ts.
+ */
+export const PRIMARY_TEXT_CONTRAST_FLOOR = 4.5;
 
 /** The app's own ladder (app/globals.css), used as the clamp surface when an
  *  org sets a primary colour but no custom background. */
@@ -213,6 +232,44 @@ function renderedPrimary(primary: string, surface: string): string {
   const surf = parseHex(surface);
   if (!rgb || !surf) return primary;
   return toHex(clampContrast(rgb, surf, ACTION_CONTRAST_FLOOR));
+}
+
+/**
+ * The same stored colour rendered for INK rather than fill: clamped to the AA
+ * text floor against the theme's card surface. See
+ * PRIMARY_TEXT_CONTRAST_FLOOR for why this is a second value and not a raised
+ * ACTION_CONTRAST_FLOOR.
+ */
+function renderedPrimaryText(primary: string, surface: string): string {
+  const rgb = parseHex(primary);
+  const surf = parseHex(surface);
+  if (!rgb || !surf) return primary;
+
+  // The clamp target is NOT the card. 106 call sites render this ink on a
+  // 12% plate OF ITSELF (`color-mix(in srgb, var(--color-primary) 12%,
+  // transparent)` pills, tabs, active nav). That plate sits BETWEEN the ink
+  // and the card, so it pulls the ground toward the ink and is strictly
+  // harder to clear than the card — the same worst case
+  // __tests__/design/palette-contrast.test.ts uses for the status trio.
+  //
+  // The plate moves when the ink does, so this is a fixed point, not one
+  // clamp: re-clamp against the plate the current candidate would produce
+  // until it holds. It converges in a handful of passes because each pass
+  // only ever moves lightness further from the card, and it is bounded.
+  let ink: RGB = rgb;
+  for (let pass = 0; pass < 8; pass++) {
+    const next = clampContrast(ink, plateOf(ink, surf), PRIMARY_TEXT_CONTRAST_FLOOR);
+    if (toHex(next) === toHex(ink)) break;
+    ink = next;
+  }
+  return toHex(ink);
+}
+
+/** `--color-primary` at 12% composited over an opaque surface. */
+function plateOf(ink: RGB, surface: RGB): RGB {
+  return [0, 1, 2].map(
+    (i) => Math.round(ink[i] * 0.12 + surface[i] * 0.88),
+  ) as unknown as RGB;
 }
 
 /** Selector for a theme's variable block. `:root.dark` outranks `:root`, so
@@ -292,6 +349,7 @@ function primaryCssFor(
       --color-primary: ${value};
       --color-primary-hover: ${hover};
       --color-primary-foreground: ${readableForeground(value)};
+      --color-primary-text: ${renderedPrimaryText(primary, rung1)};
     }
   `;
 }
@@ -315,14 +373,23 @@ function primaryCssFor(
  */
 function blueUtilityRemapCss(): string {
   return `
+    /* INK, so these read --color-primary-text (AA 4.5:1), not
+       --color-primary (the 3:1 fill value). The fallback keeps the rule
+       correct if the text token is ever absent. */
     .text-blue-300, .text-blue-400, .text-blue-500,
     .text-blue-600, .text-blue-700 {
-      color: var(--color-primary) !important;
+      color: var(--color-primary-text, var(--color-primary)) !important;
     }
     .dark .dark\\:text-blue-300,
     .dark .dark\\:text-blue-400,
     .dark .dark\\:text-blue-500 {
-      color: var(--color-primary) !important;
+      color: var(--color-primary-text, var(--color-primary)) !important;
+    }
+    /* The 257 call sites that paint ink with the token directly. Tailwind
+       emits this arbitrary value as a literal class name, so the escaped
+       selector matches it exactly — one rule instead of a 125-file sweep. */
+    .text-\\[var\\(--color-primary\\)\\] {
+      color: var(--color-primary-text, var(--color-primary)) !important;
     }
     .hover\\:text-blue-500:hover, .hover\\:text-blue-400:hover,
     .hover\\:text-blue-600:hover, .hover\\:text-blue-300:hover {
@@ -444,10 +511,19 @@ export function buildBrandThemeCss(colors: BrandThemeColors): string | null {
 export function brandThemeRungs(
   colors: BrandThemeColors,
   mode: ThemeMode,
-): { canvas: string; rung1: string; rung2: string; primary: string } {
+): {
+  canvas: string;
+  rung1: string;
+  rung2: string;
+  primary: string;
+  primaryText: string;
+} {
   const { canvas, rung1, rung2 } = rungsFor(colors.background, mode);
   const primary = isValidHex(colors.primary)
     ? renderedPrimary(colors.primary, rung1)
     : rung1;
-  return { canvas, rung1, rung2, primary };
+  const primaryText = isValidHex(colors.primary)
+    ? renderedPrimaryText(colors.primary, rung1)
+    : primary;
+  return { canvas, rung1, rung2, primary, primaryText };
 }

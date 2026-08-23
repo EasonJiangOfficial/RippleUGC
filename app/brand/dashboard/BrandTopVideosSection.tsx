@@ -222,7 +222,7 @@ export function BrandTopVideos({
   initialVideos,
   fetchTopVideos,
   controlledRange,
-  scopeLabel = "on your campaign",
+  scopeLabel = "on your UGC deal",
   thumbnailHealUrl,
   campaignOptions = [],
 }: BrandTopVideosProps) {
@@ -446,7 +446,7 @@ export function BrandTopVideos({
             value={campaignId}
             onChange={setCampaignId}
             disabled={isLoading || (range === "custom" && !customReady)}
-            ariaLabel="Top videos campaign filter"
+            ariaLabel="Top videos UGC deal filter"
           />
         </div>
       }

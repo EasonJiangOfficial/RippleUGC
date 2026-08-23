@@ -84,7 +84,7 @@ describe("BoundElsewhereCard", () => {
         />,
       );
       expect(
-        screen.getByText(/This campaign already has a TikTok account/i),
+        screen.getByText(/This UGC deal already has a TikTok account/i),
       ).toBeInTheDocument();
       expect(
         screen.queryByText(/connect a different TikTok account/i),

@@ -21,12 +21,13 @@ import {
   AnswerWithCitations,
   AskEscalateButton,
   AskFailureNotice,
-  AskSuggestionChip,
+  AskStarters,
   AskWaitingBubble,
   SourcesRail,
   ASK_STILL_RUNNING_NOTICE,
   relativeTime,
   buildAskSuggestions,
+  buildAskActionSuggestions,
   type ChatTurn,
   type HistoryItem,
 } from "./ask-shared";
@@ -375,6 +376,19 @@ export function AskPanel({
   const suggestions = useMemo(
     () =>
       buildAskSuggestions({
+        campaigns: suggestionCampaigns,
+        niches: suggestionNiches,
+      }),
+    [suggestionCampaigns, suggestionNiches],
+  );
+
+  /**
+   * The WRITE starters, off the SAME two fetches. Computed here for the same
+   * reason `suggestions` is: one list, one fallback moment, both surfaces.
+   */
+  const actionSuggestions = useMemo(
+    () =>
+      buildAskActionSuggestions({
         campaigns: suggestionCampaigns,
         niches: suggestionNiches,
       }),
@@ -1301,12 +1315,16 @@ export function AskPanel({
               </p>
             )}
 
-            {/* Suggestion starters — shown until the first question. */}
-            {!hasConversation && (
-              <div className="mt-3 flex flex-wrap gap-2">
-                {suggestions.map((s) => (
-                  <AskSuggestionChip key={s} question={s} onSelect={submit} />
-                ))}
+            {/* Suggestion starters — shown until the first question. Same
+                block as the takeover renders, so the inline console teaches
+                the same capabilities. */}
+            {!hasConversation && canResearch && (
+              <div className="mt-3">
+                <AskStarters
+                  actions={actionSuggestions}
+                  questions={suggestions}
+                  onSelect={submit}
+                />
               </div>
             )}
           </form>
@@ -1327,6 +1345,7 @@ export function AskPanel({
         linkOnlyWait={linkOnlyWait}
         input={input}
         suggestions={suggestions}
+        actionSuggestions={actionSuggestions}
         access={access}
         busy={busy}
         canEscalate={canResearch && !busy}

@@ -154,7 +154,7 @@ export function ApprovalQueue() {
         <h2 className="text-base font-semibold text-themed">All caught up</h2>
         <p className="text-sm text-themed-muted max-w-sm">
           No posts are waiting for approval. When a creator submits a post to a
-          campaign with on-site approval enabled, it will appear here for you to
+          UGC deal with on-site approval enabled, it will appear here for you to
           review before it publishes.
         </p>
       </div>

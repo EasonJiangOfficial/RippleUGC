@@ -18,7 +18,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mockPrisma = vi.hoisted(() => ({
-  platformPost: { findMany: vi.fn() },
+  // `findFirst` backs `fetchLifetimeContext` — the unbounded "most recent
+  // post" read that lets an empty chart say WHY it is empty. Series-free.
+  platformPost: { findMany: vi.fn(), findFirst: vi.fn() },
   brandMembership: { findMany: vi.fn() },
   campaign: { findMany: vi.fn() },
 }));
@@ -66,6 +68,7 @@ function post(stub: PostStub) {
 beforeEach(() => {
   vi.clearAllMocks();
   mockPrisma.platformPost.findMany.mockResolvedValue([]);
+  mockPrisma.platformPost.findFirst.mockResolvedValue(null);
   mockPrisma.brandMembership.findMany.mockResolvedValue([]);
   mockPrisma.campaign.findMany.mockResolvedValue([]);
 });

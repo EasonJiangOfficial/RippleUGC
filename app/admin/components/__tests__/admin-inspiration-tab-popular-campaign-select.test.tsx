@@ -276,7 +276,7 @@ describe("AdminInspirationTab — Popular Creators campaign select persistence",
     const [campaignSelect] = rowSelects();
     expect(campaignSelect.value).toBe("camp-fit");
     expect(
-      within(campaignSelect).getByRole("option", { name: "No campaign" }),
+      within(campaignSelect).getByRole("option", { name: "No UGC deal" }),
     ).toBeInTheDocument();
 
     fireEvent.change(campaignSelect, { target: { value: "" } });
@@ -566,7 +566,7 @@ describe("AdminInspirationTab — bulk-assign derived campaigns", () => {
 
   function bulkButton(): HTMLElement {
     return screen.getByRole("button", {
-      name: /Assign \d+ derived campaigns?/i,
+      name: /Assign \d+ derived UGC deals?/i,
     });
   }
 
@@ -703,12 +703,12 @@ describe("AdminInspirationTab — bulk-assign derived campaigns", () => {
 
     const button = bulkButton();
     expect(button).toBeEnabled();
-    expect(button.textContent).toMatch(/Assign 1 derived campaign\b/);
+    expect(button.textContent).toMatch(/Assign 1 derived UGC deal\b/);
     // 3 candidates are excluded: not-promoted, manual-niche (#112 — a
     // manually-set niche is never silently attached to a campaign), and
     // not-joinable. already-assigned and no-derived aren't candidates at all.
     expect(
-      screen.getByText(/3 more have a derived campaign but are excluded/),
+      screen.getByText(/3 more have a derived UGC deal but are excluded/),
     ).toBeInTheDocument();
   });
 
@@ -760,6 +760,6 @@ describe("AdminInspirationTab — bulk-assign derived campaigns", () => {
     await waitFor(() => {
       expect(bulkButton()).toBeDisabled();
     });
-    expect(bulkButton().textContent).toMatch(/Assign 0 derived campaigns\b/);
+    expect(bulkButton().textContent).toMatch(/Assign 0 derived UGC deals\b/);
   });
 });

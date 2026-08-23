@@ -892,13 +892,13 @@ export function AccountsContent({
               : a
           )
         );
-        toast.success("Campaign assignment updated");
+        toast.success("UGC Deal assignment updated");
       } else {
         const d = await res.json().catch(() => ({}));
-        toast.error(d.error || "Failed to update campaign");
+        toast.error(d.error || "Failed to update UGC deal");
       }
     } catch {
-      toast.error("Failed to update campaign");
+      toast.error("Failed to update UGC deal");
     }
   };
 
@@ -1390,15 +1390,15 @@ export function AccountsContent({
                 <div className="mt-3">
                   <label className="mb-1.5 flex items-center gap-1.5 text-label text-themed-muted">
                     <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                    Campaign
+                    UGC Deal
                   </label>
                   <select
-                    aria-label="Campaign"
+                    aria-label="UGC Deal"
                     value={account.campaignId ?? ""}
                     onChange={(e) => handleCampaignChange(account.id, e.target.value)}
                     className="glass-input h-11 w-full px-2.5 text-control focus:outline-none sm:h-9"
                   >
-                    <option value="">No campaign</option>
+                    <option value="">No UGC deal</option>
                     {campaigns.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name}

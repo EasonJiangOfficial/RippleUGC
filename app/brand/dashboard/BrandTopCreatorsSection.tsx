@@ -173,7 +173,7 @@ export function BrandTopCreators({ fetchTopCreators }: BrandTopCreatorsProps) {
   const subtitle =
     total != null
       ? `Ranked by views · ${total} total`
-      : "Ranked by views on your campaign";
+      : "Ranked by views on your UGC deal";
 
   // Pager bounds — same convention as Top Videos / Latest Posts: "Prev" steps
   // back one fixed-size page; "Next" follows the server cursor; the indicator

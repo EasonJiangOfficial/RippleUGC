@@ -147,7 +147,7 @@ export default function OnboardingPage() {
   // message, or null on success.
   const saveCampaign = useCallback(
     async (data: Readonly<Record<string, unknown>>): Promise<string | null> => {
-      if (!campaign) return "No campaign yet — create one first";
+      if (!campaign) return "No UGC deal yet — create one first";
       try {
         const res = await fetch(`/api/campaigns/${campaign.id}`, {
           method: "PATCH",

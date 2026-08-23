@@ -515,5 +515,79 @@ describe("worker/inspiration-ask — propose_planner_rows", () => {
         archivedAt: null,
       });
     });
+
+    /**
+     * ⛳ THE OWNER'S BUG, 2026-08-23. "add 6 trending videos to my phrasly
+     * campaign" — the route resolved Phrasly, the answer SAID "your Phrasly
+     * campaign", and the six rows landed with no deal, because the resolved
+     * campaign died inside the route and the model had simply not repeated the
+     * name back in `campaignName`. The answer and the write now read the SAME
+     * value: `AskRetrievalContext.campaignName`.
+     */
+    it("the campaign the ROUTE resolved is used when the model names none", async () => {
+      prismaMock.campaign.findMany.mockResolvedValue([
+        { id: "c-real", name: "Phrasly" },
+      ]);
+      respond(
+        { call: { name: "propose_planner_rows", args: '{"refs":[1]}' } },
+        { text: "Done." },
+      );
+      await run(
+        jobData({
+          canPropose: true,
+          context: {
+            citations: [citation(1), citation(2)],
+            videoBlocks: ["[1] …", "[2] …"],
+            contextBlocks: ["[1] …", "[2] …"],
+            widened: false,
+            campaignName: "Phrasly",
+          },
+        }),
+      );
+      expect(createAskProposalMock.mock.calls[0]![0].campaignId).toBe("c-real");
+    });
+
+    it("a question that named NO campaign still attaches none", async () => {
+      prismaMock.campaign.findMany.mockResolvedValue([
+        { id: "c-real", name: "Phrasly" },
+      ]);
+      respond(
+        { call: { name: "propose_planner_rows", args: '{"refs":[1]}' } },
+        { text: "Done." },
+      );
+      await run(jobData({ canPropose: true }));
+      expect(createAskProposalMock.mock.calls[0]![0].campaignId).toBeNull();
+      // Never even asked — there was no name to resolve.
+      expect(prismaMock.campaign.findMany).not.toHaveBeenCalled();
+    });
+
+    it("the model's own campaignName still wins over the resolved one", async () => {
+      prismaMock.campaign.findMany.mockResolvedValue([
+        { id: "c-real", name: "Phrasly" },
+        { id: "c-other", name: "Other Deal" },
+      ]);
+      respond(
+        {
+          call: {
+            name: "propose_planner_rows",
+            args: '{"refs":[1],"campaignName":"Other Deal"}',
+          },
+        },
+        { text: "Done." },
+      );
+      await run(
+        jobData({
+          canPropose: true,
+          context: {
+            citations: [citation(1), citation(2)],
+            videoBlocks: ["[1] …", "[2] …"],
+            contextBlocks: ["[1] …", "[2] …"],
+            widened: false,
+            campaignName: "Phrasly",
+          },
+        }),
+      );
+      expect(createAskProposalMock.mock.calls[0]![0].campaignId).toBe("c-other");
+    });
   });
 });

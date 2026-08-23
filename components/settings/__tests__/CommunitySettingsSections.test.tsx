@@ -57,6 +57,7 @@ vi.mock("@/components/settings/MemberStatusSettings", () => ({
 }));
 
 import { CommunitySettingsSections } from "@/components/settings/CommunitySettingsSections";
+import { expectListEditorsFullWidth } from "./list-editor-row-guard";
 
 const fetchMock = vi.fn();
 
@@ -110,9 +111,12 @@ describe("CommunitySettingsSections · owner (isOwner=true, default)", () => {
   it("stacks Visibility full-width, never in a 3-col crush, and has no Features card", async () => {
     await renderCard(true);
     const stack = screen.getByTestId("settings-copy-card-stack");
-    expect(stack.className).toContain("grid-cols-1");
-    expect(stack.className).not.toContain("grid-cols-2");
-    expect(stack.className).not.toContain("grid-cols-3");
+    // The guard is "one card per row", not "one particular class". The stack is
+    // now <SettingsStack> (space-y-4) rather than a one-column grid; both are
+    // one column, and both must keep failing if anyone adds a second.
+    expect(stack.className).toMatch(/grid-cols-1|space-y-4/);
+    expect(stack.className).not.toMatch(/grid-cols-[2-9]/);
+    expect(stack.className).not.toMatch(/(sm|md|lg|xl):grid-cols-[2-9]/);
     expect(stack.contains(screen.getByTestId("card-visibility"))).toBe(true);
     expect(screen.queryByTestId("card-features")).toBeNull();
   });
@@ -168,5 +172,13 @@ describe("CommunitySettingsSections · manager (isOwner=false)", () => {
   it("Member statuses card still renders, unaffected (manager-OK, requireOrgSession)", async () => {
     await renderCard(false);
     expect(screen.getByTestId("card-member-statuses")).toBeTruthy();
+  });
+
+  it("keeps the two list editors FULL WIDTH, never paired (rule 1)", async () => {
+    await renderCard(true);
+    expectListEditorsFullWidth(
+      screen.getByTestId("card-member-statuses"),
+      screen.getByTestId("card-tracker-phases"),
+    );
   });
 });

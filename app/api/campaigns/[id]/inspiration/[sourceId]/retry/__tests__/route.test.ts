@@ -128,7 +128,7 @@ describe("POST retry — tenancy scoping", () => {
     const res = await POST(req(), params());
 
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: "Campaign not found" });
+    expect(await res.json()).toEqual({ error: "UGC Deal not found" });
     // Scoped by BOTH id and userId — a campaign owned by someone else must
     // never resolve here (structural tenancy check, not just presence).
     expect(mockPrisma.campaign.findFirst).toHaveBeenCalledWith(

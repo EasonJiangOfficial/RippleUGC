@@ -150,10 +150,10 @@ export default function InviteLandingPage({
           <h1 className="text-2xl font-bold text-themed mb-2">Invite expired</h1>
           <p className="text-themed-muted mb-6">
             This invite has expired. Ask {invite.brand.brandName} to send a new
-            one, or paste their invite code on the Campaigns page.
+            one, or paste their invite code on the UGC Deals page.
           </p>
           <Button onClick={() => router.push("/campaigns")} variant="secondary">
-            Go to Campaigns
+            Go to UGC Deals
           </Button>
         </GlassCard>
       </div>
@@ -172,7 +172,7 @@ export default function InviteLandingPage({
             This invite has already been used.
           </p>
           <Button onClick={() => router.push("/campaigns")}>
-            Go to Campaigns
+            Go to UGC Deals
           </Button>
         </GlassCard>
       </div>

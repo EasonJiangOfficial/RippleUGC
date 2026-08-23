@@ -92,7 +92,7 @@ describe("the slot is already taken", () => {
     const { res, body } = await patch();
     expect(res.status).toBe(409);
     expect(body.error).toBe(
-      "This campaign already has Instagram connected (@old). Disconnect that account first, then try again.",
+      "This UGC deal already has Instagram connected (@old). Disconnect that account first, then try again.",
     );
   });
 
@@ -142,7 +142,7 @@ describe("tenancy", () => {
     mocks.prisma.campaign.findFirst.mockResolvedValue(null);
     const { res, body } = await patch();
     expect(res.status).toBe(404);
-    expect(body.error).toBe("Campaign not found");
+    expect(body.error).toBe("UGC Deal not found");
     // The occupant's handle is a different tenant's data. It must not leak.
     expect(JSON.stringify(body)).not.toContain("old");
   });

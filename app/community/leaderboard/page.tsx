@@ -102,7 +102,7 @@ export default function CommunityLeaderboardPage() {
             </span>
           </h1>
           <p className="mt-1 text-sm text-themed-muted">
-            Members ranked by total video views across all their campaigns.
+            Members ranked by total video views across all their UGC deals.
           </p>
         </div>
       </div>

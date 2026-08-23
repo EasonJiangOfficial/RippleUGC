@@ -66,7 +66,7 @@ export default function CampaignAccountStatusHarness() {
       <div className="mx-auto max-w-3xl space-y-8">
         <div>
           <h1 className="text-lg font-semibold text-themed">
-            Harness: campaign page vs accounts page — expired-account label
+            Harness: UGC deal page vs accounts page — expired-account label
           </h1>
           <p className="mt-1 text-xs text-themed/50">
             Both columns must show the identical label for the same row:
@@ -76,7 +76,7 @@ export default function CampaignAccountStatusHarness() {
         </div>
 
         <div className="hidden sm:grid grid-cols-2 gap-4 text-xs font-semibold text-themed-dim">
-          <div>Campaign page (app/campaigns/[id]/page.tsx)</div>
+          <div>UGC Deal page (app/campaigns/[id]/page.tsx)</div>
           <div>Accounts page (components/accounts/AccountsContent.tsx)</div>
         </div>
 
@@ -90,7 +90,7 @@ export default function CampaignAccountStatusHarness() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <p className="mb-1 text-[10px] uppercase tracking-wide text-themed-dim sm:hidden">
-                    Campaign page
+                    UGC Deal page
                   </p>
                   <div className="p-3 rounded-xl surface-secondary border border-themed">
                     <AccountStatusIndicator

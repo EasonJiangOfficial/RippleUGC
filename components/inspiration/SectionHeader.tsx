@@ -68,7 +68,7 @@ export const SECTION_ACCENT: Record<
 
 interface SectionHeaderProps {
   /**
-   * Short uppercase eyebrow label, e.g. "Ultra managed".
+   * Short uppercase eyebrow label, e.g. "Managed".
    *
    * OPTIONAL, and omitted by every section on the /inspiration page itself
    * (owner, 2026-08: "make the inspiration section more simple, remove the

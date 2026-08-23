@@ -40,6 +40,7 @@ import type {
   EngagementRatePoint,
   NewMembersPoint,
   TrendsData,
+  TrendsLifetime,
   HeroKpis,
   KpiDelta,
 } from "@/lib/community/dashboard-types";
@@ -373,6 +374,63 @@ function isPayExcluded(p: PlatformPostRow): boolean {
 }
 
 /**
+ * The scope predicate EVERY posts read in this module shares: the member's own
+ * connected accounts, optionally narrowed to one brand's campaigns and to a
+ * caller-supplied account predicate (the creator dashboard's View-as tenant
+ * binding). Extracted so the windowed series and the all-time empty-state
+ * context can never drift apart — an empty state that counted a different set
+ * of posts than the chart would be a worse lie than no empty state at all.
+ */
+function postScopeWhere(
+  memberIds: readonly string[],
+  scopeBrandId?: string,
+  accountWhere?: Prisma.ConnectedAccountWhereInput,
+): Prisma.PlatformPostWhereInput {
+  return {
+    connectedAccount: {
+      userId: { in: [...memberIds] },
+      disconnectedAt: null,
+      // BRAND scope: only accounts on this brand's own campaigns.
+      ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
+      // Extra caller predicate (creator-dashboard View-as tenant binding —
+      // see aggregateTrends' `accountWhere`). Omitted everywhere else.
+      ...(accountWhere ?? {}),
+    },
+    // BRAND lens only: marked-irrelevant posts vanish from every brand
+    // trend (views/cadence/earnings). The community (no-scope) read keeps
+    // them for reach/cadence; its earnings lanes skip them via the
+    // selected markedIrrelevantAt on each row.
+    ...(scopeBrandId ? { markedIrrelevantAt: null } : {}),
+  };
+}
+
+/**
+ * All-time context for the trend cards' EMPTY states — the most recent
+ * `postedAt` across the SAME scope, with NO date bound.
+ *
+ * ONE indexed read, plotted by nothing, no pay logic, no effect on any series.
+ * It exists so a blank chart can say whether the creator has never published
+ * or has simply not published inside the selected dates.
+ *
+ * A null answer IS "nothing has ever been published" — `PlatformPost.postedAt`
+ * is non-null in the schema, so any scoped row is a published post. That makes
+ * a separate count redundant, which is why there isn't one.
+ */
+async function fetchLifetimeContext(
+  memberIds: readonly string[],
+  scopeBrandId?: string,
+  accountWhere?: Prisma.ConnectedAccountWhereInput,
+): Promise<TrendsLifetime> {
+  if (memberIds.length === 0) return { lastPostedAt: null };
+  const latest = await prisma.platformPost.findFirst({
+    where: postScopeWhere(memberIds, scopeBrandId, accountWhere),
+    orderBy: { postedAt: "desc" },
+    select: { postedAt: true },
+  });
+  return { lastPostedAt: latest ? latest.postedAt.toISOString() : null };
+}
+
+/**
  * Fetch every in-window PlatformPost across the members' connected accounts.
  * `disconnectedAt: null` mirrors `aggregateMemberViewStats` (only live accounts
  * contribute reach). `postedAt >= start` bounds the window.
@@ -394,21 +452,8 @@ async function fetchWindowPosts(
   if (memberIds.length === 0) return [];
   const posts = await prisma.platformPost.findMany({
     where: {
-      connectedAccount: {
-        userId: { in: [...memberIds] },
-        disconnectedAt: null,
-        // BRAND scope: only accounts on this brand's own campaigns.
-        ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
-        // Extra caller predicate (creator-dashboard View-as tenant binding —
-        // see aggregateTrends' `accountWhere`). Omitted everywhere else.
-        ...(accountWhere ?? {}),
-      },
+      ...postScopeWhere(memberIds, scopeBrandId, accountWhere),
       postedAt: { gte: start, ...(end ? { lte: end } : {}) },
-      // BRAND lens only: marked-irrelevant posts vanish from every brand
-      // trend (views/cadence/earnings). The community (no-scope) read keeps
-      // them for reach/cadence; its earnings lanes skip them via the
-      // selected markedIrrelevantAt below.
-      ...(scopeBrandId ? { markedIrrelevantAt: null } : {}),
     },
     select: {
       viewCount: true,
@@ -736,10 +781,11 @@ export async function aggregateTrends(
     ? dayKeysInRange(dateRange.start, dateRange.end)
     : dayKeysInWindow(start);
 
-  const [posts, accountToCampaign, newMembers] = await Promise.all([
+  const [posts, accountToCampaign, newMembers, lifetime] = await Promise.all([
     fetchWindowPosts(memberIds, start, scopeBrandId, accountWhere, dateRange?.end),
     buildAccountToCampaign(memberIds, scopeBrandId),
     buildNewMembers(communityId, start, dayKeys),
+    fetchLifetimeContext(memberIds, scopeBrandId, accountWhere),
   ]);
 
   return {
@@ -749,6 +795,7 @@ export async function aggregateTrends(
     earnings: buildEarnings(posts, dayKeys, accountToCampaign),
     engagementRate: buildEngagementRate(posts, dayKeys),
     newMembers,
+    lifetime,
   };
 }
 

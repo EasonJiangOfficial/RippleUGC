@@ -37,7 +37,7 @@ async function postHandler(
   const res = await archiveCampaign(userId!, id);
   if (!res.ok) {
     return NextResponse.json(
-      { error: "Campaign not found or already deactivated." },
+      { error: "UGC Deal not found or already deactivated." },
       { status: 404 },
     );
   }
@@ -59,7 +59,7 @@ async function deleteHandler(
     // A plan-cap block carries an actionable message → 409; a missing/already-
     // active campaign → 404.
     return NextResponse.json(
-      { error: res.error ?? "Campaign not found or already active." },
+      { error: res.error ?? "UGC Deal not found or already active." },
       { status: res.error ? 409 : 404 },
     );
   }

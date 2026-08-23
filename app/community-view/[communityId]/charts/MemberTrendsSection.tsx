@@ -148,8 +148,8 @@ export function MemberTrendsSection({
         {viewsEmpty ? (
           <ChartEmpty
             icon={Layers}
-            message="No views recorded in this window"
-            hint="Once members' connected accounts sync posts, views appear here."
+            message={`No views in the ${span}`}
+            hint="Views land here as members' connected accounts sync their posts. Switch the range above to look further back."
           />
         ) : (
           <ResponsiveContainer width="100%" height="100%">
@@ -259,7 +259,11 @@ export function MemberTrendsSection({
           cardKey="cadence"
         >
           {cadenceEmpty ? (
-            <ChartEmpty icon={CalendarDays} message="No posts in this window" />
+            <ChartEmpty
+              icon={CalendarDays}
+              message={`No posts in the ${span}`}
+              hint="Nobody published in these dates. Switch the range above to look further back."
+            />
           ) : (
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
@@ -318,7 +322,11 @@ export function MemberTrendsSection({
           cardKey="joins"
         >
           {membersEmpty ? (
-            <ChartEmpty icon={UserPlus} message="No new members in this window" />
+            <ChartEmpty
+              icon={UserPlus}
+              message={`Nobody joined in the ${span}`}
+              hint="This counts sign-ups to the community, not posts. Switch the range above to see earlier joins."
+            />
           ) : (
             <ResponsiveContainer width="100%" height="100%">
               <LineChart

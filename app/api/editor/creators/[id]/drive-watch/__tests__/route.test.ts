@@ -264,7 +264,7 @@ describe("PATCH IDOR — campaign must be owned by this creator", () => {
       params: paramsCA,
     });
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: "Campaign not found" });
+    expect(await res.json()).toEqual({ error: "UGC Deal not found" });
     expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
     // The ownership lookup MUST be scoped by userId (creatorId) — the fence.
     // userId + brandId are also selected to feed the org-root guard (task #75).
@@ -298,7 +298,7 @@ describe("PATCH org-root guard — editor cannot repoint a self-payment campaign
       params: paramsCA,
     });
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: "Campaign not found" });
+    expect(await res.json()).toEqual({ error: "UGC Deal not found" });
     expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
     // Fail-closed BEFORE touching the watch folder at all.
     expect(prismaMock.driveWatchFolder.findUnique).not.toHaveBeenCalled();

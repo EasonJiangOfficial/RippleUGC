@@ -42,10 +42,6 @@ vi.mock("@/app/admin/components/CreateOrgCard", () => ({
     );
   },
 }));
-vi.mock("@/app/admin/components/AdminInHouseStaffCard", () => ({
-  AdminInHouseStaffCard: () =>
-    createElement("div", { "data-testid": "in-house-staff-card" }),
-}));
 
 import AdminManageTab from "@/app/admin/components/AdminManageTab";
 
@@ -108,10 +104,5 @@ describe("AdminManageTab — Create account cards same-row grid", () => {
     expect(createOrgCardCalls[0].onLoadStats).toBe(noop);
     expect(createOrgCardCalls[1].onCreateBrand).toBe(asyncCreate);
     expect(createOrgCardCalls[1].onLoadStats).toBe(noop);
-  });
-
-  it("still renders the in-house staff card alongside the grid (unaffected)", () => {
-    renderTab();
-    expect(screen.getByTestId("in-house-staff-card")).toBeInTheDocument();
   });
 });

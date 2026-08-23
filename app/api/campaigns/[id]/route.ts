@@ -746,7 +746,7 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
     return NextResponse.json(
       {
         error:
-          "Brand campaigns can only be removed by the brand. Ask the brand to remove you from their creators list.",
+          "Brand UGC deals can only be removed by the brand. Ask the brand to remove you from their creators list.",
       },
       { status: 403 },
     );
@@ -780,7 +780,7 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   if (activePosts > 0 || inFlightTargets > 0) {
     const total = activePosts + inFlightTargets;
     return NextResponse.json(
-      { error: `Cannot delete campaign with ${total} active post(s) or in-flight retry. Cancel or wait for them to finish first.` },
+      { error: `Cannot delete UGC deal with ${total} active post(s) or in-flight retry. Cancel or wait for them to finish first.` },
       { status: 409 }
     );
   }
@@ -802,13 +802,13 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
       return NextResponse.json(
         {
           error:
-            "Cannot delete campaign: a post is being published right now. Wait for it to finish, then try again.",
+            "Cannot delete UGC deal: a post is being published right now. Wait for it to finish, then try again.",
         },
         { status: 409 },
       );
     }
     const msg = err instanceof Error ? err.message : "Delete failed";
     console.error("[Campaign DELETE] Dissolution failed:", msg);
-    return NextResponse.json({ error: "Failed to delete campaign" }, { status: 500 });
+    return NextResponse.json({ error: "Failed to delete UGC deal" }, { status: 500 });
   }
 }

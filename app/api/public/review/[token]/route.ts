@@ -28,6 +28,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getClientIp, checkRateLimit } from "@/lib/rate-limit";
 import { resolveReviewLink } from "@/lib/review-link/resolve";
 import { toPublicReviewView } from "@/lib/review-link/public-view";
+import { loadReferenceStats } from "@/lib/review-link/reference";
 import {
   REVIEW_LINK_STATE,
   REVIEW_READ_RATE_LIMIT,
@@ -84,9 +85,17 @@ export async function GET(
     return NextResponse.json(body, { headers: NO_STORE });
   }
 
+  // The reference video's live metrics. A SECOND query because the pointer has
+  // no FK (see lib/review-link/reference.ts); it fails soft to null, and it is
+  // skipped entirely for the ~99% of posts with no reference attached.
+  const referenceStats = await loadReferenceStats(
+    resolved.row.referenceVideoType,
+    resolved.row.referenceVideoId,
+  );
+
   const body: PublicReviewResponse = {
     state: REVIEW_LINK_STATE.OK,
-    review: toPublicReviewView(resolved.row),
+    review: toPublicReviewView(resolved.row, new Date(), referenceStats),
   };
 
   // Soft-bind cookie (see lib/review-link/visitor.ts): a random per-visitor id

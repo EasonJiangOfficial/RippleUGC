@@ -212,7 +212,7 @@ export function LeaderEditorDetailView({
                           {firstLine(video.description)}
                         </p>
                         <p className="mt-0.5 text-xs text-[var(--glass-text-muted)]">
-                          {video.campaign?.name ?? "No campaign"} ·{" "}
+                          {video.campaign?.name ?? "No UGC deal"} ·{" "}
                           {format(parseISO(video.scheduledAt), "MMM d")} ·{" "}
                           {STATE_LABEL[video.editorState] ?? video.editorState}
                         </p>
