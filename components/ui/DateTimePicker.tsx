@@ -23,7 +23,6 @@ import {
 import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/lib/toast-context";
-import { useTheme } from "@/lib/theme-context";
 import {
   buildCalendarGrid,
   isAfterDay,
@@ -50,14 +49,6 @@ interface DateTimePickerProps {
   readonly className?: string;
   readonly placeholder?: string;
   readonly size?: "default" | "sm";
-  /**
-   * Optional explicit theme override. When omitted (the common case) the
-   * picker follows the app's live theme from `useTheme()`, so the portaled
-   * popover adapts to dark/light mode like every other overlay. Pass an
-   * explicit value only when the trigger lives on a surface whose theme is
-   * intentionally decoupled from the app theme.
-   */
-  readonly theme?: "dark" | "light";
   readonly dateOnly?: boolean;
   readonly allowPast?: boolean;
   /**
@@ -145,7 +136,6 @@ export function DateTimePicker({
   className,
   placeholder = "Select date & time",
   size = "default",
-  theme,
   dateOnly = false,
   allowPast = false,
   minLeadMinutes = DEFAULT_MIN_LEAD_MINUTES,
@@ -155,12 +145,6 @@ export function DateTimePicker({
   triggerVariant = "input",
 }: DateTimePickerProps) {
   const minLeadMs = Math.max(0, minLeadMinutes) * 60 * 1000;
-  // Follow the app's live theme unless the caller passed an explicit override.
-  // The popover is portaled to document.body, so it can't inherit the trigger's
-  // surrounding theme via CSS — it must be told which mode to render.
-  const { theme: appTheme } = useTheme();
-  const effectiveTheme = theme ?? appTheme;
-  const isLight = effectiveTheme === "light";
   const toast = useToast();
   const [isOpen, setIsOpen] = useState(false);
   const [view, setView] = useState<View>("calendar");
@@ -650,23 +634,18 @@ export function DateTimePicker({
               minWidth: 320,
             }}
           >
-            <div className={cn(
-              "rounded-2xl border backdrop-blur-xl shadow-2xl overflow-hidden",
-              isLight
-                ? "border-gray-200 bg-white/95 shadow-black/10"
-                : "border-white/10 bg-gray-900/95 shadow-black/40"
-            )}>
+            <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-secondary)] shadow-[var(--shadow-overlay)] overflow-hidden">
               {/* View tabs */}
               {!dateOnly && (
-              <div className={cn("flex border-b", isLight ? "border-gray-200" : "border-white/10")}>
+              <div className="flex border-b border-[var(--border-hairline)]">
                 <button
                   type="button"
                   onClick={() => setView("calendar")}
                   className={cn(
                     "flex-1 flex items-center justify-center gap-2 py-2.5 text-xs font-medium transition-colors",
                     view === "calendar"
-                      ? "text-blue-500 bg-blue-500/10 border-b-2 border-blue-500"
-                      : isLight ? "text-gray-400 hover:text-gray-600" : "text-white/50 hover:text-white/70"
+                      ? "text-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] border-b-2 border-[var(--color-primary)]"
+                      : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                   )}
                 >
                   <Calendar className="w-3.5 h-3.5" />
@@ -678,8 +657,8 @@ export function DateTimePicker({
                   className={cn(
                     "flex-1 flex items-center justify-center gap-2 py-2.5 text-xs font-medium transition-colors",
                     view === "time"
-                      ? "text-blue-500 bg-blue-500/10 border-b-2 border-blue-500"
-                      : isLight ? "text-gray-400 hover:text-gray-600" : "text-white/50 hover:text-white/70"
+                      ? "text-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] border-b-2 border-[var(--color-primary)]"
+                      : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                   )}
                 >
                   <Clock className="w-3.5 h-3.5" />
@@ -705,12 +684,12 @@ export function DateTimePicker({
                           onClick={handlePrevMonth}
                           className={cn(
                             "p-1.5 rounded-lg transition-colors",
-                            isLight ? "text-gray-400 hover:text-gray-700 hover:bg-gray-100" : "text-white/50 hover:text-white hover:bg-white/10"
+                            "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
                           )}
                         >
                           <ChevronLeft className="w-4 h-4" />
                         </button>
-                        <span className={cn("text-sm font-semibold", isLight ? "text-gray-900" : "text-white")}>
+                        <span className={cn("text-sm font-semibold", "text-[var(--text-primary)]")}>
                           {format(viewMonth, "MMMM yyyy")}
                         </span>
                         <button
@@ -718,7 +697,7 @@ export function DateTimePicker({
                           onClick={handleNextMonth}
                           className={cn(
                             "p-1.5 rounded-lg transition-colors",
-                            isLight ? "text-gray-400 hover:text-gray-700 hover:bg-gray-100" : "text-white/50 hover:text-white hover:bg-white/10"
+                            "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
                           )}
                         >
                           <ChevronRight className="w-4 h-4" />
@@ -734,7 +713,7 @@ export function DateTimePicker({
                         {WEEKDAYS.map((day) => (
                           <div
                             key={day}
-                            className={cn("text-center text-[10px] font-medium py-1", isLight ? "text-gray-400" : "text-white/30")}
+                            className={cn("text-center text-[10px] font-medium py-1", "text-[var(--text-faint)]")}
                           >
                             {day}
                           </div>
@@ -767,16 +746,16 @@ export function DateTimePicker({
                               onClick={() => handleDayClick(day)}
                               className={cn(
                                 "relative w-full aspect-square flex items-center justify-center rounded-lg text-xs transition-all",
-                                !inCurrentMonth && (isLight ? "text-gray-300 cursor-default" : "text-white/15 cursor-default"),
-                                inCurrentMonth && (isPast || isBeforeMin || isFuture) && (isLight ? "text-gray-300 cursor-not-allowed" : "text-white/15 cursor-not-allowed"),
-                                inCurrentMonth && !isSelected && !isPast && !isBeforeMin && !isFuture && (isLight ? "text-gray-700 hover:bg-gray-100" : "text-white hover:bg-white/10"),
-                                isSelected && "bg-blue-500 text-white font-semibold shadow-lg shadow-blue-500/30",
-                                isDayToday && !isSelected && !isPast && (isLight ? "text-blue-600 font-semibold" : "text-blue-400 font-semibold"),
+                                !inCurrentMonth && ("text-[var(--text-faint)] cursor-default"),
+                                inCurrentMonth && (isPast || isBeforeMin || isFuture) && ("text-[var(--text-faint)] cursor-not-allowed"),
+                                inCurrentMonth && !isSelected && !isPast && !isBeforeMin && !isFuture && ("text-[var(--text-body)] hover:bg-[var(--surface-hover)]"),
+                                isSelected && "bg-[var(--color-primary)] text-[var(--color-primary-foreground)] font-semibold shadow-lg shadow-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]",
+                                isDayToday && !isSelected && !isPast && ("text-[var(--color-primary)] font-semibold"),
                               )}
                             >
                               {format(day, "d")}
                               {isDayToday && !isSelected && (
-                                <span className={cn("absolute bottom-0.5 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full", isLight ? "bg-blue-600" : "bg-blue-400")} />
+                                <span className={cn("absolute bottom-0.5 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full", "bg-[var(--color-primary)]")} />
                               )}
                             </button>
                           );
@@ -794,7 +773,7 @@ export function DateTimePicker({
                       {/* Selected date label */}
                       {selectedDate && (
                         <div className="text-center mb-4">
-                          <p className={cn("text-xs", isLight ? "text-gray-500" : "text-white/40")}>
+                          <p className={cn("text-xs", "text-[var(--text-muted)]")}>
                             {format(selectedDate, "EEEE, MMMM d, yyyy")}
                           </p>
                         </div>
@@ -809,9 +788,7 @@ export function DateTimePicker({
                             onClick={incrementHour}
                             className={cn(
                               "p-1.5 rounded-lg transition-colors",
-                              isLight
-                                ? "text-gray-400 hover:text-gray-700 hover:bg-gray-100"
-                                : "text-white/40 hover:text-white hover:bg-white/10"
+                                "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
                             )}
                           >
                             <ChevronUp className="w-5 h-5" />
@@ -823,9 +800,7 @@ export function DateTimePicker({
                             onChange={handleHourInput}
                             className={cn(
                               "w-14 h-14 text-center text-2xl font-bold rounded-xl focus:outline-none focus:border-[var(--input-focus-border)] focus:ring-1 focus:ring-[var(--input-focus-border)]",
-                              isLight
-                                ? "bg-gray-100 border border-gray-200 text-gray-900"
-                                : "bg-white/5 border border-white/10 text-white"
+                                "bg-[var(--surface-hover)] border border-[var(--border-hairline)] text-[var(--text-primary)]"
                             )}
                           />
                           <button
@@ -833,16 +808,14 @@ export function DateTimePicker({
                             onClick={decrementHour}
                             className={cn(
                               "p-1.5 rounded-lg transition-colors",
-                              isLight
-                                ? "text-gray-400 hover:text-gray-700 hover:bg-gray-100"
-                                : "text-white/40 hover:text-white hover:bg-white/10"
+                                "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
                             )}
                           >
                             <ChevronDown className="w-5 h-5" />
                           </button>
                         </div>
 
-                        <span className={cn("text-2xl font-bold mt-0.5", isLight ? "text-gray-300" : "text-white/30")}>:</span>
+                        <span className={cn("text-2xl font-bold mt-0.5", "text-[var(--text-faint)]")}>:</span>
 
                         {/* Minute */}
                         <div className="flex flex-col items-center gap-1">
@@ -851,9 +824,7 @@ export function DateTimePicker({
                             onClick={incrementMinute}
                             className={cn(
                               "p-1.5 rounded-lg transition-colors",
-                              isLight
-                                ? "text-gray-400 hover:text-gray-700 hover:bg-gray-100"
-                                : "text-white/40 hover:text-white hover:bg-white/10"
+                                "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
                             )}
                           >
                             <ChevronUp className="w-5 h-5" />
@@ -865,9 +836,7 @@ export function DateTimePicker({
                             onChange={handleMinuteInput}
                             className={cn(
                               "w-14 h-14 text-center text-2xl font-bold rounded-xl focus:outline-none focus:border-[var(--input-focus-border)] focus:ring-1 focus:ring-[var(--input-focus-border)]",
-                              isLight
-                                ? "bg-gray-100 border border-gray-200 text-gray-900"
-                                : "bg-white/5 border border-white/10 text-white"
+                                "bg-[var(--surface-hover)] border border-[var(--border-hairline)] text-[var(--text-primary)]"
                             )}
                           />
                           <button
@@ -875,9 +844,7 @@ export function DateTimePicker({
                             onClick={decrementMinute}
                             className={cn(
                               "p-1.5 rounded-lg transition-colors",
-                              isLight
-                                ? "text-gray-400 hover:text-gray-700 hover:bg-gray-100"
-                                : "text-white/40 hover:text-white hover:bg-white/10"
+                                "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
                             )}
                           >
                             <ChevronDown className="w-5 h-5" />
@@ -892,10 +859,9 @@ export function DateTimePicker({
                             className={cn(
                               "px-3 py-2 rounded-lg text-sm font-semibold transition-all",
                               editPeriod === "AM"
-                                ? "bg-blue-500/20 text-blue-400 border border-blue-500/30"
-                                : isLight
-                                  ? "bg-gray-100 text-gray-400 border border-gray-200 hover:text-gray-600"
-                                  : "bg-white/5 text-white/30 border border-white/10 hover:text-white/50"
+                                ? "bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] text-[var(--color-primary)] border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]"
+                                :
+                                  "bg-[var(--surface-hover)] text-[var(--text-faint)] border border-[var(--border-hairline)] hover:text-[var(--text-muted)]"
                             )}
                           >
                             AM
@@ -906,10 +872,9 @@ export function DateTimePicker({
                             className={cn(
                               "px-3 py-2 rounded-lg text-sm font-semibold transition-all",
                               editPeriod === "PM"
-                                ? "bg-blue-500/20 text-blue-400 border border-blue-500/30"
-                                : isLight
-                                  ? "bg-gray-100 text-gray-400 border border-gray-200 hover:text-gray-600"
-                                  : "bg-white/5 text-white/30 border border-white/10 hover:text-white/50"
+                                ? "bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] text-[var(--color-primary)] border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]"
+                                :
+                                  "bg-[var(--surface-hover)] text-[var(--text-faint)] border border-[var(--border-hairline)] hover:text-[var(--text-muted)]"
                             )}
                           >
                             PM
@@ -921,7 +886,7 @@ export function DateTimePicker({
                       <button
                         type="button"
                         onClick={handleTimeDone}
-                        className="w-full py-2.5 rounded-xl bg-blue-500 hover:bg-blue-600 text-white text-sm font-medium transition-colors"
+                        className="w-full py-2.5 rounded-xl bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-[var(--color-primary-foreground)] text-sm font-medium transition-colors"
                       >
                         Done
                       </button>
@@ -931,8 +896,8 @@ export function DateTimePicker({
 
                 {/* Quick picks */}
                 {!dateOnly && (
-                <div className={cn("mt-3 pt-3 border-t", isLight ? "border-gray-200" : "border-white/10")}>
-                  <p className={cn("text-[10px] font-medium uppercase tracking-wider mb-2", isLight ? "text-gray-400" : "text-white/30")}>
+                <div className={cn("mt-3 pt-3 border-t", "border-[var(--border-hairline)]")}>
+                  <p className={cn("text-[10px] font-medium uppercase tracking-wider mb-2", "text-[var(--text-faint)]")}>
                     Quick pick
                   </p>
                   <div className="grid grid-cols-2 gap-1.5">
@@ -947,8 +912,8 @@ export function DateTimePicker({
                           className={cn(
                             "px-2.5 py-1.5 rounded-lg text-xs transition-all text-left",
                             isDisabled
-                              ? isLight ? "text-gray-300 cursor-not-allowed" : "text-white/10 cursor-not-allowed"
-                              : isLight ? "text-gray-500 hover:text-gray-800 hover:bg-gray-100" : "text-white/50 hover:text-white hover:bg-white/10"
+                              ? "text-[var(--text-faint)] cursor-not-allowed"
+                              : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
                           )}
                         >
                           {qp.label}
@@ -1000,12 +965,11 @@ export function DateTimePicker({
             ? "text-left transition-all"
             : [
                 "flex items-center gap-2 text-left transition-all rounded-xl border",
-                isLight
-                  ? "bg-white border-gray-200 hover:border-gray-300 shadow-sm"
-                  : "glass-input",
+                // The app's own token-driven input surface, in BOTH themes.
+                "glass-input",
                 isSmall ? "h-9 px-2 text-xs" : "h-12 px-4 text-sm",
-                !displayText && (isLight ? "text-gray-400" : "text-white/30"),
-                displayText && (isLight ? "text-gray-800" : "text-white"),
+                !displayText && ("text-[var(--text-faint)]"),
+                displayText && "text-[var(--input-text)]",
               ],
           disabled && "opacity-50 cursor-not-allowed",
           className
@@ -1013,7 +977,7 @@ export function DateTimePicker({
       >
         {triggerContent ?? (
           <>
-            <Calendar className={cn("shrink-0", isLight ? "text-gray-400" : "text-white/40", isSmall ? "w-3 h-3" : "w-4 h-4")} />
+            <Calendar className={cn("shrink-0", "text-[var(--text-muted)]", isSmall ? "w-3 h-3" : "w-4 h-4")} />
             <span className="flex-1 truncate">
               {displayText || placeholder}
             </span>
