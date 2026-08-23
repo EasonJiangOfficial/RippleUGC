@@ -173,8 +173,8 @@ export function ViewsOverTimeChart({ series, isLoading }: ViewsOverTimeChartProp
           <TrendingUp className="h-6 w-6 text-themed-dim" />
           <p className="text-sm font-medium text-themed">
             {earliestCapturedAt
-              ? `View tracking started ${format(new Date(earliestCapturedAt), "MMM d, yyyy")} — history builds from here`
-              : "View tracking started — history builds from here"}
+              ? `View tracking started ${format(new Date(earliestCapturedAt), "MMM d, yyyy")}. History builds from here.`
+              : "View tracking started. History builds from here."}
           </p>
           <p className="text-xs text-themed-dim">
             Check back after the next sync to see the trend.

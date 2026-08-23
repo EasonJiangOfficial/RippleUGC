@@ -306,6 +306,7 @@ function Block({
             <div className="mt-1">
               <SendClipsToEditorButton
                 postId={row.id}
+                status={row.status}
                 creativePhase="FILMING"
                 hasVideo={Boolean(row.videoId)}
                 size="panel"

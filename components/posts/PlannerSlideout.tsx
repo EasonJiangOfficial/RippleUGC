@@ -2592,6 +2592,7 @@ export function PlannerSlideout({
         <RawClipsArea postId={existingPost.id}>
           <SendClipsToEditorButton
             postId={existingPost.id}
+            status={existingPost.status}
             creativePhase={existingPost.creativePhase}
             hasVideo={Boolean(existingPost.video)}
             brandId={existingPost.campaign?.brandId ?? null}
@@ -4159,6 +4160,7 @@ export function PlannerSlideout({
         <RawClipsArea postId={existingPost?.id ?? existingPostId ?? null}>
           <SendClipsToEditorButton
             postId={existingPost?.id ?? existingPostId ?? null}
+            status={existingPost?.status ?? null}
             creativePhase={existingPost?.creativePhase ?? "NOT_STARTED"}
             hasVideo={Boolean(persistedVideoId)}
             brandId={existingPost?.campaign?.brandId ?? null}

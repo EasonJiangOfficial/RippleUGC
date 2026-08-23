@@ -16,16 +16,13 @@ import {
 } from "@/lib/editor/send-clips-copy";
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
 import { useHasEditAssets } from "@/components/posts/ClipsHandoffPanel";
-
-function canHandOffPhase(phase: string | null | undefined): boolean {
-  if (!phase) return true;
-  return phase === "FILMING" || phase === "NOT_STARTED";
-}
+import { canSendClipsToEditor } from "@/lib/posts/editor-hold";
 
 export function SendClipsToEditorButton({
   postId,
   videoIdToAttach,
   ensurePostId,
+  status,
   creativePhase,
   hasVideo,
   brandId,
@@ -35,6 +32,11 @@ export function SendClipsToEditorButton({
   readonly postId: string | null;
   readonly videoIdToAttach?: string | null;
   readonly ensurePostId?: () => Promise<string | null>;
+  /**
+   * `ScheduledPost.status`. Omit ONLY where no row exists yet (the New video
+   * composer, the /editing submit panel) — see `canSendClipsToEditor`.
+   */
+  readonly status?: string | null;
   readonly creativePhase?: string | null;
   readonly hasVideo: boolean;
   /**
@@ -164,8 +166,12 @@ export function SendClipsToEditorButton({
   // ── WHAT RENDERS, AND WHAT DOES NOT ───────────────────────────────────────
   //
   // Returns null for:
-  //   · the post is PAST hand-off (already EDITING/FEEDBACK/DONE) — offering
-  //     it again would be a lie about where the post is, not a refusal;
+  //   · the post is PAST hand-off (already EDITING/FEEDBACK/DONE), OR its
+  //     status means what it publishes can no longer change (PUBLISHED,
+  //     PUBLISHING, PARTIALLY_PUBLISHED, CANCELLED) — offering it again would
+  //     be a lie about where the post is, not a refusal. Both halves are ONE
+  //     predicate in lib/posts/editor-hold.ts, which owns the editor round
+  //     trip's relationship to the post lifecycle;
   //   · the access fetch has not landed yet — a one-tick flicker, not a state;
   //   · no assigned editor, or auto-editing switched off (owner 2026-08-21 —
   //     see the guard below, and lib/editor/send-clips-copy.ts).
@@ -176,7 +182,7 @@ export function SendClipsToEditorButton({
   // (lib/planner/composer-steps.ts), so a planned row has NO video and every
   // surface returned null. A creator WITH an editor and no clips yet still gets
   // a DISABLED control that says what to do next.
-  if (!canHandOffPhase(creativePhase)) return null;
+  if (!canSendClipsToEditor({ status, creativePhase })) return null;
   if (access.status === "loading") return null;
 
   // ⚠️ NO ASSIGNED EDITOR RENDERS NOTHING. Owner, 2026-08-21: *"make sure if

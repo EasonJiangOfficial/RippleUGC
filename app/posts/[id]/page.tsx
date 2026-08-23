@@ -1055,6 +1055,7 @@ export default function PostDetailPage() {
           <div className="px-3 pb-3">
             <SendClipsToEditorButton
               postId={post.id}
+              status={post.status}
               creativePhase={post.creativePhase}
               hasVideo={Boolean(post.video)}
               brandId={post.campaign?.brandId ?? null}
