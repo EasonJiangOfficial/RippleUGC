@@ -66,20 +66,34 @@
 @layer base {
   /* ── Light mode (default) ─────────────────────────────────
      Ripple's own translation of the Linear language, NOT an inversion of
-     dark. The canvas is #fcfcfd and cards are pure #ffffff, so a card sits
-     one step ABOVE the page exactly as a dark card sits above the void.
-     A white canvas with white cards has no surface hierarchy at all. */
+     dark. Dark elevates by getting LIGHTER; light elevates by getting
+     WHITER, so white has to be the TOP rung with room beneath it — not the
+     second rung with nowhere to go but back down. */
   :root,
   .light {
     /* ── Surface ladder 0-3 ───────────────────────────────
        0 page canvas · 1 cards + nav containers · 2 elevated/nested panels ·
-       3 interactive tint and ghost fills. The OLD names carry the literal
-       hex (components and __tests__/design/palette-contrast.test.ts read
-       them); the spec's --surface-N names alias them. */
-    --background: #fcfcfd;
-    --surface: #ffffff;
-    --surface-secondary: #f7f8f9;
-    --surface-hover: #eef0f2;
+       3 interactive tint layered ON a rung, not a rung itself. The OLD
+       names carry the literal hex (components and
+       __tests__/design/palette-contrast.test.ts read them); the spec's
+       --surface-N names alias them.
+
+       The first draft ran #fcfcfd -> #ffffff -> #f7f8f9 -> #eef0f2: up 1,
+       then down, down. Two defects fell out of that. Canvas to card was 3
+       values out of 255 — invisible, so a card had no body, only a
+       hairline. And the ladder REVERSED direction between themes, so one
+       nested panel read raised in dark and sunken in light. Both are fixed
+       by moving white to the top and dropping the canvas to #f1f2f4. Each
+       light step is now 7/255, the same step dark takes
+       (#08090a -> #0f1011 -> #161718). */
+    --background: #f1f2f4;
+    --surface: #f8f9fa;
+    --surface-secondary: #ffffff;
+    /* Interaction tint, not a rung: translucent so it composites correctly
+       on WHICHEVER rung it lands on (dark's opaque #23252a only works
+       because every dark rung it sits on is near-black). */
+    --surface-hover: rgba(9, 9, 11, 0.05);
+    /* Floating overlays are the spec's "elevated panels" — rung 2. */
     --surface-solid: #ffffff;
     --surface-0: var(--background);
     --surface-1: var(--surface);
@@ -87,23 +101,23 @@
     --surface-3: var(--surface-hover);
 
     /* ── Borders — elevation comes from these, not from shadows (spec §5) */
-    --glass-border: rgba(9, 9, 11, 0.07);
+    --glass-border: rgba(9, 9, 11, 0.10);
     --border-hairline: var(--glass-border);
     /* --hairline was consumed by components/workspace/dashboard/** and
        components/layout/JoinDiscordCard.tsx while being defined NOWHERE, so
        every `border-[var(--hairline)]` silently rendered an inherited border
        colour. Defining it here fixes those call sites as a side effect. */
     --hairline: var(--glass-border);
-    --border-strong: rgba(9, 9, 11, 0.13);
+    --border-strong: rgba(9, 9, 11, 0.16);
 
     /* ── Text ladder — primary / body / muted / faint ─────
-       Contrast on --background: body 9.73:1, muted 4.72:1, faint 2.80:1.
+       Contrast on --background: body 8.90:1, muted 4.64:1, faint 2.57:1.
        Faint is the DECORATIVE tier (disabled, timestamps beside a labelled
        value); it is deliberately below AA and must never carry the only
        copy of a fact. */
     --foreground: #08090a;
     --glass-text: #08090a;
-    --glass-text-muted: #6b7280;
+    --glass-text-muted: #666d7b;
     --glass-text-dim: #9299a3;
     --text-primary: var(--foreground);
     --text-body: #3d434c;
@@ -115,7 +129,7 @@
        hairlines, frames), never a blur or a translucent plate. --glass-bg
        keeps its name because ~5 call sites and .glass-panel consume it. */
     --glass-bg: #ffffff;
-    --glass-highlight: rgba(9, 9, 11, 0.05);
+    --glass-highlight: rgba(9, 9, 11, 0.06);
     --glass-hover: rgba(9, 9, 11, 0.04);
     /* The ONE real drop shadow in the system: elements that genuinely float
        (dropdown, popover, modal, toast). Never on a card, never coloured. */
@@ -153,19 +167,22 @@
        in app/admin/escrow/**, components/va/**), which is strictly harder
        than plain text on --background or --surface. Ratios re-derived by
        __tests__/design/palette-contrast.test.ts:
-         success  #16803c -> #147437   worst-case 4.00 -> 4.59
-         danger   #dc2626 -> #c22121   worst-case 3.73 -> 4.54
-         warning  #b45309 -> #a44c08   worst-case 3.99 -> 4.58 */
-    --color-success: #147437;
-    --color-warning: #a44c08;
-    --color-danger: #c22121;
+         success  #16803c -> #136c33   worst-case 4.00 -> 4.69
+         danger   #dc2626 -> #b31e1e   worst-case 3.73 -> 4.68
+         warning  #b45309 -> #984608   worst-case 3.99 -> 4.68
+       Each darkened once more when the canvas dropped from #fcfcfd to
+       #f1f2f4: a darker ground darkens the 15% self-tint plate with it,
+       which pulls the plate TOWARD the ink and costs ~0.3 of ratio. */
+    --color-success: #136c33;
+    --color-warning: #984608;
+    --color-danger: #b31e1e;
     /* Fixed link/focus blue — deliberately NOT --color-primary, which
        lib/brand-theme.ts overrides per brand/community at runtime; a link
        colour needs to stay AA no matter what brand is active. Same hue as
        the accent, darkened: the accent itself only reaches 4.09 as its own
        15% self-tint plate, which is exactly why this token exists.
-       Worst-case 4.69. */
-    --link: #1556e4;
+       Worst-case 4.74. */
+    --link: #1350d6;
 
     /* ── Data-viz palette (dashboard charts) ──────────────
        Monochromatic blue ramp — every DECORATIVE series colour is a shade of
@@ -187,8 +204,8 @@
     --chart-videos: #1d4ed8; /* blue-700 */
     --chart-earnings: #1e40af; /* blue-800 */
     --chart-members: #2563eb; /* blue-600 */
-    --chart-positive: #147437; /* semantic success (trend up) */
-    --chart-negative: #c22121; /* semantic danger (trend down) */
+    --chart-positive: #136c33; /* semantic success (trend up) */
+    --chart-negative: #b31e1e; /* semantic danger (trend down) */
     --chart-neutral: #9299a3;
 
     /* Platform hues — evoke each brand, tuned for chart legibility
@@ -199,14 +216,14 @@
     --chart-facebook: #1877f2;
 
     /* Chart chrome — hairline grid, muted axis. */
-    --chart-grid: rgba(9, 9, 11, 0.07);
+    --chart-grid: rgba(9, 9, 11, 0.10);
     --chart-axis: #9299a3;
 
     /* ── Input ───────────────────────────────────────────
-       An input is defined by its EDGE, not by a fill: on a white card the
-       plate matches the card and only the border reads. That is why the
-       border is the STRONG hairline rather than the plain one. */
-    --input-bg: #ffffff;
+       An input is defined by its EDGE, not by a fill: the plate matches the
+       card it sits on (--surface) and only the border reads. That is why
+       the border is the STRONG hairline rather than the plain one. */
+    --input-bg: #f8f9fa;
     --input-border: var(--border-strong);
     --input-focus-border: var(--color-primary);
     --input-text: var(--foreground);
