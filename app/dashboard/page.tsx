@@ -209,8 +209,9 @@ function fmtCompact(n: number): string {
  *
  * RIPPLE x LINEAR redesign: the Instagram glyph that used to sit beside the
  * word "Instagram" is gone. Spec §8 rules out an icon that only repeats the
- * label next to it, and it was the one `text-blue-400` on the page besides
- * the real action.
+ * label next to it, and its glyph carried the one stray Tailwind blue left on
+ * the page besides the real action. (The class name is not spelled out: the
+ * scanner globs this file and does not parse comments.)
  */
 function InsightsHeading({ handle }: { handle?: string }) {
   return (

@@ -47,10 +47,13 @@ export interface BoundElsewhereCardProps {
  */
 /**
  * RIPPLE x LINEAR redesign. Both states drew the same box out of six raw
- * amber utilities (`bg-amber-50 dark:bg-amber-500/10`, `border-amber-400/40`,
- * `text-amber-700 dark:text-amber-300` plus two `/80` variants), so nothing
- * here flipped with a theme token and the plate was a solid pastel slab in
- * light. It is one warning-toned notice now: the semantic token at 12% for
+ * amber utilities (a pastel plate, a 40%-alpha border, and two text colours
+ * with light/dark pairs and /80 variants), so nothing here flipped with a
+ * theme token and the plate was a solid pastel slab in light.
+ *
+ * The old class names are deliberately NOT written out. Tailwind globs this
+ * file and matches class-shaped strings without parsing comments, so naming
+ * them here would generate dead rules for classes nothing renders. It is one warning-toned notice now: the semantic token at 12% for
  * the plate, 30% for the hairline, full strength for the ink, which is the
  * pairing __tests__/design/palette-contrast.test.ts holds to AA. Copy is
  * untouched.
