@@ -136,6 +136,11 @@ export function BannerRow({
           aria-hidden="true"
         />
         <p
+          /* The MESSAGE, addressable on its own. A copy guard that reads the
+             whole row reads the controls too, and then a control label sitting
+             flush against the last word ("...Reconnect nowMore") looks exactly
+             like a copy defect. */
+          data-testid={testId ? `${testId}-message` : undefined}
           className={cn(
             "min-w-0 flex-1 text-caption leading-snug text-themed-body",
             collapsible && !expanded && "line-clamp-2 sm:line-clamp-none",
