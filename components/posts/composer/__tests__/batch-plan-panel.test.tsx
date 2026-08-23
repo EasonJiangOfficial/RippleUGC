@@ -277,6 +277,12 @@ describe("⛳ a retry reuses the SAME batchRunId", () => {
 
     const retryButton = await screen.findByTestId("batch-plan-retry");
     expect(retryButton.textContent).toContain("2 that failed");
+    // ⛳ ONE MESSAGE, NOT ONE PER ITEM. Phase 2 is a single request, so a
+    // refusal gives every item the identical sentence — printing it twice here
+    // (fifty times in a real batch) reads as N problems instead of the one
+    // thing that happened.
+    expect(screen.getAllByText("Internal server error")).toHaveLength(1);
+    expect(screen.getByTestId("batch-plan-shared-failure")).toBeTruthy();
     expect(runIds).toHaveLength(1);
     expect(runIds[0]).toMatch(/^run-/);
 
