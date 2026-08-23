@@ -60,6 +60,55 @@ carries the same systemic flaw.
 | 9 | Accent given back to actions | build only | — | — |
 | 10 | Accent verification + plateau check, 4 routes, both themes | **Reference still wins, "but the margin is now one page, not the whole app."** | The campaign-detail post list is 154px bordered cards while the planner is already 50px hairline rows | yes, round 11 |
 | 11 | List treatment propagated | build only | — | — |
+| 12 | PLATEAU CHECK, 5 routes, both themes, scrolled | **Reference still wins "but only just, and only on one axis": whitespace discipline.** NOT plateaued. | Two-column card rows stretch the short card to the tall card's height | in progress |
+
+### Round 12 detail — the plateau check says not yet
+
+**Verdict:** *"At row level Ripple has caught up... Where Linear still wins is
+whitespace discipline. Linear never ships a panel that is mostly empty. Ripple
+ships two."*
+
+All three of round 11's claims independently verified: 13 rows at 44px in one
+container with no pagination (**denser than the reference's 56px**), four
+campaign tiles now sharing one shell, and the two planner states readable apart
+by shape in both themes.
+
+**The gap, measured in both themes:**
+
+```
+/settings          Appearance          407px card, 123px content, 284px blank (70%)
+/campaigns/[id]    Earnings breakdown  648px card, 117px content, 531px blank (82%)
+```
+
+One line causes it: `grid grid-cols-1 gap-4 md:grid-cols-2` with the default
+`align-items: stretch`. The Password card is genuinely 407px, so it drags
+Appearance to match.
+
+**Why it is not cosmetic:** *"Appearance holds one toggle row and will never hold
+more. Every user, forever, sees a 407px card that is 70% empty. It reads as
+content that failed to load, the one thing a quiet interface must never do."*
+Earnings breakdown will fill for a creator with posts; Appearance never will.
+
+**A correction to an earlier framing of mine.** I had been calling `/editing`
+"the most reference-like surface" and telling builders to converge on it. Round
+12: it is now the **least dense** surface, and that is correct, because it is a
+three-item decision surface. *"The rest of the app did not converge on
+`/editing`. It converged on Linear, and passed `/editing` on density."* Leave
+`/editing` alone.
+
+**Genuinely good, read before touching anything:** the campaign Scheduled Posts
+list is the best list in the product, 44px rows, hairline separators, 13 of 13
+visible - **do not add padding to it**. The dashboard stat strip, six metrics
+hairline-divided in one ~80px row, is the reference language correctly applied.
+The planner has one focal action per row and nothing competing. Dark is real:
+class on `<html>`, real token swap, no borrowed light values, `overflowX = false`
+on all five routes.
+
+**Near-misses round 12 deliberately did NOT file**, so no later round
+re-litigates them: the dashboard reserving ~1500px of chart shells for zero data
+(disappears the moment a creator posts), six tiles in a four-column grid leaving
+two orphans, 155px stat tiles being loose against Linear's rows, and the planner
+underlining the date on all 18 rows. All cosmetic.
 
 ### Round 11 build
 
