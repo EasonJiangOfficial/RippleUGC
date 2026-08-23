@@ -165,7 +165,7 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     if (/cron\.schedule\(/.test(l)) cronLineIdxs.push(idx);
   });
 
-  it("registers exactly 43 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
+  it("registers exactly 45 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
     // 41 -> 42: escrow epic U7 added the "escrow-reconcile" daily cron
     // (worker/index.ts, "0 3 * * *", gated on roles.has("housekeeping")).
     // 42 -> 43: U7 round 2 scope addition added the "escrow-deposit-release"
@@ -222,7 +222,12 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // account is actually served and files a CRITICAL PROVIDER_MODEL_UNAVAILABLE
     // alert for any model string the code pins that has gone missing. Read-only
     // and fail-open — an indeterminate answer does nothing.
-    expect(cronLineIdxs.length).toBe(44);
+    // 44 -> 45: Discord member provisioning added the
+    // "discord-member-provision" cron ("*/10 * * * *", gated on
+    // roles.has("housekeeping")). It creates the private support + editing
+    // channel pair for new guild members, reconciles the creator/editor role
+    // (grants AND revokes), and stamps departures. Fail-closed on unset env.
+    expect(cronLineIdxs.length).toBe(45);
   });
 
   it("every cron.schedule( site is role-gated — either inline on the same line (`if (roles.has(\"role\")) cron.schedule(`) or wrapped by an `if (publishActive) {` / `if (roles.has(\"role\")) {` block opener within the preceding 15 lines", () => {
