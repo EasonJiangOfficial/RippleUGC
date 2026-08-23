@@ -30,11 +30,11 @@ function PlatformBadgeIcon({
   className: string;
 }) {
   if (platform === "INSTAGRAM")
-    return <Instagram className={`${className} text-[var(--link)]`} />;
+    return <Instagram className={`${className} text-[var(--color-instagram)]`} />;
   if (platform === "YOUTUBE")
-    return <YouTubeIcon className={`${className} text-[var(--color-danger)]`} />;
+    return <YouTubeIcon className={`${className} text-[var(--chart-youtube)]`} />;
   if (platform === "FACEBOOK")
-    return <FacebookIcon className={`${className} text-[#1877F2]`} />;
+    return <FacebookIcon className={`${className} text-[var(--chart-facebook)]`} />;
   return <TikTokIcon className={className} />;
 }
 
