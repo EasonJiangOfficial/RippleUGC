@@ -28,6 +28,7 @@ import { useToast } from "@/lib/toast-context";
 import { Clapperboard, ArrowRight } from "lucide-react";
 import { CREATOR_WORKSPACE_HOME } from "@/lib/team/workspace";
 import { toggleCreatorAccount } from "@/lib/creator/toggle-account";
+import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 
 export function CreatorAccountCard() {
   const { data: session, update } = useSession();
@@ -83,11 +84,8 @@ export function CreatorAccountCard() {
   };
 
   return (
-    <Card className="p-5">
-      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-        <Clapperboard className="h-5 w-5 text-themed-muted" aria-hidden="true" />
-        <h2 className="text-base font-semibold text-themed">Creator account</h2>
-      </div>
+    <Card className="p-4">
+      <SettingsCardHeader icon={Clapperboard} title="Creator account" />
 
       <div className="flex items-center justify-between gap-4">
         <div>
@@ -106,7 +104,7 @@ export function CreatorAccountCard() {
           disabled={saving}
           onChange={(e) => handleToggle(e.target.checked)}
           aria-label="Enable creator account"
-          className="h-5 w-5 shrink-0 cursor-pointer accent-blue-500 disabled:opacity-50"
+          className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--color-primary)] disabled:opacity-50"
         />
       </div>
 

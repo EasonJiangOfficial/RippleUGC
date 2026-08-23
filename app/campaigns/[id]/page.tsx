@@ -14,6 +14,7 @@ import { ScheduledPostsPagination } from "@/components/posts/ScheduledPostsPagin
 import { InspirationSection } from "@/components/campaigns/InspirationSection";
 import { AccountStatusIndicator } from "@/components/campaigns/AccountStatusIndicator";
 import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
+import { ColorPickerPanel, DEFAULT_COLOR } from "@/components/ui/ColorPicker";
 import { CampaignStatsCard } from "@/components/campaigns/CampaignStatsCard";
 import {
   ManualMatchPanel,
@@ -1920,7 +1921,7 @@ export default function CampaignDetailPage() {
 
   const hasGraphData = graphEntries.length > 0;
   const chartData = hasGraphData ? buildChartData(graphEntries, timeRange, chartPlatform) : (hasPosts ? buildChartData([], timeRange, chartPlatform) : buildPlaceholderData());
-  const accentColor = campaign.color ?? "#2563eb";
+  const accentColor = campaign.color ?? DEFAULT_COLOR;
   // Readable text for the generated monogram fallback below (hardcoded
   // `text-white` was unreadable on a light DB-snapshot campaign color).
   const accentTextColor = readableForeground(accentColor);
@@ -2035,32 +2036,19 @@ export default function CampaignDetailPage() {
                     className="fixed inset-0 z-10"
                     onClick={() => setColorPickerOpen(false)}
                   />
-                  <div className="absolute left-0 top-11 z-20 p-2 rounded-xl glass-panel border border-themed overlay-shadow">
-                    {/* Fixed-width columns (1.75rem = w-7), NOT grid-cols-4.
-                        grid-cols-4 uses minmax(0,1fr) tracks, which collapse to
-                        0 width inside this shrink-to-fit absolute popover —
-                        stacking all 8 swatches on top of each other. Explicit
-                        column tracks keep them in a clean 4×2 grid. */}
-                    <div
-                      className="grid gap-2"
-                      style={{ gridTemplateColumns: "repeat(4, 1.75rem)" }}
-                    >
-                      {["#2563eb", "#3b82f6", "#8b5cf6", "#10b981", "#f59e0b", "#ef4444", "#06b6d4", "#84cc16"].map((c) => (
-                        <button
-                          key={c}
-                          type="button"
-                          disabled={savingColor}
-                          onClick={() => handleSaveColor(c)}
-                          className={`w-7 h-7 rounded-full transition-transform hover:scale-110 disabled:opacity-50 ${
-                            (campaign.color ?? "#2563eb").toLowerCase() === c.toLowerCase()
-                              ? "ring-2 ring-offset-2 ring-offset-[var(--background)] ring-themed"
-                              : ""
-                          }`}
-                          style={{ backgroundColor: c }}
-                          aria-label={`Set color ${c}`}
-                        />
-                      ))}
-                    </div>
+                  <div className="absolute left-0 top-11 z-20 w-56 rounded-xl glass-panel border border-themed p-3 overlay-shadow">
+                    {/* The shared picker: drag, type a hex, or pick from the
+                        default palette. This popover is where the palette
+                        lived; it is now components/ui/ColorPicker.tsx and the
+                        Creator status editor renders the same file, so the two
+                        pickers cannot drift apart again. */}
+                    <ColorPickerPanel
+                      value={campaign.color ?? DEFAULT_COLOR}
+                      onChange={(c) => handleSaveColor(c)}
+                      disabled={savingColor}
+                      idPrefix="campaign-color"
+                      footer={
+                        <>
                     {/* Image controls sit UNDER the swatches, not instead of
                         them: the color is data the rest of the product reads
                         (card edge, planner dot, composer picker), so it stays
@@ -2104,6 +2092,9 @@ export default function CampaignDetailPage() {
                       )}
                       <p className="px-2 pt-0.5 text-[10px] text-themed-dim">JPEG, PNG or WebP. Max 5 MB.</p>
                     </div>
+                        </>
+                      }
+                    />
                   </div>
                 </>
               )}
