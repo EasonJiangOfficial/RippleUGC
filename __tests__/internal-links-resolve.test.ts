@@ -67,29 +67,49 @@ function appRoutePatterns(): RegExp[] {
   );
 }
 
+/** Drop single-line comment spans so a parked link is not read as a live one. */
+function stripComments(line: string): string {
+  return line
+    .replace(/\{\s*\/\*[\s\S]*?\*\/\s*\}/g, " ") // {/* jsx comment */}
+    .replace(/\/\*[\s\S]*?\*\//g, " ") // /* block on one line */
+    .replace(/\/\/.*$/, " ") // // line comment
+    .replace(/^\s*\*.*$/, " "); // continuation line of a jsdoc block
+}
+
 /** Hard-coded internal hrefs, as `path -> the files that link to it`. */
 function literalHrefs(): Map<string, string[]> {
   const out = execFileSync(
     "grep",
+    // ⚠️ NO `-o`. `-o` prints only the matched text, which throws away the
+    // surrounding line — and with it every trace of whether the link sits
+    // inside a comment. The whole line is what makes `stripComments` possible.
+    //
     // `-E` MUST be its own argument. Bundled as `-Ehref…` the short-flag
     // parser reads it as `-E -h -r -e -f`, and `-f` then eats the pattern as a
     // filename — the guard finds nothing and passes vacuously. That is what the
     // "not vacuously green" assertion above is guarding.
-    ["-rno", "-E", 'href[:=] *"/[^"]*"', "--include=*.tsx", "--include=*.ts", ...SOURCE_DIRS],
+    ["-rn", "-E", 'href[:=] *"/[^"]*"', "--include=*.tsx", "--include=*.ts", ...SOURCE_DIRS],
     { cwd: ROOT, encoding: "utf8", maxBuffer: 1e8 },
   );
   const found = new Map<string, string[]>();
   for (const line of out.split("\n")) {
-    // grep -rno emits `path:lineno:match`.
+    // grep -rn emits `path:lineno:the whole source line`.
     const at = line.indexOf(":");
     if (at < 0) continue;
     const file = line.slice(0, at);
     if (file.includes("__tests__") || file.includes(".test.")) continue;
-    const m = line.match(/href[:=] *"(\/[^"]*)"/);
-    if (!m) continue;
-    const href = m[1].split("?")[0].split("#")[0];
-    if (href.startsWith("/api/")) continue;
-    found.set(href, [...(found.get(href) ?? []), file]);
+    // A COMMENTED-OUT link is not a link. `app/page.tsx` keeps its About/Blog
+    // footer items parked in `{/* … */}` until those pages exist, which is the
+    // correct way to hold a link back — flagging it would push someone either
+    // to delete the parked markup or to un-park it and ship the 404 this guard
+    // exists to prevent. Single-line comments only; that is the shape these
+    // take, and a full JSX parse to catch a block comment is not worth it.
+    const code = stripComments(line.slice(at + 1).replace(/^\d+:/, ""));
+    for (const m of code.matchAll(/href[:=] *"(\/[^"]*)"/g)) {
+      const href = m[1].split("?")[0].split("#")[0];
+      if (href.startsWith("/api/")) continue;
+      found.set(href, [...(found.get(href) ?? []), file]);
+    }
   }
   return found;
 }
