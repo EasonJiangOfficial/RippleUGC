@@ -86,11 +86,18 @@ export interface ToggleProps {
   testId?: string;
 }
 
+/**
+ * RIPPLE x LINEAR redesign: the four tones were fixed Tailwind colours, which
+ * by construction cannot flip with the theme — `bg-blue-600` is #2563eb in
+ * both, next to an accent that is #0a66ed. Each tone is now its own semantic
+ * token, so the "on" track is literally the same blue as every other action on
+ * the page and the status tones match every badge and notice in the app.
+ */
 const TONE_BG: Record<ToggleTone, string> = {
-  emerald: "bg-emerald-500",
-  blue: "bg-blue-600",
-  danger: "bg-red-500",
-  amber: "bg-amber-500",
+  emerald: "bg-[var(--color-success)]",
+  blue: "bg-[var(--color-primary)]",
+  danger: "bg-[var(--color-danger)]",
+  amber: "bg-[var(--color-warning)]",
 };
 
 export function Toggle({
@@ -131,7 +138,7 @@ export function Toggle({
       className={cn(
         "relative inline-flex items-center shrink-0 cursor-pointer rounded-full transition-colors duration-200",
         SIZE_TRACK[size],
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
         checked
           ? TONE_BG[tone]
           : "bg-black/15 dark:bg-white/15 ring-1 ring-[var(--glass-border)]",
