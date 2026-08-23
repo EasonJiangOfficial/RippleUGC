@@ -9,6 +9,7 @@ const {
   trendAskQueryFindManyMock,
   campaignFindManyMock,
   nicheFindUniqueMock,
+  nicheFindManyMock,
   MissingOpenAIKeyError,
 } = vi.hoisted(() => {
   class MissingOpenAIKeyError extends Error {
@@ -25,6 +26,7 @@ const {
     trendAskQueryFindManyMock: vi.fn(),
     campaignFindManyMock: vi.fn(),
     nicheFindUniqueMock: vi.fn(),
+    nicheFindManyMock: vi.fn(),
     MissingOpenAIKeyError,
   };
 });
@@ -45,7 +47,7 @@ vi.mock("@/lib/prisma", () => ({
     // 2026-07-29: the route now resolves the campaign a question names, so it
     // can scope retrieval to the creators actually attached to that campaign.
     campaign: { findMany: campaignFindManyMock },
-    niche: { findUnique: nicheFindUniqueMock },
+    niche: { findUnique: nicheFindUniqueMock, findMany: nicheFindManyMock },
   },
 }));
 vi.mock("@/lib/queue", () => ({
@@ -97,6 +99,9 @@ beforeEach(() => {
   // Default: the caller has no campaigns, so no campaign scope is resolved.
   campaignFindManyMock.mockResolvedValue([]);
   nicheFindUniqueMock.mockResolvedValue(null);
+  // The prose branch: with no `nicheId` posted, the route reads the (global,
+  // admin-authored) niche list and looks for a name the question mentions.
+  nicheFindManyMock.mockResolvedValue([]);
 });
 
 describe("GET /api/inspiration/ask", () => {
