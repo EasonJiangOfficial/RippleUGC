@@ -129,6 +129,7 @@ import {
 import {
   evaluateBatchPlan,
   MAX_BATCH_ITEMS,
+  newBatchRunId,
   type BatchPlanGate,
   type BatchSource,
 } from "@/lib/planner/batch-plan";
@@ -145,6 +146,7 @@ import {
 import {
   batchHandoffLabel,
   evaluateBatchHandoff,
+  retryableHandoffRefs,
   type BatchHandoffFailureCode,
   type BatchHandoffGate,
   type BatchHandoffOutcome,
@@ -353,6 +355,20 @@ export function NewVideoComposer({
    * `MAX_BATCH_ITEMS` ceiling, same one-time Drive folder scan, same per-item
    * `ref` that survives a retry.
    */
+  /**
+   * ⛳ THE BATCH'S IDENTITY, MINTED ONCE AND NEVER CHANGED.
+   *
+   * With each item's `ref` it forms `(userId, flow, batchRunId, ref)` — the
+   * claim `POST /api/posts/batch-plan` writes in the same transaction as the
+   * row. Held in a ref rather than state because nothing renders it and a
+   * re-render must not mint a new one: a second submission under a NEW id is
+   * exactly the duplicate this exists to stop.
+   *
+   * Lazily minted at the first submit, and deliberately NOT reset by a retry.
+   * `resetAll` clears it, which is correct: that is a different batch.
+   */
+  const batchRunIdRef = useRef<string>("");
+
   const [planItems, setPlanItems] = useState<readonly StagedItem[]>([]);
   const [planSource, setPlanSource] = useState<BatchSource>("upload");
   const [folderUrl, setFolderUrl] = useState("");
@@ -731,9 +747,14 @@ export function NewVideoComposer({
   const batchBlocked: string | null = !batch
     ? null
     : batch && path === "plan" && !batchHandsOff
-      ? // ⛳ THE FINISHED-VIDEO BRANCH. An empty tray is NOT a refusal any more:
-        // a batch of empty planner rows is exactly what the owner asked for.
-        !planOffer.offered
+      ? // ⛳ THE FINISHED-VIDEO BRANCH. A video with nothing IN it is fine —
+        // that gate is what the merge removed. A batch with no ITEMS at all is
+        // not: on this branch one staged video IS one row, so zero staged
+        // videos is zero rows, and letting it through offered "Schedule 0
+        // videos" and then a results screen reading "Nothing to send."
+        planItems.length === 0
+        ? "Add at least one video."
+        : !planOffer.offered
         ? planOffer.detail
         : (planOffer.blocked?.detail ?? null)
       : !batchOffer.offered
@@ -944,6 +965,11 @@ export function NewVideoComposer({
     setScanError("");
     setGapHours(24);
     setOutcomes(null);
+    // ⛳ A FRESH BATCH IS A FRESH IDENTITY. Every staged item is gone, so the
+    // next batch's refs are new and could not collide with the old claims
+    // anyway — but carrying a spent id forward would make "which run is this"
+    // unanswerable from the row.
+    batchRunIdRef.current = "";
   }, [campaign]);
 
   // ─── Upload ───────────────────────────────────────────────────────────────
@@ -1407,12 +1433,44 @@ export function NewVideoComposer({
 
       let id: string;
       try {
-        const res = await fetch("/api/posts/draft", {
+        /**
+         * ⛳ THE ROW IS MINTED BY THE ROUTE THAT CARRIES THE CLAIM.
+         *
+         * `POST /api/posts/draft` makes a row every time it is asked. At a
+         * batch of fifty the normal failure is a slow request the creator
+         * presses through, or a connection that drops mid-flight, and either
+         * one would leave them deleting duplicate planner rows by hand.
+         *
+         * `POST /api/posts/batch-plan` writes the row and its
+         * `(userId, flow, batchRunId, ref)` claim in ONE transaction, so a
+         * second submission of the same item hands back the ORIGINAL row
+         * instead of minting a second. That is the retired third card's
+         * behaviour, kept.
+         *
+         * ⚠️ ONE ITEM PER REQUEST, DELIBERATELY. The route takes up to fifty,
+         * but this loop reports and retries per item, and a single-item call
+         * keeps that shape while gaining the claim — one engine, not two.
+         * `batchRunId` is minted once and never changes, which is the whole
+         * point: it is what a retry is recognised by.
+         */
+        const res = await fetch("/api/posts/batch-plan", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
+            batchRunId:
+              batchRunIdRef.current ||
+              (batchRunIdRef.current = newBatchRunId()),
             ...(campaignId ? { campaignId } : {}),
-            scheduledAt: at.toISOString(),
+            items: [
+              {
+                ref: item.ref,
+                scheduledAt: at.toISOString(),
+                // Set AT CREATION rather than by the PATCH below, so the row
+                // never exists without its video: the day cap counts rows that
+                // carry one, and a PATCH that failed used to lose it.
+                ...(finishedVideoId ? { videoId: finishedVideoId } : {}),
+              },
+            ],
           }),
         });
         if (!res.ok) {
@@ -1434,8 +1492,16 @@ export function NewVideoComposer({
             message,
           };
         }
-        const draft = await safeJson<{ id?: string }>(res);
-        if (!draft?.id) {
+        // ⚠️ THE OUTCOME FOR THIS ITEM'S OWN `ref`, never `outcomes[0]`. The
+        // route answers one outcome per submitted item in the submitted order,
+        // and this request submits exactly one — but reading it by ref is the
+        // shape that stays correct if it ever submits more.
+        const planned = await safeJson<{
+          outcomes?: { ref: string; postId?: string }[];
+        }>(res);
+        const postId = planned?.outcomes?.find((o) => o.ref === item.ref)
+          ?.postId;
+        if (!postId) {
           return {
             ref: item.ref,
             status: "failed",
@@ -1444,7 +1510,7 @@ export function NewVideoComposer({
             message: "Ripple could not start this one.",
           };
         }
-        id = draft.id;
+        id = postId;
       } catch {
         return {
           ref: item.ref,
@@ -1463,6 +1529,13 @@ export function NewVideoComposer({
         postId: id,
         ...(handoffFailure ? { handoffFailure } : {}),
       });
+      /** The row landed and there was nothing to send after it. */
+      const plannedOnly = (): BatchHandoffOutcome => ({
+        ref: item.ref,
+        status: "created",
+        postId: id,
+        handoffSkipped: true,
+      });
 
       for (const file of item.files) {
         try {
@@ -1480,11 +1553,22 @@ export function NewVideoComposer({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             ...batchCommonBody(),
-            // Present only on the finished-video branch. Absent leaves the row
-            // exactly as `POST /api/posts/draft` made it, which is the stub the
-            // retired third card created and the planner has always carried.
-            ...(finishedVideoId ? { videoId: finishedVideoId } : {}),
-            postToAccountIds: accountIds,
+            // ⛳ NO `videoId` HERE. The finished-video branch sends it to
+            // `batch-plan` above, so the row carries its cut from the moment it
+            // exists and a PATCH that fails cannot lose it. This request is the
+            // caption and the accounts only, and it is safe to re-run.
+            //
+            // ⚠️ OMITTED WHEN EMPTY, NOT SENT AS `[]`. `PATCH /api/posts/[id]`
+            // types this `.array().min(1).optional()`: absent means "leave this
+            // row's destinations alone", and an EMPTY array is a 400. The
+            // platforms step is optional in a batch, so every batch planned
+            // with no accounts used to create its rows and then report
+            // "the row was created but its caption and accounts did not save"
+            // on every single one — including the hashtags, and the hand-off
+            // after it, which never ran.
+            ...(accountIds.length > 0
+              ? { postToAccountIds: accountIds }
+              : {}),
             scheduledAt: at.toISOString(),
           }),
         });
@@ -1503,6 +1587,17 @@ export function NewVideoComposer({
       }
 
       if (!batchHandsOff) return landed();
+      /**
+       * ⛳ NO CLIPS, NO HAND-OFF. Since the material step became optional a
+       * board video may hold nothing, and `PATCH { footageAction: "HAND_OFF" }`
+       * refuses an empty row with a 409 ("Upload your clips before sending them
+       * to your editor.") — correctly. Asking anyway turned every planning row
+       * in a hand-off batch into a red line on the results screen.
+       *
+       * Per ITEM, not per batch: a board with clips in some videos and not
+       * others sends the ones that have them and plans the rest.
+       */
+      if (item.files.length === 0) return plannedOnly();
 
       try {
         const res = await fetch(`/api/posts/${id}`, {
@@ -2010,13 +2105,12 @@ export function NewVideoComposer({
               labels={batchLabels}
               handsOff={batchHandsOff}
               retrying={running}
-              onRetry={() =>
-                void runBatch(
-                  outcomes
-                    .filter((o) => o.status === "failed")
-                    .map((o) => o.ref),
-                )
-              }
+              /* ⚠️ THE SAME SET THE BUTTON COUNTED. `BatchResults` renders
+                 "Try the N that failed again" from `retryableHandoffRefs`;
+                 re-running every failure instead sent N+1, which both lied on
+                 screen and re-sent codes that are excluded from that set for a
+                 reason (a day cap that re-fails, a refusal that re-fails). */
+              onRetry={() => void runBatch(retryableHandoffRefs(outcomes))}
               onDone={() => {
                 resetAll();
                 onCreated();

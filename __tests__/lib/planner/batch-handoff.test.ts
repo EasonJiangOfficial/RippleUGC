@@ -286,6 +286,29 @@ describe("results — partial failure is the normal case", () => {
       retryable: 1,
       handedOff: 1,
       handoffFailed: 1,
+      handoffSkipped: 0,
+    });
+  });
+
+  /**
+   * ⛳ A ROW WITH NOTHING TO SEND IS NEITHER SENT NOR FAILED. Counting it as
+   * `handedOff` makes the screen say "All 3 sent to your editor" about a batch
+   * that sent zero files.
+   */
+  it("a row with no material is skipped, not counted as sent", () => {
+    expect(
+      summarizeBatchHandoff([
+        { ref: "a", status: "created", postId: "p1" },
+        { ref: "b", status: "created", postId: "p2", handoffSkipped: true },
+      ]),
+    ).toEqual({
+      total: 2,
+      created: 2,
+      failed: 0,
+      retryable: 0,
+      handedOff: 1,
+      handoffFailed: 0,
+      handoffSkipped: 1,
     });
   });
 
@@ -324,7 +347,22 @@ describe("results — partial failure is the normal case", () => {
           { ref: "c", status: "failed", phase: "post", code: "ROW_FAILED", message: "x" },
         ]),
       ),
-    ).toBe("None sent to your editor: all 1 failed.");
+      // The ROW is the thing that did not land here, and the line says so.
+    ).toBe("None were created: all 1 failed.");
+
+    // ⛳ AND A BATCH WHOSE ROWS ALL LANDED IS NEVER "all N failed". Every row
+    // in a hand-off batch may legitimately be empty since the material step
+    // became optional; the old line called that a total failure.
+    expect(
+      batchHandoffSummaryLine(
+        summarizeBatchHandoff([
+          { ref: "a", status: "created", postId: "p1", handoffSkipped: true },
+          { ref: "b", status: "created", postId: "p2", handoffSkipped: true },
+        ]),
+      ),
+    ).toBe(
+      "All 2 are in your planner. Add the footage on each row when you have it.",
+    );
   });
 });
 

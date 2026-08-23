@@ -386,11 +386,16 @@ export type BatchHandoffFailureCode =
    * V2 kept this code retryable, and its own docblock says why that was safe
    * and when it stops being safe: "Both bulk routes take an NX claim on
    * (userId, batchRunId, ref) BEFORE they write… If the Redis claim is ever
-   * removed, this code must leave the retryable set with it." Main has no
-   * `lib/idempotency/batch-operations.ts` and no claim of any kind, so a retry
-   * of a committed-but-unreported item would mint a SECOND post and a SECOND
-   * hand-off for the same clips. It stays out of
-   * {@link RETRYABLE_HANDOFF_FAILURE_CODES} until that claim exists.
+   * removed, this code must leave the retryable set with it."
+   *
+   * Main DOES have a claim now — `BatchOperation (userId, flow, batchRunId,
+   * ref)`, written by `POST /api/posts/batch-plan` in the same transaction as
+   * the row, which is stronger than V2's expiring Redis lease. So a retry of a
+   * committed-but-unreported ROW is safe here. This code still stays out of
+   * {@link RETRYABLE_HANDOFF_FAILURE_CODES}, for a narrower reason: the batch
+   * does more than mint the row (it uploads clips and PATCHes the hand-off),
+   * and only the ROW is claimed. Widening the set is a separate change that has
+   * to answer for the rest of the sequence, not a consequence of the claim.
    */
   | "UNKNOWN_COMMIT"
   /**
@@ -409,8 +414,8 @@ export type BatchHandoffFailureCode =
  * `DAY_CAP_REACHED` is excluded because the cap resets at midnight, so retrying
  * now re-fails every one of them and a button guaranteed to do nothing is worse
  * than no button. `CANCELLED` is excluded because the creator chose it.
- * `REFUSED` for the same reason as the cap. `UNKNOWN_COMMIT` because main has no
- * idempotency claim — see its docblock.
+ * `REFUSED` for the same reason as the cap. `UNKNOWN_COMMIT` because only the
+ * ROW is claimed, not the clips and the hand-off after it — see its docblock.
  */
 export const RETRYABLE_HANDOFF_FAILURE_CODES: ReadonlySet<BatchHandoffFailureCode> =
   new Set<BatchHandoffFailureCode>(["UPLOAD_FAILED", "RATE_LIMITED", "ROW_FAILED"]);
@@ -430,6 +435,20 @@ export type BatchHandoffOutcome =
        * the per-row "Send clips to {Name}" the slideout already carries.
        */
       readonly handoffFailure?: string;
+      /**
+       * ⛳ THERE WAS NOTHING TO SEND — not a failure, and not a success either.
+       *
+       * The batch no longer refuses a video with no clips in it (that gate was
+       * `VIDEO_WITHOUT_MATERIAL`, and removing it is what merged the two
+       * batch cards into one). So a hand-off batch can legitimately contain
+       * rows that are pure planning: the row lands, and the editor is sent
+       * nothing because there is nothing.
+       *
+       * ⚠️ COUNTED SEPARATELY FROM `handedOff` ON PURPOSE. Folding it in makes
+       * the results screen say "All 3 sent to your editor" about a batch that
+       * sent zero files.
+       */
+      readonly handoffSkipped?: true;
     }
   | {
       readonly ref: string;
@@ -456,6 +475,8 @@ export interface BatchHandoffSummary {
   readonly handedOff: number;
   /** Posts that committed and did NOT reach the editor. */
   readonly handoffFailed: number;
+  /** Posts that committed with no material, so there was nothing to send. */
+  readonly handoffSkipped: number;
 }
 
 export function summarizeBatchHandoff(
@@ -466,17 +487,27 @@ export function summarizeBatchHandoff(
   let retryable = 0;
   let handedOff = 0;
   let handoffFailed = 0;
+  let handoffSkipped = 0;
   for (const o of outcomes) {
     if (o.status === "created") {
       created += 1;
       if (o.handoffFailure) handoffFailed += 1;
+      else if (o.handoffSkipped) handoffSkipped += 1;
       else handedOff += 1;
       continue;
     }
     failed += 1;
     if (RETRYABLE_HANDOFF_FAILURE_CODES.has(o.code)) retryable += 1;
   }
-  return { total: outcomes.length, created, failed, retryable, handedOff, handoffFailed };
+  return {
+    total: outcomes.length,
+    created,
+    failed,
+    retryable,
+    handedOff,
+    handoffFailed,
+    handoffSkipped,
+  };
 }
 
 /**
@@ -495,14 +526,29 @@ export function retryableHandoffRefs(
     .map((o) => o.ref);
 }
 
-/** `7 of 10 sent to your editor` — the one line above the results list. */
+/**
+ * `7 of 10 sent to your editor` — the one line above the results list.
+ *
+ * ⚠️ IT MUST NOT CALL A PLANNED ROW A FAILURE. Since the material step became
+ * optional, a hand-off batch can plan rows with no clips in them, and the old
+ * line read that as "None sent to your editor: all 2 failed" about two rows
+ * that had just been created exactly as asked. The row is the thing that
+ * landed; the hand-off is what happened next.
+ */
 export function batchHandoffSummaryLine(summary: BatchHandoffSummary): string {
   if (summary.total === 0) return "Nothing to send.";
+  if (summary.created === 0) {
+    return `None were created: all ${summary.total} failed.`;
+  }
+  // Nothing was sent because nothing was ATTACHED. Planning, not failing.
+  if (summary.handoffSkipped === summary.total) {
+    return `All ${summary.total} are in your planner. Add the footage on each row when you have it.`;
+  }
   if (summary.handedOff === summary.total) {
     return `All ${summary.total} sent to your editor.`;
   }
   if (summary.handedOff === 0) {
-    return `None sent to your editor: all ${summary.total} failed.`;
+    return `${summary.created} of ${summary.total} are in your planner, none sent to your editor yet.`;
   }
   const rest = summary.total - summary.handedOff;
   return `${summary.handedOff} of ${summary.total} sent to your editor, ${rest} did not make it.`;

@@ -173,12 +173,32 @@ beforeEach(() => {
   access.allowed = true;
   access.hasAssignedEditor = true;
   access.editorName = "Mia";
-  fetchMock = vi.fn(async (url: unknown) => ({
-    ok: true,
-    status: String(url).includes("/api/posts") ? 201 : 200,
-    json: async () => ({ id: "post-1" }),
-    text: async () => JSON.stringify({ id: "post-1" }),
-  }));
+  fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+    // `POST /api/posts/batch-plan` answers ONE outcome per submitted item, in
+    // the submitted order — not `{ id }`. The Plan batch mints its rows there
+    // because that route claims `(userId, flow, batchRunId, ref)`; a mock that
+    // answered the draft shape would make the batch look broken here and green
+    // nowhere real.
+    const body = init?.body ? JSON.parse(String(init.body)) : {};
+    const json =
+      String(url) === "/api/posts/batch-plan"
+        ? {
+            outcomes: (body.items ?? []).map(
+              (i: { ref: string }, n: number) => ({
+                ref: i.ref,
+                status: "planned",
+                postId: `post-${n + 1}`,
+              }),
+            ),
+          }
+        : { id: "post-1" };
+    return {
+      ok: true,
+      status: String(url).includes("/api/posts") ? 201 : 200,
+      json: async () => json,
+      text: async () => JSON.stringify(json),
+    };
+  });
   vi.stubGlobal("fetch", fetchMock);
 });
 
@@ -728,12 +748,94 @@ describe("the merged batch answer: material is optional", () => {
     await user.click(advance());
 
     await waitFor(() => {
-      const drafts = fetchMock.mock.calls.filter(
-        (c) => String(c[0]) === "/api/posts/draft",
+      // ⛳ THROUGH THE ROUTE THAT CARRIES THE CLAIM, one call per row. The
+      // draft route mints a row every time it is asked, so a batch that used
+      // it duplicated on a second press — see `batch-double-submit.test.tsx`.
+      const planned = fetchMock.mock.calls.filter(
+        (c) => String(c[0]) === "/api/posts/batch-plan",
       );
-      expect(drafts).toHaveLength(2);
+      expect(planned).toHaveLength(2);
+      expect(
+        fetchMock.mock.calls.filter((c) => String(c[0]) === "/api/posts/draft"),
+      ).toHaveLength(0);
     });
     // No clip was staged, so nothing was uploaded for either row.
     expect(uploadEditAssetFile).not.toHaveBeenCalled();
+  });
+
+  /**
+   * ⚠️ ALL THREE OF THESE WERE FOUND BY RUNNING THE FLOW AGAINST A REAL
+   * SERVER, NOT BY READING IT. The merged batch created its rows and then
+   * reported every one of them as a failure, in the exact case the owner asked
+   * for — nothing attached and no accounts picked.
+   */
+  it("an accountless batch does not send an empty postToAccountIds", async () => {
+    const user = userEvent.setup();
+    await enter(user, "Plan", "Many at once");
+    await user.click(advance()); // reference -> material
+    await user.click(screen.getByTestId("batch-organise-new-video"));
+    await user.click(advance()); // -> caption
+    await user.click(advance()); // -> platforms, NOTHING picked
+    await user.click(advance()); // -> schedule
+    await user.click(advance()); // submit
+
+    await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());
+    const patches = fetchMock.mock.calls.filter(
+      (c) => (c[1] as RequestInit)?.method === "PATCH",
+    );
+    expect(patches.length).toBeGreaterThan(0);
+    for (const [, init] of patches) {
+      const body = JSON.parse(String((init as RequestInit).body));
+      // `PATCH /api/posts/[id]` types this `.array().min(1).optional()`, so an
+      // empty array is a 400 and the caption never saves. Absent is the shape
+      // that means "leave this row's destinations alone".
+      expect(body.postToAccountIds).not.toEqual([]);
+    }
+  });
+
+  /**
+   * ⛳ NO CLIPS, NO HAND-OFF. `PATCH { footageAction: "HAND_OFF" }` 409s on a
+   * row with nothing attached ("Upload your clips before sending them to your
+   * editor."), which turned every planning row in a hand-off batch red.
+   */
+  it("a video with no clips in it is planned, never handed off", async () => {
+    const user = userEvent.setup();
+    await enter(user, "Plan", "Many at once");
+    await user.click(advance());
+    await user.click(screen.getByTestId("batch-organise-new-video"));
+    await user.click(advance()); // -> caption
+    await user.click(advance()); // -> platforms
+    await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
+    await user.click(advance()); // -> schedule
+    await user.click(advance()); // submit
+
+    await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());
+    expect(
+      fetchMock.mock.calls.filter((c) =>
+        String((c[1] as RequestInit)?.body ?? "").includes("HAND_OFF"),
+      ),
+    ).toHaveLength(0);
+    // And the screen says what happened, rather than calling a planned row a
+    // failure.
+    expect(screen.getByTestId("batch-results-line").textContent).toBe(
+      "All 1 are in your planner. Add the footage on each row when you have it.",
+    );
+  });
+
+  /**
+   * ⛳ A VIDEO WITH NOTHING IN IT IS A ROW; NO VIDEOS AT ALL IS NOT A BATCH.
+   * With the toggle OFF one staged video IS one row, so an empty tray offered
+   * "Schedule 0 videos" and then a results screen reading "Nothing to send."
+   */
+  it("the finished-video tray refuses a batch with no videos in it", async () => {
+    const user = userEvent.setup();
+    await enter(user, "Plan", "Many at once");
+    await user.click(advance()); // reference -> material
+    await user.click(screen.getByTestId("composer-batch-auto-editing")); // OFF
+
+    expect(screen.getByTestId("batch-plan-blocked").textContent).toBe(
+      "Add at least one video.",
+    );
+    expect(advance()).toBeDisabled();
   });
 });
