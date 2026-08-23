@@ -358,7 +358,7 @@ export function CreatorCadenceSection({ creatorId }: { creatorId: string }) {
                         ) : p === "FACEBOOK" ? (
                           <FacebookIcon
                             key={p}
-                            className="h-4 w-4 text-[#1877F2]"
+                            className="h-4 w-4 text-[var(--chart-facebook)]"
                           />
                         ) : (
                           <TikTokIcon key={p} className="h-4 w-4 text-themed" />
