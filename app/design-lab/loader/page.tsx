@@ -69,12 +69,12 @@ export default function LoaderPreviewPage() {
           <RippleLoader size={24} label="SAVING" />
           <button
             type="button"
-            className="inline-flex items-center gap-2 rounded-[8px] bg-[var(--color-primary)] px-3 py-2 text-[13px] font-medium text-[color:var(--color-primary-foreground)]"
+            className="inline-flex items-center gap-2 rounded-md bg-[var(--color-primary)] px-3 py-2 text-[13px] font-medium text-[color:var(--color-primary-foreground)]"
           >
             <RippleLoader size={14} color="current" hideLabel />
             On a filled button
           </button>
-          <span className="inline-flex items-center gap-2 rounded-[8px] border border-[var(--glass-border)] px-3 py-2 text-[13px]">
+          <span className="inline-flex items-center gap-2 rounded-md border border-[var(--glass-border)] px-3 py-2 text-[13px]">
             <RippleLoader size={14} color="current" hideLabel />
             currentColor on surface
           </span>
@@ -82,7 +82,7 @@ export default function LoaderPreviewPage() {
 
         <div
           data-testid="ripple-panel"
-          className="relative mt-10 h-[320px] w-full overflow-hidden rounded-[12px] border border-[var(--glass-border)]"
+          className="relative mt-10 h-[320px] w-full overflow-hidden rounded-xl border border-[var(--glass-border)]"
         >
           <RippleLoader variant="drop" className="absolute" />
         </div>

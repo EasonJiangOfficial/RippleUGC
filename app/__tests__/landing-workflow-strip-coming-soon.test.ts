@@ -6,17 +6,18 @@
  * automated steps (Finding Inspiration, Posting, Tracking Payment), which
  * must NOT carry the flag or the label.
  *
- * ═══ UPDATED BY THE RIPPLE x LINEAR REDESIGN ══════════════════════════════
- * docs/design/RIPPLE-LINEAR-SPEC.md. The counts below went from 2 to 1, and
- * that is the guard getting STRONGER, not weaker.
+ * ═══ COUNTS ARE 2 AGAIN — THE LANDING PAGE WAS REVERTED ═════════════════
+ * The Ripple x Linear redesign rendered ONE responsive `TIMELINE_STEPS` const,
+ * so these counts were tightened from 2 to 1. PR #1446 then held the marketing
+ * page back at production's version, which restores the two duplicate step
+ * lists (the desktop `TIMELINE_STEPS` const and the mobile compact vertical
+ * timeline). The guard was not reverted with it, so `main` has been red on
+ * this file since — every failure reading "expected 1, got 2".
  *
- * This suite used to say: "Two duplicate step lists exist on this page
- * (desktop TIMELINE_STEPS + ScrollTimeline, and the mobile compact vertical
- * timeline) and must stay in sync — this suite pins both." Pinning both was
- * the only defence against a drift that was possible ONLY because the same six
- * steps were written out twice. The redesign renders one `TIMELINE_STEPS`
- * const responsively, so there is no second list to drift from: the property
- * this file existed to protect is now structural rather than asserted.
+ * Going back to 2 is NOT the guard getting weaker. With two hand-maintained
+ * copies of the same six steps, "both say the same thing" is the only property
+ * worth pinning, and it is the exact drift this suite was originally written
+ * to catch. When the page next dedupes, tighten these back to 1.
  *
  * Every product fact it pins is unchanged and still checked — which two steps
  * carry `comingSoon`, which three do not, that Filming is the sole "You" step
@@ -41,10 +42,11 @@ describe("landing workflow strip — 'Coming Soon' Automated steps", () => {
     const warmupEntries = source.match(
       /\{ step: "Warming Up Account", icon: Zap, automated: true, comingSoon: true \}/g,
     );
-    // ONE list now — the mobile copy is gone, so a second match would mean a
-    // duplicate list has crept back in.
-    expect(editingEntries).toHaveLength(1);
-    expect(warmupEntries).toHaveLength(1);
+    // TWO lists — the desktop const and the mobile compact timeline. Both are
+    // pinned so they cannot drift apart; a count of 1 would mean one copy was
+    // edited and the other left behind.
+    expect(editingEntries).toHaveLength(2);
+    expect(warmupEntries).toHaveLength(2);
 
     // No stale `automated: false` entry for either step survives anywhere.
     expect(source).not.toContain('{ step: "Editing", icon: LayoutGrid, automated: false }');
@@ -62,19 +64,23 @@ describe("landing workflow strip — 'Coming Soon' Automated steps", () => {
   });
 
   it("the render gates its 'Coming Soon' label on the comingSoon flag, never hardcoding it", () => {
+    // One guard + one label per list, so two of each.
     const guards = source.match(/\{"comingSoon" in item && item\.comingSoon \? \(/g);
-    expect(guards).toHaveLength(1);
+    expect(guards).toHaveLength(2);
     const labels = source.match(/>Coming Soon<\/p>/g);
-    expect(labels).toHaveLength(1);
+    expect(labels).toHaveLength(2);
   });
 
   it("Filming stays the sole non-automated ('You') step — matches the '5 of 6' stat copy", () => {
     expect(source).toContain('{ step: "Filming", icon: Play, automated: false }');
-    // Exactly one `automated: false` in the whole file (Filming) — Editing and
-    // Warming Up Account no longer count against the "5 of 6" figure.
+    // One `automated: false` per list (Filming, twice) — Editing and Warming
+    // Up Account do not count against the "5 of 6" figure in either copy.
     const falseEntries = source.match(/automated: false/g);
-    expect(falseEntries).toHaveLength(1);
+    expect(falseEntries).toHaveLength(2);
     // And the copy those six entries have to agree with is really on the page.
-    expect(source).toContain('value: "5 of 6"');
+    // The reverted page renders it as an animated counter rather than the
+    // redesign's plain `value: "5 of 6"` string — once per list, so twice.
+    const fiveOfSix = source.match(/<AnimatedCounter value=\{5\} \/> of 6/g);
+    expect(fiveOfSix).toHaveLength(2);
   });
 });

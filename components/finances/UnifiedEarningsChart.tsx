@@ -25,8 +25,31 @@ import {
   YAxis,
 } from "recharts";
 import type { UnifiedChartPoint } from "@/lib/finances/earnings-report";
+import { ChartEmpty } from "@/app/community/dashboard/charts/chart-kit";
 
 export type UnifiedChartView = "current" | "projected";
+
+/**
+ * True when there is nothing in this window worth drawing a chart for.
+ *
+ * ⚠️ `data.length > 0` IS NOT "has data". `buildUnifiedChartData` emits one
+ * point per weekly BUCKET, and the buckets tile any bounded period whether or
+ * not anything landed in them — so a creator whose posts all sit outside the
+ * selected window still got a full-height grid with a flat line on zero, and
+ * read it as the page being broken (owner: "why is this not showing any
+ * data"). The chart was honest; it just never said so.
+ *
+ * ⚠️ `projected` COUNTS AS DATA. A window with nothing earned yet but a real
+ * server-computed projection is not empty — that projection is the
+ * forward-looking number the creator came to read, and collapsing it would
+ * hide information rather than explain its absence. Same for a bucket holding
+ * only an aggregate campaign bonus: that is still money.
+ */
+function hasNothingToPlot(data: readonly UnifiedChartPoint[]): boolean {
+  return data.every(
+    (d) => !d.earnings && !d.bonus && !d.projected,
+  );
+}
 
 /**
  * Series colors, on the theme-aware chart tokens in globals.css. The old
@@ -148,6 +171,18 @@ export function UnifiedEarningsChart({
 }) {
   const isProjected = view === "projected";
   const hasBonus = data.some((d) => (d.bonus ?? 0) > 0);
+
+  /* Nothing to plot: say why, in one strip, instead of reserving 208px of
+     gridlines plus a legend that toggles between two empty series. The panel
+     still renders — the creator needs to know it exists and what fills it. */
+  if (hasNothingToPlot(data)) {
+    return (
+      <ChartEmpty
+        message="No posts published in this window"
+        hint="Earnings are counted from the day a post goes live, so a window with no published posts has none to show. Widen the range to reach older posts."
+      />
+    );
+  }
 
   return (
     <div className="unified-earnings-chart" data-view={view}>

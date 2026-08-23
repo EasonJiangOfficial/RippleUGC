@@ -18,7 +18,7 @@ export function PoolsSection() {
 
         <div className="mt-14 grid grid-cols-1 gap-4 md:grid-cols-12 md:gap-5">
           {/* A - Auto-posting */}
-          <article className="relative overflow-hidden rounded-[20px] border border-white/10 bg-[#0A0E1A] p-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] md:col-span-7 md:min-h-[320px] md:p-10">
+          <article className="relative overflow-hidden rounded-xl border border-white/10 bg-[#0A0E1A] p-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] md:col-span-7 md:min-h-[320px] md:p-10">
             <CausticCanvas variant="bloom" />
             <div className="relative z-10 flex h-full flex-col justify-between gap-10">
               <p className="fable-mono text-xs lowercase tracking-wide text-[#8A94A8]">
@@ -38,7 +38,7 @@ export function PoolsSection() {
           </article>
 
           {/* B - Account warmup */}
-          <article className="relative overflow-hidden rounded-[20px] border border-white/10 bg-[#0A0E1A] p-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] md:col-span-5 md:min-h-[320px] md:p-10">
+          <article className="relative overflow-hidden rounded-xl border border-white/10 bg-[#0A0E1A] p-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] md:col-span-5 md:min-h-[320px] md:p-10">
             <CausticCanvas variant="rings" />
             <div className="relative z-10 flex h-full flex-col justify-end">
               <h3 className="fable-display text-2xl font-bold tracking-tight text-[#EEF2F7] md:text-3xl">
@@ -53,7 +53,7 @@ export function PoolsSection() {
           </article>
 
           {/* C - Editor pipeline */}
-          <article className="rounded-[20px] border border-white/10 bg-[#0A0E1A] p-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] md:col-span-4 md:min-h-[220px]">
+          <article className="rounded-xl border border-white/10 bg-[#0A0E1A] p-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] md:col-span-4 md:min-h-[220px]">
             <Clapperboard aria-hidden="true" size={22} strokeWidth={1.5} className="text-[#4AE8C8]" />
             <h3 className="fable-display mt-5 text-xl font-bold tracking-tight text-[#EEF2F7]">
               Editor pipeline
@@ -65,7 +65,7 @@ export function PoolsSection() {
           </article>
 
           {/* D - Earnings view */}
-          <article className="rounded-[20px] border border-white/10 bg-[#0A0E1A] p-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] md:col-span-4 md:min-h-[220px]">
+          <article className="rounded-xl border border-white/10 bg-[#0A0E1A] p-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] md:col-span-4 md:min-h-[220px]">
             <Wallet aria-hidden="true" size={22} strokeWidth={1.5} className="text-[#4AE8C8]" />
             <h3 className="fable-display mt-5 text-xl font-bold tracking-tight text-[#EEF2F7]">
               Earnings view
@@ -77,7 +77,7 @@ export function PoolsSection() {
           </article>
 
           {/* E - Campaigns */}
-          <article className="rounded-[20px] border border-white/10 bg-[#0A0E1A] p-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] md:col-span-4 md:min-h-[220px]">
+          <article className="rounded-xl border border-white/10 bg-[#0A0E1A] p-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] md:col-span-4 md:min-h-[220px]">
             <Megaphone aria-hidden="true" size={22} strokeWidth={1.5} className="text-[#4AE8C8]" />
             <h3 className="fable-display mt-5 text-xl font-bold tracking-tight text-[#EEF2F7]">
               UGC Deals

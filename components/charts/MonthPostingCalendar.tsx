@@ -216,7 +216,7 @@ export function MonthPostingCalendar({
           <span
             key={b}
             aria-hidden
-            className="h-2.5 w-2.5 rounded-[3px] border"
+            className="h-2.5 w-2.5 rounded-sm border"
             style={{
               background: bucketColor(b),
               borderColor: "var(--glass-border)",
