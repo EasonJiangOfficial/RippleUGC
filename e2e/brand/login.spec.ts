@@ -10,12 +10,18 @@ import {
 // /login/brand and creators via /login; cross-role attempts show an error
 // and sign the user out instead of redirecting.
 test.describe("Role-based login guards", () => {
+  // Every test here signs in from scratch to prove a ROLE guard, so it must
+  // not inherit the signed-in creator that the `setup` project puts in the
+  // default storage state — the already-signed-in guard would bounce these
+  // off /login before the form rendered.
+  test.use({ storageState: { cookies: [], origins: [] } });
+
   test("brand signs in at /login/brand → lands on brand dashboard or onboarding", async ({
     page,
   }) => {
     await page.goto("/login/brand");
-    await page.getByPlaceholder("Email address").fill(BRAND_EMAIL);
-    await page.getByPlaceholder("Password").fill(BRAND_PASSWORD);
+    await page.locator('input[type="email"]').fill(BRAND_EMAIL);
+    await page.locator('input[type="password"]').fill(BRAND_PASSWORD);
     await page.getByRole("button", { name: "Sign In" }).click();
 
     await page.waitForURL(
@@ -31,8 +37,8 @@ test.describe("Role-based login guards", () => {
     page,
   }) => {
     await page.goto("/login");
-    await page.getByPlaceholder("Email address").fill(BRAND_EMAIL);
-    await page.getByPlaceholder("Password").fill(BRAND_PASSWORD);
+    await page.locator('input[type="email"]').fill(BRAND_EMAIL);
+    await page.locator('input[type="password"]').fill(BRAND_PASSWORD);
     await page.getByRole("button", { name: "Sign In" }).click();
 
     // Copy on the page: "This is the creator login..."
@@ -44,8 +50,8 @@ test.describe("Role-based login guards", () => {
 
   test("creator signs in at /login/brand → error shown", async ({ page }) => {
     await page.goto("/login/brand");
-    await page.getByPlaceholder("Email address").fill(CREATOR_EMAILS[0]);
-    await page.getByPlaceholder("Password").fill(CREATOR_PASSWORD);
+    await page.locator('input[type="email"]').fill(CREATOR_EMAILS[0]);
+    await page.locator('input[type="password"]').fill(CREATOR_PASSWORD);
     await page.getByRole("button", { name: "Sign In" }).click();
 
     // Copy on the page: "This is the brand login..."
@@ -57,8 +63,8 @@ test.describe("Role-based login guards", () => {
 
   test("creator signs in at /login → lands on /dashboard", async ({ page }) => {
     await page.goto("/login");
-    await page.getByPlaceholder("Email address").fill(CREATOR_EMAILS[0]);
-    await page.getByPlaceholder("Password").fill(CREATOR_PASSWORD);
+    await page.locator('input[type="email"]').fill(CREATOR_EMAILS[0]);
+    await page.locator('input[type="password"]').fill(CREATOR_PASSWORD);
     await page.getByRole("button", { name: "Sign In" }).click();
 
     await page.waitForURL(/\/(dashboard|campaigns)(\/|$)/, { timeout: 15_000 });

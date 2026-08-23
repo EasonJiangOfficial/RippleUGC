@@ -2,10 +2,11 @@
  * POST /api/agent/route-intent — WHICH ENGINE SHOULD ANSWER THIS SENTENCE.
  *
  * The panel posts the creator's raw text here BEFORE it posts the question
- * anywhere else, and gets back a route plus whatever structured detail the
- * sentence carried (see lib/agent/ripple-agent-llm-route.ts for the prompt,
- * the parser, and the owner ruling that replaced the keyword list with a
- * model).
+ * anywhere else, and gets back a route and a confidence — nothing more (see
+ * lib/agent/ripple-agent-llm-route.ts for the prompt, the parser, the owner
+ * ruling that replaced the keyword list with a model, and why the five
+ * structured-detail fields this used to return were deleted rather than
+ * wired).
  *
  * ═══ THIS ENDPOINT IS ALLOWED TO FAIL, AND SAYS SO WITH 200 ════════════════
  * A failure here must never surface to the creator, because there is always a

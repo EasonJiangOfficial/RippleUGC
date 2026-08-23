@@ -70,96 +70,79 @@ import type { RippleAgentRoute } from "./ripple-agent-route";
  */
 export const ROUTE_CONFIDENCE_FLOOR = 0.6;
 
-/** Actions the agent can take on the planner, beyond just answering. */
-export type AgentPlannerAction =
-  | "propose_rows"
-  | "attach_references"
-  | "remove_rows"
-  | "detach_references";
-
 /**
- * Everything one sentence can say, recovered in ONE call.
+ * What the router recovers from one sentence: WHICH ENGINE, and how sure.
  *
- * The parameters are the ones the owner named:
+ * ═══ IT USED TO CARRY FIVE MORE FIELDS. THEY WERE NEVER READ ════════════════
+ * `action`, `quantity`, `campaign`, `niche` and `timeWindow` shipped with the
+ * classifier because the owner named those parameters:
+ *
  *   "it should understnad, campaigns, niches, videos within a certain time
  *    period, quantitiy, ect"
  *
- * They are carried as the user's own WORDS, never as ids. Resolving a name to
- * a row needs the caller's campaign and niche tables, which are Prisma reads —
- * they happen server-side in the ask route, which already does exactly this
- * for campaigns (`lib/inspiration/ask-intent.ts#matchAskCampaign`). Letting a
- * model invent an id would be a tenancy hole; letting it read a name off the
- * sentence is just parsing.
+ * They were computed by the model, validated here, metered, serialised over
+ * HTTP — and then dropped on the floor. `components/inspiration/AskPanel.tsx`
+ * types the response as `{ decision?: { route?: RippleAgentRoute } }` and reads
+ * nothing else; it then posts the RAW QUESTION to `/api/inspiration/ask`. No
+ * other caller exists. Five of seven fields were dead weight.
+ *
+ * Deleted rather than wired, because wiring them would have made the client the
+ * source of truth for query scope — and the server already does this work, from
+ * the same sentence, against the caller's own rows, where it is safe:
+ *
+ *   campaign   `matchAskCampaign`   app/api/inspiration/ask/route.ts:143
+ *   niche      `matchAskNiche`      app/api/inspiration/ask/route.ts:313
+ *   timeWindow `parseAskTimeWindow` lib/inspiration/ask.ts:1742
+ *
+ * Verified against the real functions, not assumed: the owner's own sentence
+ * ("...7 viral videos from phrasly creators...") yields campaign "Phrasly" with
+ * its id, and "could you pull 5 trending hooks from my finance niche" yields
+ * niche "finance". The server was never the weak link.
+ *
+ * `timeWindow` deserves its own note, because "the server sometimes misses one"
+ * looks like an argument for keeping it. `parseAskTimeWindow` does miss some
+ * phrasings — "since july", "from august", "over the last two weeks" all return
+ * no window. But the classifier only ever returned the user's VERBATIM PROSE,
+ * never a date range, and the server already holds the entire question. Handing
+ * a parser the substring "since july" when it could not parse "since july" out
+ * of the full sentence changes precisely nothing. The field was not merely
+ * redundant there; it was inert. Those parser gaps are real and worth fixing in
+ * `lib/inspiration/ask-time.ts` — that is a different change, on the side that
+ * can actually produce a range.
+ *
+ * `quantity` has no server-side equivalent at all — nothing anywhere parses the
+ * "7". It reaches the answering model regardless, because the worker puts the
+ * question verbatim into that model's prompt and it emits that many refs. The
+ * real ceiling on "find 12 videos" is `RETRIEVAL_K = 8` (lib/inspiration/ask.ts:59),
+ * which caps the candidate set before any count is considered. No value this
+ * router could have passed would lift it.
+ *
+ * The rule this leaves behind: this endpoint ROUTES. Anything that scopes a
+ * query belongs on the server, derived from the sentence the server already
+ * has.
  */
 export interface AgentRouteDecision {
   /** Which engine answers. */
   readonly route: RippleAgentRoute;
-  /** What the user wants done, if anything beyond an answer. */
-  readonly action: AgentPlannerAction | null;
-  /** "7 viral videos" → 7. Null when no count was asked for. */
-  readonly quantity: number | null;
-  /** A campaign named in the prose, verbatim ("phrasly"). */
-  readonly campaign: string | null;
-  /** A niche named in the prose, verbatim ("finance"). */
-  readonly niche: string | null;
-  /** A time period named in the prose, verbatim ("this week", "since July"). */
-  readonly timeWindow: string | null;
   /** 0..1. Below {@link ROUTE_CONFIDENCE_FLOOR} the decision is discarded. */
   readonly confidence: number;
 }
 
 /**
- * ⚠️ The cap is NOT cosmetic. `lib/inspiration/ask-proposal.ts` refuses a
- * proposal over `MAX_ASK_PROPOSAL_ROWS` (20), so a model reading "add 500
- * videos" and echoing 500 would produce a request the worker rejects outright.
- * Clamping here means an absurd count degrades to a large-but-servable one
- * instead of failing the whole ask. A count of zero or below is not a count.
- */
-const MAX_PARSED_QUANTITY = 20;
-
-/**
- * A short free-text field the model may fill from the sentence. Capped hard:
- * these strings become SQL `ILIKE` needles and prompt text downstream, and a
- * model that decides to narrate into a "niche" field must not be able to push
- * a paragraph through. Blank and whitespace collapse to null so callers get
- * one absent-value shape rather than two.
- */
-const shortText = z
-  .string()
-  .trim()
-  .max(80)
-  .transform((s) => (s.length === 0 ? null : s))
-  .nullable()
-  .catch(null)
-  .default(null);
-
-/**
- * The model's contract. Every field is `.catch()`-guarded EXCEPT `route`,
- * because a decision with no route is not a decision — that one must fail the
- * parse and reach the fallback. A junk `quantity` alongside a clear route is a
- * different matter: dropping the number is better than dropping the routing
- * fix the whole change exists for.
+ * The model's contract.
+ *
+ * `route` is the only field allowed to fail the parse: a decision with no route
+ * is not a decision, and must reach the fallback. `confidence` is `.catch()`-
+ * guarded because a junk number should cost the model its answer (it lands
+ * below the floor), never crash the parse.
+ *
+ * `.strip()` is zod's default, so any EXTRA key the model emits is discarded
+ * rather than rejected. That matters here: the prompt no longer asks for
+ * action/quantity/campaign/niche/timeWindow, but a model that volunteers them
+ * anyway must still produce a usable routing decision instead of a fallback.
  */
 const decisionSchema = z.object({
   route: z.enum(["help", "research"]),
-  action: z
-    .enum(["propose_rows", "attach_references", "remove_rows", "detach_references"])
-    .nullable()
-    .catch(null)
-    .default(null),
-  quantity: z
-    .number()
-    .nullable()
-    .catch(null)
-    .default(null)
-    .transform((n) =>
-      n === null || !Number.isFinite(n) || n < 1
-        ? null
-        : Math.min(Math.floor(n), MAX_PARSED_QUANTITY),
-    ),
-  campaign: shortText,
-  niche: shortText,
-  timeWindow: shortText,
   confidence: z.number().catch(0).default(0),
 });
 
@@ -200,23 +183,12 @@ A QUESTION CAN BE RESEARCH. It does not have to contain a request, a command or 
 
 WHEN UNSURE, ANSWER "help" AND LOWER THE CONFIDENCE. A wrong help answer costs the creator one second and one click to escalate. A wrong research answer costs them minutes and one of their few hourly runs.
 
-DETAILS TO EXTRACT
+READING THE MESSAGE
 
 Creators type fast and misspell things. Read through typos, missing apostrophes, missing punctuation and odd word order. Never require a keyword.
 
-action — what they want done to the planner, or null if they only want an answer. Null unless they actually asked for their planner or schedule to change; wanting information about videos is not wanting rows added.
-  "propose_rows"        put new rows on the planner
-  "attach_references"   attach a reference video to a row that already exists
-  "remove_rows"         take rows off the planner
-  "detach_references"   remove a reference video, keeping the row
-quantity — a whole number if they asked for a specific count ("7 viral videos", "a couple more" is not a number, so null), else null.
-campaign — the specific campaign, brand or client they scoped the request to, copied from their own words. A proper noun that only means something inside this creator's own account is a campaign, not a niche, even when they hang a word like "creators", "videos" or "clips" off it — copy just the name. Else null.
-niche — the broad subject area the content is about: its topic or vertical, the kind of category anyone outside this account would recognise. Copy it from their own words. Else null.
-timeWindow — a time period they scoped to, copied from their own words ("this week", "last 30 days", "since July"), else null.
-confidence — 0 to 1, how sure you are of "route".
-
 Reply with exactly this JSON object and nothing else:
-{"route":"help"|"research","action":<string|null>,"quantity":<number|null>,"campaign":<string|null>,"niche":<string|null>,"timeWindow":<string|null>,"confidence":<number>}`;
+{"route":"help"|"research","confidence":<number>}`;
 
 /**
  * Pull the decision out of whatever the model actually emitted.

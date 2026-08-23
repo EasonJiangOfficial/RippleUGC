@@ -7,6 +7,13 @@ export const TEST_USER_PASSWORD = process.env.TEST_USER_PASSWORD || 'TestPasswor
 export const TEST_USER_NAME = process.env.TEST_USER_NAME || 'E2E Test User';
 export const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
 
+/**
+ * Where the `setup` project parks the signed-in browser state so every other
+ * spec can reuse it instead of signing in again. See e2e/auth.setup.ts for the
+ * rate limit that makes this mandatory rather than an optimisation.
+ */
+export const STORAGE_STATE = 'e2e/.auth/user.json';
+
 // ─── Unique email generator for registration tests ─────────────────────────
 
 export function uniqueEmail(): string {
@@ -15,21 +22,77 @@ export function uniqueEmail(): string {
 }
 
 // ─── Login helper ───────────────────────────────────────────────────────────
-// Fills the login form at /login and submits. The login page uses:
-//   - placeholder="Email address" (type=email)
-//   - placeholder="Password" (type=password)
-//   - Button text "Sign In"
+// ⚠️ SELECT ON WHAT THE ELEMENTS *ARE*, NEVER ON WHAT THEY *SAY*.
+//
+// This helper silently broke every login-dependent spec in the suite, and it
+// did so TWICE over, in two independent ways that were stacked so that fixing
+// the first only revealed the second:
+//
+//   1. It typed into `getByPlaceholder('you@domain.com')` with an
+//      `.or(getByPlaceholder('Email address'))` fallback. The redesigned login
+//      page renders `you@example.com`, and NEITHER alternative existed on the
+//      page any more — the `.or` resolved to zero elements. Every caller died
+//      on the first fill.
+//   2. Behind that, `getByRole('button', { name: /Enter dashboard|Sign In/i })`
+//      was a strict-mode violation waiting to happen: the page also has a
+//      "Sign in with Google" button, which that case-insensitive regex matches
+//      too. Two elements, hard failure — broken independently of (1), and
+//      invisible for as long as (1) failed first.
+//
+// Both are the same root cause: the selectors keyed on COPY. Placeholder text
+// and button labels are presentation, they get rewritten every redesign, and
+// a test must not care. `type="email"`, `type="password"` and `type="submit"`
+// are what these controls *are* — they are HTML semantics, not wording, and a
+// login form cannot stop having them without ceasing to be a login form.
+//
+// `:visible` on the submit button matters: /login also renders a second
+// `type="submit"` inside the 6-digit verification form, which is hidden in the
+// credentials state.
+//
+// No `data-testid` is added for this. A testid would be one more thing to keep
+// in sync, and it would assert less than the native semantics already do.
 
-export async function login(page: Page, email: string, password: string): Promise<void> {
-  await page.goto('/login');
-  // Login page uses placeholder="you@domain.com" for the email field
-  // and "Enter dashboard →" for the submit button (updated from "Sign In")
-  const emailInput = page.getByPlaceholder('you@domain.com').or(page.getByPlaceholder('Email address'));
-  await emailInput.fill(email);
-  const passwordInput = page.getByPlaceholder('••••••••').or(page.getByPlaceholder('Password'));
-  await passwordInput.fill(password);
-  const submitBtn = page.getByRole('button', { name: /Enter dashboard|Sign In/i });
-  await submitBtn.click();
+export async function login(
+  page: Page,
+  email: string,
+  password: string,
+  /**
+   * Where to land after a SUCCESSFUL sign-in, as an explicit `?callbackUrl=`
+   * deep link, waited on before returning.
+   *
+   * It defaults to `/dashboard` because that is the path all twelve
+   * successful-login callers already wait for with their own waitForURL —
+   * and every one of those waits had quietly stopped being true.
+   * The app's DEFAULT landing is no longer the dashboard: it is
+   * `/posts/create` (`lib/account-home.ts#resolveLoginRedirect`, falling back
+   * through `safeInternalPath(raw, "/posts/create")`). Rather than rewrite the
+   * same stale assumption into twelve spec files, the helper now STATES where
+   * it wants to be and gets there. `resolveLoginRedirect` honours an explicit
+   * internal callbackUrl for ordinary creators, so this is the product's own
+   * deep-link path, not a test-only hack.
+   *
+   * Pass `null` to submit and return immediately WITHOUT waiting — the
+   * wrong-password test needs that, because a rejected sign-in correctly stays
+   * on /login and any wait for a destination would simply time out.
+   */
+  landOn: string | null = '/dashboard',
+): Promise<void> {
+  // Already signed in? Then do NOT sign in again. Every call that reaches the
+  // form spends one of the ten attempts `lib/auth/credentials.ts` allows per
+  // email per 15 minutes, and the suite has 82 tests. With the `setup`
+  // project's storage state loaded this returns on the first navigation and
+  // costs nothing; with it cleared, the real sign-in below runs as normal.
+  if (landOn) {
+    await page.goto(landOn);
+    if (!new URL(page.url()).pathname.startsWith('/login')) return;
+  }
+  await page.goto(landOn ? `/login?callbackUrl=${encodeURIComponent(landOn)}` : '/login');
+  await page.locator('input[type="email"]').fill(email);
+  await page.locator('input[type="password"]').fill(password);
+  await page.locator('button[type="submit"]:visible').click();
+  // Block until the app has actually arrived. Without this the helper returned
+  // mid-submit and every caller raced its own first assertion.
+  if (landOn) await page.waitForURL(`**${landOn}`, { timeout: 30_000 });
 }
 
 // ─── Register helper ────────────────────────────────────────────────────────

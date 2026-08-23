@@ -329,13 +329,25 @@ describe("parseAgentRouteDecision falls back rather than guessing", () => {
 
   it("survives the formatting noise every chat model sometimes emits", () => {
     const decision = parseAgentRouteDecision(
-      'Sure! ```json\n{"route":"research","confidence":0.9,"quantity":7}\n```\nHope that helps.',
+      'Sure! ```json\n{"route":"research","confidence":0.9}\n```\nHope that helps.',
     );
     expect(decision?.route).toBe("research");
-    expect(decision?.quantity).toBe(7);
   });
 
-  it("extracts the structured detail the owner named", () => {
+  /**
+   * The decision is TWO fields now — `route` and `confidence`. It used to carry
+   * `action`, `quantity`, `campaign`, `niche` and `timeWindow` as well, and
+   * nothing ever read them (see the AgentRouteDecision docblock). The tests
+   * that pinned those five went with them.
+   *
+   * This one replaces them, and it is the property that actually matters after
+   * the deletion: a model still emitting the OLD shape — because prompts are
+   * cached, because a provider replays, because someone reverts the prompt but
+   * not the parser — must still route correctly. zod's default `.strip()` gives
+   * us that, and this test is what stops a future `.strict()` from silently
+   * turning every such reply into a fallback.
+   */
+  it("ignores extra fields instead of falling back", () => {
     const decision = parseAgentRouteDecision(
       JSON.stringify({
         route: "research",
@@ -347,37 +359,10 @@ describe("parseAgentRouteDecision falls back rather than guessing", () => {
         confidence: 0.95,
       }),
     );
-    expect(decision).toEqual({
-      route: "research",
-      action: "propose_rows",
-      quantity: 7,
-      campaign: "phrasly",
-      niche: "finance",
-      timeWindow: "this week",
-      confidence: 0.95,
-    });
-  });
-
-  it("clamps a quantity the proposal store would refuse outright", () => {
-    // MAX_ASK_PROPOSAL_ROWS is 20; echoing 500 would make the worker reject
-    // the whole ask rather than propose a large-but-servable set.
-    expect(parseAgentRouteDecision(
-      JSON.stringify({ route: "research", quantity: 500, confidence: 0.9 }),
-    )?.quantity).toBe(20);
-    const quantityOf = (q: unknown) =>
-      parseAgentRouteDecision(
-        JSON.stringify({ route: "research", quantity: q, confidence: 0.9 }),
-      )?.quantity;
-    // A count of zero or below is not a count.
-    expect(quantityOf(0)).toBeNull();
-    expect(quantityOf(-3)).toBeNull();
-    // "a video and a half" is one video.
-    expect(quantityOf(1.9)).toBe(1);
+    expect(decision).toEqual({ route: "research", confidence: 0.95 });
   });
 
   it("keeps a clear route even when the extras are junk", () => {
-    // Dropping the number is better than dropping the routing fix the whole
-    // change exists for.
     const decision = parseAgentRouteDecision(
       JSON.stringify({
         route: "research",
@@ -387,10 +372,7 @@ describe("parseAgentRouteDecision falls back rather than guessing", () => {
         confidence: 0.9,
       }),
     );
-    expect(decision?.route).toBe("research");
-    expect(decision?.action).toBeNull();
-    expect(decision?.quantity).toBeNull();
-    expect(decision?.niche).toBeNull();
+    expect(decision).toEqual({ route: "research", confidence: 0.9 });
   });
 });
 
@@ -489,25 +471,24 @@ describe.skipIf(!process.env.GROQ_API_KEY)(
       );
     }
 
-    it("reads the owner's structured detail out of their own sentence", async () => {
+    /**
+     * The owner's own sentence, kept as its own case even though the group
+     * above already covers it. It is the message that started all of this, and
+     * a regression here is the one worth naming in isolation.
+     *
+     * It used to also assert quantity 7, action "propose_rows" and campaign
+     * "phrasly". Those fields are gone: nothing downstream ever read them, and
+     * the server derives campaign/niche/time from the same sentence itself —
+     * verified against `matchAskCampaign`, which returns "Phrasly" with its id
+     * for exactly this text. What remains is the claim the endpoint actually
+     * makes.
+     */
+    it("routes the owner's own sentence to research", async () => {
       const d = await classifyLive(
         "can you find 7 viral videos from phrasly creators and add them to my post planner",
       );
       expect(d?.route).toBe("research");
-      expect(d?.quantity).toBe(7);
-      expect(d?.action).toBe("propose_rows");
-      // ⚠️ KNOWN LOOSENESS, measured rather than assumed. On the owner's exact
-      // sentence "phrasly" landed in `campaign` on every observed run. On
-      // OTHER phrasings of the same intent it sometimes lands in `niche`
-      // instead ("add seven of the best phrasly videos to my planner please" →
-      // niche: "phrasly"), because a creator's private brand name is not
-      // distinguishable from a topic without reading their campaign table —
-      // which this prompt deliberately cannot do (an id invented by a model
-      // would be a tenancy hole; see AgentRouteDecision). Asserting only that
-      // the name was RECOVERED somewhere reflects what the classifier can
-      // actually promise; the server-side name→row match is what disambiguates.
-      const recovered = `${d?.campaign ?? ""} ${d?.niche ?? ""}`.toLowerCase();
-      expect(recovered).toContain("phrasly");
+      expect(d?.confidence).toBeGreaterThanOrEqual(ROUTE_CONFIDENCE_FLOOR);
     }, 30_000);
   },
 );
