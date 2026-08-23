@@ -58,6 +58,60 @@ carries the same systemic flaw.
 | 7 | Auth canvas + landing cleanup | build only | — | — |
 | 8 | SIGNED-IN SURFACES, 9 routes, both themes, 1440 + 390 | **Reference still wins, "but only on one axis now: what is allowed to have colour."** | The accent mapping is inverted: `--primary` is spent on toggles and nav states while primary ACTIONS use `--secondary` | yes, round 9 |
 | 9 | Accent given back to actions | build only | — | — |
+| 10 | Accent verification + plateau check, 4 routes, both themes | **Reference still wins, "but the margin is now one page, not the whole app."** | The campaign-detail post list is 154px bordered cards while the planner is already 50px hairline rows | in progress |
+
+### Round 10 detail — the accent is fixed, measured not guessed
+
+Saturated blue fills counted in the DOM (alpha >= 0.8, >= 6px, in viewport),
+identical in both themes:
+
+```
+/settings         0 filled blue   CORRECT, a settings page has no focal action
+/dashboard        1               "Create a campaign"
+planner           8 dots, 0 buttons   CORRECT, 6x6px campaign dots are the
+                                      reference's own idiom
+/campaigns        1               "New Campaign", peer is a white button
+/campaigns/[id]   0 buttons       the one blue swatch is the campaign colour,
+                                  i.e. data
+```
+
+**Status tracks value, and better than asked.** On campaign detail the icon chip
+fills only when the value is non-zero: `Scheduled 13` filled, `Published 0` and
+`Failed 0` empty. **Peers look like peers** - the four Connect buttons are
+pixel-identical, and the range control is one white pill on a grey track with no
+blue at all. **The inversion is fixed. Do not revisit it.**
+
+### The named gap, and a correction to my own brief
+
+**MY DEFERRED GAP WAS STALE.** I had been carrying "planner rows are 78px pitch,
+each its own bordered card" as the thing to fix later. Measured now:
+
+```
+planner              49-50px pitch, hairline dividers inside ONE outer border
+reference            ~56px
+campaign post list   154px, each row its OWN rounded bordered card + 12px gap
+```
+
+**The planner already beats the reference on density.** The gap moved to
+`/campaigns/[id]`, which still builds its post list the exact way the planner
+just stopped doing. Five posts fill a 900px viewport. Thirteen posts paginate
+across **three pages** that the planner would fit on one screen with room left.
+Each card is roughly 90% dead air.
+
+*"This is not a taste call. It is the same defect the planner was cured of,
+sitting one click away, and the cure is already written."*
+
+Second-order on the same page: the fourth stat tile (`Earnings (This month)`) is
+structurally a different component from its three siblings - right-aligned label
+instead of left, a segmented control where the value should sit, the icon at a
+different vertical position.
+
+**Genuinely good, do not undo:** the planner list is now the house style and
+should be propagated, not touched. The dashboard stat strip (one bordered
+container, vertical hairline dividers, muted icons) is textbook. Value-driven
+icon fills. Dark mode holds across all four routes with nothing reading
+backwards. And **zero blue on settings** - resisting the urge to put a blue
+button there was the right instinct.
 
 ### Round 9 build — and one decision that argued back
 
@@ -521,7 +575,20 @@ Things that are true and unflattering go here, so the morning read is real:
   `InspirationPickerPanel.tsx`** and a doubled `]` in `PostPlannerTable.tsx` that
   compiled to no CSS. Both have since been fixed by their owner and all routes
   serve 200 again. A scoped run over the 94 suites touching its own files: exit 0.
-- Hover and pressed states remain unjudged after NINE rounds.
+- Three small things round 10 found and explicitly did NOT call a reason for
+  another round: the sidebar footer avatar sits **1px** from the name text (a
+  missing gap, not an overlap, measured at 2x); the floating Ripple orb parks
+  ~1px from a live data value and is the brightest object on screen in dark; and
+  in the planner `Editing` and `Filming` share **one blue tint** for two
+  different states, while the two inline action buttons are quieter than the
+  status chip beside them and inflate those rows from 50px to ~70px.
+- Round 10 judged only the first 900px of `/settings`, `/dashboard` and the
+  planner, because the app scrolls an inner container so `fullPage` returns just
+  the viewport. Only campaign detail was scrolled.
+- Its script hit a **login rate limit after ~8 logins** and never recovered, so
+  the "peers look like peers" claim rests on 1x and 2x pixels rather than
+  computed styles.
+- Hover, pressed and focus states remain unjudged after TEN rounds.
 - Login trap worth knowing: `getByRole('button', {name:/Sign In/i})` matches
   "Sign in with Google" FIRST and redirects to an OAuth notice. Use
   `button[type=submit]`.
