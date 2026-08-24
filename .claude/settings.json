@@ -10,7 +10,7 @@
       }
     }
   },
-  "_comment_hooks": "The Stop gate. `test` no longer runs on PRs (workflow_dispatch since 2026-07-25) and there is no branch protection on main, so this hook is the only thing that actually runs the suite before work is called done. The script existed since 2026-07 but was never registered here, so it had never once executed. Quote $CLAUDE_PROJECT_DIR: this path contains spaces, and the identical bug in user-generated-motion killed 1,636 hook invocations with zero successes. Escape hatch: SKIP_TEST_HOOK=1.",
+  "_comment_hooks": "The Stop gate. `test` no longer runs on PRs (workflow_dispatch since 2026-07-25) and there is no branch protection on main, so this hook is the only thing that actually runs the suite before work is called done. The script existed since 2026-07 but was never registered here, so it had never once executed. Quote $CLAUDE_PROJECT_DIR: this path contains spaces, and the identical bug in user-generated-motion killed 1,636 hook invocations with zero successes. Escape hatch: SKIP_TEST_HOOK=1. The 1800s timeout is deliberate and is a FLOOR, not a guess: since 2026-08-24 the hook takes the /private/tmp/ripple-fullsuite.lock mutex so it QUEUES behind other agents instead of competing with them (running concurrently is what manufactured a false red at load 47), and it waits up to FULLSUITE_LOCK_WAIT=1500s for its turn. A 300s timeout would kill the hook mid-wait, which is a gate that did not run.",
   "hooks": {
     "Stop": [
       {
@@ -19,7 +19,7 @@
           {
             "type": "command",
             "command": "\"$CLAUDE_PROJECT_DIR/.claude/hooks/enforce-tests.sh\"",
-            "timeout": 300
+            "timeout": 1800
           }
         ]
       }
