@@ -90,7 +90,7 @@ describe("editor unassigned while a post is still with them", () => {
     stubUnassignedWithInFlight([row({ id: "out", state: "AWAITING_EDITOR" })]);
     draw();
     expect(await screen.findByTestId("editing-page")).toBeTruthy();
-    expect(await screen.findByTestId("editing-block")).toBeTruthy();
+    expect(await screen.findByTestId("editing-job-row")).toBeTruthy();
   });
 
   it("the job stays ACTIONABLE — 'Pull it back' is still there", async () => {
@@ -115,7 +115,7 @@ describe("editor unassigned while a post is still with them", () => {
   it("but NO submit surface: no send control and no raw-clips card", async () => {
     stubUnassignedWithInFlight([row({ id: "out", state: "AWAITING_EDITOR" })]);
     draw();
-    await screen.findByTestId("editing-block");
+    await screen.findByTestId("editing-job-row");
     expect(screen.queryByTestId("editing-submit")).toBeNull();
     expect(screen.queryByTestId("editing-submit-open")).toBeNull();
     expect(screen.queryByTestId("send-clips-to-editor")).toBeNull();
@@ -134,7 +134,7 @@ describe("editor unassigned while a post is still with them", () => {
   it("hides the ask when no org could assign — the route would only 409", async () => {
     stubUnassignedWithInFlight([row({ id: "out", state: "AWAITING_EDITOR" })], []);
     draw();
-    await screen.findByTestId("editing-block");
+    await screen.findByTestId("editing-job-row");
     await waitFor(() => {
       expect(screen.queryByTestId("editing-no-editor")).toBeNull();
     });

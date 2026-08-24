@@ -38,6 +38,23 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/editor/dashboard",
 }));
 
+// No seat preview in these cases. Stubbed rather than left to a real fetch:
+// the hook resolves asynchronously, and the guard deliberately WAITS on an
+// unresolved answer (bouncing on "we don't know yet" is the blank/bounce bug),
+// so an unstubbed hook would hold every one of these at the wait screen.
+vi.mock("@/lib/org/use-preview-role", async (orig) => {
+  const actual = (await orig()) as Record<string, unknown>;
+  return {
+    ...actual,
+    usePreviewRoleStatus: () => ({
+      previewing: false,
+      role: null,
+      status: "not-previewing" as const,
+      retry: vi.fn(),
+    }),
+  };
+});
+
 vi.mock("@/lib/admin/use-admin-impersonation", () => ({
   useAdminImpersonationStatus: () => hookState,
 }));

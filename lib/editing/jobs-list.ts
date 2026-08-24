@@ -1,0 +1,460 @@
+/**
+ * THE EDITING JOBS LIST — one vocabulary, two audiences.
+ *
+ * Owner, 2026-08-23, with a mock: *"this into the editor page on the creator
+ * side also add these things for the editor on their side too, but keep my ui
+ * style"*.
+ *
+ * ═══ WHY THIS FILE EXISTS AT ALL ═══════════════════════════════════════════
+ * The creator and the editor look at the SAME job and need OPPOSITE answers to
+ * one question: whose turn is it. The obvious build is two lists; that is also
+ * the defect this repo keeps shipping — a predicate written for one caller,
+ * later read by several, changed by somebody who could only see one. So there
+ * is ONE list, ONE sort, ONE badge table, and the VIEWER is an input.
+ *
+ * Pure: no React, no transport, no Prisma. Every label a human reads on either
+ * surface is decided here and is testable without a DOM.
+ *
+ * ═══ IT MINTS NO NEW STATE ═════════════════════════════════════════════════
+ * The state vocabulary is `CreatorEditingState` from
+ * `components/creator-editing/editing-queue-format.ts` and stays there. This
+ * file only re-voices it for the editor and adds the two things the mock has
+ * that the existing page did not:
+ *
+ *   1. "NEEDS YOU FIRST" as the DEFAULT ORDER. Not a date sort. It already had
+ *      the data: `CREATOR_EDITING_STATE_META[state].needsYou`. All that was
+ *      missing was reading it for the other side of the handshake too.
+ *   2. OVERDUE AND WAITING SAID IN PLAIN TIME ("start overdue 1d 5h"), so
+ *      nobody subtracts two dates to see what is late.
+ *
+ * ═══ THE MOCK'S BADGES, MAPPED ONTO REAL STATES ════════════════════════════
+ *   mock "assigned"        → AWAITING_EDITOR
+ *   mock "in progress"     → EDITOR_WORKING
+ *   mock "clock paused"    → EDITOR_WORKING + an OPEN EditBreak (lib/editor/breaks.ts).
+ *                            A SECOND badge, never a replacement: pausing is not
+ *                            a state of the footage machine and must not read
+ *                            like one.
+ *   mock "ready to review" → DELIVERED
+ *   mock "approved"        → IN_USE / EDITOR_FINISHED
+ *   mock "done" filter     → exactly `editingTab(state) === "DONE"`, the owner's
+ *                            2026-08-20 tab boundary, reused rather than
+ *                            re-decided.
+ *
+ * ⚠️ WHAT THE MOCK SHOWS THAT MAIN CANNOT SUPPORT, AND IS THEREFORE ABSENT:
+ * its row is a FOLDER of videos ("4 videos", "2/4 done"). `ScheduledPost` does
+ * carry a `batchGroupId` for exactly that, but NOTHING IN THIS CODEBASE WRITES
+ * OR READS IT — the column is unused, so every post is its own hand-off and a
+ * folder count would be a fiction. The progress bar here is therefore the
+ * ROUND TRIP of one job (sent, started, delivered, accepted), which is real
+ * data and reads the same way. Give `batchGroupId` a writer and this file gets
+ * a folder; inventing one now would be the dishonest status display the rest of
+ * the editing surface refuses to ship.
+ *
+ * ⚠️ NO EM DASHES in anything returned from this file. It is all user-facing.
+ */
+import {
+  CREATOR_EDITING_STATE_META,
+  editingTab,
+  type CreatorEditingState,
+} from "@/components/creator-editing/editing-queue-format";
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+/** Which side of the handshake is looking at the list. */
+export type JobViewer = "CREATOR" | "EDITOR";
+
+/**
+ * One job on the wire. BOTH routes return this shape, which is the only reason
+ * one component can draw both surfaces.
+ *
+ * Every field is derived from columns that already exist. Nothing here needs a
+ * migration, and this file is where you find out if that ever stops being true.
+ */
+export interface EditingJobRow {
+  readonly id: string;
+  readonly state: CreatorEditingState;
+  /**
+   * The other party, as this viewer sees them. Creator side: the campaign or
+   * brand the post belongs to. Editor side: the creator who sent it. The mock's
+   * "brand avatar + brand name" line, generalised so one row template serves
+   * both without a second copy.
+   */
+  readonly counterpartName: string | null;
+  readonly counterpartImage: string | null;
+  /** The row headline. Posts carry no title, so the description is it. */
+  readonly headline: string;
+  /** PostEditAsset rows of kind VIDEO. The mock's "N clips". */
+  readonly clipCount: number;
+  /** PostEditAsset rows of kind IMAGE or AUDIO. The mock's "N refs". */
+  readonly refCount: number;
+  /** When it left the creator. The mock's "submitted aug 17" chip. */
+  readonly submittedAt: string | null;
+  readonly editStartedAt: string | null;
+  readonly editorDeliveredAt: string | null;
+  /** `ScheduledPost.editClaimDueAt`. Null means no clock (lib/editor/deadlines.ts). */
+  readonly editClaimDueAt: string | null;
+  /** `ScheduledPost.editDeliveryDueAt`. Null means no clock. */
+  readonly editDeliveryDueAt: string | null;
+  /** An OPEN EditBreak. The mock's "clock paused". */
+  readonly paused: boolean;
+  /** Where the chevron goes. Different per surface, decided by the route. */
+  readonly href: string;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// WHOSE TURN IS IT
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * ⚠️ THIS IS NOT `!needsYou`. Three of the seven states need NOBODY on the
+ * editor's side: a job the creator has not sent yet is not the editor's
+ * problem, and a finished one is nobody's. Writing the inverse of the creator's
+ * flag would have put every finished job at the top of the editor's list under
+ * a heading that says it needs them.
+ */
+export function needsViewer(
+  state: CreatorEditingState,
+  viewer: JobViewer,
+): boolean {
+  if (viewer === "CREATOR") return CREATOR_EDITING_STATE_META[state].needsYou;
+  return (
+    state === "AWAITING_EDITOR" ||
+    state === "EDITOR_WORKING" ||
+    state === "REVISING"
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// PLAIN TIME
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * "1d 12h". Two units at most, largest first, rounded DOWN.
+ *
+ * Deliberately DIFFERENT from `elapsedLabel` next door, which says "3 days ago"
+ * about a fact in the past. This one measures a SPAN somebody is living
+ * through, which is why it keeps the second unit: "1d" and "1d 23h" are a day
+ * apart in how late you are, and the mock is right that the hours matter.
+ */
+export function durationLabel(ms: number): string {
+  const abs = Math.max(0, Math.floor(ms));
+  if (abs < MINUTE) return "just now";
+  if (abs < HOUR) return `${Math.floor(abs / MINUTE)}m`;
+  if (abs < DAY) {
+    const h = Math.floor(abs / HOUR);
+    const m = Math.floor((abs % HOUR) / MINUTE);
+    return m > 0 ? `${h}h ${m}m` : `${h}h`;
+  }
+  const d = Math.floor(abs / DAY);
+  const h = Math.floor((abs % DAY) / HOUR);
+  return h > 0 ? `${d}d ${h}h` : `${d}d`;
+}
+
+function since(ts: string | null | undefined, now: number): number | null {
+  if (!ts) return null;
+  const t = Date.parse(ts);
+  return Number.isNaN(t) ? null : now - t;
+}
+
+/** "aug 17" for the submitted chip. Fixed en-GB-ish short form, no locale drift. */
+const MONTHS = [
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+export function submittedLabel(ts: string | null | undefined): string | null {
+  if (!ts) return null;
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return null;
+  return `Sent ${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE LIVE STATE LINE
+// ═══════════════════════════════════════════════════════════════════════════
+
+export interface JobLiveState {
+  readonly text: string;
+  /** TRUE when a real deadline column is already in the past. */
+  readonly overdue: boolean;
+}
+
+/**
+ * The sentence the mock puts under the row, in plain time.
+ *
+ * ⚠️ IT ONLY EVER CLAIMS A DEADLINE THAT EXISTS. "start overdue" is printed
+ * from `editClaimDueAt` and "delivery overdue" from `editDeliveryDueAt`, both
+ * written by lib/editor/deadlines.ts. Rows predating those columns carry NULL,
+ * and a null clock says the neutral "waiting" line instead of inventing a
+ * lateness nothing measured.
+ */
+export function liveStateLine(
+  row: EditingJobRow,
+  viewer: JobViewer,
+  now: number = Date.now(),
+): JobLiveState | null {
+  const claimLate = since(row.editClaimDueAt, now);
+  const deliveryLate = since(row.editDeliveryDueAt, now);
+
+  switch (row.state) {
+    case "READY_TO_SEND":
+      return { text: "Not sent yet", overdue: false };
+
+    case "AWAITING_EDITOR": {
+      if (claimLate !== null && claimLate > 0) {
+        return { text: `Start overdue ${durationLabel(claimLate)}`, overdue: true };
+      }
+      const waited = since(row.submittedAt, now);
+      const who = viewer === "CREATOR" ? "Waiting for your editor" : "Waiting on you";
+      return waited === null
+        ? { text: who, overdue: false }
+        : { text: `${who} ${durationLabel(waited)}`, overdue: false };
+    }
+
+    case "EDITOR_WORKING":
+    case "REVISING": {
+      if (deliveryLate !== null && deliveryLate > 0) {
+        return {
+          text: `Delivery overdue ${durationLabel(deliveryLate)}`,
+          overdue: true,
+        };
+      }
+      const running = since(row.editStartedAt, now);
+      const head =
+        row.state === "REVISING"
+          ? viewer === "CREATOR"
+            ? "Back with your editor"
+            : "Back with you for changes"
+          : "Editing";
+      // No `editStartedAt` means the clock never started, so print the state
+      // without a span rather than "Editing for 0m", which reads as a stall.
+      const body = running === null ? head : `${head} for ${durationLabel(running)}`;
+      return { text: row.paused ? `${body} (paused)` : body, overdue: false };
+    }
+
+    case "DELIVERED": {
+      const back = since(row.editorDeliveredAt, now);
+      const head = viewer === "CREATOR" ? "Waiting on you" : "With the creator";
+      return back === null
+        ? { text: head, overdue: false }
+        : { text: `${head} ${durationLabel(back)}`, overdue: false };
+    }
+
+    case "IN_USE":
+    case "EDITOR_FINISHED":
+      return null;
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE BADGE
+// ═══════════════════════════════════════════════════════════════════════════
+
+export interface JobBadge {
+  readonly label: string;
+  /** A token-backed text colour class. Never a raw hue, never the accent blue. */
+  readonly tone: string;
+}
+
+/**
+ * The editor's voice for the SAME seven states. Separate table, not a rewrite
+ * of the creator's: "Sent to your editor" and "Assigned to you" are the same
+ * row, and each side has to read its own half of that sentence.
+ *
+ * ⚠️ NEVER --color-primary here. Spec §6 reserves the blue for the ONE action
+ * per view; a status marker that borrows it makes a row nobody can act on look
+ * like the row they can.
+ */
+const EDITOR_STATE_LABEL: Record<CreatorEditingState, string> = {
+  // The editor never sees this state today (their read is phase EDITING only),
+  // but the table stays total so a widened read cannot fall through to blank.
+  READY_TO_SEND: "Not sent yet",
+  AWAITING_EDITOR: "Assigned to you",
+  EDITOR_WORKING: "You are editing",
+  REVISING: "Back for changes",
+  DELIVERED: "Delivered",
+  IN_USE: "Approved",
+  EDITOR_FINISHED: "Finished",
+};
+
+export function jobBadge(
+  state: CreatorEditingState,
+  viewer: JobViewer,
+): JobBadge {
+  const meta = CREATOR_EDITING_STATE_META[state];
+  return {
+    label: viewer === "CREATOR" ? meta.label : EDITOR_STATE_LABEL[state],
+    tone: meta.tone,
+  };
+}
+
+/** The mock's "clock paused" pill. A SECOND badge, only while really paused. */
+export const PAUSED_BADGE_LABEL = "Clock paused";
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE ROW TINT
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * The mock tints rows by state: green = ready to review, amber = in flight,
+ * plain = the rest.
+ *
+ * ⚠️ COLOUR IS NEVER THE ONLY CARRIER. Every tinted row also gets a solid left
+ * rail (form) and the badge above says the state in words. Returned as a
+ * semantic key so the component picks the token and this file stays pure.
+ */
+export type JobTint = "review" | "active" | "none";
+
+export function jobTint(
+  row: EditingJobRow,
+  viewer: JobViewer,
+  now: number = Date.now(),
+): JobTint {
+  const live = liveStateLine(row, viewer, now);
+  if (live?.overdue) return "active";
+  if (needsViewer(row.state, viewer) && row.state !== "READY_TO_SEND") {
+    return viewer === "CREATOR" && row.state === "DELIVERED" ? "review" : "active";
+  }
+  if (row.state === "EDITOR_WORKING" || row.state === "REVISING") return "active";
+  return "none";
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// PROGRESS
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** The four real steps of one round trip. See the batchGroupId note at the top. */
+export const JOB_STEP_TOTAL = 4;
+
+export function jobProgress(state: CreatorEditingState): number {
+  switch (state) {
+    case "READY_TO_SEND":
+      return 0;
+    case "AWAITING_EDITOR":
+    case "REVISING":
+      return 1;
+    case "EDITOR_WORKING":
+      return 2;
+    case "DELIVERED":
+      return 3;
+    case "IN_USE":
+    case "EDITOR_FINISHED":
+      return JOB_STEP_TOTAL;
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// FILTER CHIPS
+// ═══════════════════════════════════════════════════════════════════════════
+
+export const JOB_FILTERS = ["ALL", "ACTIVE", "REVIEW", "DONE"] as const;
+export type JobFilter = (typeof JOB_FILTERS)[number];
+
+export const JOB_FILTER_LABEL: Record<JobFilter, string> = {
+  ALL: "All",
+  ACTIVE: "Active",
+  REVIEW: "Ready to review",
+  DONE: "Done",
+};
+
+/**
+ * ⚠️ ACTIVE and DONE ARE THE OWNER'S TWO TABS, NOT A FRESH OPINION. They
+ * delegate to `editingTab`, the 2026-08-20 boundary (the publish hold). The
+ * chips add "All" and the "Ready to review" shortcut on top; they do not
+ * re-decide what finished means, which is how a chip cannot disagree with the
+ * label printed on the row inside it.
+ */
+export function matchesFilter(
+  row: EditingJobRow,
+  filter: JobFilter,
+  viewer: JobViewer,
+): boolean {
+  switch (filter) {
+    case "ALL":
+      return true;
+    case "ACTIVE":
+      return editingTab(row.state) === "IN_PROGRESS";
+    case "DONE":
+      return editingTab(row.state) === "DONE";
+    case "REVIEW":
+      // "Ready to review" is DELIVERED, and it is the creator's move. On the
+      // editor's side the same row is the one they are waiting to hear about.
+      return row.state === "DELIVERED";
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SORT
+// ═══════════════════════════════════════════════════════════════════════════
+
+export const JOB_SORTS = ["NEEDS_YOU", "NEWEST", "OLDEST"] as const;
+export type JobSort = (typeof JOB_SORTS)[number];
+
+export const JOB_SORT_LABEL: Record<JobSort, string> = {
+  NEEDS_YOU: "Needs you first",
+  NEWEST: "Newest",
+  OLDEST: "Oldest",
+};
+
+/** The default, and the reason this surface exists rather than a date table. */
+export const DEFAULT_JOB_SORT: JobSort = "NEEDS_YOU";
+
+function submittedMs(row: EditingJobRow): number {
+  const t = row.submittedAt ? Date.parse(row.submittedAt) : NaN;
+  return Number.isNaN(t) ? 0 : t;
+}
+
+/**
+ * "Needs you first" is five bands, then oldest-waiting inside each band:
+ *
+ *   0  your move AND a real deadline is already blown
+ *   1  your move
+ *   2  their move AND a real deadline is already blown
+ *   3  their move, still in flight
+ *   4  finished, nobody owes anything
+ *
+ * ⚠️ BANDS 2 AND 4 ARE SEPARATE, AND THE FIRST DRAFT GOT IT WRONG. Folding
+ * "not your move" into one band put a job whose delivery was 7h overdue BELOW
+ * two jobs that finished last month, because the finished ones were older. A
+ * blown deadline the creator cannot fix is still the next thing they need to
+ * know about, and a job nobody owes anything on is the last.
+ *
+ * Oldest first WITHIN a band, on purpose. The point of the surface is that the
+ * thing rotting longest is at the top, which a newest-first tiebreak inverts.
+ *
+ * Returns a NEW array. Callers hand it React state.
+ */
+export function sortJobs(
+  rows: readonly EditingJobRow[],
+  sort: JobSort,
+  viewer: JobViewer,
+  now: number = Date.now(),
+): EditingJobRow[] {
+  const out = [...rows];
+  if (sort === "NEWEST") {
+    return out.sort((a, b) => submittedMs(b) - submittedMs(a));
+  }
+  if (sort === "OLDEST") {
+    return out.sort((a, b) => submittedMs(a) - submittedMs(b));
+  }
+  const band = (row: EditingJobRow): number => {
+    const overdue = liveStateLine(row, viewer, now)?.overdue === true;
+    if (needsViewer(row.state, viewer)) return overdue ? 0 : 1;
+    if (editingTab(row.state) === "DONE") return 4;
+    return overdue ? 2 : 3;
+  };
+  return out.sort((a, b) => {
+    const d = band(a) - band(b);
+    return d !== 0 ? d : submittedMs(a) - submittedMs(b);
+  });
+}
+
+/** How many rows are this viewer's move. Drives the header count. */
+export function countNeedsViewer(
+  rows: readonly EditingJobRow[],
+  viewer: JobViewer,
+): number {
+  return rows.reduce((n, r) => n + (needsViewer(r.state, viewer) ? 1 : 0), 0);
+}

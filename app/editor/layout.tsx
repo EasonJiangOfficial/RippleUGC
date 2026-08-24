@@ -37,6 +37,7 @@ import { useSession } from "next-auth/react";
 import { usePathname, useRouter } from "next/navigation";
 import {
   LayoutDashboard,
+  ListChecks,
   UserCog,
   FolderOpen,
   Video,
@@ -46,6 +47,11 @@ import {
   VerifyingAccessScreen,
 } from "@/components/access/ImpersonationGuardStates";
 import { useAdminImpersonationStatus } from "@/lib/admin/use-admin-impersonation";
+import {
+  usePreviewRoleStatus,
+  isPreviewingRole,
+} from "@/lib/org/use-preview-role";
+import { EDITOR_STAFF_ROLES } from "@/lib/editor/session";
 import {
   WorkspaceShell,
   type WorkspaceAssigneeNavConfig,
@@ -61,6 +67,9 @@ const EDITOR_ONBOARDING = "/editor/onboarding";
 
 const EDITOR_NAV = [
   { name: "Dashboard", href: EDITOR_HOME, icon: LayoutDashboard },
+  // The editor's half of the shared editing jobs list (owner, 2026-08-23). It
+  // sits second because it is the work, and the dashboard is the report.
+  { name: "Jobs", href: "/editor/jobs", icon: ListChecks },
   // Org content the editor maintains for the org that employs them (owner
   // directive 2026-08-19) — the SAME library and builder the leader uses.
   { name: "Resources", href: "/editor/resources", icon: FolderOpen },
@@ -77,6 +86,14 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
   const isEditor = sessionIsEditor(user);
   const isHeadEditor = sessionIsHeadEditor(user);
   const confirmedImpersonating = adminActAs === "impersonating";
+  // An org owner previewing one of their EDITOR/HEAD_EDITOR seats carries no
+  // editor JWT claim and is not an admin acting-as, so without this they were
+  // bounced to /dashboard the instant middleware let them in. Same three-valued
+  // discipline as the act-as check: admit only on a CONFIRMED preview, and
+  // never bounce while the answer is loading or errored.
+  const previewRole = usePreviewRoleStatus();
+  const previewingEditorSeat = isPreviewingRole(previewRole, EDITOR_STAFF_ROLES);
+  const previewUndecided = previewRole.status === "loading";
   const navItems = useMemo(
     () => [
       ...EDITOR_NAV,
@@ -104,6 +121,8 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
   );
 
   useEffect(() => {
+    // The previewing OWNER is not the editor being onboarded — never send them
+    // to the editor onboarding brief.
     if (status !== "authenticated" || !isEditor) return;
     let cancelled = false;
     (async () => {
@@ -139,16 +158,30 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
     // Session-carried access needs no act-as check.
     if (isEditor) return;
 
+    // A confirmed seat preview is access. An undecided one is UNKNOWN — same
+    // rule as the act-as check below: never bounce on an unresolved answer.
+    if (previewingEditorSeat || previewUndecided) return;
+
     // Redirect ONLY on a CONFIRMED not-impersonating result. "loading" and
     // terminal "error" leave the act-as state UNKNOWN — bouncing there is the
     // blank/bounce bug, so we wait / show a card instead.
     if (adminActAs !== "not-impersonating") return;
 
     router.replace("/dashboard");
-  }, [status, isEditor, router, adminActAs]);
+  }, [
+    status,
+    isEditor,
+    router,
+    adminActAs,
+    previewingEditorSeat,
+    previewUndecided,
+  ]);
 
   // Access confirmed — render the workspace.
-  if (status === "authenticated" && (isEditor || confirmedImpersonating)) {
+  if (
+    status === "authenticated" &&
+    (isEditor || confirmedImpersonating || previewingEditorSeat)
+  ) {
     return (
       <WorkspaceShell
         roleLabel={isHeadEditor ? "Head editor" : "Editor"}
@@ -173,7 +206,13 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
   // Terminal act-as error for a non-editor session mid-check (no
   // session-carried access): show a Retry card instead of blanking/bouncing.
   // NO redirect.
-  if (status === "authenticated" && !isEditor && adminActAs === "error") {
+  if (
+    status === "authenticated" &&
+    !isEditor &&
+    !previewingEditorSeat &&
+    !previewUndecided &&
+    adminActAs === "error"
+  ) {
     return <AccessCheckFailedCard onRetry={retryAdminActAs} />;
   }
 

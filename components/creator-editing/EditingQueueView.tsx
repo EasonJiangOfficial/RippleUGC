@@ -51,18 +51,14 @@ import { SendClipsAccessProvider } from "@/components/posts/SendClipsAccess";
 import { useToast } from "@/lib/toast-context";
 import type { EditingQueueRow } from "@/app/api/creator/editing-queue/route";
 import {
-  CREATOR_EDITING_STATE_META,
-  EDITING_TABS,
-  EDITING_TAB_LABEL,
   WITHDRAW_DONE,
   WITHDRAW_LABEL,
   canWithdraw,
-  editingTab,
   rowLabel,
   stateNote,
-  type CreatorEditingState,
-  type EditingTab,
 } from "@/components/creator-editing/editing-queue-format";
+import { EditingJobsList } from "@/components/editing/EditingJobsList";
+import type { EditingJobRow } from "@/lib/editing/jobs-list";
 import { useImpersonationStatus } from "@/lib/community/use-impersonation";
 
 interface QueuePayload {
@@ -81,116 +77,6 @@ const EMPTY: QueuePayload = {
   orgs: [],
   rows: [],
 };
-
-/**
- * The headings, and which states file under each.
- *
- * No section carries a tab of its own. Which tab a block appears under is
- * derived from the state ON THE ROW by `editingTab`, so a section cannot end up
- * under a tab its own rows disagree with.
- */
-const SECTIONS: ReadonlyArray<{
-  readonly key: string;
-  readonly heading: (n: number) => string;
-  readonly blurb: string;
-  readonly states: readonly CreatorEditingState[];
-  readonly attention?: boolean;
-}> = [
-  {
-    key: "waiting-on-you",
-    heading: (n) => `Waiting on you (${n})`,
-    blurb:
-      "These posts will not publish until you pick a video. Use the edited cut, ask for changes, or keep the one you filmed.",
-    states: ["DELIVERED"],
-    attention: true,
-  },
-  {
-    key: "ready-to-send",
-    heading: (n) => `Ready to send (${n})`,
-    blurb:
-      "Your clips are attached and nothing has left yet. Send them when you are happy with what is in there.",
-    states: ["READY_TO_SEND"],
-    attention: true,
-  },
-  {
-    key: "with-your-editor",
-    heading: (n) => `With your editor (${n})`,
-    blurb:
-      "Ripple holds these posts until the finished video is back, so your raw clips never publish by accident.",
-    states: ["AWAITING_EDITOR", "EDITOR_WORKING", "REVISING"],
-  },
-  {
-    key: "finished",
-    heading: (n) => `Finished (${n})`,
-    // Covers BOTH done states, so it cannot claim a cut is queued to publish
-    // on a row that already published (or was cancelled) months ago.
-    blurb: "Your editor is done with these and nothing is waiting on you.",
-    states: ["IN_USE", "EDITOR_FINISHED"],
-  },
-];
-
-function TabBar({
-  active,
-  counts,
-  onPick,
-}: {
-  active: EditingTab;
-  counts: Record<EditingTab, number>;
-  onPick: (tab: EditingTab) => void;
-}) {
-  return (
-    <div
-      role="tablist"
-      aria-label="Editing jobs"
-      data-testid="editing-tabs"
-      className="mt-6 inline-flex rounded-md border border-themed bg-[var(--surface)] p-0.5"
-    >
-      {EDITING_TABS.map((tab) => {
-        const on = tab === active;
-        return (
-          <button
-            key={tab}
-            type="button"
-            role="tab"
-            aria-selected={on}
-            data-testid={`editing-tab-${tab}`}
-            onClick={() => onPick(tab)}
-            className={[
-              "min-h-11 rounded-md px-3 text-control font-medium sm:min-h-8",
-              "transition-colors duration-state ease-state",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
-              on
-                ? "bg-[var(--surface-secondary)] text-themed shadow-[inset_0_0_0_1px_var(--glass-border)]"
-                : "text-themed-muted hover:text-themed",
-            ].join(" ")}
-          >
-            {EDITING_TAB_LABEL[tab]} ({counts[tab]})
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-/**
- * The status marker, ported from V2 unchanged in form: a 7px square in the
- * state's tone plus a micro-caps mono label. No filled pill. Colour is a token
- * so it survives both themes, and the label carries the meaning on its own so
- * nothing is said by colour alone.
- */
-function StateMarker({ state }: { state: CreatorEditingState }) {
-  const meta = CREATOR_EDITING_STATE_META[state];
-  return (
-    <div className="flex items-center gap-2" data-testid="editing-state">
-      <div className={`h-[7px] w-[7px] shrink-0 bg-current ${meta.tone}`} />
-      <span
-        className={`font-mono text-[11px] uppercase tracking-wide ${meta.tone}`}
-      >
-        {meta.label}
-      </span>
-    </div>
-  );
-}
 
 function WithdrawButton({
   postId,
@@ -237,92 +123,113 @@ function WithdrawButton({
   );
 }
 
-function Block({
+/**
+ * What this creator can DO to a row, drawn under it by `EditingJobsList`.
+ *
+ * The list itself owns no actions and knows nothing about deliveries, sends or
+ * withdrawals: it takes a render slot, and this is what the creator side puts
+ * in it. The editor side puts nothing in it today, which is the whole reason
+ * the slot exists instead of a `viewer === "CREATOR"` branch inside the list.
+ *
+ * Every control here is the SAME one the planner mounts. No second accept path
+ * and no second send path, exactly as before.
+ */
+function RowActions({
   row,
-  attention,
   impersonating,
   onChanged,
 }: {
   row: EditingQueueRow;
-  attention?: boolean;
   impersonating: boolean;
   onChanged: () => void;
 }) {
-  const meta = [row.campaignName, row.editorName]
-    .filter((v): v is string => Boolean(v))
-    .join(" · ");
+  if (impersonating) {
+    // Only worth saying on a row that WOULD have offered a choice. On every
+    // other row it was a notice about nothing.
+    if (row.state !== "DELIVERED" && row.state !== "READY_TO_SEND") return null;
+    return (
+      <p
+        className="text-label leading-relaxed text-themed-dim"
+        data-testid="editing-impersonation-notice"
+      >
+        You are viewing this account read only, so the choice has to be made by
+        the creator.
+      </p>
+    );
+  }
+
+  // The list row already prints the state, who has it and how long they have
+  // had it. `stateNote` is only worth repeating on the two rows that ASK the
+  // creator for something, where the sentence explains the choice: on every
+  // other row it restated the line directly above it.
+  const explains = row.state === "DELIVERED" || row.state === "READY_TO_SEND";
 
   return (
-    <li
-      data-testid="editing-block"
-      data-post-id={row.id}
-      data-state={row.state}
-      className={[
-        "rounded-xl border border-themed bg-[var(--surface)] p-4",
-        // The attention edge restates the "Waiting on you" heading above it, so
-        // no meaning is carried by colour alone.
-        attention ? "shadow-[inset_2px_0_0_var(--color-warning)]" : "",
-      ].join(" ")}
-    >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <StateMarker state={row.state} />
-        <Link
-          href={`/posts/${row.id}`}
-          data-testid="editing-block-post-link"
-          className="shrink-0 text-label font-medium text-[var(--link)] hover:underline"
-        >
-          Open the post
-        </Link>
-      </div>
-
-      <p className="mt-2 text-body-sm font-medium text-themed">{rowLabel(row)}</p>
-      <p className="mt-1 text-caption leading-relaxed text-themed-muted">
-        {stateNote(row.state, row)}
-      </p>
-      {meta ? (
-        <p className="text-mono-data mt-1.5 text-themed-dim">{meta}</p>
-      ) : null}
-
-      {impersonating ? (
-        <p
-          className="mt-3 text-label leading-relaxed text-themed-dim"
-          data-testid="editing-impersonation-notice"
-        >
-          You are viewing this account read only, so the choice has to be made
-          by the creator.
+    <>
+      {explains ? (
+        <p className="text-caption leading-relaxed text-themed-muted">
+          {stateNote(row.state, row)}
         </p>
-      ) : (
-        <>
-          {row.state === "DELIVERED" ? (
-            <EditorDeliveryCard
-              postId={row.id}
-              editedVideo={row.editedVideo}
-              editedVideoUrl={row.editedVideoUrl}
-              currentVideoId={row.videoId}
-              onUsed={onChanged}
-              onDismissed={onChanged}
-              onRevisionRequested={onChanged}
-            />
-          ) : null}
-          {row.state === "READY_TO_SEND" ? (
-            <div className="mt-1">
-              <SendClipsToEditorButton
-                postId={row.id}
-                status={row.status}
-                creativePhase="FILMING"
-                hasVideo={Boolean(row.videoId)}
-                size="panel"
-                onUpdated={onChanged}
-              />
-            </div>
-          ) : null}
-          {canWithdraw(row.state) ? (
-            <WithdrawButton postId={row.id} onDone={onChanged} />
-          ) : null}
-        </>
-      )}
-    </li>
+      ) : null}
+      {row.state === "DELIVERED" ? (
+        <EditorDeliveryCard
+          postId={row.id}
+          editedVideo={row.editedVideo}
+          editedVideoUrl={row.editedVideoUrl}
+          currentVideoId={row.videoId}
+          onUsed={onChanged}
+          onDismissed={onChanged}
+          onRevisionRequested={onChanged}
+        />
+      ) : null}
+      {row.state === "READY_TO_SEND" ? (
+        <div className="mt-1">
+          <SendClipsToEditorButton
+            postId={row.id}
+            status={row.status}
+            creativePhase="FILMING"
+            hasVideo={Boolean(row.videoId)}
+            size="panel"
+            onUpdated={onChanged}
+          />
+        </div>
+      ) : null}
+      {canWithdraw(row.state) ? (
+        <WithdrawButton postId={row.id} onDone={onChanged} />
+      ) : null}
+    </>
   );
+}
+
+/**
+ * The wire row this page already fetched, as the shared jobs list reads it.
+ *
+ * ⚠️ ONE MAPPING, HERE. The editor's route builds the same shape from its own
+ * columns. Neither side may add a field the other cannot fill, which is what
+ * keeps `EditingJobsList` a single component rather than two that drift.
+ */
+function toJobRow(row: EditingQueueRow): EditingJobRow {
+  return {
+    id: row.id,
+    state: row.state,
+    // The BRAND is the counterpart a creator recognises. Their editor is named
+    // in the sentence under the row, so falling back to the editor keeps a
+    // campaign-less draft from rendering an anonymous avatar.
+    counterpartName: row.campaignName ?? row.editorName,
+    counterpartImage: row.campaignLogo,
+    headline: rowLabel(row),
+    clipCount: row.clipCount,
+    refCount: row.refCount,
+    // A job that has not started has no hand-off stamp, so the schedule date is
+    // the only honest "when did this appear" the row has.
+    submittedAt: row.editStartedAt ?? row.scheduledAt,
+    editStartedAt: row.editStartedAt,
+    editorDeliveredAt: row.editorDeliveredAt,
+    editClaimDueAt: row.editClaimDueAt,
+    editDeliveryDueAt: row.editDeliveryDueAt,
+    paused: row.paused,
+    href: `/posts/${row.id}`,
+  };
 }
 
 /**
@@ -624,8 +531,6 @@ export function EditingQueueView() {
   const { impersonating } = useImpersonationStatus();
   const [data, setData] = useState<QueuePayload>(EMPTY);
   const [loaded, setLoaded] = useState(false);
-  /** `null` until the creator picks one, so the default can follow the counts. */
-  const [tab, setTab] = useState<EditingTab | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -650,13 +555,9 @@ export function EditingQueueView() {
 
   const { rows, editorName } = data;
   const who = editorName ?? "your editor";
-  const counts: Record<EditingTab, number> = { IN_PROGRESS: 0, DONE: 0 };
-  for (const row of rows) counts[editingTab(row.state)] += 1;
-  // The landing tab follows the work, not a constant: a creator whose jobs are
-  // all finished would otherwise open an empty "In progress" tab and read it as
-  // "my page is broken" while the rows sit one click away.
-  const activeTab: EditingTab =
-    tab ?? (counts.IN_PROGRESS === 0 && counts.DONE > 0 ? "DONE" : "IN_PROGRESS");
+  // The landing view is no longer a tab that can be empty while the work sits
+  // one click away: the list opens on ALL, ordered by whose turn it is.
+  const jobs = rows.map(toJobRow);
 
   return (
     <SendClipsAccessProvider>
@@ -708,57 +609,25 @@ export function EditingQueueView() {
         ) : null}
 
         {rows.length > 0 ? (
-          <TabBar active={activeTab} counts={counts} onPick={setTab} />
-        ) : null}
-
-        {rows.length > 0 && counts[activeTab] === 0 ? (
-          <p
-            data-testid="editing-tab-empty"
-            className="mt-6 rounded-xl border border-themed bg-[var(--surface)] p-6 text-caption leading-relaxed text-themed-muted"
-          >
-            {activeTab === "DONE"
-              ? "No finished jobs yet. A job lands here once your editor is done with it."
-              : "Nothing is in progress. Everything you sent has come back and is on its post."}
-          </p>
-        ) : null}
-
-        {SECTIONS.map((section) => {
-          // Filtered per ROW, not per section: the tab is derived from the
-          // state on the row itself, so a section can never show up under a tab
-          // its rows do not belong to, and adding a state to a section cannot
-          // silently drag it across the boundary.
-          const items = rows.filter(
-            (r) =>
-              section.states.includes(r.state) &&
-              editingTab(r.state) === activeTab,
-          );
-          if (items.length === 0) return null;
-          return (
-            <section
-              key={section.key}
-              className="mt-8"
-              data-testid={`editing-${section.key}`}
-            >
-              <h2 className="text-body-sm font-medium text-themed">
-                {section.heading(items.length)}
-              </h2>
-              <p className="mt-1 max-w-prose text-caption leading-relaxed text-themed-muted">
-                {section.blurb}
-              </p>
-              <ul className="mt-3 space-y-3">
-                {items.map((row) => (
-                  <Block
-                    key={row.id}
+          <div className="mt-8">
+            <EditingJobsList
+              viewer="CREATOR"
+              rows={jobs}
+              emptyTitle="Nothing is with your editor right now"
+              emptyBody="Send your clips above and every job shows up here."
+              renderRowActions={(job) => {
+                const row = rows.find((r) => r.id === job.id);
+                return row ? (
+                  <RowActions
                     row={row}
-                    attention={section.attention}
                     impersonating={impersonating}
                     onChanged={() => void load()}
                   />
-                ))}
-              </ul>
-            </section>
-          );
-        })}
+                ) : null;
+              }}
+            />
+          </div>
+        ) : null}
       </div>
     </SendClipsAccessProvider>
   );

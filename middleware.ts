@@ -18,6 +18,10 @@ import {
   type AccountHomeUser,
 } from "@/lib/account-home";
 import { relativizeInternalCallback } from "@/lib/safe-redirect";
+import {
+  PREVIEW_ROLE_COOKIE,
+  verifyPreviewRoleToken,
+} from "@/lib/org/preview-role-cookie";
 
 /**
  * In-memory sliding window rate limiter for Edge runtime.
@@ -387,6 +391,41 @@ export async function middleware(req: NextRequest) {
       req.cookies.get(ADMIN_IMPERSONATION_COOKIE)?.value,
     )) !== null;
 
+  // ── "Preview as a team-member role": the previewed SEAT'S SURFACE ──────────
+  // An org owner previewing an EDITOR/HEAD_EDITOR/VA seat has to be able to
+  // OPEN that seat's workspace — a VA works at /va, an editor at /editor, and
+  // neither is reachable from the leader dashboard. Without this exemption the
+  // "Non-<role> reaching the <role> surface" branches below bounce the owner
+  // straight back to /dashboard, which is exactly why "view as" read as broken:
+  // the preview started, the banner appeared, and the page never loaded.
+  //
+  // VERIFIED, NOT MERELY PRESENT — same rule as `adminActingAs` above and for
+  // the same reason: this is an AUTHORIZATION input, so a cookie a logged-in
+  // staff seat could mint with `document.cookie = "rc_preview_role=x"` must
+  // exempt NOTHING. `verifyPreviewRoleToken` checks the HS256 signature AND the
+  // `rippleugc:preview-role` audience (so a View-as / admin / student-view
+  // token replayed under this name fails), returns null on an absent value, and
+  // never throws. Edge-safe: lib/org/preview-role-cookie.ts imports jose only.
+  //
+  // This is the COARSE gate only. It proves the cookie is ours and names the
+  // seat role; it proves nothing about WHO holds it. The rest of the trust chain
+  // — the viewer still owns that org, the audit row is still live, the target
+  // still holds that exact non-owner seat, and the scope is pinned to that ONE
+  // org — runs server-side on every request in lib/org/preview-role-session.ts
+  // (`resolveLivePreviewRole`), which requireEditor()/requireVa() call. Edge has
+  // no Prisma, so it cannot run here.
+  //
+  // Writes stay blocked throughout: the non-GET wall
+  // (lib/community/mutation-guard.ts) already refuses every mutating /api
+  // request while this cookie is present.
+  const previewRoleClaim = await verifyPreviewRoleToken(
+    req.cookies.get(PREVIEW_ROLE_COOKIE)?.value,
+  );
+  const previewingEditorSeat =
+    previewRoleClaim?.role === "EDITOR" ||
+    previewRoleClaim?.role === "HEAD_EDITOR";
+  const previewingVaSeat = previewRoleClaim?.role === "VA";
+
   // ── Editor route protection ─────────────────────────────────────────────────
   // Video-EDITOR staff accounts (a BrandTeamMember with role="EDITOR") see ONLY
   // the editor dashboard. Identity is derived from the JWT's `teamMemberships`
@@ -454,8 +493,9 @@ export async function middleware(req: NextRequest) {
         return NextResponse.redirect(new URL("/editor", req.url));
       }
     } else if (isEditorPage || isEditorApi) {
-      // Non-editor reaching the editor surface.
-      if (!adminActingAs) {
+      // Non-editor reaching the editor surface. An owner previewing an editor
+      // seat (verified above) is admitted here — that IS the feature.
+      if (!adminActingAs && !previewingEditorSeat) {
         if (!token) {
           if (isEditorPage) {
             const loginUrl = new URL("/login", req.url);
@@ -533,8 +573,9 @@ export async function middleware(req: NextRequest) {
         return NextResponse.redirect(new URL("/va", req.url));
       }
     } else if (!isPublicCalendarFeed && (isVaPage || isVaApi)) {
-      // Non-VA reaching the VA surface.
-      if (!adminActingAs) {
+      // Non-VA reaching the VA surface. An owner previewing a VA seat (verified
+      // above) is admitted here — that IS the feature.
+      if (!adminActingAs && !previewingVaSeat) {
         if (!token) {
           if (isVaPage) {
             const loginUrl = new URL("/login", req.url);

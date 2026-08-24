@@ -68,6 +68,13 @@ const post = (over: Record<string, unknown>) => ({
   editedVideo: null,
   editRevisionCount: 0,
   _count: { editAssets: 0 },
+  // The jobs-list columns. Present on every fixture because they are present
+  // on every real read: a fixture that omits a selected relation is the reason
+  // this file stopped modelling the query it is meant to pin.
+  editClaimDueAt: null,
+  editDeliveryDueAt: null,
+  editAssets: [],
+  editBreaks: [],
   ...over,
 });
 

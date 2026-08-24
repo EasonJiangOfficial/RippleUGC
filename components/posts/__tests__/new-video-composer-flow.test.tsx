@@ -250,6 +250,13 @@ describe("the campaign is the FIRST step on both paths", () => {
     await user.click(screen.getByRole("radio", { name: /Northbound Coffee/ }));
     await user.click(continueButton());
 
+    // ⛳ THE REFERENCE STEP SITS BETWEEN THEM SINCE 2026-08-23 — owner: *"the
+    // posting flow needs the assign refernce video step before the caption and
+    // hashtags step"*, *"for the single psoting flow it should be after the
+    // campaign selector step"*. It is optional, so Continue is live.
+    expect(stepHeading()).toBe("Start from a reference");
+    await user.click(continueButton());
+
     expect(stepHeading()).toBe("Add your video");
     expect(screen.getByText("Choose a video file")).toBeTruthy();
   });
@@ -330,7 +337,9 @@ describe("neither the one-campaign nor the no-campaign creator is trapped", () =
       />,
     );
 
-    await waitFor(() => expect(stepHeading()).toBe("Add your video"));
+    // Dropping the campaign step leaves `reference` as the new first step, so
+    // that is where the snap-back lands.
+    await waitFor(() => expect(stepHeading()).toBe("Start from a reference"));
     expect(screen.queryByRole("button", { name: "Schedule it" })).toBeNull();
   });
 });
@@ -519,6 +528,7 @@ describe("the draft row is minted with a campaign now that one is always chosen 
     renderComposer(TWO);
     await choosePath(user, "Post");
     await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
+    await user.click(continueButton()); // → reference
     await user.click(continueButton()); // → video
 
     const input = document.querySelector(

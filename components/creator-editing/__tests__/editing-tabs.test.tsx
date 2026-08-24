@@ -1,16 +1,22 @@
 // @vitest-environment jsdom
 /**
- * The two tabs on `/editing`.
+ * The filter chips on `/editing`.
  *
+ * ═══ THESE ARE THE OWNER'S TWO TABS, WIDENED, NOT REPLACED ═════════════════
  * Owner, 2026-08-20: *"there should be a tab for in progress jobs vs done
- * jobs"*. The boundary is the publish hold (see `editingTab`), so these pin
- * WHICH rows land under each heading rather than re-testing the pure function:
- * a job out at the editor is In progress, a job whose cut the creator accepted
- * is Done, and a creator with an editor and no jobs still gets the empty state
- * instead of a bare page with two empty tabs.
+ * jobs"*. Owner, 2026-08-23, with a mock: filter chips reading all / active /
+ * ready to review / done, and a "needs you first" default order.
+ *
+ * The second directive CONTAINS the first: `ACTIVE` and `DONE` delegate to
+ * `editingTab`, the SAME publish-hold boundary the tabs used, so the two rules
+ * cannot disagree. These cases therefore still pin exactly what the tab cases
+ * pinned — a job out at the editor is active, an accepted cut is done, a
+ * DELIVERED cut stays ACTIVE because the post is still held, and a creator with
+ * an editor and no jobs gets the empty state rather than a bare page — plus the
+ * two things the chips added.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { EditingQueueView } from "@/components/creator-editing/EditingQueueView";
 import { ToastProvider } from "@/lib/toast-context";
@@ -37,12 +43,18 @@ const row = (over: Record<string, unknown>) => ({
   description: "A video",
   scheduledAt: "2026-09-01T10:00:00.000Z",
   campaignName: null,
+  campaignLogo: null,
   editorName: "Sam",
   editorState: "NOT_STARTED",
   editRevisionCount: 0,
   editAssetCount: 0,
+  clipCount: 0,
+  refCount: 0,
   editStartedAt: null,
   editorDeliveredAt: null,
+  editClaimDueAt: null,
+  editDeliveryDueAt: null,
+  paused: false,
   videoId: "raw",
   editedVideo: null,
   editedVideoUrl: null,
@@ -72,26 +84,30 @@ const draw = () =>
     </ToastProvider>,
   );
 
+const ids = () =>
+  screen
+    .queryAllByTestId("editing-job-row")
+    .map((el) => el.getAttribute("data-post-id"));
+
 beforeEach(() => vi.clearAllMocks());
 afterEach(() => vi.unstubAllGlobals());
 
-describe("/editing tabs", () => {
-  it("files a post out at the editor under In progress, not Done", async () => {
+describe("/editing filter chips", () => {
+  it("files a post out at the editor under Active, not Done", async () => {
     stubQueue([row({ id: "out", state: "AWAITING_EDITOR" })]);
     draw();
 
-    const inProgress = await screen.findByTestId("editing-tab-IN_PROGRESS");
-    expect(inProgress).toHaveAttribute("aria-selected", "true");
-    expect(inProgress).toHaveTextContent("In progress (1)");
-    expect(screen.getByTestId("editing-tab-DONE")).toHaveTextContent("Done (0)");
-    expect(screen.getByTestId("editing-block")).toHaveAttribute(
-      "data-post-id",
-      "out",
+    expect(
+      await screen.findByTestId("editing-jobs-filter-ACTIVE"),
+    ).toHaveTextContent("Active1");
+    expect(screen.getByTestId("editing-jobs-filter-DONE")).toHaveTextContent(
+      "Done0",
     );
+    expect(ids()).toEqual(["out"]);
 
-    await userEvent.click(screen.getByTestId("editing-tab-DONE"));
-    expect(screen.queryByTestId("editing-block")).toBeNull();
-    expect(screen.getByTestId("editing-tab-empty")).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("editing-jobs-filter-DONE"));
+    expect(screen.queryByTestId("editing-job-row")).toBeNull();
+    expect(screen.getByTestId("editing-jobs-filter-empty")).toBeInTheDocument();
   });
 
   it("files a delivered-and-accepted post under Done", async () => {
@@ -100,37 +116,78 @@ describe("/editing tabs", () => {
     ]);
     draw();
 
-    // Nothing is in progress, so the page opens on the tab that has the work.
-    const done = await screen.findByTestId("editing-tab-DONE");
-    expect(done).toHaveAttribute("aria-selected", "true");
-    expect(done).toHaveTextContent("Done (1)");
-    const finished = screen.getByTestId("editing-finished");
-    expect(within(finished).getByTestId("editing-block")).toHaveAttribute(
-      "data-post-id",
-      "done",
+    expect(await screen.findByTestId("editing-jobs-filter-DONE")).toHaveTextContent(
+      "Done1",
     );
+    expect(screen.getByTestId("editing-jobs-filter-ACTIVE")).toHaveTextContent(
+      "Active0",
+    );
+    // The list opens on ALL, so a finished job is on screen without a click.
+    // That is the fix for the old landing-tab guess, not a loss of the
+    // boundary: the Done chip above still counts it and Active still does not.
+    expect(ids()).toEqual(["done"]);
 
-    await userEvent.click(screen.getByTestId("editing-tab-IN_PROGRESS"));
-    expect(screen.queryByTestId("editing-finished")).toBeNull();
+    await userEvent.click(screen.getByTestId("editing-jobs-filter-ACTIVE"));
+    expect(screen.queryByTestId("editing-job-row")).toBeNull();
   });
 
-  it("keeps a delivered cut In progress, because the post is still held", async () => {
+  it("keeps a delivered cut Active, because the post is still held", async () => {
     stubQueue([row({ id: "back", state: "DELIVERED", editedVideoId: "cut" })]);
     draw();
 
     await waitFor(() =>
-      expect(screen.getByTestId("editing-tab-IN_PROGRESS")).toHaveTextContent(
-        "In progress (1)",
+      expect(screen.getByTestId("editing-jobs-filter-ACTIVE")).toHaveTextContent(
+        "Active1",
       ),
     );
-    expect(screen.getByTestId("editing-waiting-on-you")).toBeInTheDocument();
+    // And it is ALSO the "ready to review" shortcut, the one chip that is not
+    // one of the two original tabs.
+    expect(screen.getByTestId("editing-jobs-filter-REVIEW")).toHaveTextContent(
+      "Ready to review1",
+    );
+    expect(screen.getByTestId("editing-job-row")).toHaveAttribute(
+      "data-needs-viewer",
+      "true",
+    );
   });
 
-  it("shows the empty state, and no tabs, when a creator has no jobs", async () => {
+  it("shows the empty state, and no chips, when a creator has no jobs", async () => {
     stubQueue([]);
     draw();
 
     expect(await screen.findByTestId("editing-empty")).toBeInTheDocument();
-    expect(screen.queryByTestId("editing-tabs")).toBeNull();
+    expect(screen.queryByTestId("editing-jobs-filters")).toBeNull();
+  });
+
+  it("puts the job that needs the creator first, whatever the dates say", async () => {
+    // The NEWEST row needs nobody; the OLDEST needs the creator. A date sort
+    // buries the one thing this page exists to surface, which is why the
+    // default order is "needs you first".
+    stubQueue([
+      row({
+        id: "newest-idle",
+        state: "EDITOR_WORKING",
+        scheduledAt: "2026-09-30T10:00:00.000Z",
+      }),
+      row({
+        id: "oldest-yours",
+        state: "DELIVERED",
+        editedVideoId: "cut",
+        scheduledAt: "2026-01-01T10:00:00.000Z",
+      }),
+    ]);
+    draw();
+
+    await screen.findByTestId("editing-jobs");
+    expect(ids()).toEqual(["oldest-yours", "newest-idle"]);
+    expect(screen.getByTestId("editing-jobs-summary")).toHaveTextContent(
+      "1 of 2 jobs is waiting on you.",
+    );
+
+    await userEvent.selectOptions(
+      screen.getByTestId("editing-jobs-sort"),
+      "NEWEST",
+    );
+    expect(ids()).toEqual(["newest-idle", "oldest-yours"]);
   });
 });

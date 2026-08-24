@@ -21,6 +21,7 @@
  * swallows API errors when unchecked.
  */
 import { prisma } from "@/lib/prisma";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 import { enqueueEmail, normaliseEmail } from "@/lib/email/outbox";
 import { sendEmailNow } from "@/lib/email/direct-send";
 import {
@@ -136,7 +137,10 @@ function renderTokenExpiryHtml(accounts: ExpiringAccount[]): string {
     )
     .join("");
 
-  const url = `${appUrl()}/accounts`;
+  // The standalone /accounts route was deleted in the Auto Poster redesign
+  // (D5) — the surface is a modal now. A bare "/accounts" here is a 404 in a
+  // real outgoing email. See lib/accounts-surface.ts.
+  const url = `${appUrl()}${ACCOUNTS_SURFACE_PATH}`;
 
   return emailShell(
     `${emailEyebrow()}

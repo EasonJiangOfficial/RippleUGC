@@ -2841,11 +2841,16 @@ export function NewVideoComposer({
         </p>
         {/* Owner 2026-08-03: "there's no step for me to upload the video... I
             think that's a bug." Resolved as NOT a bug — the Plan flow plans
-            first and films later by design (`reference` only ever appears in
-            PLAN_TAIL, never POST_TAIL) — but the absence read as broken with
-            no copy to say otherwise. This is the one line that makes it read
-            as intentional. */}
-        {step === "reference" && !batch && (
+            first and films later by design — but the absence read as broken
+            with no copy to say otherwise. This is the one line that makes it
+            read as intentional.
+
+            ⚠️ PLAN ONLY, and that is load-bearing as of 2026-08-23. `reference`
+            is now in POST_TAIL too (owner: *"the rerfernce video attachment
+            should be in both posting flows"*), and on Post the very NEXT step
+            is the video upload — so this sentence would be a flat lie on the
+            one path where the file is already in hand. */}
+        {step === "reference" && !batch && path === "plan" && (
           <p className="mt-1 text-[12px] text-themed-dim">
             You&apos;ll upload the video later. This just plans it.
           </p>
@@ -2975,8 +2980,8 @@ export function NewVideoComposer({
               />
 
               {/* NO raw-clips area here. The `video` step is POST-ONLY
-                  (POST_TAIL has "video", PLAN_TAIL has "reference" + "clips"
-                  in its place — lib/planner/composer-steps.ts), so anything
+                  (POST_TAIL has "video" where PLAN_TAIL has "clips"; both
+                  carry "reference" — lib/planner/composer-steps.ts), so anything
                   rendered here appears ONLY in the Post flow. Owner,
                   2026-08-19: *"the clips should only be in plan flow not post
                   flow, post flow is only final post upload"*. Handing clips to
@@ -3749,9 +3754,9 @@ export function NewVideoComposer({
           // the user can do about it from here, so the two tabs would be a
           // permanent apology — show the plain catalogue instead.
           campaignScoped={campaigns.length > 0}
-          // The campaign lives at the PLATFORMS step, three steps after the
-          // reference step this picker opens from (PLAN_STEPS,
-          // lib/planner/composer-steps.ts) — and while the slideout is open
+          // The campaign is read by the PLATFORMS step, which is downstream of
+          // the reference step this picker opens from on BOTH rails
+          // (lib/planner/composer-steps.ts) — and while the slideout is open
           // that control is not even on screen. Handing the picker the list
           // plus the setter lets the campaign be chosen where it is needed;
           // it writes the SAME `campaignId` the platforms step reads, so the

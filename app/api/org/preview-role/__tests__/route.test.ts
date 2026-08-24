@@ -160,7 +160,10 @@ describe("POST /api/org/preview-role — happy path", () => {
     const res = await post();
     expect(res.status).toBe(200);
     const json = await res.json();
-    expect(json).toMatchObject({ ok: true, redirect: "/brand/dashboard" });
+    // A VA works at /va — that IS the surface being previewed. Landing the
+    // owner on the leader dashboard instead was the "view-as is inaccurate"
+    // bug: it showed a capped MANAGER view of a page the VA never opens.
+    expect(json).toMatchObject({ ok: true, redirect: "/va" });
 
     // Audit row written for the target seat on THIS org.
     expect(mockPrisma.previewRoleSession.create).toHaveBeenCalledWith(
@@ -183,11 +186,27 @@ describe("POST /api/org/preview-role — happy path", () => {
     });
   });
 
-  it("uses the community dashboard redirect for orgKind=community", async () => {
+  it("uses the community dashboard redirect for a MANAGER of orgKind=community", async () => {
+    // MANAGER is the one previewable seat with NO workspace of its own, so the
+    // leader dashboard — where the teamRole cap is the thing being previewed —
+    // stays its home.
     seedOwner();
     mockPrisma.brandTeamMember.findUnique.mockResolvedValue({ role: "MANAGER" });
     const res = await post({ orgKind: "community" });
     expect(res.status).toBe(200);
     expect((await res.json()).redirect).toBe("/community/dashboard");
+  });
+
+  it.each([
+    ["EDITOR", "/editor"],
+    ["HEAD_EDITOR", "/editor"],
+    ["VA", "/va"],
+  ])("lands a %s preview on that seat's OWN workspace (%s)", async (role, home) => {
+    seedOwner();
+    mockPrisma.brandTeamMember.findUnique.mockResolvedValue({ role });
+    const res = await post({ orgKind: "community" });
+    expect(res.status).toBe(200);
+    // Even for a COMMUNITY org: a staff workspace is not org-kind specific.
+    expect((await res.json()).redirect).toBe(home);
   });
 });

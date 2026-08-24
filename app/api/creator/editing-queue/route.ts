@@ -64,6 +64,25 @@ export interface EditingQueueRow {
   readonly status: string;
   readonly editedVideo: { id: string; filename: string } | null;
   readonly editedVideoUrl: string | null;
+  /**
+   * ── THE JOBS-LIST FIELDS ────────────────────────────────────────────────
+   * Everything `lib/editing/jobs-list.ts` needs and nothing more. All of it
+   * comes off columns that already existed; this route grew no write path and
+   * the schema grew no column.
+   */
+  /** Campaign logo, so the row can carry the brand avatar the mock shows. */
+  readonly campaignLogo: string | null;
+  /** PostEditAsset rows of kind VIDEO. */
+  readonly clipCount: number;
+  /** PostEditAsset rows of kind IMAGE or AUDIO. */
+  readonly refCount: number;
+  /** `editClaimDueAt` / `editDeliveryDueAt` (lib/editor/deadlines.ts). NULL on
+   *  every row predating those clocks, which is why the list prints a neutral
+   *  "waiting" line rather than a lateness nothing measured. */
+  readonly editClaimDueAt: string | null;
+  readonly editDeliveryDueAt: string | null;
+  /** An OPEN `EditBreak` on this post. The mock's "clock paused". */
+  readonly paused: boolean;
 }
 
 export async function GET() {
@@ -158,8 +177,18 @@ export async function GET() {
       editStartedAt: true,
       editorDeliveredAt: true,
       editedByUserId: true,
-      campaign: { select: { name: true } },
+      campaign: { select: { name: true, logo: true } },
       _count: { select: { editAssets: true } },
+      // The KINDS, for the "N clips · N refs" line. `_count` above stays the
+      // authority on how many assets there are, because `resolveEditingState`
+      // reads that number and a second way of counting the same thing is how
+      // two callers end up disagreeing.
+      editAssets: { select: { kind: true } },
+      editClaimDueAt: true,
+      editDeliveryDueAt: true,
+      // At most one break is OPEN per post (partial unique index). Taking one
+      // row is the whole question: is this post paused right now.
+      editBreaks: { where: { endedAt: null }, select: { id: true }, take: 1 },
       editedVideo: { select: { id: true, filename: true, storagePath: true } },
     },
   });
@@ -204,6 +233,12 @@ export async function GET() {
       ? { id: p.editedVideo.id, filename: p.editedVideo.filename }
       : null,
     editedVideoUrl: getPublicUrlSafe(p.editedVideo?.storagePath),
+    campaignLogo: p.campaign?.logo ?? null,
+    clipCount: p.editAssets.filter((a) => a.kind === "VIDEO").length,
+    refCount: p.editAssets.filter((a) => a.kind !== "VIDEO").length,
+    editClaimDueAt: p.editClaimDueAt?.toISOString() ?? null,
+    editDeliveryDueAt: p.editDeliveryDueAt?.toISOString() ?? null,
+    paused: p.editBreaks.length > 0,
   });
 
   // ONE list, each row carrying its own state. The split into sections is the
