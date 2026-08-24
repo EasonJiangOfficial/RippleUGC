@@ -133,10 +133,12 @@ interface RosterCreator {
     ready: boolean;
   };
   /**
-   * Freshness watermark for this creator's counted views (max viewsSyncedAt
-   * across their in-lens accounts, falling back to max post.updatedAt). null
-   * when they have no in-lens posts. Drives the "views last refreshed ~X ago"
-   * signal so a brand can refresh stale views before snapshotting.
+   * Freshness watermark for this creator's counted views: the OLDEST (min)
+   * viewsSyncedAt across their in-lens accounts. null when they have no in-lens
+   * posts, OR when any one of those accounts has never been read — the API
+   * never substitutes an unrelated timestamp, so "not refreshed" here means
+   * some counted view really has never been fetched. Drives the "views last
+   * refreshed ~X ago" signal so a brand can refresh before snapshotting.
    */
   viewsSyncedAt: string | null;
   /** Stripe Connect chip — undefined when the feature flag is off. */

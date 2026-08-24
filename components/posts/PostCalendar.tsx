@@ -498,10 +498,12 @@ export function PostCalendar() {
       <Card className="p-3">
         <div className="flex items-center justify-between">
           <button
+            type="button"
             onClick={goBack}
+            aria-label={`Previous ${viewMode}`}
             className="p-2 rounded-xl bg-themed-hover text-themed-muted hover:text-themed transition-all"
           >
-            <ChevronLeft className="w-5 h-5" />
+            <ChevronLeft className="w-5 h-5" aria-hidden="true" />
           </button>
 
           <div className="flex items-center gap-3">
@@ -515,10 +517,12 @@ export function PostCalendar() {
           </div>
 
           <button
+            type="button"
             onClick={goForward}
+            aria-label={`Next ${viewMode}`}
             className="p-2 rounded-xl bg-themed-hover text-themed-muted hover:text-themed transition-all"
           >
-            <ChevronRight className="w-5 h-5" />
+            <ChevronRight className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
       </Card>
@@ -844,10 +848,12 @@ export function PostCalendar() {
                         ))}
                         {hourPosts.length === 0 && (
                           <button
+                            type="button"
                             onClick={() => handleCreateOnHour(d, hour)}
-                            className="absolute inset-0 opacity-0 group-hover/row:opacity-100 flex items-center justify-center transition-opacity"
+                            aria-label={`New post on ${format(d, "EEEE, MMMM d")} at ${format(set(d, { hours: hour }), "h:00 a")}`}
+                            className="absolute inset-0 opacity-0 group-hover/row:opacity-100 focus:opacity-100 flex items-center justify-center transition-opacity"
                           >
-                            <Plus className="w-3 h-3 text-themed-dim" />
+                            <Plus className="w-3 h-3 text-themed-dim" aria-hidden="true" />
                           </button>
                         )}
                       </div>
@@ -986,10 +992,12 @@ export function PostCalendar() {
                       ))
                     ) : (
                       <button
+                        type="button"
                         onClick={() => handleCreateOnHour(currentDate, hour)}
-                        className="w-full h-full min-h-[40px] flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity"
+                        aria-label={`New post at ${format(set(currentDate, { hours: hour }), "h:00 a")}`}
+                        className="w-full h-full min-h-[40px] flex items-center justify-center opacity-0 hover:opacity-100 focus:opacity-100 transition-opacity"
                       >
-                        <Plus className="w-3.5 h-3.5 text-themed-dim" />
+                        <Plus className="w-3.5 h-3.5 text-themed-dim" aria-hidden="true" />
                       </button>
                     )}
                   </div>
