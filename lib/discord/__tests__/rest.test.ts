@@ -102,6 +102,33 @@ describe("classifyDiscordError", () => {
     expect(classifyDiscordError(new MessagingApiError("x", 500)).kind).toBe("unavailable");
     expect(classifyDiscordError(new TypeError("fetch failed")).kind).toBe("unavailable");
   });
+  /**
+   * THE 400 THAT COULD NOT BE READ. Two production rows parked on
+   * `unavailable: [HTTP 400] Discord is unreachable right now.` on 2026-08-24
+   * and nobody could tell which 400 it was, because Discord's own sentence sat
+   * in the error body and was thrown away. "Unreachable" is also simply false
+   * for anything that reaches this branch: Discord answered.
+   */
+  it("quotes Discord's own explanation for a definite non-2xx", () => {
+    const f = classifyDiscordError(
+      new MessagingApiError("x", 400, {
+        message: "Maximum number of channels in category reached",
+        code: 30013,
+      }),
+    );
+    expect(f).toMatchObject({ kind: "unavailable", status: 400 });
+    expect(f.message).toBe("Maximum number of channels in category reached (code 30013)");
+    expect(f.message).not.toContain("unreachable");
+  });
+
+  it("falls back rather than echoing a body that carries no message", () => {
+    const html = classifyDiscordError(new MessagingApiError("x", 502, "<html>bad gateway</html>"));
+    expect(html.message).toBe("Discord returned an error with no explanation.");
+    // A network THROW is the one case that really is unreachable, and it keeps
+    // saying so — the outcome there is genuinely unknown.
+    expect(classifyDiscordError(new TypeError("fetch failed")).message).toContain("unreachable");
+  });
+
   it("never leaks a credential into the failure message", () => {
     const f = classifyDiscordError(
       new MessagingApiError("https://discord.com/api/v10/x responded 403: {}", 403),
