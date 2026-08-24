@@ -306,7 +306,7 @@ export function FormStepper({ edit }: FormStepperProps = {}) {
       </div>
 
       {submitError && (
-        <p className="mt-4 rounded-lg bg-[var(--color-danger)]/10 px-4 py-2.5 text-sm text-[var(--color-danger)]">
+        <p className="mt-4 rounded-lg bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-4 py-2.5 text-sm text-[var(--color-danger)]">
           {submitError}
         </p>
       )}

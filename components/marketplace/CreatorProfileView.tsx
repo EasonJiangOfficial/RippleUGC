@@ -94,7 +94,7 @@ function WorkTile({ video }: { video: MarketplaceVideo }) {
 
 function AccountCard({ account }: { account: MarketplaceAccount }) {
   const body = (
-    <div className="flex items-center gap-3 rounded-xl surface-card p-4 transition hover:border-[var(--color-primary)]/40">
+    <div className="flex items-center gap-3 rounded-xl surface-card p-4 transition hover:border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]">
       <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full surface-secondary text-themed-muted">
         {/* Platform CDN avatar URLs are signed and expire; a broken img
             paints its alt text, which ignores the round frame. */}
@@ -187,7 +187,7 @@ export function CreatorProfileView({
               {profile.tags.map((tag) => (
                 <li
                   key={tag}
-                  className="rounded-full bg-[var(--color-primary)]/10 px-3 py-1 text-xs font-medium text-[var(--color-primary)]"
+                  className="rounded-full bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] px-3 py-1 text-xs font-medium text-[var(--color-primary)]"
                 >
                   {tag}
                 </li>

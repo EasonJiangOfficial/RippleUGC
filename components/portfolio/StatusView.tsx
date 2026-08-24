@@ -210,7 +210,7 @@ function StatusBody({
         )}
 
         {portfolio.status === "LIVE_TRIAL" && (
-          <div className="mt-4 flex items-center gap-2 rounded-lg bg-[var(--color-warning)]/10 px-4 py-3 text-sm text-[var(--color-warning)]">
+          <div className="mt-4 flex items-center gap-2 rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-4 py-3 text-sm text-[var(--color-warning)]">
             <Clock className="h-4 w-4" />
             {formatTrialRemaining(portfolio.trialMsRemaining)} in your free
             preview
