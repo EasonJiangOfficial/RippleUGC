@@ -41,7 +41,9 @@ const TAB_PATHS: Record<TabId, string> = {
   dashboard: "/dashboard",
   deals: "/campaigns",
   planner: "/posts/create",
-  calendar: "/calendar",
+  // There is no `/calendar` route. The calendar is a VIEW inside the Auto
+  // Poster's Planner tab (app/posts/create/page.tsx), so the tab links there.
+  calendar: "/posts/create?tab=planner",
   finances: "/finances",
 };
 
