@@ -41,7 +41,12 @@ import {
   Video as VideoIcon,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
-import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
+import {
+  uploadVideoFile,
+  isUploadCancelled,
+  EDITOR_VIDEO_UPLOAD_BASE,
+  VIDEO_UPLOAD_BASE,
+} from "@/lib/upload/video-upload";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { VideoThumbnail } from "@/components/posts/VideoThumbnail";
@@ -713,12 +718,24 @@ export function PlannerViewerBoard({
     }
   }, []);
 
-  /** Upload the finished cut, then FINISH the row carrying its id. */
+  /**
+   * Upload the finished cut, then FINISH the row carrying its id.
+   *
+   * ENDPOINT BASE, NOT COSMETIC. middleware.ts confines an EDITOR session to
+   * /editor + /api/editor, and /api/videos/multipart/* is not exempt for them
+   * at all, so this upload used to 403 for every editor without the
+   * `isCreatorEnabled` dual-account flag — and 403 for ALL of them on any cut
+   * over the 16 MiB multipart threshold. The delivery simply could not be made.
+   * /api/editor/videos serves the identical handlers behind `requireEditor()`.
+   */
   const deliverEdit = useCallback(
     async (postId: string, file: File) => {
       setPendingId(postId);
       try {
-        const { videoId } = await uploadVideoFile(file);
+        const { videoId } = await uploadVideoFile(file, {
+          endpointBase:
+            viewerRole === "EDITOR" ? EDITOR_VIDEO_UPLOAD_BASE : VIDEO_UPLOAD_BASE,
+        });
         await finishEditing(postId, videoId);
       } catch (err) {
         if (!isUploadCancelled(err)) {
@@ -729,7 +746,7 @@ export function PlannerViewerBoard({
         setPendingId(null);
       }
     },
-    [finishEditing],
+    [finishEditing, viewerRole],
   );
 
   if (error) {

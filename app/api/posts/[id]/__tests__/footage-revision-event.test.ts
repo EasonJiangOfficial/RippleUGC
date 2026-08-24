@@ -201,6 +201,47 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
     });
   });
 
+  it("THE REMAKE UNHOOK: REQUEST_REVISION clears the rejected cut off the row", async () => {
+    // Without this, the editor's next FINISH may carry NO file (a Drive
+    // hand-off), the phase flips back to FEEDBACK with the OLD `editedVideoId`
+    // still set, and — because the creator had already pressed "Use this
+    // video" so `videoId === editedVideoId` — `hasUnacceptedEdit` is false,
+    // nothing holds the row, and Ripple publishes the exact cut the creator
+    // rejected.
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(
+      feedbackPost({ videoId: "edited-cut-1" }),
+    );
+
+    await PATCH(makeReq({ footageAction: "REQUEST_REVISION" }), { params });
+
+    expect(prismaMock.scheduledPost.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          editedVideoId: null,
+          editorDeliveredAt: null,
+          videoId: null,
+        }),
+      }),
+    );
+    // The ledger still names the cut it rejected — the clear reads the
+    // pre-read row, so the history survives it.
+    expect(prismaMock.postRevisionEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ supersededVideoId: "edited-cut-1" }),
+    });
+  });
+
+  it("the creator's OWN raw clips are never cleared — only the rejected cut is", async () => {
+    // `videoId` still holds the footage the creator filmed (it never equalled
+    // `editedVideoId`), so the unhook must leave it alone.
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(feedbackPost());
+
+    await PATCH(makeReq({ footageAction: "REQUEST_REVISION" }), { params });
+
+    const call = prismaMock.scheduledPost.updateMany.mock.calls[0][0];
+    expect(call.data).toMatchObject({ editedVideoId: null, editorDeliveredAt: null });
+    expect(call.data).not.toHaveProperty("videoId");
+  });
+
   it("DOUBLE SUBMIT: the unique index rejects the second round → 409, never a 500", async () => {
     prismaMock.scheduledPost.findFirst.mockResolvedValue(feedbackPost());
     prismaMock.postRevisionEvent.create.mockRejectedValue(
