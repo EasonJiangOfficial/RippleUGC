@@ -15,7 +15,18 @@
  */
 import { expect } from "vitest";
 
-const MULTI_COLUMN = /(^|:)grid-cols-[2-9]/;
+/**
+ * Any ancestor that puts more than one card across. Both shapes count:
+ * a `grid-cols-2` ROW (the old SettingsPair) and a `columns-2` PACKING flow
+ * (SettingsColumns). Packing fixed the ragged bottoms, but it must not become
+ * a back door for rule 1 — a list editor's height is row count, so it is not
+ * a peer in a pair OR a candidate for a column flow.
+ *
+ * `(^|\s|:)` and not `(^|:)`: a class list is space-separated, so an unprefixed
+ * `grid-cols-2` sitting after any other class was previously invisible to this
+ * regex and only the `lg:`-prefixed form ever tripped it.
+ */
+const MULTI_COLUMN = /(^|\s|:)(grid-cols-[2-9]|columns-[2-9])/;
 
 /** Every ancestor class between `el` and the facet root, root excluded. */
 function ancestorClasses(el: HTMLElement): string[] {
