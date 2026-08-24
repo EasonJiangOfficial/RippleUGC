@@ -86,6 +86,7 @@ import type { DashboardWindow } from "@/lib/community/dashboard-types";
 // (lib/org/member-blocks.ts). Client-safe: pure data + pure functions.
 import { ANALYTICS_MASTER_BLOCK_KEYS } from "@/lib/org/member-blocks";
 import { MemberHeroKpiRow } from "./charts/MemberHeroKpiRow";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 /**
  * The recharts-heavy money-free chart bundle (Trends · Creators · Content) is
@@ -139,23 +140,13 @@ function Avatar({
   image: string | null;
   size?: 8 | 10;
 }) {
-  const dim = AVATAR_SIZE[size];
-  if (image) {
-    return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img
-        src={image}
-        alt={name ?? "Member"}
-        className={`${dim} rounded-full object-cover`}
-      />
-    );
-  }
   return (
-    <div
-      className={`${dim} rounded-full surface-secondary flex items-center justify-center text-xs font-bold text-themed-muted`}
-    >
-      {(name ?? "?")[0]?.toUpperCase()}
-    </div>
+    <UserAvatar
+      image={image}
+      name={name}
+      alt={name ?? "Member"}
+      className={`${AVATAR_SIZE[size]} shrink-0 rounded-full`}
+    />
   );
 }
 

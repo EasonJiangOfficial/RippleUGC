@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { Trophy, Eye, Video, Users } from "lucide-react";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 interface LeaderboardEntry {
   rank: number;
@@ -106,17 +107,12 @@ export function Leaderboard({ campaignId, apiPath }: LeaderboardProps) {
             className="flex items-center gap-3 px-5 py-3 hover:bg-[var(--surface-hover)] transition-colors"
           >
             <RankBadge rank={entry.rank} />
-            {entry.image ? (
-              <img
-                src={entry.image}
-                alt={entry.name ?? "Creator"}
-                className="w-8 h-8 rounded-full object-cover"
-              />
-            ) : (
-              <div className="w-8 h-8 rounded-full surface-secondary flex items-center justify-center text-xs font-bold text-themed-muted">
-                {(entry.name ?? "?")[0]?.toUpperCase()}
-              </div>
-            )}
+            <UserAvatar
+              image={entry.image}
+              name={entry.name}
+              alt={entry.name ?? "Creator"}
+              className="h-8 w-8 shrink-0 rounded-full"
+            />
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium text-themed truncate">
                 {entry.name ?? "Unknown Creator"}

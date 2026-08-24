@@ -47,6 +47,7 @@ import {
 import { ShareableInviteLink } from "@/components/team/ShareableInviteLink";
 import { safeJson } from "@/lib/safe-json";
 import { useToast } from "@/lib/toast-context";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 /** Which org's team API this card talks to. */
 export type OrgTeamKind = "brand" | "community";
@@ -445,18 +446,12 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
                 key={member.id}
                 className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg surface-secondary p-3"
               >
-                {member.image ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={member.image}
-                    alt=""
-                    className="h-10 w-10 rounded-full object-cover"
-                  />
-                ) : (
-                  <div className="flex h-9 w-9 items-center justify-center rounded-full border border-themed bg-[var(--surface-hover)] text-caption text-themed-muted">
-                    {(member.name ?? member.email)[0]?.toUpperCase()}
-                  </div>
-                )}
+                <UserAvatar
+                  image={member.image}
+                  name={member.name ?? member.email}
+                  className="h-10 w-10 shrink-0 rounded-full"
+                  fallbackClassName="border border-themed bg-[var(--surface-hover)] text-caption"
+                />
 
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium text-themed">

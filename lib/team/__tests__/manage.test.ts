@@ -43,6 +43,15 @@ const mocks = vi.hoisted(() => {
 
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 
+// `resolveDisplayImage` turns a stored `User.image` into something a browser
+// can fetch. Stubbed to a recognisable shape so the assertions below can prove
+// the value LEFT here resolved rather than raw.
+vi.mock("@/lib/resolve-image", () => ({
+  resolveDisplayImage: vi.fn(async (stored: string | null) =>
+    stored ? `signed:${stored}` : null,
+  ),
+}));
+
 import {
   listTeam,
   changeTeamRole,
@@ -100,6 +109,65 @@ describe("listTeam", () => {
       role: "MANAGER",
       isOwner: false,
     });
+  });
+
+  /**
+   * REGRESSION (owner, 2026-08-24): "fix the profile pictures loading in".
+   *
+   * `User.image` is dual-format — a full https URL from Google OAuth, or the
+   * BARE storage key `avatars/<id>/profile.jpg` that POST /api/user/avatar
+   * writes. This list is rendered straight into an <img src> by
+   * components/org/OrgTeamCard.tsx, and a bare key in a `src` is resolved by
+   * the browser against the CURRENT ROUTE — so it 404s and paints a
+   * broken-image glyph.
+   *
+   * The owner hit exactly that: their own avatar rendered in the sidebar
+   * footer (GET /api/user/profile rewrites the key to /api/user/avatar) and
+   * showed a torn-page icon in the member list on the same page load, beside
+   * members with no picture who showed clean letter initials.
+   */
+  it("resolves every row's image, so a bare storage key never reaches the client", async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: ORG_ID,
+      name: "Acme",
+      email: "acme@example.com",
+      // The bare key. No leading slash — this is the value that 404s.
+      image: "avatars/org-1/profile.jpg",
+      emailOnCreatorAlerts: true,
+    });
+    mocks.prisma.brandTeamMember.findMany.mockResolvedValue([
+      {
+        id: "m-1",
+        userId: "u-1",
+        role: "MANAGER",
+        emailOnCreatorAlerts: false,
+        user: {
+          id: "u-1",
+          name: "Coach",
+          email: "coach@example.com",
+          image: "avatars/u-1/profile.jpg",
+        },
+      },
+      {
+        id: "m-2",
+        userId: "u-2",
+        role: "VA",
+        emailOnCreatorAlerts: true,
+        user: { id: "u-2", name: "Nobody", email: "n@example.com", image: null },
+      },
+    ]);
+
+    const team = await listTeam(ORG_ID);
+
+    expect(team[0].image).toBe("signed:avatars/org-1/profile.jpg");
+    expect(team[1].image).toBe("signed:avatars/u-1/profile.jpg");
+    // No image stays null — the caller renders its letter fallback.
+    expect(team[2].image).toBeNull();
+    // Nothing may leave here still holding the raw key.
+    for (const row of team) {
+      expect(row.image).not.toBe("avatars/org-1/profile.jpg");
+      expect(row.image).not.toBe("avatars/u-1/profile.jpg");
+    }
   });
 
   it("carries each row's creator-alert toggle (owner = User flag, member = membership flag)", async () => {

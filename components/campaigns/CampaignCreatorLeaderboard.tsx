@@ -36,6 +36,7 @@ import type {
   CampaignLeaderboardResponse,
 } from "@/lib/campaigns/creator-leaderboard/types";
 import { loadedTerminalThumbPixel } from "@/lib/inspiration/thumbnail-proxy";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 function fmtNum(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -48,20 +49,13 @@ function fmtPct(rate: number): string {
 }
 
 function Avatar({ name, image }: { name: string | null; image: string | null }) {
-  if (image) {
-    return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img
-        src={image}
-        alt={name ?? "Creator"}
-        className="w-9 h-9 rounded-full object-cover"
-      />
-    );
-  }
   return (
-    <div className="w-9 h-9 rounded-full surface-secondary flex items-center justify-center text-xs font-bold text-themed-muted">
-      {(name ?? "?")[0]?.toUpperCase()}
-    </div>
+    <UserAvatar
+      image={image}
+      name={name}
+      alt={name ?? "Creator"}
+      className="h-9 w-9 shrink-0 rounded-full"
+    />
   );
 }
 
