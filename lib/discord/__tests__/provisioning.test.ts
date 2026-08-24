@@ -1226,6 +1226,41 @@ describe("repairChannelOverwrites — taking staff access back", () => {
     expect(ids).not.toContain(OLD_STAFF);
   });
 
+  /**
+   * THE BACKFILL. ~15 editing channels already existed when the editor role was
+   * added, and changing the CREATE path alone would never reach them. The
+   * rotating repair is the backfill — no one-off script, and idempotent because
+   * it PATCHes the full desired set from the same pure builder every tick.
+   */
+  it("backfills the editor role onto an EXISTING editing channel, and not onto the support channel", async () => {
+    seedRow(1, ALICE, new Date(0));
+    process.env.DISCORD_EDITOR_ROLE_ID = EDITOR_ROLE;
+
+    const out = await repairChannelOverwrites(configured(), 5, NOW);
+    expect(out.repaired).toBe(2);
+
+    const byChannel = new Map(
+      restMock.replaceChannelOverwrites.mock.calls.map((c) => [
+        c[1] as string,
+        (c[2] as Array<{ id: string }>).map((o) => o.id),
+      ]),
+    );
+    expect(byChannel.get("edt-1")).toContain(EDITOR_ROLE);
+    expect(byChannel.get("sup-1")).not.toContain(EDITOR_ROLE);
+    // Both stay private: the @everyone deny is still the first overwrite.
+    for (const ids of byChannel.values()) expect(ids[0]).toBe(GUILD);
+  });
+
+  it("adds nothing when DISCORD_EDITOR_ROLE_ID is unset — the repair is unchanged", async () => {
+    seedRow(1, ALICE, new Date(0));
+    delete process.env.DISCORD_EDITOR_ROLE_ID;
+
+    await repairChannelOverwrites(configured(), 5, NOW);
+    for (const call of restMock.replaceChannelOverwrites.mock.calls) {
+      expect((call[2] as Array<{ id: string }>).map((o) => o.id)).toEqual([GUILD, ALICE, STAFF]);
+    }
+  });
+
   it("is BOUNDED per tick and rotates, so cost is constant rather than per-member", async () => {
     for (let i = 0; i < 20; i++) seedRow(i, `90000000000000000${i}`, new Date(i));
     const out = await repairChannelOverwrites(configured(), 3, NOW);

@@ -23,6 +23,12 @@
  * it. `overlappingDiscordStaffRoles()` in ./community-config.ts is what
  * notices; this is what has to be re-read when it does.
  *
+ * ⚠️ THE EDITING CHANNEL ALSO GRANTS THE EDITOR ROLE (DISCORD_EDITOR_ROLE_ID),
+ * on top of the staff list — see `staffRoleIdsForKind()` below. Its copy says
+ * "only you and the Ripple team", which covers an editor; the SUPPORT copy says
+ * "only you and Ripple staff" and the editor role is deliberately NOT on that
+ * channel, so the two sentences stay true of two different overwrite sets.
+ *
  * ═══ WHAT "PRIVATE" MEANS, AS A BITFIELD ═══════════════════════════════════
  * Discord has no `private: true`. A channel is private only because of its
  * permission overwrites, evaluated in this order:
@@ -106,6 +112,34 @@ const KIND_PREFIX: Record<ProvisionedChannelKind, string> = {
   support: "support",
   editing: "editing",
 };
+
+/**
+ * ⛳ WHICH STAFF ROLES READ THIS KIND OF CHANNEL?
+ *
+ * Owner, 2026-08-24: *"for the editor chats add a role that can access all of
+ * them which is the editor role"*. An editor works across several creators, so
+ * one private editing channel per creator is unreadable to the person whose job
+ * it is to read them all.
+ *
+ * ⚠️ EDITING ONLY. Each member also gets a private SUPPORT channel — account,
+ * billing and payout talk. The editor role must NOT land on that one, so the
+ * kind is what decides, not the member. `staffRoleIds` (the RIPPLE TEAM) is
+ * returned unchanged for `support`.
+ *
+ * The editor role is only ADDED to the list; the @everyone deny and the
+ * guild-id de-duplication in {@link buildPrivateChannelOverwrites} still apply,
+ * so an editor role id that is (mis)configured as the guild id is dropped there
+ * exactly like any other staff role and can never turn the deny into an allow.
+ */
+export function staffRoleIdsForKind(
+  kind: ProvisionedChannelKind,
+  staffRoleIds: readonly string[],
+  editorRoleId?: string | null,
+): readonly string[] {
+  if (kind !== "editing" || !editorRoleId) return staffRoleIds;
+  if (staffRoleIds.includes(editorRoleId)) return staffRoleIds;
+  return [...staffRoleIds, editorRoleId];
+}
 
 /**
  * Length of the snowflake slice appended for collision safety. The LAST digits
@@ -260,8 +294,11 @@ export function buildChannelCreatePayload(input: {
   readonly staffRoleIds: readonly string[];
   readonly categoryId?: string | null;
   readonly botUserId?: string | null;
+  /** Added to the staff list for the EDITING channel only — see
+   *  {@link staffRoleIdsForKind}. */
+  readonly editorRoleId?: string | null;
 }): CreateGuildChannelPayload {
-  const { kind, guildId, discordUserId, displayName, staffRoleIds, categoryId, botUserId } = input;
+  const { kind, guildId, discordUserId, displayName, staffRoleIds, categoryId, botUserId, editorRoleId } = input;
   const payload: CreateGuildChannelPayload = {
     name: buildChannelName(kind, displayName, discordUserId),
     type: CHANNEL_TYPE_GUILD_TEXT,
@@ -269,7 +306,7 @@ export function buildChannelCreatePayload(input: {
     permission_overwrites: buildPrivateChannelOverwrites({
       guildId,
       discordUserId,
-      staffRoleIds,
+      staffRoleIds: staffRoleIdsForKind(kind, staffRoleIds, editorRoleId),
       botUserId,
     }),
     ...(categoryId ? { parent_id: categoryId } : {}),

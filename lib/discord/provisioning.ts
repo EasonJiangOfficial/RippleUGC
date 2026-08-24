@@ -56,6 +56,7 @@ import {
 import {
   buildChannelCreatePayload,
   buildPrivateChannelOverwrites,
+  staffRoleIdsForKind,
   buildWelcomeMessage,
   memberDisplayName,
   type ProvisionedChannelKind,
@@ -623,6 +624,10 @@ export async function provisionMemberChannels(
         discordUserId,
         displayName,
         staffRoleIds: config.staffRoleIds,
+        // Owner, 2026-08-24: the EDITOR role reads every editing channel.
+        // Scoped to that kind inside `staffRoleIdsForKind` — the support
+        // channel (account, billing, payouts) is deliberately untouched.
+        editorRoleId: discordEditorRoleId(),
         // PER KIND, not per member: a creator's support chat and their editor
         // chat go to DIFFERENT categories. Guaranteed non-null by the 2b guard
         // above, which refuses the whole member unless BOTH are configured.
@@ -824,17 +829,32 @@ export async function repairChannelOverwrites(
     return { repaired: 0 };
   }
 
+  // Read ONCE per tick, not per channel: it is env, and a value that changed
+  // mid-loop would repair half the rotation window against a different rule.
+  const editorRoleId = discordEditorRoleId();
+
   let repaired = 0;
   for (const row of rows) {
-    const desired = buildPrivateChannelOverwrites({
-      guildId: config.guildId,
-      discordUserId: row.discordUserId,
-      staffRoleIds: config.staffRoleIds,
-      botUserId: config.botUserId,
-    });
-
-    for (const channelId of [row.supportChannelId, row.editingChannelId]) {
+    // ⚠️ PER KIND, NOT PER ROW. The two channels no longer share one overwrite
+    // set: the editor role reads the EDITING channel and not the SUPPORT one.
+    // This is also the whole BACKFILL — the rotation re-asserts the desired set
+    // on channels that already exist, so the ~15 channels created before the
+    // editor role existed converge without a one-off script. Idempotent by
+    // construction: `replaceChannelOverwrites` PATCHes the full desired set
+    // built by the same pure builder the create path uses, so repairing an
+    // already-correct channel is a no-op in effect, and the tick is bounded by
+    // MAX_OVERWRITE_REPAIRS_PER_TICK exactly as before.
+    for (const [kind, channelId] of [
+      ["support", row.supportChannelId],
+      ["editing", row.editingChannelId],
+    ] as const) {
       if (!channelId) continue;
+      const desired = buildPrivateChannelOverwrites({
+        guildId: config.guildId,
+        discordUserId: row.discordUserId,
+        staffRoleIds: staffRoleIdsForKind(kind, config.staffRoleIds, editorRoleId),
+        botUserId: config.botUserId,
+      });
       const res = await replaceChannelOverwrites(config.botToken, channelId, desired);
       if (!res.ok) {
         // Stop the tick on a real failure (unchanged behavior) — but nothing
