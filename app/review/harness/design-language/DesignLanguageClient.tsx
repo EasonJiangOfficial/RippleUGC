@@ -617,6 +617,7 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
                 <span className="dl-micro dl-faint-t">r-0</span>
               </div>
               <div style={{ textAlign: "center" }}>
+                {/* radius-guard escape (allowlisted): this swatch's job is to SHOW 2px. */}
                 <div style={{ width: 64, height: 20, border: "1px solid var(--dl-border)", borderRadius: 2 }} />
                 <span className="dl-micro dl-faint-t">r-2</span>
               </div>

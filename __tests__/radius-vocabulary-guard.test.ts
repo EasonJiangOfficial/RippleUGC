@@ -91,6 +91,9 @@ const ALLOWED_SITES: Record<string, string[]> = {
   "components/ui/Confetti.tsx": ['Math.random() > 0.5 ? "50%" : "2px"'],
   // A hairline on a ~2px-wide heat cell; any vocabulary value rounds it to a dot.
   "components/sapient/ScanResults.tsx": ["1"],
+  // A specimen swatch labelled "r-2" on the design-language review harness.
+  // The literal IS the thing on display; tokenising it deletes the specimen.
+  "app/review/harness/design-language/DesignLanguageClient.tsx": ["2"],
 };
 
 function sourceFiles(dir: string): string[] {
