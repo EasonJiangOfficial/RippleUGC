@@ -88,7 +88,6 @@ export async function GET(req: NextRequest) {
     platform: "TIKTOK",
   });
 
-
   if (
     providerName === "POST_FOR_ME" &&
     searchParams.get(PFM_CONFIRM_PARAM) !== "1"

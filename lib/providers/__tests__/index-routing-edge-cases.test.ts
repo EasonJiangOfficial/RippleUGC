@@ -124,6 +124,17 @@ describe("getProviderForAccount — provider resolution", () => {
     const p = await getProviderForAccount(makeAccount({ provider }));
     expect(p.name).toBe(expected);
   });
+
+  it("throws a retired-provider error for OUTSTAND, never falling back to POST_FOR_ME", async () => {
+    // OUTSTAND stays a valid ProviderName because stored rows still carry it.
+    // The throw is the whole point: posting through the cancelled subscription
+    // would 402, and a silent fallback would publish from the wrong account.
+    await expect(
+      getProviderForAccount(makeAccount({ provider: "OUTSTAND" })),
+    ).rejects.toThrow(/OUTSTAND is retired/);
+    expect(mockPfmPublish).not.toHaveBeenCalled();
+    expect(mockMetaPublish).not.toHaveBeenCalled();
+  });
 });
 
 describe("castProviderName — fail CLOSED on unknown providers (cross-feature P1-1)", () => {
