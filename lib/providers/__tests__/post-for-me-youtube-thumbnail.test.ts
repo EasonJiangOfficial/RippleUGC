@@ -194,18 +194,18 @@ describe("POST_FOR_ME syncPosts — YouTube default thumbnail (i.ytimg)", () => 
   });
 
   it("the Ripple-phantom PROMOTION path carries the i.ytimg fallback too", async () => {
+    // The phantom read is identified by scheduledPostTargetId + viewsSyncedAt
+    // rather than an id prefix — see the promotion comment in post-for-me.ts.
     mockPlatformPostFindMany.mockImplementation(async (args: unknown) => {
-      const where = (args as { where?: { platformPostId?: unknown } }).where;
-      if (
-        where &&
-        typeof where.platformPostId === "object" &&
-        where.platformPostId !== null
-      ) {
+      const where = (args as { where?: { scheduledPostTargetId?: unknown } })
+        .where;
+      if (where && where.scheduledPostTargetId) {
         return [
           {
             id: "phantom-yt-1",
             caption: "my short",
             postedAt: new Date("2026-06-01T10:00:00Z"),
+            platformPostId: "v_pub_file~v2-1.767489104274261812",
           },
         ];
       }
