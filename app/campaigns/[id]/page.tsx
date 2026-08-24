@@ -16,6 +16,8 @@ import { AccountStatusIndicator } from "@/components/campaigns/AccountStatusIndi
 import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { ColorPickerPanel, DEFAULT_COLOR } from "@/components/ui/ColorPicker";
 import { CampaignStatsCard } from "@/components/campaigns/CampaignStatsCard";
+import { RevenueTrackingCard } from "@/components/campaigns/RevenueTrackingCard";
+import { DealStatusControl } from "@/components/campaigns/DealStatusControl";
 import {
   ManualMatchPanel,
   creatorMatchPanelEndpoints,
@@ -1972,7 +1974,8 @@ export default function CampaignDetailPage() {
           <ChevronLeft className="w-4 h-4" />
           UGC Deals
         </Link>
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+          <div className="flex items-center gap-4 min-w-0">
           {/* Color accent — click to recolor (self-serve campaigns only;
               brand campaigns own their color, stripped server-side). */}
           {isProgramCampaign ? (
@@ -2154,6 +2157,19 @@ export default function CampaignDetailPage() {
             )}
             {campaign.description && <p className="mt-1 text-themed-dim">{campaign.description}</p>}
           </div>
+          </div>
+
+          {/* Deal status — deactivate (soft-archive) / reactivate. A PAGE-level
+              action, across from the deal name: it stops new planner rows and
+              hides the deal from active surfaces, which has nothing to do with
+              the pay structure it used to sit inside. */}
+          <DealStatusControl
+            archived={campaign?.archivedAt != null}
+            busy={togglingActive}
+            disabled={!campaign}
+            onDeactivate={handleDeactivate}
+            onReactivate={handleReactivate}
+          />
         </div>
       </div>
 
@@ -2814,189 +2830,55 @@ export default function CampaignDetailPage() {
         </div>
       </Card>
 
-      {/* Revenue Tracking */}
-      <Card className="p-5">
-        <div className="flex items-center justify-between mb-5">
-          <div className="flex items-center gap-3">
-            {/* Semantic success green, taken from --color-success (the token the
-                finances page already uses for money gained) — the accent cast
-                deliberately has no green, and money is the one identity where
-                the SEMANTIC green is the correct colour rather than a decorative
-                one. A 12%-tint plate with the token as ink, the same geometry as
-                the platform tiles above; blue stays the only ACTION accent, so a
-                tinted surface cannot read as pressable. */}
-            <div className="p-2 rounded-md bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] border border-[color-mix(in_srgb,var(--color-success)_24%,transparent)]">
-              <DollarSign className="w-4 h-4 text-[var(--color-success)]" />
-            </div>
-            <h2 className="text-[15px] font-medium tracking-[-0.011em] text-themed">Revenue Tracking</h2>
-          </div>
-          {brandControlled ? (
-            <span className="text-[10px] uppercase tracking-wider px-2 py-1 rounded-md border border-themed text-themed-dim">
-              Set by {campaign.brand?.brandName ?? campaign.brand?.name ?? "brand"}
-            </span>
-          ) : !editingRevenue ? (
-            <button onClick={() => setEditingRevenue(true)} className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-[var(--border-strong)] rounded-lg px-3 py-1.5">
-              <Pencil className="w-3.5 h-3.5" />
-              Edit
-            </button>
-          ) : null}
-        </div>
-
-        {/* Campaign status — deactivate (soft-archive) / reactivate. A
-            campaign-level control, NOT part of the pay structure: full-width
-            above the grid so it stops inflating the left column against a
-            right column that had nothing to balance it with. */}
-        <div className="rounded-xl border border-themed px-3 py-2.5 mb-4">
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-            <div className="min-w-0">
-              <p className="text-sm font-medium text-themed">
-                {campaign?.archivedAt ? "Deactivated" : "Active"}
-              </p>
-              <p className="text-xs text-themed-dim mt-0.5">
-                {campaign?.archivedAt
-                  ? "No new daily rows and hidden from active surfaces. Past posts and earnings are kept. Reactivate anytime."
-                  : "Deactivating stops new daily planner rows and hides this UGC deal from active surfaces. Earnings and past posts stay intact, and it is reversible."}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={campaign?.archivedAt ? handleReactivate : handleDeactivate}
-              disabled={togglingActive || !campaign}
-              className="shrink-0 rounded-md border border-themed-strong px-3 py-1.5 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-50"
-            >
-              {togglingActive
-                ? "…"
-                : campaign?.archivedAt
-                  ? "Reactivate"
-                  : "Deactivate"}
-            </button>
-          </div>
-        </div>
-
-        <div className="grid items-start grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
-          {/* Settings */}
-          <div className="space-y-4">
-            <PayStructureForm
-              key={editingRevenue ? "edit" : "view"}
-              initial={{
-                paymentPerVideo: campaign.paymentPerVideo,
-                basePayMinViews: campaign.basePayMinViews,
-                viewBonuses: campaign.viewBonuses ?? [],
-                viewBonusMode:
-                  campaign.viewBonusMode === "ADD" ? "ADD" : "REPLACE",
-                cpmRate: campaign.cpmRate,
-                cpmViewUnit: campaign.cpmViewUnit,
-                cpmCapViews: campaign.cpmCapViews,
-                cpmMinViews: campaign.cpmMinViews,
-                cpmTiers: campaign.cpmTiers,
-                cpmMode: campaign.cpmMode === "REPLACE" ? "REPLACE" : "ADD",
-                tierEvaluationMode:
-                  campaign.tierEvaluationMode === "COMBINED_BRACKETED" ||
-                  campaign.tierEvaluationMode === "COMBINED_FLAT"
-                    ? campaign.tierEvaluationMode
-                    : "PER_VIDEO",
-                viewAggregationMode:
-                  campaign.viewAggregationMode === "COMBINED"
-                    ? "COMBINED"
-                    : "HIGHEST",
-                viewFreezeDays: campaign.viewFreezeDays ?? null,
-                retainerEnabled: campaign.retainerEnabled ?? false,
-                retainerAmount:
-                  campaign.retainerAmount != null
-                    ? Number(campaign.retainerAmount)
-                    : null,
-                flatRateEnabled: campaign.flatRateEnabled ?? false,
-                flatRateAmount:
-                  campaign.flatRateAmount != null
-                    ? Number(campaign.flatRateAmount)
-                    : null,
-              }}
-              saving={savingRevenue}
-              readOnly={brandControlled || !editingRevenue}
-              onSubmit={handlePayFormSubmit}
-              onCancel={() => setEditingRevenue(false)}
-            />
-          </div>
-
-          {/* Earnings breakdown — grouped by tier */}
-          <div className="bg-[var(--surface-secondary)] border border-themed rounded-xl p-4 space-y-3">
-            <h3 className="text-xs text-themed-dim uppercase tracking-wider mb-3">Earnings breakdown</h3>
-
-            {revenueByVideo.length === 0 ? (
-              <p className="text-sm text-themed-dim">No posted videos yet</p>
-            ) : (
-              <div className="space-y-2">
-                {/* Base pay tier */}
-                {tierSummary.base.count > 0 && (
-                  <div className="flex justify-between items-center text-sm">
-                    <div className="flex items-center gap-2 text-themed-muted">
-                      <span className="text-xs px-2 py-0.5 rounded-md surface-secondary border border-themed font-medium">Base</span>
-                      <span>{tierSummary.base.count} video{tierSummary.base.count !== 1 ? "s" : ""} × ${fmt(payPerVideo)}</span>
-                    </div>
-                    <span className="text-themed font-medium">${fmt(tierSummary.base.subtotal)}</span>
-                  </div>
-                )}
-                {/* View bonus tiers */}
-                {tierSummary.tiers.map((t) => (
-                  t.count > 0 && (
-                    <div key={t.tier.views} className="flex justify-between items-center text-sm">
-                      <div className="flex items-center gap-2 text-themed-muted">
-                        <span className="text-xs px-1.5 py-0.5 rounded-sm bg-[var(--surface-hover)] border border-themed text-themed-muted font-medium tabular-nums">{fmtViews(t.tier.views)}+</span>
-                        <span>{t.count} video{t.count !== 1 ? "s" : ""} × ${fmt(t.tier.bonus)}</span>
-                      </div>
-                      <span className="text-themed font-medium tabular-nums">${fmt(t.subtotal)}</span>
-                    </div>
-                  )
-                ))}
-                {/* CPM earnings — its own line so rows still sum to the total */}
-                {tierSummary.cpmTotal > 0 && (
-                  <div className="flex justify-between items-center text-sm">
-                    <div className="flex items-center gap-2 text-themed-muted">
-                      <span className="text-xs px-1.5 py-0.5 rounded-sm bg-[var(--surface-hover)] border border-themed text-themed-muted font-medium">CPM</span>
-                      <span>
-                        {cpmRateVal !== null && cpmRateVal > 0
-                          ? `$${fmt(cpmRateVal)} / ${fmtViews(cpmViewUnitVal)} views`
-                          : "tiered rate"}
-                      </span>
-                    </div>
-                    <span className="text-themed font-medium tabular-nums">${fmt(tierSummary.cpmTotal)}</span>
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div className="border-t border-themed pt-3 flex justify-between">
-              <span className="text-[13px] font-medium text-themed-muted">Total Earned</span>
-              <span className="text-xl font-medium tabular-nums text-themed">${fmt(grandTotal)}</span>
-            </div>
-
-            {/* Retainer — its OWN line, deliberately OUTSIDE the total above.
-                The engine pays this every pay cycle, and this page cannot know
-                how many cycles have run, so it is stated as a RATE ("per pay
-                cycle") rather than an accrued amount. See retainerPerCycle. */}
-            {retainerPerCycle > 0 && (
-              <div className="flex justify-between items-start gap-2 text-sm">
-                <div className="flex items-center gap-2 text-themed-muted min-w-0">
-                  <span className="text-xs px-2 py-0.5 rounded-md bg-[var(--surface-hover)] border border-[var(--glass-border)] text-[var(--text-body)] font-medium shrink-0">
-                    Retainer
-                  </span>
-                  <span className="text-xs text-themed-dim">
-                    on top of the videos above
-                  </span>
-                </div>
-                <span className="text-[var(--text-body)] font-medium whitespace-nowrap">
-                  +${fmt(retainerPerCycle)}
-                  <span className="text-themed-dim font-normal"> / cycle</span>
-                </span>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Display-only Current / Projected / Realistic — same lib math as
-            the finances page, scoped to this campaign (never feeds payouts). */}
-        <CampaignIncomeOutlook campaignId={campaign.id} />
-      </Card>
+      {/* Revenue Tracking — the card itself lives in
+          components/campaigns/RevenueTrackingCard.tsx so the no-database
+          harness can render the REAL thing and its dead space can be measured.
+          The deal's Active/Deactivate control is NOT here any more: it is a
+          page-level action and now sits in the page header. */}
+      <RevenueTrackingCard
+        campaignId={campaign.id}
+        brandControlled={brandControlled}
+        brandLabel={campaign.brand?.brandName ?? campaign.brand?.name ?? "brand"}
+        editingRevenue={editingRevenue}
+        onStartEditing={() => setEditingRevenue(true)}
+        onCancelEditing={() => setEditingRevenue(false)}
+        savingRevenue={savingRevenue}
+        onSubmit={handlePayFormSubmit}
+        payFormKey={editingRevenue ? "edit" : "view"}
+        payFormInitial={{
+          paymentPerVideo: campaign.paymentPerVideo,
+          basePayMinViews: campaign.basePayMinViews,
+          viewBonuses: campaign.viewBonuses ?? [],
+          viewBonusMode: campaign.viewBonusMode === "ADD" ? "ADD" : "REPLACE",
+          cpmRate: campaign.cpmRate,
+          cpmViewUnit: campaign.cpmViewUnit,
+          cpmCapViews: campaign.cpmCapViews,
+          cpmMinViews: campaign.cpmMinViews,
+          cpmTiers: campaign.cpmTiers,
+          cpmMode: campaign.cpmMode === "REPLACE" ? "REPLACE" : "ADD",
+          tierEvaluationMode:
+            campaign.tierEvaluationMode === "COMBINED_BRACKETED" ||
+            campaign.tierEvaluationMode === "COMBINED_FLAT"
+              ? campaign.tierEvaluationMode
+              : "PER_VIDEO",
+          viewAggregationMode:
+            campaign.viewAggregationMode === "COMBINED" ? "COMBINED" : "HIGHEST",
+          viewFreezeDays: campaign.viewFreezeDays ?? null,
+          retainerEnabled: campaign.retainerEnabled ?? false,
+          retainerAmount:
+            campaign.retainerAmount != null ? Number(campaign.retainerAmount) : null,
+          flatRateEnabled: campaign.flatRateEnabled ?? false,
+          flatRateAmount:
+            campaign.flatRateAmount != null ? Number(campaign.flatRateAmount) : null,
+        }}
+        videoCount={revenueByVideo.length}
+        tierSummary={tierSummary}
+        payPerVideo={payPerVideo}
+        cpmRateVal={cpmRateVal}
+        cpmViewUnitVal={cpmViewUnitVal}
+        grandTotal={grandTotal}
+        retainerPerCycle={retainerPerCycle}
+      />
 
       {/* Video Inspiration — Pro only */}
       <div className="relative">
