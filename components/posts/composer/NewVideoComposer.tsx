@@ -426,6 +426,39 @@ export function NewVideoComposer({
   const [pickerForRef, setPickerForRef] = useState<string | null>(null);
 
   /**
+   * ⛳ ONE CAPTION AND ONE SET OF HASHTAGS PER VIDEO, IN A BATCH.
+   *
+   * Owner, 2026-08-23: *"in batch vids in both flows, each video is a differnt
+   * caption and hashtags, obviously use the attached refernce video to each
+   * video for defualt caption and the hashtags are from the campaigns the vids
+   * are for"*.
+   *
+   * The step asked ONCE and its own hint said the answer applied *"to every
+   * video here"*. Four videos across three UGC deals cannot share one caption,
+   * and they were never meant to share hashtags either — the deal decides those.
+   *
+   * ⚠️ TWO DEFAULTS FROM TWO DIFFERENT SOURCES, and neither is a lock:
+   *   caption  ← this video's attached REFERENCE (what it is modelled on)
+   *   hashtags ← this video's own UGC DEAL (`hashtagsForRef`, which already
+   *              existed — the old shared box fell back to it)
+   *
+   * Sparse and filled by `seedBatchCopy` below, which only ever writes an entry
+   * that is MISSING. That is the same rule the schedule step's fill uses, and
+   * it is what makes a default prefilled rather than imposed: nothing the
+   * creator typed is ever overwritten, including a box they deliberately
+   * emptied.
+   *
+   * ⚠️ SINGLE FLOWS ARE UNTOUCHED. One video is one caption; `caption` and
+   * `hashtags` stay exactly as they were.
+   */
+  const [captionByRef, setCaptionByRef] = useState<
+    Readonly<Record<string, string>>
+  >({});
+  const [hashtagsByRef, setHashtagsByRef] = useState<
+    Readonly<Record<string, string>>
+  >({});
+
+  /**
    * ⛳ ONE DATE AND TIME PER PLANNED VIDEO, keyed by its ref.
    *
    * Owner, 2026-08-23: *"for this step there should be a block for each video
@@ -670,6 +703,56 @@ export function NewVideoComposer({
     return out;
   }, [batch, batchCampaignIds, campaignById, campaign]);
 
+  /**
+   * ⛳ THE ACCOUNTS, GROUPED BY UGC DEAL — owner, 2026-08-23: *"sort these
+   * better by ugc deal"*.
+   *
+   * The list was a flat union with the deal repeated as a subtitle on every
+   * row, so which accounts belonged together was something you worked out by
+   * reading five subtitles. The deal is a heading now and the rows under it
+   * carry only the handle and the platform.
+   *
+   * ⚠️ THE ORDER IS "WHAT THIS BATCH IS ACTUALLY FOR", FIRST. Deals a video in
+   * THIS batch is on come first, in board order — those are the only ones whose
+   * accounts can publish anything here. Anything else the creator can reach
+   * follows, alphabetically. Sorting purely by name would bury the one deal
+   * they are working on under four they are not.
+   *
+   * Within a group: by platform, then handle. A fixed order, so the same
+   * account is in the same place every time the step is opened.
+   */
+  const accountGroups = useMemo(() => {
+    const rank = new Map(batchCampaignIds.map((id, i) => [id, i]));
+    const byDeal = new Map<string, ComposerAccount[]>();
+    for (const a of availableAccounts) {
+      const deals = campaigns.filter((c) =>
+        c.connectedAccounts.some((x) => x.id === a.id),
+      );
+      // An account with no deal still has to be reachable — it goes under a
+      // heading-less group rather than disappearing.
+      for (const key of deals.length > 0 ? deals.map((c) => c.id) : [""]) {
+        const list = byDeal.get(key) ?? [];
+        if (!list.some((x) => x.id === a.id)) list.push(a);
+        byDeal.set(key, list);
+      }
+    }
+    return [...byDeal.entries()]
+      .map(([id, accounts]) => ({
+        id,
+        name: campaigns.find((c) => c.id === id)?.name ?? null,
+        accounts: [...accounts].sort(
+          (x, y) =>
+            x.platform.localeCompare(y.platform) ||
+            x.username.localeCompare(y.username),
+        ),
+      }))
+      .sort((a, b) => {
+        const ra = rank.get(a.id) ?? Number.MAX_SAFE_INTEGER;
+        const rb = rank.get(b.id) ?? Number.MAX_SAFE_INTEGER;
+        return ra - rb || (a.name ?? "").localeCompare(b.name ?? "");
+      });
+  }, [availableAccounts, campaigns, batchCampaignIds]);
+
   /** Which campaigns offer a given account — only needed, and only shown, when
    *  the batch spans more than one. */
   const campaignsForAccount = useCallback(
@@ -715,6 +798,24 @@ export function NewVideoComposer({
       hashtags.trim() ||
       (campaignById.get(campaignForRef(ref))?.defaultHashtags?.trim() ?? ""),
     [campaignById, campaignForRef, hashtags],
+  );
+
+  /**
+   * What THIS video actually publishes with.
+   *
+   * On a batch it is the video's own box; on a single post it is the one pair
+   * of fields the flow has always had. Both submit paths read these rather
+   * than the raw state, so "per video" is true on the wire and not only on
+   * screen.
+   */
+  const captionOf = useCallback(
+    (ref: string) => (batch ? (captionByRef[ref] ?? "") : caption),
+    [batch, captionByRef, caption],
+  );
+  const hashtagsOf = useCallback(
+    (ref: string) =>
+      batch ? (hashtagsByRef[ref] ?? "").trim() : hashtagsForRef(ref),
+    [batch, hashtagsByRef, hashtagsForRef],
   );
 
   /**
@@ -1143,6 +1244,48 @@ export function NewVideoComposer({
     });
   }, [batch, step, batchItems, scheduledAt, gapHours]);
 
+  /**
+   * ⛳ THE DEFAULTS, WRITTEN ONCE AND ONLY WHERE THERE IS NOTHING.
+   *
+   * Runs on the caption step, per video: the caption from that video's attached
+   * reference, the hashtags from its own UGC deal. It is the same "only ever
+   * writes a MISSING entry" rule the schedule fill uses, which is what makes
+   * these prefills rather than overwrites — a box the creator emptied on
+   * purpose stays empty, and re-entering the step never re-imposes a default.
+   *
+   * ⚠️ THE REFERENCE'S TITLE IS WHAT WE HAVE. `PendingReference` carries a
+   * snapshot, not the source post's caption text, so the title is the honest
+   * starting point — the same field `derivePostTitle` already falls back to. A
+   * video with no reference gets nothing, and its placeholder stands.
+   */
+  useEffect(() => {
+    if (!batch || step !== "caption") return;
+    setCaptionByRef((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const item of batchItems) {
+        if (item.ref in next) continue;
+        const title = referenceByRef[item.ref]?.snapshot?.title?.trim();
+        if (!title) continue;
+        next[item.ref] = title;
+        changed = true;
+      }
+      return changed ? next : prev;
+    });
+    setHashtagsByRef((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const item of batchItems) {
+        if (item.ref in next) continue;
+        const tags = hashtagsForRef(item.ref);
+        if (!tags) continue;
+        next[item.ref] = tags;
+        changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [batch, step, batchItems, referenceByRef, hashtagsForRef]);
+
   const setOneTime = useCallback((ref: string, value: string) => {
     pinnedTimesRef.current.add(ref);
     setTimesByRef((prev) => ({ ...prev, [ref]: value }));
@@ -1391,6 +1534,8 @@ export function NewVideoComposer({
     setAutoEditing(true);
     setPickedEditorId(null);
     setCampaignByRef({});
+    setCaptionByRef({});
+    setHashtagsByRef({});
     setReferenceByRef({});
     setPickerForRef(null);
     setTimesByRef({});
@@ -1625,6 +1770,8 @@ export function NewVideoComposer({
       setBoard((prev) => {
         if (prev.length <= 1) return prev;
         setCampaignByRef(({ [videoId]: _c, ...rest }) => rest);
+        setCaptionByRef(({ [videoId]: _c2, ...rest }) => rest);
+        setHashtagsByRef(({ [videoId]: _h, ...rest }) => rest);
         // ⛳ AND ITS FILE, on the Post path. A queue item keyed to a video that
         // no longer exists is an orphan: `batchItems` reads the board, so it
         // would render nowhere, be removable nowhere, and still count against
@@ -1673,7 +1820,7 @@ export function NewVideoComposer({
    */
   const batchCommonBody = useCallback(
     (ref: string): Record<string, unknown> => {
-      const tags = hashtagsForRef(ref);
+      const tags = hashtagsOf(ref);
       const body: Record<string, unknown> = {
         /**
          * ⛳ THE NAME BECOMES THE ROW'S TITLE WHEN THERE IS NO CAPTION.
@@ -1688,7 +1835,7 @@ export function NewVideoComposer({
          * `caption || filename` rule the single Post path has used since the
          * uploader was written: fill the empty one, touch nothing else.
          */
-        description: batch && !caption.trim() ? nameFor(ref) : caption,
+        description: batch ? (captionOf(ref).trim() || nameFor(ref)) : caption,
         // ⚠️ OMITTED WHEN EMPTY, NEVER `null`. `POST /api/posts` types this
         // `z.string().optional()`, so a null is a 400 on every row of a batch
         // whose deal carries no default hashtags — a second reason the Post
@@ -1724,7 +1871,8 @@ export function NewVideoComposer({
       batch,
       campaignForRef,
       caption,
-      hashtagsForRef,
+      captionOf,
+      hashtagsOf,
       nameFor,
       instagramByAccount,
       instagramSelected,
@@ -2545,8 +2693,13 @@ export function NewVideoComposer({
     ? null
     : step === "video"
       ? "One post per video. Drop several at once and Ripple adds the videos for you."
-      : step === "clips"
-        ? // ⛳ SAYS "SKIP" IN THE FIRST FIVE WORDS. Owner: *"Uploading videos
+      : step === "caption"
+        ? // ⚠️ THE OLD SENTENCE DESCRIBED ONE PAIR OF FIELDS. A batch has one
+          // pair PER VIDEO now, and a hint that says "the caption" over a list
+          // of four is a sentence about a screen that no longer exists.
+          "One caption and its own hashtags for each video. Both are editable later."
+        : step === "clips"
+          ? // ⛳ SAYS "SKIP" IN THE FIRST FIVE WORDS. Owner: *"Uploading videos
           // and clips for the editor is optional for the planning flow"*, and a
           // creator who has to reach the bottom of a screen to learn it can be
           // skipped has already started hunting for files.
@@ -3113,7 +3266,98 @@ export function NewVideoComposer({
           {/* Caption AND hashtags — one step, one Continue (owner,
               2026-08-02). They are one thought and they publish as one blob:
               the hashtags are appended to the description at posting time. */}
-          {step === "caption" && (
+          {/* ⛳ ONE BLOCK PER VIDEO IN A BATCH — owner, 2026-08-23: *"in batch
+              vids in both flows, each video is a differnt caption and
+              hashtags"*. Same shape as the schedule step: the video's NAME and
+              its UGC deal at the top of each block, so you always know which
+              one you are writing for. */}
+          {step === "caption" && batch && (
+            <div className="space-y-3" data-testid="composer-batch-copy">
+              <ul className="max-h-[28rem] space-y-3 overflow-y-auto">
+                {batchItems.map((item, i) => {
+                  const dealName =
+                    campaigns.find((c) => c.id === campaignForRef(item.ref))
+                      ?.name ?? null;
+                  const fromReference =
+                    referenceByRef[item.ref]?.snapshot?.title?.trim();
+                  return (
+                    <li
+                      key={item.ref}
+                      data-testid={`composer-copy-${item.ref}`}
+                      className="space-y-2 rounded-xl border border-themed p-3"
+                    >
+                      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                        <span className="w-5 shrink-0 text-xs tabular-nums text-themed-dim">
+                          {i + 1}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-sm font-medium text-themed">
+                          {item.label}
+                        </span>
+                        {dealName && (
+                          <span className="shrink-0 text-xs text-themed-dim">
+                            {dealName}
+                          </span>
+                        )}
+                      </div>
+                      <textarea
+                        value={captionByRef[item.ref] ?? ""}
+                        onChange={(e) =>
+                          setCaptionByRef((prev) => ({
+                            ...prev,
+                            [item.ref]: e.target.value,
+                          }))
+                        }
+                        rows={2}
+                        maxLength={2200}
+                        placeholder="Say something about this video…"
+                        aria-label={`Caption for ${item.label}`}
+                        data-testid={`composer-caption-${item.ref}`}
+                        className="max-h-40 w-full resize-none overflow-y-auto rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
+                      />
+                      <div className="flex items-center gap-2">
+                        <Hash
+                          className="h-3.5 w-3.5 shrink-0 text-themed-dim"
+                          aria-hidden
+                        />
+                        <input
+                          type="text"
+                          value={hashtagsByRef[item.ref] ?? ""}
+                          onChange={(e) =>
+                            setHashtagsByRef((prev) => ({
+                              ...prev,
+                              [item.ref]: e.target.value,
+                            }))
+                          }
+                          placeholder="#grwm #fyp"
+                          aria-label={`Hashtags for ${item.label}`}
+                          data-testid={`composer-hashtags-${item.ref}`}
+                          className="min-w-0 flex-1 rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
+                        />
+                      </div>
+                      {/* ⛳ WHERE THE PREFILL CAME FROM, said once per block.
+                          A box that filled itself with no explanation reads as
+                          something Ripple decided rather than something the
+                          creator can change. */}
+                      {fromReference && (
+                        <p className="text-xs text-themed-dim">
+                          Caption started from this video&apos;s reference. Edit
+                          it freely.
+                        </p>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+              <p className="text-xs text-themed-dim">
+                Each video posts its own caption. Hashtags start from that
+                video&apos;s UGC deal — clear one to post without any.
+              </p>
+            </div>
+          )}
+
+          {/* ⚠️ THE SINGLE FLOW IS UNCHANGED. One video is one caption, so a
+              list of one block would be a screen wrapping one field. */}
+          {step === "caption" && !batch && (
             <div className="space-y-4">
               <div className="space-y-1.5">
                 <label
@@ -3167,9 +3411,8 @@ export function NewVideoComposer({
                   className="w-full rounded-xl border border-themed bg-[var(--surface-secondary)] px-4 py-3 text-sm text-themed placeholder:text-themed-dim transition-all focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
                 />
                 <p className="text-xs text-themed-dim">
-                  {batch
-                    ? "They post after the caption, and apply to every video here. Leave it blank and each video uses its own UGC deal's hashtags."
-                    : "They post after the caption. Leave it blank if you'd rather not use any."}
+                  They post after the caption. Leave it blank if you&apos;d
+                  rather not use any.
                 </p>
               </div>
             </div>
@@ -3179,11 +3422,7 @@ export function NewVideoComposer({
             <PlatformsStep
               hasCampaigns={campaigns.length > 0}
               accounts={availableAccounts}
-              accountCampaigns={
-                batchSpansCampaigns
-                  ? (id) => campaignsForAccount(id).join(", ") || null
-                  : undefined
-              }
+              accountGroups={accountGroups}
               /* ⛳ NO DEAL, NO ACCOUNTS TO OFFER — and it says why rather than
                  showing an empty list. The deal is what authorises an account,
                  so with none chosen anywhere there is genuinely nothing to
@@ -3311,13 +3550,27 @@ export function NewVideoComposer({
                               </span>
                             )}
                           </span>
-                          <input
-                            type="datetime-local"
+                          {/* ⛳ THE APP'S OWN PICKER, NOT THE BROWSER'S —
+                              owner, 2026-08-23: *"im not sure why youre using
+                              the google calendar, use the already availble
+                              calendar component for individual scheduling"*.
+                              This row was the last raw `datetime-local` in the
+                              composer; the "Start at" field above has used
+                              `DateTimePicker` all along, so the two controls on
+                              one step did not even match each other.
+
+                              `size="sm"` keeps the 40px row density the step
+                              was built for. The picker runs on theme tokens
+                              (there is no `theme` prop and no light branch —
+                              deliberately, see its own file), so it is correct
+                              in both themes without being told which one. */}
+                          <DateTimePicker
                             value={timesByRef[item.ref] ?? ""}
+                            onChange={(v) => setOneTime(item.ref, v)}
                             min={localDatetimeIn(5)}
-                            onChange={(e) => setOneTime(item.ref, e.target.value)}
-                            aria-label={`Date and time for ${item.label}`}
-                            className="min-h-8 shrink-0 rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-xs tabular-nums text-themed"
+                            size="sm"
+                            className="shrink-0"
+                            triggerAriaLabel={`Date and time for ${item.label}`}
                           />
                         </li>
                       );
@@ -3876,7 +4129,7 @@ function CampaignStep({
 function PlatformsStep({
   hasCampaigns,
   accounts,
-  accountCampaigns,
+  accountGroups,
   emptyNote,
   staleAccounts,
   accountIds,
@@ -3897,10 +4150,14 @@ function PlatformsStep({
   readonly hasCampaigns: boolean;
   readonly accounts: ReadonlyArray<ComposerAccount>;
   /**
-   * Which campaigns offer this account, as one readable string, or null when
-   * there is nothing worth saying (one campaign in the batch, or one post).
+   * The same accounts, under their UGC deal. One group means one heading worth
+   * nothing, so the heading is dropped at that count — see the render.
    */
-  readonly accountCampaigns?: (accountId: string) => string | null;
+  readonly accountGroups: ReadonlyArray<{
+    readonly id: string;
+    readonly name: string | null;
+    readonly accounts: ReadonlyArray<ComposerAccount>;
+  }>;
   /** Shown INSTEAD of the generic empty state when the reason is "no UGC deal
    *  has been picked yet" — a different and more actionable fact. */
   readonly emptyNote?: string;
@@ -3971,8 +4228,22 @@ function PlatformsStep({
           )}
         </div>
       ) : (
-        <div className="space-y-2">
-          {accounts.map((a) => {
+        /* ⛳ GROUPED BY UGC DEAL — owner: *"sort these better by ugc deal"*.
+           The deal is a heading, not a subtitle repeated on every row. At ONE
+           group the heading says nothing the step does not already imply, so
+           it is dropped and this renders as the flat list it always was. */
+        <div className="space-y-4">
+          {accountGroups.map((group) => (
+            <div key={group.id || "no-deal"} className="space-y-2">
+              {accountGroups.length > 1 && (
+                <p
+                  data-testid={`composer-account-group-${group.id || "none"}`}
+                  className="px-1 text-xs font-medium uppercase tracking-wide text-themed-dim"
+                >
+                  {group.name ?? "No UGC deal"}
+                </p>
+              )}
+              {group.accounts.map((a) => {
             const selected = accountIds.includes(a.id);
             return (
               <button
@@ -3991,19 +4262,11 @@ function PlatformsStep({
                   <span className="block truncate text-sm font-medium text-themed">
                     {formatHandle(a.username)}
                   </span>
+                  {/* ⚠️ NO DEAL ON THE ROW ANY MORE — it is the heading above.
+                      Printing it on every row was the thing that made the list
+                      hard to read in the first place. */}
                   <span className="block truncate text-xs capitalize text-themed-dim">
                     {a.platform.toLowerCase()}
-                    {/* ⛳ WHOSE ACCOUNT THIS IS, when the batch spans several
-                        campaigns. Without it the list is a union with no way to
-                        tell which videos an account actually applies to, and a
-                        creator would reasonably read every pick as applying to
-                        every video. */}
-                    {accountCampaigns?.(a.id) ? (
-                      <span className="normal-case text-themed-dim">
-                        {" · "}
-                        {accountCampaigns(a.id)}
-                      </span>
-                    ) : null}
                   </span>
                 </span>
                 {selected && (
@@ -4011,7 +4274,9 @@ function PlatformsStep({
                 )}
               </button>
             );
-          })}
+              })}
+            </div>
+          ))}
         </div>
       )}
 

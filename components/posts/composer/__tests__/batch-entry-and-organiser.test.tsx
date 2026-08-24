@@ -169,7 +169,33 @@ vi.mock("@/components/posts/InspirationPickerPanel", () => ({
   },
 }));
 vi.mock("@/components/ui/DateTimePicker", () => ({
-  DateTimePicker: () => <div data-testid="datetime-picker" />,
+  /**
+   * ⛳ A FUNCTIONAL STUB, NOT `() => null`.
+   *
+   * The per-video schedule rows use the real `DateTimePicker` now (owner:
+   * *"use the already availble calendar component for individual
+   * scheduling"*), so a stub that renders nothing would delete the only
+   * control those tests drive. This renders the one thing the composer
+   * depends on — a labelled control that reports a value — and the picker's
+   * own behaviour is covered by its own tests.
+   */
+  DateTimePicker: ({
+    value,
+    onChange,
+    triggerAriaLabel,
+  }: {
+    value: string;
+    onChange: (v: string) => void;
+    triggerAriaLabel?: string;
+  }) => (
+    <input
+      type="datetime-local"
+      data-testid="datetime-picker"
+      aria-label={triggerAriaLabel}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  ),
 }));
 vi.mock("@/components/posts/TikTokPostSettings", () => ({
   TikTokPostSettings: () => <div data-testid="tiktok-settings" />,
@@ -710,7 +736,14 @@ describe("a clip that fails to upload", () => {
       target: { value: "video-1" },
     });
     await user.click(advance()); // -> caption
-    await user.type(screen.getByLabelText("Caption"), "day 3 of my glow routine");
+    // ⛳ THE VIDEO'S OWN CAPTION BOX — a batch has one per video now, and it
+    // arrives PREFILLED from that video's reference. Owner: *"use the attached
+    // refernce video to each video for defualt caption"*.
+    const box = screen.getByTestId("composer-caption-video-1");
+    expect((box as HTMLTextAreaElement).value).toBe("Ref camp-glow");
+    // Prefilled, never locked: typing over it wins.
+    await user.clear(box);
+    await user.type(box, "day 3 of my glow routine");
     await user.click(advance()); // -> platforms
     await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
     await user.click(advance()); // -> schedule
@@ -762,7 +795,11 @@ describe("a clip that fails to upload", () => {
       target: { value: "video-1" },
     });
     await user.click(advance()); // -> caption
-    await user.type(screen.getByLabelText("Caption"), "two clips one caption");
+    await user.clear(screen.getByTestId("composer-caption-video-1"));
+    await user.type(
+      screen.getByTestId("composer-caption-video-1"),
+      "two clips one caption",
+    );
     await user.click(advance()); // -> platforms
     await user.click(advance()); // -> schedule
 
@@ -907,17 +944,25 @@ describe("per-video UGC deal, end to end", () => {
     await pickReferenceFor(user, "video-2");
     await user.click(advance()); // -> clips
     await user.click(advance()); // -> caption
-    // Blank means "each video uses its own deal's hashtags", and the step says so.
-    expect((screen.getByLabelText("Hashtags") as HTMLInputElement).value).toBe("");
-    expect(document.body.textContent).toContain(
-      "Leave it blank and each video uses its own UGC deal's hashtags.",
-    );
+    // ⛳ EACH VIDEO'S HASHTAGS ARE PREFILLED FROM ITS OWN DEAL, not left blank
+    // for the server to resolve. Owner: *"the hashtags are from the campaigns
+    // the vids are for"* — and prefilled means visible and editable.
+    expect(
+      (screen.getByTestId("composer-hashtags-video-1") as HTMLInputElement)
+        .value,
+    ).toBe("#glow");
+    expect(
+      (screen.getByTestId("composer-hashtags-video-2") as HTMLInputElement)
+        .value,
+    ).toBe("#north");
     await user.click(advance()); // -> platforms
-    // The union across the deals in use, each labelled with whose it is.
+    // The union across the deals in use, GROUPED under each deal's name.
     const tiktok = screen.getByRole("button", { name: /@sunnyhaul/ });
     const youtube = screen.getByRole("button", { name: /@north\.bound/ });
-    expect(tiktok.textContent).toContain("Glow Skincare");
-    expect(youtube.textContent).toContain("Northbound Coffee");
+    expect(screen.getByTestId("composer-account-group-camp-glow")).toBeTruthy();
+    expect(screen.getByTestId("composer-account-group-camp-north")).toBeTruthy();
+    // …and the deal is no longer repeated on the row itself.
+    expect(tiktok.textContent).not.toContain("Glow Skincare");
     await user.click(tiktok);
     await user.click(youtube);
     await user.click(advance()); // -> schedule
@@ -941,6 +986,117 @@ describe("per-video UGC deal, end to end", () => {
       ["acc-yt"],
     ]);
     expect(withTargets.map((b) => b.hashtags)).toEqual(["#glow", "#north"]);
+  });
+
+  /**
+   * ⛳ ONE CAPTION AND ONE SET OF HASHTAGS PER VIDEO — owner, 2026-08-23: *"in
+   * batch vids in both flows, each video is a differnt caption and hashtags,
+   * obviously use the attached refernce video to each video for defualt caption
+   * and the hashtags are from the campaigns the vids are for"*.
+   *
+   * The step used to ask ONCE and its hint said the answer applied *"to every
+   * video here"*. This pins the two defaults, that they come from two DIFFERENT
+   * sources, that neither is locked, and that what reaches the wire is per row.
+   */
+  it("gives every video its own caption and hashtags, from its reference and its deal", async () => {
+    const user = userEvent.setup();
+    await twoDealsToReference(user);
+    // Only video 1 gets a reference, so the no-reference case is covered too.
+    await pickReferenceFor(user, "video-1");
+    await user.click(advance()); // -> clips
+    await user.click(advance()); // -> caption
+
+    const caption = (ref: string) =>
+      screen.getByTestId(`composer-caption-${ref}`) as HTMLTextAreaElement;
+    const tags = (ref: string) =>
+      screen.getByTestId(`composer-hashtags-${ref}`) as HTMLInputElement;
+
+    // Caption ← the video's own REFERENCE. No reference, no prefill.
+    expect(caption("video-1").value).toBe("Ref camp-glow");
+    expect(caption("video-2").value).toBe("");
+    // Hashtags ← the video's own UGC DEAL, which is a different source.
+    expect(tags("video-1").value).toBe("#glow");
+    expect(tags("video-2").value).toBe("#north");
+    // Each block says which video it is for, and whose deal.
+    expect(screen.getByTestId("composer-copy-video-2").textContent).toContain(
+      "Northbound Coffee",
+    );
+
+    // ⛳ PREFILLED, NOT LOCKED — and an emptied box stays empty.
+    await user.clear(caption("video-1"));
+    await user.type(caption("video-1"), "mine, not the reference's");
+    await user.clear(tags("video-2"));
+    // Leaving and re-entering the step must not re-impose either default.
+    await user.click(screen.getByRole("button", { name: /^Back/ }));
+    await user.click(advance());
+    expect(caption("video-1").value).toBe("mine, not the reference's");
+    expect(tags("video-2").value).toBe("");
+
+    await user.click(advance()); // -> platforms
+    await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
+    await user.click(screen.getByRole("button", { name: /@north\.bound/ }));
+    await user.click(advance()); // -> schedule
+    await user.click(advance()); // submit
+    await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());
+
+    // ⛳ AND IT IS PER ROW ON THE WIRE, not one caption stamped on both.
+    const bodies = patchBodies().filter((b) => b.postToAccountIds);
+    expect(bodies.map((b) => b.description)).toEqual([
+      "mine, not the reference's",
+      // No caption and no reference: the video's NAME titles the row rather
+      // than leaving a batch of identical placeholders.
+      "Video 2",
+    ]);
+    // ⚠️ OMITTED, never null, when the creator cleared it — `POST /api/posts`
+    // types this `z.string().optional()` and a null is a 400.
+    expect(bodies.map((b) => b.hashtags)).toEqual(["#glow", undefined]);
+  });
+
+  /**
+   * ⛳ ACCOUNTS GROUPED BY UGC DEAL — owner: *"sort these better by ugc deal"*.
+   * The deal is a heading, and the deals this batch is actually on come first.
+   */
+  it("groups the accounts under their UGC deal, batch deals first", async () => {
+    const user = userEvent.setup();
+    await twoDealsToReference(user);
+    await user.click(advance()); // -> clips
+    await user.click(advance()); // -> caption
+    await user.click(advance()); // -> platforms
+
+    const groups = screen
+      .getAllByTestId(/^composer-account-group-/)
+      .map((el) => el.textContent);
+    expect(groups).toEqual(["Glow Skincare", "Northbound Coffee"]);
+    // Video 1 is on Glow and video 2 on Northbound, in that board order — so
+    // that is the order the headings come in.
+    expect(
+      screen.getByTestId("composer-account-group-camp-glow").compareDocumentPosition(
+        screen.getByTestId("composer-account-group-camp-north"),
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  /**
+   * ⛳ THE APP'S OWN PICKER — owner: *"im not sure why youre using the google
+   * calendar, use the already availble calendar component for individual
+   * scheduling"*. The per-video row was the last raw `datetime-local` on the
+   * step; the "Start at" field above it had used `DateTimePicker` all along.
+   */
+  it("schedules each video with the app's DateTimePicker, not a native input", async () => {
+    const user = userEvent.setup();
+    await toReference(user, 2);
+    await user.click(advance()); // -> clips
+    await user.click(advance()); // -> caption
+    await user.click(advance()); // -> platforms
+    await user.click(advance()); // -> schedule
+
+    const row = screen.getByTestId("composer-batch-time-video-1");
+    // The stub stands in for the real component; what this pins is that the
+    // row renders THAT component rather than a bare <input> of its own.
+    expect(row.querySelector('[data-testid="datetime-picker"]')).toBeTruthy();
+    expect(
+      screen.getByLabelText("Date and time for Video 1"),
+    ).toBeTruthy();
   });
 
   /** With no deal anywhere there is genuinely nothing to offer, and it says
