@@ -39,6 +39,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { platformPostKey } from "@/lib/platform-post-identity";
 import {
   effectivePlan,
   EFFECTIVE_PLAN_SELECT,
@@ -488,7 +489,14 @@ export async function GET(_req: NextRequest) {
         // Impersonation scope: only groups touching an in-scope account (no-op self).
         where: { userId: userId!, ...scopedUnifiedLinksWhere },
       }),
-      prisma.platformPost.count({
+      // NOT a `count()`. The same social account connected through both
+      // Outstand and Post for Me syncs the SAME media twice (production: 247
+      // Instagram pairs) and nothing here filters on
+      // `ConnectedAccount.provider`, so a row count reads one video as two.
+      // Selecting the identity column and counting DISTINCT posts is the only
+      // honest count. Ungrouped rows only, so this stays a narrow read.
+      // See lib/platform-post-identity.ts.
+      prisma.platformPost.findMany({
         where: {
           connectedAccount: {
             userId: userId!,
@@ -499,6 +507,7 @@ export async function GET(_req: NextRequest) {
           // Analytics window (ungrouped unique-video lane) — `{}` all-time.
           ...postedAtWindow,
         },
+        select: { platform: true, platformPostId: true },
       }),
     ]),
 
@@ -708,8 +717,11 @@ export async function GET(_req: NextRequest) {
     viewsMap[row.platform] = row._sum.viewCount ?? 0;
   }
 
-  // Unique video count: grouped videos (UnifiedVideo) + ungrouped platform posts
-  const [groupedVideoCount, ungroupedPostCount] = uniqueVideoCounts;
+  // Unique video count: grouped videos (UnifiedVideo) + ungrouped platform
+  // posts, the ungrouped side counted by DISTINCT platform post id so a post
+  // synced under two providers is one video, not two.
+  const [groupedVideoCount, ungroupedPosts] = uniqueVideoCounts;
+  const ungroupedPostCount = new Set(ungroupedPosts.map(platformPostKey)).size;
   const uniqueVideoCount = groupedVideoCount + ungroupedPostCount;
 
   // Build thumbnail URLs for recent posts (same as campaign route).
