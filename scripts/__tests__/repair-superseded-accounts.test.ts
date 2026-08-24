@@ -9,7 +9,11 @@
  *   - the grouping rule is the same rule the live path uses, including its
  *     safety rail (never merge two rows that share a provider) and its refusal
  *     to match on a handle that is really a provider id;
- *   - the survivor is the NEWEST row — the one the creator just reconnected.
+ *   - the survivor is the NEWEST row that is NOT on a retired provider. Plain
+ *     "newest wins" was correct only while the newest row was the one the
+ *     creator had just reconnected and could see working. Once OUTSTAND was
+ *     retired (2026-08-24) the newest row became the DEAD one, and the rule
+ *     inverted into "retire the account that still works".
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
@@ -72,17 +76,34 @@ describe("importing the module never starts a run", () => {
 });
 
 describe("groupDuplicateCandidates", () => {
-  it("pairs a Post-for-Me row with the Outstand row that replaced it", () => {
+  it("pairs a Post-for-Me row with the Outstand row, keeping the LIVE one", () => {
     const groups = groupDuplicateCandidates([row(), OUTSTAND()]);
 
     expect(groups).toHaveLength(1);
-    expect(groups[0].survivor.id).toBe("ca_new");
+    // The Outstand row is newer, but it is retired, so the Post-for-Me row
+    // survives and the dead row is the one retired.
+    expect(groups[0].survivor.id).toBe("ca_1");
     expect(groups[0].rows.map((r) => r.id)).toEqual(["ca_1", "ca_new"]);
   });
 
-  it("picks the NEWEST row as the survivor, not the first one seen", () => {
-    // The creator sees the row they just reconnected working; retiring THAT
-    // one would take away the only account that can publish.
+  it("never makes a retired-provider row the survivor", () => {
+    // THE REGRESSION THIS PINS, measured on production 2026-08-24:
+    // INSTAGRAM @quadtradewayz had a POST_FOR_ME row created 2026-07-23 with 62
+    // published posts and the campaign link, and an OUTSTAND row created
+    // 2026-08-21 with nothing. Plain "newest wins" picked the OUTSTAND row and
+    // would have soft-retired the account the creator actually earns from.
+    const groups = groupDuplicateCandidates([
+      row({ id: "ca_pfm", createdAt: new Date("2026-07-23") }),
+      OUTSTAND({ id: "ca_outstand", createdAt: new Date("2026-08-21") }),
+    ]);
+
+    expect(groups).toHaveLength(1);
+    expect(groups[0].survivor.id).toBe("ca_pfm");
+  });
+
+  it("picks the NEWEST eligible row as the survivor, not the first one seen", () => {
+    // Among rows that are still on a live provider, newest still wins — that
+    // is the one the creator just reconnected and can see working.
     const groups = groupDuplicateCandidates([
       row({ id: "ca_a", createdAt: new Date("2026-01-01") }),
       OUTSTAND({ id: "ca_b", createdAt: new Date("2026-06-01") }),
@@ -232,7 +253,9 @@ describe("main()", () => {
 
     expect(mocks.retireSupersededAccounts).toHaveBeenCalledTimes(1);
     const [survivor] = mocks.retireSupersededAccounts.mock.calls[0];
-    expect((survivor as { id: string }).id).toBe("ca_new");
+    // ca_1 is the POST_FOR_ME row; ca_new is the newer OUTSTAND row, which is
+    // retired and therefore never the survivor.
+    expect((survivor as { id: string }).id).toBe("ca_1");
     // And it runs inside one transaction, so a half-repair is impossible.
     expect(mocks.prisma.$transaction).toHaveBeenCalledTimes(1);
   });

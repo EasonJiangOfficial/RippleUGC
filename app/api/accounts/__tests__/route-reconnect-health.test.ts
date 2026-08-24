@@ -121,8 +121,8 @@ describe("GET /api/accounts — health does NOT depend on NON_ADMIN_PROVIDER", (
   it("never sends the retired needsProviderReconnect field", async () => {
     delete process.env[ENV];
     mockFindMany.mockResolvedValue([
-      baseAccount({ id: "a1", provider: "OUTSTAND" }),
-      baseAccount({ id: "a2", provider: "POST_FOR_ME" }),
+      baseAccount({ id: "a1", provider: "OUTSTAND", username: "one" }),
+      baseAccount({ id: "a2", provider: "POST_FOR_ME", username: "two" }),
     ]);
     for (const acc of await invoke()) {
       expect(acc).not.toHaveProperty("needsProviderReconnect");
@@ -154,8 +154,18 @@ describe("GET /api/accounts — an OBSERVED credential failure does flag it", ()
   it("decides per account, not per request", async () => {
     delete process.env[ENV];
     mockFindMany.mockResolvedValue([
-      baseAccount({ id: "dead", provider: "POST_FOR_ME", needsReauthAt: dead }),
-      baseAccount({ id: "live", provider: "POST_FOR_ME", needsReauthAt: null }),
+      baseAccount({
+        id: "dead",
+        username: "deadacct",
+        provider: "POST_FOR_ME",
+        needsReauthAt: dead,
+      }),
+      baseAccount({
+        id: "live",
+        username: "liveacct",
+        provider: "POST_FOR_ME",
+        needsReauthAt: null,
+      }),
     ]);
     const accounts = await invoke();
     expect(
@@ -172,8 +182,18 @@ describe("GET /api/accounts — an OBSERVED credential failure does flag it", ()
   it("flags the retired row and leaves the live one alone in the same response", async () => {
     delete process.env[ENV];
     mockFindMany.mockResolvedValue([
-      baseAccount({ id: "outstand", provider: "OUTSTAND", needsReauthAt: null }),
-      baseAccount({ id: "pfm", provider: "POST_FOR_ME", needsReauthAt: null }),
+      baseAccount({
+        id: "outstand",
+        username: "retired",
+        provider: "OUTSTAND",
+        needsReauthAt: null,
+      }),
+      baseAccount({
+        id: "pfm",
+        username: "live",
+        provider: "POST_FOR_ME",
+        needsReauthAt: null,
+      }),
     ]);
     const accounts = await invoke();
     expect(

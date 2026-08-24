@@ -431,8 +431,14 @@ import { retireSupersededAccounts } from "@/lib/accounts/retire-superseded";
 
 // ── Fixture ────────────────────────────────────────────────────────────────
 
-const PFM_ACCOUNT = "acct-pfm-old";
-const OUTSTAND_ACCOUNT = "acct-outstand-new";
+// Direction flipped 2026-08-24: the owner cancelled Outstand, so the row a
+// reconnect supersedes is the OUTSTAND one and the survivor is POST_FOR_ME.
+// A retired provider can never be the survivor (lib/providers/types.ts), so a
+// fixture facing the old way pins a rule the code no longer has. What this
+// file actually tests — that retiring a row never changes what the open cycle
+// pays — is direction-independent.
+const OLD_ACCOUNT = "acct-outstand-old";
+const SURVIVOR_ACCOUNT = "acct-pfm-new";
 
 /** $25/video, 3 published videos, 300k views — no bonuses, no CPM, no lanes. */
 const PER_VIDEO = 25;
@@ -443,12 +449,12 @@ const EXPECTED_PAY = PER_VIDEO * VIDEO_COUNT; // 75
 function seed() {
   store.accounts = [
     {
-      id: PFM_ACCOUNT,
+      id: OLD_ACCOUNT,
       userId: CREATOR,
       platform: "INSTAGRAM",
       username: "writingwitheason",
-      provider: "POST_FOR_ME",
-      platformUserId: "17841426004801",
+      provider: "OUTSTAND",
+      platformUserId: "28233288879639",
       campaignId: CAMPAIGN,
       disconnectedAt: null,
     },
@@ -492,7 +498,7 @@ function seed() {
     store.targets.push({
       id: `tgt-${i}`,
       scheduledPostId: `sp-${i}`,
-      connectedAccountId: PFM_ACCOUNT,
+      connectedAccountId: OLD_ACCOUNT,
       status: "PUBLISHED",
       publishedAt: postedAt,
       platformPostId: `ig-${i}`,
@@ -500,7 +506,7 @@ function seed() {
     });
     store.platformPosts.push({
       id: `pp-${i}`,
-      connectedAccountId: PFM_ACCOUNT,
+      connectedAccountId: OLD_ACCOUNT,
       platformPostId: `ig-${i}`,
       platform: "INSTAGRAM",
       viewCount: VIEWS_EACH,
@@ -526,23 +532,23 @@ function seed() {
   }
 }
 
-/** The creator reconnects through Outstand — the callback inserts a NEW row. */
-function connectOutstandSurvivor(): void {
+/** The creator reconnects through Post for Me — the webhook inserts a NEW row. */
+function connectSurvivor(): void {
   store.accounts.push({
-    id: OUTSTAND_ACCOUNT,
+    id: SURVIVOR_ACCOUNT,
     userId: CREATOR,
     platform: "INSTAGRAM",
     // Same handle. Cross-provider ids differ — that is why the upsert misses.
     username: "writingwitheason",
-    provider: "OUTSTAND",
-    platformUserId: "28233288879639",
+    provider: "POST_FOR_ME",
+    platformUserId: "17841426004801",
     campaignId: null,
     disconnectedAt: null,
   });
 }
 
 function survivor() {
-  const a = accountById(OUTSTAND_ACCOUNT);
+  const a = accountById(SURVIVOR_ACCOUNT);
   return {
     id: a.id,
     userId: a.userId,
@@ -581,10 +587,10 @@ describe("a reconnect never changes what the open cycle pays", () => {
 
     // ── THE RECONNECT: the creator follows the banner. The real retirement
     // runs — not a simulation of it.
-    connectOutstandSurvivor();
+    connectSurvivor();
     const result = await retireSupersededAccounts(survivor(), fakePrisma as never);
-    expect(result.retiredAccountIds).toEqual([PFM_ACCOUNT]);
-    expect(accountById(PFM_ACCOUNT).disconnectedAt).not.toBeNull();
+    expect(result.retiredAccountIds).toEqual([OLD_ACCOUNT]);
+    expect(accountById(OLD_ACCOUNT).disconnectedAt).not.toBeNull();
 
     // ── AFTER: the same money, to the cent. This is the whole point.
     expect(await previewPay()).toBe(closeBefore);
@@ -594,7 +600,7 @@ describe("a reconnect never changes what the open cycle pays", () => {
   });
 
   it("keeps the retired row's video count and views in the cycle, not just the total", async () => {
-    connectOutstandSurvivor();
+    connectSurvivor();
     await retireSupersededAccounts(survivor(), fakePrisma as never);
     await closePay();
 
@@ -605,16 +611,16 @@ describe("a reconnect never changes what the open cycle pays", () => {
   });
 
   it("keeps the campaign link on the retired row — the earnings basis depends on it", async () => {
-    connectOutstandSurvivor();
+    connectSurvivor();
     await retireSupersededAccounts(survivor(), fakePrisma as never);
 
     // The link is what says "this history is that campaign's work". Nulling it
     // is what made computePayCycleEntryValues stop seeing the posts at all.
-    expect(accountById(PFM_ACCOUNT).campaignId).toBe(CAMPAIGN);
+    expect(accountById(OLD_ACCOUNT).campaignId).toBe(CAMPAIGN);
   });
 
   it("does NOT reappear as a live/selectable account once retired", async () => {
-    connectOutstandSurvivor();
+    connectSurvivor();
     await retireSupersededAccounts(survivor(), fakePrisma as never);
 
     // Every live-account read in the app filters `disconnectedAt: null`. The
@@ -626,7 +632,7 @@ describe("a reconnect never changes what the open cycle pays", () => {
     const live = await fakePrisma.connectedAccount.findMany({
       where: { userId: CREATOR, disconnectedAt: null },
     });
-    expect(live.map((a) => a.id)).toEqual([OUTSTAND_ACCOUNT]);
+    expect(live.map((a) => a.id)).toEqual([SURVIVOR_ACCOUNT]);
 
     // 2. The "one campaign holds one account per platform" 409 guard,
     //    app/api/accounts/[id]/route.ts:64-68 — verbatim predicate shape.
@@ -638,20 +644,20 @@ describe("a reconnect never changes what the open cycle pays", () => {
         disconnectedAt: null,
       } as never,
     });
-    expect(slotConflict.map((a) => a.id)).not.toContain(PFM_ACCOUNT);
+    expect(slotConflict.map((a) => a.id)).not.toContain(OLD_ACCOUNT);
 
     // 3. Accounts on this campaign, live only.
     const campaignAccounts = await fakePrisma.connectedAccount.findMany({
       where: { campaign: { brandId: BRAND }, disconnectedAt: null },
     });
-    expect(campaignAccounts.map((a) => a.id)).toEqual([OUTSTAND_ACCOUNT]);
+    expect(campaignAccounts.map((a) => a.id)).toEqual([SURVIVOR_ACCOUNT]);
   });
 
   it("a creator REMOVED from the campaign still stops paying (the exclusion lever survives)", async () => {
     // Dropping the `disconnectedAt` filter must not make the pay basis
     // unbounded. `lib/remove-creator.ts` nulls `campaignId`, and THAT is what
     // legitimately removes a creator's posts from the brand's cycle.
-    accountById(PFM_ACCOUNT).campaignId = null;
+    accountById(OLD_ACCOUNT).campaignId = null;
 
     expect(await previewPay()).toBe(0);
     expect(await closePay()).toBe(0);
