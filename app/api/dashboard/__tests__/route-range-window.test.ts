@@ -143,9 +143,44 @@ beforeEach(() => {
     { platform: "INSTAGRAM", _sum: { viewCount: 60 } },
     { platform: "TIKTOK", _sum: { viewCount: 40 } },
   ]);
-  mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+  // Two DISTINCT ungrouped posts for the unique-video lane; the earnings lane
+  // (selected by shape) stays empty.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  mocks.prisma.platformPost.findMany.mockImplementation((args: any) =>
+    Promise.resolve(
+      args?.select?.excludeFromEarnings
+        ? []
+        : [
+            { platform: "INSTAGRAM", platformPostId: "ig-1" },
+            { platform: "TIKTOK", platformPostId: "tt-1" },
+          ],
+    ),
+  );
   mocks.prisma.unifiedVideo.count.mockResolvedValue(1);
 });
+
+
+/**
+ * The ungrouped unique-video lane is a `findMany` selecting the identity
+ * columns, not a `count()` — a row count reads one post synced under two
+ * providers as two videos (lib/platform-post-identity.ts). Select the call by
+ * its SELECT shape rather than by position, so adding a lane can never
+ * silently re-point these assertions at the wrong query.
+ */
+function uniqueVideoLaneCall() {
+  return mocks.prisma.platformPost.findMany.mock.calls.find(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (c: any) => c[0]?.select?.platformPostId && !c[0]?.select?.excludeFromEarnings,
+  )![0];
+}
+
+/** The earnings lane, likewise selected by shape. */
+function earningsLaneCall() {
+  return mocks.prisma.platformPost.findMany.mock.calls.find(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (c: any) => c[0]?.select?.excludeFromEarnings,
+  )![0];
+}
 
 afterEach(() => {
   vi.useRealTimers();
@@ -183,18 +218,14 @@ describe("GET /api/dashboard — NO params = all-time = historical behavior", ()
     expect(
       mocks.prisma.platformPost.groupBy.mock.calls[0][0].where.postedAt,
     ).toBeUndefined();
-    expect(
-      mocks.prisma.platformPost.count.mock.calls[0][0].where.postedAt,
-    ).toBeUndefined();
+    expect(uniqueVideoLaneCall().where.postedAt).toBeUndefined();
     // Unified-video count: a bare { userId } where — NO links predicate at
     // all off-window/off-impersonation (byte-identical query).
     expect(mocks.prisma.unifiedVideo.count.mock.calls[0][0].where).toEqual({
       userId: USER_ID,
     });
     // Earnings source rows: no postedAt.
-    expect(
-      mocks.prisma.platformPost.findMany.mock.calls[0][0].where.postedAt,
-    ).toBeUndefined();
+    expect(earningsLaneCall().where.postedAt).toBeUndefined();
 
     // publishedThisWeek keeps the trailing-7d gte (open-ended lte).
     const weekWhere = scheduledCountWheres().find(
@@ -246,18 +277,14 @@ describe("GET /api/dashboard — windowed vs unwindowed split", () => {
     expect(
       mocks.prisma.platformPost.groupBy.mock.calls[0][0].where,
     ).toMatchObject(expected);
-    expect(
-      mocks.prisma.platformPost.count.mock.calls[0][0].where,
-    ).toMatchObject(expected);
+    expect(uniqueVideoLaneCall().where).toMatchObject(expected);
     // Unified groups count when ANY platform copy was posted in the window.
     expect(mocks.prisma.unifiedVideo.count.mock.calls[0][0].where).toEqual({
       userId: USER_ID,
       links: { some: { platformPost: expected } },
     });
     // Earnings window rides the earning event's own timestamp (postedAt).
-    expect(
-      mocks.prisma.platformPost.findMany.mock.calls[0][0].where,
-    ).toMatchObject(expected);
+    expect(earningsLaneCall().where).toMatchObject(expected);
   });
 
   it("windows the via-Ripple publish count (updatedAt) and leaves Scheduled/Failed unwindowed", async () => {

@@ -252,11 +252,11 @@ beforeEach(() => {
     return Promise.resolve({ _sum: { viewCount: v, likeCount: l, commentCount: c }, _count: n });
   });
 
-  // Unique videos: ungrouped platformPost.count = number of in-scope accounts;
-  // grouped unifiedVideo.count = 0. Off-scope this counts all 3 accounts.
-  mocks.prisma.platformPost.count.mockImplementation((args: { where?: unknown }) => {
-    return Promise.resolve(targetedAccountIds(args?.where).length);
-  });
+  // Unique videos: the ungrouped lane is a findMany over the identity columns
+  // (a row count would read one post synced under two providers as two videos
+  // — lib/platform-post-identity.ts), so it yields ONE distinct post per
+  // in-scope account. Grouped unifiedVideo.count = 0. Off-scope: all 3.
+  mocks.prisma.platformPost.count.mockResolvedValue(0);
   mocks.prisma.unifiedVideo.count.mockResolvedValue(0);
 
   mocks.prisma.platformPost.groupBy.mockImplementation((args: { where?: unknown }) => {
@@ -323,8 +323,21 @@ beforeEach(() => {
   );
 
   // Earnings posts: acc-A → $30 (allowed); acc-B → $999; acc-P → $7 (excluded).
+  // The SAME mock also serves the ungrouped unique-video lane, told apart by
+  // its select shape.
   mocks.prisma.platformPost.findMany.mockImplementation(
-    (args: { where?: { connectedAccountId?: { in?: string[] } } }) => {
+    (args: {
+      select?: Record<string, unknown>;
+      where?: { connectedAccountId?: { in?: string[] } };
+    }) => {
+      if (!args?.select?.excludeFromEarnings) {
+        return Promise.resolve(
+          targetedAccountIds(args?.where).map((id) => ({
+            platform: "INSTAGRAM",
+            platformPostId: `pp-${id}`,
+          })),
+        );
+      }
       const ids = args?.where?.connectedAccountId?.in ?? [];
       const rows: ReturnType<typeof snapshotPost>[] = [];
       if (ids.includes("acc-A")) rows.push(snapshotPost("acc-A", 30));

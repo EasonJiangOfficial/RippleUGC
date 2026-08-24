@@ -18,6 +18,7 @@
  *   UnifiedVideo (cross-platform) count once; standalone posts count individually.
  */
 import { prisma } from "@/lib/prisma";
+import { dedupePlatformPosts } from "@/lib/platform-post-identity";
 
 export interface MemberViewStats {
   videosPosted: number;
@@ -93,6 +94,11 @@ export async function aggregateMemberViewStats(
     },
     select: {
       viewCount: true,
+      // Cross-provider identity (lib/platform-post-identity.ts) — the same
+      // social account connected through both Outstand and Post for Me syncs
+      // the SAME media twice, and nothing here filters on provider.
+      platform: true,
+      platformPostId: true,
       connectedAccount: { select: { userId: true } },
       unifiedVideoLink: { select: { unifiedVideoId: true } },
     },
@@ -103,7 +109,11 @@ export async function aggregateMemberViewStats(
   let totalViews = 0;
   let globalStandalone = 0;
 
-  for (const p of posts) {
+  // Collapse the same real-world post fetched under two providers BEFORE any
+  // counting: `totalViews`, `videosPosted` and `totalVideos` all read one row
+  // as one video, so a duplicate row is a duplicate video and (once it carries
+  // a reading) duplicate reach.
+  for (const p of dedupePlatformPosts(posts)) {
     const creatorId = p.connectedAccount.userId;
     const views = p.viewCount ?? 0;
     totalViews += views;
@@ -154,10 +164,15 @@ export async function memberViewsByDay(
       },
       postedAt: { gte: sinceInclusive },
     },
-    select: { postedAt: true, viewCount: true },
+    select: {
+      postedAt: true,
+      viewCount: true,
+      platform: true,
+      platformPostId: true,
+    },
   });
 
-  for (const p of posts) {
+  for (const p of dedupePlatformPosts(posts)) {
     if (!p.postedAt) continue;
     const key = p.postedAt.toISOString().slice(0, 10);
     byDay.set(key, (byDay.get(key) ?? 0) + (p.viewCount ?? 0));
