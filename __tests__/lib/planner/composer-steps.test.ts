@@ -70,8 +70,8 @@ describe("the two paths", () => {
     // surface" rule. `finished` is NOT: anyone can be holding a finished cut.
     expect(PLAN_STEPS).toEqual([
       "campaign",
-      "clips",
       "reference",
+      "clips",
       "caption",
       "platforms",
       "schedule",
@@ -83,11 +83,12 @@ describe("the two paths", () => {
       "platforms",
       "schedule",
     ]);
-    // A creator WITH an editor walks both material steps, in this order.
+    // A creator WITH an editor walks both material steps, in this order —
+    // reference first, then the hand-off that has to cut toward it.
     expect(stepsForPath("plan", { ...MANY, autoEditingAvailable: true })).toEqual([
       "campaign",
-      "clips",
       "reference",
+      "clips",
       "caption",
       "platforms",
       "schedule",
@@ -202,17 +203,26 @@ describe("canAdvance", () => {
    * sending it to an editor, then it's required"*. An editor handed raw clips
    * with no reference has nothing to cut toward.
    */
-  it("blocks the reference step for the videos going to an editor, and names them", () => {
+  it("blocks the CLIPS step for the videos going to an editor, and names them", () => {
+    // ⚠️ ON `clips`, NOT `reference` — owner, 2026-08-23: *"the editing step
+    // should be after the set reference vdieo step in the plan flow"*. `clips`
+    // is the LAST of the two now, and it is still the only step where all three
+    // inputs to the rule are settled. `reference` runs before it and cannot
+    // know yet which videos carry clips, so a gate left there would read an
+    // empty list every time and silently never fire.
     const gap = { ...EMPTY, referenceGaps: ["Video 2"] };
-    expect(canAdvance("reference", gap)).toBe(false);
-    expect(blockedReason("reference", gap)).toBe(
-      "Video 2 is going to your editor, so it needs a reference. Without one your editor has nothing to cut toward.",
+    expect(canAdvance("clips", gap)).toBe(false);
+    expect(blockedReason("clips", gap)).toBe(
+      "Video 2 is going to your editor, so it needs a reference. Go back a step to pick one, or take its clips off.",
     );
 
     const two = { ...EMPTY, referenceGaps: ["Video 1", "Video 3"] };
-    expect(blockedReason("reference", two)).toBe(
-      "Video 1, Video 3 are going to your editor, so they need a reference. Without one your editor has nothing to cut toward.",
+    expect(blockedReason("clips", two)).toBe(
+      "Video 1, Video 3 are going to your editor, so they need a reference. Go back a step to pick one, or take their clips off.",
     );
+
+    // And `reference` itself never blocks any more — it runs first.
+    expect(canAdvance("reference", gap)).toBe(true);
   });
 
   /**
@@ -403,12 +413,20 @@ describe("navigation", () => {
     // straight to the finished-video step, which everyone gets.
     expect(nextStep("plan", "campaign", MANY)).toBe("reference");
     expect(nextStep("plan", "reference", MANY)).toBe("caption");
-    // With an editor, both material steps are walked, clips first, and the
-    // reference step follows BOTH of them.
+    // With an editor both steps are walked, REFERENCE FIRST — you pick what
+    // the video is modelled on before you hand its footage to the editor who
+    // has to cut toward it.
     const WITH_EDITOR = { ...MANY, autoEditingAvailable: true };
-    expect(nextStep("plan", "campaign", WITH_EDITOR)).toBe("clips");
-    expect(nextStep("plan", "clips", WITH_EDITOR)).toBe("reference");
-    expect(nextStep("plan", "reference", WITH_EDITOR)).toBe("caption");
+    expect(nextStep("plan", "campaign", WITH_EDITOR)).toBe("reference");
+    expect(nextStep("plan", "reference", WITH_EDITOR)).toBe("clips");
+    expect(nextStep("plan", "clips", WITH_EDITOR)).toBe("caption");
+    // …and Back retraces the same pair in the same order, in every branch.
+    expect(previousStep("plan", "caption", WITH_EDITOR)).toBe("clips");
+    expect(previousStep("plan", "clips", WITH_EDITOR)).toBe("reference");
+    expect(previousStep("plan", "reference", WITH_EDITOR)).toBe("campaign");
+    // With NO editor `clips` is absent entirely and the neighbours close up.
+    expect(nextStep("plan", "reference", MANY)).toBe("caption");
+    expect(previousStep("plan", "caption", MANY)).toBe("reference");
   });
 
   it("walks backward to the start and stops", () => {
@@ -476,12 +494,89 @@ describe("the videos step replaces the campaign step on a batch", () => {
     expect(stepsForPath("post", BATCH)).not.toContain("campaign");
   });
 
+  /**
+   * ⛳ THE RAIL, PINNED FOR EVERY COMBINATION — owner, 2026-08-23: *"the editing
+   * step should be after the set reference vdieo step in the plan flow"*.
+   *
+   * One table rather than four scattered assertions, because the failure this
+   * guards against is a reorder that looks right on the path someone walked and
+   * wrong on the other three. The rail is data-dependent (campaign count, and
+   * whether this creator has an editor at all), so every branch is listed.
+   */
+  it("pins the exact rail for both paths, batch and single, with and without an editor", () => {
+    const withEditor = { autoEditingAvailable: true };
+    const cases: ReadonlyArray<
+      [string, Parameters<typeof stepsForPath>[0], Parameters<typeof stepsForPath>[1], string[]]
+    > = [
+      // ── Plan ────────────────────────────────────────────────────────────
+      [
+        "plan batch, editor",
+        "plan",
+        { campaignCount: 3, batch: true, ...withEditor },
+        ["videos", "reference", "clips", "caption", "platforms", "schedule"],
+      ],
+      [
+        "plan batch, NO editor — clips absent, neighbours close up",
+        "plan",
+        { campaignCount: 3, batch: true },
+        ["videos", "reference", "caption", "platforms", "schedule"],
+      ],
+      [
+        "plan single, editor",
+        "plan",
+        { campaignCount: 3, ...withEditor },
+        ["campaign", "reference", "clips", "caption", "platforms", "schedule"],
+      ],
+      [
+        "plan single, one campaign — no campaign step to choose on",
+        "plan",
+        { campaignCount: 1, ...withEditor },
+        ["reference", "clips", "caption", "platforms", "schedule"],
+      ],
+      // ── Post: NEVER gains clips, and is untouched by the swap ───────────
+      [
+        "post batch, editor",
+        "post",
+        { campaignCount: 3, batch: true, ...withEditor },
+        ["videos", "video", "caption", "platforms", "schedule"],
+      ],
+      [
+        "post single",
+        "post",
+        "post" === "post" ? { campaignCount: 3 } : { campaignCount: 3 },
+        ["campaign", "video", "caption", "platforms", "schedule"],
+      ],
+    ];
+    for (const [name, path, options, expected] of cases) {
+      expect(stepsForPath(path, options), name).toEqual(expected);
+      // Every step's index matches its place in the list, and walking forward
+      // from the first lands on exactly this sequence — so the progress
+      // counter ("2/6") and Continue can never disagree with the rail.
+      const walked: string[] = [];
+      let at: ReturnType<typeof stepsForPath>[number] | null = expected[0] as never;
+      while (at) {
+        walked.push(at);
+        expect(stepIndex(path, at, options), `${name}: ${at}`).toBe(walked.length - 1);
+        at = nextStep(path, at, options);
+      }
+      expect(walked, `${name}: forward walk`).toEqual(expected);
+      // …and Back retraces it exactly.
+      const back: string[] = [];
+      let b: ReturnType<typeof stepsForPath>[number] | null = expected[expected.length - 1] as never;
+      while (b) {
+        back.push(b);
+        b = previousStep(path, b, options);
+      }
+      expect(back.reverse(), `${name}: backward walk`).toEqual(expected);
+    }
+  });
+
   it("a batch WITH an editor walks clips, and it is still Plan-only", () => {
     const withEditor = { ...BATCH, autoEditingAvailable: true };
     expect(stepsForPath("plan", withEditor)).toEqual([
       "videos",
-      "clips",
       "reference",
+      "clips",
       "caption",
       "platforms",
       "schedule",

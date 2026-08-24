@@ -68,6 +68,7 @@ import {
   MAX_MATERIAL_VIDEOS,
   materialVideoIsFull,
   unassignedPaths,
+  videoLabel,
   type MaterialVideo,
   type StagedMaterial,
 } from "@/lib/planner/material-groups";
@@ -242,7 +243,7 @@ export function BatchOrganiseScreen({
               // mid-task, but it cannot be chosen.
               disabled={v.id !== inVideo && materialVideoIsFull(v)}
             >
-              Video {i + 1}
+              {videoLabel(v, i)}
             </option>
           ))}
         </select>
@@ -374,8 +375,13 @@ export function BatchOrganiseScreen({
               }`}
             >
               <div className="flex items-baseline justify-between gap-2">
-                <span className="text-sm font-medium text-themed">
-                  Video {i + 1}
+                {/* ⛳ THE NAME THE CREATOR TYPED ON THE LIST STEP. Owner:
+                    *"when I renamed them why doesnt it reflect the names on the
+                    next page"* — this screen built its own "Video N" and was
+                    the one in their screenshot. `videoLabel` is now the only
+                    thing that answers "what is this video called". */}
+                <span className="min-w-0 flex-1 truncate text-sm font-medium text-themed">
+                  {videoLabel(video, i)}
                 </span>
                 <span className="flex items-center gap-2">
                   <span className="text-xs tabular-nums text-themed-dim">
@@ -384,7 +390,7 @@ export function BatchOrganiseScreen({
                   <button
                     type="button"
                     onClick={() => onRemoveVideo(video.id)}
-                    aria-label={`Delete video ${i + 1}`}
+                    aria-label={`Delete ${videoLabel(video, i)}`}
                     className="rounded-md p-1 text-themed-dim transition-colors hover:text-[var(--color-danger)]"
                   >
                     <Trash2 className="h-3.5 w-3.5" />

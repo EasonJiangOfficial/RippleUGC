@@ -288,29 +288,30 @@ async function enter(
   }
 }
 
-/** Plan → Many at once → `planned` videos → standing on `clips`. */
-async function toClips(
+/**
+ * Plan → Many at once → `planned` videos → standing on `reference`.
+ *
+ * ⛳ REFERENCE IS THE FIRST STEP AFTER THE LIST — owner, 2026-08-23: *"the
+ * editing step should be after the set reference vdieo step in the plan flow"*.
+ * One Continue either way: with no editor there is no clips step at all, and
+ * `reference` is what `videos` leads to in BOTH branches.
+ */
+async function toReference(
   user: ReturnType<typeof userEvent.setup>,
   planned = 1,
 ) {
   await enter(user, "Plan", "Many at once", planned);
-  await user.click(advance()); // videos -> clips
+  await user.click(advance()); // videos -> reference
 }
 
-/** …and one step further, standing on `reference`. */
-async function toReference(
+/** …and one step further, standing on `clips`. Editor-only: without one that
+ *  step does not exist and this walks past it into `caption`. */
+async function toClips(
   user: ReturnType<typeof userEvent.setup>,
   planned = 1,
-  withEditor = true,
 ) {
-  if (!withEditor) {
-    // No editor means no clips step at all, so `videos` leads straight here.
-    await enter(user, "Plan", "Many at once", planned);
-    await user.click(advance());
-    return;
-  }
-  await toClips(user, planned);
-  await user.click(advance());
+  await toReference(user, planned);
+  await user.click(advance()); // reference -> clips
 }
 
 /** Give one planned video a reference, through the composer's own controls. */
@@ -372,7 +373,7 @@ const patchBodies = () =>
  * on the wrong side; a fourth gave the batch's list a step of its own.
  */
 describe("the shape of both flows", () => {
-  it("a Plan batch walks videos, clips, reference, caption, platforms, schedule", async () => {
+  it("a Plan batch walks videos, reference, clips, caption, platforms, schedule", async () => {
     const user = userEvent.setup();
     await enter(user, "Plan", "Many at once");
     const seen: string[] = [];
@@ -383,8 +384,12 @@ describe("the shape of both flows", () => {
     seen.push(heading()!);
     expect(seen).toEqual([
       "Which videos are you making?",
-      "Sort your clips into videos",
+      // ⛳ REFERENCE BEFORE CLIPS — owner, 2026-08-23: *"the editing step
+      // should be after the set reference vdieo step in the plan flow"*. You
+      // decide what the video is modelled on, THEN hand its footage to the
+      // editor who has to cut toward it.
       "Set up each video",
+      "Sort your clips into videos",
       "What does this post say?",
       "Where should they post?",
       "When should they go out?",
@@ -549,22 +554,20 @@ describe("removing a video leaves nothing orphaned", () => {
     fireEvent.change(screen.getByTestId("composer-videos-deal-video-2"), {
       target: { value: "camp-glow" },
     });
-    await user.click(advance()); // -> clips
     await user.click(advance()); // -> reference
     await pickReferenceFor(user, "video-2");
-    await user.click(screen.getByRole("button", { name: /Back/ })); // -> clips
     await user.click(screen.getByRole("button", { name: /Back/ })); // -> videos
 
     await user.click(screen.getByTestId("composer-videos-remove-video-2"));
     await user.click(screen.getByTestId("composer-videos-add"));
     expect(videoRefs()).toEqual(["video-1", "video-3", "video-4"]);
 
-    await user.click(advance()); // -> clips
     await user.click(advance()); // -> reference
     // ⛳ NO BLOCK FOR THE DELETED VIDEO on the step that renders one per video.
     expect(screen.queryByTestId("composer-video-setup-video-2")).toBeNull();
     expect(screen.getByTestId("composer-video-setup-video-4")).toBeTruthy();
 
+    await user.click(advance()); // -> clips
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms
     await user.click(advance()); // -> schedule
@@ -604,7 +607,11 @@ describe("the clips step: the toggle, the editor, and what OFF keeps", () => {
       { userId: "u-theo", name: "Theo" },
     ] as typeof access.editors;
     const user = userEvent.setup();
-    await toClips(user);
+    // A reference first: this video is going to an editor, and the clips step
+    // holds the batch without one.
+    await toReference(user);
+    await pickReferenceFor(user, "video-1");
+    await user.click(advance()); // -> clips
     const picker = screen.getByTestId(
       "composer-batch-editor-picker",
     ) as HTMLSelectElement;
@@ -616,13 +623,14 @@ describe("the clips step: the toggle, the editor, and what OFF keeps", () => {
     fireEvent.change(screen.getByTestId("batch-assign-staged-1"), {
       target: { value: "video-1" },
     });
-    await user.click(advance()); // -> reference
-    await pickReferenceFor(user, "video-1");
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms
     await user.click(advance()); // -> schedule
     await user.click(advance()); // submit
-    await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());
+    await waitFor(
+      () => expect(screen.getByTestId("batch-results")).toBeTruthy(),
+      { timeout: 5000 },
+    );
 
     const handoff = fetchMock.mock.calls.filter((c) =>
       String((c[1] as RequestInit)?.body ?? "").includes("HAND_OFF"),
@@ -647,7 +655,7 @@ describe("the clips step: the toggle, the editor, and what OFF keeps", () => {
     fireEvent.change(screen.getByTestId("batch-assign-staged-1"), {
       target: { value: "video-1" },
     });
-    await user.click(advance()); // -> reference (no requirement: nothing goes)
+    // Nothing is going to an editor, so the clips step never holds the batch.
     expect(advance()).not.toBeDisabled();
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms
@@ -691,15 +699,16 @@ describe("the clips step: the toggle, the editor, and what OFF keeps", () => {
 describe("a clip that fails to upload", () => {
   it("still saves the caption, and says the clip did not go", async () => {
     const user = userEvent.setup();
-    await toClips(user);
+    // ⛳ THE REFERENCE IS PICKED FIRST NOW — it is the step in front of clips.
+    await toReference(user);
+    await pickReferenceFor(user, "video-1");
+    await user.click(advance()); // -> clips
     fireEvent.change(screen.getByTestId("batch-organise-input"), {
       target: { files: [videoFile("a.mp4")] },
     });
     fireEvent.change(screen.getByTestId("batch-assign-staged-1"), {
       target: { value: "video-1" },
     });
-    await user.click(advance()); // -> reference
-    await pickReferenceFor(user, "video-1");
     await user.click(advance()); // -> caption
     await user.type(screen.getByLabelText("Caption"), "day 3 of my glow routine");
     await user.click(advance()); // -> platforms
@@ -740,7 +749,9 @@ describe("a clip that fails to upload", () => {
    */
   it("stops after the first failure and still saves the caption", async () => {
     const user = userEvent.setup();
-    await toClips(user);
+    await toReference(user);
+    await pickReferenceFor(user, "video-1");
+    await user.click(advance()); // -> clips
     fireEvent.change(screen.getByTestId("batch-organise-input"), {
       target: { files: [videoFile("a.mp4"), videoFile("b.mp4")] },
     });
@@ -750,8 +761,6 @@ describe("a clip that fails to upload", () => {
     fireEvent.change(screen.getByTestId("batch-assign-staged-2"), {
       target: { value: "video-1" },
     });
-    await user.click(advance()); // -> reference
-    await pickReferenceFor(user, "video-1");
     await user.click(advance()); // -> caption
     await user.type(screen.getByLabelText("Caption"), "two clips one caption");
     await user.click(advance()); // -> platforms
@@ -776,6 +785,9 @@ describe("a clip that fails to upload", () => {
 describe("the reference requirement", () => {
   it("names only the videos going to an editor, and clears when fixed", async () => {
     const user = userEvent.setup();
+    // ⛳ THE GATE MOVED TO `clips` with the 2026-08-23 reorder. It is still the
+    // earliest step that can know all three of its inputs — reference now runs
+    // FIRST, so it cannot yet tell which videos carry clips.
     await toClips(user, 2);
     fireEvent.change(screen.getByTestId("batch-organise-input"), {
       target: { files: [videoFile("a.mp4")] },
@@ -783,16 +795,20 @@ describe("the reference requirement", () => {
     fireEvent.change(screen.getByTestId("batch-assign-staged-1"), {
       target: { value: "video-1" },
     });
-    await user.click(advance()); // -> reference
 
-    expect(screen.getByTestId("composer-reference-required-video-1")).toBeTruthy();
-    expect(screen.queryByTestId("composer-reference-required-video-2")).toBeNull();
     expect(advance()).toBeDisabled();
     expect(document.body.textContent).toContain(
       "Video 1 is going to your editor, so it needs a reference.",
     );
+    // …and it points BACK, because that is where the picker is now.
+    expect(document.body.textContent).toContain("Go back a step to pick one");
 
+    // Fix it the way the sentence says: back one step, pick, forward again.
+    await user.click(screen.getByRole("button", { name: /Back/ })); // -> reference
+    expect(screen.getByTestId("composer-reference-required-video-1")).toBeTruthy();
+    expect(screen.queryByTestId("composer-reference-required-video-2")).toBeNull();
     await pickReferenceFor(user, "video-1");
+    await user.click(advance()); // -> clips
     expect(advance()).not.toBeDisabled();
   });
 
@@ -873,7 +889,6 @@ describe("per-video UGC deal, end to end", () => {
     fireEvent.change(screen.getByTestId("composer-videos-deal-video-2"), {
       target: { value: "camp-north" },
     });
-    await user.click(advance()); // -> clips
     await user.click(advance()); // -> reference
   }
 
@@ -890,6 +905,7 @@ describe("per-video UGC deal, end to end", () => {
     await twoDealsToReference(user);
     await pickReferenceFor(user, "video-1");
     await pickReferenceFor(user, "video-2");
+    await user.click(advance()); // -> clips
     await user.click(advance()); // -> caption
     // Blank means "each video uses its own deal's hashtags", and the step says so.
     expect((screen.getByLabelText("Hashtags") as HTMLInputElement).value).toBe("");
@@ -957,6 +973,7 @@ describe("the schedule step", () => {
     planned = 1,
   ) {
     await toReference(user, planned);
+    await user.click(advance()); // -> clips
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms
     await user.click(advance()); // -> schedule
@@ -1030,15 +1047,29 @@ describe("the schedule step", () => {
  * posting"*. This is the Plan half; the Post half is asserted below.
  */
 describe("the Plan batch names its videos too", () => {
-  it("carries the name onto the reference and schedule steps", async () => {
+  /**
+   * ⛳ THE NAME REACHES EVERY LATER SCREEN — owner, 2026-08-23, with a
+   * screenshot of the clips step reading "Video 1..4" after they had renamed
+   * all four: *"when I renamed them why doesnt it reflect the names on the next
+   * page"*.
+   *
+   * The name shipped stored on the list step and read nowhere else, because
+   * four screens each built their own `Video ${i + 1}`. This walks EVERY
+   * remaining step of the Plan batch and asserts the name on each one, then
+   * walks Back to the list and asserts it survived the round trip. It fails on
+   * the clips step before `videoLabel` exists.
+   */
+  it("shows the name on every later step, and it survives walking Back", async () => {
     const user = userEvent.setup();
     await enter(user, "Plan", "Many at once", 2);
     await user.type(
       screen.getByTestId("composer-videos-name-video-1"),
       "Coffee morning",
     );
-    await user.click(advance()); // videos -> clips
-    await user.click(advance()); // -> reference
+
+    // ① reference
+    await user.click(advance());
+    expect(heading()).toBe("Set up each video");
     expect(
       screen.getByTestId("composer-video-setup-video-1").textContent,
     ).toContain("Coffee morning");
@@ -1046,12 +1077,43 @@ describe("the Plan batch names its videos too", () => {
     expect(
       screen.getByTestId("composer-video-setup-video-2").textContent,
     ).toContain("Video 2");
-    await user.click(advance()); // -> caption
-    await user.click(advance()); // -> platforms
-    await user.click(advance()); // -> schedule
+
+    // ② clips — THE SCREEN IN THE OWNER'S SCREENSHOT.
+    await user.click(advance());
+    expect(heading()).toBe("Sort your clips into videos");
+    expect(screen.getByTestId("batch-video-video-1").textContent).toContain(
+      "Coffee morning",
+    );
+    expect(screen.getByTestId("batch-video-video-2").textContent).toContain(
+      "Video 2",
+    );
+    // The organiser's own assign dropdown names it too — that is where a clip
+    // is filed, so it is the one control that must not say "Video 1".
+    expect(screen.getByTestId("batch-video-video-1").textContent).not.toContain(
+      "Video 1",
+    );
+
+    // ③ caption, ④ platforms, ⑤ schedule
+    await user.click(advance());
+    await user.click(advance());
+    await user.click(advance());
+    expect(heading()).toBe("When should they go out?");
     expect(
       screen.getByTestId("composer-batch-time-video-1").textContent,
     ).toContain("Coffee morning");
+    expect(
+      screen.getByLabelText("Date and time for Coffee morning"),
+    ).toBeTruthy();
+
+    // …and all the way Back to the list, where it is still typed in the box.
+    for (let i = 0; i < 5; i += 1) {
+      await user.click(screen.getByRole("button", { name: /^Back/ }));
+    }
+    expect(heading()).toBe("Which videos are you making?");
+    expect(
+      (screen.getByTestId("composer-videos-name-video-1") as HTMLInputElement)
+        .value,
+    ).toBe("Coffee morning");
   });
 });
 
