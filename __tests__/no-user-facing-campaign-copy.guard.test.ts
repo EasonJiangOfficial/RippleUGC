@@ -15,10 +15,33 @@
  *
  * So this guard deliberately looks ONLY where a human reads words:
  *   - JSX text nodes
+ *   - TEMPLATE LITERALS that read as prose (see below)
  *   - copy-bearing props: title / label / heading / placeholder / description /
  *     message / eyebrow / ariaLabel / aria-label / hint / emptyState / subtitle
  *   - toast.success / toast.error / toast.info / toast.warning arguments
  *
+ * ─── WHY TEMPLATE LITERALS ARE SCANNED FROM RAW SOURCE ───────────────────────
+ *
+ * Until 2026-08-24 this guard read JSX TEXT NODES only, and the text-node regex
+ * excludes `{` and `}` by construction — so copy built with a template literal
+ * inside a JSX expression container was invisible to it. That is EVERY
+ * component that interpolates a count, which is most copy carrying a number.
+ * `components/dashboard/HiddenCampaignDisclosure.tsx` said "campaigns" three
+ * times, shipped in PR #1484, was extended once more, and the guard stayed
+ * green through both.
+ *
+ * Same reasoning as __tests__/design/opacity-modifier-on-var-is-dead-css.test.ts:
+ * a guard that only walks JSX attributes calls assembled strings clean. So
+ * template literals are read out of the raw source instead.
+ *
+ * The precision problem is that most template literals in this repo are URLs
+ * (`/api/campaigns/${id}`) and console messages, and `\bcampaigns\b` matches
+ * those too. Rather than maintain a list of exempt shapes, the matcher asks for
+ * PROSE: the word must be preceded by whitespace and followed by a sentence
+ * terminator. `/api/campaigns/`, `views-by-campaign?`, `[campaign] sync…` and
+ * `Campaigns API error:` all fail that on the raw source; a sentence passes it.
+ * Measured over the whole repo the day it was written: 89 template literals
+ * contain the word, 3 are prose, and all 3 are real violations.
  * and NOT at identifiers, imports, URLs, query params, className, data-testid,
  * htmlFor, id, key, or comments.
  *
@@ -179,6 +202,71 @@ function stripComments(src: string): string {
     .replace(/^[ \t]*\/\/.*$/gm, " ");
 }
 
+/**
+ * PROSE-shaped occurrence of the product noun: whitespace before it, a sentence
+ * terminator after it. This is what separates copy from the URLs and log lines
+ * that make up almost every other template literal in the repo — see the module
+ * docstring. Deliberately NOT the same matcher as CAMPAIGN_WORD: that one runs
+ * against contexts already known to be copy, this one has to establish it.
+ */
+const CAMPAIGN_IN_PROSE = /\s(?:campaigns?(?:'s)?)(?=[\s.,!?)]|$)/i;
+
+/**
+ * Every template literal in `src`, with each `${...}` interpolation replaced by
+ * a space so only the QUASI text (the parts a human reads verbatim) is matched.
+ * Hand-scanned rather than regexed: interpolations nest, and a non-greedy regex
+ * stops at the first `}` inside one.
+ */
+function templateQuasis(src: string): Array<{ start: number; text: string }> {
+  const out: Array<{ start: number; text: string }> = [];
+  for (let i = 0; i < src.length; i++) {
+    if (src[i] !== "`") continue;
+    let depth = 0;
+    let text = "";
+    let j = i + 1;
+    for (; j < src.length; j++) {
+      const c = src[j];
+      if (c === "\\") {
+        j++;
+        continue;
+      }
+      if (depth === 0 && c === "`") break;
+      if (depth === 0 && c === "$" && src[j + 1] === "{") {
+        depth = 1;
+        j++;
+        text += " ";
+        continue;
+      }
+      if (depth > 0) {
+        if (c === "{") depth++;
+        else if (c === "}") depth--;
+        continue;
+      }
+      text += c;
+    }
+    out.push({ start: i, text });
+    i = j;
+  }
+  return out;
+}
+
+/**
+ * KNOWN GAPS — copy this guard CAN see and that is still wrong.
+ *
+ * One entry only, and it is not a permanent exemption: the file lives under
+ * components/dashboard/, which was owned by another in-flight change on the day
+ * the guard was widened, and its wording is pinned by
+ * components/dashboard/__tests__/hidden-campaign-disclosure.test.tsx, so the
+ * copy fix is its own diff. Tracked as its own ticket.
+ *
+ * The entry is SELF-CLEANING: the test below fails if an allowlisted file has
+ * stopped violating, so fixing the copy forces the entry out rather than
+ * leaving a dead exemption that quietly covers the next regression.
+ */
+const KNOWN_TEMPLATE_COPY_GAPS: readonly string[] = [
+  "components/dashboard/HiddenCampaignDisclosure.tsx",
+];
+
 function lineOf(src: string, index: number): number {
   return src.slice(0, index).split("\n").length;
 }
@@ -200,12 +288,25 @@ function collect(): Hit[] {
       }
     });
 
-    // 2. Whole-file scan for wrapped JSX/HTML text nodes. Only in files that
+    if (!markupBearing(file)) continue;
+    const stripped = stripComments(raw);
+
+    // 2. Template literals that read as prose. The JSX text-node regex below
+    //    excludes `{` and `}`, so copy built this way was invisible to it.
+    for (const t of templateQuasis(stripped)) {
+      if (!CAMPAIGN_IN_PROSE.test(t.text)) continue;
+      hits.push({
+        file: rel,
+        line: lineOf(stripped, t.start),
+        text: t.text.replace(/\s+/g, " ").trim().slice(0, 150),
+        kind: "template literal (prose)",
+      });
+    }
+
+    // 3. Whole-file scan for wrapped JSX/HTML text nodes. Only in files that
     //    actually carry markup: in a plain .ts file the ">…campaigns…<" shape
     //    is a TypeScript generic — `>(orgId: string, campaigns: T[]): Promise<T[]>`
     //    — not copy.
-    if (!markupBearing(file)) continue;
-    const stripped = stripComments(raw);
     for (const m of stripped.matchAll(JSX_TEXT_MULTILINE)) {
       if (CODE_MARKER.test(withoutEntities(m[1]))) continue;
       const line = lineOf(stripped, m.index ?? 0);
@@ -277,8 +378,43 @@ describe("the UI says 'UGC Deal', never 'campaign'", () => {
     expect(markupBearing("lib/brand-invite-email.ts")).toBe(true);
   });
 
+  it("the prose matcher separates copy from URLs and log lines", () => {
+    // Guards the guard: these are the shapes that make up almost every other
+    // template literal in the repo, and none of them is copy.
+    expect(CAMPAIGN_IN_PROSE.test("/api/admin/campaigns/")).toBe(false);
+    expect(CAMPAIGN_IN_PROSE.test("/api/dashboard/views-by-campaign?")).toBe(false);
+    expect(CAMPAIGN_IN_PROSE.test("[campaign] sync-from-pfm returned")).toBe(false);
+    expect(CAMPAIGN_IN_PROSE.test("Campaigns API error: ")).toBe(false);
+    // …and it still fires on a sentence a human reads.
+    expect(CAMPAIGN_IN_PROSE.test("counts your organisation's campaigns.")).toBe(true);
+    expect(CAMPAIGN_IN_PROSE.test(" 3 campaigns owned by another org")).toBe(true);
+  });
+
+  it("template-literal copy inside a JSX expression container is scanned", () => {
+    // The exact blind spot this scan closes: the JSX text-node regex excludes
+    // `{` and `}`, so it can never see this shape.
+    const container = "<Note>{`Showing 3 campaigns only.`}</Note>";
+    expect([...container.matchAll(JSX_TEXT_MULTILINE)]).toEqual([]);
+    const quasis = templateQuasis(container);
+    expect(quasis.some((q) => CAMPAIGN_IN_PROSE.test(q.text))).toBe(true);
+  });
+
+  it("every known gap still violates (a fixed file must lose its entry)", () => {
+    const stale = KNOWN_TEMPLATE_COPY_GAPS.filter(
+      (f) => !collect().some((h) => h.file === f),
+    );
+    expect(
+      stale,
+      `These files are allowlisted in KNOWN_TEMPLATE_COPY_GAPS but no longer ` +
+        `violate. Delete their entries — a dead exemption silently covers the ` +
+        `next regression.`,
+    ).toEqual([]);
+  });
+
   it("no user-facing copy string says 'campaign'", () => {
-    const hits = collect();
+    const hits = collect().filter(
+      (h) => !KNOWN_TEMPLATE_COPY_GAPS.includes(h.file),
+    );
     expect(
       hits,
       `User-facing copy must say "UGC Deal", not "campaign".\n` +

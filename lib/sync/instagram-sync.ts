@@ -11,10 +11,7 @@ import axios from "axios";
 import { prisma } from "@/lib/prisma";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import { highestTierReached } from "@/lib/milestones/select";
-import {
-  resolveViewFreezeDays,
-  resolveViewFreezeDaysForAccount,
-} from "@/lib/view-freeze";
+import { resolveViewFreezeDays } from "@/lib/view-freeze";
 import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
 import {
   mirrorThumbnails,
@@ -310,68 +307,4 @@ export async function syncInstagramPosts(
 
   console.log(`[IG Sync] Complete: ${synced} synced, ${errors} errors`);
   return { synced, errors };
-}
-
-/**
- * Refresh view counts for reel/video posts. The freeze (posts older than the
- * campaign-over-site counting window — lib/view-freeze.ts) ALWAYS applies:
- * the former `force=true` bypass (OAuth reconnect) was removed (stack 2,
- * owner ruling — a frozen post stays frozen through reconnect resyncs).
- * `force` now only widens the CANDIDATE set to already-frozen rows so they
- * are re-evaluated against the current window (e.g. a widened campaign
- * window legitimately un-freezes them); rows beyond the window stay frozen.
- */
-export async function refreshInstagramViews(
-  connectedAccountId: string,
-  accessToken: string,
-  options: {
-    viewFreezeDays?: number;
-    force?: boolean;
-  } = {},
-): Promise<number> {
-  const viewFreezeDays = await resolveViewFreezeDaysForAccount(
-    connectedAccountId,
-    options.viewFreezeDays ?? DEFAULT_VIEW_FREEZE_DAYS,
-  );
-  const force = options.force ?? false;
-
-  const posts = await prisma.platformPost.findMany({
-    where: {
-      connectedAccountId,
-      platform: "INSTAGRAM",
-      mediaType: { in: ["VIDEO", "REELS"] },
-      ...(force ? {} : { viewsFrozen: false }),
-    },
-    select: { id: true, platformPostId: true, postedAt: true },
-  });
-
-  console.log(`[IG Refresh] Refreshing views for ${posts.length} posts (force=${force})`);
-  let updated = 0;
-
-  for (const post of posts) {
-    // Posts older than the counting window freeze — force included (the
-    // former `!force &&` bypass was removed; stack 2 owner ruling).
-    if (differenceInDays(new Date(), post.postedAt) > viewFreezeDays) {
-      await prisma.platformPost.update({
-        where: { id: post.id },
-        data: { viewsFrozen: true },
-      });
-      continue;
-    }
-
-    const views = await fetchReelViews(post.platformPostId, accessToken);
-    if (views > 0) {
-      await prisma.platformPost.update({
-        where: { id: post.id },
-        // viewsSyncedAt: this IS a provider reading landing — stamp the
-        // freshness watermark or the row stays indistinguishable from one
-        // that was never read (and renders as an em dash, PR #1483).
-        data: { viewCount: views, viewsFrozen: false, viewsSyncedAt: new Date() },
-      });
-      await appendViewSnapshot(post.id, { views });
-      updated++;
-    }
-  }
-
-  return updated;
 }

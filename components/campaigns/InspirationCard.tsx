@@ -24,12 +24,8 @@ import type { TrendingItem } from "@/components/inspiration/trending-item";
 import { useToast } from "@/lib/toast-context";
 import { format } from "date-fns";
 import { timeAgo } from "@/lib/relative-time";
+import { formatCompactCount } from "@/lib/format-views";
 
-function fmtCount(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return String(n);
-}
 
 interface InspirationCardProps {
   id: string;
@@ -258,16 +254,16 @@ export function InspirationCard({
               {viewCount > 0 && (
                 <span className="flex items-center gap-1">
                   <Eye className="w-3 h-3" />
-                  {fmtCount(viewCount)}
+                  {formatCompactCount(viewCount)}
                 </span>
               )}
               <span className="flex items-center gap-1">
                 <Heart className="w-3 h-3" />
-                {fmtCount(likeCount)}
+                {formatCompactCount(likeCount)}
               </span>
               <span className="flex items-center gap-1">
                 <MessageCircle className="w-3 h-3" />
-                {fmtCount(commentCount)}
+                {formatCompactCount(commentCount)}
               </span>
             </div>
           </div>
@@ -392,7 +388,7 @@ export function InspirationCard({
                     <div className="flex flex-col items-center gap-1 surface-secondary rounded-xl p-3">
                       <Eye className="w-4 h-4 text-themed-dim" />
                       <span className="text-lg font-semibold text-themed">
-                        {fmtCount(viewCount)}
+                        {formatCompactCount(viewCount)}
                       </span>
                       <span className="text-[10px] text-themed-dim uppercase tracking-wider">
                         Views
@@ -402,7 +398,7 @@ export function InspirationCard({
                   <div className="flex flex-col items-center gap-1 surface-secondary rounded-xl p-3">
                     <Heart className="w-5 h-5 text-[var(--color-danger)]" />
                     <span className="text-lg font-semibold text-themed">
-                      {fmtCount(likeCount)}
+                      {formatCompactCount(likeCount)}
                     </span>
                     <span className="text-[10px] text-themed-dim uppercase tracking-wider">
                       Likes
@@ -411,7 +407,7 @@ export function InspirationCard({
                   <div className="flex flex-col items-center gap-1 surface-secondary rounded-xl p-3">
                     <MessageCircle className="w-4 h-4 text-themed-dim" />
                     <span className="text-lg font-semibold text-themed">
-                      {fmtCount(commentCount)}
+                      {formatCompactCount(commentCount)}
                     </span>
                     <span className="text-[10px] text-themed-dim uppercase tracking-wider">
                       Comments

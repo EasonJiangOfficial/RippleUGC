@@ -164,6 +164,10 @@ describe("plannableCampaignWhere", () => {
     "app/api/posts/draft/route.ts",
     "app/api/posts/[id]/route.ts",
     "app/api/posts/batch-plan/route.ts",
+    // Auto-import write doors: both wire RECURRING post minting onto a
+    // campaign, the same write class as the four above.
+    "app/api/campaigns/[id]/drive-watch/route.ts",
+    "app/api/editor/creators/[id]/drive-watch/route.ts",
   ];
 
   for (const file of SURFACES) {

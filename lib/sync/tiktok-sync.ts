@@ -10,10 +10,7 @@ import axios from "axios";
 import { prisma } from "@/lib/prisma";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import { highestTierReached } from "@/lib/milestones/select";
-import {
-  resolveViewFreezeDays,
-  resolveViewFreezeDaysForAccount,
-} from "@/lib/view-freeze";
+import { resolveViewFreezeDays } from "@/lib/view-freeze";
 import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
 import {
   mirrorThumbnails,
@@ -72,43 +69,6 @@ async function fetchAllVideos(accessToken: string): Promise<TikTokVideo[]> {
   }
 
   return allVideos;
-}
-
-/**
- * Fetch view counts for specific video IDs via the query API.
- */
-async function fetchVideoViews(
-  videoIds: string[],
-  accessToken: string
-): Promise<Map<string, number>> {
-  const viewMap = new Map<string, number>();
-  if (videoIds.length === 0) return viewMap;
-
-  try {
-    const res = await axios.post(
-      `${TIKTOK_API}/video/query/`,
-      { filters: { video_ids: videoIds } },
-      {
-        params: { fields: "id,view_count,like_count,comment_count" },
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          "Content-Type": "application/json; charset=UTF-8",
-        },
-        timeout: 15_000,
-      }
-    );
-
-    const videos: any[] = res.data?.data?.videos ?? [];
-    for (const v of videos) {
-      if (v.id && typeof v.view_count === "number") {
-        viewMap.set(String(v.id), v.view_count);
-      }
-    }
-  } catch (err) {
-    console.error("[TT Sync] Error fetching video views:", err);
-  }
-
-  return viewMap;
 }
 
 /**
@@ -253,84 +213,4 @@ export async function syncTikTokPosts(
 
   console.log(`[TT Sync] Complete: ${synced} synced, ${errors} errors`);
   return { synced, errors };
-}
-
-/**
- * Refresh view counts for non-frozen TikTok posts. The freeze (posts older
- * than the campaign-over-site counting window — lib/view-freeze.ts) ALWAYS
- * applies: the former `force=true` bypass was removed (stack 2, owner
- * ruling). `force` now only widens the CANDIDATE set to already-frozen rows
- * so they re-evaluate against the current window (e.g. a widened campaign
- * window legitimately un-freezes them); rows beyond the window stay frozen.
- */
-export async function refreshTikTokViews(
-  connectedAccountId: string,
-  accessToken: string,
-  options: {
-    viewFreezeDays?: number;
-    force?: boolean;
-  } = {},
-): Promise<number> {
-  const viewFreezeDays = await resolveViewFreezeDaysForAccount(
-    connectedAccountId,
-    options.viewFreezeDays ?? DEFAULT_VIEW_FREEZE_DAYS,
-  );
-  const force = options.force ?? false;
-
-  const posts = await prisma.platformPost.findMany({
-    where: {
-      connectedAccountId,
-      platform: "TIKTOK",
-      ...(force ? {} : { viewsFrozen: false }),
-    },
-    select: { id: true, platformPostId: true, postedAt: true },
-  });
-
-  console.log(`[TT Refresh] Refreshing views for ${posts.length} posts (force=${force})`);
-
-  if (posts.length === 0) return 0;
-
-  // Mark newly-frozen posts so future refreshes skip them. Runs for force
-  // too — the former `if (!force)` guard was the freeze bypass this ruling
-  // removed (stack 2): a post beyond its counting window freezes, period.
-  const toFreeze = posts.filter(
-    (p) => differenceInDays(new Date(), p.postedAt) > viewFreezeDays,
-  );
-  if (toFreeze.length > 0) {
-    await prisma.platformPost.updateMany({
-      where: { id: { in: toFreeze.map((p) => p.id) } },
-      data: { viewsFrozen: true },
-    });
-  }
-
-  // Fetch views ONLY for posts still inside their counting window — the
-  // former force branch fetched everything (the second half of the bypass).
-  const activeIds = posts
-    .filter((p) => differenceInDays(new Date(), p.postedAt) <= viewFreezeDays)
-    .map((p) => p.platformPostId);
-
-  if (activeIds.length === 0) return 0;
-
-  const viewMap = await fetchVideoViews(activeIds, accessToken);
-
-  let updated = 0;
-  for (const post of posts) {
-    const views = viewMap.get(post.platformPostId);
-    if (views !== undefined && views > 0) {
-      await prisma.platformPost.update({
-        where: { id: post.id },
-        // viewsFrozen: false — only in-window posts reach here (activeIds),
-        // so a force-included previously-frozen row that is STILL inside a
-        // (widened) window legitimately un-freezes; IG refresh parity.
-        // viewsSyncedAt: this IS a provider reading landing — stamp the
-        // freshness watermark or the row stays indistinguishable from one
-        // that was never read (and renders as an em dash, PR #1483).
-        data: { viewCount: views, viewsFrozen: false, viewsSyncedAt: new Date() },
-      });
-      await appendViewSnapshot(post.id, { views });
-      updated++;
-    }
-  }
-
-  return updated;
 }
