@@ -30,9 +30,22 @@
  * It never unblocks a write, never alters a response (it reads a `clone()`),
  * and never touches a non-403. Letting a leader ACT as a member is a separate
  * opt-in with its own audit record and is deliberately out of scope.
+ *
+ * ── Why this paints its own row instead of calling toast.warning() ──────────
+ * It used to. The message is "Exit the preview to make changes", and the app's
+ * toast stack is `fixed top-4 right-4` with `pointer-events-auto` items — the
+ * exact pixels the shell's identity banner puts its **Exit preview** button in.
+ * So for the toast's whole 4s life the advice sat ON TOP of the control it was
+ * pointing at, and swallowed the click.
+ *
+ * Moving the GLOBAL toast placement to fix one message would put every toast in
+ * the app at risk for a defect in one of them, so the fix is local: this notice
+ * renders its own bottom-centre row, clear of the banner and of the toast
+ * stack, and nothing else in the app changes. Same surface/accent idiom as
+ * components/ui/Toast.tsx, same 4s life, same one-per-3s rate limit.
  */
-import { useEffect } from "react";
-import { useToast } from "@/lib/toast-context";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AlertTriangle, X } from "lucide-react";
 import {
   READ_ONLY_PREVIEW_MESSAGE,
   READ_ONLY_SESSION_CODE,
@@ -46,13 +59,23 @@ import {
  */
 const REPEAT_WINDOW_MS = 3000;
 
+/** Matches the toast auto-dismiss, so the two read as one system. */
+const VISIBLE_MS = 4000;
+
 /** Marker so a double mount (React strict mode) cannot double-wrap `fetch`. */
 const PATCH_FLAG = "__readOnlyPreviewPatched";
 
 type PatchedFetch = typeof fetch & { [PATCH_FLAG]?: true };
 
 export function ReadOnlyPreviewNotice() {
-  const toast = useToast();
+  const [visible, setVisible] = useState(false);
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const dismiss = useCallback(() => {
+    if (hideTimer.current) clearTimeout(hideTimer.current);
+    hideTimer.current = null;
+    setVisible(false);
+  }, []);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -72,7 +95,9 @@ export function ReadOnlyPreviewNotice() {
           const now = Date.now();
           if (now - lastShownAt > REPEAT_WINDOW_MS) {
             lastShownAt = now;
-            toast.warning(READ_ONLY_PREVIEW_MESSAGE);
+            setVisible(true);
+            if (hideTimer.current) clearTimeout(hideTimer.current);
+            hideTimer.current = setTimeout(() => setVisible(false), VISIBLE_MS);
           }
         }
       } catch {
@@ -85,11 +110,44 @@ export function ReadOnlyPreviewNotice() {
     window.fetch = patched;
 
     return () => {
+      if (hideTimer.current) clearTimeout(hideTimer.current);
       // Only unwrap if nobody wrapped us in turn, so we never restore a stale
       // `fetch` over someone else's later patch.
       if (window.fetch === patched) window.fetch = original;
     };
-  }, [toast]);
+  }, []);
 
-  return null;
+  if (!visible) return null;
+
+  return (
+    <div
+      // Bottom-centre, and `pointer-events-none` on the rail so even the empty
+      // margin either side of the row never eats a click on the page beneath.
+      // `bottom-24` below `sm` clears the HelpWidget bubble (`fixed bottom-6
+      // right-4`), which a full-width row at bottom-4 sits directly on top of
+      // on a 390px screen — the same class of defect this file exists to fix.
+      className="pointer-events-none fixed inset-x-0 bottom-24 z-[9999] flex justify-center px-4 sm:bottom-4"
+      data-testid="read-only-preview-notice"
+    >
+      <div
+        role="status"
+        aria-live="polite"
+        className="pointer-events-auto flex w-full max-w-md items-start gap-3 rounded-xl border border-themed border-l-4 border-l-amber-500 bg-[var(--surface)] px-4 py-3 shadow-lg"
+      >
+        <AlertTriangle
+          className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-300"
+          aria-hidden="true"
+        />
+        <p className="flex-1 text-sm text-themed">{READ_ONLY_PREVIEW_MESSAGE}</p>
+        <button
+          type="button"
+          onClick={dismiss}
+          aria-label="Dismiss"
+          className="shrink-0 rounded-lg p-1 text-themed-muted bg-themed-hover transition-colors hover:text-themed"
+        >
+          <X className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  );
 }

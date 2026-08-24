@@ -58,6 +58,7 @@ import { BrandTopCreators } from "./BrandTopCreatorsSection";
 import type { FetchTopCreators } from "./BrandTopCreatorsSection";
 import { CostPerDownloadTile } from "./CostPerDownloadTile";
 import { LatestPostsSection } from "./LatestPostsSection";
+import { headingSuffix } from "@/lib/org/heading";
 
 /** Full brand dashboard payload (same shape as the community dashboard). */
 interface DashboardData {
@@ -360,10 +361,13 @@ export default function BrandDashboardPage() {
             Brand analytics
           </p>
           <h1 className="text-heading-2 text-themed">
-            {data.communityName}{" "}
-            <span className="text-themed-muted">
-              analytics
-            </span>
+            {data.communityName}
+            {headingSuffix(data.communityName, "analytics") && (
+              <>
+                {" "}
+                <span className="text-themed-muted">analytics</span>
+              </>
+            )}
           </h1>
           <p className="mt-1.5 text-sm text-themed-muted">
             {data.hero.totalMembers} creator

@@ -215,6 +215,26 @@ export const AppLayout = ({
           // permanently-skipped account behind.
           if (profile.adminRole === "ADMIN") return;
           if (profile.role === "BRAND") {
+            // SAY WHY. An org row with `onboardingCompleted = false` ejects
+            // EVERY workspace route to /onboarding/brand, silently — and the
+            // route it ejects from is often mid-render, so the symptom that
+            // reaches a developer is whatever that page does when it is torn
+            // down. On /editor it surfaced as React's "Rendered more hooks
+            // than during the previous render", which points at the editor
+            // component and not at this line; the crash vanished the moment
+            // the flag was flipped, after about an hour spent in the wrong
+            // subsystem (report from PR #1477).
+            //
+            // One console line is the whole fix: the next person reads the
+            // org state instead of re-deriving it. Deliberately NOT a toast —
+            // this fires on a redirect the user is meant to follow, and the
+            // audience for it is whoever is debugging, not the viewer.
+            console.warn(
+              `[onboarding] This account has onboardingCompleted = false, so ` +
+                `${pathname} is being redirected to /onboarding/brand. Any ` +
+                `render error you see on the route you just left is the ` +
+                `teardown, not the cause — finish or skip onboarding first.`,
+            );
             router.push("/onboarding/brand");
             return;
           }
