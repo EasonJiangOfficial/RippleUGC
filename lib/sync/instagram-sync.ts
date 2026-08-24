@@ -363,7 +363,10 @@ export async function refreshInstagramViews(
     if (views > 0) {
       await prisma.platformPost.update({
         where: { id: post.id },
-        data: { viewCount: views, viewsFrozen: false },
+        // viewsSyncedAt: this IS a provider reading landing — stamp the
+        // freshness watermark or the row stays indistinguishable from one
+        // that was never read (and renders as an em dash, PR #1483).
+        data: { viewCount: views, viewsFrozen: false, viewsSyncedAt: new Date() },
       });
       await appendViewSnapshot(post.id, { views });
       updated++;
