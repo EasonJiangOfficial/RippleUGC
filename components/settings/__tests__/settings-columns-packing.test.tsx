@@ -30,6 +30,7 @@ import { render } from "@testing-library/react";
 
 import {
   SettingsColumns,
+  SettingsShareRow,
   SettingsStack,
 } from "@/components/settings/SettingsLayout";
 
@@ -148,15 +149,53 @@ describe("no facet keeps a fixed two-column pair row", () => {
     });
   }
 
-  it("Creator keeps its three short preference cards in a SHARE ROW", () => {
-    // Not packed, and this is measured rather than stylistic: at 1440 the
-    // three-up row is 185.5px tall with 67.5px ragged, and the same three
-    // cards packed at 2 columns are 251.1px tall with an 82.4px spread.
-    // Packing loses on both counts because three short cards already get a
-    // column each. See rule 3 in ../SettingsLayout.tsx.
+  it("Creator pairs its preference cards TWO to a line, tall card last", () => {
+    // Report 4. The share row stays — packing these three as rule 2 was
+    // re-measured and came apart (388.9px column spread) — but it is no
+    // longer a THREE-up row, because a three-up row let the tallest card set
+    // the height and left 67.5px of dead band under the other two. That band
+    // is the owner’s screenshot.
+    //
+    // Two per line means the pairing is an ORDERING decision, so this pins
+    // the ordering: Appearance and Setup Guide are within 16px of each other
+    // and share line 1; Auto editing is the tall one and goes LAST, where it
+    // takes a line alone and cannot be ragged against anything.
     const src = facetSource("CreatorSettingsSections");
     expect(src).toContain("<SettingsShareRow>");
-    expect(src).toMatch(/SettingsShareRow>[\s\S]{0,4000}AutoEditingCard/);
+
+    const row = src.slice(
+      src.indexOf("<SettingsShareRow>"),
+      src.indexOf("</SettingsShareRow>"),
+    );
+    const appearance = row.indexOf("settings-appearance");
+    const setup = row.indexOf("replay-tutorial");
+    const auto = row.indexOf("AutoEditingCard");
+    for (const i of [appearance, setup, auto]) expect(i).toBeGreaterThan(-1);
+    // Appearance, then Setup Guide, then the tall card alone on line 2.
+    expect(setup).toBeGreaterThan(appearance);
+    expect(auto).toBeGreaterThan(setup);
+  });
+
+  it("the share row wraps at TWO per line, not three", () => {
+    // `basis-72` fitted all three Creator cards on one 1088px line, which is
+    // what made the row ragged. The basis must stay wide enough that only two
+    // fit; if it shrinks back, the three-up row and its dead band return.
+    const { container } = render(
+      <SettingsShareRow>
+        <div>a</div>
+      </SettingsShareRow>,
+    );
+    const cls = (container.firstElementChild as HTMLElement).className;
+    expect(cls).toContain("flex-wrap");
+    // items-start, never items-stretch: the no-equalise rule from #1442.
+    expect(cls).toContain("items-start");
+    expect(cls).not.toContain("items-stretch");
+
+    const m = /basis-\[(\d+(?:\.\d+)?)rem\]/.exec(cls);
+    expect(m, `expected an explicit rem basis, got: ${cls}`).toBeTruthy();
+    // 1088px container, 16px gap: two cards need a basis over (1088-16)/3
+    // = 357.3px = 22.33rem for the third to be pushed to the next line.
+    expect(Number(m![1])).toBeGreaterThan(22.33);
   });
 
   it("Brand folds its short cards INTO the packed group, not below it", () => {
