@@ -57,6 +57,7 @@ import {
   editingTab,
   type CreatorEditingState,
 } from "@/components/creator-editing/editing-queue-format";
+import type { ViewerPlannerPost } from "@/lib/planner/viewer-post";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -101,6 +102,20 @@ export interface EditingJobRow {
   readonly paused: boolean;
   /** Where the chevron goes. Different per surface, decided by the route. */
   readonly href: string;
+  /**
+   * The post itself, in the money-free read-only planner projection, so a click
+   * on the row can open the SAME `ReadOnlyPostDetail` the editor's board already
+   * uses: the caption, the script, the creator's video and the REFERENCE VIDEO.
+   *
+   * Owner, 2026-08-24: *"I should be able to click on the cards and it shuold
+   * display the info of the post, refernce videos, ect"*.
+   *
+   * It rides on the list payload rather than a per-job endpoint because both
+   * routes already select this post; a second round trip would fetch a row they
+   * just read. Optional so a caller that cannot project one (a test fixture)
+   * simply gets a row that does not open.
+   */
+  readonly detail?: ViewerPlannerPost | null;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -327,6 +342,50 @@ export function jobTint(
 
 /** The four real steps of one round trip. See the batchGroupId note at the top. */
 export const JOB_STEP_TOTAL = 4;
+
+/**
+ * THE FOUR STEPS, NAMED.
+ *
+ * Owner, 2026-08-24: *"what does 4/4 done mean"*. It meant nothing, because
+ * "{n}/4 done" was the badge restated as a fraction — and a bare fraction
+ * printed one line under "0 clips · 0 refs" reads as a COUNT OF VIDEOS, which
+ * is the one thing this bar is not (see the batchGroupId note at the top of the
+ * file). The number is therefore gone from the row. What is left is a stepper
+ * whose four segments are these, so it reads as a workflow.
+ */
+export const JOB_STEP_NAMES = [
+  "Sent",
+  "Editing",
+  "Delivered",
+  "Accepted",
+] as const;
+
+/**
+ * A FINISHED JOB GETS NO PROGRESS AT ALL. The badge already says the round trip
+ * is over, and a full bar beside it is the same fact a second time. This is the
+ * `editingTab` boundary again rather than a fresh opinion about what finished
+ * means, so the stepper can never disagree with the Done chip the row sits under.
+ */
+export function showJobProgress(state: CreatorEditingState): boolean {
+  return editingTab(state) !== "DONE";
+}
+
+/**
+ * "Step 2 of 4: Editing" — the accessible name the stepper carries.
+ *
+ * ⚠️ THE STEP IS `jobProgress`, NOT `jobProgress + 1`. The number that function
+ * returns is the step the job is AT, and naming the one after it said
+ * "Delivered" about a job the editor was still cutting. `READY_TO_SEND` is the
+ * one state at zero: it is not on step one yet, so it says so rather than
+ * claiming a step it has not reached.
+ */
+export function jobStepLabel(state: CreatorEditingState): string {
+  const done = jobProgress(state);
+  if (done === 0) {
+    return `Not started. Step 1 of ${JOB_STEP_TOTAL} is ${JOB_STEP_NAMES[0]}`;
+  }
+  return `Step ${done} of ${JOB_STEP_TOTAL}: ${JOB_STEP_NAMES[done - 1]}`;
+}
 
 export function jobProgress(state: CreatorEditingState): number {
   switch (state) {
