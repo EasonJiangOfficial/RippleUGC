@@ -248,6 +248,18 @@ export interface AskFallbackReport {
    * citations with no provenance to render.
    */
   readonly relaxed: boolean;
+  /**
+   * How many of the delivered videos had to be drawn PAST the per-creator cap
+   * (./diversify.ts#MAX_ASK_VIDEOS_PER_CREATOR) because the scope held no other
+   * creator to reach for. 0 on a healthy set.
+   *
+   * ⛳ This is the CAP's honesty channel, and it is on the same report as the
+   * rung breakdown on purpose. Diversity is the third constraint on one
+   * selection, alongside subject and time — a second, competing "by the way,
+   * the creators repeat" mechanism would let the two disagree about the same
+   * set of videos.
+   */
+  readonly pastCreatorCap: number;
 }
 
 /**
@@ -264,7 +276,7 @@ export function isReportableAskFallback(report: AskFallbackReport): boolean {
   // scope note opened an empty-corpus answer with "retrieval FELL BACK … the
   // set below is MIXED:" followed by nothing, which is both false and unreadable.
   if (report.rungs.length === 0) return false;
-  return report.relaxed || report.short;
+  return report.relaxed || report.short || report.pastCreatorCap > 0;
 }
 
 /**
@@ -302,6 +314,15 @@ export function describeAskFallback(report: AskFallbackReport): string {
         `material to ADAPT: take what makes each one work and rewrite it for ` +
         `this creator's deal and niche, stating plainly that it is an ` +
         `adaptation of a video from a different niche.`,
+    );
+  }
+  if (report.pastCreatorCap > 0) {
+    parts.push(
+      `${report.pastCreatorCap} of the ${total} videos below are EXTRA videos ` +
+        `from a creator already represented — even fully widened, this scope ` +
+        `does not hold enough DIFFERENT creators to fill the ask. Say that the ` +
+        `set leans on a small number of accounts, and do NOT present it as a ` +
+        `broad read of what is working across the niche.`,
     );
   }
   if (report.short && report.requested !== null) {

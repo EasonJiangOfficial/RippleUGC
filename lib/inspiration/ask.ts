@@ -21,6 +21,9 @@
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
 import { searchTrendVideos, type TrendVideoSearchResult } from "./search";
+// Imported from ./diversify DIRECTLY, not through ./search's re-export: the
+// cap is pure and must not depend on search.ts's embedding/Redis module graph.
+import { creatorKey, MAX_ASK_VIDEOS_PER_CREATOR } from "./diversify";
 import { EMBEDDING_DIMENSIONS, embedText, hasOpenAIKey } from "./openai";
 import { toVectorLiteral } from "./format-description-embedding";
 import {
@@ -1848,11 +1851,21 @@ async function retrieveVideosWithRelaxations(
   const timeRungs = buildAskTimeLadder(want.timeWindow, { now: filters.now });
 
   /** One retrieved video, tagged with the rung that produced it. */
-  const picked: Array<{
+  type Pick = {
     rv: RankedVideo;
     subject: AskSubjectRung;
     window: AskTimeWindow | null;
-  }> = [];
+  };
+  const picked: Pick[] = [];
+  /**
+   * Videos held back by the per-creator cap, in the order they were retrieved.
+   * NOT discarded: if the whole ladder runs out still short, these fill the
+   * remainder rather than the ask returning two videos for a seven-video
+   * question — see MAX_ASK_VIDEOS_PER_CREATOR.
+   */
+  const overflow: Pick[] = [];
+  /** Videos already committed to `picked`, per creator. */
+  const perCreator = new Map<string, number>();
   const seen = new Set<string>();
 
   let requireTranscript = want.requireTranscript;
@@ -1945,6 +1958,19 @@ async function retrieveVideosWithRelaxations(
       for (const rv of result.rankedVideos) {
         if (seen.has(rv.citation.trendVideoId)) continue;
         seen.add(rv.citation.trendVideoId);
+        // ─── The per-creator cap, applied INSIDE the climb ──────────────────
+        // Held-back videos do NOT count toward `enough()`, so a rung that holds
+        // seven videos from one creator still reads as SHORT and the ladder
+        // keeps climbing to find other creators. That ordering is the whole
+        // point: capping after the climb would let the first rung satisfy the
+        // count with one account and the ladder would never run.
+        const key = creatorKey(rv.citation.creatorHandle);
+        const taken = perCreator.get(key) ?? 0;
+        if (taken >= MAX_ASK_VIDEOS_PER_CREATOR) {
+          overflow.push({ rv, subject, window });
+          continue;
+        }
+        perCreator.set(key, taken + 1);
         picked.push({ rv, subject, window });
         // ⚠️ ONLY a STATED count stops mid-rung. With no target, `enough()` is
         // "anything at all", and breaking on it here would keep the first video
@@ -1956,7 +1982,25 @@ async function retrieveVideosWithRelaxations(
     }
   }
 
-  const kept = picked.slice(0, limit);
+  // ─── The cap is a preference, not a filter ──────────────────────────
+  // The ladder is exhausted and we are still short, so the scope genuinely does
+  // not hold other creators. Fill the remainder from the held-back videos
+  // rather than returning short — a niche with ONE indexed creator must still
+  // answer "give me 7" with seven — and record how many it took so the scope
+  // note SAYS the cap bound (AskFallbackReport#pastCreatorCap).
+  //
+  // ⛳ The fill target with NO stated count is everything retrieved, not
+  // `limit`. An uncounted ask never fires the ladder (that is the merged cost
+  // control), so there are no other creators' videos to reach for and the cap
+  // can only REORDER what one probe already returned. Filling to `limit` there
+  // would turn a ceiling into a goal — the exact mistake VideoLadderPlan#target
+  // exists to avoid.
+  const fillTo = Math.min(
+    plan.target ?? picked.length + overflow.length,
+    limit,
+  );
+  const usedOverflow = overflow.slice(0, Math.max(0, fillTo - picked.length));
+  const kept = [...picked, ...usedOverflow].slice(0, limit);
 
   // ─── What the climb has to declare ─────────────────────────────────────────
   // `appliedTimeWindow` and `widenedTimeWindow` keep their exact prior meaning:
@@ -2012,6 +2056,7 @@ async function retrieveVideosWithRelaxations(
     relaxed: kept.some(
       (p) => p.subject !== plan.subjectRungs[0] || p.window !== timeRungs[0],
     ),
+    pastCreatorCap: usedOverflow.length,
   };
 
   return {
