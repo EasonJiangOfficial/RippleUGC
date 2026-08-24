@@ -24,6 +24,7 @@ import { ViewsOverTimeChart, type ViewHistorySeriesInput } from "@/components/po
 import { format } from "date-fns";
 import { timeAgo } from "@/lib/relative-time";
 import { getPlatformPostUrl, formatHandle } from "@/lib/platform-display";
+import { formatViewCount } from "@/lib/format-views";
 import {
   isTargetlessIncomplete,
   targetlessIncompleteReason,
@@ -1600,7 +1601,7 @@ export default function PostDetailPage() {
                 <div className="flex items-center flex-wrap gap-3 sm:gap-5 sm:ml-auto">
                   <div className="flex items-center gap-1 text-sm text-themed-muted">
                     <Eye className="w-3.5 h-3.5 text-[var(--link)]" />
-                    <span>{fmtNumber(views)}</span>
+                    <span>{formatViewCount(views)}</span>
                   </div>
                   <div className="flex items-center gap-1 text-sm text-themed-muted">
                     <Heart className="w-3.5 h-3.5 text-[var(--link)]" />
