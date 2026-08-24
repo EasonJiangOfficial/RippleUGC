@@ -41,6 +41,8 @@ import { Prisma, type ConnectedAccount, type Platform } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { meterPostForMePublish } from "@/lib/capacity/instrument";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
+import { resolveViewFreezeDays } from "@/lib/view-freeze";
+import { differenceInDays } from "date-fns";
 import { highestTierReached } from "@/lib/milestones/select";
 import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
 import {
@@ -636,10 +638,26 @@ export const postForMeProvider: PostingProvider = {
     // recomputed at the campaign's CURRENT rate. Write the four *Snapshot
     // fields on CREATE only (never on update), matching the IG behavior.
     // campaignViewFreezeDays is a ride-along (stack 2), not a snapshot
-    // column — drop it so the spread writes only real Prisma columns. (PFM
-    // ingest has no view-freeze pass of its own.)
-    const { campaignViewFreezeDays: _viewFreezeDays, ...paySnapshot } =
+    // column — destructured off so the spread writes only real Prisma
+    // columns, then fed to resolveViewFreezeDays below.
+    const { campaignViewFreezeDays, ...paySnapshot } =
       (await loadCampaignPaySnapshot(account.id)) ?? {};
+    // Effective counting window (stack 2): campaign override → the caller's
+    // site value → the shared DEFAULT_VIEW_FREEZE_DAYS, which
+    // resolveViewFreezeDays already terminates at (do NOT add a local `??`
+    // fallback here — PR #1503). `?? null` guards mocked/legacy snapshot
+    // shapes.
+    //
+    // This used to be discarded outright, on the claim that "PFM ingest has
+    // no view-freeze pass of its own". It doesn't get to opt out: PFM
+    // carries 100% of production PlatformPost rows, so discarding the window
+    // meant the owner-ruled counting window — and all 38 per-campaign
+    // overrides — bound nothing at all, and views kept counting toward pay
+    // forever. Owner ruling 2026-08-24: "for postforme view freeze apply it".
+    const viewFreezeDays = resolveViewFreezeDays(
+      campaignViewFreezeDays ?? null,
+      options.viewFreezeDays,
+    );
 
     // ── Ripple-published de-duplication ──────────────────────────────────
     //
@@ -818,6 +836,11 @@ export const postForMeProvider: PostingProvider = {
           }
         }
         const postedAt = item.posted_at ? new Date(item.posted_at) : new Date();
+        // Past the counting window the post's views are final: display and
+        // pay freeze TOGETHER. Same rule and same comparison the direct
+        // syncs use (lib/sync/instagram-sync.ts). `force` does NOT bypass it
+        // — the freeze is a pay-counting boundary, not a rate-limit throttle.
+        const isFrozen = differenceInDays(new Date(), postedAt) > viewFreezeDays;
         const metrics = normalizeMetrics(item, account.platform);
         // Thumbnail: resolved by the durable-mirror pre-pass above (see
         // `pfmFeedThumbnailUrl` for the derivation, including the YouTube
@@ -913,15 +936,21 @@ export const postForMeProvider: PostingProvider = {
                   // facebook-metrics-refresh dual writer, kept as a safe no-op
                   // — see buildPfmMetricsUpdate's docstring); non-FB keeps the
                   // unconditional un-freeze.
-                  ...buildPfmMetricsUpdate(account.platform, metrics, new Date()),
+                  ...buildPfmMetricsUpdate(
+                    account.platform,
+                    metrics,
+                    new Date(),
+                    isFrozen,
+                  ),
                 },
               });
               if (claim.count > 0) {
                 // View-history heartbeat — only when this claim actually
                 // wrote a positive view count (buildPfmMetricsUpdate's own
                 // zero-guard: a sparse item never touches viewCount, so
-                // there is no fresh value to snapshot here).
-                if (metrics.viewCount > 0) {
+                // there is no fresh value to snapshot here; nor does a frozen
+                // one, whose stored count is final).
+                if (metrics.viewCount > 0 && !isFrozen) {
                   await appendViewSnapshot(bestPhantom.id, {
                     views: metrics.viewCount,
                     likes: metrics.likeCount,
@@ -997,7 +1026,14 @@ export const postForMeProvider: PostingProvider = {
             // right before a human approves a payout, and
             // lib/scrape/pfm-preferred.ts treats a stamped row as fresh and
             // skips re-reading it.
-            ...(metrics.viewCount > 0 ? { viewsSyncedAt: new Date() } : {}),
+            ...(metrics.viewCount > 0 && !isFrozen
+              ? { viewsSyncedAt: new Date() }
+              : {}),
+            // A row first seen ALREADY past its window is born frozen: its
+            // provider view count is written verbatim on create (there is no
+            // stored value to protect and the column has no null state), but
+            // it is marked final so no later sync rewrites it.
+            viewsFrozen: isFrozen,
             // A post FIRST SEEN at high views is history, not a fresh
             // milestone crossing — seed the marker at its current tier (null
             // below 5k) so the congrats cron only emails FUTURE growth.
@@ -1024,7 +1060,12 @@ export const postForMeProvider: PostingProvider = {
             // as a safe no-op — see buildPfmMetricsUpdate's docstring); non-FB
             // never had such a dual writer and keeps the unconditional
             // un-freeze.
-            ...buildPfmMetricsUpdate(account.platform, metrics, new Date()),
+            ...buildPfmMetricsUpdate(
+              account.platform,
+              metrics,
+              new Date(),
+              isFrozen,
+            ),
           },
         });
         // View-history heartbeat — uses the post-write row's stored counts
@@ -1607,6 +1648,12 @@ function normalizeMetrics(
  * this — the `create` branch below writes provider values verbatim,
  * including legitimate zeros, exactly as it always has.
  *
+ * A FROZEN post short-circuits all of the above: past the campaign's counting
+ * window the stored `viewCount` is final, so the payload writes `viewsFrozen:
+ * true` and NO view columns at all (no `viewCount`, no `viewsSyncedAt`, and
+ * never an un-freeze), while the non-pay-counted engagement counters keep
+ * refreshing. That mirrors lib/sync/instagram-sync.ts exactly.
+ *
  * `viewsFrozen` un-freezing (reset to `false`) stays FACEBOOK-ONLY, gated to
  * the same positive-view-write condition as `viewsSyncedAt`. That gate was
  * introduced because Facebook had a real DUAL WRITER: the Apify
@@ -1637,8 +1684,22 @@ function buildPfmMetricsUpdate(
     savedCount: number;
   },
   now: Date,
+  isFrozen: boolean,
 ): Prisma.PlatformPostUpdateManyMutationInput {
   const payload: Prisma.PlatformPostUpdateManyMutationInput = {};
+  if (isFrozen) {
+    // Past the counting window: the stored viewCount is FINAL. Write no
+    // viewCount, no viewsSyncedAt (a frozen pass ingests nothing, so it must
+    // not look freshly synced), and never un-freeze. Likes/comments/shares/
+    // saves keep refreshing — only VIEWS are pay-counted, and the direct
+    // syncs freeze exactly the same narrow set.
+    payload.viewsFrozen = true;
+    if (metrics.likeCount > 0) payload.likeCount = metrics.likeCount;
+    if (metrics.commentCount > 0) payload.commentCount = metrics.commentCount;
+    if (metrics.shareCount > 0) payload.shareCount = metrics.shareCount;
+    if (metrics.savedCount > 0) payload.savedCount = metrics.savedCount;
+    return payload;
+  }
   if (metrics.viewCount > 0) {
     payload.viewCount = metrics.viewCount;
     payload.viewsSyncedAt = now;

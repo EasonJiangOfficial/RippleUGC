@@ -61,6 +61,23 @@ interface PhantomRow {
   platformPostId: string;
 }
 
+/**
+ * Fixture timestamps are RELATIVE to now, never hardcoded.
+ *
+ * lib/providers/post-for-me.ts freezes a post once it is past its campaign's
+ * view-counting window (default 14 days). A hardcoded `posted_at` therefore
+ * drifts out of that window as wall-clock time passes and silently changes
+ * which branch these tests exercise. `RECENT_MS` keeps every fixture two days
+ * old — comfortably inside any window — so the assertions below stay about
+ * what they are actually testing. Freeze behaviour has its own file:
+ * lib/providers/__tests__/pfm-view-freeze.test.ts.
+ */
+const RECENT_MS = Date.now() - 2 * 24 * 60 * 60 * 1000;
+/** ISO timestamp `offsetSeconds` from the shared recent base. */
+function recentIso(offsetSeconds = 0): string {
+  return new Date(RECENT_MS + offsetSeconds * 1000).toISOString();
+}
+
 function makeAccount(
   overrides: Partial<ConnectedAccount> = {},
 ): ConnectedAccount {
@@ -135,7 +152,7 @@ describe("phantom promotion covers every publish-time id shape", () => {
       {
         id: "phantom-tt",
         caption: "gym day",
-        postedAt: new Date("2026-06-01T10:00:00Z"),
+        postedAt: new Date(RECENT_MS),
         platformPostId: handle,
       },
     ]);
@@ -144,7 +161,7 @@ describe("phantom promotion covers every publish-time id shape", () => {
         {
           platform: "tiktok",
           platform_post_id: "7677475666245340424",
-          posted_at: "2026-06-01T10:00:30Z",
+          posted_at: recentIso(30),
           caption: "gym day",
           metrics: { view_count: 1451 },
         },
@@ -172,7 +189,7 @@ describe("phantom promotion covers every publish-time id shape", () => {
       {
         id: "phantom-fb",
         caption: "leg day",
-        postedAt: new Date("2026-06-01T10:00:00Z"),
+        postedAt: new Date(RECENT_MS),
         platformPostId: bareReelId,
       },
     ]);
@@ -181,7 +198,7 @@ describe("phantom promotion covers every publish-time id shape", () => {
         {
           platform: "facebook",
           platform_post_id: "1096966313507620_122114550081321076",
-          posted_at: "2026-06-01T10:01:00Z",
+          posted_at: recentIso(60),
           caption: "leg day",
           metrics: { video_views: 1451 },
         },
@@ -213,13 +230,13 @@ describe("phantom promotion covers every publish-time id shape", () => {
       {
         id: "known",
         caption: "same caption",
-        postedAt: new Date("2026-06-01T10:00:10Z"),
+        postedAt: new Date(RECENT_MS + 10_000),
         platformPostId: "7677475666245340424",
       },
       {
         id: "stuck",
         caption: "same caption",
-        postedAt: new Date("2026-06-01T09:00:00Z"),
+        postedAt: new Date(RECENT_MS - 3_600_000),
         platformPostId: "v_pub_file~v2-1.7674891042742618120",
       },
     ]);
@@ -228,14 +245,14 @@ describe("phantom promotion covers every publish-time id shape", () => {
         {
           platform: "tiktok",
           platform_post_id: "7677475666245340424",
-          posted_at: "2026-06-01T10:00:10Z",
+          posted_at: recentIso(10),
           caption: "same caption",
           metrics: { view_count: 900 },
         },
         {
           platform: "tiktok",
           platform_post_id: "7688888888888888888",
-          posted_at: "2026-06-01T10:00:00Z",
+          posted_at: recentIso(),
           caption: "same caption",
           metrics: { view_count: 1200 },
         },
