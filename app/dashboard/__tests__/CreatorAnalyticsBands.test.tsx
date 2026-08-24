@@ -10,7 +10,7 @@
  *
  * Pinned:
  *  - `CreatorAnalyticsBands` fetches GET /api/dashboard/analytics-bands
- *    ?window=30d and renders "Views by platform" sharing a row with "Videos
+ *    ?window=all and renders "Views by platform" sharing a row with "Videos
  *    by platform" and "View distribution" — three cards, all the shared
  *    `ChartCard` at the same fixed height (the pattern already proven
  *    gap-free elsewhere in this app). NO "Earnings over time" here (it lives
@@ -29,9 +29,9 @@
  * — `app/dashboard/page.tsx`'s own `win`/`customPending`, forwarded
  * verbatim. Pinned below:
  *  - no `range` prop (the page's "All time" default) → the OLD hardcoded
- *    `?window=30d` call, byte-identical (regression pin — covered by the
+ *    `?window=all` call (regression pin — covered by the
  *    existing "fetches the analytics-bands payload…" tests above too, which
- *    still assert the exact `?window=30d` URL with zero props passed).
+ *    still assert the exact `?window=all` URL with zero props passed).
  *  - a `range` prop on mount → `?from=&to=` instead of `?window=`.
  *  - a RANGE CHANGE on an already-mounted card → a SECOND fetch with the NEW
  *    from/to (mutation-sensitive: unwiring `range` from the effect's
@@ -185,7 +185,7 @@ describe("CreatorAnalyticsBands", () => {
       expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(0),
     );
     const urls = vi.mocked(fetch).mock.calls.map((c) => String(c[0]));
-    expect(urls).toEqual(["/api/dashboard/analytics-bands?window=30d"]);
+    expect(urls).toEqual(["/api/dashboard/analytics-bands?window=all"]);
   });
 
   it("a failed payload load shows the error and Retry recovers", async () => {
@@ -210,7 +210,9 @@ describe("EarningsOverTimeCard", () => {
     render(<EarningsOverTimeCard />);
 
     expect(await screen.findByText("Earnings over time")).toBeInTheDocument();
-    expect(screen.getByText("Accrued per day · last 30 days")).toBeInTheDocument();
+    expect(
+      screen.getByText("Accrued per day · all-time range"),
+    ).toBeInTheDocument();
     // Nothing from the band this card no longer belongs to.
     expect(screen.queryByText("Views by platform")).toBeNull();
     expect(screen.queryByText("Videos by platform")).toBeNull();
@@ -220,7 +222,7 @@ describe("EarningsOverTimeCard", () => {
       expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(0),
     );
     const urls = vi.mocked(fetch).mock.calls.map((c) => String(c[0]));
-    expect(urls).toEqual(["/api/dashboard/analytics-bands?window=30d"]);
+    expect(urls).toEqual(["/api/dashboard/analytics-bands?window=all"]);
   });
 
   it("a failed payload load shows the error and Retry recovers", async () => {
@@ -298,7 +300,7 @@ describe("EarningsOverTimeCard — range wiring", () => {
 });
 
 describe("CreatorAnalyticsBands — range wiring", () => {
-  it("a range prop present on mount sends from/to instead of window=30d", async () => {
+  it("a range prop present on mount sends from/to instead of a window key", async () => {
     render(<CreatorAnalyticsBands range={juneWindow} />);
     await screen.findByText("Views by platform");
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(1));
@@ -332,5 +334,34 @@ describe("CreatorAnalyticsBands — range wiring", () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(vi.mocked(fetch).mock.calls.length).toBe(1);
     expect(screen.getByText("Views by platform")).toBeInTheDocument();
+  });
+});
+
+describe("REGRESSION: \"All time\" is not a 30-day window", () => {
+  it("the no-range mount asks the endpoint for ALL TIME, never window=30d", async () => {
+    // The owner's report: the selector said "All time" while the card said
+    // "last 30 days" — because this exact fetch hardcoded a 30-day window
+    // for the All-time selection. Both mounts of the shared hook are pinned.
+    render(<EarningsOverTimeCard />);
+    await screen.findByText("Earnings over time");
+    await waitFor(() =>
+      expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(0),
+    );
+
+    const qs = qsOf();
+    expect(qs).not.toContain("window=30d");
+    expect(qs).toContain("window=all");
+  });
+
+  it("the bands trio's no-range mount does the same", async () => {
+    render(<CreatorAnalyticsBands />);
+    await screen.findByText("Views by platform");
+    await waitFor(() =>
+      expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(0),
+    );
+
+    const qs = qsOf();
+    expect(qs).not.toContain("window=30d");
+    expect(qs).toContain("window=all");
   });
 });

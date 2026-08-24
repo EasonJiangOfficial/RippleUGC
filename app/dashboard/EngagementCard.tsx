@@ -9,13 +9,15 @@
  * same 2×2 layout + `h-full` height-equalization with the neighboring
  * Earnings-over-time card (see `app/dashboard/page.tsx`'s "Engagement &
  * earnings" row comment) — only each TILE gets graphical: a mini 30-day
- * sparkline under the value + a ▲/▼ delta pill vs. the prior period,
+ * sparkline under the value + a ▲/▼ delta pill vs. the prior period, both
+ * over the page's currently-selected range,
  * reusing chart-kit's `DeltaPill` (the same up/green-down/red semantic
  * used everywhere else — deliberately NOT touched by the blue-hue pass,
  * same carve-out as `--chart-positive`/`--chart-negative` in globals.css).
  *
  * ── Data source: reuse, don't build a new aggregation ───────────────────
- * Self-fetches `GET /api/dashboard/analytics-bands?window=30d` — the SAME
+ * Self-fetches `GET /api/dashboard/analytics-bands` for the page's ACTIVE
+ * range (`range`/`rangePending` props) — the SAME
  * endpoint `EarningsOverTimeCard`/`CreatorAnalyticsBands` already call (see
  * that file's header: "own request... not a shared cache" is the
  * established, intentional pattern here; this is simply a THIRD
@@ -80,6 +82,7 @@ import { Card } from "@/components/shadcn/card";
 import { ACCENT, DeltaPill } from "@/app/community/dashboard/charts/chart-kit";
 import { AnimatedNumber, formatCompactNumber } from "@/app/dashboard/animated-number";
 import { useAnalyticsBandsData } from "@/app/dashboard/CreatorAnalyticsBands";
+import type { DashboardWindow as AnalyticsRangeWindow } from "@/lib/dashboard/range";
 
 export interface EngagementCardProps {
   totalViews: number;
@@ -87,6 +90,18 @@ export interface EngagementCardProps {
   totalComments: number;
   totalEarnings: number;
   delay?: number;
+  /** The page-level range window (`app/dashboard/page.tsx`'s `win`,
+   *  forwarded verbatim), or null for "All time".
+   *
+   *  The four TILE VALUES have always followed the selector (they come from
+   *  the page's own windowed /api/dashboard payload). The sparklines under
+   *  them did not — this mount hardcoded a 30-day fetch, so a tile could show
+   *  an all-time total over a 30-day trend line and a delta computed from it.
+   *  Same range in, same range out. */
+  range?: AnalyticsRangeWindow | null;
+  /** The page's `customPending` — a custom pick still missing a bound; skips
+   *  the refetch and keeps the current series on screen. */
+  rangePending?: boolean;
 }
 
 /**
@@ -241,8 +256,10 @@ export function EngagementCard({
   totalComments,
   totalEarnings,
   delay = 0.05,
+  range = null,
+  rangePending = false,
 }: EngagementCardProps) {
-  const { data } = useAnalyticsBandsData();
+  const { data } = useAnalyticsBandsData(range, rangePending);
 
   // Fully optional-chained: an in-flight/errored fetch leaves `data` null,
   // and a malformed response (e.g. a test stub's catch-all `{}`) leaves
