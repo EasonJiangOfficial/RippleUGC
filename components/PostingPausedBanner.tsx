@@ -31,6 +31,8 @@ import { useBannerDismissal } from "@/lib/hooks/useBannerDismissal";
 export function PostingPausedBanner({ paused }: { paused: boolean }) {
   const { dismissed, dismiss } = useBannerDismissal(
     "ripple:bannerDismissed:postingPaused",
+    "postingPausedBannerDismissed",
+    paused,
   );
   if (!paused || dismissed) return null;
 
