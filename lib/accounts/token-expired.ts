@@ -56,13 +56,18 @@ import { holdsPlaceholderToken } from "@/lib/providers/placeholder-token";
  */
 const RETIRED_PROVIDERS: readonly string[] = ["OUTSTAND"];
 
+/** True when we have stopped publishing through this provider. */
+export function isRetiredProvider(provider: string): boolean {
+  return RETIRED_PROVIDERS.includes(provider);
+}
+
 export function isAccountTokenExpired(account: {
   provider: string;
   platform: string;
   tokenExpiresAt: Date | null;
   needsReauthAt: Date | null;
 }): boolean {
-  if (RETIRED_PROVIDERS.includes(account.provider)) return true;
+  if (isRetiredProvider(account.provider)) return true;
   if (holdsPlaceholderToken(account.provider))
     return account.needsReauthAt != null;
   if (!account.tokenExpiresAt) return false;
