@@ -51,7 +51,10 @@ import { remainingPostsToday } from "@/lib/plan";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { PLANNER_OPTIMISTIC_DRAFTS } from "@/lib/feature-flags";
 import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
-import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import {
+  isCreatorScopedCampaign,
+  plannableCampaignWhere,
+} from "@/lib/campaigns/creator-scope";
 import {
   evaluateBatchPlan,
   resolveRowDeal,
@@ -174,29 +177,77 @@ export async function POST(req: NextRequest) {
 
     const { batchRunId, campaignId, items } = parsed.data;
 
-    // ── Campaign ownership — mirrors POST /api/posts/draft exactly ──────────
+    // ── Campaign admission — THE SAME ROW SET THE PICKER OFFERS ─────────────
     // EVERY distinct id in play, batch-level and per-row alike: a per-row deal
     // is client input, so exempting it would make the override the way around
-    // this check. Deduped so a batch of fifty rows on one deal is still one
-    // query, and refused WHOLE — a batch that planned the good rows and dropped
-    // the rest would leave the creator reconciling by hand.
-    const campaignIdsInPlay = new Set(
-      [campaignId, ...items.map((i) => i.campaignId)].filter(
-        (id): id is string => typeof id === "string" && id.length > 0,
+    // this check. The admission rule is not spelled out here — it is
+    // `plannableCampaignWhere` + `isCreatorScopedCampaign`, the same pair GET
+    // /api/campaigns builds the creator's UGC Deal picker from, so a deal the
+    // picker offers is a deal this door accepts (and a master template it
+    // never offers is one this door now refuses).
+    //
+    // Checked per ROW, on the deal the row RESOLVES to (`resolveRowDeal` — its
+    // own override when it sent one, else the batch's), because that is exactly
+    // the id that gets written. A batch-level deal that every row overrode is
+    // never stored, so it is not in play and does not refuse the batch.
+    const rowDeals = items.map((i) => resolveRowDeal(i.campaignId, campaignId));
+    const campaignIdsInPlay = [
+      ...new Set(
+        rowDeals.filter((id): id is string => typeof id === "string" && id.length > 0),
       ),
-    );
-    for (const id of campaignIdsInPlay) {
-      const campaign = await prisma.campaign.findFirst({
-        where: { id, userId: userId!, archivedAt: null },
+    ];
+    if (campaignIdsInPlay.length > 0) {
+      // ONE query for the whole batch. The old loop issued one findFirst per
+      // distinct deal and returned on the first refusal, so a batch naming two
+      // dead deals could only ever report one of them.
+      const rows = await prisma.campaign.findMany({
+        where: { id: { in: campaignIdsInPlay }, ...plannableCampaignWhere(userId!) },
         select: { id: true, userId: true, brandId: true },
       });
-      // Dual-account F1: an `isCreatorEnabled` brand owner's session userId IS
-      // the brand id, so this ownership match ALSO matches the org's ROOT
-      // program campaign. Rejected with the SAME 404 as not-found/archived (no
-      // enumeration signal). Mirrors POST /api/posts/draft.
-      if (!campaign || isOrgRootBrandCampaign(campaign)) {
+      // Dual-account F1 (userId === brandId) is a two-COLUMN comparison Prisma
+      // cannot express in a `where`, so it is applied here — see
+      // `plannableCampaignWhere`.
+      const admitted = new Set(
+        rows.filter(isCreatorScopedCampaign).map((c) => c.id),
+      );
+      const refusedCampaignIds = campaignIdsInPlay.filter(
+        (id) => !admitted.has(id),
+      );
+      if (refusedCampaignIds.length > 0) {
+        /**
+         * ⛳ STILL REFUSED WHOLE — BUT NO LONGER SILENTLY.
+         *
+         * The batch stays all-or-nothing on purpose (see the commit block
+         * below): planning the good rows and dropping the rest leaves the
+         * creator reconciling by hand. What was wrong before was not the
+         * atomicity, it was the LEGIBILITY — fifty rows all vanished behind
+         * one bare "UGC Deal not found or is archived" with no way to tell
+         * WHICH row named the dead deal. So the refusal now names the
+         * offending rows by `ref` (the client's stable per-item key) and
+         * echoes the ids back.
+         *
+         * `refusedRefs` echoes ids the CALLER sent, so it is not an
+         * enumeration oracle, and the reason stays the SAME neutral sentence
+         * for "not yours", "archived", "master template" and "org-root" alike
+         * — those four must stay indistinguishable.
+         */
+        const refused = new Set(refusedCampaignIds);
+        const refusedRefs = items
+          .filter((_, idx) => {
+            const deal = rowDeals[idx];
+            return deal !== null && refused.has(deal);
+          })
+          .map((i) => i.ref);
         return NextResponse.json(
-          { error: "UGC Deal not found or is archived" },
+          {
+            error:
+              refusedRefs.length === items.length
+                ? "Nothing was planned: this UGC Deal isn't available any more. Pick a different one, then try again."
+                : `Nothing was planned: ${refusedRefs.length} of ${items.length} rows use a UGC Deal that isn't available any more. Change the deal on those rows, then try again.`,
+            reason: "CAMPAIGN_UNAVAILABLE",
+            refusedCampaignIds,
+            refusedRefs,
+          },
           { status: 404 },
         );
       }

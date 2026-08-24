@@ -11,7 +11,10 @@ import {
   assertCreatorScopedCampaign,
   OrgRootCampaignError,
   isOrgRootCampaignError,
+  plannableCampaignWhere,
 } from "@/lib/campaigns/creator-scope";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 const BRAND = "brand-1";
 const CREATOR = "creator-1";
@@ -124,4 +127,52 @@ describe("isOrgRootCampaignError (typed-error guard)", () => {
     expect(isOrgRootCampaignError(null)).toBe(false);
     expect(isOrgRootCampaignError(undefined)).toBe(false);
   });
+});
+
+/**
+ * ── ONE VALUE, ONE ANSWER ───────────────────────────────────────────────────
+ *
+ * "Which campaigns may a creator plan against?" is asked in five places: the
+ * picker list (GET /api/campaigns) and the four write doors that accept what
+ * the creator picked. They must all ask it of `plannableCampaignWhere` — and
+ * pair it with the org-root JS post-filter Prisma cannot express.
+ *
+ * This is a SOURCE guard on purpose. The bug it exists to catch is a future
+ * door hand-writing `{ id, userId, archivedAt: null }` again, which no
+ * behavioural test on the OTHER routes would ever see.
+ */
+describe("plannableCampaignWhere", () => {
+  it("drops master templates and archived rows", () => {
+    expect(plannableCampaignWhere("u1")).toEqual({
+      userId: "u1",
+      isMaster: false,
+      archivedAt: null,
+    });
+  });
+
+  it("inverts to the archived-only list for the archive view", () => {
+    expect(plannableCampaignWhere("u1", true)).toEqual({
+      userId: "u1",
+      isMaster: false,
+      archivedAt: { not: null },
+    });
+  });
+
+  const SURFACES = [
+    "app/api/campaigns/route.ts",
+    "app/api/posts/route.ts",
+    "app/api/posts/draft/route.ts",
+    "app/api/posts/[id]/route.ts",
+    "app/api/posts/batch-plan/route.ts",
+  ];
+
+  for (const file of SURFACES) {
+    it(`${file} asks the shared rule, not its own`, () => {
+      const src = readFileSync(join(process.cwd(), file), "utf8");
+      expect(src).toContain("plannableCampaignWhere(");
+      // The exact hand-written filter the five surfaces used to repeat, which
+      // is how the picker and the doors drifted apart in the first place.
+      expect(src).not.toMatch(/userId: userId!, archivedAt: null/);
+    });
+  }
 });

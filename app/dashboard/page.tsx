@@ -153,6 +153,12 @@ interface DashboardData {
    * Optional so an older/cached payload degrades to "no disclosure".
    */
   hiddenCampaignCount?: number;
+  /**
+   * Whether the bound org's scope admits the creator's campaignless / personal
+   * rows: true under a COMMUNITY "View as", false under a BRAND one, absent for
+   * a normal self-session. Decides WHICH shortfall the disclosure states.
+   */
+  scopeAdmitsPersonalRows?: boolean;
   instagramViews: number;
   tiktokViews: number;
   youtubeViews: number;
@@ -870,7 +876,10 @@ export default function DashboardPage() {
             this session controls; say so instead of quietly reporting a
             smaller number as if it were the whole truth (owner, 2026-08-24).
             Self-hides when nothing is hidden. */}
-        <HiddenCampaignDisclosure count={data.hiddenCampaignCount ?? 0} />
+        <HiddenCampaignDisclosure
+          count={data.hiddenCampaignCount ?? 0}
+          admitsPersonal={data.scopeAdmitsPersonalRows}
+        />
         <div className="grid grid-cols-2 gap-px bg-[var(--glass-border)] sm:grid-cols-3 lg:grid-cols-6">
           {[
             { label: "Posted", value: data.totalPosted, icon: CheckCircle2 },

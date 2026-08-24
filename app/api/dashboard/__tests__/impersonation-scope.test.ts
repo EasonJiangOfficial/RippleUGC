@@ -653,3 +653,54 @@ describe("GET /api/dashboard — hiddenCampaignCount discloses what the scope wi
     expect(body.hiddenCampaignCount).toBe(0);
   });
 });
+
+/**
+ * The scope's campaignless answer must reach the client, because the two scopes
+ * withhold DIFFERENT things and the disclosure has to name the right one
+ * (owner, 2026-08-24: *"For BrandView they can only see the brand metrics of
+ * the creator but for a community they should be able to see everything"*).
+ * `hiddenCampaignCount` alone cannot carry it: a brand also hides the creator's
+ * CAMPAIGNLESS posts, which belong to no campaign and so are counted nowhere.
+ */
+describe("GET /api/dashboard — scopeAdmitsPersonalRows tells the client WHICH scope it is in", () => {
+  it("is false under a BRAND-typed bound org", async () => {
+    const body = await (await GET(req())).json();
+
+    // The harness's default org row carries no orgType, so brand rules apply.
+    expect(body.scopeAdmitsPersonalRows).toBe(false);
+  });
+
+  it("is true under a COMMUNITY-typed bound org", async () => {
+    mocks.prisma.user.findUnique.mockImplementation(
+      (args: { select?: Record<string, unknown> }) =>
+        Promise.resolve(
+          args?.select && "orgType" in args.select
+            ? { orgType: "COMMUNITY" }
+            : {
+                plan: "FREE",
+                adminRole: null,
+                dashboardRefreshCount: 0,
+                dashboardRefreshDate: null,
+              },
+        ),
+    );
+
+    const body = await (await GET(req())).json();
+
+    expect(body.scopeAdmitsPersonalRows).toBe(true);
+  });
+
+  it("is absent for a normal self-session — no scope, so no claim either way", async () => {
+    mocks.resolveActingUserId.mockResolvedValue({
+      actingUserId: MEMBER,
+      sessionUserId: MEMBER,
+      scopeOrgId: null,
+      impersonating: false,
+      error: null,
+    });
+
+    const body = await (await GET(req())).json();
+
+    expect(body.scopeAdmitsPersonalRows).toBeUndefined();
+  });
+});
