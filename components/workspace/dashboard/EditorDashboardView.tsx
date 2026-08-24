@@ -27,6 +27,11 @@ import { ReadOnlyPostDetail } from "@/components/posts/ReadOnlyPostDetail";
 import type { ViewerPlannerPost } from "@/lib/planner/viewer-post";
 import type { EditorDashboardResponse, WorkspaceActivityItem } from "./types";
 import { formatDurationMs, greeting, withPeriod } from "./format";
+import {
+  greetingNameForPreview,
+  usePreviewRoleStatus,
+} from "@/lib/org/use-preview-role-status";
+
 
 const CHART_FALLBACK = (
   <div className="surface-card flex h-[280px] items-center justify-center rounded-2xl">
@@ -228,7 +233,16 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
     [students],
   );
 
-  const displayName = session?.user?.name ?? "Editor";
+  // An owner previewing this seat is NOT the person whose work is on screen:
+  // rc_preview_role caps `teamRole` but never swaps the session user, so
+  // `session.user.name` is the ORG's name here. Greeting the owner over the
+  // editor's numbers is the mismatch an org leader reported as "inaccurate".
+  const preview = usePreviewRoleStatus();
+  const displayName = greetingNameForPreview(
+    preview,
+    session?.user?.name,
+    "Editor",
+  );
 
   if (error) {
     return (

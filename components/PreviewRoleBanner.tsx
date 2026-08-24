@@ -5,8 +5,8 @@
  *
  * Mounted once in the authenticated app shell (components/layout/AppLayout.tsx),
  * BESIDE the View-as ImpersonationBanner. The `rc_preview_role` cookie is
- * httpOnly, so this polls GET /api/org/preview-role/status to learn whether an
- * owner is previewing a seat's permission surface, the seat's role, and the
+ * httpOnly, so usePreviewRoleStatus polls GET /api/org/preview-role/status to
+ * learn whether an owner is previewing a seat, that seat's role, and the
  * previewed member's display name.
  *
  * Shares the WARNING tone with the other read-only modes (view-as, student
@@ -17,19 +17,12 @@
  * non-GET /api/ request (the security boundary) and requireOrgSession caps the
  * owner's effective teamRole — this banner is the visible affordance + exit.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { usePathname } from "next/navigation";
 import { Eye, LogOut } from "lucide-react";
 import { BannerRow, BannerButton } from "@/components/layout/BannerRow";
+import { usePreviewRoleStatus } from "@/lib/org/use-preview-role-status";
 
-interface PreviewStatus {
-  previewing: boolean;
-  role: string | null;
-  name: string | null;
-  home: string | null;
-}
-
-const STATUS_PATH = "/api/org/preview-role/status";
 const EXIT_PATH = "/api/org/preview-role/exit";
 const HOME_FALLBACK = "/brand/dashboard";
 
@@ -45,37 +38,14 @@ function roleLabel(role: string | null): string {
 }
 
 export function PreviewRoleBanner() {
+  // The status poll is shared with the workspace dashboards, which need the
+  // previewed member's name for their greeting — see
+  // lib/org/use-preview-role-status.ts.
   const pathname = usePathname();
-  const [status, setStatus] = useState<PreviewStatus>({
-    previewing: false,
-    role: null,
-    name: null,
-    home: null,
-  });
+  // Re-poll on navigation: this banner outlives route changes, and a preview
+  // can be started from any of them.
+  const status = usePreviewRoleStatus(pathname ?? "");
   const [exiting, setExiting] = useState(false);
-
-  const refresh = useCallback(async () => {
-    try {
-      const res = await fetch(STATUS_PATH, { cache: "no-store" });
-      if (!res.ok) {
-        setStatus({ previewing: false, role: null, name: null, home: null });
-        return;
-      }
-      const data = (await res.json()) as Partial<PreviewStatus>;
-      setStatus({
-        previewing: data.previewing === true,
-        role: typeof data.role === "string" ? data.role : null,
-        name: typeof data.name === "string" ? data.name : null,
-        home: typeof data.home === "string" ? data.home : null,
-      });
-    } catch {
-      setStatus({ previewing: false, role: null, name: null, home: null });
-    }
-  }, []);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh, pathname]);
 
   const handleExit = useCallback(async () => {
     if (exiting) return;
