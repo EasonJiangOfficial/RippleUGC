@@ -17,6 +17,11 @@ export default function HarnessIndex() {
         "Sidebar — owner nav: staff rows for a seat-holding creator, the merged Student/Owner program sections, the community Settings row (?seat=OWNER|EDITOR|NONE, ?theme=, ?collapsed=1)",
     },
     {
+      href: "/review/harness/deal-revenue-gap",
+      label:
+        "UGC deal — Revenue Tracking card + the relocated deal status control (?mode=view|edit, ?earnings=empty|some, ?archived=1). Measured by e2e/visual/tools/dealgap.mjs",
+    },
+    {
       href: "/review/harness/settings-visibility-cards",
       label:
         "Settings → What people see — Creators + Team members tabs, loaded vs load-FAILED (Save locked)",

@@ -303,6 +303,17 @@ export interface PayStructureFormProps {
    * be written. Defaults to none.
    */
   readonly lockedLanes?: readonly PayLaneKey[];
+  /**
+   * Flow the EDITABLE lanes into two CSS columns from `md` up, instead of one
+   * tall stack. Opt-in and off by default, so the create wizard, onboarding
+   * and the JOIN replica — all of which render this form in a narrow column —
+   * are byte-identical. The UGC deal page turns it on while editing, where the
+   * form has the card's full width: a 775px single stack beside a ~230px
+   * earnings summary was the dead space the owner reported. The split point is
+   * fixed in the markup (pay lanes | counting, retainer and one-time pay), not
+   * balanced by the browser, so it cannot move when a lane is added.
+   */
+  readonly laneColumns?: boolean;
 }
 
 export function PayStructureForm({
@@ -313,6 +324,7 @@ export function PayStructureForm({
   renderActions,
   readOnly = false,
   lockedLanes,
+  laneColumns = false,
 }: PayStructureFormProps) {
   // Stable per-instance prefix. The bonus-mode radios are a NAME-GROUPED
   // control with no <form> wrapper, so a hardcoded name collides across
@@ -803,7 +815,27 @@ export function PayStructureForm({
       {/* Below here is the EDITABLE form only: `readOnly` returned above with a
           summary, so every control in this branch is live. The wrapper stays a
           fieldset purely to keep the lane fieldsets nested inside one element. */}
-      <fieldset className="space-y-2.5 min-w-0 m-0 p-0 border-0">
+      {/* The lanes are split into two GROUPS, always. Stacked (the default)
+          the outer `space-y-2.5` sets the same gap between the groups as
+          inside them, so the rendering is identical to one flat list — the
+          create wizard, onboarding and the JOIN replica see no change at all.
+          `laneColumns` then only has to sit the two groups side by side.
+
+          Deliberately a grid and NOT `columns-2`: a CSS multi-column flow
+          fragments the boxes it balances, and every money input here hangs its
+          "$" off an `absolute` span inside a `relative` wrapper. Fragmenting
+          that wrapper stranded the last bonus tier's "$" alone at the top of
+          column two — measured, not theorised — and `break-inside-avoid` on
+          the descendants did not stop it. Two explicit groups cannot
+          fragment. */}
+      <fieldset
+        className={
+          laneColumns
+            ? "min-w-0 m-0 p-0 border-0 space-y-2.5 md:space-y-0 md:grid md:grid-cols-2 md:items-start md:gap-x-8"
+            : "space-y-2.5 min-w-0 m-0 p-0 border-0"
+        }
+      >
+      <div className="space-y-2.5 min-w-0">
       <div className="flex items-center gap-2">
         <label className="text-xs text-themed-dim shrink-0 w-28">Base pay / video</label>
         <div className="relative flex-1 max-w-[120px]">
@@ -1122,6 +1154,8 @@ export function PayStructureForm({
         </div>
       )}
 
+      </div>
+      <div className="space-y-2.5 min-w-0">
       {/* Stack 2 — how a cross-platform video's per-platform views are counted.
           `disabled` per-lane (not via the outer fieldset) so the JOIN wizard
           can freeze this lane while the rest of the step stays editable. */}
@@ -1233,6 +1267,7 @@ export function PayStructureForm({
       )}
       </fieldset>
 
+      </div>
       </fieldset>
 
       {invalidMessage && (

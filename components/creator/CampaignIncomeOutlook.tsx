@@ -29,7 +29,15 @@ function fmtMoney(n: number): string {
   return n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 }
 
-export function CampaignIncomeOutlook({ campaignId }: { campaignId: string }) {
+export function CampaignIncomeOutlook({
+  campaignId,
+  className = "mt-4",
+}: {
+  campaignId: string;
+  /** Outer spacing. Defaults to the historical `mt-4` band spacing; a column
+      child passes "mt-0" and lets its parent stack own the gap. */
+  className?: string;
+}) {
   const [data, setData] = useState<OutlookData | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -78,7 +86,10 @@ export function CampaignIncomeOutlook({ campaignId }: { campaignId: string }) {
        one number apiece — which spent about a third of the Revenue Tracking
        panel's height on two amounts. A stat does not need a box of its own to
        be a stat. Same numbers, same source, same display-only contract. */
-    <div className="mt-4 bg-[var(--surface-secondary)] border border-themed rounded-xl px-4 py-3">
+    <div
+      className={`${className} bg-[var(--surface-secondary)] border border-themed rounded-xl px-4 py-3`}
+      data-testid="campaign-income-outlook"
+    >
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <h3 className="text-xs text-themed-dim uppercase tracking-wider">
           Income outlook: this month
