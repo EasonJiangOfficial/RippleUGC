@@ -11,6 +11,7 @@ import { format } from "date-fns";
 import { UnlinkButton } from "@/components/campaigns/UnlinkButton";
 import { ViewsOverTimeChart, type ViewHistorySeriesInput } from "@/components/posts/ViewsOverTimeChart";
 import { getPlatformPostUrl, platformStyles, formatHandle } from "@/lib/platform-display";
+import { formatViewCount } from "@/lib/format-views";
 import {
   selfHealingThumbUrl,
   loadedTerminalThumbPixel,
@@ -254,7 +255,7 @@ export default function PostedVideoDetailPage() {
           <div className="grid grid-cols-3 gap-3">
             <Card className="p-4 text-center">
               <Eye className="w-5 h-5 mx-auto mb-1.5 text-[var(--link)]" />
-              <p className="text-2xl font-bold text-themed">{fmtNumber(video.totalViews)}</p>
+              <p className="text-2xl font-bold text-themed">{formatViewCount(video.totalViews)}</p>
               <p className="text-xs text-themed-dim mt-0.5">Views</p>
             </Card>
             <Card className="p-4 text-center">
@@ -321,7 +322,7 @@ export default function PostedVideoDetailPage() {
                   <div className="flex items-center gap-5 ml-auto">
                     <div className="flex items-center gap-1 text-sm text-themed-muted">
                       <Eye className="w-3.5 h-3.5 text-[var(--link)]" />
-                      <span>{fmtNumber(post.viewCount)}</span>
+                      <span>{formatViewCount(post.viewCount)}</span>
                     </div>
                     <div className="flex items-center gap-1 text-sm text-themed-muted">
                       <Heart className="w-3.5 h-3.5 text-[var(--link)]" />
