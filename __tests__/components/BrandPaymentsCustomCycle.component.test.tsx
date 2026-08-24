@@ -20,6 +20,10 @@ import { ToastProvider } from '@/lib/toast-context';
 import { ToastWrapper } from '@/components/ui/ToastWrapper';
 import BrandPaymentsPage from '@/app/brand/payments/page';
 
+vi.mock("@/components/ui/DateField", async () =>
+  await import("@/__tests__/helpers/date-field-mock"),
+);
+
 // framer-motion's animation runtime is noisy/non-deterministic under jsdom;
 // reduce it to plain DOM elements. The passthrough components are CACHED per
 // tag — a fresh component identity per render would remount the subtree and
@@ -111,8 +115,12 @@ async function openCreateModal() {
   // The cadence select inside the modal is the only one with a Custom option.
   const customOption = await screen.findByRole('option', { name: 'Custom' });
   const frequencySelect = customOption.closest('select') as HTMLSelectElement;
+  // The two day fields are <DateField> (the shared calendar popover), stood in
+  // for by the test double — a native `input[type="date"]` here would mean the
+  // page had regressed to the OS picker.
+  expect(document.querySelector('input[type="date"]')).toBeNull();
   const dateInputs = Array.from(
-    document.querySelectorAll('input[type="date"]'),
+    document.querySelectorAll('[data-testid="date-field"]'),
   ) as HTMLInputElement[];
   expect(dateInputs).toHaveLength(2);
   return { frequencySelect, startInput: dateInputs[0], endInput: dateInputs[1] };

@@ -22,6 +22,7 @@ import { useEffect, useRef, useState } from "react";
 import { ImagePlus, X } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { Input } from "@/components/ui/Input";
+import { DateField } from "@/components/ui/DateField";
 import { Button } from "@/components/ui/Button";
 import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { NicheChipsInput } from "./NicheChipsInput";
@@ -273,13 +274,17 @@ export function OpportunityFormModal({
             >
               Deadline
             </label>
-            <input
-              id="opp-deadline"
-              type="date"
+            <DateField
               value={values.deadline}
               min={minDeadline()}
-              onChange={(e) => setValues((v) => ({ ...v, deadline: e.target.value }))}
-              className={textareaClass}
+              allowPast={false}
+              ariaLabel="Deadline"
+              placeholder="Pick a date"
+              // Match the height of `textareaClass`, which every other control
+              // in this form uses; the picker's own default is the taller
+              // `<Input>` height and would leave Deadline 10px off Slots.
+              className="h-[38px] px-3"
+              onChange={(deadline) => setValues((v) => ({ ...v, deadline }))}
             />
           </div>
           <div>

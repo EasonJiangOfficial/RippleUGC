@@ -37,16 +37,21 @@ const EMPTY_STATE: ComposerState = {
 
 describe("the clips step exists only when the creator can hand off", () => {
   it("Plan gains it as its ONLY material step", () => {
-    // ⚠️ REORDERED 2026-08-23. `reference` now follows both material steps,
-    // because "this video needs a reference because it is going to an editor"
-    // is only knowable after the clips step has answered who the editor is and
-    // which videos carry clips. See the note above `PLAN_STEPS`.
+    // ⚠️ RE-REORDERED 2026-08-23 by #1452 (fd55a803f), on an explicit owner
+    // correction: *"the editing step should be after the set reference vdieo
+    // step in the plan flow"*. The reference is what the video is modelled ON;
+    // `clips` hands that video's footage to an editor who cuts TOWARD it, so
+    // the target has to be chosen first. #1452 swapped the pair in `PLAN_TAIL`
+    // and moved the reference GATE onto `clips` with it, but never updated this
+    // file — the three assertions below were left pinning the superseded order,
+    // which is why they were red. This is the rail
+    // `__tests__/lib/planner/composer-steps.test.ts` pins for all six branches.
     expect(
       stepsForPath("plan", { ...MANY_CAMPAIGNS, autoEditingAvailable: true }),
     ).toEqual([
       "campaign",
-      "clips",
       "reference",
+      "clips",
       "caption",
       "platforms",
       "schedule",
@@ -88,21 +93,24 @@ describe("the clips step exists only when the creator can hand off", () => {
     expect(
       stepsForPath("plan", { campaignCount: 1, autoEditingAvailable: true }),
 ).toEqual([
-      "clips",
       "reference",
+      "clips",
       "caption",
       "platforms",
       "schedule",
     ]);
   });
 
-  it("the campaign leads into it, and it leads into the reference step", () => {
+  it("the reference leads into it, and it leads into the caption step", () => {
     const opts = { ...MANY_CAMPAIGNS, autoEditingAvailable: true };
-    expect(nextStep("plan", "campaign", opts)).toBe("clips");
-    // ⛳ AND `reference` COMES AFTER BOTH, which is what makes "required when it
-    // goes to an editor" enforceable without ever sending anyone backwards.
-    expect(nextStep("plan", "clips", opts)).toBe("reference");
-    expect(nextStep("plan", "reference", opts)).toBe("caption");
+    expect(nextStep("plan", "campaign", opts)).toBe("reference");
+    expect(nextStep("plan", "reference", opts)).toBe("clips");
+    // ⛳ `clips` IS LAST OF THE TWO, which is what makes "a video going to an
+    // editor must carry a reference" enforceable on `clips` — the earliest step
+    // that knows the toggle, the editor and which videos carry clips — without
+    // ever sending anyone backwards. Both still precede `caption`: attaching a
+    // reference auto-fills an empty script and caption server-side.
+    expect(nextStep("plan", "clips", opts)).toBe("caption");
   });
 });
 

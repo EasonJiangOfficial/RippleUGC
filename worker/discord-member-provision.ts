@@ -114,6 +114,23 @@ export async function runDiscordMemberProvisioningSweep(
         message: `Discord member-provisioning sweep stopped early: ${summary.stoppedReason}`,
         context: { seen: summary.seen, failed: summary.failed },
       });
+    } else if (summary.failed > 0) {
+      // ⛔ A TICK THAT FINISHED IS NOT A TICK THAT WORKED. Only `rate_limited`,
+      // `unauthorized` and `forbidden` set `stoppedReason`; every other
+      // per-member failure lets the loop run to the end, so the sweep returned
+      // "clean" and the branch below RESOLVED the incident while members were
+      // still getting nothing. Seen in production 2026-08-24: the 403 incident
+      // was resolved at 00:50 with two members failing on `unavailable` in that
+      // very tick, and nothing anywhere said so.
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.DISCORD_MEMBER_PROVISION,
+        code: ALERT_CODE,
+        message:
+          `Discord member-provisioning sweep finished but ${summary.failed} of ` +
+          `${summary.seen} member(s) failed — see DiscordMemberProvision.lastError`,
+        context: { seen: summary.seen, failed: summary.failed },
+      });
     } else {
       // A clean tick (or a benign no-op) closes any previously open incident,
       // so a LATER genuine failure reopens as a fresh one instead of deduping

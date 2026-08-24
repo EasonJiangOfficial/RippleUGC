@@ -94,7 +94,17 @@ vi.mock("@/lib/redis-pubsub", () => ({
   }),
 }));
 
-vi.mock("@/lib/alerts/record", () => ({ recordAlert: vi.fn() }));
+// ⚠️ EVERY export the module has, even the ones this suite never asserts on.
+// A hand-written factory is an EXHAUSTIVE substitute: an export it omits is a
+// hard "No X export is defined on the mock" throw the moment any code on the
+// path calls it — which is how #1444's `resolveAlert` turned this suite red
+// without touching it. `resolveAlert` is `.catch()`-ed at the call site, so it
+// must return a promise, not bare undefined.
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: vi.fn(),
+  resolveAlert: vi.fn(async () => 0),
+  resolveAlertClass: vi.fn(async () => 0),
+}));
 
 import { POST } from "@/app/api/transcribe/route";
 
