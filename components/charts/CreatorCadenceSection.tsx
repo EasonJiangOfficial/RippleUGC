@@ -39,6 +39,7 @@ import {
   FacebookIcon,
 } from "@/components/ui/PlatformIcon";
 import { GlassCard } from "@/components/ui/GlassCard";
+import { DateField } from "@/components/ui/DateField";
 import { Spinner } from "@/components/ui/Spinner";
 import { PostingCadenceCalendar } from "@/components/charts/PostingCadenceCalendar";
 import type { CadenceData, DateRangePreset } from "@/lib/brand/creator-cadence";
@@ -306,23 +307,24 @@ export function CreatorCadenceSection({ creatorId }: { creatorId: string }) {
                   ))}
                 </div>
                 {preset === "day" && (
-                  <input
-                    type="date"
-                    aria-label="Pick a day (UTC)"
+                  <DateField
+                    ariaLabel="Pick a day (UTC)"
                     value={day}
                     max={todayUtcKey()}
-                    onChange={(e) => {
-                      // The native picker yields a bare "YYYY-MM-DD" calendar
-                      // string; we treat it AS the UTC day-key end-to-end (same
-                      // key the API + calendar use), so the day picked is the
-                      // day whose videos come back. Clamp to today's UTC key so
-                      // a future UTC day can never be requested.
-                      const picked = e.target.value;
+                    size="sm"
+                    placeholder="Pick a date"
+                    onChange={(picked) => {
+                      // The picker yields a bare "YYYY-MM-DD" calendar string;
+                      // we treat it AS the UTC day-key end-to-end (same key the
+                      // API + calendar use), so the day picked is the day whose
+                      // videos come back. Clamp to today's UTC key so a future
+                      // UTC day can never be requested — `max` already greys
+                      // those cells out, but the clamp stays as the backstop
+                      // for a stale `day` crossing midnight UTC mid-session.
                       if (!picked) return;
                       const max = todayUtcKey();
                       setDay(picked > max ? max : picked);
                     }}
-                    className="rounded-lg border border-themed bg-[var(--surface)] px-2 py-1 text-xs text-themed"
                   />
                 )}
               </div>

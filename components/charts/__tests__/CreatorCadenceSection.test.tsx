@@ -62,6 +62,10 @@ vi.mock("framer-motion", () => ({
 
 import { CreatorCadenceSection } from "@/components/charts/CreatorCadenceSection";
 
+vi.mock("@/components/ui/DateField", async () =>
+  await import("@/__tests__/helpers/date-field-mock"),
+);
+
 const CREATOR_ID = "creator-1";
 
 function cadenceBody(over: Partial<Record<string, unknown>> = {}) {
