@@ -45,9 +45,11 @@ vi.mock("@/lib/plan", async () => {
   };
 });
 
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
+  }),
+);
 
 // ── Import under test (after mocks) ────────────────────────────────────────
 import { GET } from "@/app/api/user/plan/route";

@@ -31,7 +31,11 @@ vi.mock("@/lib/scrape/tiktok-inspiration", () => ({
 
 // recordAlert mock — hoisted so the wrappers module resolves to it.
 const { recordAlertMock } = vi.hoisted(() => ({ recordAlertMock: vi.fn() }));
-vi.mock("@/lib/alerts/record", () => ({ recordAlert: recordAlertMock }));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: recordAlertMock,
+  }),
+);
 
 // Imports after the mocks.
 import { classifyScrapeError } from "@/lib/scrape/scrape-alert-severity";

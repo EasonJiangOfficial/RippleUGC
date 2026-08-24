@@ -71,10 +71,12 @@ vi.mock("@/lib/queue", () => ({
   enqueueRetryTarget: vi.fn(async () => {}),
 }));
 
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: vi.fn(async () => {}),
-  resolveAlert: vi.fn(async () => {}),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: vi.fn(async () => {}),
+    resolveAlert: vi.fn(async () => {}),
+  }),
+);
 vi.mock("@/lib/storage", () => ({ getPublicUrl: (p: string) => `https://cdn/${p}` }));
 vi.mock("@/lib/publish-guard", () => ({
   verifyTargetCampaignIntact: async () => ({ intact: true }),

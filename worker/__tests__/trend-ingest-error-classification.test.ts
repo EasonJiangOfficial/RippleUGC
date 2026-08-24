@@ -45,10 +45,12 @@ vi.mock("@/lib/prisma", () => ({
     niche: { findMany: vi.fn() },
   },
 }));
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: vi.fn(),
-  resolveAlert: vi.fn(),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: vi.fn(),
+    resolveAlert: vi.fn(),
+  }),
+);
 
 import { classifyTrendIngestError } from "@/worker/trend-ingest";
 import { ALERT_CODES } from "@/lib/alerts/registry";

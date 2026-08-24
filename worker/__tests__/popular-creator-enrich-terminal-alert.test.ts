@@ -49,7 +49,11 @@ vi.mock("@/lib/alerts/wrappers", () => ({
 const recordAlertMock = vi.hoisted(() =>
   vi.fn<(input: Record<string, unknown>) => Promise<void>>(async () => {}),
 );
-vi.mock("@/lib/alerts/record", () => ({ recordAlert: recordAlertMock }));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: recordAlertMock,
+  }),
+);
 
 const updateMock = vi.hoisted(() =>
   vi.fn<(args: { data: Record<string, unknown> }) => Promise<unknown>>(

@@ -26,9 +26,11 @@ const { prismaMock } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: vi.fn().mockResolvedValue(undefined),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: vi.fn().mockResolvedValue(undefined),
+  }),
+);
 
 beforeEach(() => {
   vi.clearAllMocks();

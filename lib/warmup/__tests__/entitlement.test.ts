@@ -105,7 +105,11 @@ const mockPrisma = vi.hoisted(() => ({
 const recordAlert = vi.hoisted(() => vi.fn(async () => {}));
 
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
-vi.mock("@/lib/alerts/record", () => ({ recordAlert }));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert,
+  }),
+);
 vi.mock("@/lib/alerts/registry", () => ({
   ALERT_SOURCES: { API_STRIPE_WEBHOOK: "api/stripe/webhook" },
   ALERT_CODES: { STRIPE_MULTIPLE_USERS_PER_CUSTOMER: "X" },

@@ -20,7 +20,11 @@ vi.mock("axios", () => ({
   isAxiosError: () => false,
 }));
 vi.mock("@/lib/notifications", () => ({ sendTokenExpiryEmail: vi.fn() }));
-vi.mock("@/lib/alerts/record", () => ({ recordAlert: vi.fn() }));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: vi.fn(),
+  }),
+);
 
 import { ensureFreshAccountToken } from "@/lib/token-refresh";
 

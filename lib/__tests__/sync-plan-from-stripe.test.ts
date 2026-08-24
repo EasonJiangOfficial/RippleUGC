@@ -35,9 +35,11 @@ vi.mock("@/lib/stripe", () => ({
 }));
 
 const mockRecordAlert = vi.fn();
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
+  }),
+);
 
 // restoreCampaignsOnUpgrade is dynamically imported inside syncPlanFromStripe.
 // Mock it so we can assert WHEN re-upgrade auto-restore is (and isn't) invoked.

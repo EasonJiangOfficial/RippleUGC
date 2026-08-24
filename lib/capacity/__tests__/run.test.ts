@@ -21,10 +21,12 @@ const { collectAllMock, sendWarningMock, recordAlertMock, snapshotMock, historyM
 
 vi.mock("../collectors", () => ({ collectAll: collectAllMock }));
 vi.mock("@/lib/email/admin-alerts", () => ({ sendCapacityWarning: sendWarningMock }));
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: recordAlertMock,
-  resolveAlert: vi.fn().mockResolvedValue(0),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: recordAlertMock,
+    resolveAlert: vi.fn().mockResolvedValue(0),
+  }),
+);
 vi.mock("@/lib/prisma", () => ({
   prisma: { usageSnapshot: snapshotMock },
 }));
