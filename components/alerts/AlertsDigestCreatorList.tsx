@@ -58,6 +58,7 @@ import {
   type DigestMutationGuard,
 } from "./useDigestMutationGuard";
 import type { AlertsVariant } from "./useUnreadAlerts";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 interface DiscordStatus {
   connected: boolean;
@@ -578,18 +579,13 @@ export function AlertsDigestCreatorList({
                   className="flex items-center justify-between gap-3 rounded-lg px-2 py-2 hover:bg-[var(--surface-hover)]"
                 >
                   <div className="flex min-w-0 items-center gap-2">
-                    {c.image ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={c.image}
-                        alt={displayName}
-                        className="h-6 w-6 shrink-0 rounded-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full surface-secondary text-[10px] font-bold text-themed-muted">
-                        {displayName[0]?.toUpperCase() ?? "?"}
-                      </div>
-                    )}
+                    <UserAvatar
+                      image={c.image}
+                      name={displayName}
+                      alt={displayName}
+                      className="h-6 w-6 shrink-0 rounded-full"
+                      fallbackClassName="text-[10px]"
+                    />
                     <div className="min-w-0">
                       <p className="truncate text-sm text-themed">
                         {displayName}

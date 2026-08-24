@@ -32,6 +32,22 @@ export const IMPERSONATION_EXIT_PATH = "/api/community/impersonate/exit";
 export const READ_ONLY_SESSION_CODE = "read_only_session";
 
 /**
+ * What the CLIENT says when it sees {@link READ_ONLY_SESSION_CODE}.
+ *
+ * The 403 below carries a server-flavoured sentence ("Read-only session: action
+ * blocked while viewing as a member") that reads like a fault. This is the same
+ * refusal in the words the viewer needs: it names the preview as the cause and
+ * says what to do about it. Lives here so the code and its message cannot drift
+ * apart; still a plain string, so this module stays Edge-safe.
+ *
+ * Rendered by components/ReadOnlyPreviewNotice.tsx, which is the ONE consumer
+ * because the wall itself is ONE middleware check over every non-GET /api/*
+ * request - see that file for why this is a chokepoint, not N call sites.
+ */
+export const READ_ONLY_PREVIEW_MESSAGE =
+  "Read-only preview. Exit the preview to make changes.";
+
+/**
  * Hard read-only boundary for the impersonation surface.
  *
  * If an impersonation cookie is present AND the request method is non-GET (and

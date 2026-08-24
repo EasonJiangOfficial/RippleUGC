@@ -9,6 +9,7 @@ const {
   trendAskQueryFindManyMock,
   campaignFindManyMock,
   nicheFindUniqueMock,
+  nicheFindManyMock,
   MissingOpenAIKeyError,
 } = vi.hoisted(() => {
   class MissingOpenAIKeyError extends Error {
@@ -25,6 +26,7 @@ const {
     trendAskQueryFindManyMock: vi.fn(),
     campaignFindManyMock: vi.fn(),
     nicheFindUniqueMock: vi.fn(),
+    nicheFindManyMock: vi.fn(),
     MissingOpenAIKeyError,
   };
 });
@@ -45,7 +47,7 @@ vi.mock("@/lib/prisma", () => ({
     // 2026-07-29: the route now resolves the campaign a question names, so it
     // can scope retrieval to the creators actually attached to that campaign.
     campaign: { findMany: campaignFindManyMock },
-    niche: { findUnique: nicheFindUniqueMock },
+    niche: { findUnique: nicheFindUniqueMock, findMany: nicheFindManyMock },
   },
 }));
 vi.mock("@/lib/queue", () => ({
@@ -97,6 +99,9 @@ beforeEach(() => {
   // Default: the caller has no campaigns, so no campaign scope is resolved.
   campaignFindManyMock.mockResolvedValue([]);
   nicheFindUniqueMock.mockResolvedValue(null);
+  // The prose branch: with no `nicheId` posted, the route reads the (global,
+  // admin-authored) niche list and looks for a name the question mentions.
+  nicheFindManyMock.mockResolvedValue([]);
 });
 
 describe("GET /api/inspiration/ask", () => {
@@ -511,5 +516,274 @@ describe("POST /api/inspiration/ask — campaign scope", () => {
       "top videos",
       expect.objectContaining({ nicheId: "n1", nicheName: "Study" }),
     );
+  });
+});
+
+// ─── LINK-ONLY: a pasted link plus "what does this say" skips retrieval ─────
+//
+// Owner report 2026-08-20: one Instagram link and "can you give me the
+// transcript of this video" returned SOURCES 8 — eight unrelated creator
+// videos cited under a correct transcript, after a 23 second wait. The
+// question text was embedded and pgvector-searched exactly as designed; a
+// transcript request just carries no topical signal, so it matched generic
+// talking-head videos on nothing.
+//
+// The load-bearing assertion in every case below is on
+// `retrieveAskContextMock`: not "fewer citations came back", but that
+// retrieval was NEVER ASKED. Asserting the citations alone would still pass if
+// the embedding + pgvector query ran and its result was thrown away, which
+// leaves the 23 seconds and the cost exactly where they were.
+describe("POST /api/inspiration/ask — a reference skips retrieval", () => {
+  const IG = "https://www.instagram.com/p/DcUI7_MSZJ0/";
+
+  beforeEach(() => {
+    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    retrieveAskContextMock.mockResolvedValue({
+      citations: [citation],
+      videoBlocks: ["[1] ..."],
+      contextBlocks: ["[1] ..."],
+    });
+    trendAskQueryCreateMock.mockResolvedValue({ id: "q1", status: "pending" });
+  });
+
+  it("THE OWNER'S EXACT QUESTION performs zero retrieval and cites nothing", async () => {
+    const res = await POST(
+      makeReq({ question: `can you give me the transcript of this video ${IG}` }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(retrieveAskContextMock).not.toHaveBeenCalled();
+    /**
+     * ⚠️ THE CAMPAIGN LOOKUP IS NOT RETRIEVAL, AND THIS ASSERTION USED TO SAY
+     * IT WAS. It read `expect(campaignFindManyMock).not.toHaveBeenCalled()`,
+     * on the reasoning that the lookup's "only purpose is to narrow a
+     * retrieval that is not happening". Its other purpose is the one that
+     * matters to the creator: it is how the route learns WHICH DEAL they
+     * named, and the worker's propose tool reads that value off the context.
+     * Skipping it here meant *"add these to Phrasly <link>"* planned rows with
+     * no deal — the third report of an uncategorized planner.
+     *
+     * What this block guards is that RETRIEVAL does not happen, and the line
+     * above still says exactly that. A campaign lookup is one indexed query on
+     * the caller's own rows; it narrows nothing here and cites nothing.
+     */
+    expect(campaignFindManyMock).toHaveBeenCalled();
+
+    // Nothing unrelated is persisted or returned, so the Sources strip cannot
+    // show a stranger's video. The worker fills it in once the pasted link
+    // resolves — see worker/inspiration-ask.ts.
+    expect(trendAskQueryCreateMock.mock.calls[0][0].data.citations).toEqual([]);
+    expect((await res.json()).citations).toEqual([]);
+  });
+
+  it("tells the worker it was a link-only ask, and still sends it the link", async () => {
+    await POST(
+      makeReq({ question: `can you give me the transcript of this video ${IG}` }),
+    );
+
+    const job = askQueueAddMock.mock.calls[0][1];
+    expect(job.linkOnly).toBe(true);
+    expect(job.videoUrls).toEqual([IG]);
+    // `corpusEmpty` means "retrieval ran and found nothing" — it must NOT fire
+    // here, or the worker would thread the empty-corpus note and force the
+    // web-capable tier for an ask whose evidence is already in hand.
+    expect(job.corpusEmpty).toBeUndefined();
+    expect(job.context.citations).toEqual([]);
+    expect(job.context.videoBlocks).toEqual([]);
+  });
+
+  // ─── The time filter must not resurrect retrieval here ────────────────────
+  // Ask-time parsing (lib/inspiration/ask-time.ts) gives a time phrase a real
+  // `[start, end)` window and pushes it into the retrieval WHERE clause. On a
+  // LINK-ONLY ask there is no retrieval to narrow, and there must not become
+  // one: the evidence is the pasted transcript, and re-opening the pgvector
+  // path to "filter it by date" would hand back the eight strangers this
+  // describe block exists to keep out, just with fresher dates on them.
+  //
+  // "yesterday" is the deliberate choice. It is NOT in
+  // CORPUS_REFERENCE_PATTERNS (unlike "this week", "lately" and "right now",
+  // which VETO link-only and route to retrieval by their own pre-existing
+  // rule), so it is a phrase that stays link-only AND resolves to a real
+  // window — exactly the overlap where a leak could hide.
+  it("a link-only ask carrying a TIME PHRASE still performs zero retrieval", async () => {
+    const res = await POST(
+      makeReq({
+        question: `can you give me the transcript of this video from yesterday ${IG}`,
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(retrieveAskContextMock).not.toHaveBeenCalled();
+    // The deal lookup still runs and still narrows nothing — see the note in
+    // the first test of this block.
+    expect(campaignFindManyMock).toHaveBeenCalled();
+    expect(askQueueAddMock.mock.calls[0][1].linkOnly).toBe(true);
+    expect((await res.json()).citations).toEqual([]);
+  });
+
+  /**
+   * ⛔ THE FALLBACK LADDER MUST NEVER REACH A LINK-SCOPED ASK.
+   *
+   * lib/inspiration/ask-fallback.ts widens a retrieval that came up short:
+   * deal → niche → other niches, and day → week → 2 weeks. If a creator points
+   * at specific videos, widening the scope is precisely the defect #1439 fixed
+   * — the strip of eight strangers. The structural guarantee is that the ladder
+   * lives INSIDE `retrieveAskContext`, and a link-scoped ask never calls it; a
+   * question naming everything the ladder responds to (a count, a deal, a
+   * window) still performs zero retrieval and enqueues zero citations.
+   */
+  it("a link-scoped ask refuses to widen — no retrieval, so no ladder", async () => {
+    campaignFindManyMock.mockResolvedValue([
+      { id: "camp_phrasly", name: "Phrasly", masterCampaignId: null },
+    ]);
+    const res = await POST(
+      makeReq({
+        question: `add 7 videos to Phrasly from this week like this one ${IG}`,
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(retrieveAskContextMock).not.toHaveBeenCalled();
+    const job = askQueueAddMock.mock.calls[0][1];
+    expect(job.linkOnly).toBe(true);
+    expect(job.context.citations).toEqual([]);
+    /**
+     * ⛳ AND THE DEAL SURVIVES, which is a different question from whether
+     * retrieval ran. This assertion replaces
+     * `expect(campaignFindManyMock).not.toHaveBeenCalled()` — an assertion that
+     * pinned the defect rather than the invariant. The question above names
+     * Phrasly and the creator owns Phrasly; a pasted link is a statement about
+     * which VIDEOS to use, never about which deal the rows belong to. With the
+     * lookup skipped, the worker's `propose_planner_rows` got no
+     * `ctx.campaignName`, #1449's fallback had nothing to fall back to, and
+     * seven rows landed under "uncategorized" — the third report.
+     */
+    expect(job.context.campaignName).toBe("Phrasly");
+    // Nothing was retrieved and nothing was widened — the two flags a
+    // downstream consumer reads to decide whether the corpus answered.
+    expect(job.context.widened).toBe(false);
+    expect(job.context.fallback).toBeUndefined();
+  });
+
+  it("a question with NO link is completely unchanged", async () => {
+    await POST(makeReq({ question: "give me the transcript of this video" }));
+
+    expect(retrieveAskContextMock).toHaveBeenCalledTimes(1);
+    const job = askQueueAddMock.mock.calls[0][1];
+    expect(job.linkOnly).toBeUndefined();
+    expect(job.videoUrls).toBeUndefined();
+    expect(job.context.citations).toEqual([citation]);
+  });
+});
+
+// The link-only change moved WHERE grounding comes from. It must not move
+// where a pasted link is FETCHED: `transcribeFromMedia`'s heavy path needs
+// yt-dlp, which exists on the Railway worker and not on Vercel
+// (lib/inspiration/ask-links.ts's module docblock, and lib/transcription.ts's
+// same constraint for itself). The route may only TEXT-SCAN.
+describe("the ask route never resolves a pasted link itself", () => {
+  it("imports the text scanner and nothing that fetches or transcribes", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(
+      new URL("../route.ts", import.meta.url),
+      "utf8",
+    );
+
+    expect(source).toContain("extractVideoUrls");
+    for (const workerOnly of [
+      "resolveUserVideoLinks",
+      "resolveUserVideoLinksWithBudget",
+      "transcribeFromMedia",
+      "transcribeFromUrlWithOutcome",
+      "reserveDailyAsrBudget",
+    ]) {
+      expect(source).not.toContain(workerOnly);
+    }
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// OWNER REPORT (2026-08-23, the SECOND time): *"i dont think the issue of
+// referncing a specific video in the ripple agent and the corpus still
+// sourcing from other videos is fixed — if I refernce one or a few videos only
+// those videos should load, it shouldnt use and show other videos as sources"*
+//
+// The 2026-08-20 fix scoped retrieval only for an ALLOWLIST of read-the-clip
+// verbs ("transcript", "summarise", "break this down") and let ANY
+// comparative / freshness / corpus word veto the scope. Every other phrasing
+// with a pasted link — "make me a script based on this", "thoughts on this?",
+// a bare link — fell through to full corpus retrieval and cited eight
+// strangers next to the referenced video. That default is the bug, not a
+// safety margin.
+//
+// THE RULE NOW: a question that references specific videos is scoped to
+// exactly those videos. No embedding, no pgvector, no other citations.
+describe("POST /api/inspiration/ask — a referenced video is the ONLY source", () => {
+  const IG = "https://www.instagram.com/p/DcUI7_MSZJ0/";
+  const TT = "https://www.tiktok.com/@someone/video/7412345678901234567";
+
+  beforeEach(() => {
+    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    retrieveAskContextMock.mockResolvedValue({
+      citations: [citation],
+      videoBlocks: ["[1] ..."],
+      contextBlocks: ["[1] ..."],
+    });
+    trendAskQueryCreateMock.mockResolvedValue({ id: "q1", status: "pending" });
+  });
+
+  // The phrasing the owner actually uses. It carries no allowlisted verb, so
+  // the old rule retrieved the whole corpus behind it.
+  it("a non-transcript ask about a pasted video retrieves nothing", async () => {
+    const res = await POST(
+      makeReq({ question: `make me a script based on this video ${IG}` }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(retrieveAskContextMock).not.toHaveBeenCalled();
+    expect(trendAskQueryCreateMock.mock.calls[0][0].data.citations).toEqual([]);
+    expect((await res.json()).citations).toEqual([]);
+    expect(askQueueAddMock.mock.calls[0][1].linkOnly).toBe(true);
+  });
+
+  it("a COMPARATIVE word no longer re-opens the corpus", async () => {
+    const res = await POST(
+      makeReq({ question: `how does this compare to what's trending ${IG}` }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(retrieveAskContextMock).not.toHaveBeenCalled();
+    expect((await res.json()).citations).toEqual([]);
+  });
+
+  it("a bare link is a reference, not an ambiguous question", async () => {
+    await POST(makeReq({ question: `thoughts on this? ${IG}` }));
+
+    expect(retrieveAskContextMock).not.toHaveBeenCalled();
+    expect(askQueueAddMock.mock.calls[0][1].linkOnly).toBe(true);
+  });
+
+  // "one or a FEW videos" — all of them, none besides.
+  it("SEVERAL references scope to all of them and nothing else", async () => {
+    const res = await POST(
+      makeReq({ question: `compare the hooks in ${IG} and ${TT}` }),
+    );
+
+    expect(retrieveAskContextMock).not.toHaveBeenCalled();
+    const job = askQueueAddMock.mock.calls[0][1];
+    expect(job.videoUrls).toEqual([IG, TT]);
+    expect(job.linkOnly).toBe(true);
+    expect((await res.json()).citations).toEqual([]);
+  });
+
+  // The main path must not be broken to fix the referenced one.
+  it("a question with NO reference still gets normal corpus retrieval", async () => {
+    const res = await POST(makeReq({ question: "what hooks are trending?" }));
+
+    expect(retrieveAskContextMock).toHaveBeenCalledTimes(1);
+    const job = askQueueAddMock.mock.calls[0][1];
+    expect(job.linkOnly).toBeUndefined();
+    expect(job.videoUrls).toBeUndefined();
+    expect((await res.json()).citations).toEqual([citation]);
   });
 });

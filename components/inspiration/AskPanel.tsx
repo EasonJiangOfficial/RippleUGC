@@ -13,18 +13,21 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { AskPanelFullPage } from "./AskPanelFullPage";
+import { AskProposalCard } from "./AskProposalCard";
 import type { AskCitation } from "@/lib/inspiration/ask";
 // Shared leaf — both this panel and AskPanelFullPage import from it instead
 // of from each other. See ./ask-shared.tsx for why (TDZ import cycle).
 import {
   AnswerWithCitations,
+  AskEscalateButton,
   AskFailureNotice,
-  AskSuggestionChip,
+  AskStarters,
   AskWaitingBubble,
   SourcesRail,
   ASK_STILL_RUNNING_NOTICE,
   relativeTime,
   buildAskSuggestions,
+  buildAskActionSuggestions,
   type ChatTurn,
   type HistoryItem,
 } from "./ask-shared";
@@ -35,6 +38,19 @@ export type { ChatTurn, HistoryItem } from "./ask-shared";
 import { sanitizeAskCitations } from "@/lib/inspiration/ask-citations";
 // Client-safe constant only (no Prisma/server imports) — see its own doc.
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+// The intent router. PURE and client-safe on purpose (it deliberately does not
+// import lib/inspiration/ask-links, which would drag Prisma into the browser).
+import {
+  classifyRippleAgentRoute,
+  referencesSpecificVideos,
+  type RippleAgentAccess,
+  type RippleAgentRoute,
+} from "@/lib/agent/ripple-agent-route";
+// PURE and client-safe, same module and same reason as the router above: the
+// worker hands the proposal id back INSIDE the answer text (there is no column
+// and no poll-response field for it), so the marker is split off here, at the
+// read. See `extractAskProposalMarker`.
+import { extractAskProposalMarker } from "@/lib/inspiration/ask-intent";
 
 
 
@@ -161,7 +177,39 @@ interface AskEntryResponse extends AskPollResponse {
  * Each item has a trash affordance that calls DELETE /api/inspiration/ask/[id]
  * with optimistic removal.
  */
-export function AskPanel() {
+export interface AskPanelProps {
+  /**
+   * Render ONLY the full-screen takeover, controlled by the caller, with no
+   * inline hero console. This is how the global Ripple trigger
+   * (components/help/HelpWidget.tsx) reuses this component: all of the
+   * conversation, polling, history and suggestion machinery lives here and is
+   * not worth a second copy, but the widget has no page to sit inside.
+   *
+   * Absent (the inspiration page) keeps the historical behaviour exactly:
+   * inline console that expands on composer focus.
+   */
+  takeover?: { open: boolean; onClose: () => void };
+  /**
+   * Which agent this creator gets. Defaults to "full" so every existing call
+   * site and both review harnesses render EXACTLY as they do today —
+   * `InspirationCreatorsPage` only mounts this behind its own `isMax` gate, so
+   * the default is already the truth there.
+   *
+   * ⚠️ PASSED IN, NEVER FETCHED HERE. Adding a `/api/user/plan` fetch to this
+   * component's mount would mean every AskPanel test's fetch mock (which throws
+   * on an unhandled URL, by design) needing a new branch, and it would make the
+   * plan a second source of truth alongside the caller's.
+   */
+  access?: RippleAgentAccess;
+  /** Opens the feedback form. See AskPanelFullPageProps.onOpenFeedback. */
+  onOpenFeedback?: () => void;
+}
+
+export function AskPanel({
+  takeover,
+  access = "full",
+  onOpenFeedback,
+}: AskPanelProps = {}) {
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -181,12 +229,38 @@ export function AskPanel() {
   // resumed ask) and are rendered DURING the wait — the route's contract has
   // always said the client does this; it just didn't.
   const [pendingCitations, setPendingCitations] = useState<AskCitation[]>([]);
+  /**
+   * The ask being waited on is LINK-ONLY — retrieval was skipped, so the wait
+   * bubble must not claim to be researching the corpus for several minutes.
+   * Derived from the same pure classifier the server uses
+   * (lib/agent/ripple-agent-route.ts#referencesSpecificVideos), so the copy can never
+   * disagree with what the route actually did. Defaults false on a RESUMED
+   * ask, whose question this component never saw — the honest fallback is the
+   * generic research copy, not a guess.
+   */
+  const [linkOnlyWait, setLinkOnlyWait] = useState(false);
   /** Wall-clock start of the current wait, or null when nothing is running. */
   const [waitStartedAt, setWaitStartedAt] = useState<number | null>(null);
   const [elapsedMs, setElapsedMs] = useState(0);
   /** Cancellation token for the live poll loop; flipped on unmount, on a new
    *  question, and when a different thread is loaded. */
   const pollTokenRef = useRef<PollToken | null>(null);
+  /**
+   * ⚠️ A REF, NOT `busy` — and that is the whole point.
+   *
+   * `busy` is React state, so it does not change until React re-renders. Two
+   * events in the SAME frame (a double click on send, Enter held down, a
+   * command that also focuses and submits) both read `busy === false` and both
+   * submit. That is two rows, two worker jobs, and two of the hourly Ask slots
+   * burned for one answer.
+   *
+   * A ref is checked and set SYNCHRONOUSLY, before any `await`, so the second
+   * event in the frame sees the claim the first one made. Claimed in the two
+   * LEAVES (`submitHelp` / `submitResearch`), not in `submit()`, because
+   * `submitResearch` is also reachable directly from the escalate button under
+   * a help answer.
+   */
+  const submittingRef = useRef(false);
 
   const cancelActivePoll = useCallback(() => {
     if (pollTokenRef.current) pollTokenRef.current.cancelled = true;
@@ -224,8 +298,28 @@ export function AskPanel() {
   // `activeThreadId` highlights the loaded thread in the full-page sidebar;
   // it tracks the same turns/history state the inline console already owns,
   // so collapsing back to inline restores everything exactly as it was.
-  const [expanded, setExpanded] = useState(false);
+  const [selfExpanded, setSelfExpanded] = useState(false);
+  // In takeover mode the CALLER owns open/closed; otherwise this component
+  // does. One expression so every downstream branch reads the same flag.
+  const expanded = takeover ? takeover.open : selfExpanded;
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+
+  /**
+   * A help answer is STREAMING from POST /api/help/chat.
+   *
+   * Deliberately NOT `loading`: that flag drives `AskWaitingBubble`, whose copy
+   * ("Deep research can take several minutes. You can leave this page") is true
+   * of the research path and a lie about a one-second help answer. The help
+   * answer instead appears as an assistant turn that fills in as it streams,
+   * which is what the old help popover did and what people expect from a chat.
+   * Both flags hold the send button, so a second call can never be fired down
+   * either path.
+   */
+  const [helpStreaming, setHelpStreaming] = useState(false);
+  const busy = loading || helpStreaming;
+
+  /** Research is a MAX-tier feature; the help path is on every plan. */
+  const canResearch = access !== "help";
 
   // Contextual suggestion chips — the creator's own campaigns + niches, fed
   // into the pure `buildAskSuggestions` builder (see ./ask-shared.tsx for the
@@ -288,6 +382,19 @@ export function AskPanel() {
     [suggestionCampaigns, suggestionNiches],
   );
 
+  /**
+   * The WRITE starters, off the SAME two fetches. Computed here for the same
+   * reason `suggestions` is: one list, one fallback moment, both surfaces.
+   */
+  const actionSuggestions = useMemo(
+    () =>
+      buildAskActionSuggestions({
+        campaigns: suggestionCampaigns,
+        niches: suggestionNiches,
+      }),
+    [suggestionCampaigns, suggestionNiches],
+  );
+
   useEffect(() => {
     scrollRef.current?.scrollTo({
       top: scrollRef.current.scrollHeight,
@@ -309,6 +416,10 @@ export function AskPanel() {
    * its question is restored into the conversation and polling resumes.
    */
   useEffect(() => {
+    // A help-only account has no research history and the route would 403 —
+    // fetching it anyway would paint a red error in the sidebar for a creator
+    // who is not being refused anything they asked for.
+    if (!canResearch) return;
     let cancelled = false;
     (async () => {
       const items = await loadHistoryPage();
@@ -355,7 +466,8 @@ export function AskPanel() {
    *  first page of history (same guard as `openHistory`, including the
    *  pending-row refresh) so the sidebar isn't empty — or stale — on expand. */
   function expandToFullPage() {
-    setExpanded(true);
+    setSelfExpanded(true);
+    if (!canResearch) return;
     if (historyLoading) return;
     if (historyItems.length === 0 || historyItems.some((i) => i.status === "pending")) {
       void loadHistoryPage();
@@ -430,13 +542,18 @@ export function AskPanel() {
     setPendingCitations([]);
 
     const failed = item.status === "failed";
+    // A past ask can carry a proposal that is still alive (the blob lives an
+    // hour), so the card is offered again on a reload. If the hour has passed
+    // the card itself says so and offers a fresh ask — see AskProposalCard.
+    const past = extractAskProposalMarker(item.answer);
     setTurns([
       { role: "user", text: item.question },
       {
         role: "assistant",
-        text: item.answer ?? "",
+        text: past.text,
         citations: [],
         failed,
+        ...(failed || !past.proposalId ? {} : { proposalId: past.proposalId }),
       },
     ]);
 
@@ -572,13 +689,19 @@ export function AskPanel() {
       const citations = seedCitations.length > 0 ? seedCitations : persisted;
       const failed = result.status === "failed";
 
+      // The marker is ALWAYS stripped, whether or not this panel renders a
+      // card, so an answer never shows a raw `[[ripple-proposal:…]]` token.
+      const answered = extractAskProposalMarker(result!.answer);
       setTurns((prev) => [
         ...prev,
         {
           role: "assistant",
-          text: result!.answer ?? "",
+          text: answered.text,
           citations: failed ? [] : citations,
           failed,
+          ...(failed || !answered.proposalId
+            ? {}
+            : { proposalId: answered.proposalId }),
         },
       ]);
 
@@ -602,15 +725,214 @@ export function AskPanel() {
         setLoading(false);
         setWaitStartedAt(null);
         setPendingCitations([]);
+        setLinkOnlyWait(false);
         pollTokenRef.current = null;
       }
     }
   }
 
+  /**
+   * ═══ THE ROUTER. ONE BOT TO THE USER, TWO PATHS UNDERNEATH ════════════════
+   *
+   * Everything the creator types (and every chip and command) comes through
+   * here, and `resolveRoute` decides which engine answers: the fast help
+   * stream or the queued research job. That decision is made by a model now
+   * (POST /api/agent/route-intent — see lib/agent/ripple-agent-llm-route.ts for
+   * the owner ruling that replaced the keyword list), with
+   * `classifyRippleAgentRoute` kept as the deterministic fallback for every
+   * case where the model is unavailable, too slow, or unsure. See
+   * lib/agent/ripple-agent-route.ts for that fallback's rule and for why the
+   * ambiguous case resolves FAST.
+   *
+   * The two paths were never merged into one engine, and merging them would be
+   * the regression: the research path is a queued background job with an
+   * 18-minute budget and a per-hour slot limit, so sending "how do I connect
+   * TikTok?" down it would turn a one-second answer into a multi-minute one and
+   * burn a slot for it.
+   *
+   * A creator with no research entitlement is routed to help unconditionally —
+   * not refused. The help agent has always been available on every plan, and
+   * the tier plate plus the docked upgrade notice already say what a Max plan
+   * adds. Sending them into a 403 instead would be a dead end.
+   */
   async function submit(question: string) {
     const trimmed = question.trim();
-    if (!trimmed || loading) return;
+    if (!trimmed || busy) return;
+    // No research entitlement means there is nothing to decide and no reason
+    // to spend a provider call deciding it — help is the only engine this
+    // creator has. Keeping this check FIRST is also what stops the classifier
+    // becoming a way for a non-Max account to probe the research path.
+    if (!canResearch) {
+      await submitHelp(trimmed);
+      return;
+    }
+    if ((await resolveRoute(trimmed)) === "help") {
+      await submitHelp(trimmed);
+      return;
+    }
+    await submitResearch(trimmed);
+  }
 
+  /**
+   * Ask the model-backed classifier which engine should answer, and fall back
+   * to the pure keyword classifier whenever it has nothing to say.
+   *
+   * ⚠️ The fallback is not a formality — it is the floor the whole design
+   * rests on. `POST /api/agent/route-intent` answers `{decision: null}` for
+   * every failure it can have (provider down, rate limit, timeout, unreadable
+   * completion, low confidence), so this function's `?? classify...` branch is
+   * the ordinary path whenever Groq is unavailable, not an error case. Nothing
+   * user-visible changes when it fires except routing accuracy, which is
+   * exactly the pre-existing behaviour.
+   *
+   * A thrown fetch (offline, aborted navigation) resolves the same way, which
+   * is why the catch swallows rather than reporting: a routing decision the
+   * creator never asked for must never become an error message they have to
+   * read.
+   */
+  async function resolveRoute(trimmed: string): Promise<RippleAgentRoute> {
+    try {
+      const res = await fetch("/api/agent/route-intent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: trimmed }),
+      });
+      if (res.ok) {
+        const body = (await res.json()) as {
+          decision?: { route?: RippleAgentRoute } | null;
+        };
+        const route = body.decision?.route;
+        if (route === "help" || route === "research") return route;
+      }
+    } catch {
+      // Deliberately silent — see the docblock.
+    }
+    return classifyRippleAgentRoute(trimmed);
+  }
+
+  /**
+   * The FAST path: POST /api/help/chat, streamed straight into the last
+   * assistant turn. No queue, no polling, no citations — the help brain is a
+   * static product description (lib/help/system-prompt.ts), so there is
+   * nothing to cite and nothing to wait for.
+   *
+   * The turn is tagged `helpRouted` so the thread can offer a one-click
+   * escalation to real research underneath it.
+   */
+  async function submitHelp(trimmed: string) {
+    // Synchronous claim — see `submittingRef`.
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    historyEntryRequestRef.current++;
+    cancelActivePoll();
+    setError(null);
+    setNotice(null);
+    setInput("");
+
+    // Prior turns as the help route's `history` shape. Capped at the route's
+    // own maximum so a long thread cannot 400 the request, and the tail is what
+    // is kept because recency is what a follow-up depends on.
+    const history = turns
+      .filter((t) => t.text.trim().length > 0)
+      .slice(-20)
+      .map((t) => ({ role: t.role, content: t.text }));
+
+    setTurns((prev) => [
+      ...prev,
+      { role: "user", text: trimmed },
+      { role: "assistant", text: "", helpRouted: true, sourceQuestion: trimmed },
+    ]);
+    setHelpStreaming(true);
+
+    /** Replace the trailing assistant turn's text as the stream fills in. */
+    const writeAnswer = (text: string) =>
+      setTurns((prev) =>
+        prev.map((turn, i) =>
+          i === prev.length - 1 && turn.role === "assistant"
+            ? { ...turn, text }
+            : turn,
+        ),
+      );
+
+    try {
+      const res = await fetch("/api/help/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: trimmed, history }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as {
+          error?: string;
+        } | null;
+        writeAnswer(body?.error ?? "Sorry, something went wrong. Please try again.");
+        return;
+      }
+      const reader = res.body?.getReader();
+      if (!reader) {
+        writeAnswer("Sorry, something went wrong. Please try again.");
+        return;
+      }
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let accumulated = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          const t = line.trim();
+          if (!t.startsWith("data: ")) continue;
+          const data = t.slice(6);
+          if (data === "[DONE]") continue;
+          try {
+            const parsed = JSON.parse(data) as { content?: string };
+            if (parsed.content) {
+              accumulated += parsed.content;
+              writeAnswer(accumulated);
+            }
+          } catch {
+            // Skip a malformed chunk rather than dropping the whole answer.
+          }
+        }
+      }
+      if (accumulated.length === 0) {
+        writeAnswer("Sorry, I could not answer that. Please try again.");
+      }
+    } catch {
+      writeAnswer("Sorry, I could not connect. Please try again.");
+    } finally {
+      setHelpStreaming(false);
+      submittingRef.current = false;
+    }
+  }
+
+  /**
+   * The RESEARCH path's entry point. Holds `submittingRef` for the whole turn,
+   * so a second event in the same frame — before `loading` has rendered — can
+   * never start a second queued ask.
+   */
+  async function submitResearch(question: string) {
+    const trimmed = question.trim();
+    // Synchronous claim — see `submittingRef`. `busy` is kept as well: it still
+    // blocks a submit made minutes later, while the answer polls.
+    if (!trimmed || busy || submittingRef.current) return;
+    submittingRef.current = true;
+    try {
+      await runResearchTurn(trimmed);
+    } finally {
+      submittingRef.current = false;
+    }
+  }
+
+  /**
+   * The research turn itself, byte for byte the flow this component has always
+   * run: POST /api/inspiration/ask, then poll GET /api/inspiration/ask/[id].
+   * A pasted link is still parsed server-side and still fetched and transcribed
+   * on the Railway worker; nothing about that moved.
+   */
+  async function runResearchTurn(trimmed: string) {
     // Invalidate any in-flight loadHistoryEntry citations fetch — a new
     // conversation is starting, so a stale response must not patch turns[1].
     historyEntryRequestRef.current++;
@@ -619,6 +941,7 @@ export function AskPanel() {
     setNotice(null);
     setInput("");
     setTurns((prev) => [...prev, { role: "user", text: trimmed }]);
+    setLinkOnlyWait(referencesSpecificVideos(trimmed));
     setLoading(true);
 
     let start: AskStartResponse;
@@ -675,7 +998,7 @@ export function AskPanel() {
           is exactly one composer/history UI live at a time. Collapsing
           re-renders this exact tree from the same shared state, which is
           how "restores inline state exactly as it was" falls out for free. */}
-      {!expanded && (
+      {!expanded && !takeover && (
         <>
       {/* Hero console — accent-edged surface that sets it apart from the
           standard content sections below. */}
@@ -687,29 +1010,25 @@ export function AskPanel() {
               at that width for the same reason. */}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
             <div className="flex items-start gap-3.5">
-              <span className="mt-0.5 hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-500/10 sm:flex">
+              <span className="mt-0.5 hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] sm:flex">
                 <Sparkles
-                  className="h-5 w-5 text-blue-600 dark:text-blue-400"
+                  className="h-5 w-5 text-[var(--link)]"
                   aria-hidden
                 />
               </span>
               <div className="min-w-0 space-y-1">
-                <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-blue-600 dark:text-blue-400">
+                <p className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--text-faint)]">
                   <span
-                    className="h-1.5 w-1.5 rounded-full bg-blue-500"
+                    className="h-1 w-1 rounded-full bg-[var(--text-faint)]"
                     aria-hidden
                   />
                   Research console
                 </p>
                 <h2
                   id="ask-heading"
-                  className="text-xl font-semibold leading-tight text-themed"
+                  className="text-lg font-medium leading-tight tracking-[-0.012em] text-themed"
                 >
-                  Ask the{" "}
-                  <span className="font-display italic font-normal text-[1.08em]">
-                    research
-                  </span>{" "}
-                  agent
+                  Ask the research agent
                 </h2>
                 <p className="max-w-xl text-sm leading-relaxed text-themed-muted">
                   Every answer is grounded in real trending videos, creators,
@@ -728,7 +1047,7 @@ export function AskPanel() {
               <button
                 type="button"
                 onClick={() => (historyOpen ? setHistoryOpen(false) : openHistory())}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
                 aria-expanded={historyOpen}
                 aria-label="Toggle ask history"
               >
@@ -743,7 +1062,7 @@ export function AskPanel() {
                 <button
                   type="button"
                   onClick={startNewChat}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                   New question
@@ -771,7 +1090,7 @@ export function AskPanel() {
                     <button
                       type="button"
                       onClick={() => setHistoryOpen(false)}
-                      className="flex h-5 w-5 items-center justify-center rounded text-themed-dim hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+                      className="flex h-5 w-5 items-center justify-center rounded text-themed-dim hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
                       aria-label="Close history"
                     >
                       <X className="h-3.5 w-3.5" />
@@ -807,7 +1126,7 @@ export function AskPanel() {
                         <button
                           type="button"
                           onClick={() => loadHistoryEntry(item)}
-                          className="flex-1 text-left text-sm text-themed hover:text-blue-600 dark:hover:text-blue-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 rounded"
+                          className="flex-1 text-left text-sm text-themed hover:text-[var(--color-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] rounded"
                         >
                           <span className="line-clamp-2 leading-snug">
                             {item.question}
@@ -815,12 +1134,12 @@ export function AskPanel() {
                           <span className="mt-0.5 block text-[11px] text-themed-dim">
                             {relativeTime(item.createdAt)}
                             {item.status === "pending" && (
-                              <span className="ml-1.5 rounded-full bg-yellow-500/15 px-1.5 py-0.5 text-[10px] font-medium text-yellow-600 dark:text-yellow-400">
+                              <span className="ml-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_14%,transparent)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--color-warning)]">
                                 pending
                               </span>
                             )}
                             {item.status === "failed" && (
-                              <span className="ml-1.5 rounded-full bg-red-500/15 px-1.5 py-0.5 text-[10px] font-medium text-red-600 dark:text-red-400">
+                              <span className="ml-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-danger)_14%,transparent)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--color-danger)]">
                                 failed
                               </span>
                             )}
@@ -832,7 +1151,7 @@ export function AskPanel() {
                           // opacity-60 rather than opacity-0: a hover-only
                           // affordance is unreachable on touch, where there
                           // is no hover state to reveal it.
-                          className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded text-themed-dim opacity-60 transition-opacity hover:text-[var(--color-danger)] group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+                          className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded text-themed-dim opacity-60 transition-opacity hover:text-[var(--color-danger)] group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
                           aria-label={`Delete question: ${item.question}`}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -847,7 +1166,7 @@ export function AskPanel() {
                           type="button"
                           onClick={() => loadHistoryPage(historyNextCursor)}
                           disabled={historyLoading}
-                          className="w-full rounded-lg py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+                          className="w-full rounded-lg py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
                         >
                           {historyLoading ? (
                             <span className="flex items-center justify-center gap-1.5">
@@ -902,10 +1221,26 @@ export function AskPanel() {
                       ) : turn.failed ? (
                         <AskFailureNotice text={turn.text} />
                       ) : (
-                        <AnswerWithCitations
-                          text={turn.text}
-                          citations={turn.citations ?? []}
-                        />
+                        <>
+                          <AnswerWithCitations
+                            text={turn.text}
+                            citations={turn.citations ?? []}
+                          />
+                          {turn.proposalId && (
+                            <AskProposalCard proposalId={turn.proposalId} />
+                          )}
+                          {turn.helpRouted &&
+                            turn.sourceQuestion &&
+                            canResearch &&
+                            !busy &&
+                            turn.text.length > 0 && (
+                              <AskEscalateButton
+                                onEscalate={() =>
+                                  void submitResearch(turn.sourceQuestion!)
+                                }
+                              />
+                            )}
+                        </>
                       )}
                     </div>
                   </motion.div>
@@ -913,7 +1248,10 @@ export function AskPanel() {
 
                 {loading && (
                   <div className="space-y-3">
-                    <AskWaitingBubble elapsedMs={elapsedMs} />
+                    <AskWaitingBubble
+                      elapsedMs={elapsedMs}
+                      linkOnly={linkOnlyWait}
+                    />
                     {/* Retrieval already finished synchronously inside the
                         POST, so these are available immediately — showing
                         them is the route's documented contract, and it gives
@@ -933,7 +1271,7 @@ export function AskPanel() {
             }}
             className="mt-5"
           >
-            <div className="flex items-center gap-2 rounded-xl border border-themed surface-secondary px-2.5 py-2 transition-shadow focus-within:ring-2 focus-within:ring-blue-600/50">
+            <div className="flex items-center gap-2 rounded-xl border border-themed surface-secondary px-2.5 py-2 transition-shadow focus-within:ring-2 focus-within:ring-[var(--color-primary)]">
               <Sparkles className="ml-1 h-4 w-4 shrink-0 text-themed-dim" aria-hidden />
               <label htmlFor="ask-input" className="sr-only">
                 Ask a question about UGC trends
@@ -953,11 +1291,11 @@ export function AskPanel() {
               />
               <button
                 type="submit"
-                disabled={loading || !input.trim()}
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--color-primary)] text-[var(--color-primary-foreground)] transition-all hover:opacity-90 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+                disabled={busy || !input.trim()}
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--color-primary)] text-[var(--color-primary-foreground)] transition-all hover:opacity-90 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
                 aria-label="Send question"
               >
-                {loading ? (
+                {busy ? (
                   <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
                 ) : (
                   <Send className="h-4 w-4" />
@@ -977,12 +1315,16 @@ export function AskPanel() {
               </p>
             )}
 
-            {/* Suggestion starters — shown until the first question. */}
-            {!hasConversation && (
-              <div className="mt-3 flex flex-wrap gap-2">
-                {suggestions.map((s) => (
-                  <AskSuggestionChip key={s} question={s} onSelect={submit} />
-                ))}
+            {/* Suggestion starters — shown until the first question. Same
+                block as the takeover renders, so the inline console teaches
+                the same capabilities. */}
+            {!hasConversation && canResearch && (
+              <div className="mt-3">
+                <AskStarters
+                  actions={actionSuggestions}
+                  questions={suggestions}
+                  onSelect={submit}
+                />
               </div>
             )}
           </form>
@@ -993,18 +1335,25 @@ export function AskPanel() {
 
       <AskPanelFullPage
         open={expanded}
-        onClose={() => setExpanded(false)}
+        onClose={() => (takeover ? takeover.onClose() : setSelfExpanded(false))}
         turns={turns}
         loading={loading}
         error={error}
         notice={notice}
         elapsedMs={elapsedMs}
         pendingCitations={pendingCitations}
+        linkOnlyWait={linkOnlyWait}
         input={input}
         suggestions={suggestions}
+        actionSuggestions={actionSuggestions}
+        access={access}
+        busy={busy}
+        canEscalate={canResearch && !busy}
+        onEscalate={(q) => void submitResearch(q)}
         onInputChange={setInput}
         onSubmit={submit}
         onNewChat={startNewChat}
+        onOpenFeedback={onOpenFeedback}
         historyItems={historyItems}
         historyLoading={historyLoading}
         historyError={historyError}

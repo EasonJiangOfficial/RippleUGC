@@ -13,9 +13,15 @@
  *
  * ── How it composes with the assigned-editor gate ─────────────────────────
  * It does NOT replace it. `canSeeAutoEditingUi(hasAssignedEditor, enabled)` is
- * an AND. A creator with no assigned editor is offered nothing here either
- * way, which is why the card SAYS so when there is no editor: without that
- * line, switching it on and seeing no change reads as a broken toggle.
+ * an AND, and this card is the second half of it.
+ *
+ * ⚠️ WITH NO ASSIGNED EDITOR THE CARD DOES NOT RENDER (2026-08-21). It used to
+ * render with a note reading "You have no editor assigned yet, so there is
+ * nothing to hand off either way", on the reasoning that a toggle with no
+ * visible effect reads as broken. Owner: *"make sure if theres no editors
+ * assigned to creators htey dont see a place to submit clips for videos to be
+ * edited across all surfaces"*. A settings row for a feature with no surface
+ * left is that surface's last hiding place, so the whole Card goes.
  */
 import { useEffect, useState } from "react";
 import { Card } from "@/components/shadcn/card";
@@ -23,6 +29,7 @@ import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import { Scissors } from "lucide-react";
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
+import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 
 export function AutoEditingCard({
   autoEditingEnabled,
@@ -62,16 +69,27 @@ export function AutoEditingCard({
   };
 
   const editorName = access.editorName;
-  const noEditor = access.status === "ready" && !access.hasAssignedEditor;
+
+  // ⚠️ NO ASSIGNED EDITOR HIDES THE WHOLE CARD. Owner, 2026-08-21: *"make sure
+  // if theres no editors assigned to creators htey dont see a place to submit
+  // clips for videos to be edited across all surfaces"*. This card used to
+  // render with a note reading "You have no editor assigned yet, so there is
+  // nothing to hand off either way" — a settings row for a feature the creator
+  // cannot reach, which is the hollow shell "dont see" rules out. The whole
+  // Card goes rather than the toggle alone, because a heading with an
+  // explanation and no control under it is exactly that shell.
+  //
+  // The stored `User.autoEditingEnabled` is UNTOUCHED, so a creator who
+  // switched it off, lost their editor and is later reassigned gets the card
+  // back in the state they left it.
+  //
+  // `status !== "ready"` also renders nothing: showing the card and pulling it
+  // away one tick later is the flash this area was complained about for.
+  if (access.status !== "ready" || !access.hasAssignedEditor) return null;
 
   return (
     <Card className="p-4" data-testid="auto-editing-card">
-      <div className="flex items-center gap-3 mb-4">
-        <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-500 dark:text-blue-400">
-          <Scissors className="h-5 w-5" />
-        </div>
-        <h2 className="text-lg font-semibold text-themed">Auto editing</h2>
-      </div>
+      <SettingsCardHeader icon={Scissors} meaning="content" title="Auto editing" />
 
       <Toggle
         checked={enabled}
@@ -89,15 +107,6 @@ export function AutoEditingCard({
         }
       />
 
-      {noEditor && (
-        <p
-          data-testid="auto-editing-no-editor-note"
-          className="mt-2 text-xs text-themed-dim"
-        >
-          You have no editor assigned yet, so there is nothing to hand off
-          either way. Ask your community admin to assign you one.
-        </p>
-      )}
     </Card>
   );
 }

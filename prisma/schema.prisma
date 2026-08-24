@@ -462,6 +462,25 @@ model User {
   /// sees the card until they act on it once).
   joinDiscordDismissed Boolean @default(false)
 
+  /// Permanent, cross-device dismissal of the two dismissible app-shell
+  /// banners — the posting-paused maintenance notice
+  /// (components/PostingPausedBanner.tsx) and the reconnect-accounts notice
+  /// (components/ReconnectAccountsBanner.tsx). Same shape and same reasons as
+  /// `joinDiscordDismissed` directly above: written through
+  /// PATCH /api/user/profile the first time the user hits that banner's X,
+  /// cached in localStorage for an instant same-device re-hide, and read back
+  /// through GET /api/user/profile so the dismissal follows the user to a new
+  /// device/browser. Owner ruling 2026-08-23: "if I exit from an announcment
+  /// it should not come back", and specifically "even the reconnect banner if
+  /// I hit x it shouldnt show up for me again" — no TTL, no return when the
+  /// underlying condition changes.
+  ///
+  /// PRESENTATION ONLY. Neither column touches account health, NON_ADMIN_PROVIDER
+  /// or any posting predicate; they hide a row and nothing else. Defaults OFF,
+  /// so no backfill and no existing row changes behaviour.
+  postingPausedBannerDismissed Boolean @default(false)
+  reconnectBannerDismissed     Boolean @default(false)
+
   /// The Discord SNOWFLAKE of the Discord account this user has linked, or null
   /// when they have never linked one (the default for every existing row — the
   /// column is nullable and UNIQUE, so "not linked" needs no backfill and the
@@ -545,6 +564,27 @@ model User {
   /// lib/editor/__tests__/exclusivity.test.ts.
   editorsExclusive Boolean @default(false)
 
+  /// ORG OPT-IN TO RECEIVING EDITOR APPLICATIONS. Only an org with this TRUE is
+  /// listed to an editor browsing for somewhere to apply, and only such an org
+  /// can receive an `EditorOrgApplication`. Without it, adding the pull
+  /// direction would open every org on Ripple to unsolicited applications on
+  /// deploy day.
+  ///
+  /// `Boolean @default(false)` and NOT `Boolean?`. The rule this file states on
+  /// `creatorRequireApproval` — never give a nullable behaviour flag a default,
+  /// because Postgres stamps every existing row — is about a default that
+  /// CHANGES behaviour. This default IS the current behaviour: no org accepts
+  /// applications today, and `false` says exactly that. It is the same shape and
+  /// the same reasoning as `editorsExclusive` directly above and
+  /// `isPlatformOrg` above that, both non-null false defaults added to this
+  /// table recently. On Postgres 11+ a non-volatile default is a catalog-only
+  /// change, so this does not rewrite the table.
+  ///
+  /// NOT ported from V2: `User.editorsMayWorkOutside`. Main already has that
+  /// control as `editorsExclusive` (its exact inverse), and shipping both would
+  /// be two flags that can disagree about one rule.
+  openToEditorApplications Boolean @default(false)
+
   // ─── Creator Marketplace (auto-listing) ─────────────────────────────────────
   // Every CREATOR-role user appears in the public marketplace by default; their
   // public URL is /creators/<marketplaceSlug>. Generated from name/username,
@@ -587,6 +627,7 @@ model User {
   connectedAccounts       ConnectedAccount[]
   videos                  Video[]
   scheduledPosts          ScheduledPost[]
+  batchOperations         BatchOperation[]
   campaigns               Campaign[]
   sponsoredCampaignClicks SponsoredCampaignClick[]
   brandPayments           Payment[]                @relation("BrandPayments")
@@ -720,14 +761,14 @@ model User {
   assignedBrand User?   @relation("UltraCreatorBrand", fields: [brandId], references: [id], onDelete: SetNull)
   ultraCreators User[]  @relation("UltraCreatorBrand")
 
-  vaAssignments         VaAssignment[]    @relation("VaAssignments")
-  managedByVa           VaAssignment?     @relation("ManagedByVa")
+  vaAssignments         VaAssignment[] @relation("VaAssignments")
+  managedByVa           VaAssignment?  @relation("ManagedByVa")
   // VA shift/timezone profile (one per VA human — see model VaProfile). The
   // grid scheduler anchors every warmup slot to this profile's shift.
   vaProfile             VaProfile?
   // As a VA, the per-post warmup tasks assigned to me (see model VaWarmupTask).
   // Named distinctly from the older daily WarmupTask relations below.
-  assignedVaWarmupTasks VaWarmupTask[]    @relation("VaWarmupTaskVa")
+  assignedVaWarmupTasks VaWarmupTask[] @relation("VaWarmupTaskVa")
 
   // HUMAN-in-the-loop daily warmup queue (VA product, #172). As a VA, the
   // warmup tasks assigned to me; as a creator, the tasks a VA works on my
@@ -747,6 +788,20 @@ model User {
   editBreaks          EditBreak[]        @relation("EditBreakEditor")
   preferredEditorFor  BrandMembership[]  @relation("PreferredEditorMembership")
 
+  // ─── Editor identity (self-serve editor signup) ─────────────────────────
+  // ONE profile row per editor human — the application answers, the review
+  // decision and the onboarding gate. Deliberately NOT columns on User: an
+  // editor is a tiny minority of rows here, and every one of these fields
+  // would be NULL on 99% of the table. Mirrors VaProfile's one-row-per-human
+  // shape. NO new scalar column is added to User by this feature.
+  editorProfile           EditorProfile?
+  // As an editor, my applications to join orgs; as an org, the applications
+  // sent TO me; as a reviewer, the ones I decided.
+  editorOrgApplications   EditorOrgApplication[] @relation("EditorOrgApplicationEditor")
+  editorOrgApplicantsSeen EditorOrgApplication[] @relation("EditorOrgApplicationOrg")
+  // As an editor, the files I delivered on a post (PostEditDelivery.deliveredByUserId).
+  editDeliveries          PostEditDelivery[]     @relation("PostEditDeliveryEditor")
+
   // Paid VA-warmup add-on entitlement for this org (VA product, #172). One row
   // per org (this brand/community User), created/toggled ACTIVE only by the
   // Stripe webhook — server-authoritative. See model WarmupEntitlement.
@@ -757,6 +812,12 @@ model User {
   // rows are RETAINED (attributionKey still identifies them) — only the FK
   // is cleared, matching UsageMonthly's own onDelete: SetNull declaration.
   usageMonthlyRows UsageMonthly[]
+
+  /// Discord private-channel provisioning rows for this account. Nullable on
+  /// the other side: the bot meets guild members with no Ripple account at all,
+  /// and deleting a Ripple account must not erase the record of two channels
+  /// that still exist in the real server.
+  discordMemberProvisions DiscordMemberProvision[] @relation("DiscordMemberProvisions")
 
   @@index([brandId])
 }
@@ -1578,6 +1639,59 @@ model ScheduledPost {
   /// When the editor attached that cut. Null = nothing delivered in-product.
   editorDeliveredAt DateTime?
 
+  /// ── Editor deadlines (claim + delivery), and the timeout sweep's marker ──
+  /// Three NULLABLE stamps, NO `@default` — the `creatorRequireApproval` trap
+  /// (see above). A default would put a due date on every ScheduledPost row that
+  /// exists today, and the sweep would then time out a year of finished history
+  /// on its first tick. NULL means "this row has no deadline", which is the
+  /// honest value for every pre-existing row and for every post that never went
+  /// to an editor.
+  ///
+  /// `editClaimDueAt`  — by when the assigned editor must press START. Stamped
+  ///   by HAND_OFF (lib/footage/workflow.ts), cleared on START.
+  /// `editDeliveryDueAt` — by when the cut must be back. Stamped by START,
+  ///   cleared by FINISH, RE-stamped by REQUEST_REVISION (each round gets its
+  ///   own clock; a revision that inherited the old round's due date would be
+  ///   born overdue).
+  /// `editDeadlineMissedAt` — the SWEEP'S IDEMPOTENCY MARKER, stamped once when
+  ///   a sweep tick first observes either clock blown. Non-null means "already
+  ///   escalated", so a 10-minute cron cannot mint an escalation every tick.
+  ///   Cleared by START (claim answered) and by REQUEST_REVISION (new round).
+  ///   Mirrors `BrandMembership.roadmapInactiveAlertedAt`, the same set-then-
+  ///   clear episode marker.
+  ///
+  /// ⛔ NONE of these is a publish gate. `lib/posts/editor-hold.ts` stays the
+  /// SINGLE authority on whether a post is held at an editor, and it reads
+  /// `creativePhase` + `videoId` + `editedVideoId` only. A blown deadline
+  /// raises an EditorEscalation and notifies; it does not hold, release, or
+  /// publish anything by itself. Adding a fourth hold reason here would restate
+  /// the hold in a second place, which is exactly what that module exists to
+  /// prevent.
+  editClaimDueAt       DateTime?
+  editDeliveryDueAt    DateTime?
+  editDeadlineMissedAt DateTime?
+
+  /// ── THE BATCH DELIVERY FOLDER ──────────────────────────────────────────
+  /// One shared id across every post handed to editors in ONE action, so the
+  /// creator's editing list can group "the eight videos I sent on Tuesday"
+  /// into a folder instead of eight loose rows.
+  ///
+  /// It groups POSTS, not files. Per-file grouping within one post is already
+  /// `(scheduledPostId, revisionNumber)` on PostEditDelivery and needs no
+  /// second id. This mirrors V2 exactly, where `batchGroupId` sits on the
+  /// request row and never on a delivery.
+  ///
+  /// NULL means "sent on its own", and it is the value for every post that
+  /// exists today. A batch of exactly ONE is also left null on purpose: a
+  /// one-item folder organises nothing and only clutters the view.
+  ///
+  /// A plain String, no FK and no `Batch` table: a batch has no attribute of
+  /// its own beyond the id its members share. Do NOT reuse an existing
+  /// batch-run id for this — V2 tried and rejected it, because those ids are
+  /// optional and collide across unrelated sessions, silently merging two
+  /// batches into one folder. Mint a fresh id per hand-off.
+  batchGroupId String?
+
   // ─── ULTRA VA brand-approval workflow ─────────────────────────────────────
   // VA accountability timestamps for the async brand-approval loop (§3): when
   // the VA batch-sent this cut to the brand, and when the brand's decision was
@@ -1648,9 +1762,20 @@ model ScheduledPost {
   /// sends their editor for THIS post. Additive relation field only: no column
   /// on this table changes, and a post with no assets simply has none.
   editAssets         PostEditAsset[]
+  /// The batch-plan claims that minted this row. At most one today; the list
+  /// shape is Prisma's requirement for the back-relation, not a design.
+  batchOperations    BatchOperation[]
   // Durable revision-iteration ledger (owner directive 2026-07-10): one row per
   // revision request against this post, regardless of source. Additive.
   revisionEvents     PostRevisionEvent[]
+  /// THE EDITOR'S OUTBOUND FILES, one row per delivered file per round. The
+  /// mirror image of `editAssets` above, which is the creator's INBOUND clips.
+  /// Additive relation field only. See model PostEditDelivery for why this is a
+  /// separate table rather than a `direction` column on PostEditAsset.
+  editDeliveries     PostEditDelivery[]
+  /// Human-attention queue rows raised against this post (a blown deadline, an
+  /// editor asking for help). Additive; a healthy post has none.
+  escalations        EditorEscalation[]
 
   // Inc 9: a PARTIAL unique index on (campaignId, scheduledAt) over the
   // OCCUPYING statuses (SCHEDULED | PENDING_APPROVAL | PUBLISHING), WHERE
@@ -1682,6 +1807,14 @@ model ScheduledPost {
   @@index([userId, creativePhase, sortOrder(sort: Desc)])
   // Editor-productivity read path — group DONE rows per editor.
   @@index([editedByUserId, editorState])
+  // The two timeout-sweep read paths. Both columns are SPARSE (null on every
+  // pre-existing row and on every post that never reached an editor), so these
+  // are cheap b-trees over a small live subset — Postgres stores no index entry
+  // for a NULL-only row in a single-column b-tree scan of `col < now()`.
+  @@index([editClaimDueAt])
+  @@index([editDeliveryDueAt])
+  /// "Show me the folder this post was sent in." Sparse; null on every row today.
+  @@index([userId, batchGroupId])
 }
 
 model PostTarget {
@@ -6573,10 +6706,52 @@ model PostRevisionEvent {
   /// INCLUDES null-brandId VA-driven events (owner correction 2026-07-10: Ultra
   /// is Ripple's own creator offer, not brand-exclusive).
   brandId           String?
+  /// ── THE ROUND NUMBER. What turns this ledger into a NUMBERED ledger. ─────
+  /// The value `ScheduledPost.editRevisionCount` holds AFTER the bump this row
+  /// records — so the row that opened round 2 carries 2, and every
+  /// PostEditDelivery of round 2 carries the same 2. That shared integer is the
+  /// join that lets the UI say "Revision 2 asked for X, and here is the cut
+  /// that came back", which nothing can express today.
+  ///
+  /// ⚠️ NULLABLE, NO `@default`, AND DELIBERATELY NOT BACKFILLED.
+  /// It is tempting to backfill with `row_number() OVER (PARTITION BY
+  /// scheduledPostId ORDER BY createdAt)`. That would LIE. `editRevisionCount`
+  /// pre-dates this table and already counted rounds nobody wrote a row for
+  /// (the model docblock above says so), so a post can sit at
+  /// editRevisionCount = 4 with exactly one ledger row. Numbering that row "1"
+  /// would fabricate provenance — the same reasoning that left
+  /// `ScheduledPost.reviewDecidedVideoId` unbackfilled. NULL means "written
+  /// before numbering existed", and readers must render it as such, never as
+  /// round 0 or round 1.
+  revisionNumber    Int?
+  /// WHICH DELIVERED CUT this revision sent back. Today a revision round
+  /// overwrites `ScheduledPost.editedVideoId` on the next FINISH, so round 1's
+  /// cut becomes unrecoverable the moment round 2 lands — the history is
+  /// destroyed by the very act of continuing. Stamping the superseded Video id
+  /// here preserves it.
+  ///
+  /// NOT a relation and NO FK, exactly like `ScheduledPost.reviewDecidedVideoId`
+  /// directly above it in this file: the Video may be deleted, and an FK would
+  /// either block that delete or cascade away the fact this column exists to
+  /// remember. Do not "tidy" this into a `Video` relation.
+  supersededVideoId String?
   createdAt         DateTime @default(now())
 
   scheduledPost ScheduledPost @relation(fields: [scheduledPostId], references: [id], onDelete: Cascade)
 
+  /// THE DOUBLE-SUBMIT GUARD, and the reason `revisionNumber` may stay
+  /// nullable while still being safe. Two concurrent "send it back" clicks both
+  /// read `editRevisionCount = n`, both try to write round `n + 1`, and exactly
+  /// one wins — the loser is a P2002 the route reports as "already sent",
+  /// never a silently swallowed second round. This is the same guard V2 relies
+  /// on (`EditRequestRevision_editRequestId_revisionNumber_key`).
+  ///
+  /// It is safe to add to a table that already holds rows because Postgres
+  /// treats NULLs as DISTINCT under a unique index: every pre-existing row has
+  /// `revisionNumber = NULL`, so any number of them coexist on one post and the
+  /// index constrains only the numbered rows written from now on. Same trick as
+  /// `Video.@@unique([userId, driveFileId])`.
+  @@unique([scheduledPostId, revisionNumber])
   // Admin "by brand" rollup: brandId + createdAt range/order.
   @@index([brandId, createdAt])
   // Per-post history + "latest note for this post" lookup.
@@ -6874,6 +7049,14 @@ model CommunityOpportunity {
   deadline          DateTime?
   slots             Int?
   externalLink      String?                          @db.VarChar(2048)
+  /// Optional poster-attached image. Holds a STORAGE PATH (the shape
+  /// `POST .../opportunities/[id]/image` writes, mirroring `Campaign.logo`) or
+  /// an absolute http(s) URL; the serve route signs the former and redirects to
+  /// the latter. Deliberately `String?` with NO `@default` — same reasoning as
+  /// `User.creatorRequireApproval`: a default would retro-fill every existing
+  /// row rather than leaving them opted out. Guarded by
+  /// prisma/__tests__/opportunity-image-optional.test.ts.
+  imageUrl          String?                          @db.VarChar(2048)
   kind              CommunityOpportunityKind
   status            CommunityOpportunityStatus       @default(PENDING)
   closeReason       CommunityOpportunityCloseReason?
@@ -7672,4 +7855,442 @@ model PostEditAsset {
 
   /// The only read path: every asset on one post, in display order.
   @@index([scheduledPostId, sortOrder])
+}
+
+// ─── Editor workflow depth + editor identity (2026-08-20) ───────────────────
+//
+// WHY THERE IS NO `EditRequest` HERE.
+//
+// The V2 branch models an editing job as its own row: `EditRequest`, with its
+// own status machine, its own file children and its own claim/deliver loop.
+// Main REMOVED that whole family on purpose (#1367, #1374) and rebuilt the
+// editing surface on the substrate it already had — `ScheduledPost` carries the
+// job (`creativePhase`, `editorState`, `editedVideoId`, `editorDeliveredAt`,
+// `editRevisionCount`, `editedByUserId`, `editStartedAt`, `editDoneAt`,
+// `editNetMs`, `editBreakCount`) and `PostEditAsset` carries the creator's
+// clips. `lib/editing/edit-assets.ts` states the ruling in its own docblock:
+// "Removing that family was right (it was a second, duplicate data model for a
+// loop main already owns on `ScheduledPost`)".
+//
+// Every feature below is expressible against that substrate, so re-introducing
+// `EditRequest` would buy nothing and cost the one thing main deliberately
+// spent two PRs removing: a second answer to "what is an editing job".
+// A post IS the job. Its id IS the job id.
+//
+// WHAT IS NOT HERE, AND WHY THAT IS THE ANSWER.
+//
+// THE ADMIN JOB QUEUE NEEDS NO TABLE. V2's is a read-only admin list of edit
+// jobs filtered by status, with a per-row count of open escalations — every
+// decision lives on the escalation queue beside it. On main the job IS the
+// post, so that list is a `ScheduledPost` query over the editing lane, served
+// by the `creativePhase` and `[editedByUserId, editorState]` indexes that
+// already exist, plus a `_count` over the `escalations` relation added below.
+// Adding a queue table would be a copy of rows that already exist, and copies
+// drift. (Do not confuse the name with the worker crons — those are BullMQ.)
+//
+// MONEY-FREE, WITHOUT EXCEPTION. No model below has a credit, balance, payout,
+// earning, withdrawal or tax field, and none has a foreign key to one. V2 hangs
+// `EditorEarning` off its editor models; those relations are SEVERED here and
+// not replaced by a nullable stand-in — a column named for money that is always
+// null is still a money column.
+
+/// ONE row per delivered FILE. The mirror image of `PostEditAsset`, which is
+/// the creator's INBOUND clips; this is the editor's OUTBOUND cut, thumbnail,
+/// caption file, alternate version and project file.
+///
+/// ── WHY A SEPARATE TABLE, NOT A `direction` COLUMN ON PostEditAsset ─────────
+/// Adding `direction` there was the smaller diff and it is the wrong one. Two
+/// live queries read `PostEditAsset` as "everything the creator attached", and
+/// both would silently change meaning the moment an editor's delivery landed in
+/// the same table:
+///   1. app/api/posts/[id]/edit-assets/route.ts — the per-post 1 GB total-bytes
+///      cap is `aggregate({ _sum: { sizeBytes } })` over EVERY row on the post.
+///      Editor deliveries would eat the creator's clip budget, and the creator
+///      would be told "too large" for files they never uploaded.
+///   2. app/api/posts/[id]/route.ts — a `count()` that decides whether the
+///      creator's clip tray renders at all.
+/// A `direction` filter would have to be added to both, correctly, and to every
+/// future reader forever. A separate table cannot be got wrong.
+///
+/// MONEY-FREE: files and stamps only.
+model PostEditDelivery {
+  id                String    @id @default(cuid())
+  scheduledPostId   String
+  /// THE ROUND. The value of `ScheduledPost.editRevisionCount` when this file
+  /// was delivered — 0 for the first cut, 1 for the cut that answered revision
+  /// 1, and so on. Shares its meaning with `PostRevisionEvent.revisionNumber`,
+  /// which is what lets a reader pair "revision 2 asked for X" with "here is
+  /// what came back for revision 2". Required and WITHOUT a default: the writer
+  /// always knows the round (it re-reads the post under the same row lock
+  /// `lib/editor/locked-post.ts` already takes), and a default would let a
+  /// forgetful caller file every delivery under round 0.
+  revisionNumber    Int
+  /// The editor who delivered. Nullable + SetNull, the `ApprovalRecord`-style
+  /// actor convention: the file must outlive the account that sent it.
+  deliveredByUserId String?
+  /// Set when this file also exists as a `Video` row, i.e. the editor used the
+  /// normal video uploader — which is how the single-file delivery on
+  /// `ScheduledPost.editedVideoId` already works. It is what lets the creator's
+  /// "Use this video" promote THIS file into `videoId`.
+  ///
+  /// Loose by design, NO FK, exactly like `ScheduledPost.reviewDecidedVideoId`:
+  /// the Video can be deleted, and neither blocking that delete nor cascading
+  /// this row away is acceptable. The storage columns below are populated
+  /// REGARDLESS, copied from the Video at delivery time, so a row is never left
+  /// pointing at nothing — one shape, always readable.
+  videoId           String?
+  /// IMAGE | VIDEO | AUDIO | DOCUMENT. Same plain-String convention and same
+  /// MIME-derived authority as `PostEditAsset.kind`.
+  kind              String
+  /// The S3 key. Server-derived, never a client string.
+  storagePath       String
+  /// Display filename, sanitized. Never used to build the storage key.
+  filename          String
+  contentType       String
+  /// Size in BYTES. `Int`, not `BigInt`, matching `PostEditAsset.sizeBytes` —
+  /// the per-file ceiling is an order of magnitude inside Int32.
+  sizeBytes         Int
+  sortOrder         Int       @default(0)
+  /// Null until the object is confirmed present in storage. Same abandoned-
+  /// upload semantics as `PostEditAsset.uploadedAt`: a NULL row is shown as
+  /// "did not finish" and is NOT offered to the creator.
+  uploadedAt        DateTime?
+  createdAt         DateTime  @default(now())
+
+  post   ScheduledPost @relation(fields: [scheduledPostId], references: [id], onDelete: Cascade)
+  editor User?         @relation("PostEditDeliveryEditor", fields: [deliveredByUserId], references: [id], onDelete: SetNull)
+
+  /// The delivery tray for one post, newest round first, in display order.
+  @@index([scheduledPostId, revisionNumber, sortOrder])
+  @@index([deliveredByUserId])
+}
+
+/// THE ESCALATION INBOX — and, with `brandId` null, the ADMIN JOB QUEUE. One
+/// table, two audiences, because they are the same object seen from two desks:
+/// a job that needs a human. An org-scoped row appears in that org's inbox; a
+/// row with no org appears in Ripple's admin queue. Splitting them would give
+/// the timeout sweep two write paths to keep in step.
+///
+/// Shaped on `DebugRequest` (the existing admin triage queue): a status with
+/// the same four values, a note field, and a resolver stamp. It is NOT shaped
+/// on `SystemAlert` — that is fingerprint-deduped PLATFORM telemetry with a
+/// global registry of codes, and an escalation is per-post, not per-code.
+///
+/// ⚠️ THE `status` COLUMN IS AN IMPROVEMENT ON V2, NOT A PORT OF IT. V2's
+/// escalation rows carry NO state of their own: whether one is "open" is read
+/// off whether a matching `SystemAlert` is still unresolved, so the queue's
+/// state lives in the telemetry table and an alert auto-resolving silently
+/// closes a human's escalation. Main gets the state on the row.
+///
+/// WHY THIS STILL EARNS ITS PLACE WITH THE MONEY REMOVED. On V2 the entire
+/// justification for escalation was a money guard: an editor who had already
+/// been PAID could not release a job, so escalating was their only exit. That
+/// guard is gone here along with everything it guarded. Two reasons survive it
+/// and are enough on their own — a claim or delivery clock that ran out with
+/// nobody watching, and an editor who is blocked and needs a human. Neither has
+/// anything to do with pay.
+///
+/// ⛔ AN ESCALATION IS NOT A PUBLISH HOLD. `lib/posts/editor-hold.ts` remains
+/// the single authority on whether a post is held at an editor, and it never
+/// reads this table. Raising a row notifies humans; it changes no phase, no
+/// status and no video pointer. If a human then acts, they act through the
+/// existing transitions.
+///
+/// MONEY-FREE: no pay, earnings or payout field, and no FK to one.
+model EditorEscalation {
+  id               String    @id @default(cuid())
+  scheduledPostId  String
+  /// Denormalized org id at write time (the `PostRevisionEvent.brandId`
+  /// convention — a plain id, not a relation, so the rollup never joins through
+  /// Campaign). NULL is MEANINGFUL and is not "missing": it routes the row to
+  /// Ripple's admin queue rather than to an org inbox. A post with no
+  /// sponsoring org has nowhere else to escalate to.
+  brandId          String?
+  /// CLAIM_TIMEOUT | DELIVERY_TIMEOUT | EDITOR_BLOCKED | CREATOR_REPORTED.
+  /// Plain String, the `editorState` / `PostRevisionEvent.source` convention;
+  /// the allowlist lives in lib/editor/escalation.ts, not in a Postgres enum
+  /// nobody can extend without a migration.
+  reason           String
+  /// OPEN | IN_PROGRESS | RESOLVED | DISMISSED — the exact four values
+  /// `DebugRequestStatus` already uses, as a String for the reason above.
+  status           String    @default("OPEN")
+  /// The editing round this escalation is about, when it has one. Null for an
+  /// escalation raised outside a round.
+  revisionNumber   Int?
+  /// Who raised it. NULL means THE SWEEP raised it, not a human — that is the
+  /// distinction between "an editor asked for help" and "a clock ran out", and
+  /// it is why this is nullable rather than defaulted to some system sentinel.
+  raisedByUserId   String?
+  note             String?   @db.Text
+  /// Idempotency key, the `Notification.dedupeKey` convention: unique, nullable
+  /// (Postgres keeps multiple NULLs under a unique index, so hand-raised rows
+  /// with no natural key still work). The timeout sweep writes
+  /// `claim-timeout:<postId>:<revisionNumber>`, so a cron that ticks every ten
+  /// minutes against a post that has been overdue for a week creates ONE row,
+  /// not a thousand. This is the second line of defence behind
+  /// `ScheduledPost.editDeadlineMissedAt`; a sweep needs both, because the
+  /// marker can be cleared by a legitimate new round.
+  dedupeKey        String?   @unique
+  resolvedAt       DateTime?
+  resolvedByUserId String?
+  resolutionNote   String?   @db.Text
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  post ScheduledPost @relation(fields: [scheduledPostId], references: [id], onDelete: Cascade)
+
+  /// One org's inbox, open items first.
+  @@index([brandId, status, createdAt(sort: Desc)])
+  /// The admin queue — every org, and the brandId-null platform rows.
+  @@index([status, createdAt(sort: Desc)])
+  @@index([scheduledPostId])
+}
+
+/// ONE row per editor human — the self-serve editor application, the review
+/// decision, and the onboarding gate. Modelled on `VaProfile` (one row per VA
+/// human, `@unique` on the user id) rather than as columns on `User`: editors
+/// are a small minority of `User` rows, and every field here would be NULL on
+/// almost the whole table. This feature adds NO scalar column to `User`.
+///
+/// ── HOW THIS RELATES TO EDITOR AUTHORIZATION ────────────────────────────────
+/// It does not replace it. Authorization stays exactly where it is: a
+/// `BrandTeamMember` row with role EDITOR or HEAD_EDITOR, resolved by
+/// `requireEditor` (lib/editor/auth.ts), which returns EVERY seat. An approved
+/// self-serve applicant is given a seat in the Ripple platform org
+/// (`User.isPlatformOrg`, lib/platform-org.ts) — the same seat every in-house
+/// editor already holds. So exclusivity, the multi-seat union and every tenancy
+/// fence keep working with no change, and this table never becomes a second
+/// answer to "may this account act as an editor".
+///
+/// ── THE ONBOARDING GATE ─────────────────────────────────────────────────────
+/// `onboardingCompletedAt` is the gate and the ONLY gate. NULL on an APPROVED
+/// profile means "approved but has not finished onboarding": the account may
+/// sign in and see the onboarding flow, and `requireEditor` refuses the work
+/// routes. It is enforced in that one chokepoint, never re-tested per route.
+///
+/// ⛔⛔ THE GATE MUST READ "PROFILE PRESENT AND NOT ONBOARDED", NEVER
+/// "NOT ONBOARDED". Every editor working today reached the job through a
+/// `TeamInvite`, so NONE of them has a row in this table and none ever will
+/// unless they apply. A gate phrased as `if (!profile?.onboardingCompletedAt)
+/// block` locks out EVERY EXISTING EDITOR on deploy. The correct predicate is:
+///
+///     block  ⇔  profile !== null
+///               && profile.status === "APPROVED"
+///               && profile.onboardingCompletedAt === null
+///
+/// An ABSENT row means "seated the old way" and is always allowed. This is the
+/// single most dangerous reading in this whole migration, which is why the rule
+/// is written on the column rather than left to the route.
+///
+/// ── WHY THE GATE IS A STORED TIMESTAMP AND NOT DERIVED ──────────────────────
+/// V2 derives it: three steps, recomputed per request. Two of those three steps
+/// are `EditorPayoutAccount` (PayPal) and `EditorTaxForm` (W-9) — FORBIDDEN
+/// models that do not exist here and are not being ported, so V2's gate cannot
+/// come across intact. The one remaining step is a live Discord API call, and
+/// V2 shipped a launch-blocker fix because a single Discord rate-limit made the
+/// derived gate say "not onboarded" and NO EDITOR ANYWHERE COULD WORK. A stored
+/// stamp cannot have that failure mode: onboarding is finished once, and no
+/// external service sits in the authorization path afterwards.
+///
+/// MONEY-FREE: no rate, no earnings, no payout account. V2's editor identity
+/// hangs `EditorPayoutAccount` and `EditorTaxForm` off this object; both
+/// relations are severed and nothing stands in for them.
+model EditorProfile {
+  id                    String    @id @default(cuid())
+  userId                String    @unique
+  /// PENDING | APPROVED | REJECTED | REVOKED. Plain String (the `editorState`
+  /// / `BrandTeamMember.role` convention). Defaulted on a NEW table, which is
+  /// safe: there are no existing rows for a default to retro-stamp.
+  ///
+  /// REVOKED is distinct from REJECTED on purpose — access taken away is not
+  /// the same fact as an application turned down, and a revoked profile keeps
+  /// its `reviewedByUserId` provenance instead of being deleted.
+  ///
+  /// ⚠️ DELIBERATELY NOT V2's SHAPE. V2 encodes the same four states as a truth
+  /// table across two columns, `(approvedAt, active)`, and its docblock gives
+  /// the reason: `active` already existed there, so a status column would have
+  /// forced every existing reader of `active` to be revisited. Main has NO such
+  /// column and NO such readers, so that argument does not transfer, and
+  /// carrying the truth table across would import a workaround without the
+  /// problem it worked around. One column, four named values.
+  status                String    @default("PENDING")
+  /// THE QUESTIONNAIRE, stored verbatim as the applicant answered it.
+  /// Deliberately a JSON blob and not a column per question (the `VaProfile
+  /// .workingHours` / `DebugRequest.errorLogs` convention): the question SET is
+  /// product copy that will change, and a schema migration per wording change
+  /// is a tax with no payer. The question definitions and the Zod shape live in
+  /// code; this column holds the answers to whichever version was asked, which
+  /// is why the version is part of the payload rather than a column.
+  answers               Json?
+  /// The one answer a reviewer actually clicks and an org sees on an
+  /// application, so it is a column rather than a key inside `answers`.
+  portfolioUrl          String?
+  appliedAt             DateTime  @default(now())
+  reviewedAt            DateTime?
+  /// No FK — the decision must survive the reviewer's account being deleted,
+  /// the `PostRevisionEvent.requestedByUserId` convention.
+  reviewedByUserId      String?
+  reviewNote            String?   @db.Text
+  /// THE GATE. Null = onboarding not finished. See the docblock above.
+  onboardingCompletedAt DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  /// The admin review queue: pending applications, oldest first.
+  @@index([status, appliedAt])
+}
+
+/// An editor asking to join an ORG. The pull direction, which nothing on main
+/// can express today: `TeamInvite` is push-only (an org mints a link, an editor
+/// accepts it), so an editor who wants to work for an org has no door.
+///
+/// Modelled on `CommunityOpportunityApplication`, down to the nullable-actor
+/// tombstone and the double-submit guard. The guard is a PARTIAL unique index
+/// over `status = 'PENDING'` (raw SQL in the migration — Prisma cannot express
+/// a partial unique), NOT a plain `@@unique([brandId, editorUserId])`.
+///
+/// ⚠️ THIS IS A DELIBERATE DIVERGENCE FROM V2, which uses the plain unique and
+/// documents it as "a DECLINED application is not reapplyable". That is right
+/// for a community opportunity (the opportunity closes, and nobody applies to a
+/// closed one twice) and wrong for a working relationship: one decline would
+/// permanently bar that editor from that org, a lifetime ban nobody chose to
+/// issue. Restricting the guard to open applications keeps the double-submit
+/// protection and drops the ban.
+///
+/// An org only appears to an applying editor when it has set
+/// `User.openToEditorApplications`, so nothing here opens an inbox by itself.
+///
+/// MONEY-FREE: a membership request carries no rate and no pay terms.
+model EditorOrgApplication {
+  id              String    @id @default(cuid())
+  /// The org applied to (a BRAND-role User id — brand or community).
+  brandId         String
+  editorUserId    String
+  /// PENDING | ACCEPTED | DECLINED | WITHDRAWN. Plain String, same convention
+  /// as `EditorProfile.status`. WITHDRAWN is the editor's own retraction, which
+  /// must be distinguishable from the org declining them.
+  status          String    @default("PENDING")
+  /// The editor's pitch. Length-bounded in the column, not just in Zod.
+  note            String?   @db.VarChar(1000)
+  decidedAt       DateTime?
+  /// No FK — outlives the deciding member's account.
+  decidedByUserId String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  brand  User @relation("EditorOrgApplicationOrg", fields: [brandId], references: [id], onDelete: Cascade)
+  editor User @relation("EditorOrgApplicationEditor", fields: [editorUserId], references: [id], onDelete: Cascade)
+
+  /// The org's applicant inbox.
+  @@index([brandId, status, createdAt(sort: Desc)])
+  /// "My applications" for one editor.
+  @@index([editorUserId, createdAt(sort: Desc)])
+}
+
+/// ⛳ ONE STAGED BATCH ITEM'S COMMIT, CLAIMED IN THE SAME TRANSACTION AS THE ROW
+/// IT COMMITTED. The anti-duplication record behind `POST /api/posts/batch-plan`.
+///
+/// THIS PREVENTS A DOUBLE-POST, NOT A DOUBLE-CHARGE. Main has no per-post charge
+/// and is not getting one. The failure it exists to stop is the one a batch
+/// makes newly possible: a creator stages fifty clips, the connection drops on
+/// the response path, they press Retry, and fifty MORE planner rows appear. The
+/// browser cannot tell "the request never landed" from "the request committed
+/// and the answer was lost" (see `BatchFailureCode.UNKNOWN_COMMIT` in
+/// lib/planner/batch-plan.ts), so the safety has to be on this side.
+///
+/// `@@unique([userId, flow, batchRunId, ref])` IS THE WHOLE MECHANISM. The route
+/// writes this row inside the same `$transaction` as the `ScheduledPost`, so the
+/// claim and the row commit together or neither does — there is no window in
+/// which a row exists unclaimed. A replay of the same identity is answered with
+/// the ORIGINAL `postId`.
+///
+/// ⚠️ V2's version had an `editRequestId` column and it is DELIBERATELY ABSENT:
+/// that model does not exist on main. V2 also backed this with a Redis lease
+/// that EXPIRED after 15 minutes, and its own docblock concedes a retry after
+/// the lease "can duplicate". A row in a unique index does not expire, so main's
+/// version is strictly stronger and has no residue window.
+model BatchOperation {
+  id String @id @default(cuid())
+
+  userId     String
+  /// Which bulk flow claimed this. CHECK-constrained in the migration, not just
+  /// here: a typo'd flow string would silently open a second identity namespace
+  /// and defeat the unique key it is half of. "batch-plan" is the only writer
+  /// today; "batch-handoff" is admitted because lib/planner/batch-handoff.ts
+  /// documents this exact claim as the thing it is waiting for.
+  flow       String
+  /// The client's per-batch run id, minted once per "Plan these" press and
+  /// re-sent UNCHANGED by every retry of it. REQUIRED on the wire.
+  batchRunId String
+  /// The item's stable staged ref, which survives a Retry unchanged.
+  ref        String
+
+  /// The ScheduledPost this item committed. The anti-duplication payload — a
+  /// replay returns this id instead of minting a second row.
+  postId String
+
+  createdAt DateTime @default(now())
+
+  user User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Cascade on purpose: a creator who DELETES the planner row has withdrawn it,
+  /// and a later retry of that batch should be free to re-create it. A claim
+  /// outliving its row would return a dangling postId forever.
+  post ScheduledPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, flow, batchRunId, ref])
+  @@index([userId])
+  @@index([postId])
+}
+
+/// The idempotency ledger for Discord private-channel provisioning.
+///
+/// `@@unique([guildId, discordUserId])` is the whole safety design, not a
+/// hint: it is the constraint that makes a rejoin, a duplicate tick, or two
+/// worker replicas PHYSICALLY UNABLE to mint a second channel pair for one
+/// member. The sweep upserts on that key first (the atomic claim) and only
+/// then decides what is missing.
+model DiscordMemberProvision {
+  id            String @id @default(cuid())
+  /// The guild this provisioning happened in (DISCORD_COMMUNITY_GUILD_ID at
+  /// the time of the sweep). Stored rather than assumed so moving guilds
+  /// re-provisions instead of silently reusing dead channel ids.
+  guildId       String
+  /// The member's Discord snowflake — the natural key the bot sees.
+  discordUserId String
+
+  /// The Ripple account this Discord user resolves to, once linked. Nullable:
+  /// a guild member with no linked Ripple account still gets channels.
+  userId String?
+  user   User?   @relation("DiscordMemberProvisions", fields: [userId], references: [id], onDelete: SetNull)
+
+  /// Created channel ids. Each is persisted the INSTANT its channel is created
+  /// (not in one write at the end) so a crash between the two creations
+  /// resumes rather than duplicating.
+  supportChannelId String?
+  editingChannelId String?
+
+  /// Stamped once BOTH channels exist. A row with a null `provisionedAt` is
+  /// resumable work, not a failure.
+  provisionedAt  DateTime?
+  /// Consecutive failed provisioning attempts. A poison row (a member the
+  /// Discord API keeps rejecting) is skipped past MAX_PROVISION_ATTEMPTS
+  /// instead of burning the whole tick's rate-limit budget every 10 minutes.
+  failedAttempts Int       @default(0)
+  lastError      String?
+
+  /// First tick that saw this member, and the most recent tick that saw them
+  /// still present. `leftAt` is set when a COMPLETE sweep no longer finds them
+  /// — never on a partial listing, which would look like a mass departure.
+  firstSeenAt DateTime  @default(now())
+  lastSeenAt  DateTime  @default(now())
+  leftAt      DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([guildId, discordUserId])
+  @@index([userId])
+  @@index([guildId, provisionedAt])
 }

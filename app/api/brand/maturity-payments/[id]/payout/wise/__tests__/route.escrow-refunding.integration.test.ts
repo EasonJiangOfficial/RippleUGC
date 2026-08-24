@@ -74,7 +74,16 @@ vi.mock("@/lib/encrypt", () => ({
   encrypt: vi.fn((v: string) => v),
 }));
 vi.mock("@/lib/notification-service", () => ({ createNotification: mockCreateNotification }));
-vi.mock("@/lib/alerts/record", () => ({ recordAlert: (...a: unknown[]) => mockRecordAlert(...a) }));
+// ⚠️ EVERY export, not just the one this suite asserts on — see the note in
+// app/api/transcribe/__tests__/cross-table-cache.test.ts. `checkEscrowKillSwitch`
+// fires `resolveAlertClass` on this path; an omitted export throws there.
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
+    resolveAlert: vi.fn(async () => 0),
+    resolveAlertClass: vi.fn(async () => 0),
+  }),
+);
 vi.mock("@/lib/payout/wise-payouts", () => ({
   sendWisePayout: vi.fn(),
   sendWisePayoutWithCredentials: (...a: unknown[]) => mockSendWise(...a),

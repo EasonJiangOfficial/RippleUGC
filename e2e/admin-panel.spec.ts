@@ -23,18 +23,19 @@
  */
 
 import { test, expect } from '@playwright/test';
-import { ADMIN_PASSWORD, navigateTo } from './helpers';
+import { ADMIN_PASSWORD, login, navigateTo } from './helpers';
 
 const TEST_ADMIN_EMAIL = process.env.TEST_ADMIN_EMAIL || '';
 const TEST_ADMIN_PASSWORD = process.env.TEST_ADMIN_PASSWORD || ADMIN_PASSWORD;
 
 // Helper: log in with admin credentials and navigate to /admin
 async function adminLogin(page: import('@playwright/test').Page): Promise<void> {
-  await page.goto('/login');
-  await page.getByPlaceholder('Email address').fill(TEST_ADMIN_EMAIL);
-  await page.getByPlaceholder('Password').fill(TEST_ADMIN_PASSWORD);
-  await page.getByRole('button', { name: 'Sign In' }).click();
-  await page.waitForURL('**/dashboard', { timeout: 15_000 });
+  // The suite's default storage state is the seeded CREATOR, so clear it —
+  // otherwise `login()` short-circuits on the already-signed-in check and the
+  // admin never signs in at all.
+  await login(page, TEST_ADMIN_EMAIL, TEST_ADMIN_PASSWORD, '/dashboard', {
+    clearCookies: true,
+  });
   await page.goto('/admin');
   // Wait for the panel heading — confirms we are past the middleware guard
   await expect(page.getByText('Admin Panel').first()).toBeVisible({ timeout: 15_000 });

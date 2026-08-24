@@ -101,7 +101,10 @@ export async function uploadEditAssetFile(
     // one the creator should read, so it is carried through rather than
     // replaced with a generic "upload failed".
     throw new EditAssetRefusedError(
-      await readError(presignRes, "Could not add that file."),
+      await readError(
+        presignRes,
+        "Ripple could not add that file. Try again in a moment. If it keeps failing, take it out and pick it again.",
+      ),
       presignRes.status,
     );
   }

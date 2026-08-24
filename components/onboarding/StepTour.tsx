@@ -48,8 +48,8 @@ interface TourPanel {
 const PANELS: readonly TourPanel[] = [
   {
     icon: Folders,
-    title: "Your campaign page",
-    body: "Home base for this campaign: connected accounts, scheduled posts, views, and your pay structure all live here. Everything you just set up can be fine-tuned on this page.",
+    title: "Your UGC deal page",
+    body: "Home base for this UGC deal: connected accounts, scheduled posts, views, and your pay structure all live here. Everything you just set up can be fine-tuned on this page.",
   },
   {
     icon: CalendarDays,
@@ -64,7 +64,7 @@ const PANELS: readonly TourPanel[] = [
   {
     icon: DollarSign,
     title: "Finances",
-    body: "Tracks what you've earned: base pay per posted video plus any view bonuses as your videos cross their milestones. Check in here to see your running total per campaign.",
+    body: "Tracks what you've earned: base pay per posted video plus any view bonuses as your videos cross their milestones. Check in here to see your running total per UGC deal.",
   },
 ];
 
@@ -92,6 +92,13 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
   const drivePendingRef = useRef(false);
   // Disposer for the popup-closed poller of the in-flight Drive connect.
   const driveCloseWatchRef = useRef<(() => void) | null>(null);
+  // `pollDrive` below sleeps on setTimeout across up to DRIVE_POLL_MAX_ATTEMPTS
+  // iterations and calls setState on each pass. Nothing about a loop like that
+  // is reachable from an effect cleanup, so it needs an explicit unmounted flag
+  // plus the id of the sleep currently in flight. A user who leaves onboarding
+  // mid-poll would otherwise keep the loop running and writing into a gone tree.
+  const driveUnmountedRef = useRef(false);
+  const drivePollSleepRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const fetchDrive = useCallback(async (): Promise<DriveStatus | null> => {
     try {
@@ -106,6 +113,7 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
         canConnect: Boolean(data.isPro || data.trial?.isTrialing),
         linked: data.driveLinked === true,
       };
+      if (driveUnmountedRef.current) return status;
       setDrive(status);
       return status;
     } catch {
@@ -122,8 +130,13 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
   const pollDrive = useCallback(async () => {
     for (let i = 0; i < DRIVE_POLL_MAX_ATTEMPTS; i++) {
       const status = await fetchDrive();
+      if (driveUnmountedRef.current) return;
       if (status?.linked) break;
-      await new Promise((r) => setTimeout(r, DRIVE_POLL_INTERVAL_MS));
+      await new Promise<void>((r) => {
+        drivePollSleepRef.current = setTimeout(r, DRIVE_POLL_INTERVAL_MS);
+      });
+      drivePollSleepRef.current = null;
+      if (driveUnmountedRef.current) return;
     }
     setDriveConnecting(false);
   }, [fetchDrive]);
@@ -183,11 +196,18 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
     };
   }, [pollDrive]);
 
-  // Stop polling the popup on unmount so the interval never outlives us.
+  // Stop polling the popup on unmount so the interval never outlives us, and
+  // stop the Drive link poller in the same place.
   useEffect(() => {
+    driveUnmountedRef.current = false;
     return () => {
+      driveUnmountedRef.current = true;
       driveCloseWatchRef.current?.();
       driveCloseWatchRef.current = null;
+      if (drivePollSleepRef.current !== null) {
+        clearTimeout(drivePollSleepRef.current);
+        drivePollSleepRef.current = null;
+      }
     };
   }, []);
 
@@ -321,7 +341,7 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
             isLoading={finishing}
             className="min-w-[12rem]"
           >
-            Go to your campaign
+            Go to your UGC deal
             {!finishing && <ChevronRight className="ml-1 h-4 w-4" />}
           </Button>
         ) : (

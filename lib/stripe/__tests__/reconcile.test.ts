@@ -34,9 +34,11 @@ vi.mock("@/lib/stripe", () => ({
 
 // ── Mock alerts ────────────────────────────────────────────────────────────
 const mockRecordAlert = vi.fn();
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
+  }),
+);
 
 import {
   runStripeReconciliation,

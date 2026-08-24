@@ -19,9 +19,9 @@
  * intrinsically taller.
  *
  * This is deliberately independent of (and does not touch) the anti-
- * overlap flex-wrap mechanism pinned by earnings-card-header.test.tsx —
- * read that file first; none of its assertions (flex-wrap present, no
- * justify-between, no absolute, title truncate, toggle ml-auto) reference
+ * overlap mechanism pinned by earnings-card-header.test.tsx —
+ * read that file first; none of its assertions (toggle off the title's
+ * line, no absolute, title truncate, toggle w-full) reference
  * card height or the classes changed here, so it needed no rewrite.
  *
  * Same stubbing approach as connect-accounts-grid.test.tsx — the REAL page
@@ -212,7 +212,9 @@ describe("CampaignDetailPage — stat cards equal height", () => {
     mockFetchWithCampaign(campaignFixture());
     await renderPage();
 
-    const title = screen.getByText("Earnings (This month)");
+    // Label is just "Earnings" since 9ccb3543f — the scope lives on the
+    // toggle, not in the title as well. See earnings-card-header.test.tsx.
+    const title = screen.getByText("Earnings");
     expect(title.className).toContain("truncate");
     // The title's containing column reserves shrink room via min-w-0/flex-1
     // rather than a fixed width, so it can truncate instead of squeezing.
@@ -234,7 +236,10 @@ describe("CampaignDetailPage — stat cards equal height", () => {
     await renderPage();
 
     fireEvent.click(screen.getByRole("button", { name: "All time" }));
-    expect(screen.getByText("Total Earnings")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "All time" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
 
     const wrapper = statsWrapper();
     const gridItems = wrapper.querySelectorAll(":scope > div");
@@ -278,18 +283,20 @@ describe("CampaignDetailPage — stat cards equal height", () => {
     expect(nonEarningsCards).toHaveLength(3);
   });
 
-  it("[negative] earnings-card-header.test.tsx's non-overlap layout is untouched: header row still flex-wrap, no justify-between/absolute", async () => {
+  it("[negative] earnings-card-header.test.tsx's non-overlap contract is untouched: nothing shares the title's line, nothing is absolute", async () => {
     mockFetchWithCampaign(campaignFixture());
     await renderPage();
 
-    const title = screen.getByText("Earnings (This month)");
-    const headerRow = title.parentElement as HTMLElement;
-    expect(headerRow.className).toContain("flex-wrap");
-    expect(headerRow.className).not.toMatch(/(?:^|\s)justify-between(?:\s|$)/);
-    expect(headerRow.className).not.toContain("absolute");
-
+    const title = screen.getByText("Earnings");
+    const column = title.parentElement as HTMLElement;
     const group = screen.getByRole("group", { name: "Earnings range" });
-    expect(group.className).toContain("ml-auto");
+
+    // The toggle now sits on its own full-width row UNDER the value rather
+    // than wrapping beside the title, so the collision #858 fixed cannot
+    // return: the title has no neighbour to be crushed by.
+    expect(title.nextElementSibling).not.toBe(group);
+    expect(group.className).toContain("w-full");
     expect(group.className).not.toContain("absolute");
+    expect(column.className).not.toContain("absolute");
   });
 });

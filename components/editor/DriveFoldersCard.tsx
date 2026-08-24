@@ -207,7 +207,7 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
     <GlassCard className="space-y-5">
       <div className="flex items-center gap-2">
         <HardDrive size={18} className="text-themed-muted" />
-        <h2 className="text-lg font-semibold text-themed">Drive folders</h2>
+        <h2 className="text-body-sm text-themed">Drive folders</h2>
       </div>
       <p className="text-xs text-[var(--glass-text-muted)]">
         Change which Google Drive folders the auto-poster watches for this
@@ -217,7 +217,7 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
 
       {configs.length === 0 ? (
         <p className="text-sm text-themed-muted">
-          This creator has no Drive-watched campaigns yet.
+          This creator has no Drive-watched UGC deals yet.
         </p>
       ) : (
         <div className="space-y-6">

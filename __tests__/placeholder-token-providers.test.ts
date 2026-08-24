@@ -6,8 +6,11 @@
  * POST_FOR_ME and OUTSTAND are aggregators. They hold and refresh the real
  * platform credential; we never see one. Their OAuth callbacks still have to
  * write something into the non-null `accessToken` column, so they write an
- * encrypted marker — e.g. app/api/oauth/outstand/callback/route.ts writes
- * `encrypt("outstand:" + providerAccountId)`.
+ * encrypted marker — the live example is
+ * `app/api/webhooks/post-for-me/route.ts`, which writes an encrypted
+ * `post_for_me:<id>` placeholder. OUTSTAND's own connect route was deleted in
+ * PR #1509, but its rows survive with an `encrypt("outstand:" + id)` marker
+ * already in the column, so every decrypt site must still handle them.
  *
  * That marker DECRYPTS FINE. No `try/catch` around `decrypt()` ever fires. The
  * failure surfaces only at the far end, as the platform rejecting the literal

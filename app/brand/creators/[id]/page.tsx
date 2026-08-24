@@ -42,6 +42,7 @@ import { useToast } from "@/lib/toast-context";
 import { useImpersonation } from "@/components/ImpersonationBanner";
 import { ProgressLogTimeline } from "@/components/org/ProgressLogTimeline";
 import { CreatorRemindersCard } from "@/components/org/CreatorRemindersCard";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 interface CreatorDetail {
   id: string;
@@ -153,7 +154,7 @@ function PlatformGlyph({
   if (platform === "FACEBOOK") {
     return (
       <span role="img" aria-label="Facebook" className="inline-flex">
-        <FacebookIcon className={`${className} text-[#1877F2]`} />
+        <FacebookIcon className={`${className} text-[var(--chart-facebook)]`} />
       </span>
     );
   }
@@ -284,10 +285,10 @@ export default function BrandCreatorDetailPage({
   // count/metric stats take the blue metric hue on BOTH sides; only the
   // money stat keeps its own (emerald) hue, because money means something.
   const stats = [
-    { label: "Total Views", value: formatNumber(creator.totalViews), icon: Eye, color: "text-blue-500" },
-    { label: "Total Videos", value: formatNumber(creator.videoCount), icon: Video, color: "text-blue-500" },
-    { label: "Total Paid", value: formatMoney(creator.totalPaid), icon: DollarSign, color: "text-emerald-500" },
-    { label: "Platforms", value: String(creator.platforms.length), icon: Share2, color: "text-blue-500" },
+    { label: "Total Views", value: formatNumber(creator.totalViews), icon: Eye, color: "text-[var(--color-primary)]" },
+    { label: "Total Videos", value: formatNumber(creator.videoCount), icon: Video, color: "text-[var(--color-primary)]" },
+    { label: "Total Paid", value: formatMoney(creator.totalPaid), icon: DollarSign, color: "text-[var(--color-success)]" },
+    { label: "Platforms", value: String(creator.platforms.length), icon: Share2, color: "text-[var(--color-primary)]" },
   ];
 
   return (
@@ -306,20 +307,14 @@ export default function BrandCreatorDetailPage({
       <GlassCard>
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-4">
-            {creator.image ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={creator.image}
-                alt=""
-                className="h-16 w-16 rounded-full object-cover border border-themed"
-              />
-            ) : (
-              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--color-primary)]/15 border border-themed text-lg font-bold text-themed">
-                {initials(creator.name, creator.email)}
-              </div>
-            )}
+            <UserAvatar
+              image={creator.image}
+              fallback={initials(creator.name, creator.email)}
+              className="h-16 w-16 shrink-0 rounded-full border border-themed"
+              fallbackClassName="bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-lg text-themed"
+            />
             <div>
-              <h1 className="text-2xl font-bold tracking-tight text-themed">
+              <h1 className="text-heading-3 text-themed">
                 {creator.name ?? creator.email}
               </h1>
               <p className="mt-1 text-sm text-themed-muted">
@@ -474,10 +469,10 @@ export default function BrandCreatorDetailPage({
           too — the irrelevant flag drops the post from every brand
           statistic, not just this card. */}
       <GlassCard>
-        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Video className="h-5 w-5 text-emerald-500 dark:text-emerald-400 shrink-0" />
+        <div className="flex items-start gap-2.5 mb-6 pb-4 border-b border-themed">
+          <Video className="mt-0.5 shrink-0 h-4 w-4 text-themed-dim shrink-0" />
           <div className="min-w-0">
-            <h2 className="text-base font-semibold text-themed">Videos</h2>
+            <h2 className="text-body-sm text-themed">Videos</h2>
             <p className="text-xs text-themed-dim">
               Every video on {creator.name ?? "this creator"}&apos;s connected
               accounts: match cross-platform copies, set custom pay, and mark

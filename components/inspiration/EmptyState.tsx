@@ -32,31 +32,31 @@ export function EmptyState({
   return (
     <div
       className={cn(
-        "flex flex-col items-center justify-center rounded-[14px] border border-dashed border-themed surface-secondary px-6 py-14 text-center",
+        "flex flex-col items-center justify-center rounded-xl border border-dashed border-themed surface-secondary px-6 py-10 text-center",
         className,
       )}
     >
-      <div className="relative mb-4 flex h-14 w-14 items-center justify-center">
+      <div className="relative mb-3 flex h-10 w-10 items-center justify-center">
         {pulsing && (
           <motion.span
-            className="absolute inset-0 rounded-2xl bg-themed-hover"
+            className="absolute inset-0 rounded-md bg-themed-hover"
             animate={{ opacity: [0.5, 0.15, 0.5], scale: [0.92, 1.05, 0.92] }}
             transition={{ duration: 2.6, repeat: Infinity, ease: "easeInOut" }}
             aria-hidden
           />
         )}
-        <span className="relative flex h-14 w-14 items-center justify-center rounded-2xl bg-themed-hover">
-          <Icon className="h-6 w-6 text-themed-dim" aria-hidden />
+        <span className="relative flex h-10 w-10 items-center justify-center rounded-md border border-themed bg-themed-hover">
+          <Icon className="h-4 w-4 text-themed-dim" aria-hidden />
         </span>
       </div>
       <p className="text-sm font-semibold text-themed">{title}</p>
-      <p className="mt-1 max-w-xs text-sm leading-relaxed text-themed-muted">
+      <p className="mt-1 max-w-sm text-[13px] leading-relaxed text-themed-muted">
         {description}
       </p>
       {action && (
         <Link
           href={action.href}
-          className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-[var(--color-primary-foreground)] transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+          className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-[var(--color-primary)] px-4 py-2 text-[13px] font-medium text-[var(--color-primary-foreground)] transition-colors hover:bg-[var(--color-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
         >
           {action.label}
         </Link>

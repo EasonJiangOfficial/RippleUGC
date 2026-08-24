@@ -48,6 +48,7 @@ import { useImpersonation } from "@/components/ImpersonationBanner";
 import { ManualMatchPanel } from "@/components/campaigns/ManualMatchPanel";
 import { brandMatchPanelEndpoints } from "@/components/brand/BrandVideoMatchingSection";
 import { formatHandle } from "@/lib/platform-display";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -133,10 +134,12 @@ interface RosterCreator {
     ready: boolean;
   };
   /**
-   * Freshness watermark for this creator's counted views (max viewsSyncedAt
-   * across their in-lens accounts, falling back to max post.updatedAt). null
-   * when they have no in-lens posts. Drives the "views last refreshed ~X ago"
-   * signal so a brand can refresh stale views before snapshotting.
+   * Freshness watermark for this creator's counted views: the OLDEST (min)
+   * viewsSyncedAt across their in-lens accounts. null when they have no in-lens
+   * posts, OR when any one of those accounts has never been read — the API
+   * never substitutes an unrelated timestamp, so "not refreshed" here means
+   * some counted view really has never been fetched. Drives the "views last
+   * refreshed ~X ago" signal so a brand can refresh before snapshotting.
    */
   viewsSyncedAt: string | null;
   /** Stripe Connect chip — undefined when the feature flag is off. */
@@ -353,8 +356,8 @@ export function PayoutMethodDisplay({
       <span
         className={`text-[11px] ${
           method.ready
-            ? "text-emerald-600 dark:text-emerald-400"
-            : "text-amber-700 dark:text-amber-300"
+            ? "text-[var(--color-success)]"
+            : "text-[var(--color-warning)]"
         }`}
       >
         {method.ready ? "Ready" : "Not set up yet"}
@@ -366,9 +369,9 @@ export function PayoutMethodDisplay({
 function PlatformChipIcon({ platform }: { platform: string }) {
   const p = platform.toUpperCase();
   const cls = "w-2.5 h-2.5 shrink-0";
-  if (p === "INSTAGRAM") return <Instagram className={`${cls} text-pink-500`} />;
+  if (p === "INSTAGRAM") return <Instagram className={`${cls} text-themed-muted`} />;
   if (p === "YOUTUBE") return <YouTubeIcon className={cls} />;
-  if (p === "FACEBOOK") return <FacebookIcon className={`${cls} text-[#1877F2]`} />;
+  if (p === "FACEBOOK") return <FacebookIcon className={`${cls} text-[var(--chart-facebook)]`} />;
   return <TikTokIcon className={cls} />;
 }
 
@@ -584,7 +587,7 @@ export function PaymentsCreatorRoster({
     <div>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between px-5 py-4 border-b border-themed">
         <div className="flex items-center gap-3 min-w-0">
-          <Users className="h-5 w-5 text-blue-500 dark:text-blue-400 shrink-0" />
+          <Users className="h-5 w-5 text-[var(--color-primary)] shrink-0" />
           <div className="min-w-0">
             <h2 className="text-base font-semibold text-themed">Creators</h2>
             <p className="text-xs text-themed-dim truncate">
@@ -631,8 +634,8 @@ export function PaymentsCreatorRoster({
               data-testid="views-freshness"
               className={`mb-3 flex flex-col gap-2 rounded-lg border px-3 py-2 sm:flex-row sm:items-center sm:justify-between ${
                 freshness.stale
-                  ? "border-amber-300/60 bg-amber-50/70 dark:border-amber-500/30 dark:bg-amber-500/10"
-                  : "border-themed bg-white/40 dark:bg-white/5"
+                  ? "border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)]"
+                  : "border-themed bg-white/40 bg-[var(--surface-hover)]"
               }`}
             >
               <div className="min-w-0 text-xs">
@@ -646,7 +649,7 @@ export function PaymentsCreatorRoster({
                     <span
                       className={
                         freshness.stale
-                          ? "font-medium text-amber-700 dark:text-amber-300"
+                          ? "font-medium text-[var(--color-warning)]"
                           : "text-themed-muted"
                       }
                     >
@@ -669,10 +672,10 @@ export function PaymentsCreatorRoster({
                         const line = refreshOutcomeLine(refreshOutcome);
                         const toneCls =
                           line.tone === "success"
-                            ? "text-emerald-600 dark:text-emerald-400"
+                            ? "text-[var(--color-success)]"
                             : line.tone === "warn"
-                              ? "text-amber-700 dark:text-amber-300"
-                              : "text-red-600 dark:text-red-400";
+                              ? "text-[var(--color-warning)]"
+                              : "text-[var(--color-danger)]";
                         return (
                           <span
                             data-testid="refresh-outcome"
@@ -705,7 +708,7 @@ export function PaymentsCreatorRoster({
           )}
 
           {prefsError && (
-            <p className="mb-2 text-[11px] text-red-600 dark:text-red-400">
+            <p className="mb-2 text-[11px] text-[var(--color-danger)]">
               {prefsError}
             </p>
           )}
@@ -754,18 +757,12 @@ export function PaymentsCreatorRoster({
                       >
                         <td className="px-4 py-2">
                           <div className="flex min-w-0 items-center gap-2.5">
-                            {creator.image ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
-                                src={creator.image}
-                                alt=""
-                                className="h-7 w-7 shrink-0 rounded-full object-cover"
-                              />
-                            ) : (
-                              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full surface-secondary text-[10px] font-bold text-themed-muted">
-                                {(creator.name ?? "?")[0]?.toUpperCase()}
-                              </div>
-                            )}
+                            <UserAvatar
+                              image={creator.image}
+                              name={creator.name}
+                              className="h-7 w-7 shrink-0 rounded-full"
+                              fallbackClassName="text-[10px]"
+                            />
                             <div className="min-w-0">
                               <p className="truncate text-sm font-medium text-themed">
                                 {creator.name ?? "Unknown creator"}
@@ -853,7 +850,7 @@ export function PaymentsCreatorRoster({
                               connectPipelineChip(creator.connectStatus)}
                           </div>
                           {rail?.warning && (
-                            <p className="mt-0.5 flex items-center gap-1 text-[11px] leading-tight text-amber-700 dark:text-amber-300">
+                            <p className="mt-0.5 flex items-center gap-1 text-[11px] leading-tight text-[var(--color-warning)]">
                               <AlertTriangle className="h-3 w-3 shrink-0" />
                               {RAIL_WARNING_COPY[rail.warning]}
                             </p>
@@ -891,7 +888,7 @@ export function PaymentsCreatorRoster({
                     {/* Per-cycle payout breakdown for this creator (frozen
                         entry amounts on closed cycles, live canonical
                         numbers on open ones — same source as the row total). */}
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 rounded-xl border border-themed bg-white/40 dark:bg-white/5 px-4 py-3">
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 rounded-xl border border-themed bg-white/40 bg-[var(--surface-hover)] px-4 py-3">
                       {[
                         { label: "Videos", value: String(creator.videoCount) },
                         { label: "Views", value: fmtViews(creator.totalViews) },

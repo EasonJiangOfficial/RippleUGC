@@ -6,13 +6,18 @@
  * them rather than render an empty board.
  *
  * ═══ THE RULE, AND THE CORRECTION IT CARRIES ═══════════════════════════════
- * It used to be `canSeeAutoEditingUi` — an ASSIGNED editor. Owner, 2026-08-19:
- * *"right now only for people assigned an editor does it show up undo that"*.
- * The page is now open to any creator in an org that HAS editors, because that
- * is the population that can be given one, and the page is where they ask.
- * `resolveEditingPageAccess` (lib/editor/editing-page-access.ts) is that rule
- * and the queue route reads the SAME function, so the row and the page cannot
- * disagree about whether this surface exists.
+ * An ASSIGNED EDITOR, or an editing job already in flight. Owner, 2026-08-21:
+ * *"… and also dont see the editing page"*.
+ *
+ * ⚠️ That REVERSES the 2026-08-19 widening this file used to describe (*"the
+ * page is now open to any creator in an org that HAS editors"*). Belonging to
+ * an org that employs editors is no longer enough on its own.
+ *
+ * `resolveEditingPageAccess` (lib/editor/editing-page-access.ts) owns the rule,
+ * including the in-flight exception that stops a held post being stranded when
+ * the assignment is taken away. The sidebar row and the queue route read the
+ * SAME function, so the row and the page cannot disagree about whether this
+ * surface exists.
  *
  * The creator's own auto-editing switch still applies: someone who turned the
  * feature off should not be handed a page devoted to it.

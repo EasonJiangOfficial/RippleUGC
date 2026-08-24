@@ -25,21 +25,21 @@ const BUCKETS: BucketDef[] = [
     label: "Available",
     explainer: "Ready to fund payouts right now — top up here anytime.",
     icon: Wallet,
-    accent: "text-emerald-500",
+    accent: "text-[var(--color-success)]",
   },
   {
     key: "pending",
     label: "Pending",
     explainer: "ACH deposits still settling (1–3 business days). Not spendable yet.",
     icon: Clock3,
-    accent: "text-amber-500",
+    accent: "text-[var(--color-warning)]",
   },
   {
     key: "reserved",
     label: "Reserved",
     explainer: "Already earmarked for a closed pay cycle — paying out to creators.",
     icon: Lock,
-    accent: "text-blue-500",
+    accent: "text-[var(--color-primary)]",
   },
 ];
 
@@ -73,9 +73,9 @@ export function EscrowBalanceHeader({
       {status === "FROZEN" && (
         <div
           role="alert"
-          className="flex items-start gap-3 rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm"
+          className="flex items-start gap-3 rounded-2xl border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-4 py-3 text-sm"
         >
-          <Snowflake className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+          <Snowflake className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-danger)]" />
           <div className="flex-1">
             <p className="font-medium text-themed">
               Your balance is frozen pending review.

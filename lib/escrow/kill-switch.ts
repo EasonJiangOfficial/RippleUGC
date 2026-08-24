@@ -73,7 +73,7 @@
  * Both directions alert CRITICAL. An unreadable brake is itself an incident.
  */
 import { prisma } from "@/lib/prisma";
-import { recordAlert } from "@/lib/alerts/record";
+import { recordAlert, resolveAlert, resolveAlertClass } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
 /** The singleton row id. There is only ever one. */
@@ -184,6 +184,15 @@ export async function readEscrowKillSwitch(): Promise<EscrowKillSwitchState> {
  *             scoping per (payCycle, rail) so repeated ticks DEDUPE through
  *             recordAlert's fingerprint throttle instead of flooding.
  */
+/**
+ * Throttle for the paired CLOSE below. A successful read happens on every
+ * payout attempt; the resolve only needs to run occasionally to retire a row.
+ * Deliberately NOT the `alertedStoreFailure` latch — that is per-process, so a
+ * replica that never saw the failure would never close the other replica's row.
+ */
+let lastUnreadableResolveAt = 0;
+const UNREADABLE_RESOLVE_INTERVAL_MS = 5 * 60 * 1000;
+
 export async function checkEscrowKillSwitch(ctx: {
   rail: string;
   entityType: string;
@@ -197,6 +206,22 @@ export async function checkEscrowKillSwitch(ctx: {
   } catch (err: unknown) {
     const storeError = err instanceof Error ? err.message : "unknown kill-switch store error";
     return handleStoreFailure(ctx, storeError);
+  }
+
+  // A successful read is ALSO the paired CLOSE for ESCROW_KILL_SWITCH_UNREADABLE
+  // — it re-evaluates that alert's exact condition ("the store cannot be read")
+  // and finds it false. Class-scoped because the alert fingerprints on the
+  // (payCycle, rail) that happened to be in flight when the read failed: a
+  // later success for a DIFFERENT entity can never name that fingerprint, so
+  // `resolveAlert` would leave the CRITICAL open forever. Closing a CRITICAL is
+  // legitimate on a measured condition; see lib/alerts/recovery.ts for why the
+  // weaker "a job succeeded" signal is not allowed to.
+  if (Date.now() - lastUnreadableResolveAt >= UNREADABLE_RESOLVE_INTERVAL_MS) {
+    lastUnreadableResolveAt = Date.now();
+    void resolveAlertClass({
+      source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+      code: ALERT_CODES.ESCROW_KILL_SWITCH_UNREADABLE,
+    });
   }
 
   // A successful read is authoritative in BOTH directions: it sets the latch
@@ -301,12 +326,39 @@ function buildRefusalReason(state: EscrowKillSwitchState): string {
 // ─── Operator surface ────────────────────────────────────────────────────
 
 /**
- * ENGAGE or DISENGAGE the switch and alert CRITICAL either way. Backs
- * `scripts/escrow-kill-switch.ts`; safe to call from an admin route if one is
- * ever added.
+ * ENGAGE or DISENGAGE the switch. Backs `scripts/escrow-kill-switch.ts`;
+ * safe to call from an admin route if one is ever added.
  *
- * Both directions are loud on purpose. A silent kill switch is its own
- * outage — the feed must show who stopped payouts AND who restarted them.
+ * ENGAGE raises the CRITICAL. DISENGAGE **resolves that same row** rather
+ * than recording against it.
+ *
+ * Why not record on disengage too: `recordAlert`'s fingerprint is
+ * `sha256(source:code[:entityType:entityId])` and carries no direction, so a
+ * disengage recorded under ESCROW_KILL_SWITCH_ENGAGED lands on the SAME
+ * fingerprint the engage raised. It therefore re-opened (or held open) the
+ * CRITICAL it was supposed to close, and a platform that had been resumed
+ * showed a stuck CRITICAL forever. An alert channel that cries about a
+ * problem you already fixed trains the reader to dismiss it; this repo's
+ * registry already records SCRAPE_PROVIDER_PAYMENT_REQUIRED being "ignored
+ * for 422 occurrences while Instagram scraping was, in fact, dead."
+ *
+ * "Who restarted payouts" is still recorded — it lands on the resolved row's
+ * `resolvedBy`, together with the disengage reason. That keeps ONE row per
+ * engagement episode telling the whole story (raised by X at T, cleared by Y),
+ * instead of a second always-open INFO row that would have exactly the same
+ * never-closes disease as the bug being fixed here.
+ *
+ * SCOPE: the resolve mirrors the engage's tuple byte for byte — source
+ * ESCROW_DISBURSEMENT, code ESCROW_KILL_SWITCH_ENGAGED, entityType
+ * "escrowKillSwitch", entityId ESCROW_KILL_SWITCH_ID (the singleton). It does
+ * NOT touch the per-(payCycle, rail) refusal rows raised by `alertEngaged` at
+ * dispatch time: those are different fingerprints recording that specific
+ * money was specifically refused, and clearing them from here would dismiss a
+ * stuck-money alert this function knows nothing about.
+ *
+ * IDEMPOTENT in both directions: `resolveAlert` only flips rows that are
+ * currently open, so a second disengage (or a disengage that was never
+ * preceded by an engage) resolves 0 rows and is a no-op.
  */
 export async function setEscrowKillSwitch(params: {
   engaged: boolean;
@@ -334,27 +386,40 @@ export async function setEscrowKillSwitch(params: {
     },
   });
 
-  await recordAlert({
-    severity: "CRITICAL",
-    source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
-    code: ALERT_CODES.ESCROW_KILL_SWITCH_ENGAGED,
-    message: params.engaged
-      ? `Escrow payout KILL SWITCH ENGAGED by ${params.actor}` +
-        (params.reason ? ` — "${params.reason}"` : "") +
+  // Alert bookkeeping runs AFTER the upsert has committed, and cannot fail
+  // the switch operation: both recordAlert and resolveAlert are contractually
+  // non-throwing and self-bounded, and the .catch() is belt-and-braces so
+  // alert hygiene can never turn an emergency stop (or a resume) into a throw.
+  if (params.engaged) {
+    await recordAlert({
+      severity: "CRITICAL",
+      source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+      code: ALERT_CODES.ESCROW_KILL_SWITCH_ENGAGED,
+      message:
+        `Escrow payout KILL SWITCH ENGAGED by ${params.actor}` +
+        (params.reason ? ` - "${params.reason}"` : "") +
         `. ALL escrow payout dispatch (Connect, Wise, PayPal, and escrow-backed maturity ` +
         `Pay Now) is now REFUSED at the point of send. Refused payments stay PENDING and ` +
-        `resume automatically on disengage.`
-      : `Escrow payout KILL SWITCH DISENGAGED by ${params.actor}` +
-        (params.reason ? ` — "${params.reason}"` : "") +
-        `. Escrow payouts have RESUMED; previously-refused payments will pay on the next tick.`,
-    entityType: "escrowKillSwitch",
-    entityId: ESCROW_KILL_SWITCH_ID,
-    context: {
-      engaged: params.engaged,
-      actor: params.actor,
-      reason: params.reason ?? null,
-    },
-  });
+        `resume automatically on disengage.`,
+      entityType: "escrowKillSwitch",
+      entityId: ESCROW_KILL_SWITCH_ID,
+      context: {
+        engaged: true,
+        actor: params.actor,
+        reason: params.reason ?? null,
+      },
+    });
+  } else {
+    await resolveAlert({
+      source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+      code: ALERT_CODES.ESCROW_KILL_SWITCH_ENGAGED,
+      entityType: "escrowKillSwitch",
+      entityId: ESCROW_KILL_SWITCH_ID,
+      resolvedBy: buildDisengageAudit(params.actor, params.reason),
+    }).catch(() => {
+      // Belt-and-braces; see the comment above.
+    });
+  }
 
   return {
     engaged: row.engaged,
@@ -362,4 +427,16 @@ export async function setEscrowKillSwitch(params: {
     engagedBy: row.engagedBy ?? null,
     engagedAt: row.engagedAt ?? null,
   };
+}
+
+/**
+ * The audit label stamped on the resolved row: who resumed payouts, and why.
+ * This is the disengage half of the audit trail that used to live in a second
+ * (self-defeating) CRITICAL. Clipped so a pasted incident dump cannot blow up
+ * the column.
+ */
+function buildDisengageAudit(actor: string, reason?: string): string {
+  const label =
+    `disengaged by ${actor}` + (reason ? `: ${reason}` : "");
+  return label.length <= 240 ? label : label.slice(0, 240);
 }

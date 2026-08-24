@@ -2,7 +2,7 @@
  * Creator Marketplace — inquiry submission + creator inbox (server-only).
  *
  * The marketplace's only PUBLIC write surface: a logged-out visitor sends a
- * creator a message through their listed profile. Abuse controls live in the
+ * creator a message through their public portfolio. Abuse controls live in the
  * route (rate limit + honeypot); this module owns persistence, ownership, and
  * the privacy rules:
  *   - the submitter IP is stored ONLY as an HMAC (sourceIpHash), never raw,
@@ -15,6 +15,7 @@ import { createHmac } from "crypto";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { createNotification } from "@/lib/notification-service";
+import { resolveCreatorIdBySlug } from "./slug";
 import type { CreatorInquiryDTO, InquiryStatus } from "./types";
 
 /** Public-form input (honeypot handled at the route, not here). */
@@ -42,22 +43,25 @@ export type SubmitResult =
   | { ok: false; status: number; error: string };
 
 /**
- * Persist an inquiry sent through a LISTED creator's public profile. Resolves
- * the target from the slug (never a client id), stores the IP only as an HMAC,
- * and best-effort notifies the creator without leaking the message body.
+ * Persist an inquiry sent through a creator's public portfolio. Resolves the
+ * target from the slug (User.marketplaceSlug first, then listed Portfolio.slug),
+ * never a client id. Stores the IP only as an HMAC, and best-effort notifies
+ * the creator without leaking the message body. Requires a non-deleted
+ * Portfolio row because CreatorInquiry.portfolioId is required.
  */
 export async function submitInquiry(
   slug: string,
   input: InquiryInput,
   ip: string,
 ): Promise<SubmitResult> {
+  const creatorId = await resolveCreatorIdBySlug(slug);
+  if (!creatorId) {
+    return { ok: false, status: 404, error: "Creator not found." };
+  }
+
   const portfolio = await prisma.portfolio.findFirst({
-    where: {
-      slug,
-      marketplaceListed: true,
-      userId: { not: null },
-      status: { not: "DELETED" },
-    },
+    where: { userId: creatorId, status: { not: "DELETED" } },
+    orderBy: [{ marketplaceListed: "desc" }, { createdAt: "desc" }],
     select: { id: true, userId: true },
   });
   if (!portfolio || !portfolio.userId) {
@@ -84,7 +88,7 @@ export async function submitInquiry(
     userId: portfolio.userId,
     type: "MARKETPLACE_INQUIRY",
     title: "New inquiry from a brand",
-    body: `${input.fromName} reached out through your marketplace profile.`,
+    body: `${input.fromName} reached out through your portfolio.`,
     linkUrl: "/dashboard/inbox",
   }).catch(() => {});
 

@@ -73,7 +73,7 @@ describe("CampaignDetailError", () => {
   it("secondary action returns to the campaigns list, not a generic dashboard", () => {
     render(<CampaignDetailError error={new Error("boom")} reset={vi.fn()} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Back to Campaigns" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to UGC Deals" }));
     expect(hrefValue).toBe("/campaigns");
   });
 

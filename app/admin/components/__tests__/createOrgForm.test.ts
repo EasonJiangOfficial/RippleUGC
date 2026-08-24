@@ -32,7 +32,7 @@ describe("isCommunityOrgType / accountNoun / accountDescription", () => {
   it("classifies BRAND as a brand", () => {
     expect(isCommunityOrgType("BRAND")).toBe(false);
     expect(accountNoun("BRAND")).toBe("Brand");
-    expect(accountDescription("BRAND")).toMatch(/campaigns, posting/i);
+    expect(accountDescription("BRAND")).toMatch(/UGC deals, posting/i);
   });
 
   it("classifies COMMUNITY as a community", () => {

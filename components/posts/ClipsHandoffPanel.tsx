@@ -25,6 +25,9 @@
  * answers a different question: does the footage on THIS post go to an editor,
  * or is the creator just attaching their own material?
  *
+ * With it OFF there is no uploader: no drop zone, no "Or choose files". The
+ * toggle itself and any files already attached stay on screen.
+ *
  * It is LOCAL STATE, with NO new column, on purpose. The persisted fact is
  * already the post's own phase: sending is a `footageAction: "HAND_OFF"` PATCH,
  * so "off" simply means that PATCH is never made and the files stay on the
@@ -345,11 +348,18 @@ export function ClipsHandoffPanel({
             ? editorName
               ? `On: everything you add below goes to ${editorName}, and the finished cut comes back onto this post.`
               : "On: everything you add below goes to your editor, and the finished cut comes back onto this post."
-            : "Off: the files stay on this post as your own footage. No editor is told about them, and nothing is sent."
+            : "Off: nothing is sent and no editor is told. Turn this on to hand your footage to your editor."
         }
       />
 
-      {/* ── The drop zone ────────────────────────────────────────────────── */}
+      {/* ── The drop zone ─────────────────────────────────────────────────
+          Owner, 2026-08-20: *"if this is off you shouldnt be allowed to upload
+          clips that should disapear"*. With the toggle OFF the whole point of
+          this panel is gone, so the uploader goes with it. The TOGGLE stays
+          (it lives in this card, so hiding it would strand the creator with no
+          way back on) and so does the list of files already attached, because
+          taking those off screen reads as data loss. */}
+      {sendToEditor ? (
       <div
         onDragOver={(e) => {
           e.preventDefault();
@@ -361,7 +371,7 @@ export function ClipsHandoffPanel({
         data-dragging={dragging ? "true" : "false"}
         className={`rounded-xl border-2 border-dashed px-4 py-6 text-center transition-colors ${
           full ? "opacity-60" : ""
-        } ${dragging ? "border-blue-500" : "border-themed"}`}
+        } ${dragging ? "border-[var(--color-primary)]" : "border-themed"}`}
         style={
           dragging
             ? { backgroundColor: tint("--color-primary", 10) }
@@ -369,7 +379,7 @@ export function ClipsHandoffPanel({
         }
       >
         <UploadCloud
-          className="mx-auto h-6 w-6 text-blue-500 dark:text-blue-400"
+          className="mx-auto h-6 w-6 text-[var(--link)]"
           aria-hidden
         />
         <p className="mt-2 text-sm font-medium text-themed">
@@ -407,11 +417,12 @@ export function ClipsHandoffPanel({
           </div>
         ) : null}
       </div>
+      ) : null}
 
       {error ? (
         <p
           data-testid="clips-handoff-error"
-          className="rounded-lg px-3 py-2 text-xs text-red-700 dark:text-red-300"
+          className="rounded-lg px-3 py-2 text-xs text-[var(--color-danger)]"
           style={{ backgroundColor: tint("--color-danger", 12) }}
         >
           {error}
@@ -431,7 +442,7 @@ export function ClipsHandoffPanel({
                 className="flex items-center gap-2.5 rounded-lg border border-themed px-2.5 py-2"
               >
                 <Icon
-                  className="h-4 w-4 shrink-0 text-blue-500 dark:text-blue-400"
+                  className="h-4 w-4 shrink-0 text-[var(--link)]"
                   aria-hidden
                 />
                 <div className="min-w-0 flex-1">
@@ -448,7 +459,7 @@ export function ClipsHandoffPanel({
                       style={{ backgroundColor: tint("--color-primary", 15) }}
                     >
                       <div
-                        className="h-full rounded-full bg-blue-500"
+                        className="h-full rounded-full bg-[var(--color-primary)]"
                         style={{ width: `${row.progress ?? 0}%` }}
                         data-testid="clips-asset-progress"
                       />
@@ -461,7 +472,7 @@ export function ClipsHandoffPanel({
                   disabled={uploading}
                   aria-label={`Remove ${row.filename}`}
                   data-testid="clips-asset-remove"
-                  className="shrink-0 rounded-md p-1.5 text-themed-dim hover:text-red-600 disabled:opacity-40 dark:hover:text-red-400"
+                  className="shrink-0 rounded-md p-1.5 text-themed-dim hover:text-[var(--color-danger)] disabled:opacity-40 dark:hover:text-[var(--color-danger)]"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden />
                 </button>
@@ -487,8 +498,8 @@ export function ClipsHandoffPanel({
           data-testid="clips-handoff-off-note"
           className="text-xs text-themed-dim"
         >
-          Sending is off, so these files stay on this post and your editor is not
-          told about them. Turn it back on whenever you are ready.
+          Turn sending on to add footage and hand it to your editor. Anything
+          already here stays on this post.
         </p>
       )}
     </div>

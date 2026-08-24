@@ -2,6 +2,7 @@
 import { useRouter } from "next/navigation";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { type LucideIcon } from "lucide-react";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 export interface AssignedPersonStat { label: string; value: string | number; icon: LucideIcon; }
 export interface AssignedPersonCardProps {
@@ -16,33 +17,38 @@ function initials(name: string | null, email: string): string {
   return base.slice(0, 2).toUpperCase();
 }
 
-export function AssignedPersonCard({ name, email, image, href, stats, accentColor = "#6366f1" }: AssignedPersonCardProps) {
+/**
+ * RIPPLE x LINEAR redesign: the card opened with a 4px bar in a HARDCODED hex
+ * (#6366f1 here, #f59e0b from the VA lens), which never flipped with the theme
+ * and put a chromatic band on every row of a roster. `accentColor` stays in
+ * the props for call sites; it no longer paints anything.
+ */
+export function AssignedPersonCard({ name, email, image, href, stats }: AssignedPersonCardProps) {
   const router = useRouter();
   const displayName = name ?? email;
   const open = () => router.push(href);
   return (
-    <GlassCard className="flex h-full min-h-[200px] cursor-pointer flex-col p-6 transition-colors hover:bg-[var(--surface-hover)]"
+    <GlassCard className="flex h-full min-h-[176px] cursor-pointer flex-col p-4 transition-colors hover:bg-[var(--surface-hover)]"
       tabIndex={0} role="button" aria-label={`Open ${displayName}`}
       onKeyDown={(e: React.KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } }}
       onClick={open}>
-      <div className="mb-5 h-1 w-full rounded-full opacity-80" style={{ backgroundColor: accentColor }} />
       <div className="mb-4 flex items-start gap-3">
-        {image ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={image} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover ring-1 ring-black/5 dark:ring-white/10" />
-        ) : (
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--surface-secondary)] text-sm font-semibold text-themed">{initials(name, email)}</div>
-        )}
+        <UserAvatar
+          image={image}
+          fallback={initials(name, email)}
+          className="h-9 w-9 shrink-0 rounded-full ring-1 ring-[var(--glass-border)]"
+          fallbackClassName="text-caption border border-themed bg-[var(--surface-hover)] font-normal"
+        />
         <div className="min-w-0 flex-1">
-          <h3 className="truncate text-lg font-bold text-themed">{displayName}</h3>
-          {name && <p className="truncate text-xs text-[var(--glass-text-muted)]">{email}</p>}
+          <h3 className="text-body-sm truncate text-themed">{displayName}</h3>
+          {name && <p className="text-label truncate text-themed-muted">{email}</p>}
         </div>
       </div>
       <div className="mt-auto space-y-2">
         {stats.map((stat) => { const Icon = stat.icon; return (
-          <div key={stat.label} className="flex items-center gap-2 text-sm text-[var(--glass-text-muted)]">
-            <Icon className="h-4 w-4 shrink-0 text-[var(--glass-text-dim)]" />
-            <span><span className="font-semibold tabular-nums text-themed">{stat.value}</span> {stat.label}</span>
+          <div key={stat.label} className="text-caption flex items-center gap-2 text-themed-muted">
+            <Icon className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
+            <span><span className="nums text-themed">{stat.value}</span> {stat.label}</span>
           </div>
         ); })}
       </div>

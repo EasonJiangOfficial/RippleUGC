@@ -39,6 +39,7 @@ export const ALERT_SOURCES = {
   EXAMPLE_VIDEO: "worker/example-video",
   EMAIL_OUTBOX: "worker/email-outbox",
   LESSON_TRANSCODE: "worker/lesson-transcode",
+  DISCORD_MEMBER_PROVISION: "worker/discord-member-provision",
   // Cron jobs (run inside the worker process)
   CRON_TOKEN_REFRESH: "cron/token-refresh",
   CRON_TOKEN_EXPIRY_ALERTS: "cron/token-expiry-alerts",
@@ -198,9 +199,18 @@ export type AlertSource = (typeof ALERT_SOURCES)[keyof typeof ALERT_SOURCES];
  * difference.
  */
 export const ALERT_CODES = {
+  // Discord member provisioning sweep (worker/discord-member-provision.ts).
+  // ONE code for the whole sweep: a stopped tick, a thrown tick and a
+  // never-configured production runtime all mean the same thing to an operator
+  // ("nobody is getting channels or roles right now"), and `context` carries
+  // which. Splitting it would only make the same outage dedupe into three rows.
+  DISCORD_MEMBER_PROVISION_SWEEP_FAILED: "DISCORD_MEMBER_PROVISION_SWEEP_FAILED",
   // Publish worker
   PUBLISH_FAILED: "PUBLISH_FAILED",
   PUBLISH_TOKEN_REFRESH_FAILED: "PUBLISH_TOKEN_REFRESH_FAILED",
+  // RESERVED — no call site (verified 2026-08-22). The publish worker files
+  // PUBLISH_FAILED for both of these today. Kept so a future split of that
+  // catch-all does not have to re-mint the names.
   PUBLISH_VIDEO_MISSING: "PUBLISH_VIDEO_MISSING",
   PUBLISH_PROVIDER_INELIGIBLE: "PUBLISH_PROVIDER_INELIGIBLE",
   // The post went live and providerPostId was stored, but minting its
@@ -227,6 +237,8 @@ export const ALERT_CODES = {
   // { spentMinutes, limitMinutes, retryAt }.
   ASR_BUDGET_EXHAUSTED: "ASR_BUDGET_EXHAUSTED",
   OPENAI_FAILED: "OPENAI_FAILED",
+  // RESERVED — no call site (verified 2026-08-22). Embedding failures ride
+  // OPENAI_FAILED / ENRICHMENT_BATCH_FAILED.
   EMBEDDING_FAILED: "EMBEDDING_FAILED",
   ENRICHMENT_BATCH_FAILED: "ENRICHMENT_BATCH_FAILED",
   // A SINGLE video was classified TERMINAL by lib/inspiration/enrich-error-
@@ -336,6 +348,8 @@ export const ALERT_CODES = {
   TREND_INGEST_PLATFORM_STALLED: "TREND_INGEST_PLATFORM_STALLED",
   // OAuth
   OAUTH_TOKEN_EXCHANGE_FAILED: "OAUTH_TOKEN_EXCHANGE_FAILED",
+  // RESERVED — no production call site (verified 2026-08-22), but referenced by
+  // lib/alerts/__tests__/wrappers.test.ts, so deleting it breaks the suite.
   OAUTH_CALLBACK_INVALID: "OAUTH_CALLBACK_INVALID",
   // Stripe webhook
   STRIPE_WEBHOOK_INVALID_SIGNATURE: "STRIPE_WEBHOOK_INVALID_SIGNATURE",
@@ -423,8 +437,12 @@ export const ALERT_CODES = {
   // cover (or the account is FROZEN / has never received a deposit). The cycle
   // is set to PayCycleStatus.HELD instead of CLOSED — no Payment rows minted,
   // no money moves. `context` carries { payCycleId, brandId, owedCents,
-  // availableCents, shortfallCents, accountStatus }. Brand-facing WARN (not an
-  // operator failure — the fix is the brand funding their balance); entity-
+  // availableCents, shortfallCents, accountStatus }. ERROR, raised from WARN
+  // (#1416 follow-up): the fix is the brand funding their balance, but until
+  // someone does that the creators' money is stuck, and nothing re-closes a
+  // HELD cycle automatically — so it must reach the health digest rather than
+  // sit unemailed. Not CRITICAL (which emails per occurrence); see the call
+  // site in lib/pay-cycle-service.ts. Entity-
   // scoped per cycle so a repeated still-short retry dedupes to one row that
   // just bumps occurrenceCount, and a later sufficient retry lets the NEXT
   // distinct incident (a different cycle) file its own row.
@@ -435,9 +453,9 @@ export const ALERT_CODES = {
   // The settlement stays in its pre-settle status (no PayCycleMaturityPayment
   // rows minted, no money moves) so the brand can retry after funding.
   // `context` carries { payCycleId, settlementId, brandId, owedCents,
-  // availableCents, shortfallCents, accountStatus }. Brand-facing WARN, same
-  // dedupe/occurrenceCount shape as ESCROW_CYCLE_HELD, entity-scoped per
-  // settlement.
+  // availableCents, shortfallCents, accountStatus }. ERROR for the same reason
+  // as ESCROW_CYCLE_HELD (held money, no self-healing path), same
+  // dedupe/occurrenceCount shape, entity-scoped per settlement.
   MATURITY_SETTLEMENT_HELD: "MATURITY_SETTLEMENT_HELD",
   // Codex G3(b) — a Wise transfer's FUNDING was DEFINITIVELY rejected: the fund
   // endpoint returned an explicit non-COMPLETED business status (e.g. REJECTED with
@@ -552,13 +570,39 @@ export const ALERT_CODES = {
   STRIPE_CHECKOUT_FAILED: "STRIPE_CHECKOUT_FAILED",
   STRIPE_CHECKOUT_PRICE_NOT_CONFIGURED: "STRIPE_CHECKOUT_PRICE_NOT_CONFIGURED",
   // PFM / external providers
+  // RESERVED — no call site (verified 2026-08-22). Named in the
+  // PROVIDER_MODEL_UNAVAILABLE doc comment below as the contrasting
+  // "clears on its own" class, so the names stay part of the taxonomy.
   PROVIDER_HTTP_ERROR: "PROVIDER_HTTP_ERROR",
   PROVIDER_AUTH_ERROR: "PROVIDER_AUTH_ERROR",
   PROVIDER_RATE_LIMITED: "PROVIDER_RATE_LIMITED",
+  // A model string the code depends on is no longer served by the provider
+  // account (retired / decommissioned / never had access). CRITICAL, not
+  // ERROR and certainly not WARN, for one reason: it is PERMANENT. Unlike
+  // PROVIDER_RATE_LIMITED or PROVIDER_HTTP_ERROR it cannot clear on its own
+  // and no retry, backoff or waiting helps - the feature stays 100% dead
+  // until somebody edits a constant and deploys. Same class as
+  // STRIPE_CHECKOUT_PRICE_NOT_CONFIGURED: a config fact went stale and took
+  // a whole feature down with it.
+  //
+  // The incident that created it: Groq retired `llama-3.3-70b-versatile`,
+  // every POST /api/help/chat 502'd with "temporarily unavailable", and
+  // nothing alerted at all. Filed from BOTH directions - reactively by the
+  // help-chat route on a permanent provider rejection, and proactively by the
+  // daily groq-model-check cron (see lib/groq-models.ts) so the next
+  // retirement surfaces before a user hits it. Entity-scoped per model
+  // (entityType "groq-model") so a dead chat model and a dead Whisper model
+  // are two rows, not one hiding the other.
+  PROVIDER_MODEL_UNAVAILABLE: "PROVIDER_MODEL_UNAVAILABLE",
   // Format discovery
   FORMAT_DISCOVERY_FAILED: "FORMAT_DISCOVERY_FAILED",
+  // RESERVED — no call site (verified 2026-08-22); format discovery files
+  // FORMAT_DISCOVERY_FAILED for the whole run.
   FORMAT_LLM_NAMING_FAILED: "FORMAT_LLM_NAMING_FAILED",
   // Internal
+  // RESERVED — no call site (verified 2026-08-22). The alert-webhook dispatch
+  // worker has no failure alert yet (alerting on the alert pipe needs care to
+  // avoid a loop); this is the name it will use.
   ALERT_WEBHOOK_DELIVERY_FAILED: "ALERT_WEBHOOK_DELIVERY_FAILED",
   ALERT_RECORD_DROPPED: "ALERT_RECORD_DROPPED",
   EMAIL_DELIVERY_FAILED: "EMAIL_DELIVERY_FAILED",
@@ -697,6 +741,8 @@ export const ALERT_CODES = {
   SCHEDULED_POSTS_TARGETLESS: "SCHEDULED_POSTS_TARGETLESS",
   // API routes
   ROUTE_UNHANDLED_ERROR: "ROUTE_UNHANDLED_ERROR",
+  // RESERVED — no call site (verified 2026-08-22). withRouteAlerts files
+  // ROUTE_UNHANDLED_ERROR; validation rejections are 4xx and not alerted.
   ROUTE_VALIDATION_FAILED: "ROUTE_VALIDATION_FAILED",
   // PATCH /api/posts/[id] retarget (accounts edit) collided with a concurrent
   // publish: under the parent row lock the post had left the editable set, its
@@ -778,14 +824,19 @@ export const ALERT_CODES = {
   // { rail, reason }. Entity-scoped per (payCycleId, rail).
   ESCROW_PAYOUT_HELD: "ESCROW_PAYOUT_HELD",
   // Escrow payout EMERGENCY STOP (lib/escrow/kill-switch.ts) is ENGAGED and
-  // has REFUSED a dispatch, or an operator has just engaged/disengaged it.
-  // ALWAYS CRITICAL, in BOTH directions — a kill switch nobody can see in the
-  // feed is its own outage, and "who restarted payouts" matters as much as
-  // "who stopped them". `context` carries { engaged, actor/engagedBy,
-  // engagedAt, killSwitchReason, rail }. Refusal alerts are entity-scoped per
+  // has REFUSED a dispatch, or an operator has just engaged it. ALWAYS
+  // CRITICAL — a kill switch nobody can see in the feed is its own outage.
+  // `context` carries { engaged, actor/engagedBy, engagedAt,
+  // killSwitchReason, rail }. Refusal alerts are entity-scoped per
   // (payCycleId, rail) so repeated 5-minute ticks dedupe through the
-  // fingerprint throttle rather than flooding; engage/disengage alerts are
-  // scoped to the singleton switch row.
+  // fingerprint throttle rather than flooding; the operator engage alert is
+  // scoped to the singleton switch row (escrowKillSwitch:default).
+  //
+  // DISENGAGE does NOT record under this code — it RESOLVES the singleton
+  // row, stamping "disengaged by <actor>" into resolvedBy. "Who restarted
+  // payouts" still matters, but the fingerprint carries no direction, so
+  // recording it here re-opened the very CRITICAL it meant to close and a
+  // resumed platform showed a stuck CRITICAL forever.
   ESCROW_KILL_SWITCH_ENGAGED: "ESCROW_KILL_SWITCH_ENGAGED",
   // The kill-switch STORE could not be read at dispatch time. CRITICAL
   // regardless of which way it failed safe: an unreadable emergency brake is

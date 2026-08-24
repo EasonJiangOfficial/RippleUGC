@@ -25,8 +25,14 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
+/** One modelled job "in Redis" — its payload and its lifecycle state. */
+interface JobRecord {
+  data: unknown;
+  state: "waiting" | "active" | "completed" | "failed";
+}
+
 /** Jobs "in Redis", keyed by jobId — shared by the mock Queue prototype. */
-const stored = new Map<string, unknown>();
+const stored = new Map<string, JobRecord>();
 let addShouldThrow: Error | null = null;
 /**
  * When true, `add()` returns a promise that NEVER settles — which is exactly
@@ -47,9 +53,18 @@ vi.mock("bullmq", () => {
       const jobId = opts?.jobId ?? `auto-${stored.size}`;
       // The real BullMQ behavior we depend on: an existing jobId is a no-op,
       // the already-queued job is returned and NOTHING new is enqueued.
-      if (stored.has(jobId)) return { id: jobId };
-      stored.set(jobId, data);
-      return { id: jobId };
+      // `state` models the half of that semantic which turns single-flight
+      // into a dead end — a RETAINED terminal job (removeOnComplete /
+      // removeOnFail keep the key) swallows the re-add exactly the same way a
+      // still-waiting one does, but nothing will ever run it.
+      if (!stored.has(jobId)) stored.set(jobId, { data, state: "waiting" });
+      return {
+        id: jobId,
+        getState: async () => (stored.get(jobId) as JobRecord).state,
+        remove: async () => {
+          stored.delete(jobId);
+        },
+      };
     },
   );
   return { Queue };
@@ -204,7 +219,10 @@ describe("videoMirrorJobId — the retained-failed-job dead end", () => {
    */
   function addWithDedup(jobId: string): "enqueued" | "silently-dropped" {
     if (stored.has(jobId)) return "silently-dropped";
-    stored.set(jobId, {});
+    // A RETAINED FAILED job, which is the whole point of this helper: it is
+    // what `removeOnFail: { count: 500 }` leaves in Redis, and it is what makes
+    // the next `add()` with the same id a silent no-op.
+    stored.set(jobId, { data: null, state: "failed" });
     return "enqueued";
   }
 
@@ -248,7 +266,7 @@ describe("enqueueVideoMirror — single flight", () => {
     const jobId = videoMirrorJobId("vid-1", "TREND_VIDEO");
     expect(jobId).toMatch(/^video-mirror-TREND_VIDEO-vid-1-\d+$/);
     expect(stored.has(jobId)).toBe(true);
-    expect(stored.get(jobId)).toEqual({
+    expect(stored.get(jobId)?.data).toEqual({
       videoId: "vid-1",
       source: "TREND_VIDEO",
       sourceUrl: CDN_URL,
@@ -316,6 +334,71 @@ describe("enqueueVideoMirror — never breaks playback", () => {
       await expect(pending).resolves.toBe(false);
     } finally {
       vi.useRealTimers();
+    }
+  });
+});
+
+describe("enqueueVideoMirror — a RETAINED TERMINAL job must never wedge a row", () => {
+  /**
+   * The production defect this locks (diagnosed 2026-08-23).
+   *
+   * Single-flight by deterministic jobId only holds while the retained job is
+   * still WORK. Once it is `completed` or `failed` the key stays in Redis
+   * (`removeOnComplete: { count: 200 }` / `removeOnFail: { count: 500 }`) and
+   * re-adding that id does NOTHING — `add()` resolves, `enqueueVideoMirror`
+   * returns `true`, no warning is logged, and no worker will ever see a job.
+   *
+   * That is only survivable when the terminal job also stamped the row's
+   * `videoMirrorAttemptedAt`, because the play route then answers
+   * `tiktok-mirror-failed` instead of `preparing`. A job can reach a retained
+   * terminal state WITHOUT stamping anything:
+   *
+   *   - BullMQ's stalled checker fails the job itself past `maxStalledCount`
+   *     and the processor never runs (recorded in production `SystemAlert`,
+   *     source `worker/video-mirror`, code `WORKER_STALLED`);
+   *   - `recordVideoMirrorOutcome`'s DB write fails and is swallowed by design.
+   *
+   * The row then has no key and no stamp, `shouldEnqueueVideoMirror` says yes
+   * on every play, and every play lands on the dead key: the player is told
+   * "Preparing this video…", polls its ~58 s ceiling against a job that does
+   * not exist, and fails — for the rest of the 24 h id bucket. Retry cannot
+   * escape it either, because the route's `retry=1` force path is gated on
+   * `!shouldEnqueueVideoMirror(row)`, which is false here.
+   */
+  const data = {
+    videoId: "vid-wedged",
+    source: "TREND_VIDEO" as const,
+    pageUrl: "https://www.tiktok.com/@c/video/1",
+    strategy: "yt-dlp" as const,
+  };
+
+  it.each(["failed", "completed"] as const)(
+    "replaces a retained %s job so the next play actually queues work",
+    async (terminal) => {
+      await expect(enqueueVideoMirror(data)).resolves.toBe(true);
+      const jobId = [...stored.keys()][0];
+
+      // The job reached a terminal state without the row ever being stamped.
+      stored.get(jobId)!.state = terminal;
+
+      await expect(enqueueVideoMirror(data)).resolves.toBe(true);
+
+      // There must now be REAL pending work under that id — not a corpse.
+      expect(stored.get(jobId)?.state).toBe("waiting");
+    },
+  );
+
+  it("still single-flights a job that is genuinely in progress", async () => {
+    for (const live of ["waiting", "active"] as const) {
+      stored.clear();
+      await enqueueVideoMirror(data);
+      const jobId = [...stored.keys()][0];
+      stored.get(jobId)!.state = live;
+
+      await enqueueVideoMirror(data);
+
+      expect(stored.size).toBe(1);
+      expect(stored.get(jobId)?.state).toBe(live);
     }
   });
 });

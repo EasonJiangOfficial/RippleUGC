@@ -117,7 +117,7 @@ export function SharedFeedbackChannelPicker({
     <div className="space-y-2">
       <p className="text-xs text-themed-dim">
         Optional: post rejection feedback into one shared channel so every
-        creator on the campaign can learn from it. Off by default. Creators
+        creator on the UGC deal can learn from it. Off by default. Creators
         still get their own decision message and email as before.
       </p>
       {pending && options.length === 0 && (

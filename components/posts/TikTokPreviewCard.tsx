@@ -66,6 +66,9 @@ function StyledCaption({ text }: { text: string }) {
       {parts.map((part, i) => {
         if (part.startsWith("#") || part.startsWith("@")) {
           return (
+            /* TikTok's OWN caption-link blue. This card simulates TikTok's
+               chrome, so the colour is theirs, not the palette's, and a
+               token here would make the preview lie about what will ship. */
             <span key={i} className="text-[#0050f0] dark:text-[#4d8bff]">
               {part}
             </span>
@@ -110,7 +113,7 @@ export function TikTokPreviewCard({ accounts, caption, videoThumbnailUrl }: Prop
 
       <div className="flex gap-3">
         {/* Video thumbnail (9:16 aspect) */}
-        <div className="w-20 h-32 bg-black/10 dark:bg-white/10 rounded-lg overflow-hidden flex-shrink-0">
+        <div className="w-20 h-32 bg-[var(--surface-secondary)] rounded-lg overflow-hidden flex-shrink-0">
           {videoThumbnailUrl ? (
             <video
               src={videoThumbnailUrl}
@@ -153,7 +156,7 @@ export function TikTokPreviewCard({ accounts, caption, videoThumbnailUrl }: Prop
                 <span>{interactionSummary(acc.settings)}</span>
               </div>
               {disclosure && (
-                <div className="text-[11px] text-blue-400 mt-0.5">
+                <div className="text-[11px] text-[var(--link)] mt-0.5">
                   {disclosure}
                 </div>
               )}

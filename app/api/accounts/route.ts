@@ -7,11 +7,9 @@ import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
 import { connectedAccountScopeWhere } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
-import { addHours, differenceInDays, isBefore } from "date-fns";
-import {
-  accountNeedsProviderReconnect,
-  isProviderCutoverActive,
-} from "@/lib/accounts/provider-cutover";
+import { differenceInDays, isBefore } from "date-fns";
+import { isAccountTokenExpired } from "@/lib/accounts/token-expired";
+import { collapseLiveAccountCards } from "@/lib/accounts/collapse-live-cards";
 
 export async function GET(req: NextRequest) {
   const { userId: sessionUserId, error } = await requireSession();
@@ -78,11 +76,13 @@ export async function GET(req: NextRequest) {
     orderBy: { createdAt: "desc" },
   });
 
-  // Read the env ONCE for the whole list rather than per row.
-  const cutoverActive = isProviderCutoverActive();
+  // Two live rows for the same platform + handle (Outstand + Post for Me)
+  // used to render as two cards. The composer selects against the card, so
+  // the survivor must be the usable credential — see collapseLiveAccountCards.
+  const uniqueAccounts = collapseLiveAccountCards(accounts);
 
   return NextResponse.json(
-    accounts.map((a) => {
+    uniqueAccounts.map((a) => {
       // Strip the encrypted proxyUrl and the raw needsReauthAt timestamp
       // before sending to client — needsReauthAt only drives the computed
       // tokenExpired boolean below; the response contract doesn't otherwise
@@ -101,29 +101,13 @@ export async function GET(req: NextRequest) {
         // session — health-sweep #40). Direct accounts: TikTok access tokens
         // expire every 24h, so we give a 24h grace window past expiry (one
         // refresh cycle).
-        tokenExpired:
-          a.provider === "POST_FOR_ME"
-            ? needsReauthAt != null
-            : a.tokenExpiresAt
-              ? a.platform.toUpperCase() === "TIKTOK"
-                ? isBefore(addHours(a.tokenExpiresAt, 24), new Date())
-                : isBefore(a.tokenExpiresAt, new Date())
-              : false,
+        tokenExpired: isAccountTokenExpired({ ...a, needsReauthAt }),
         tokenExpiresInDays:
           a.provider === "POST_FOR_ME"
             ? null
             : a.tokenExpiresAt
               ? differenceInDays(a.tokenExpiresAt, new Date())
               : null,
-        // Post for Me -> Outstand cutover: this row is stored against the
-        // OLD provider while new connections go elsewhere, so it cannot
-        // publish until its owner reconnects it. Per-account, not global —
-        // see lib/accounts/provider-cutover.ts. Always false before the
-        // cutover.
-        needsProviderReconnect: accountNeedsProviderReconnect(
-          a.provider,
-          cutoverActive,
-        ),
         cookieLinked: !!a.cookieLinkedAt,
         cookieExpired: a.cookieExpiresAt
           ? isBefore(a.cookieExpiresAt, new Date())

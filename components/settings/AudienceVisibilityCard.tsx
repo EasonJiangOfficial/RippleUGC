@@ -16,6 +16,7 @@ import { Eye } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { withoutStaffNavItems } from "@/lib/org/hideable-nav-items";
 import type { HideableNavItem } from "@/lib/org/hideable-nav-items";
+import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 
 type AudienceTab = "creators" | "members";
 
@@ -34,11 +35,11 @@ export function AudienceVisibilityCard({
 
   return (
     <Card className="p-4" data-testid="audience-visibility-card">
-      <div className="mb-3 flex items-center gap-2.5 border-b border-themed pb-3">
-        <Eye className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-        <h2 className="text-base font-semibold text-themed">What people see</h2>
-        {disabled && <OwnerOnlyBadge className="ml-auto" />}
-      </div>
+      <SettingsCardHeader
+        icon={Eye}
+        title="What people see"
+        action={disabled ? <OwnerOnlyBadge /> : undefined}
+      />
       {/* One line per tab, each naming WHO it changes. The old copy said
           "Owner always sees everything", which is no longer true of the Team
           members tab and was the reason an owner read the VAs switch as

@@ -51,6 +51,12 @@ function oauthSourceFiles(): string[] {
   const libs = [
     path.join(REPO_ROOT, "lib/oauth-callback.ts"),
     path.join(REPO_ROOT, "lib/oauth-pfm-return.ts"),
+    // Not an OAuth module, but it links creators to the same surface: the
+    // token-expiry email's "Reconnect accounts" button. It kept a bare
+    // "/accounts" through the D5 sweep because the sweep only looked at OAuth
+    // files, and an emailed 404 is exactly the production-only failure this
+    // guard exists to prevent.
+    path.join(REPO_ROOT, "lib/notifications.ts"),
   ];
   return [...routes, ...libs];
 }
@@ -136,7 +142,7 @@ describe("the accounts surface is reachable — no dangling links anywhere", () 
    * A link to `/accounts` from ANY live component is a 404 now. The OAuth
    * scan above covers the redirect targets; this covers the ordinary links,
    * including the two expired-token RECOVERY paths (AccountReconnectBanner and
-   * ExpiredTokenBanner) — if those 404, a creator with a dead token has no way
+   * ReconnectAccountsBanner) — if those 404, a creator with a dead token has no way
    * back into the product at all.
    */
   const LINK_SCAN_ROOTS = ["app", "components", "lib"];

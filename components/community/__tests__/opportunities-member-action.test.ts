@@ -63,6 +63,7 @@ function opp(overrides: Partial<MemberOpp> = {}): MemberOpp {
     deadline: null,
     slots: null,
     externalLink: null,
+    imageUrl: null,
     kind: "OPPORTUNITY",
     status: "OPEN",
     createdAt: "2026-07-16T00:00:00.000Z",

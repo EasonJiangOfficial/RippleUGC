@@ -53,6 +53,42 @@
 - A green suite with **`Errors 1 error`** and **zero failed tests** still exits 1. That is the
   teardown-error class fixed in #745 — an unhandled rejection, not a test failure. Read the `Errors` line.
 
+## The post-merge canary (`scripts/main-canary.sh`)
+- **The local gate has a hole and this closes it.** Only ONE full suite may run at a time on
+  this box, so under load agents correctly run SCOPED suites — and a scoped run by definition
+  never contains the file a change breaks somewhere else. Nothing ran the full suite on the
+  MERGED head, so a red `main` sat for hours, and every agent that touched main afterwards had
+  to first disprove that the red was theirs. That cost two full agent runs in one night.
+- A launchd timer (`com.rippleugc.main-canary`, every 600s) ticks `scripts/main-canary.sh`.
+  A tick where `origin/main` has not moved costs one `git fetch`. Install or replace it with
+  `scripts/main-canary.sh install`; `scripts/main-canary.sh status` prints the last verdict,
+  which **always names the commit it tested**.
+- It takes `/private/tmp/ripple-fullsuite.lock` **non-blocking**, and only after its `npm ci`,
+  so it can never make a working agent queue behind a background job. Losing that race defers
+  the SHA to the next tick; it is never dropped.
+- **It does not conflate itself with ship-agent.** ship-agent gates a branch BEFORE merge;
+  this watches `main` AFTER.
+- Four verdicts, and only two of them are a red main: `pass`, `teardown` (0 failed tests but a
+  non-zero exit — the #745 unhandled-rejection class; never pages anyone), `flaky` (failed in
+  the full run, but every named file passes when re-run ALONE, i.e. CPU starvation), `fail` /
+  `crash` / `typecheck`.
+- ⚠️ **The Stop hook takes the same mutex now.** Before 2026-08-24 it ran the full suite with
+  no regard for load and MANUFACTURED false reds: at 01:03 it reported `Tests 1 failed |
+  28097 passed` for a file that passed 3 of 3 in 1.05s run alone, same tree, same commit, at
+  load 47.41. It now queues rather than competes, waits up to `FULLSUITE_LOCK_WAIT` (1500s,
+  under the hook's 1800s registered timeout), and re-runs any failing file alone before
+  calling it red. Shared logic lives in `scripts/fullsuite.sh`; guarded by
+  `__tests__/fullsuite-canary-guard.test.ts`.
+- ⚠️ **A LaunchAgent cannot read `~/Documents`.** macOS TCC lets it `stat` a path in there
+  but refuses to ENUMERATE the directory, so every git call against the developer checkout
+  dies with `fatal: Unable to read current working directory: Operation not permitted` — an
+  error that names the cwd and not the real cause. That is why the canary clones the repo
+  itself under `/private/tmp` instead of reusing a worktree. Anything else scheduled with
+  launchd on this machine has the same constraint.
+- ⚠️ **Say which tree and which commit.** The main checkout sits on `design/v2-visual-language`
+  with uncommitted changes, so its suite is neither `main`'s nor any agent's. Differing test
+  counts between the Stop hook and an agent's gate are two different trees, not a regression.
+
 ## Build heap (the same OOM, a second time — 2026-07-31)
 - **`npm run build` pins `NODE_OPTIONS=--max-old-space-size=6144`.** `next build` type-checks in a
   build worker that outgrew Node's default ~4GB old-space, and it took **both** deploy targets down

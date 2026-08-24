@@ -17,6 +17,10 @@ import { login, TEST_USER_EMAIL, TEST_USER_PASSWORD } from './helpers';
 // ─── Unauthenticated (no session) ─────────────────────────────────────────
 
 test.describe('Admin Security — unauthenticated', () => {
+  // Signed-out by name: drop the suite-wide storage state for this block only.
+  // The 'authenticated non-admin' describe below keeps it.
+  test.use({ storageState: { cookies: [], origins: [] } });
+
   test('visiting /admin without a session redirects to /login', async ({ page }) => {
     await page.goto('/admin');
 

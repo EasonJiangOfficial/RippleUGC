@@ -82,8 +82,8 @@ export const ALERT_TYPE_LABEL: Record<RoutableAlertType, string> = {
   "todo-overdue": "To-do overdue",
   "weekly-goal-due": "Weekly goal due",
   "weekly-goal-overdue": "Weekly goal overdue",
-  "campaign-pay-changed": "Campaign pay changed",
-  "campaign-retired": "Campaign retired",
+  "campaign-pay-changed": "UGC Deal pay changed",
+  "campaign-retired": "UGC Deal retired",
 };
 
 /** The pre-filled default target for a type's group. */

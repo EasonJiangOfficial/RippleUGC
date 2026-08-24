@@ -50,7 +50,11 @@ vi.mock("@/lib/encrypt", () => ({ decrypt: vi.fn(), encrypt: vi.fn((v: string) =
 vi.mock("@/lib/payout/recipient-fingerprint", () => ({ recipientFingerprint: vi.fn() }));
 // Alerts are only reached on a HELD escrow settle (not exercised on these
 // non-escrow flows) — stub it so nothing tries to touch a real client.
-vi.mock("@/lib/alerts/record", () => ({ recordAlert: vi.fn() }));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: vi.fn(), resolveAlert: vi.fn(async () => 0),
+  }),
+);
 
 // ── ONE stateful fake prisma shared by the engine AND the route. Settlements +
 // payments are mutable arrays (both sides create/update them); the pure engine

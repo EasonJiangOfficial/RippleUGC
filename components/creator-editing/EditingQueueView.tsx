@@ -37,7 +37,13 @@
  */
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
-import { Scissors, Trash2, UploadCloud } from "lucide-react";
+import {
+  Clapperboard,
+  Layers,
+  Scissors,
+  Trash2,
+  UploadCloud,
+} from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import {
   isUploadCancelled,
@@ -48,17 +54,18 @@ import { EditorDeliveryCard } from "@/components/posts/EditorDeliveryCard";
 import { RawClipsArea } from "@/components/posts/RawClipsArea";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
 import { SendClipsAccessProvider } from "@/components/posts/SendClipsAccess";
+import { BatchSendToEditorPanel } from "@/components/posts/composer/BatchSendToEditorPanel";
 import { useToast } from "@/lib/toast-context";
 import type { EditingQueueRow } from "@/app/api/creator/editing-queue/route";
 import {
-  CREATOR_EDITING_STATE_META,
   WITHDRAW_DONE,
   WITHDRAW_LABEL,
   canWithdraw,
   rowLabel,
   stateNote,
-  type CreatorEditingState,
 } from "@/components/creator-editing/editing-queue-format";
+import { EditingJobsList } from "@/components/editing/EditingJobsList";
+import type { EditingJobRow } from "@/lib/editing/jobs-list";
 import { useImpersonationStatus } from "@/lib/community/use-impersonation";
 
 interface QueuePayload {
@@ -77,65 +84,6 @@ const EMPTY: QueuePayload = {
   orgs: [],
   rows: [],
 };
-
-/** The three headings, and which states file under each. */
-const SECTIONS: ReadonlyArray<{
-  readonly key: string;
-  readonly heading: (n: number) => string;
-  readonly blurb: string;
-  readonly states: readonly CreatorEditingState[];
-  readonly attention?: boolean;
-}> = [
-  {
-    key: "waiting-on-you",
-    heading: (n) => `Waiting on you (${n})`,
-    blurb:
-      "These posts will not publish until you pick a video. Use the edited cut, ask for changes, or keep the one you filmed.",
-    states: ["DELIVERED"],
-    attention: true,
-  },
-  {
-    key: "ready-to-send",
-    heading: (n) => `Ready to send (${n})`,
-    blurb:
-      "Your clips are attached and nothing has left yet. Send them when you are happy with what is in there.",
-    states: ["READY_TO_SEND"],
-    attention: true,
-  },
-  {
-    key: "with-your-editor",
-    heading: (n) => `With your editor (${n})`,
-    blurb:
-      "Ripple holds these posts until the finished video is back, so your raw clips never publish by accident.",
-    states: ["AWAITING_EDITOR", "EDITOR_WORKING", "REVISING"],
-  },
-  {
-    key: "finished",
-    heading: (n) => `Finished (${n})`,
-    blurb: "The editor's cut is on the post and will publish at its slot.",
-    states: ["IN_USE"],
-  },
-];
-
-/**
- * The status marker, ported from V2 unchanged in form: a 7px square in the
- * state's tone plus a micro-caps mono label. No filled pill. Colour is a token
- * so it survives both themes, and the label carries the meaning on its own so
- * nothing is said by colour alone.
- */
-function StateMarker({ state }: { state: CreatorEditingState }) {
-  const meta = CREATOR_EDITING_STATE_META[state];
-  return (
-    <div className="flex items-center gap-2" data-testid="editing-state">
-      <div className={`h-[7px] w-[7px] shrink-0 bg-current ${meta.tone}`} />
-      <span
-        className={`font-mono text-[11px] uppercase tracking-wide ${meta.tone}`}
-      >
-        {meta.label}
-      </span>
-    </div>
-  );
-}
 
 function WithdrawButton({
   postId,
@@ -174,7 +122,7 @@ function WithdrawButton({
       onClick={() => void run()}
       disabled={busy}
       data-testid="editing-withdraw"
-      className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-themed-dim transition-colors hover:text-[var(--color-danger)] disabled:opacity-50"
+      className="relative mt-3 inline-flex items-center gap-1.5 text-label font-medium text-themed-dim transition-colors duration-state ease-state hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] disabled:opacity-50 after:content-[\'\'] max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-3"
     >
       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
       {WITHDRAW_LABEL}
@@ -182,108 +130,139 @@ function WithdrawButton({
   );
 }
 
-function Block({
+/**
+ * What this creator can DO to a row, drawn under it by `EditingJobsList`.
+ *
+ * The list itself owns no actions and knows nothing about deliveries, sends or
+ * withdrawals: it takes a render slot, and this is what the creator side puts
+ * in it. The editor side puts nothing in it today, which is the whole reason
+ * the slot exists instead of a `viewer === "CREATOR"` branch inside the list.
+ *
+ * Every control here is the SAME one the planner mounts. No second accept path
+ * and no second send path, exactly as before.
+ */
+function RowActions({
   row,
-  attention,
   impersonating,
   onChanged,
 }: {
   row: EditingQueueRow;
-  attention?: boolean;
   impersonating: boolean;
   onChanged: () => void;
 }) {
-  const meta = [row.campaignName, row.editorName]
-    .filter((v): v is string => Boolean(v))
-    .join(" · ");
+  if (impersonating) {
+    // Only worth saying on a row that WOULD have offered a choice. On every
+    // other row it was a notice about nothing.
+    if (row.state !== "DELIVERED" && row.state !== "READY_TO_SEND") return null;
+    return (
+      <p
+        className="text-label leading-relaxed text-themed-dim"
+        data-testid="editing-impersonation-notice"
+      >
+        You are viewing this account read only, so the choice has to be made by
+        the creator.
+      </p>
+    );
+  }
+
+  // The list row already prints the state, who has it and how long they have
+  // had it. `stateNote` is only worth repeating on the two rows that ASK the
+  // creator for something, where the sentence explains the choice: on every
+  // other row it restated the line directly above it.
+  const explains = row.state === "DELIVERED" || row.state === "READY_TO_SEND";
 
   return (
-    <li
-      data-testid="editing-block"
-      data-post-id={row.id}
-      data-state={row.state}
-      className={[
-        "rounded-2xl border border-themed bg-[var(--surface-secondary)] p-4",
-        // The attention edge restates the "Waiting on you" heading above it, so
-        // no meaning is carried by colour alone.
-        attention ? "shadow-[inset_2px_0_0_var(--color-warning)]" : "",
-      ].join(" ")}
-    >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <StateMarker state={row.state} />
-        <Link
-          href={`/posts/${row.id}`}
-          data-testid="editing-block-post-link"
-          className="shrink-0 text-xs font-medium text-[var(--link)] hover:underline"
-        >
-          Open the post
-        </Link>
-      </div>
-
-      <p className="mt-2 text-sm font-medium text-themed">{rowLabel(row)}</p>
-      <p className="mt-1 text-sm leading-relaxed text-themed-muted">
-        {stateNote(row.state, row)}
-      </p>
-      {meta ? (
-        <p className="mt-1 font-mono text-[11px] text-themed-dim">{meta}</p>
-      ) : null}
-
-      {impersonating ? (
-        <p
-          className="mt-3 text-xs text-themed-dim"
-          data-testid="editing-impersonation-notice"
-        >
-          You are viewing this account read only, so the choice has to be made
-          by the creator.
+    <>
+      {explains ? (
+        <p className="text-caption leading-relaxed text-themed-muted">
+          {stateNote(row.state, row)}
         </p>
-      ) : (
-        <>
-          {row.state === "DELIVERED" ? (
-            <EditorDeliveryCard
-              postId={row.id}
-              editedVideo={row.editedVideo}
-              editedVideoUrl={row.editedVideoUrl}
-              currentVideoId={row.videoId}
-              onUsed={onChanged}
-              onDismissed={onChanged}
-              onRevisionRequested={onChanged}
-            />
-          ) : null}
-          {row.state === "READY_TO_SEND" ? (
-            <div className="mt-1">
-              <SendClipsToEditorButton
-                postId={row.id}
-                creativePhase="FILMING"
-                hasVideo={Boolean(row.videoId)}
-                size="panel"
-                onUpdated={onChanged}
-              />
-            </div>
-          ) : null}
-          {canWithdraw(row.state) ? (
-            <WithdrawButton postId={row.id} onDone={onChanged} />
-          ) : null}
-        </>
-      )}
-    </li>
+      ) : null}
+      {row.state === "DELIVERED" ? (
+        <EditorDeliveryCard
+          postId={row.id}
+          editedVideo={row.editedVideo}
+          editedVideoUrl={row.editedVideoUrl}
+          currentVideoId={row.videoId}
+          onUsed={onChanged}
+          onDismissed={onChanged}
+          onRevisionRequested={onChanged}
+        />
+      ) : null}
+      {row.state === "READY_TO_SEND" ? (
+        <div className="mt-1">
+          <SendClipsToEditorButton
+            postId={row.id}
+            status={row.status}
+            creativePhase="FILMING"
+            hasVideo={Boolean(row.videoId)}
+            size="panel"
+            onUpdated={onChanged}
+          />
+        </div>
+      ) : null}
+      {canWithdraw(row.state) ? (
+        <WithdrawButton postId={row.id} onDone={onChanged} />
+      ) : null}
+    </>
   );
+}
+
+/**
+ * The wire row this page already fetched, as the shared jobs list reads it.
+ *
+ * ⚠️ ONE MAPPING, HERE. The editor's route builds the same shape from its own
+ * columns. Neither side may add a field the other cannot fill, which is what
+ * keeps `EditingJobsList` a single component rather than two that drift.
+ */
+function toJobRow(row: EditingQueueRow): EditingJobRow {
+  return {
+    id: row.id,
+    state: row.state,
+    // The BRAND is the counterpart a creator recognises. Their editor is named
+    // in the sentence under the row, so falling back to the editor keeps a
+    // campaign-less draft from rendering an anonymous avatar.
+    counterpartName: row.campaignName ?? row.editorName,
+    counterpartImage: row.campaignLogo,
+    headline: rowLabel(row),
+    clipCount: row.clipCount,
+    refCount: row.refCount,
+    // A job that has not started has no hand-off stamp, so the schedule date is
+    // the only honest "when did this appear" the row has.
+    submittedAt: row.editStartedAt ?? row.scheduledAt,
+    editStartedAt: row.editStartedAt,
+    editorDeliveredAt: row.editorDeliveredAt,
+    editClaimDueAt: row.editClaimDueAt,
+    editDeliveryDueAt: row.editDeliveryDueAt,
+    paused: row.paused,
+    href: `/posts/${row.id}`,
+    detail: row.detail,
+  };
 }
 
 /**
  * "Your org has not given you an editor yet."
  *
- * The honest state the widened gate creates. Owner, 2026-08-19: *"actual dont
- * implament editor choosing, only allow the org to assign it to them"* — so
- * there is no editor picker here and never will be. There is one button, it
- * tells the people who can make an assignment that this creator is waiting,
- * and it hits `POST /api/creator/editing-queue/request-editor`, a route that
- * really does accept this creator in this state.
+ * ⚠️ WHO STILL REACHES THIS, AS OF 2026-08-21. The page no longer opens for an
+ * unassigned creator at all (owner: *"… and also dont see the editing page"*),
+ * so this is NOT the general "waiting for an editor" state any more. It is the
+ * creator whose assignment was taken away while a job was still IN FLIGHT:
+ * `resolveEditingPageAccess` keeps their page open so the held post is not
+ * stranded, and this card is how they get an editor back.
  *
- * ⚠️ NO DISABLED HAND-OFF IS RENDERED HERE. A hand-off with no assignment is
- * refused by `PATCH /api/posts/[id]` and, worse, notifies nobody even if it
- * were not. Showing the control greyed would teach the feature at the cost of
- * dangling a button that cannot ever be pressed from this state; showing the
- * ask teaches the same feature with a control that works.
+ * There is no editor picker and never will be (owner, 2026-08-19: *"actual
+ * dont implament editor choosing, only allow the org to assign it to them"*).
+ * One button, which tells the people who can make an assignment.
+ *
+ * ⚠️ NO DISABLED HAND-OFF IS RENDERED HERE, and none anywhere else either. A
+ * hand-off with no assignment is refused by `PATCH /api/posts/[id]` and, worse,
+ * notifies nobody even if it were not. Every send control is now HIDDEN in this
+ * state, not greyed. This card is the one control the server really does accept
+ * for this creator, which is why it is the only thing rendered.
+ *
+ * It renders only when there is an org that COULD assign: the route 409s with
+ * "None of your orgs has an editor to assign" otherwise, and a button whose
+ * only outcome is that sentence is worse than no button.
  */
 function AskForEditorCard({ orgs }: { orgs: QueuePayload["orgs"] }) {
   const toast = useToast();
@@ -323,12 +302,12 @@ function AskForEditorCard({ orgs }: { orgs: QueuePayload["orgs"] }) {
   return (
     <section
       data-testid="editing-no-editor"
-      className="mt-6 rounded-2xl border border-themed bg-[var(--surface-secondary)] p-5"
+      className="mt-6 rounded-xl border border-themed bg-[var(--surface)] p-5"
     >
-      <h2 className="text-sm font-semibold text-themed">
+      <h2 className="text-body-sm font-medium text-themed">
         You do not have an editor yet
       </h2>
-      <p className="mt-1.5 text-sm leading-relaxed text-themed-muted">
+      <p className="mt-1.5 max-w-prose text-caption leading-relaxed text-themed-muted">
         {who
           ? `${who}. Your org assigns one to you, so ask and they will pair you up. Once you have an editor you can send clips from right here.`
           : "Your org assigns editors, so ask and they will pair you up. Once you have an editor you can send clips from right here."}
@@ -336,7 +315,7 @@ function AskForEditorCard({ orgs }: { orgs: QueuePayload["orgs"] }) {
       {asked ? (
         <p
           data-testid="editing-no-editor-asked"
-          className="mt-3 text-sm text-[var(--color-success)]"
+          className="mt-3 text-caption text-[var(--color-success)]"
         >
           Asked. You will see the send controls here as soon as someone is
           assigned to you.
@@ -345,6 +324,7 @@ function AskForEditorCard({ orgs }: { orgs: QueuePayload["orgs"] }) {
         <Button
           type="button"
           size="sm"
+          className="mt-4"
           isLoading={busy}
           disabled={busy}
           onClick={() => void ask()}
@@ -378,6 +358,47 @@ function AskForEditorCard({ orgs }: { orgs: QueuePayload["orgs"] }) {
  * the same `POST /api/posts/draft` the planner's "+ Add" uses, and the send is
  * the same `SendClipsToEditorButton` every other surface mounts.
  */
+/**
+ * One answer on the "what are you sending?" screen.
+ *
+ * A local twin of the composer's own `PathCard`, which is not exported and is
+ * welded to `NewVideoComposer`'s 4,400-line module. Six lines of markup are a
+ * smaller price than a shared component and a prop contract between two files
+ * that will never diverge.
+ */
+function SendPathCard({
+  icon,
+  title,
+  subtitle,
+  testId,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  subtitle: string;
+  testId: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      data-testid={testId}
+      className="flex min-h-11 w-full items-center gap-3 rounded-xl border border-themed bg-[var(--surface)] px-3 py-3 text-left transition-colors duration-state ease-state hover:border-[var(--color-primary)] hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+    >
+      <span className="shrink-0 text-themed-dim" aria-hidden="true">
+        {icon}
+      </span>
+      <span className="min-w-0">
+        <span className="block text-body-sm font-medium text-themed">
+          {title}
+        </span>
+        <span className="block text-caption text-themed-muted">{subtitle}</span>
+      </span>
+    </button>
+  );
+}
+
 function SubmitPanel({
   editorName,
   onSent,
@@ -387,7 +408,21 @@ function SubmitPanel({
 }) {
   const toast = useToast();
   const inputId = useId();
-  const [open, setOpen] = useState(false);
+  /**
+   * ⛳ THE TWO OPTIONS THE OWNER ASKED FOR, 2026-08-20: *"on the editing page
+   * sending a new video should have 2 options, single video, or batch"*.
+   *
+   * `"choose"` is a SCREEN, not a toggle, for the same reason the composer's
+   * "What are you making?" is one: the two answers run different flows end to
+   * end — one video and its clip tray, versus a board that sorts one pile into
+   * N videos — and a toggle over two flows is how a creator ends up half in
+   * each. It is also the same two card NAMES the composer uses ("Just one" /
+   * "Many at once"), because these are the same two answers to the same
+   * question and a creator should not have to learn them twice.
+   */
+  const [mode, setMode] = useState<
+    "closed" | "choose" | "single" | "batch"
+  >("closed");
   const [postId, setPostId] = useState<string | null>(null);
   const [videoId, setVideoId] = useState<string | null>(null);
   const [videoName, setVideoName] = useState("");
@@ -444,16 +479,16 @@ function SubmitPanel({
     setPostId(null);
     setVideoId(null);
     setVideoName("");
-    setOpen(false);
+    setMode("closed");
   };
 
-  if (!open) {
+  if (mode === "closed") {
     return (
       <button
         type="button"
-        onClick={() => setOpen(true)}
+        onClick={() => setMode("choose")}
         data-testid="editing-submit-open"
-        className="mt-6 flex w-full items-center gap-2 rounded-2xl border border-dashed border-themed bg-[var(--surface-secondary)] p-3 text-sm text-themed-muted transition-colors hover:border-[var(--color-primary)] hover:text-themed"
+        className="mt-6 flex min-h-11 w-full items-center gap-2 rounded-xl border border-dashed border-themed-strong bg-[var(--surface)] px-4 text-body-sm text-themed-muted transition-colors duration-state ease-state hover:border-[var(--color-primary)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
       >
         <Scissors className="h-4 w-4 shrink-0" aria-hidden="true" />
         {editorName
@@ -463,23 +498,74 @@ function SubmitPanel({
     );
   }
 
+  if (mode === "choose") {
+    return (
+      <section
+        className="mt-6 rounded-xl border border-themed bg-[var(--surface)] p-4"
+        data-testid="editing-submit-choose"
+      >
+        <h3 className="text-body-sm font-medium text-themed">
+          {editorName
+            ? `What are you sending ${editorName}?`
+            : "What are you sending your editor?"}
+        </h3>
+        <p className="mt-0.5 text-caption text-themed-muted">
+          Pick one. Everything ends up on the same board either way.
+        </p>
+        <div className="mt-3 grid gap-2">
+          <SendPathCard
+            icon={<Clapperboard className="h-4 w-4" />}
+            title="Just one"
+            subtitle="One video and its clips, step by step"
+            testId="editing-submit-single"
+            onClick={() => setMode("single")}
+          />
+          <SendPathCard
+            icon={<Layers className="h-4 w-4" />}
+            title="Many at once"
+            subtitle="Drop every clip in and sort them into videos"
+            testId="editing-submit-batch"
+            onClick={() => setMode("batch")}
+          />
+        </div>
+        <button
+          type="button"
+          onClick={() => setMode("closed")}
+          className="relative mt-3 min-h-11 text-label font-medium text-themed-dim transition-colors duration-state ease-state hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] sm:min-h-0"
+        >
+          Cancel
+        </button>
+      </section>
+    );
+  }
+
+  if (mode === "batch") {
+    return (
+      <BatchSendToEditorPanel
+        onSent={onSent}
+        // Back to the CHOOSER, not to the collapsed button: a creator who just
+        // sent a batch is the likeliest person to send another one.
+        onCancel={() => setMode("choose")}
+      />
+    );
+  }
+
   return (
     <section className="mt-6" data-testid="editing-submit">
-      <div className="rounded-2xl border border-themed p-4">
-        <h3 className="flex items-center gap-2 text-sm font-semibold text-themed">
-          <UploadCloud
-            className="h-4 w-4 text-blue-500 dark:text-blue-400"
-            aria-hidden="true"
-          />
+      <div className="rounded-xl border border-themed bg-[var(--surface)] p-4">
+        <h3 className="flex items-center gap-2 text-body-sm font-medium text-themed">
+          {/* Neutral, not blue: the one accent on this view is the send
+              button inside RawClipsArea below (spec §6). */}
+          <UploadCloud className="h-4 w-4 text-themed-dim" aria-hidden="true" />
           The video to edit
         </h3>
-        <p className="mt-0.5 text-xs text-themed-dim">
+        <p className="mt-1 text-caption leading-relaxed text-themed-muted">
           The main file your editor cuts. Add extra clips, photos and sounds
           below.
         </p>
 
         {videoId ? (
-          <p className="mt-3 flex flex-wrap items-center gap-2 text-xs text-themed">
+          <p className="mt-3 flex flex-wrap items-center gap-2 text-caption text-themed">
             <span
               data-testid="editing-submit-video-name"
               className="truncate font-medium"
@@ -492,7 +578,7 @@ function SubmitPanel({
                 setVideoId(null);
                 setVideoName("");
               }}
-              className="text-themed-dim hover:text-[var(--color-danger)]"
+              className="relative text-label font-medium text-themed-dim transition-colors duration-state ease-state hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] after:content-[\'\'] max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-3"
             >
               Remove
             </button>
@@ -500,7 +586,7 @@ function SubmitPanel({
         ) : (
           <label
             htmlFor={inputId}
-            className="mt-3 inline-flex min-h-9 cursor-pointer items-center rounded-lg border border-themed px-3 text-xs font-medium text-themed hover:bg-[var(--surface-secondary)]"
+            className="mt-3 inline-flex min-h-11 cursor-pointer items-center rounded-md border border-themed-strong px-3 text-control font-medium text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] sm:min-h-9"
           >
             Choose a video
           </label>
@@ -519,7 +605,7 @@ function SubmitPanel({
         />
         {pct !== null ? (
           <p
-            className="mt-2 text-xs text-themed-dim"
+            className="text-mono-data mt-2 text-themed-muted"
             data-testid="editing-submit-progress"
           >
             {`Uploading ${pct}%`}
@@ -547,8 +633,8 @@ function SubmitPanel({
 
       <button
         type="button"
-        onClick={() => setOpen(false)}
-        className="mt-2 text-xs text-themed-dim hover:text-themed"
+        onClick={() => setMode("choose")}
+        className="relative mt-2 text-label font-medium text-themed-dim transition-colors duration-state ease-state hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] after:content-[\'\'] max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-3"
       >
         Cancel
       </button>
@@ -584,12 +670,18 @@ export function EditingQueueView() {
 
   const { rows, editorName } = data;
   const who = editorName ?? "your editor";
+  // The landing view is no longer a tab that can be empty while the work sits
+  // one click away: the list opens on ALL, ordered by whose turn it is.
+  const jobs = rows.map(toJobRow);
 
   return (
     <SendClipsAccessProvider>
-      <div className="mx-auto max-w-3xl px-4 py-8" data-testid="editing-page">
-        <h1 className="text-2xl font-semibold text-themed">Editing</h1>
-        <p className="mt-1 text-sm text-themed-muted">
+      <div
+        className="mx-auto w-full max-w-3xl px-4 py-8"
+        data-testid="editing-page"
+      >
+        <h1 className="text-heading-3 text-themed">Editing</h1>
+        <p className="mt-1.5 max-w-prose text-body-sm text-themed-muted">
           {data.hasAssignedEditor
             ? `Send clips to ${who}, and follow every job here: who has it, what they are doing with it, and the finished cut the moment it comes back.`
             : "Send clips for editing and follow every job here: who has it, what they are doing with it, and the finished cut the moment it comes back."}
@@ -600,64 +692,68 @@ export function EditingQueueView() {
             sections of history is a control nobody finds on a full account. */}
         {impersonating ? null : data.hasAssignedEditor ? (
           <SubmitPanel editorName={editorName} onSent={() => void load()} />
-        ) : (
+        ) : data.orgs.length > 0 ? (
           <AskForEditorCard orgs={data.orgs} />
-        )}
+        ) : null}
 
         {rows.length === 0 ? (
           <section
             data-testid="editing-empty"
-            className="mt-8 rounded-2xl border border-themed bg-[var(--surface-secondary)] p-8 text-center"
+            className="mt-8 rounded-xl border border-themed bg-[var(--surface)] p-8 text-center"
           >
             <Scissors
-              className="mx-auto h-6 w-6 text-themed-dim"
+              className="mx-auto h-5 w-5 text-themed-dim"
               aria-hidden="true"
             />
-            <h2 className="mt-3 text-sm font-semibold text-themed">
+            <h2 className="mt-3 text-body-sm font-medium text-themed">
               Nothing is with your editor right now
             </h2>
-            <p className="mx-auto mt-2 max-w-md text-sm text-themed-muted">
+            <p className="mx-auto mt-2 max-w-md text-caption leading-relaxed text-themed-muted">
               {data.hasAssignedEditor
                 ? `Drop your clips in above and send them to ${who}. You will see who has it, how long they have had it, and the finished cut the moment it comes back.`
-                : "Once your org assigns you an editor, send your clips from here and follow every job on this page."}
+                : "You do not have an editor right now. Once your org assigns you one, send your clips from here and follow every job on this page."}
             </p>
             <Link
               href="/posts/create"
               data-testid="editing-empty-cta"
-              className="mt-4 inline-block text-sm font-medium text-[var(--link)] hover:underline"
+              className="mt-4 inline-flex min-h-11 items-center text-control font-medium text-[var(--link)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] sm:min-h-0"
             >
               Go to your planner
             </Link>
           </section>
         ) : null}
 
-        {SECTIONS.map((section) => {
-          const items = rows.filter((r) => section.states.includes(r.state));
-          if (items.length === 0) return null;
-          return (
-            <section
-              key={section.key}
-              className="mt-8"
-              data-testid={`editing-${section.key}`}
-            >
-              <h2 className="text-sm font-semibold text-themed">
-                {section.heading(items.length)}
-              </h2>
-              <p className="mt-1 text-sm text-themed-muted">{section.blurb}</p>
-              <ul className="mt-4 space-y-4">
-                {items.map((row) => (
-                  <Block
-                    key={row.id}
+        {rows.length > 0 ? (
+          <div className="mt-8">
+            <EditingJobsList
+              viewer="CREATOR"
+              rows={jobs}
+              emptyTitle="Nothing is with your editor right now"
+              emptyBody="Send your clips above and every job shows up here."
+              /* ⚠️ NO `assetsEndpoint` ON THIS SIDE, AND THAT IS DELIBERATE.
+                 `ReadOnlyPostDetail` hands the endpoint to `EditorClipAssets`,
+                 which derives an OUTBOUND delivery tray from it, headed "Files
+                 you delivered" and carrying an upload control. That is the
+                 EDITOR's half of the hand-off, written in the editor's voice;
+                 on the creator's page it is the wrong sentence and a write path
+                 they do not own. The creator still gets the post, the caption,
+                 the script, their video and the REFERENCE VIDEO, and the cut
+                 their editor sent back is already on the row through
+                 `EditorDeliveryCard`. A read-only file list for this side is
+                 its own ticket. */
+              renderRowActions={(job) => {
+                const row = rows.find((r) => r.id === job.id);
+                return row ? (
+                  <RowActions
                     row={row}
-                    attention={section.attention}
                     impersonating={impersonating}
                     onChanged={() => void load()}
                   />
-                ))}
-              </ul>
-            </section>
-          );
-        })}
+                ) : null;
+              }}
+            />
+          </div>
+        ) : null}
       </div>
     </SendClipsAccessProvider>
   );

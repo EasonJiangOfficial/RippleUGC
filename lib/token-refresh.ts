@@ -29,7 +29,7 @@ import { prisma } from "@/lib/prisma";
 import { encrypt, decrypt } from "@/lib/encrypt";
 import type { ConnectedAccount } from "@prisma/client";
 import { sendTokenExpiryEmail } from "@/lib/notifications";
-import { recordAlert } from "@/lib/alerts/record";
+import { recordAlert, resolveAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import {
   missingOAuthEnvVars,
@@ -483,6 +483,34 @@ export async function refreshExpiringTokens(): Promise<void> {
         // alerting failure abort the rest of the sweep.
       });
     }
+  }
+
+  // ── ...and clearing them again ────────────────────────────────────────────
+  // The CONFIG alert above says "our OAuth client is misconfigured on this
+  // service". The moment a platform gets through a sweep with an account
+  // attempted and no CONFIG fault, that statement is false: the env vars were
+  // fixed. Nothing else ever closed the row, so a corrected secret left a
+  // CRITICAL re-notifying every digest until a human cleared it by hand.
+  //
+  // The evidence is per PLATFORM, and so is the fingerprint: the raise scopes
+  // to entityType "platform" / entityId platform, and this uses the identical
+  // tuple. TikTok recovering therefore cannot clear a still-broken Instagram
+  // row. `attempted` comes from THIS run's account list, so a platform with no
+  // accounts to refresh is silence, not proof, and is skipped.
+  const configFailedPlatforms = new Set(configFailures.map((f) => f.account.platform));
+  const attemptedPlatforms = new Set(accounts.map((a) => a.platform));
+  for (const platform of attemptedPlatforms) {
+    if (configFailedPlatforms.has(platform)) continue;
+    await resolveAlert({
+      source: ALERT_SOURCES.CRON_TOKEN_REFRESH,
+      code: ALERT_CODES.TOKEN_REFRESH_CONFIG_FAILED,
+      entityType: "platform",
+      entityId: platform,
+    }).catch(() => {
+      // Belt-and-braces. resolveAlert is contractually non-throwing and
+      // self-bounded, but alert hygiene must NEVER be able to fail a path
+      // that already moved money or already imported a file.
+    });
   }
 
   // Send alert emails for accounts whose refresh failed for a reason the USER

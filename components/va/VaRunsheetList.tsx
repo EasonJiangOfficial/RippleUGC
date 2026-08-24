@@ -117,7 +117,7 @@ export function VaRunsheetList({
                   {g.head.campaign.brandName ?? g.head.campaign.name}
                 </span>
                 {g.tightSpacing && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--color-danger)]/15 px-2 py-0.5 text-[10px] font-semibold text-[var(--color-danger)]">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-2 py-0.5 text-[10px] font-semibold text-[var(--color-danger)]">
                     <AlertTriangle className="h-3 w-3" />
                     Tight spacing
                   </span>

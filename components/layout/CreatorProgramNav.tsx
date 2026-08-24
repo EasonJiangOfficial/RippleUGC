@@ -250,22 +250,22 @@ function renderableRelations(p: CreatorProgram): ProgramRelation[] {
  *  label type scale, with the divider rule it uses for every section after the
  *  first (a program section is never first). */
 const SECTION_HEADER_CLASS =
-  "mt-4 border-t border-themed px-2.5 pt-4 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim";
+  "mt-3 border-t border-themed px-3 pb-1 pt-3 text-label font-medium uppercase tracking-[0.06em] text-themed-dim";
 
 /** One program row: compact, and a real button so the group can fold.
  *  gap-x-2 (not 2.5) — every pixel here comes straight out of the truncated
  *  community name in a 256px sidebar. */
 const GROUP_TOGGLE_CLASS =
-  "flex w-full items-center gap-x-2 rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600";
+  "flex min-h-11 w-full items-center gap-x-2 rounded-md px-3 py-2 text-control transition-colors duration-state ease-state focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] lg:min-h-0";
 
 /** The role sub-heading INSIDE an org's menu. Lighter and smaller than the org
  *  row so it reads as subordinate, and a plain label rather than a third fold. */
 const SUB_HEADING_CLASS =
-  "px-2 pt-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-themed-dim";
+  "px-2 pt-1 text-micro uppercase text-themed-dim";
 
 /** An expanded item — a small text link on the indent rail, not an icon row. */
 const SUB_ITEM_CLASS =
-  "flex w-full items-center gap-1.5 truncate rounded-md px-2 py-1 text-left text-xs font-medium text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600";
+  "flex min-h-11 w-full items-center gap-1.5 truncate rounded-md px-2 py-1.5 text-left text-xs text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] lg:min-h-0";
 
 /** Persisted open groups (array of program ids). Absent = use the default. */
 const OPEN_STORAGE_KEY = "ripple:program-nav-open";
@@ -369,7 +369,7 @@ export function CreatorProgramNav({
     ? cn(ITEM_CLASS, "justify-center px-2 py-2")
     : SUB_ITEM_CLASS;
   const iconClass = collapsed
-    ? "relative z-10 h-[18px] w-[18px] shrink-0 text-themed-dim transition-colors group-hover:text-themed-muted"
+    ? "relative z-10 h-4 w-4 shrink-0 text-themed-dim transition-colors duration-state ease-state group-hover:text-themed-muted"
     : "h-3.5 w-3.5 shrink-0 text-themed-dim";
 
   /**
@@ -443,7 +443,7 @@ export function CreatorProgramNav({
     );
 
   return (
-    <div className="space-y-1">
+    <div className="space-y-px">
       {!collapsed && <p className={SECTION_HEADER_CLASS}>Communities</p>}
       {orgs.map(({ program, sections }) => {
         // The rail has no org row to fold, so it always shows its items.
@@ -453,7 +453,7 @@ export function CreatorProgramNav({
         return (
           <div key={program.id} className="space-y-0.5">
             {collapsed ? (
-              <div className="mx-2 mt-3 mb-1 border-t border-themed" aria-hidden="true" />
+              <div className="mx-1 mt-2 mb-1 border-t border-themed" aria-hidden="true" />
             ) : (
               <button
                 type="button"
@@ -466,7 +466,7 @@ export function CreatorProgramNav({
               >
                 <Building2
                   className={cn(
-                    "h-[18px] w-[18px] shrink-0",
+                    "h-4 w-4 shrink-0",
                     active ? "text-themed" : "text-themed-dim",
                   )}
                   aria-hidden="true"

@@ -147,7 +147,7 @@ describe("AdminCampaignsTab — fuzzy-cluster 'Group under master' picker", () =
 
     // Default path (no target master chosen) still shows the color picker —
     // the pre-existing "new master" behavior.
-    expect(screen.getByLabelText("Default master campaign color")).toBeInTheDocument();
+    expect(screen.getByLabelText("Default master UGC deal color")).toBeInTheDocument();
 
     // The dissimilar solo campaign never joined the cluster, and still lists
     // individually below (unaffected by the picker).
@@ -201,7 +201,7 @@ describe("AdminCampaignsTab — fuzzy-cluster 'Group under master' picker", () =
     fireEvent.change(select, { target: { value: "tgt-standalone" } });
 
     // Color input disappears once an existing master is targeted.
-    expect(screen.queryByLabelText("Default master campaign color")).toBeNull();
+    expect(screen.queryByLabelText("Default master UGC deal color")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Group into master" }));
 
@@ -251,7 +251,7 @@ describe("AdminCampaignsTab — fuzzy-cluster 'Group under master' picker", () =
     // Group the FIRST cluster into the chosen master.
     fireEvent.click(screen.getAllByRole("button", { name: "Group into master" })[0]);
     await waitFor(() => {
-      expect(screen.getByText(/Grouped 2 campaigns into one master\./)).toBeInTheDocument();
+      expect(screen.getByText(/Grouped 2 UGC deals into one master\./)).toBeInTheDocument();
     });
 
     // The picker is back to "New standalone master" — the second cluster does
@@ -327,7 +327,7 @@ describe("AdminCampaignsTab — fuzzy-cluster 'Group under master' picker", () =
 
     // The color swatch and its label share ONE non-wrapping parent, so they can
     // never be split across rows.
-    const swatch = screen.getByLabelText("Default master campaign color");
+    const swatch = screen.getByLabelText("Default master UGC deal color");
     const group = swatch.parentElement!;
     expect(group.className).toMatch(/whitespace-nowrap/);
     expect(group.textContent).toContain("Default color");

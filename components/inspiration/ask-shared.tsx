@@ -32,7 +32,15 @@ import {
   cloneElement,
 } from "react";
 import type { ReactNode } from "react";
-import { Copy, Check, ArrowUpRight, AlertTriangle } from "lucide-react";
+import {
+  Copy,
+  Check,
+  ArrowUpRight,
+  AlertTriangle,
+  Search,
+  CalendarPlus,
+} from "lucide-react";
+import { MeaningIcon } from "@/components/ui/MeaningIcon";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import ReactMarkdown from "react-markdown";
 import type { Components } from "react-markdown";
@@ -40,6 +48,7 @@ import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
 import { CitationCard } from "./CitationCard";
 import type { AskCitation } from "@/lib/inspiration/ask";
+import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
 
 // Exported so AskPanelFullPage (the ChatGPT/Claude-style takeover rendered
 // when the console expands) can share these shapes and constants verbatim
@@ -56,6 +65,27 @@ export interface ChatTurn {
    * had researched those sources and concluded nothing.
    */
   failed?: boolean;
+  /**
+   * This answer came from the FAST help path (POST /api/help/chat), not from
+   * corpus research. Set so the panel can offer a one-click escalation under
+   * it: routing is a guess, and the documented tie-break is to guess FAST (see
+   * lib/agent/ripple-agent-route.ts), which is only honest if the expensive
+   * path is one click away when the guess was wrong.
+   */
+  helpRouted?: boolean;
+  /** The user question that produced a `helpRouted` answer, for escalation. */
+  sourceQuestion?: string;
+  /**
+   * The agent offered to add planner rows, and this is the server-held
+   * proposal's opaque id — stripped out of the answer text by
+   * `extractAskProposalMarker` (lib/inspiration/ask-intent.ts) at the moment
+   * the answer is read.
+   *
+   * ⚠️ AN ID, NEVER THE LIST. `AskProposalCard` fetches everything it renders
+   * from the read door; a turn that carried the rows would be a client that
+   * could change the rows.
+   */
+  proposalId?: string;
 }
 
 /** A single past ask as returned by GET /api/inspiration/ask. */
@@ -98,7 +128,7 @@ export interface HistoryItem {
  *    naming the same campaign.
  *  - A campaign/niche whose name is blank or whitespace-only is dropped
  *    before indexing (so it never shifts another entity's phrasing or
- *    produces "...for  right now?").
+ *    produces "...for right now?").
  *  - The name goes in WHOLE, however long. It used to be clamped to 40 chars
  *    with a trailing "…" *inside the sentence*, and `AskPanel` submitted that
  *    sentence verbatim — so clicking the chip literally asked the research
@@ -166,6 +196,110 @@ export function buildAskSuggestions({
   ].slice(0, ASK_SUGGESTIONS_CAP);
 }
 
+/**
+ * ═══ ACTION SUGGESTIONS — the pills that show the agent can WRITE ═══════════
+ *
+ * Every chip above is a QUESTION. The agent has been able to put rows in the
+ * creator's planner since #1431 (add + attach) and to take them out again
+ * since #1434 (remove + detach), and NONE of that was visible anywhere a
+ * creator looks. Owner: *"add pills for the agent actually writing to the post
+ * planner ... add seven videos to Phrasly that are from top trending videos
+ * for the study niche this week ... so creators kind of know how to use this
+ * agent"*.
+ *
+ * ⛳ THESE ARE DISCOVERY, NOT SYNTAX. The creator may type any wording; a pill
+ * is one worked example they can edit. Nothing here is a command grammar, and
+ * no pill exists to paper over a routing gap.
+ *
+ * ═══ WHAT MAY BE PROMISED, AND WHAT MAY NOT ════════════════════════════════
+ * The agent has exactly TWO write-shaped tools, and this list is bounded by
+ * their real arguments:
+ *
+ *   `propose_planner_rows`  (worker/inspiration-ask.ts) — add new rows, each
+ *      with a retrieved or pasted video attached as its reference. Takes a
+ *      campaign name and a per-day count, so QUANTITY and CAMPAIGN are real.
+ *      Niche and time window are real too: they steer RETRIEVAL before the
+ *      prompt is built.
+ *   `unplan_planner_rows`   — remove whole rows, or take the reference off a
+ *      row and keep the row.
+ *
+ * ⛔ THERE IS NO "ATTACH A REFERENCE TO A ROW I ALREADY HAVE" TOOL. Attaching
+ * only ever happens as part of ADDING. A pill offering to attach a video to an
+ * existing row would be a pill that always fails, so it is not written. The
+ * attach verb is surfaced inside the add sentence instead, which is the only
+ * place it is true.
+ *
+ * ⛔ NO PILL PROMISES A START DAY. Rows are scheduled from about an hour after
+ * the creator confirms, and the tool description tells the model not to promise
+ * otherwise.
+ *
+ * ═══ EVERY SENTENCE MUST ROUTE TO RESEARCH ═════════════════════════════════
+ * `classifyRippleAgentRoute` (lib/agent/ripple-agent-route.ts) sends anything
+ * without a positive research signal to the fast HELP path, which has NO TOOLS
+ * and would answer "add seven videos" with a description of how to add seven
+ * videos by hand. That is the exact failure this feature exists to close, so
+ * each sentence below carries a corpus noun ("trending", "viral", "videos") on
+ * purpose, and `__tests__/ask-action-suggestions.test.ts` asserts it.
+ *
+ * ═══ REAL DATA, OR NO NAME AT ALL ══════════════════════════════════════════
+ * The campaign and niche come from the SAME two fetches that feed the question
+ * chips (`AskPanel`: GET /api/campaigns, GET /api/inspiration/niches). A pill
+ * naming a campaign the creator does not have is worse than a pill naming
+ * none, so when the fetch is empty or still in flight each sentence falls back
+ * to wording that is true for everybody ("my planner", "my niche") rather than
+ * to an invented name.
+ */
+export type AskSuggestionKind = "ask" | "do";
+
+export interface AskSuggestion {
+  readonly text: string;
+  /** `"do"` writes to the planner (behind a confirm card); `"ask"` reads. */
+  readonly kind: AskSuggestionKind;
+}
+
+/** How many rows the add pill asks for. The owner's own example number. */
+const ACTION_ROW_COUNT = 7;
+
+export function buildAskActionSuggestions({
+  campaigns = [],
+  niches = [],
+}: {
+  campaigns?: readonly AskSuggestionEntity[];
+  niches?: readonly AskSuggestionEntity[];
+}): AskSuggestion[] {
+  const campaign = trimmedNames(campaigns)[0] ?? null;
+  const niche = trimmedNames(niches)[0] ?? null;
+
+  const target = campaign ?? "my planner";
+  const nicheClause = niche ? `${niche} ` : "";
+  const rowsOf = campaign ? `${campaign} planner rows` : "planner rows";
+
+  return [
+    // ADD — the owner's worked example: quantity, campaign, niche, window.
+    {
+      kind: "do",
+      text: `Add ${ACTION_ROW_COUNT} videos to ${target} from the top trending ${nicheClause}videos this week`,
+    },
+    // ADD + ATTACH — the only true way to say "attach a reference".
+    {
+      kind: "do",
+      text: `Plan a week of rows from the videos going viral in ${
+        niche ?? "my niche"
+      }, each with its reference attached`,
+    },
+    // DETACH — keep the row, drop the reference.
+    {
+      kind: "do",
+      text: `Take the reference videos off my upcoming ${rowsOf}`,
+    },
+    // REMOVE — whole rows, and only the ones nothing was filmed for.
+    {
+      kind: "do",
+      text: "Clear my empty planner rows that still have no videos on them",
+    },
+  ];
+}
+
 /** Format a date as a compact relative string (e.g. "3 min ago", "2 days ago"). */
 export function relativeTime(iso: string): string {
   const diff = Date.now() - new Date(iso).getTime();
@@ -200,10 +334,151 @@ export function AskSuggestionChip({
       type="button"
       title={question}
       onClick={() => onSelect(question)}
-      className="group inline-flex max-w-full items-center gap-1.5 rounded-full border border-themed px-3 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+      data-ask-suggestion=""
+      data-ask-suggestion-kind="ask"
+      className="group inline-flex max-w-full items-center gap-1.5 rounded-full border border-themed px-3 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
     >
-      <span className="min-w-0 truncate">{question}</span>
-      <ArrowUpRight className="h-3 w-3 shrink-0 text-themed-dim transition-colors group-hover:text-blue-500" />
+      <span data-ask-suggestion-text="" className="min-w-0 truncate">
+        {question}
+      </span>
+      <ArrowUpRight className="h-3 w-3 shrink-0 text-themed-dim transition-colors group-hover:text-[var(--color-primary)]" />
+    </button>
+  );
+}
+
+/**
+ * An ACTION chip — a pill that puts rows in, or takes rows out of, the
+ * creator's planner.
+ *
+ * ⛳ IT MUST NOT LOOK LIKE THE QUESTION PILLS, AND THE DIFFERENCE MUST SURVIVE
+ * GREYSCALE. Three signals carry it, none of them colour alone:
+ *   1. Shape — a rectangle at the button radius, next to full-radius pills.
+ *   2. A coloured icon TILE, through `MeaningIcon`. The meaning is `schedule`
+ *      because a planner row IS a queued post; the hue is never named here.
+ *   3. The sentence is printed WHOLE, on two lines if it needs them, because
+ *      a creator learning what the agent can do has to read the verb.
+ *
+ * Blue stays the ACTION accent and is not used here: the send button is the
+ * one filled blue element in this view.
+ *
+ * ⚠️ The chip SUBMITS `sentence` verbatim, same rule as `AskSuggestionChip` —
+ * campaign scoping matches the creator's real deal names against the question
+ * text, so a display-clamped string must never be the thing that is sent.
+ */
+export function AskActionChip({
+  sentence,
+  onSelect,
+}: {
+  sentence: string;
+  onSelect: (sentence: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      title={sentence}
+      onClick={() => onSelect(sentence)}
+      data-ask-suggestion=""
+      data-ask-suggestion-kind="do"
+      className="group flex w-full items-center gap-2.5 rounded-lg border border-themed surface-secondary px-2.5 py-2 text-left transition-colors hover:bg-themed-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+    >
+      <MeaningIcon
+        meaning="schedule"
+        icon={CalendarPlus}
+        tile
+        size={14}
+        tileSize={26}
+      />
+      <span
+        data-ask-suggestion-text=""
+        className="min-w-0 flex-1 text-xs leading-snug text-themed-muted transition-colors group-hover:text-themed"
+      >
+        {sentence}
+      </span>
+    </button>
+  );
+}
+
+/**
+ * The starter block: what the agent can DO, then what it can be ASKED.
+ *
+ * ⛳ IT LIVES IN THE EMPTY STATE, NOT ABOVE THE COMPOSER. That placement IS
+ * the layout fix. The chips used to be crammed into a strip between a large
+ * empty answer area and the composer, wrapping onto three ragged rows at
+ * 1440 and five at 390 (owner: *"looks cramped ... the container is smaller
+ * than it should be"*). The room they needed was already on the screen,
+ * directly above them, doing nothing. Nothing was loosened to fix it: the
+ * paddings, the type sizes and the pill geometry are unchanged, the block
+ * simply moved into the space it was starved next to.
+ *
+ * ACTIONS COME FIRST because they are the capability nobody knew existed. The
+ * questions were always discoverable; writing to the planner was not.
+ */
+export function AskStarters({
+  actions,
+  questions,
+  onSelect,
+}: {
+  actions: readonly AskSuggestion[];
+  questions: readonly string[];
+  onSelect: (sentence: string) => void;
+}) {
+  return (
+    <div className="w-full space-y-5">
+      {actions.length > 0 && (
+        <div className="space-y-2">
+          <p className="font-mono text-[10px] uppercase tracking-wider text-themed-dim">
+            Have it plan for you
+          </p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {actions.map((a) => (
+              <AskActionChip key={a.text} sentence={a.text} onSelect={onSelect} />
+            ))}
+          </div>
+          {/* Propose-then-confirm, said once. A creator has to know a pill is
+              safe to press before they will press one. */}
+          <p className="text-[11px] leading-relaxed text-themed-dim">
+            The agent shows you the rows first. Nothing changes until you press
+            Confirm.
+          </p>
+        </div>
+      )}
+
+      {questions.length > 0 && (
+        <div className="space-y-2">
+          <p className="font-mono text-[10px] uppercase tracking-wider text-themed-dim">
+            Or just ask
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {questions.map((q) => (
+              <AskSuggestionChip key={q} question={q} onSelect={onSelect} />
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * THE ESCALATION. Rendered under a `helpRouted` answer.
+ *
+ * Intent routing is a guess, and the tie-break is deliberately the FAST path
+ * (lib/agent/ripple-agent-route.ts) because a wrong fast answer costs a second
+ * while a wrong slow one costs minutes, money, and one of the hourly slots.
+ * That trade is only honest if the expensive path is one click away when the
+ * guess was wrong, which is this button. Hidden while a call is in flight, and
+ * for a creator with no research entitlement, so it is never a dead end.
+ */
+export function AskEscalateButton({ onEscalate }: { onEscalate: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onEscalate}
+      data-testid="ask-escalate"
+      className="inline-flex items-center gap-1.5 rounded-full border border-themed px-2.5 py-1 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+    >
+      <Search className="h-3 w-3 shrink-0" aria-hidden />
+      Research this in my niches instead
     </button>
   );
 }
@@ -223,7 +498,7 @@ export function formatAskElapsed(ms: number): string {
  * paid for and is still on its way. See lib/inspiration/ask-budgets.ts.
  */
 export const ASK_STILL_RUNNING_NOTICE =
-  "This is taking longer than usual, so we've stopped watching for it here. The research agent is still working — the answer will appear in History when it lands. No need to ask again.";
+  "This is taking longer than usual, so we've stopped watching for it here. The research agent is still working, and the answer will appear in History when it lands. No need to ask again.";
 
 /**
  * The honest wait state. Replaces a single static line ("Searching the trend
@@ -235,7 +510,24 @@ export const ASK_STILL_RUNNING_NOTICE =
  * Carries an elapsed clock and says the page can be left, because at these
  * runtimes (up to 18 min) leaving is the normal case, not the edge case.
  */
-export function AskWaitingBubble({ elapsedMs }: { elapsedMs: number }) {
+export function AskWaitingBubble({
+  elapsedMs,
+  linkOnly = false,
+}: {
+  elapsedMs: number;
+  /**
+   * The ask is LINK-ONLY: retrieval was skipped and the agent is reading the
+   * pasted video, not researching the corpus (see
+   * lib/agent/ripple-agent-route.ts#referencesSpecificVideos).
+   *
+   * The default copy is a LIE on that path in both halves — nothing is being
+   * "researched", and it does not take several minutes; a cached transcript
+   * comes back in seconds. Same reasoning that made this component replace
+   * "Searching the trend index…": the wait state has to describe the work
+   * actually happening.
+   */
+  linkOnly?: boolean;
+}) {
   return (
     <div className="flex justify-start">
       <div className="w-full max-w-[95%] space-y-1.5 rounded-2xl rounded-bl-sm surface-secondary px-4 py-3">
@@ -244,11 +536,11 @@ export function AskWaitingBubble({ elapsedMs }: { elapsedMs: number }) {
             variant="inline"
             hideLabel
             color="current"
-            label="Researching"
+            label={linkOnly ? "Reading" : "Researching"}
             size={16}
           />
           <span className="text-sm font-medium text-themed">
-            Researching your question…
+            {linkOnly ? "Reading the video you pasted…" : "Researching your question…"}
           </span>
           <span
             className="text-xs tabular-nums text-themed-dim"
@@ -258,8 +550,9 @@ export function AskWaitingBubble({ elapsedMs }: { elapsedMs: number }) {
           </span>
         </div>
         <p className="text-xs leading-relaxed text-themed-muted">
-          Deep research can take several minutes. You can leave this page — the
-          answer is saved to History either way.
+          {linkOnly
+            ? "Only the video you pasted is being read, so the trend corpus is not searched. A video we have not seen before has to be transcribed first, which takes a little longer."
+            : "Deep research can take several minutes. You can leave this page; the answer is saved to History either way."}
         </p>
       </div>
     </div>
@@ -273,7 +566,7 @@ export function AskWaitingBubble({ elapsedMs }: { elapsedMs: number }) {
  */
 export function AskFailureNotice({ text }: { text: string }) {
   return (
-    <div className="rounded-2xl rounded-bl-sm border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/[0.06] px-4 py-3">
+    <div className="rounded-2xl rounded-bl-sm border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[var(--color-danger)]/[0.06] px-4 py-3">
       <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-danger)]">
         <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
         Research failed
@@ -386,6 +679,7 @@ export function AnswerWithCitations({
   citations: AskCitation[];
 }) {
   const [flashIndex, setFlashIndex] = useState<number | null>(null);
+  const armTimeout = useUnmountSafeTimeout();
 
   // Map index → exists, used to decide which [N] markers are clickable.
   const indexSet = new Set(citations.map((c) => c.index));
@@ -396,8 +690,8 @@ export function AnswerWithCitations({
     el.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
     setFlashIndex(index);
     // Clear the flash after the highlight animation completes.
-    window.setTimeout(() => setFlashIndex(null), 900);
-  }, []);
+    armTimeout(() => setFlashIndex(null), 900);
+  }, [armTimeout]);
 
   return (
     <>
@@ -454,7 +748,7 @@ function splitCitations(
           key={`${keyPrefix}-c-${key++}`}
           type="button"
           onClick={() => onClick(idx)}
-          className="relative -top-[0.35em] ml-0.5 inline-flex h-3.5 min-w-[0.875rem] items-center justify-center rounded-full bg-blue-500/15 px-[3px] align-baseline text-[9px] font-semibold leading-none text-blue-600 transition-colors hover:bg-blue-500/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 dark:text-blue-400"
+          className="relative -top-[0.35em] ml-0.5 inline-flex h-3.5 min-w-[0.875rem] items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] px-[3px] align-baseline text-[9px] font-semibold leading-none text-[var(--link)] transition-colors hover:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
           aria-label={`Jump to source ${idx}`}
         >
           {idx}
@@ -590,7 +884,7 @@ function CodeBlockCopyButton({ text }: { text: string }) {
     <button
       type="button"
       onClick={handleClick}
-      className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full border border-themed surface-card px-2 py-0.5 text-[10px] font-medium text-themed-muted shadow-sm transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+      className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full border border-themed surface-card px-2 py-0.5 text-[10px] font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
     >
       {copied ? (
         <>
@@ -666,7 +960,7 @@ function citationComponents(
     ),
     em: ({ children }) => <em className="italic">{wrap(children, "em")}</em>,
     blockquote: ({ children }) => (
-      <blockquote className="mb-2 border-l-2 border-blue-500/40 pl-2.5 italic text-themed-muted last:mb-0 dark:border-blue-400/40">
+      <blockquote className="mb-2 border-l-2 border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] pl-2.5 italic text-themed-muted last:mb-0">
         {wrap(children, "bq")}
       </blockquote>
     ),
@@ -675,7 +969,7 @@ function citationComponents(
         href={href}
         target="_blank"
         rel="noopener noreferrer"
-        className="text-blue-600 underline underline-offset-2 hover:text-blue-500 dark:text-blue-400"
+        className="text-[var(--link)] underline underline-offset-2 hover:text-[var(--color-primary)]"
       >
         {children}
       </a>
@@ -685,7 +979,7 @@ function citationComponents(
       if (!match) {
         return (
           <code
-            className="rounded bg-black/[0.06] px-1 py-0.5 font-mono text-[0.85em] text-themed dark:bg-white/[0.08]"
+            className="rounded bg-[var(--surface-hover)] $1"
             {...props}
           >
             {children}

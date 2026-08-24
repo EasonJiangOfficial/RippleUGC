@@ -455,6 +455,6 @@ describe("AdminInspirationTab — provenance vs community tag", () => {
     renderTab();
     await openPopularCreatorsTab();
 
-    expect(within(row()).getByText(/Campaign:\s*Phrasly/)).toBeInTheDocument();
+    expect(within(row()).getByText(/UGC Deal:\s*Phrasly/)).toBeInTheDocument();
   });
 });

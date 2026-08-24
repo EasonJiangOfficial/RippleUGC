@@ -8,10 +8,10 @@
  * to reconnect on the accounts popup".
  *
  * ROOT CAUSE: the two halves of the card read DIFFERENT predicates. The footer
- * button went through `shouldShowReconnectButton` (`tokenExpired ||
- * needsProviderReconnect`); the badge branched on `account.tokenExpired`
- * alone. A provider-cutover account — healthy credential, retired provider —
- * satisfies the second and not the first, so it rendered both.
+ * button went through `shouldShowReconnectButton`, which carried a second
+ * clause the badge did not read, so one account could satisfy one half and
+ * not the other and render both states at once. Both halves now read
+ * `tokenExpired` and nothing else.
  *
  * THIS MUST BE A RENDER TEST. `reconnect-button.test.ts` already pins the
  * predicate itself and passed throughout, and says so in its own header: "what
@@ -53,8 +53,8 @@ vi.mock("@/lib/oauth-popup", () => ({
 
 import { AccountsContent } from "@/components/accounts/AccountsContent";
 
-/** The owner's card: healthy credential, stranded on the retired provider. */
-const CUTOVER_ACCOUNT = {
+/** The owner's card: an aggregator row with a dead credential. */
+const DEAD_ACCOUNT = {
   id: "ca_outstand",
   platform: "TIKTOK",
   username: "writingwitheason",
@@ -62,10 +62,9 @@ const CUTOVER_ACCOUNT = {
   campaignId: null,
   mediaCount: 201,
   followersCount: 0,
-  tokenExpired: false,
+  tokenExpired: true,
   tokenExpiresAt: null,
   tokenExpiresInDays: null,
-  needsProviderReconnect: true,
   createdAt: "2026-06-16T00:00:00.000Z",
 };
 
@@ -103,7 +102,7 @@ afterEach(() => {
 });
 
 describe("an account card never shows two contradictory states", () => {
-  beforeEach(() => installFetch([CUTOVER_ACCOUNT]));
+  beforeEach(() => installFetch([DEAD_ACCOUNT]));
 
   it("does NOT show Active next to a Reconnect button", async () => {
     render(<AccountsContent hideHeading />);
@@ -124,7 +123,9 @@ describe("an account card never shows two contradictory states", () => {
 describe("a healthy account is unchanged", () => {
   beforeEach(() =>
     installFetch([
-      { ...CUTOVER_ACCOUNT, provider: "OUTSTAND", needsProviderReconnect: false },
+      // A HEALTHY OUTSTAND row while POST_FOR_ME is the default provider.
+      // This is the #1396 regression: it must read Active, not Reconnect.
+      { ...DEAD_ACCOUNT, provider: "OUTSTAND", tokenExpired: false },
     ]),
   );
 
@@ -141,11 +142,10 @@ describe("a genuinely expired credential still reads as expired", () => {
   beforeEach(() =>
     installFetch([
       {
-        ...CUTOVER_ACCOUNT,
+        ...DEAD_ACCOUNT,
         provider: "YOUTUBE_DIRECT",
         platform: "YOUTUBE",
         tokenExpired: true,
-        needsProviderReconnect: false,
       },
     ]),
   );

@@ -101,6 +101,7 @@ describe("metaDirectProvider", () => {
     expect(metaDirectProvider.supportsPlatform("INSTAGRAM")).toBe(true);
     expect(metaDirectProvider.supportsPlatform("TIKTOK")).toBe(false);
     expect(metaDirectProvider.supportsPlatform("YOUTUBE")).toBe(false);
+    expect(metaDirectProvider.supportsPlatform("FACEBOOK")).toBe(false);
   });
 
   it("buildAuthRedirectUrl returns instagram.com authorize URL with required scopes", async () => {

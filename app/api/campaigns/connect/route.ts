@@ -53,7 +53,7 @@ export async function POST(req: NextRequest) {
   });
   if (!isCreatorCapable(me)) {
     return NextResponse.json(
-      { error: "Only creator accounts can join a brand campaign." },
+      { error: "Only creator accounts can join a brand UGC deal." },
       { status: 403 }
     );
   }
@@ -129,7 +129,7 @@ export async function POST(req: NextRequest) {
 
   if (result.status === "linked") {
     return NextResponse.json({
-      message: `Campaign "${campaign.name}" linked to ${brandName}`,
+      message: `UGC Deal "${campaign.name}" linked to ${brandName}`,
       campaign: serialized,
       redirectTo,
     });

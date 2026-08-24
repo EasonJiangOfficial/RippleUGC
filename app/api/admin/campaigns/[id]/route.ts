@@ -134,7 +134,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
     },
   });
   if (!campaign) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
   const isMaster =
@@ -240,7 +240,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     },
   });
   if (!campaign) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
   if (data.nicheId) {
@@ -352,7 +352,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     });
     if (dup) {
       return NextResponse.json(
-        { error: "A campaign with that name already exists" },
+        { error: "A UGC deal with that name already exists" },
         { status: 409 },
       );
     }
@@ -534,7 +534,7 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   });
   if (!campaign) {
     return NextResponse.json(
-      { error: "Campaign not found (or already archived)" },
+      { error: "UGC Deal not found (or already archived)" },
       { status: 404 },
     );
   }

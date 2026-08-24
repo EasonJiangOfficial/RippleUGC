@@ -144,7 +144,7 @@ export function ChannelMappingTable({
       <div className="rounded-xl border border-themed overflow-hidden">
         <table className="w-full text-sm">
           <thead>
-            <tr className="border-b border-themed bg-black/[0.02] dark:bg-white/[0.03]">
+            <tr className="border-b border-themed bg-[var(--surface-hover)]">
               <th className="text-left font-medium text-themed-muted px-4 py-2.5">
                 Creator
               </th>

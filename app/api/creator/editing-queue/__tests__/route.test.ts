@@ -4,10 +4,14 @@
  *
  * `resolveEditingState` is NOT mocked — the real function decides, so a fork of
  * `lib/posts/editor-hold.ts`'s meaning of "held" fails here rather than making
- * the page lie. Visibility now comes from `resolveEditingPageAccess` (the org
- * rule) and is deliberately WIDER than `resolveSendClipsAccess` (the send
- * rule); both are reported separately so the page can offer the ask instead of
- * a hand-off the server would refuse.
+ * the page lie.
+ *
+ * Visibility comes from `resolveEditingPageAccess`. ⚠️ As of 2026-08-21 that is
+ * NO LONGER "wider than the send rule": both now require an assigned editor
+ * (owner: *"… and also dont see the editing page"*). They still differ, and are
+ * still reported separately, on ONE thing — an editing job already in flight
+ * keeps the PAGE open after the assignment is removed, so a held post is not
+ * stranded, while every SEND affordance stays gone.
  *
  * The route reads the ACTING creator (view-as aware), not the raw session, so
  * the page and its data agree about whose queue is on screen.
@@ -52,6 +56,7 @@ const post = (over: Record<string, unknown>) => ({
   id: "p",
   description: "A post",
   scheduledAt: new Date("2026-09-01T10:00:00Z"),
+  status: "SCHEDULED",
   creativePhase: "EDITING",
   videoId: "raw",
   editedVideoId: null,
@@ -63,6 +68,13 @@ const post = (over: Record<string, unknown>) => ({
   editedVideo: null,
   editRevisionCount: 0,
   _count: { editAssets: 0 },
+  // The jobs-list columns. Present on every fixture because they are present
+  // on every real read: a fixture that omits a selected relation is the reason
+  // this file stopped modelling the query it is meant to pin.
+  editClaimDueAt: null,
+  editDeliveryDueAt: null,
+  editAssets: [],
+  editBreaks: [],
   ...over,
 });
 
@@ -96,6 +108,31 @@ const byState = (body: { rows: { id: string; state: string }[] }, state: string)
   ids(body.rows.filter((r) => r.state === state));
 
 describe("GET /api/creator/editing-queue", () => {
+  /**
+   * Owner, 2026-08-20: *"there should only be editing jobs showing ... not past
+   * videos that were psoted that werent using any editors"*. The prefilter is a
+   * deliberate SUPERSET, so this is the level the narrowing has to hold at.
+   */
+  it("drops a posted video no editor ever touched, and keeps the real jobs", async () => {
+    mockPostFindMany.mockResolvedValue([
+      // Dragged into the planner's Editing column, nobody asked, already live.
+      post({ id: "self", status: "PUBLISHED" }),
+      // Spare clips in the tray on a post that already went out.
+      post({
+        id: "clips",
+        status: "PUBLISHED",
+        creativePhase: "FILMING",
+        _count: { editAssets: 4 },
+      }),
+      post({ id: "out" }),
+      post({ id: "kept", status: "PUBLISHED", videoId: "cut", editedVideoId: "cut" }),
+    ]);
+    const res = await GET();
+    const body = (await res.json()) as { rows: Array<{ id: string; state: string }> };
+    expect(body.rows.map((r) => r.id)).toEqual(["out", "kept"]);
+    expect(body.rows.map((r) => r.state)).toEqual(["AWAITING_EDITOR", "IN_USE"]);
+  });
+
   it("403s a non-creator", async () => {
     mockUserFindUnique.mockResolvedValue({ role: "BRAND", isCreatorEnabled: false });
     expect((await GET()).status).toBe(403);

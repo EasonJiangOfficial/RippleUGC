@@ -94,6 +94,7 @@ export const CREATOR_EDITING_STATES = [
   "REVISING",
   "DELIVERED",
   "IN_USE",
+  "EDITOR_FINISHED",
 ] as const;
 
 export type CreatorEditingState = (typeof CREATOR_EDITING_STATES)[number];
@@ -106,34 +107,153 @@ export interface EditingStateRow {
   readonly editorState?: string | null;
   readonly videoId?: string | null;
   readonly editedVideoId?: string | null;
+  readonly editorDeliveredAt?: string | Date | null;
   readonly editRevisionCount?: number | null;
+  /** `ScheduledPost.status`. Decides whether an ask is still open. */
+  readonly status?: string | null;
 }
 
 /**
- * The one derivation. `null` means "this row is not part of the editor round
- * trip at all" — the caller drops it rather than inventing a sixth state.
+ * Statuses that mean the post already ran its course. An ask can still be
+ * OPEN on a SCHEDULED, PENDING_APPROVAL, PUBLISHING or REJECTED row (the
+ * first three publish later, the last is re-submitted), so only these four
+ * settle it.
+ */
+const SETTLED_STATUSES: ReadonlySet<string> = new Set([
+  "PUBLISHED",
+  "PARTIALLY_PUBLISHED",
+  "CANCELLED",
+  "FAILED",
+]);
+
+/**
+ * Did the editor round trip actually leave a mark on this row.
+ *
+ * Every column read here is written ONLY by the editor: `editorState` by
+ * `planEditorTransition` (lib/editor/workflow.ts), `editorDeliveredAt` by the
+ * delivery route, and `editRevisionCount` by REQUEST_REVISION, which is only
+ * reachable once an editor has finished a round. `creativePhase` is
+ * deliberately NOT in this list. See `resolveEditingState`.
+ */
+function editorTouched(row: EditingStateRow): boolean {
+  return (
+    Boolean(row.editorDeliveredAt) ||
+    ((row.editorState ?? "NOT_STARTED") !== "NOT_STARTED") ||
+    (row.editRevisionCount ?? 0) > 0
+  );
+}
+
+/**
+ * The one derivation. `null` means "this row is not, and never was, an editing
+ * job" — the caller drops it rather than inventing a sixth state.
  *
  * Order matters. A delivered cut is checked BEFORE the phase, because the
  * editor's Finish leaves the row in FEEDBACK while `videoId` is still the raw
  * footage, and that row is HELD (lib/posts/editor-hold.ts `hasUnacceptedEdit`,
  * whose exact condition the first branch restates). Filing it under "waiting"
  * would hide the only thing on this page the creator has to act on.
+ *
+ * ⚠️ `creativePhase === "EDITING"` IS NOT, BY ITSELF, EVIDENCE OF AN EDITOR.
+ * Owner, 2026-08-20: *"there should only be editing jobs showing ... not past
+ * videos that were posted that werent using any editors"*. `creativePhase` is
+ * the planner's free-form grouping column: `lib/planner/creative-phase.ts` says
+ * in as many words that "users freely move posts between phases via the planner
+ * dropdown - there is NO transition matrix; any phase can move to any other
+ * phase", and the PATCH accepts a phase-only change even on a PUBLISHED row.
+ * So a creator who cuts their own video and drags the row into their Editing
+ * column, or who drops spare clips into the tray that
+ * `components/posts/RawClipsArea.tsx` renders on EVERY post, was filling this
+ * page with videos no editor ever saw.
+ *
+ * The narrowing is one word: an OPEN ask. Both soft signals (the phase, and
+ * staged clips) only mean something while the post can still publish, so on a
+ * settled post they are ignored unless the editor really did touch the row.
+ * The hard signals — a delivered cut, a delivery stamp, a non-default
+ * `editorState`, a revision round — are never ignored, because a job that WAS
+ * real stays real after the post goes live. That is what keeps the Done tab
+ * populated instead of emptying itself the moment a post publishes.
+ *
+ * ⚠️ It does NOT narrow "out at the editor". `lib/editor/videos.ts` keys the
+ * editor's own dashboard on `creativePhase: "EDITING"` and nothing else, so
+ * every row this still admits is a row an editor is really looking at. Dropping
+ * live phase-EDITING rows would make the two pages disagree about the same job.
  */
 export function resolveEditingState(
   row: EditingStateRow,
 ): CreatorEditingState | null {
   const edited = row.editedVideoId ?? null;
   if (edited) return row.videoId === edited ? "IN_USE" : "DELIVERED";
-  if (row.creativePhase !== "EDITING") {
-    // Clips are staged on the post but it has not gone anywhere. Without this
-    // the material a creator dropped in would be invisible until they pressed
-    // send, and a withdrawal would make a post vanish off the page entirely.
-    const staged =
-      row.creativePhase === "NOT_STARTED" || row.creativePhase === "FILMING";
-    return staged && (row.editAssetCount ?? 0) > 0 ? "READY_TO_SEND" : null;
+  const open = !SETTLED_STATUSES.has(row.status ?? "");
+  if (row.creativePhase === "EDITING") {
+    if (!open && !editorTouched(row)) return null;
+    if (row.editorState === "IN_PROGRESS") return "EDITOR_WORKING";
+    return (row.editRevisionCount ?? 0) > 0 ? "REVISING" : "AWAITING_EDITOR";
   }
-  if (row.editorState === "IN_PROGRESS") return "EDITOR_WORKING";
-  return (row.editRevisionCount ?? 0) > 0 ? "REVISING" : "AWAITING_EDITOR";
+  // Clips are staged on the post but it has not gone anywhere. Without this
+  // the material a creator dropped in would be invisible until they pressed
+  // send, and a withdrawal would make a post vanish off the page entirely.
+  const staged =
+    row.creativePhase === "NOT_STARTED" || row.creativePhase === "FILMING";
+  if (open && staged && (row.editAssetCount ?? 0) > 0) return "READY_TO_SEND";
+
+  /**
+   * LAST, and strictly additive: every row reaching here would otherwise be
+   * dropped. An editor really worked this row (`editorTouched` — hard signals
+   * only) but the creator has since moved `creativePhase` on, which is what
+   * FINISH itself does (EDITING -> FEEDBACK, lib/editor/workflow.ts) and what
+   * publishing does again (-> POSTED). Without this branch the Done tab was
+   * empty on real data while 28 of the owner's own published posts had an
+   * editor's `editorState: "DONE"`, `editedByUserId` and `editStartedAt` on
+   * them — the pre-`editedVideoId` flow wrote the finished cut straight to
+   * `videoId`, so nothing here is null-able back into `IN_USE`.
+   *
+   * ⚠️ It must stay BELOW the READY_TO_SEND branch. REQUEST_REVISION resets
+   * `editorState` to NOT_STARTED but LEAVES `editRevisionCount` bumped
+   * (lib/footage/workflow.ts), so a re-staged post is `editorTouched` and would
+   * otherwise be filed as finished while the creator is still loading clips.
+   */
+  if (editorTouched(row)) {
+    return row.editorState === "IN_PROGRESS"
+      ? "EDITOR_WORKING"
+      : "EDITOR_FINISHED";
+  }
+  return null;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE TWO TABS
+// ═══════════════════════════════════════════════════════════════════════════
+
+export const EDITING_TABS = ["IN_PROGRESS", "DONE"] as const;
+export type EditingTab = (typeof EDITING_TABS)[number];
+
+export const EDITING_TAB_LABEL: Record<EditingTab, string> = {
+  IN_PROGRESS: "In progress",
+  DONE: "Done",
+};
+
+/**
+ * Owner, 2026-08-20: *"there should be a tab for in progress jobs vs done
+ * jobs"*. The boundary is the PUBLISH HOLD, not a fresh opinion about what
+ * "done" feels like.
+ *
+ * `IN_USE` is the single state where `videoId === editedVideoId`, and that is
+ * exactly the condition that releases `hasUnacceptedEdit`
+ * (lib/posts/editor-hold.ts). Every other state is either still held by
+ * `editorHoldReason` or has not been sent yet, so somebody still owes
+ * something: the editor owes a cut, or the creator owes a choice. `DELIVERED`
+ * therefore stays under In progress even though the editor has finished, which
+ * is right — the post will not publish until the creator picks a video.
+ *
+ * Derived from the ONE state vocabulary above, so a tab can never disagree with
+ * the label printed on the block inside it.
+ */
+export function editingTab(state: CreatorEditingState): EditingTab {
+  // `EDITOR_FINISHED` joins it: the editor finished and the creator has moved
+  // the post on, so the round trip is over and nobody owes anything either way.
+  return state === "IN_USE" || state === "EDITOR_FINISHED"
+    ? "DONE"
+    : "IN_PROGRESS";
 }
 
 export interface CreatorEditingStateMeta {
@@ -142,6 +262,13 @@ export interface CreatorEditingStateMeta {
    * A token-based Tailwind text colour, never a raw hue — the same convention
    * V2's `CREATOR_REQUEST_STATE_META` used (one pigment plus ok/warn), so a
    * status reads in both themes instead of vanishing in one.
+   *
+   * ⚠️ NEVER --color-primary. Spec §6 (docs/design/RIPPLE-LINEAR-SPEC.md)
+   * reserves the blue for the ONE action per view plus nav/focus/selected, and
+   * "Editor working" used to take it — so the marker on a row the creator
+   * cannot act on was the same colour as the button on the row they can.
+   * A neutral state gets the neutral ladder; the semantic trio carries the
+   * rest.
    */
   readonly tone: string;
   /** TRUE when this state is the CREATOR's move, not the editor's. */
@@ -164,7 +291,10 @@ export const CREATOR_EDITING_STATE_META: Record<
   },
   EDITOR_WORKING: {
     label: "Editor working",
-    tone: "text-[var(--color-primary)]",
+    // A step up the neutral ladder from the two muted states above, so
+    // "someone is on it" still reads stronger than "queued" without spending
+    // the accent on a row that needs nothing from the creator.
+    tone: "text-themed-body",
     needsYou: false,
   },
   REVISING: {
@@ -179,6 +309,11 @@ export const CREATOR_EDITING_STATE_META: Record<
   },
   IN_USE: {
     label: "On the post",
+    tone: "text-[var(--color-success)]",
+    needsYou: false,
+  },
+  EDITOR_FINISHED: {
+    label: "Editing finished",
     tone: "text-[var(--color-success)]",
     needsYou: false,
   },
@@ -229,6 +364,12 @@ export function stateNote(
     }
     case "IN_USE":
       return "The edited cut is the video this post publishes.";
+    case "EDITOR_FINISHED":
+      // No clock and no claim about WHICH video is on the post: this row is
+      // here because the editor finished, not because a cut was matched to
+      // `videoId`, and saying more than that would be the dishonest status
+      // display the rest of this file refuses to ship.
+      return `${who} finished editing this one.`;
   }
 }
 

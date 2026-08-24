@@ -6,9 +6,8 @@ import { Prisma } from "@prisma/client";
  * never interleave into a stale cross-org membership or deadlock each other.
  *
  * The parties that MUST take this lock (all keyed on the SAME creator user id):
- *  - the ultra brand-REASSIGN tx (app/api/admin/ultra/creators/[id]/brand/route.ts):
- *    detach every departing membership, flip User.brandId, upsert the new
- *    membership;
+ *  - any cross-org brand-REASSIGN tx: detach every departing membership, flip
+ *    User.brandId, upsert the new membership;
  *  - the account-DELETE tx (lib/user-delete.ts): force-decline the creator's open
  *    community apps, then delete the User (cascading its BrandMembership rows).
  *

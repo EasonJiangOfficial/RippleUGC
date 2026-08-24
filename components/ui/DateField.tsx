@@ -13,7 +13,7 @@
  * there is no UTC off-by-one: the day the user clicks is the day stored.
  */
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
-import { toDateTimeValue, fromDateTimeValue } from "@/lib/date-only";
+import { toDateTimeValue, toDateInputValue } from "@/lib/date-only";
 
 // Re-export so callers get the field + the "today" helper from one import.
 export { todayLocalISODate } from "@/lib/date-only";
@@ -28,6 +28,13 @@ interface DateFieldProps {
   readonly placeholder?: string;
   /** To-dos can be backdated/overdue, so past days are selectable by default. */
   readonly allowPast?: boolean;
+  readonly disabled?: boolean;
+  /** Earliest selectable day, `YYYY-MM-DD`. */
+  readonly min?: string;
+  /** Latest selectable day, `YYYY-MM-DD`. */
+  readonly max?: string;
+  /** Accessible name for the trigger button. */
+  readonly ariaLabel?: string;
 }
 
 export function DateField({
@@ -37,13 +44,21 @@ export function DateField({
   size,
   placeholder = "Pick a date",
   allowPast = true,
+  disabled,
+  min,
+  max,
+  ariaLabel,
 }: DateFieldProps) {
   return (
     <DateTimePicker
       value={toDateTimeValue(value)}
-      onChange={(v) => onChange(fromDateTimeValue(v))}
+      onChange={(v) => onChange(toDateInputValue(v))}
       dateOnly
       allowPast={allowPast}
+      min={toDateTimeValue(min ?? "") || undefined}
+      max={toDateTimeValue(max ?? "") || undefined}
+      disabled={disabled}
+      triggerAriaLabel={ariaLabel}
       className={className}
       size={size}
       placeholder={placeholder}

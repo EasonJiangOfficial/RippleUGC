@@ -183,7 +183,7 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
             setBoundElsewhere((prev) => ({
               ...prev,
               [platform]: {
-                campaignName: be.campaignName ?? "another campaign",
+                campaignName: be.campaignName ?? "another UGC deal",
                 reason: be.reason ?? "bound_elsewhere",
               },
             }));
@@ -254,7 +254,7 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
           setBoundElsewhere((prev) => ({
             ...prev,
             [platform]: {
-              campaignName: seeded.campaignName ?? "another campaign",
+              campaignName: seeded.campaignName ?? "another UGC deal",
               reason: seeded.reason ?? "bound_elsewhere",
             },
           }));
@@ -426,7 +426,7 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
             ))}
             {linked.length === 0 && !busy && !boundHere && (
               <p className="text-sm text-themed-dim">
-                Posts in this campaign publish to the accounts you connect.
+                Posts in this UGC deal publish to the accounts you connect.
               </p>
             )}
             {!busy && boundHere && (
@@ -464,7 +464,7 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
         icon={Share2}
         kicker="Step 5"
         title="Connect your accounts"
-        sub="Link the Instagram and TikTok accounts this campaign posts to. Use warmed-up accounts — you can always add more later from the Accounts page."
+        sub="Link the Instagram and TikTok accounts this UGC deal posts to. Use warmed-up accounts — you can always add more later from the Accounts page."
       />
 
       {requiredPlatforms.length > 0 && (
@@ -473,7 +473,7 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
           className="mb-4 rounded-xl border border-themed bg-themed-hover px-4 py-3 text-sm"
         >
           <p className="text-themed-muted">
-            This campaign requires posting to:{" "}
+            This UGC deal requires posting to:{" "}
             <span className="font-medium text-themed">
               {requiredPlatforms
                 .map(

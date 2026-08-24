@@ -25,6 +25,15 @@
  *      ALL seats. This is the ONLY set of students the session may read or
  *      mutate.
  *
+ * ═══ THE ONBOARDING GATE (2026-08-20) ══════════════════════════════════════
+ * `EditorProfile` is the self-serve editor identity record. It is BRAND NEW, so
+ * EVERY editor working today has NO ROW: they were all seated by `TeamInvite`,
+ * long before the table existed. The gate is therefore written so that an
+ * ABSENT PROFILE IS ALWAYS ALLOWED — see {@link editorOnboardingBlocks}. A gate
+ * written `if (!profile?.onboardingCompletedAt) block` would lock out every
+ * existing editor the moment it deployed. This is the ONE place the gate is
+ * enforced; do not restate the predicate anywhere else.
+ *
  * MONEY-SAFETY / TENANCY: the union is built from a PER-SEAT `OR`, never from a
  * flat `brandId: { in: brandIds }`. Each disjunct keeps the original DOUBLE
  * scope intact — the assignment is in org X AND the student is still a
@@ -38,10 +47,12 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { resolveEffectiveSession } from "@/lib/admin/effective-user";
+import { resolveActingUserId } from "@/lib/community/acting-user";
 import {
   EDITOR_STAFF_ROLES,
   HEAD_EDITOR_TEAM_ROLE,
 } from "@/lib/editor/session";
+import { resolveLivePreviewRole } from "@/lib/org/preview-role-session";
 
 export interface EditorSessionSuccess {
   userId: string;
@@ -102,17 +113,67 @@ function editorError(status: 401 | 403, message: string): EditorSessionError {
   };
 }
 
+/** Kept local so this module (the gate) does not import the writer module. */
+const EDITOR_PROFILE_APPROVED = "APPROVED";
+
+/** The `EditorProfile` columns the onboarding gate reads. */
+export interface EditorOnboardingProfile {
+  status: string;
+  onboardingCompletedAt: Date | null;
+}
+
+/**
+ * THE ONBOARDING GATE, AS ONE PREDICATE. Blocks ONLY an editor who
+ *
+ *   (a) HAS an `EditorProfile` row, AND
+ *   (b) whose application was `APPROVED`, AND
+ *   (c) who has not finished onboarding (`onboardingCompletedAt === null`).
+ *
+ * ⚠️ `null` — NO PROFILE — IS ALWAYS ALLOWED, AND THAT IS THE WHOLE POINT.
+ * Every editor seated before this table existed (all of them, by `TeamInvite`)
+ * has no row. "No row" means "seated the old way", never "has not onboarded".
+ * Inverting this one branch is how the feature locks out the entire existing
+ * editor roster on deploy.
+ *
+ * A PENDING / REJECTED / REVOKED profile is also allowed through: an existing
+ * editor who fills in the self-serve form does not lose the seat they already
+ * hold. Access is removed by removing the SEAT, never by this predicate.
+ */
+export function editorOnboardingBlocks(
+  profile: EditorOnboardingProfile | null | undefined,
+): boolean {
+  if (!profile) return false;
+  return (
+    profile.status === EDITOR_PROFILE_APPROVED &&
+    profile.onboardingCompletedAt === null
+  );
+}
+
+export interface RequireEditorOptions {
+  /**
+   * Skip the onboarding gate. Set ONLY by the onboarding surface itself
+   * (`/api/editor/onboarding`) — without it the gate would 403 the very route
+   * an editor has to call to clear the gate.
+   */
+  allowIncompleteOnboarding?: boolean;
+}
+
 /**
  * Resolve the acting editor + their org + assigned students from the session.
  *
  * - Unauthenticated → 401.
  * - Authenticated but no EDITOR team membership → 403.
+ * - An APPROVED applicant who has not finished onboarding → 403 (see
+ *   {@link editorOnboardingBlocks}). An editor with NO profile is never
+ *   blocked here.
  * - Otherwise → success with EVERY seat in `brandIds`, the primary seat in
  *   `brandId`, and the union of assigned students in `creatorUserIds`.
  *
  * Fail-closed: a transient DB error resolving the membership surfaces as 403.
  */
-export async function requireEditor(): Promise<EditorSessionResult> {
+export async function requireEditor(
+  options?: RequireEditorOptions,
+): Promise<EditorSessionResult> {
   const realSession = await getServerSession(authOptions);
   if (!realSession?.user) {
     return editorError(401, "Unauthorized");
@@ -121,16 +182,100 @@ export async function requireEditor(): Promise<EditorSessionResult> {
   const { session } = await resolveEffectiveSession(realSession);
 
   const user = session.user as { id?: string };
-  const userId = user.id;
-  if (!userId) {
+  const sessionUserId = user.id;
+  if (!sessionUserId) {
     return editorError(401, "Unauthorized");
+  }
+
+  // ── Read-only "View as" (rc_impersonate): act as the PREVIEWED MEMBER ──────
+  // A leader previewing one of their own members sees that member's editing
+  // workspace — the gap Jomar reported ("cant see editor side for student",
+  // 2026-08-23). Resolved by swapping the acting id and FENCING every seat to
+  // the ONE org the preview is bound to (`acting.scopeOrgId`, === the org the
+  // live session proved it controls). The fence lands on the seat query below,
+  // so `brandIds`, `headEditorBrandIds` and the per-seat student union all
+  // inherit it — there is no second place to forget it.
+  //
+  // Strictly NARROWER than the member's own session, never wider: their seats
+  // in any OTHER org are dropped, a member with no editor seat in the bound org
+  // still 403s, and the middleware non-GET wall keeps the surface read-only.
+  // It never gives the LEADER an editor identity — `userId` becomes the
+  // member's, so every downstream `editorUserId` scope is the member's.
+  //
+  // Distinct from the rc_preview_role branch below: that previews one of the
+  // owner's own SEATS; this previews a member the leader is already viewing as.
+  const acting = await resolveActingUserId(sessionUserId);
+  const viewingAsMember =
+    acting.impersonating && acting.scopeOrgId !== null
+      ? { userId: acting.actingUserId as string, orgId: acting.scopeOrgId as string }
+      : null;
+  const userId = viewingAsMember?.userId ?? sessionUserId;
+  const seatOrgFence = viewingAsMember?.orgId ?? null;
+
+  // ── "Preview as a team-member role": the owner sees THIS seat's workspace ──
+  // An org owner who started a preview of an EDITOR/HEAD_EDITOR seat acts as
+  // that seat here, read-only (the middleware non-GET wall blocks every write
+  // while the cookie is present). Resolved BEFORE the caller's own seats so an
+  // owner who ALSO holds an editor seat somewhere sees the PREVIEWED editor,
+  // not themselves.
+  //
+  // ⚠️ SINGLE-ORG ON PURPOSE. The normal path is deliberately MULTI-SEAT: a real
+  // editor's `brandIds` is every org they staff, and `creatorUserIds` is the
+  // union across all of them. A preview must NOT inherit that. Org A's owner may
+  // see only org A's work, so `brandIds` is exactly `[preview.orgId]` and the
+  // assignment query keeps the same per-seat DOUBLE scope against that one org.
+  // Widening this to the target's other seats is a cross-tenant leak.
+  // Keyed on the SESSION user: rc_preview_role is the owner's own preview of
+  // one of their seats and is unrelated to whom they are viewing as.
+  const preview = viewingAsMember
+    ? null
+    : await resolveLivePreviewRole(sessionUserId, EDITOR_STAFF_ROLES);
+  if (preview) {
+    const previewSeatOrg = await prisma.user
+      .findUnique({
+        where: { id: preview.orgId },
+        select: { isPlatformOrg: true },
+      })
+      .catch(() => null);
+
+    const previewAssignments = await prisma.editorAssignment
+      .findMany({
+        where: {
+          editorUserId: preview.targetUserId,
+          brandId: preview.orgId,
+          creator: { creatorMemberships: { some: { brandId: preview.orgId } } },
+        },
+        select: { creatorUserId: true },
+        orderBy: { createdAt: "asc" },
+      })
+      .catch(() => [] as { creatorUserId: string }[]);
+
+    const previewIsHead = preview.role === HEAD_EDITOR_TEAM_ROLE;
+    return {
+      userId: preview.targetUserId,
+      brandId: preview.orgId,
+      brandIds: [preview.orgId],
+      headEditorBrandIds: previewIsHead ? [preview.orgId] : [],
+      creatorUserIds: [
+        ...new Set(previewAssignments.map((a) => a.creatorUserId)),
+      ],
+      isHeadEditor: previewIsHead,
+      hasOrgRelationship: previewSeatOrg?.isPlatformOrg === false,
+      error: null,
+    };
   }
 
   // EVERY editor seat, oldest first. One query — the seats drive both the
   // primary-org pick and the multi-seat student union below.
   const seats = await prisma.brandTeamMember
     .findMany({
-      where: { userId, role: { in: [...EDITOR_STAFF_ROLES] } },
+      where: {
+        userId,
+        role: { in: [...EDITOR_STAFF_ROLES] },
+        // CROSS-ORG BOUNDARY for a "View as" preview. Null otherwise, so a
+        // real editor's own multi-seat resolution is byte-identical.
+        ...(seatOrgFence ? { brandId: seatOrgFence } : {}),
+      },
       orderBy: [{ invitedAt: "asc" }, { id: "asc" }],
       select: {
         brandId: true,
@@ -144,6 +289,28 @@ export async function requireEditor(): Promise<EditorSessionResult> {
   // but they must stay distinguishable from an empty-but-valid seat list.
   if (!seats || seats.length === 0) {
     return editorError(403, "Editor access required");
+  }
+
+  // ── THE ONBOARDING GATE ─────────────────────────────────────────────────
+  // Fail OPEN, deliberately, and NOT for the usual reasons. An unreadable
+  // profile is indistinguishable from an ABSENT one, and absent means "seated
+  // by TeamInvite before this table existed" — i.e. every editor working
+  // today. Failing closed on a transient read error would 403 the entire
+  // roster during a blip. The try/catch (rather than `.catch`) also covers a
+  // client that predates the model.
+  if (!options?.allowIncompleteOnboarding) {
+    let profile: EditorOnboardingProfile | null = null;
+    try {
+      profile = await prisma.editorProfile.findUnique({
+        where: { userId },
+        select: { status: true, onboardingCompletedAt: true },
+      });
+    } catch {
+      profile = null;
+    }
+    if (editorOnboardingBlocks(profile)) {
+      return editorError(403, "Finish your editor onboarding first");
+    }
   }
 
   // A real org seat beats the Ripple platform seat, regardless of age — the

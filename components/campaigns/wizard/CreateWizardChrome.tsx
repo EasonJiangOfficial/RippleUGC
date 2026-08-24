@@ -26,8 +26,11 @@ import {
 
 function ProgressRail({ current }: { readonly current: number }) {
   return (
+    // Hidden below `sm`: the rail plus the "N/6 · Label" chip do not both fit
+    // in a 390px bar, and the chip was the half that got clipped. The chip
+    // carries the same progress in words, so the rail is the one to drop.
     <div
-      className="flex items-center gap-2"
+      className="hidden sm:flex items-center gap-2"
       aria-label={`Step ${current} of ${TOTAL_CREATE_STEPS}`}
     >
       {CREATE_WIZARD_STEPS.map((s, i) => {
@@ -40,16 +43,16 @@ function ProgressRail({ current }: { readonly current: number }) {
               layout
               className={cn(
                 "h-2.5 rounded-full transition-colors duration-300",
-                done && "w-2.5 bg-blue-500",
-                active && "w-7 bg-blue-500",
-                !done && !active && "w-2.5 bg-black/15 dark:bg-white/20",
+                done && "w-2.5 bg-[var(--color-primary)]",
+                active && "w-7 bg-[var(--color-primary)]",
+                !done && !active && "w-2.5 bg-[var(--border-strong)]",
               )}
             />
             {i < TOTAL_CREATE_STEPS - 1 && (
               <div
                 className={cn(
                   "h-0.5 w-3 sm:w-5 rounded-full transition-colors duration-300",
-                  done ? "bg-blue-500/60" : "bg-black/10 dark:bg-white/10",
+                  done ? "bg-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]" : "bg-[var(--surface-hover)]",
                 )}
               />
             )}
@@ -76,14 +79,14 @@ export function CreateWizardShell({
 }: CreateWizardShellProps) {
   const label = CREATE_WIZARD_STEPS[step - 1]?.label ?? "";
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-[var(--background)] flex flex-col">
+    <div className="min-h-screen bg-[var(--background)] flex flex-col">
       {/* Top bar */}
-      <div className="sticky top-0 z-40 border-b border-themed bg-gray-50/80 dark:bg-[var(--background)]/80 backdrop-blur-md">
+      <div className="sticky top-0 z-40 border-b border-themed bg-[var(--background)]">
         <div className="mx-auto max-w-3xl px-4 sm:px-6 py-4 flex items-center justify-between gap-4">
           <button
             type="button"
             onClick={onExit}
-            aria-label="Back to campaigns"
+            aria-label="Back to UGC deals"
             className="flex items-center gap-1.5 text-sm font-medium text-themed-dim hover:text-themed transition-colors shrink-0"
           >
             <X className="h-4 w-4" />

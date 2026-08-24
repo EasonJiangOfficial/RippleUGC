@@ -2,7 +2,7 @@
  * ONE-OFF REPAIR — retire the duplicate rows the cross-provider reconnect bug
  * already created in production.
  *
- * WHAT WENT WRONG: app/api/oauth/outstand/callback/route.ts upserts on
+ * WHAT WENT WRONG: the Outstand OAuth callback (deleted in PR #1509) upserted on
  * `@@unique([userId, platform, platformUserId])`. `platformUserId` is
  * PROVIDER-SPECIFIC — Post for Me and Outstand return different ids for the
  * same social account — so a reconnect never matched and always inserted a
@@ -11,8 +11,9 @@
  * for Me's subscription has since lapsed (401 Invalid or expired token), so
  * those posts cannot publish.
  *
- * The callback now calls `retireSupersededAccounts` on every connect, so NEW
- * reconnects self-heal. This script is for the rows that already exist.
+ * Every surviving connect path now calls `retireSupersededAccounts`
+ * (`app/api/webhooks/post-for-me/route.ts`, `lib/providers/pfm-reconcile.ts`),
+ * so NEW reconnects self-heal. This script is for the rows that already exist.
  *
  * It applies exactly the same rule and the same writes as the live path
  * (lib/accounts/retire-superseded.ts) — one implementation, so a repaired row
@@ -46,6 +47,7 @@ import {
   normalizeHandle,
   type SurvivingAccount,
 } from "@/lib/accounts/retire-superseded";
+import { isRetiredProvider } from "@/lib/providers/types";
 
 /** A live row as this script reads it. */
 export type CandidateRow = SurvivingAccount & { createdAt: Date };
@@ -83,7 +85,13 @@ export function groupDuplicateCandidates(
   for (const g of groups.values()) {
     if (g.length < 2) continue;
     if (new Set(g.map((r) => r.provider)).size < 2) continue;
-    out.push({ survivor: g[g.length - 1], rows: g });
+    // Newest wins, but never a row on a RETIRED provider — that row is dead by
+    // definition, and picking it would retire the creator's working account
+    // instead of the dead one. See the matching clause in
+    // `findSupersededAccounts`, which refuses the same survivor.
+    const eligible = g.filter((r) => !isRetiredProvider(r.provider));
+    if (eligible.length === 0) continue;
+    out.push({ survivor: eligible[eligible.length - 1], rows: g });
   }
   return out;
 }

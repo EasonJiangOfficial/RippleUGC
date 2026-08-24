@@ -141,7 +141,7 @@ describe("joinBrandCampaign — re-join idempotency (T8)", () => {
     expect(r.ok).toBe(false);
     if (!r.ok) {
       expect(r.code).toBe("NAME_CONFLICT");
-      expect(r.message).toMatch(/master campaign/i);
+      expect(r.message).toMatch(/master UGC deal/i);
     }
     // The master is NEVER re-pointed — zero update.
     expect(campaignUpdateMock).not.toHaveBeenCalled();

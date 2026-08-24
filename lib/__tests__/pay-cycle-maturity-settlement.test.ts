@@ -349,9 +349,16 @@ const mockPrisma = vi.hoisted(() => {
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
 const mockRecordAlert = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
-}));
+// resolveAlert is the raise's counterpart (#1419 follow-up: the HELD alerts
+// never auto-cleared). Spied, not stubbed away, so the success-path tests can
+// assert the EXACT fingerprint tuple it closes.
+const mockResolveAlert = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
+    resolveAlert: (...args: unknown[]) => mockResolveAlert(...args),
+  }),
+);
 
 vi.mock("@/lib/site-settings", () => ({
   getStripeConnectEnabled: vi.fn(async () => false),
@@ -456,6 +463,11 @@ beforeEach(() => {
     cyclePayoutMode: null,
     maturityWindowDays: null,
   });
+  // The call site is `await resolveAlert({...}).catch(...)`, so the spy has to
+  // return a PROMISE — a bare vi.fn() returns undefined and the `.catch` blows
+  // up inside production code. Re-armed every test because the rejecting-path
+  // test below consumes a mockRejectedValueOnce.
+  mockResolveAlert.mockResolvedValue(1);
 });
 
 // ─── 1. computeMaturitySettlementDelta ─────────────────────────────────────
@@ -1048,7 +1060,9 @@ describe("settleCycleMaturity", () => {
     expect(mockPrisma.payCycleMaturityPayment.create).not.toHaveBeenCalled();
     expect(mockRecordAlert).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
-        severity: "WARN",
+        // ERROR, not WARN — same reason as ESCROW_CYCLE_HELD: held money that
+        // no tick clears on its own must reach the digest email.
+        severity: "ERROR",
         code: "MATURITY_SETTLEMENT_HELD",
         entityId: "pc-mat-1",
         context: expect.objectContaining({
@@ -1094,7 +1108,9 @@ describe("settleCycleMaturity", () => {
     expect(mockPrisma.payCycleMaturityPayment.create).not.toHaveBeenCalled();
     expect(mockRecordAlert).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
-        severity: "WARN",
+        // ERROR, not WARN — same reason as ESCROW_CYCLE_HELD: held money that
+        // no tick clears on its own must reach the digest email.
+        severity: "ERROR",
         code: "MATURITY_SETTLEMENT_HELD",
         entityType: "payCycle",
         entityId: "pc-mat-1",
@@ -2322,5 +2338,192 @@ describe("sumMaturityPaidCentsBySettlement (round 5, FIX 2)", () => {
       awaitingPayoutCents: 0,
       failedCents: 1_500,
     });
+  });
+});
+
+// ─── MATURITY_SETTLEMENT_HELD auto-resolve (#1419 follow-up) ─────────────────
+//
+// The raise is pinned above. Nothing ever closed the row, so a brand that
+// topped up and retried kept getting the same ERROR every 6 hours.
+//
+// resolveAlert's OWN primitives (entity scoping, cross-entity isolation, the
+// idempotent no-op, never throwing) live in lib/alerts/__tests__/resolve.test.ts.
+// What is pinned HERE is the CALL SITE, and above all its GUARD: the resolve
+// fires on `!result.held && result.settlement.heldAt === null`, and the second
+// half of that conjunction is load-bearing.
+describe("settleCycleMaturity — resolving MATURITY_SETTLEMENT_HELD once the hold is over", () => {
+  function seedSettlement(overrides: Record<string, unknown> = {}) {
+    const row = {
+      id: "settle-res-1",
+      payCycleId: "pc-mat-1",
+      windowEndsAt: new Date("2026-01-22T00:00:00Z"),
+      status: "READY",
+      settledAt: null,
+      entriesJson: null,
+      totalDeltaCents: null,
+      heldReason: null,
+      heldAt: null,
+      createdAt: new Date(),
+      ...overrides,
+    };
+    mockPrisma.__maturitySettlements.push(row);
+    return row;
+  }
+
+  beforeEach(() => {
+    mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle());
+  });
+
+  it("a wave that actually settles resolves EXACTLY this cycle's fingerprint, once", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+      escrowEnabled: false,
+    });
+    seedSettlement();
+    mockPrisma.payCycleEntry.findMany.mockResolvedValue([
+      { creatorId: "creator-1", totalPay: dec("25.00") },
+    ]);
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      scheduledPostFixture("creator-1", 15_000),
+    ]);
+    mockPrisma.payCycle.findUnique.mockResolvedValue(
+      makePayCycle({
+        campaign: makeCampaign({ viewBonuses: [{ views: 10_000, bonus: 10 }] }),
+      }),
+    );
+
+    const result = await settleCycleMaturity("pc-mat-1");
+
+    expect(result.settlement.status).toBe("SETTLED");
+    expect(result.settlement.heldAt).toBeNull();
+    // Exact four-key tuple, not objectContaining: the fingerprint is
+    // sha256(source:code:entityType:entityId) and a wrong entityId would clear
+    // a DIFFERENT cycle's still-stuck hold.
+    expect(mockResolveAlert).toHaveBeenCalledExactlyOnceWith({
+      source: "pay-cycle/maturity-settle",
+      code: "MATURITY_SETTLEMENT_HELD",
+      entityType: "payCycle",
+      entityId: "pc-mat-1",
+    });
+  });
+
+  it("a PARTIAL wave on a still-open window also resolves — the hold really did clear", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+      escrowEnabled: false,
+    });
+    seedSettlement({
+      status: "PARTIAL",
+      windowEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    });
+    mockPrisma.payCycleEntry.findMany.mockResolvedValue([
+      { creatorId: "creator-1", totalPay: dec("25.00") },
+    ]);
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      scheduledPostFixture("creator-1", 15_000),
+    ]);
+    mockPrisma.payCycle.findUnique.mockResolvedValue(
+      makePayCycle({
+        campaign: makeCampaign({ viewBonuses: [{ views: 10_000, bonus: 10 }] }),
+      }),
+    );
+
+    const result = await settleCycleMaturity("pc-mat-1");
+
+    expect(result.settlement.status).toBe("PARTIAL");
+    expect(result.settlement.heldAt).toBeNull();
+    expect(mockResolveAlert).toHaveBeenCalledExactlyOnceWith({
+      source: "pay-cycle/maturity-settle",
+      code: "MATURITY_SETTLEMENT_HELD",
+      entityType: "payCycle",
+      entityId: "pc-mat-1",
+    });
+  });
+
+  it("a HELD settle does NOT resolve — the money is still stuck", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+      escrowEnabled: true,
+    });
+    seedAccount({ availableCents: 300 });
+    seedSettlement();
+    mockPrisma.payCycleEntry.findMany.mockResolvedValue([
+      { creatorId: "creator-1", totalPay: dec("25.00") },
+    ]);
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      scheduledPostFixture("creator-1", 15_000),
+    ]);
+    mockPrisma.payCycle.findUnique.mockResolvedValue(
+      makePayCycle({
+        campaign: makeCampaign({ viewBonuses: [{ views: 10_000, bonus: 10 }] }),
+      }),
+    );
+
+    const result = await settleCycleMaturity("pc-mat-1");
+
+    expect(result.settlement.status).toBe("HELD");
+    expect(result.held).not.toBeNull();
+    expect(mockResolveAlert).not.toHaveBeenCalled();
+  });
+
+  it("the zero-delta NO-OP on a still-HELD settlement does NOT resolve (the heldAt half of the guard)", async () => {
+    // THE branch this guard exists for. `owedCents === 0 && !isFinal` returns
+    // `held: null` WITHOUT writing anything — the settlement is handed back
+    // exactly as it was read, still HELD, still carrying its heldAt. So
+    // `!result.held` ALONE is true here, and on its own it would clear an alert
+    // about money that is still stuck. Only `heldAt === null` stops it.
+    //
+    // Vacuity note: deleting the `&& result.settlement.heldAt === null` half of
+    // the guard in lib/pay-cycle-service.ts must fail THIS test and no other.
+    const settlement = seedSettlement({
+      status: "HELD",
+      heldReason: "INSUFFICIENT",
+      heldAt: new Date("2026-01-15T00:00:00Z"),
+      windowEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    });
+    mockPrisma.payCycleEntry.findMany.mockResolvedValue([
+      { creatorId: "creator-1", totalPay: dec("25.00") },
+    ]);
+    // Nothing crossed a tier since the last wave — current equals persisted.
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      scheduledPostFixture("creator-1", 500),
+    ]);
+
+    const result = await settleCycleMaturity("pc-mat-1");
+
+    // Precondition: this really is the no-op early return, not a settle.
+    expect(result.held).toBeNull();
+    expect(result.payments).toEqual([]);
+    expect(mockPrisma.payCycleMaturitySettlement.update).not.toHaveBeenCalled();
+    expect(settlement.status).toBe("HELD");
+    expect(result.settlement.heldAt).toBeInstanceOf(Date);
+
+    expect(mockResolveAlert).not.toHaveBeenCalled();
+  });
+
+  it("a resolveAlert that REJECTS never fails a settle that already paid", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+      escrowEnabled: false,
+    });
+    seedSettlement();
+    mockPrisma.payCycleEntry.findMany.mockResolvedValue([
+      { creatorId: "creator-1", totalPay: dec("25.00") },
+    ]);
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      scheduledPostFixture("creator-1", 15_000),
+    ]);
+    mockPrisma.payCycle.findUnique.mockResolvedValue(
+      makePayCycle({
+        campaign: makeCampaign({ viewBonuses: [{ views: 10_000, bonus: 10 }] }),
+      }),
+    );
+    mockResolveAlert.mockRejectedValueOnce(new Error("db down"));
+
+    const result = await settleCycleMaturity("pc-mat-1");
+
+    expect(mockResolveAlert).toHaveBeenCalledTimes(1);
+    expect(result.settlement.status).toBe("SETTLED");
+    expect(result.payments).toHaveLength(1);
   });
 });

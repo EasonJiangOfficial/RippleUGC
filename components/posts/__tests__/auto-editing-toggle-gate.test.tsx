@@ -144,14 +144,18 @@ describe("the rendered control", () => {
     expect(screen.queryByTestId("send-clips-refusal-reason")).toBeNull();
   });
 
-  it("NO assigned editor + toggle ON: still no clips, and it says why", async () => {
+  // ⚠️ WAS "NO assigned editor + toggle ON: still no clips, AND IT SAYS WHY",
+  // asserting a disabled button plus `SEND_CLIPS_NO_EDITOR_REASON` on screen.
+  // Owner, 2026-08-21: *"make sure if theres no editors assigned to creators
+  // htey dont see a place to submit clips for videos to be edited across all
+  // surfaces"*. Both inputs now behave the same way: GONE, not greyed.
+  it("NO assigned editor + toggle ON: GONE, not greyed with a reason (2026-08-21)", async () => {
     stubServer({ hasAssignedEditor: false, autoEditing: true });
     renderButton();
-    const reason = await screen.findByTestId("send-clips-refusal-reason");
-    expect(reason.textContent).toBe(SEND_CLIPS_NO_EDITOR_REASON);
-    expect(
-      (screen.getByTestId("send-clips-to-editor") as HTMLButtonElement).disabled,
-    ).toBe(true);
+    await screen.findByText("ready");
+    expect(screen.queryByTestId("send-clips-to-editor")).toBeNull();
+    expect(screen.queryByTestId("send-clips-refusal-reason")).toBeNull();
+    expect(screen.queryByText(SEND_CLIPS_NO_EDITOR_REASON)).toBeNull();
   });
 
   it("NO assigned editor + toggle OFF: nothing at all", async () => {

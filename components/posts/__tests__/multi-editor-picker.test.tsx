@@ -157,18 +157,20 @@ describe("one editor — no choice to make", () => {
   });
 });
 
-describe("no editor — unchanged", () => {
-  it("keeps the disabled control and its visible reason, with no picker", async () => {
+describe("no editor — the whole surface is gone", () => {
+  // ⚠️ WAS "keeps the disabled control and its visible reason, with no
+  // picker". Owner, 2026-08-21: a creator with no assigned editor sees no
+  // clip-submission surface at all, so there is no control left to disable and
+  // no reason left to print.
+  it("renders no control, no reason and no picker (2026-08-21)", async () => {
     stubServer([], null);
     mount(panel());
-    const button = (await screen.findByTestId(
-      "send-clips-to-editor",
-    )) as HTMLButtonElement;
-    expect(button.disabled).toBe(true);
-    expect(screen.getByTestId("send-clips-refusal-reason").textContent).toBe(
-      SEND_CLIPS_NO_EDITOR_REASON,
-    );
+    await waitFor(() => {
+      expect(screen.queryByTestId("send-clips-to-editor")).toBeNull();
+    });
+    expect(screen.queryByTestId("send-clips-refusal-reason")).toBeNull();
     expect(screen.queryByTestId("send-clips-editor-picker")).toBeNull();
+    expect(screen.queryByText(SEND_CLIPS_NO_EDITOR_REASON)).toBeNull();
   });
 });
 

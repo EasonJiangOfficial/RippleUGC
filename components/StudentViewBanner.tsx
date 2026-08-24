@@ -9,8 +9,15 @@
  * GET /api/community/student-view/status to learn whether a preview is live and
  * which community it is bound to.
  *
- * A DISTINCT teal tint — the View-as banner is amber and the preview-role banner
- * is indigo — so the three read-only modes never look identical.
+ * Shares the WARNING tone with the other two read-only modes; the redesign gives
+ * every shell banner one row primitive and one semantic tone scale
+ * (components/layout/BannerRow.tsx), so what distinguishes the three is their
+ * copy and icon rather than a private hue. The "Read-only" chip stays: it is the
+ * one signal a viewer must be able to catch without reading a sentence.
+ *
+ * The mobile-only duplicate of the disambiguation sentence is gone. It existed
+ * because the sentence was hidden below `sm`; the row now carries the SAME full
+ * sentence at every width, so the copy is unchanged and the duplicate DOM is not.
  *
  * WHY IT IS APP-WIDE, not scoped to the community page: while the cookie is
  * present the middleware blocks every non-GET /api/ request app-wide. A viewer
@@ -23,6 +30,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { GraduationCap, LogOut } from "lucide-react";
+import { BannerRow, BannerButton } from "@/components/layout/BannerRow";
 
 interface StudentViewStatus {
   previewing: boolean;
@@ -81,42 +89,26 @@ export function StudentViewBanner() {
   if (!status.previewing) return null;
 
   return (
-    <div
-      role="status"
-      aria-live="polite"
-      data-testid="student-view-banner"
-      className="fixed inset-x-0 top-0 z-[60] border-b border-teal-400/40 bg-teal-700 text-teal-50 shadow-md"
-    >
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-center gap-x-3 gap-y-1.5 px-3 py-2 text-sm font-medium sm:px-4">
-        <GraduationCap className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <span className="min-w-0">
-          <span className="font-semibold">Student view</span>
-          {status.communityName ? (
-            <span className="truncate"> · {status.communityName}</span>
-          ) : null}
-          {/* The disambiguation, spelled out on any screen wide enough. The
-              narrow-screen copy below carries the same message. */}
-          <span className="hidden sm:inline">
-            {" "}
-            — your own preview, not real member data.
+    <BannerRow
+      tone="warning"
+      emphasis="identity"
+      icon={GraduationCap}
+      testId="student-view-banner"
+      action={
+        <>
+          <span className="shrink-0 rounded-sm border border-themed-strong px-1.5 py-0.5 text-micro uppercase text-themed-muted">
+            Read-only
           </span>
-        </span>
-        <span className="shrink-0 rounded-full bg-teal-950/40 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide">
-          Read-only
-        </span>
-        <button
-          type="button"
-          onClick={handleExit}
-          disabled={exiting}
-          className="ml-1 inline-flex shrink-0 items-center gap-1.5 rounded-md bg-teal-950/80 px-3 py-1 text-xs font-semibold text-teal-50 transition-colors hover:bg-teal-950 disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-          {exiting ? "Exiting…" : "Exit student view"}
-        </button>
-      </div>
-      <p className="px-3 pb-2 text-center text-xs text-teal-100 sm:hidden">
-        Your own preview, not real member data.
-      </p>
-    </div>
+          <BannerButton type="button" onClick={handleExit} disabled={exiting}>
+            <LogOut className="h-3 w-3" aria-hidden="true" />
+            {exiting ? "Exiting\u2026" : "Exit student view"}
+          </BannerButton>
+        </>
+      }
+    >
+      <span className="font-medium text-themed">Student view</span>
+      {status.communityName ? ` \u00b7 ${status.communityName}` : ""} — your own
+      preview, not real member data.
+    </BannerRow>
   );
 }

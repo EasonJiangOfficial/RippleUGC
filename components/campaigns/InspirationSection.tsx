@@ -8,6 +8,8 @@ import {
   Trash2,
   ChevronDown,
   ChevronUp,
+  ChevronLeft,
+  ChevronRight,
   Instagram,
 
   AlertCircle,
@@ -114,19 +116,19 @@ function renderSourceChip(
       className="flex items-center gap-2 surface-secondary border border-themed rounded-full px-3 py-1.5"
     >
       {source.platform === "INSTAGRAM" ? (
-        <Instagram className="w-3.5 h-3.5 text-blue-400" />
+        <Instagram className="w-3.5 h-3.5 text-[var(--color-instagram)]" />
       ) : (
         <TikTokIcon className="w-3.5 h-3.5 text-themed" />
       )}
       <span className="text-sm text-themed">{formatHandle(source.username)}</span>
       {scrapingSourceIds.has(source.id) ? (
-        <span className="flex items-center gap-1 text-[10px] text-blue-400">
+        <span className="flex items-center gap-1 text-[10px] text-[var(--link)]">
           <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} />
           Fetching videos…
         </span>
       ) : source.scrapeError ? (
         <span
-          className="flex items-center gap-1 text-[10px] text-red-400 max-w-[12rem]"
+          className="flex items-center gap-1 text-[10px] text-[var(--color-danger)] max-w-[12rem]"
           title={source.scrapeError}
         >
           <AlertCircle className="w-3 h-3 shrink-0" />
@@ -143,7 +145,7 @@ function renderSourceChip(
           type="button"
           onClick={() => onRetry(source.id)}
           disabled={retryingSourceId === source.id}
-          className="text-themed/40 hover:text-blue-400 disabled:cursor-not-allowed transition-colors"
+          className="text-themed/40 hover:text-[var(--color-primary)] disabled:cursor-not-allowed transition-colors"
           title="Retry fetch"
         >
           {retryingSourceId === source.id ? (
@@ -158,7 +160,7 @@ function renderSourceChip(
           type="button"
           onClick={() => onDelete(source.id)}
           disabled={deletingSourceId === source.id}
-          className="text-themed/40 hover:text-red-400 disabled:cursor-not-allowed transition-colors"
+          className="text-themed/40 hover:text-[var(--color-danger)] disabled:cursor-not-allowed transition-colors"
           title="Remove source"
         >
           {deletingSourceId === source.id ? (
@@ -363,7 +365,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
     e.preventDefault();
     if (!newUsername.trim()) return;
     if (!campaignId) {
-      setAddError("Select a campaign first.");
+      setAddError("Select a UGC deal first.");
       return;
     }
 
@@ -486,11 +488,11 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
       <button
         type="button"
         onClick={() => setExpanded(!expanded)}
-        className="w-full flex items-center justify-between p-5 hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+        className="w-full flex items-center justify-between p-5 hover:bg-[var(--surface-hover)] transition-colors"
       >
         <div className="flex items-center gap-2">
-          <Sparkles className="w-5 h-5 text-amber-400" />
-          <h3 className="text-lg font-semibold text-themed">Video Inspiration</h3>
+          <Sparkles className="w-4 h-4 text-themed-dim" />
+          <h3 className="text-[15px] font-medium tracking-[-0.011em] text-themed">Video Inspiration</h3>
           {sources.length > 0 && (
             <Badge variant="default" className="ml-2">
               {allVideos.length} videos
@@ -528,7 +530,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
             <div className="px-5 pb-5 space-y-4">
               {/* Error banner */}
               {error && (
-                <div className="flex items-center gap-2 bg-red-500/10 text-red-400 rounded-lg px-3 py-2 text-sm">
+                <div className="flex items-center gap-2 bg-[color-mix(in_srgb,var(--color-danger)_14%,transparent)] text-[var(--color-danger)] rounded-lg px-3 py-2 text-sm">
                   <AlertCircle className="w-4 h-4 flex-shrink-0" />
                   {error}
                 </div>
@@ -553,14 +555,14 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                         }
                       }}
                       placeholder="Enter username (e.g. @brandname)"
-                      className="flex-1 surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed placeholder:text-themed/40 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+                      className="flex-1 surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed placeholder:text-themed/40 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
                     />
                     <select
                       value={newPlatform}
                       onChange={(e) =>
                         setNewPlatform(e.target.value as "INSTAGRAM" | "TIKTOK")
                       }
-                      className="surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+                      className="surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
                     >
                       <option value="INSTAGRAM">Instagram</option>
                       <option value="TIKTOK">TikTok</option>
@@ -569,7 +571,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                       type="button"
                       onClick={handleAddSource}
                       disabled={adding || !newUsername.trim()}
-                      className="flex items-center gap-1 bg-blue-700 hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed text-white px-3 py-2 rounded-lg text-sm font-medium transition-colors"
+                      className="flex items-center gap-1 bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] disabled:opacity-50 disabled:cursor-not-allowed text-[var(--color-primary-foreground)] px-3 py-2 rounded-lg text-sm font-medium transition-colors"
                     >
                       {adding ? (
                         <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
@@ -580,7 +582,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                     </button>
                   </div>
                   {addError && (
-                    <p className="text-xs text-red-400">{addError}</p>
+                    <p className="text-xs text-[var(--color-danger)]">{addError}</p>
                   )}
                 </>
               )}
@@ -601,7 +603,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                 </p>
                 {manualSources.length === 0 ? (
                   <p className="text-xs text-themed/40">
-                    Add a competitor username above — your campaign-mates appear below.
+                    Add a competitor username above. Your UGC deal-mates appear below.
                   </p>
                 ) : (
                   <div className="flex flex-wrap gap-2">
@@ -633,10 +635,10 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
               {campaignSources.length > 0 && (
                 <div className="space-y-2">
                   <p className="text-xs text-themed/50 font-medium uppercase tracking-wider">
-                    Same-Campaign Creators
+                    Same-UGC Deal Creators
                   </p>
                   <p className="text-[10px] text-themed/40">
-                    Auto-synced from campaign members and admin-assigned popular creators — managed by sync, not removable here.
+                    Auto-synced from UGC deal members and admin-assigned popular creators. Managed by sync, not removable here.
                   </p>
                   <div className="flex flex-wrap gap-2">
                     {visibleCampaign.map((source) =>
@@ -712,63 +714,35 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                   ))}
                 </div>
                 {totalPages > 1 && (
-                  <div className="flex items-center justify-center gap-1.5 pt-2">
+                  /* Prev / count / Next, the SAME form <PopularCreatorsSection>
+                     uses. This used to render up to 12 numbered `w-8 h-8`
+                     buttons in a flex row with no `shrink-0`; at 390px, 41
+                     pages' worth of them shrank to 5-10px wide and the digits
+                     overflowed their own capsules. `w-8` is a flex BASIS, not
+                     a floor. Rather than add shrink-0 and overflow a third
+                     pattern onto small screens, this reuses the pager on the
+                     same page that was already correct at 390. */
+                  <div className="flex items-center justify-center gap-3 pt-2">
                     <button
-                        type="button"
+                      type="button"
                       onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                       disabled={safePage <= 1}
-                      className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-themed text-themed-muted hover:text-themed disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                      aria-label="Previous page"
+                      className="shrink-0 rounded-full surface-secondary p-2 text-themed-muted transition-colors hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-40"
                     >
-                      Prev
+                      <ChevronLeft className="h-4 w-4" />
                     </button>
-                    {(() => {
-                      const MAX_VISIBLE = 10;
-                      let start = Math.max(1, safePage - Math.floor(MAX_VISIBLE / 2));
-                      let end = start + MAX_VISIBLE - 1;
-                      if (end > totalPages) {
-                        end = totalPages;
-                        start = Math.max(1, end - MAX_VISIBLE + 1);
-                      }
-                      const pages = Array.from({ length: end - start + 1 }, (_, i) => start + i);
-
-                      return (
-                        <>
-                          {start > 1 && (
-                            <>
-                              <button type="button" onClick={() => setCurrentPage(1)} className="w-8 h-8 text-xs font-medium rounded-lg border border-themed text-themed-muted hover:text-themed transition-colors">1</button>
-                              {start > 2 && <span className="text-xs text-themed-dim px-1">…</span>}
-                            </>
-                          )}
-                          {pages.map((page) => (
-                            <button
-                              type="button"
-                              key={page}
-                              onClick={() => setCurrentPage(page)}
-                              className={`w-8 h-8 text-xs font-medium rounded-lg transition-colors ${
-                                page === safePage
-                                  ? "bg-blue-600 text-white"
-                                  : "border border-themed text-themed-muted hover:text-themed"
-                              }`}
-                            >
-                              {page}
-                            </button>
-                          ))}
-                          {end < totalPages && (
-                            <>
-                              {end < totalPages - 1 && <span className="text-xs text-themed-dim px-1">…</span>}
-                              <button type="button" onClick={() => setCurrentPage(totalPages)} className="w-8 h-8 text-xs font-medium rounded-lg border border-themed text-themed-muted hover:text-themed transition-colors">{totalPages}</button>
-                            </>
-                          )}
-                        </>
-                      );
-                    })()}
+                    <span className="text-xs font-medium text-themed-muted tabular-nums">
+                      Page {safePage} of {totalPages}
+                    </span>
                     <button
-                        type="button"
+                      type="button"
                       onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
                       disabled={safePage >= totalPages}
-                      className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-themed text-themed-muted hover:text-themed disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                      aria-label="Next page"
+                      className="shrink-0 rounded-full surface-secondary p-2 text-themed-muted transition-colors hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-40"
                     >
-                      Next
+                      <ChevronRight className="h-4 w-4" />
                     </button>
                   </div>
                 )}

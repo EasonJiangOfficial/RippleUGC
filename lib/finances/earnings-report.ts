@@ -276,7 +276,7 @@ export function buildEarningsCsv(
 ): string {
   const headers = [
     "Date",
-    "Campaign",
+    "UGC Deal",
     "Description",
     "Views",
     "Base Pay",
@@ -305,7 +305,7 @@ export function buildEarningsCsv(
     csvRows.push([
       anchor ? format(anchor, "yyyy-MM-dd") : "",
       quote(line.campaignName),
-      quote("Campaign view bonus (aggregate: matched on summed views)"),
+      quote("UGC Deal view bonus (aggregate: matched on summed views)"),
       "",
       (0).toFixed(2),
       delta.toFixed(2),

@@ -152,11 +152,11 @@ export function CreatorRemindersDueCard({
   return (
     <Card className="p-4" data-testid="creator-reminders-due">
       <div className="flex items-center gap-2.5">
-        <BellRing className="h-4 w-4 text-blue-500" aria-hidden="true" />
+        <BellRing className="h-4 w-4 text-[var(--color-primary)]" aria-hidden="true" />
         <span className="text-sm font-semibold text-themed">Check in on</span>
         <span
           aria-label={`${reminders.length} reminders due`}
-          className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-blue-500 px-1 text-[10px] font-bold text-white"
+          className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[var(--color-primary)] px-1 text-[10px] font-bold text-[var(--color-primary-foreground)]"
         >
           {reminders.length > 99 ? "99+" : reminders.length}
         </span>
@@ -169,7 +169,7 @@ export function CreatorRemindersDueCard({
           >
             <span
               aria-hidden="true"
-              className="h-1.5 w-1.5 shrink-0 self-center rounded-full bg-blue-500"
+              className="h-1.5 w-1.5 shrink-0 self-center rounded-full bg-[var(--color-primary)]"
             />
             <Link
               href={creatorHref(r.creatorId)}

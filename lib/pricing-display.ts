@@ -113,12 +113,12 @@ export function formatUSD(amount: number): string {
 }
 
 function campaignLabel(count: number): string {
-  return count === 1 ? "1 campaign" : `${count} campaigns`;
+  return count === 1 ? "1 UGC deal" : `${count} UGC deals`;
 }
 
 /** Short taglines shown under plan names on decide + landing surfaces. */
 export const PLAN_CARD_TAGLINES: Record<"free" | "pro" | "max", string> = {
-  free: "Essentials only — no inspiration or research agent.",
+  free: "Essentials only: no inspiration or research agent.",
   pro: "For creators scaling real output.",
   max: "Maximum reach & the AI research agent.",
 };
@@ -153,7 +153,13 @@ export const PLAN_LANDING_INCLUDED: Record<
   free: [
     `${PLAN_LIMITS.free.postsPerDay} video uploads per day`,
     campaignLabel(PLAN_LIMITS.free.campaigns),
-    `${PLAN_LIMITS.free.refreshesPerDay} view refresh per day`,
+    // NOT `${PLAN_LIMITS.free.refreshesPerDay} view refresh per day`. Daily
+    // refresh is a PAID feature and the free cap is enforced at 0 (see
+    // PLAN_LIMITS in ./plan-features), so that line rendered as
+    // "0 view refresh per day" WITH A CHECKMARK in the landing card's
+    // included list — advertising the absence of a feature as a feature.
+    // PLAN_FEATURES already renders it as an ✗ for free; the not-included
+    // list below now agrees.
     "Manual upload only",
   ],
   pro: [
@@ -175,6 +181,7 @@ export const PLAN_LANDING_INCLUDED: Record<
 
 /** Features explicitly absent on the Free tier (landing card footer). */
 export const PLAN_LANDING_NOT_INCLUDED_FREE = [
+  "Daily view refreshes",
   "Google Drive batch import",
   "Video inspiration scraper",
   "Research agent",

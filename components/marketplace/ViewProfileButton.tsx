@@ -1,8 +1,8 @@
 /**
- * "View profile" link shown per creator on the brand + community dashboards.
- * Opens the creator's PUBLIC marketplace profile (/creators/[slug]) in a new
- * tab. Renders nothing when the creator isn't listed (href null), so callers can
- * drop it in unconditionally. Pure presentational — safe in any tree.
+ * "View portfolio" link shown per creator on the brand + community dashboards.
+ * Opens the creator's PUBLIC marketplace portfolio (/portfolio/[slug]) in a new
+ * tab. Renders nothing when href is null, so callers can drop it in
+ * unconditionally. Pure presentational — safe in any tree.
  */
 import Link from "next/link";
 import { cn } from "@/lib/utils";
@@ -25,7 +25,7 @@ export function ViewProfileButton({
         className,
       )}
     >
-      View profile ↗
+      View portfolio ↗
     </Link>
   );
 }

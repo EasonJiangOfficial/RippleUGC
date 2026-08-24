@@ -866,7 +866,7 @@ describe("program-leaderboard · impersonation scope", () => {
     // 404 (not 403) so a foreign campaign is indistinguishable from a missing one
     // — the impersonation guard must not be an existence oracle (P1-GATE2 F6).
     expect(res.status).toBe(404);
-    expect((await res.json()).error).toBe("Campaign not found or not a brand campaign");
+    expect((await res.json()).error).toBe("UGC Deal not found or not a brand UGC deal");
     // Canonical brand-tenant compare short-circuits before ANY prisma call — the
     // widening brandTeamMember enumeration is gone.
     expect(mockPrisma.brandTeamMember.findFirst).not.toHaveBeenCalled();
@@ -890,7 +890,7 @@ describe("program-leaderboard · impersonation scope", () => {
     });
 
     expect(res.status).toBe(404);
-    expect((await res.json()).error).toBe("Campaign not found or not a brand campaign");
+    expect((await res.json()).error).toBe("UGC Deal not found or not a brand UGC deal");
     // The guard sits before the view branch, so the videos path is covered too.
     expect(mockPrisma.campaign.findMany).not.toHaveBeenCalled();
     expect(mockPrisma.postTarget.findMany).not.toHaveBeenCalled();
@@ -944,7 +944,7 @@ describe("program-leaderboard · impersonation scope", () => {
     });
 
     expect(res.status).toBe(404);
-    expect((await res.json()).error).toBe("Campaign not found or not a brand campaign");
+    expect((await res.json()).error).toBe("UGC Deal not found or not a brand UGC deal");
     // The membership query never ran — the guard short-circuits it, so a
     // non-member foreign program is indistinguishable from a missing id.
     expect(mockPrisma.brandMembership.findUnique).not.toHaveBeenCalled();

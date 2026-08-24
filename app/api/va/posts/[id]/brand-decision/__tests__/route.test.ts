@@ -99,6 +99,10 @@ function heldPost(overrides: Record<string, unknown> = {}) {
     description: "Nike spring cut",
     script: "hook / body / cta",
     scheduledAt: new Date("2026-07-10T15:00:00.000Z"),
+    // The editor's delivered cut. Stamped onto the ledger row as
+    // `supersededVideoId` so this round's cut survives the next delivery
+    // overwriting `editedVideoId`.
+    editedVideoId: "edited-cut-1",
     // Non-Ultra by default (manually-created / non-script). Ultra tests override
     // with a Date to exercise the scoped revision video-clear (Fix #2).
     ultraScriptDroppedAt: null,
@@ -542,8 +546,55 @@ describe("brand-decision — durable PostRevisionEvent ledger", () => {
         note: "tighten the hook",
         requestedByUserId: "va1",
         brandId: "brand-1",
+        // THE ROUND: editRevisionCount was 1, so this row opens round 2 — the
+        // same 2 the guarded write above bumped the column to.
+        revisionNumber: 2,
+        // THE CUT IT REJECTS: without this the next delivery overwrites
+        // `editedVideoId` and round 2's predecessor becomes unidentifiable.
+        supersededVideoId: "edited-cut-1",
       },
     });
+  });
+
+  it("the round number is the post's editRevisionCount AFTER the bump, not a running row count", async () => {
+    // A post that has already been round-tripped four times by the OLD
+    // (pre-numbering) flow: `editRevisionCount` says 4 even though the ledger
+    // may hold no rows at all. The next round is 5 — never "row 1".
+    mockPrisma.scheduledPost.findFirst.mockResolvedValue(
+      heldPost({ editRevisionCount: 4 }),
+    );
+
+    await call(POST_ID, { action: "NEEDS_CHANGES", note: "again" });
+
+    expect(mockPrisma.postRevisionEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ revisionNumber: 5 }),
+    });
+  });
+
+  it("no delivered cut → supersededVideoId is null, never a placeholder", async () => {
+    mockPrisma.scheduledPost.findFirst.mockResolvedValue(
+      heldPost({ editedVideoId: null }),
+    );
+
+    await call(POST_ID, { action: "NEEDS_CHANGES", note: "redo" });
+
+    expect(mockPrisma.postRevisionEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ supersededVideoId: null }),
+    });
+  });
+
+  it("DOUBLE SUBMIT: the unique index rejects the second round → 409, never a 500", async () => {
+    mockPrisma.postRevisionEvent.create.mockRejectedValue(
+      Object.assign(new Error("Unique constraint failed"), {
+        code: "P2002",
+        meta: { target: ["scheduledPostId", "revisionNumber"] },
+      }),
+    );
+
+    const res = await call(POST_ID, { action: "NEEDS_CHANGES", note: "twice" });
+
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe("This revision was already sent.");
   });
 
   it("NEEDS_CHANGES with no note → event note is null (never undefined/empty string)", async () => {

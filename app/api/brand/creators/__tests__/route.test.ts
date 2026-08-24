@@ -10,7 +10,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   prisma: {
-    user: { findUnique: vi.fn() },
+    user: { findUnique: vi.fn(), findMany: vi.fn() },
     campaign: { findFirst: vi.fn(), create: vi.fn(), findMany: vi.fn() },
     brandMembership: { findMany: vi.fn() },
     connectedAccount: { findMany: vi.fn() },
@@ -19,7 +19,8 @@ const mocks = vi.hoisted(() => ({
     payment: { groupBy: vi.fn() },
     // Team-member resolution path of requireBrandSession (non-BRAND roles).
     brandTeamMember: { findMany: vi.fn() },
-    // Marketplace publicProfileUrl batch lookup (getPublicProfileUrls).
+    // Marketplace publicProfileUrl batch lookup used to hit portfolio.findMany.
+    // getPublicProfileUrls now reads User.marketplaceSlug via user.findMany.
     portfolio: { findMany: vi.fn() },
     // Progress-log roster embed (latest entry per creator).
     progressLogEntry: { findMany: vi.fn() },
@@ -88,6 +89,7 @@ describe("GET /api/brand/creators", () => {
     mocks.prisma.platformPost.findMany.mockResolvedValue([]);
     mocks.prisma.postTarget.groupBy.mockResolvedValue([]);
     mocks.prisma.payment.groupBy.mockResolvedValue([]);
+    mocks.prisma.user.findMany.mockResolvedValue([]);
     mocks.prisma.portfolio.findMany.mockResolvedValue([]);
     mocks.prisma.progressLogEntry.findMany.mockResolvedValue([]);
     // Deal chips: THIS brand's own non-archived campaigns per member.
@@ -459,5 +461,47 @@ describe("GET /api/brand/creators", () => {
     const body = await res.json();
     expect(body.creators[0].platforms).toEqual(["INSTAGRAM", "TIKTOK"]);
     expect(body.creators[0].connectedAccountCount).toBe(3);
+  });
+
+  it("collapses two live rows for the same platform + handle into one chip", async () => {
+    seedBrand();
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-A",
+        joinedAt: new Date(),
+        creator: { id: "creator-A", name: "A", email: "a@x", image: null },
+      },
+    ]);
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([
+      {
+        id: "outstand",
+        userId: "creator-A",
+        platform: "INSTAGRAM",
+        username: "quadtradewayz",
+        platformUserId: "out-1",
+        provider: "OUTSTAND",
+        tokenExpiresAt: null,
+        needsReauthAt: null,
+      },
+      {
+        id: "pfm",
+        userId: "creator-A",
+        platform: "INSTAGRAM",
+        username: "quadtradewayz",
+        platformUserId: "pfm-1",
+        provider: "POST_FOR_ME",
+        tokenExpiresAt: null,
+        needsReauthAt: null,
+      },
+    ]);
+
+    const res = await GET(req());
+    const body = await res.json();
+    expect(body.creators[0].accounts).toHaveLength(1);
+    expect(body.creators[0].connectedAccountCount).toBe(1);
+    expect(body.creators[0].accounts[0]).toMatchObject({
+      platform: "INSTAGRAM",
+      username: "quadtradewayz",
+    });
   });
 });

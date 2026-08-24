@@ -295,7 +295,7 @@ export async function POST(
   const brandDisplayName = payment.brand.name ?? "RippleUGC";
   // campaign is nullable — it is SET NULL when the campaign is deleted, so a
   // payout triggered for a payment whose campaign was removed still works.
-  const campaignName = payment.campaign?.name ?? "your campaign";
+  const campaignName = payment.campaign?.name ?? "your UGC deal";
 
   const result = await sendPayPalPayout(
     brandId!,

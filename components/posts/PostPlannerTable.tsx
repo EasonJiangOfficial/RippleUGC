@@ -44,7 +44,6 @@ import {
   ChevronDown,
   Type as TypeIcon,
   CalendarDays,
-  Plus,
   Search,
   Inbox,
   Image as ImageIcon,
@@ -329,6 +328,33 @@ function matchesQuery(
   const q = query.toLowerCase();
   if (brandLabel.includes(q)) return true;
   return (post.description ?? "").toLowerCase().includes(q);
+}
+
+/**
+ * The campaign an "Add video" click in a SECTION should attach to.
+ *
+ * ⛳ DERIVED, NEVER GUESSED. It is the campaign every row already in that
+ * section shares — nothing else. A section whose rows sit on two different
+ * deals, or on none, yields "" and the row is planned with no deal, which is
+ * exactly what must happen: `campaignId` decides which accounts a post may
+ * publish to and which hashtags it inherits, so a row on the WRONG deal is
+ * worse than a row on none.
+ *
+ * This used to live inline in `BrandTable` and applied only there. The
+ * section footers used `addRowCampaignId` instead — the creator's campaign
+ * only when they have exactly ONE — so on a creator with several deals the
+ * big footer bar minted rows carrying no deal while the compact control
+ * inside the group got it right (owner report, 2026-08-23). One rule now,
+ * every organize view.
+ */
+function unanimousCampaignId(
+  posts: ReadonlyArray<{ campaignId?: string | null }>,
+): string {
+  const ids = new Set<string>();
+  for (const p of posts) if (p.campaignId) ids.add(p.campaignId);
+  if (ids.size !== 1) return "";
+  const only = ids.values().next().value;
+  return typeof only === "string" ? only : "";
 }
 
 export function PostPlannerTable({
@@ -665,7 +691,7 @@ export function PostPlannerTable({
 
   const visiblePosts: PlannerPost[] = useMemo(() => {
     // Empty drafts (no description, no video, no targets) are NOT hidden —
-    // they're real DB-backed user placeholders created by + New page /
+    // they're real DB-backed user placeholders created by + New row /
     // + Add to status clicks. The user controls their visibility via the
     // row-level X (deleteActionFor returns "delete" → /api/posts/[id]
     // DELETE). isOrphanDraft is still imported so its tests stay green
@@ -751,9 +777,22 @@ export function PostPlannerTable({
     for (const phaseGroup of filtered) {
       for (const brand of phaseGroup.brandGroups) flat.push(...brand.posts);
     }
-    return buildDateSections(sortPostsForMode(flat, sortMode), Date.now(), {
+    const built = buildDateSections(sortPostsForMode(flat, sortMode), Date.now(), {
       preserveOrder: true,
     });
+    // POSTED is an ARCHIVE, and it reads newest-first — "what did I just
+    // ship?" — which is the rule `buildDateSections` documents for itself and
+    // applies whenever it is allowed to order the buckets. The default sort is
+    // now soonest-first (see DEFAULT_PLANNER_SORT_MODE: it is what makes the
+    // bottom "Add row" button land its row at the bottom), and without this
+    // the flip would stand a 139-row archive on its head as a side effect.
+    // "custom" is left alone — that order is the user's own drag order.
+    if (sortMode === "custom") return built;
+    return built.map((section) =>
+      section.key === "posted"
+        ? { ...section, posts: sortPostsForMode(section.posts, "recent") }
+        : section,
+    );
     // `today` re-runs this at local midnight so "Up next" doesn't go stale on
     // a tab left open overnight.
   }, [filtered, sortMode, today]);
@@ -1449,7 +1488,7 @@ export function PostPlannerTable({
             ? coerceCreativePhase(overForPhase.creativePhase)
             : fromPhase;
         if (targetPhase !== fromPhase) {
-          toast.info("Open the row to change its phase.");
+          toast.info("Open the video to change its phase.");
           return;
         }
       }
@@ -1521,7 +1560,7 @@ export function PostPlannerTable({
           // Same phase, different campaign: there is no move to make (DnD
           // never changes a post's campaign), so the row just snaps back.
           // Tell the user why rather than reading as a broken drop.
-          toast.info("Drag-and-drop can't move posts between campaigns.");
+          toast.info("Drag-and-drop can't move posts between UGC deals.");
           return;
         }
         const destRows = sectionRowsFor(overPhase, fromCampaign);
@@ -1738,6 +1777,10 @@ export function PostPlannerTable({
           placeholderScheduledAt(args.date, 0, 1),
           -placeholderClickCounterRef.current,
           coerceCreativePhase(post.creativePhase),
+          // Opt IN — this is the only caller that does. Clicking a row opens
+          // that row; see `openAfterCreate`. Every ADD affordance leaves this
+          // alone and therefore stays closed.
+          true,
         ).finally(() => {
           pendingPlaceholderClicksRef.current.delete(post.id);
         });
@@ -1891,13 +1934,12 @@ export function PostPlannerTable({
    *      so the table reflects the click without waiting on the network.
    *   2. POST /api/posts/draft. On 201, reconcile temp→real id so the row
    *      is wired to the DB (no duplicate, no flicker).
-   *   3. Open the slideout in EDIT mode with the real post id, ready for
-   *      optional editing. Closing without changes keeps the row — it's
-   *      already in the DB.
+   *   3. Leave the slide-out SHUT. Adding a video creates a row and nothing
+   *      else (see `openAfterCreate`); only a row CLICK opens the panel.
    *   4. On error, roll back the optimistic row and toast the user.
    *
    * The two entry points (per-phase "+ Add" footer / placeholder, and
-   * per-brand "+ New page") share this exact orchestration so the UX is
+   * per-brand "+ New row") share this exact orchestration so the UX is
    * identical whichever button the user clicks. The optimistic placeholder
    * carries `creativePhase: NOT_STARTED` so it appears in the correct
    * phase section immediately, matching the server-side default applied
@@ -1912,18 +1954,28 @@ export function PostPlannerTable({
       /**
        * Open the slide-out on the new row once it has a real id?
        *
-       * TRUE for the click paths that mean "I want to work on a post now" — an
-       * empty date cell, the quick-add on a row. FALSE for the "Add row"
-       * button, because the owner's whole point there is BACK-TO-BACK adds
-       * (2026-08-10: "when u add a new ropw it shpuldnt trigger the slideout
-       * the user should be able to add new roles back to back"). A slide-out
-       * that steals focus after every click makes laying out a week a
-       * click-close-click-close chore.
+       * ⛔ **DEFAULTS TO `false`, AND ADDING A VIDEO MUST NEVER FLIP IT.**
        *
-       * Defaulted to true so every existing caller keeps its behaviour and only
-       * the Add-row path opts out.
+       * Owner, repeatedly — 2026-08-10 ("when u add a new ropw it shpuldnt
+       * trigger the slideout the user should be able to add new roles back to
+       * back") and again: *"I've told you this multiple times now but when a
+       * person adds a video to their planner, it should not automatically
+       * trigger the slide out"*. Creating the row is the whole of what an add
+       * button does; the creator stays where they are and opens the row
+       * themselves if they want it.
+       *
+       * THE DEFAULT IS THE FIX. It used to be `true`, which is why every
+       * add-a-video affordance except "Add a video" auto-opened: each new call
+       * site inherited the wrong behaviour by saying nothing. Now silence means
+       * "don't open", so a future add button cannot regress this by omission.
+       *
+       * The ONE caller that passes `true` is `handleRowClick`'s placeholder
+       * branch — and that is a ROW CLICK, not an add. The creator clicked a
+       * dashed template row that was already on screen; minting the real draft
+       * is an implementation detail of opening it, and swallowing the slide-out
+       * there would make clicking a row look broken.
        */
-      openAfterCreate = true,
+      openAfterCreate = false,
     ): Promise<void> => {
       // In-flight guard: a single + Add button is keyed by its
       // (campaignId, slotIndex) so the user can click into different
@@ -2001,7 +2053,7 @@ export function PostPlannerTable({
             typeof (body as { error: unknown }).error === "string" &&
             (body as { error: string }).error.trim()
               ? (body as { error: string }).error
-              : "Couldn't add a draft row.";
+              : "Couldn't add a video.";
           toast.error(serverMessage);
           return;
         }
@@ -2025,15 +2077,10 @@ export function PostPlannerTable({
         // touched by the polling preservation pass.
         pendingDraftRef.current.delete(tempId);
 
-        // 4. Open the slideout in EDIT mode with the REAL post id. The
-        //    slideout will fetch /api/posts/[id] and pre-load the draft
-        //    for the user to fill in. Closing without saving is fine —
-        //    the row is already persisted.
-        //
-        //    Skipped for the Add-row button (see `openAfterCreate`): the row is
-        //    already committed by this point, so not opening loses nothing. The
-        //    creator gets a row they can click when they are ready, and can
-        //    press Add row again immediately.
+        // 4. Open the slide-out — ONLY if this call opted in (a row click).
+        //    Every add-a-video affordance does not, so it stops here: the row
+        //    is already committed, so not opening loses nothing, and the
+        //    creator can press the button again immediately.
         if (openAfterCreate) {
           onRowClick(campaignId, scheduledAtIso.slice(0, 10), realPost.id, slotIndex);
         }
@@ -2048,7 +2095,7 @@ export function PostPlannerTable({
         toast.error(
           err instanceof Error
             ? err.message
-            : "Network error: couldn't add a draft row.",
+            : "Network error: couldn't add a video.",
         );
       } finally {
         // Always release the click guard — even on error paths — so the
@@ -2071,7 +2118,7 @@ export function PostPlannerTable({
   }, [createDraftPost]);
 
   /**
-   * "+ New page" inside a brand group → create a real DB-backed draft
+   * "+ New row" inside a brand group → create a real DB-backed draft
    * row immediately (optimistic insert + POST /api/posts/draft), then
    * open the slideout in EDIT mode bound to that draft. Closing the
    * slideout without saving leaves the empty draft in place; editing
@@ -2082,16 +2129,27 @@ export function PostPlannerTable({
    */
   const handleNewInBrand = useCallback(
     (campaignId: string, phase: CreativePhase = "NOT_STARTED") => {
-      const scheduled = new Date();
-      scheduled.setHours(9, 0, 0, 0);
+      // Same slot rule as the flat view's "Add row": the first LOCAL hour in
+      // the creative window that no row occupies yet. A hard-coded 09:00
+      // stacked every new row on a slot the daily fill had usually already
+      // taken, and — because groups render soonest-first — dropped it at the
+      // TOP of a group holding any future-dated row, which is the same
+      // broken-position complaint the flat view had.
+      const slot = nextAddRowSlot({
+        today: format(new Date(), "yyyy-MM-dd"),
+        scheduledAtIsos: posts.map((p) => p.scheduledAt),
+      });
+      // No `openAfterCreate` argument — "+ New video" is an ADD, so it takes
+      // the `false` default and leaves the slide-out shut. This is the exact
+      // call that used to inherit `true` and pop the panel open on every click.
       void createDraftRef.current(
         campaignId,
-        scheduled.toISOString(),
+        slot.scheduledAt,
         QUICK_ADD_SLOT,
         phase,
       );
     },
-    [],
+    [posts],
   );
 
   /**
@@ -2107,13 +2165,34 @@ export function PostPlannerTable({
   );
 
   /**
-   * True while an Add-row draft POST is in flight. `createDraftPost` keys its
-   * in-flight guard by `${campaignId}:${slotIndex}`, so this mirrors the key
-   * every Add-row button uses — the button disables instead of looking inert
-   * on the debounced second click of a double-click.
+   * True while an Add-row draft POST for `campaignId` is in flight — the
+   * button disables instead of looking inert on the debounced second click of
+   * a double-click.
+   *
+   * ⚠️ A PREFIX MATCH, AND IT HAS TO BE. `createDraftPost` keys its in-flight
+   * guard by `${campaignId}:${slotIndex}:${scheduledAtIso}` — the timestamp is
+   * in there deliberately, so two back-to-back adds get distinct keys and both
+   * land (see the long note on `addKey`). This used to be an exact
+   * `pendingAdds.has(`${addRowCampaignId}:${QUICK_ADD_SLOT}`)`, a TWO-part key
+   * that no three-part entry can ever equal, so the pending state never lit
+   * for ANY creator — not just for those with several deals. The set only ever
+   * holds the handful of adds actually outstanding, so scanning it is cheaper
+   * than maintaining a second index.
+   *
+   * ⚠️ TAKES THE CAMPAIGN rather than reading one page-level id. Every
+   * organize-section bar sends the campaign `unanimousCampaignId` derives from
+   * THAT section's rows, and the pending state has to follow the same id or it
+   * reports some other bar's state. The old page-level `addRowCampaignId` is
+   * non-empty only when the creator has exactly one deal, so on a creator with
+   * several it was wrong on nearly every section.
    */
-  const addRowPending = pendingAdds.has(
-    `${addRowCampaignId}:${QUICK_ADD_SLOT}`,
+  const isAddPending = useCallback(
+    (campaignId: string) => {
+      const prefix = `${campaignId}:${QUICK_ADD_SLOT}:`;
+      for (const key of pendingAdds) if (key.startsWith(prefix)) return true;
+      return false;
+    },
+    [pendingAdds],
   );
 
   /**
@@ -2196,14 +2275,14 @@ export function PostPlannerTable({
             the width race against the view switch and the two selects and
             collapsed to zero — an invisible search box, not a narrow one. */}
         <div className="relative order-last w-full min-w-0 sm:order-none sm:w-auto sm:flex-1 sm:max-w-xs">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-themed-dim" />
+          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-themed-dim" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search posts…"
             aria-label="Search posts or brands"
-            className="w-full pl-9 pr-3 py-2 rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-blue-600/40 transition-all"
+            className="w-full min-h-11 sm:min-h-0 pl-8 pr-2.5 py-1.5 rounded-md bg-[var(--input-bg)] border border-[var(--input-border)] text-[13px] text-themed placeholder:text-themed-dim focus:outline-none focus:border-[var(--color-primary)] focus:ring-1 focus:ring-[var(--color-primary)] transition-colors"
           />
         </div>
         {/* ── Group & sort & view: ONE compact custom menu, not two native
@@ -2262,6 +2341,12 @@ export function PostPlannerTable({
           const expanded = section.defaultCollapsed
             ? dateSectionDeviations.has(section.key)
             : !dateSectionDeviations.has(section.key);
+          /* ⚠️ ONE binding, read by BOTH `isPending` and `onAdd` below. The
+             pending lookup and the draft POST must never be able to name two
+             different deals — that drift is the bug this fixes, and computing
+             the id twice is exactly how it came back. */
+          const sectionCampaignId =
+            unanimousCampaignId(section.posts) || addRowCampaignId;
           return (
             <DateSection
               key={section.key}
@@ -2318,8 +2403,16 @@ export function PostPlannerTable({
                   phase="NOT_STARTED"
                   variant="footer"
                   section={{ key: section.key, label: section.label }}
-                  isPending={addRowPending}
-                  onAdd={() => handleAddToPhase("NOT_STARTED")}
+                  isPending={isAddPending(sectionCampaignId)}
+                  /* Seeded from THIS date's rows. A date section routinely
+                     mixes deals, and when it does `unanimousCampaignId`
+                     returns "" and the row gets none — see its docblock.
+                     `addRowCampaignId` is the fallback and not a guess: it is
+                     non-empty only when the creator has exactly one campaign,
+                     in which case there was never a second answer. */
+                  onAdd={() =>
+                    handleNewInBrand(sectionCampaignId, "NOT_STARTED")
+                  }
                 />
               )}
             </DateSection>
@@ -2348,7 +2441,9 @@ export function PostPlannerTable({
               phase="NOT_STARTED"
               variant="empty"
               section={{ key: "empty", label: "planner" }}
-              isPending={addRowPending}
+              /* `handleAddToPhase` sends `addRowCampaignId`, so that is the
+                 deal this bar's pending state belongs to. */
+              isPending={isAddPending(addRowCampaignId)}
               onAdd={() => handleAddToPhase("NOT_STARTED")}
             />
           </div>
@@ -2361,6 +2456,12 @@ export function PostPlannerTable({
         const expanded = isPhaseExpanded(phaseGroup.phase, deviations);
         const isDropHighlight = activeOverPhase === phaseGroup.phase && activeId !== null;
         const sortableIds = dndIdsByPhase.get(phaseGroup.phase) ?? [];
+        /* ⚠️ ONE binding for the section footer's `isPending` AND its
+           `onAdd` — see the identical note in the flat view above. */
+        const phaseCampaignId =
+          unanimousCampaignId(
+            phaseGroup.brandGroups.flatMap((g) => g.posts),
+          ) || addRowCampaignId;
 
         return (
           <PhaseSection
@@ -2376,7 +2477,8 @@ export function PostPlannerTable({
               <EmptyStatusRow
                 phase={phaseGroup.phase}
                 variant="empty"
-                isPending={addRowPending}
+                /* `handleAddToPhase` sends `addRowCampaignId` — same deal. */
+                isPending={isAddPending(addRowCampaignId)}
                 onAdd={() => handleAddToPhase(phaseGroup.phase)}
               />
             ) : (
@@ -2395,7 +2497,6 @@ export function PostPlannerTable({
                       handleToggleBrand(phaseGroup.phase, brand.key)
                     }
                     onRowClick={handleRowClick}
-                    onNewInBrand={handleNewInBrand}
                     onPhaseChange={handlePhaseChange}
                     onScheduleChange={handleInlineReschedule}
                     onFootageUpdate={handleFootageUpdate}
@@ -2409,11 +2510,26 @@ export function PostPlannerTable({
                     }
                   />
                 ))}
+                {/* ── THE ONE ADD CONTROL, AT THE SECTION LEVEL ────────
+                    Owner, 2026-08-23: "theres only one now but I wanted the
+                    other bigger version", and "it should be standard across
+                    all organzie views".
+
+                    One bar per ORGANIZE SECTION — not one per brand group
+                    nested inside it. A "Not started" phase holding seven brand
+                    groups showed seven bars; the section is the unit the
+                    creator is looking at, and the flat view has always ended
+                    its date sections this way. Both modes now end the same. */}
                 <EmptyStatusRow
                   phase={phaseGroup.phase}
                   variant="footer"
-                  isPending={addRowPending}
-                  onAdd={() => handleAddToPhase(phaseGroup.phase)}
+                  isPending={isAddPending(phaseCampaignId)}
+                  /* Campaign-aware, over EVERY row in the section — the fix
+                     that the compact per-group button used to be the only one
+                     to carry. Mixed deals resolve to none, never to a pick. */
+                  onAdd={() =>
+                    handleNewInBrand(phaseCampaignId, phaseGroup.phase)
+                  }
                 />
               </>
             )}
@@ -2480,14 +2596,14 @@ function PhaseSection({
       ref={setNodeRef}
       className={`rounded-xl transition-colors ${
         isDropHighlight
-          ? "ring-2 ring-blue-500/60 ring-offset-2 ring-offset-transparent bg-blue-500/[0.04]"
+          ? "ring-2 ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] ring-offset-2 ring-offset-transparent bg-[color-mix(in_srgb,var(--color-primary)_4%,transparent)]]"
           : ""
       }`}
     >
       <button
         type="button"
         onClick={onToggle}
-        className="group w-full flex items-center gap-2 py-2 hover:bg-black/[0.02] dark:hover:bg-white/[0.02] rounded-lg px-1 -mx-1 transition-colors"
+        className="group w-full flex items-center gap-2 py-2 hover:bg-[var(--surface-hover)] rounded-lg px-1 -mx-1 transition-colors"
         aria-expanded={expanded}
         aria-controls={`phase-content-${phase}`}
         id={`phase-${phase}`}
@@ -2507,7 +2623,7 @@ function PhaseSection({
         <span className="text-xs text-themed-dim">
           {totalPosts} {totalPosts === 1 ? "post" : "posts"}
         </span>
-        <div className="flex-1 h-px bg-black/5 dark:bg-white/5 ml-2" />
+        <div className="flex-1 h-px bg-[var(--surface-secondary)] ml-2" />
       </button>
 
       <AnimatePresence initial={false}>
@@ -2520,7 +2636,15 @@ function PhaseSection({
             transition={{ duration: 0.18, ease: "easeOut" }}
             className="overflow-hidden"
           >
-            <div className="pl-5 py-2 space-y-4">
+            {/* Inter-group rhythm. `space-y-4` put 16px between the end of
+                one brand group (its "+ New row" line) and the next group's
+                chip, and with six or seven groups in a status that repeated
+                band is what stopped the planner reading as a dense table
+                (owner, 2026-08-20: "in organzied view, theres weird gaps
+                between the table rows"). The ROWS are untouched — the 44px
+                row is a standing ruling — this only tightens the space
+                AROUND the groups. */}
+            <div className="pl-5 py-1 space-y-1.5">
               <SortableContext
                 items={sortableIds as string[]}
                 strategy={verticalListSortingStrategy}
@@ -2563,7 +2687,7 @@ function DateSection({
       <button
         type="button"
         onClick={onToggle}
-        className="group w-full flex items-center gap-2 py-2 px-1 -mx-1 rounded-lg hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors"
+        className="group w-full flex items-center gap-2 py-2 px-1 -mx-1 rounded-lg hover:bg-[var(--surface-hover)] transition-colors"
         aria-expanded={expanded}
         aria-controls={`date-section-content-${section.key}`}
         id={`date-section-${section.key}`}
@@ -2575,13 +2699,13 @@ function DateSection({
         >
           <ChevronRight className="w-3.5 h-3.5" />
         </motion.span>
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-themed-muted">
+        <span className="text-[11px] font-medium uppercase tracking-wider text-themed-muted">
           {section.label}
         </span>
         <span className="text-[11px] tabular-nums text-themed-dim">
           {section.totalPosts}
         </span>
-        <div className="flex-1 h-px bg-black/5 dark:bg-white/10 ml-1" />
+        <div className="flex-1 h-px bg-[var(--glass-border)] ml-1" />
         {!expanded && (
           <span className="text-[11px] font-medium text-themed-dim group-hover:text-themed-muted">
             Expand
@@ -2599,7 +2723,7 @@ function DateSection({
             transition={{ duration: 0.18, ease: "easeOut" }}
             className="overflow-hidden"
           >
-            <div className="pl-5 pb-2 space-y-2">
+            <div className="pl-5 pb-1">
               <SortableContext
                 items={sortableIds as string[]}
                 strategy={verticalListSortingStrategy}
@@ -2618,7 +2742,7 @@ function DateSection({
 
 function DragGhost({ title }: { title: string }) {
   return (
-    <div className="px-3 py-3 rounded-xl bg-white dark:bg-white/[0.08] border border-themed shadow-2xl scale-[1.02] opacity-90 max-w-md">
+    <div className="px-2.5 py-2 rounded-md bg-[var(--surface-secondary)] border border-themed overlay-shadow opacity-95 max-w-md">
       <div className="flex items-center gap-2 text-themed text-sm font-medium truncate">
         <GripVertical className="w-3.5 h-3.5 text-themed-dim shrink-0" />
         <span className="truncate">{title}</span>
@@ -2633,7 +2757,6 @@ interface BrandTableProps {
   expanded: boolean;
   onToggle: () => void;
   onRowClick: (post: ApiPost) => void;
-  onNewInBrand: (campaignId: string, phase: CreativePhase) => void;
   onPhaseChange: (postId: string, next: CreativePhase) => void;
   /** Inline reschedule from a row's DATE cell (local `YYYY-MM-DDTHH:MM`). */
   onScheduleChange: (postId: string, nextLocalValue: string) => void;
@@ -2658,7 +2781,6 @@ function BrandTable({
   expanded,
   onToggle,
   onRowClick,
-  onNewInBrand,
   onPhaseChange,
   onScheduleChange,
   onFootageUpdate,
@@ -2669,27 +2791,13 @@ function BrandTable({
   isShowAll: isShowAllProp,
   onToggleShowAll,
 }: BrandTableProps) {
-  // `phase` is now forwarded into onNewInBrand so + Add inside a non-default
-  // section creates the draft directly under that phase.
-  const seedCampaignId = useMemo(() => {
-    const ids = new Set<string>();
-    for (const p of brand.posts) {
-      if (p.campaignId) ids.add(p.campaignId);
-    }
-    if (ids.size === 1) {
-      const only = ids.values().next().value;
-      return typeof only === "string" ? only : "";
-    }
-    return "";
-  }, [brand.posts]);
-
   return (
     <div>
       <button
         type="button"
         onClick={onToggle}
         aria-expanded={expanded}
-        className="group flex items-center gap-2 mb-1.5 hover:bg-black/[0.02] dark:hover:bg-white/[0.02] rounded-md px-1 -mx-1 py-0.5 transition-colors"
+        className="group flex items-center gap-2 mb-1.5 hover:bg-[var(--surface-hover)] rounded-md px-1 -mx-1 py-0.5 transition-colors"
       >
         <motion.span
           animate={{ rotate: expanded ? 90 : 0 }}
@@ -2783,7 +2891,7 @@ function BrandTable({
                       onToggleShowAll();
                     }}
                     aria-expanded={isShowAllProp}
-                    className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs text-themed-dim hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-600/5 transition-colors rounded-xl border border-dashed border-themed/60"
+                    className="w-full flex min-h-11 sm:min-h-0 items-center justify-center gap-1.5 px-2.5 py-1.5 text-[12px] text-themed-dim hover:text-[var(--link)] hover:bg-[var(--surface-hover)] transition-colors rounded-md"
                   >
                     {isShowAllProp
                       ? "Show less"
@@ -2792,17 +2900,9 @@ function BrandTable({
                 );
               })()}
 
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onNewInBrand(seedCampaignId, phase);
-                }}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2.5 text-xs text-themed-dim hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-600/5 transition-colors rounded-xl border border-dashed border-themed"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                New page
-              </button>
+              {/* No add control inside the brand group. The ONE bar lives at
+                  the bottom of the section this group sits in — see the note at
+                  that call site. */}
             </div>
           </motion.div>
         )}
@@ -2997,12 +3097,11 @@ function Row({
       data-testid="planner-row"
       onClick={onClick}
       {...rowDragProps}
-      className={`group relative grid grid-cols-[44px_minmax(0,1fr)_auto] gap-x-3 gap-y-2 sm:grid-cols-[44px_minmax(0,3fr)_minmax(110px,1fr)_minmax(130px,165px)] sm:gap-3 px-3 py-3 text-xs items-center rounded-xl transition-all ${
+      className={`group relative grid grid-cols-[28px_minmax(0,1fr)_auto] gap-x-2.5 gap-y-1 sm:grid-cols-[28px_minmax(0,3fr)_minmax(110px,1fr)_minmax(130px,165px)] sm:gap-3 px-2.5 py-2 text-xs items-center transition-colors border-b ${
         isPlaceholder
-          ? "border border-dashed border-themed/60 bg-transparent hover:bg-black/[0.02] dark:hover:bg-white/[0.04] opacity-70 hover:opacity-100 cursor-pointer"
-          : `border border-themed bg-white dark:bg-white/[0.04] hover:shadow-md hover:bg-black/[0.02] dark:hover:bg-white/[0.07] hover:border-themed ${dragEnabled ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`
-      } ${isDragging ? "shadow-2xl" : ""}`}
-      style={{ borderLeft: `3px ${isPlaceholder ? "dashed" : "solid"} ${brandColor}` }}
+          ? "border-dashed border-themed bg-transparent text-themed-muted hover:bg-[var(--surface-hover)] cursor-pointer"
+          : `border-themed bg-[var(--surface)] hover:bg-[var(--surface-hover)] ${dragEnabled ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`
+      } ${isDragging ? "overlay-shadow rounded-md border-b-0" : ""}`}
     >
       {/* Drag-handle visual cue. The actual drag listeners live on the
           row container (above) — this icon is a discoverability + keyboard
@@ -3035,12 +3134,12 @@ function Row({
             // user activates the icon with Enter / Space.
             if (e.key === "Enter" || e.key === " ") e.stopPropagation();
           }}
-          className="absolute top-1.5 right-1.5 p-1 rounded-md text-themed-dim opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600/60 transition-opacity"
+          className="absolute top-1.5 right-1.5 p-1 rounded-md text-themed-dim opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--background)] transition-opacity"
         >
           <X className="w-3.5 h-3.5" />
         </button>
       )}
-      <div className="row-span-2 sm:row-span-1 w-11 h-11 rounded-lg overflow-hidden bg-black/5 dark:bg-white/10 flex items-center justify-center shrink-0">
+      <div className="row-span-2 sm:row-span-1 w-7 h-7 rounded overflow-hidden bg-[var(--surface-hover)] flex items-center justify-center shrink-0">
         {post.video?.id ? (
           // Uses the stored JPEG when present; otherwise lazily captures the
           // first frame from the video stream and caches it server-side.
@@ -3051,7 +3150,7 @@ function Row({
             preloadedUrl={thumb ?? undefined}
           />
         ) : (
-          <ImageIcon className="w-4 h-4 text-themed-dim" />
+          <ImageIcon className="w-3.5 h-3.5 text-themed-dim" />
         )}
       </div>
 
@@ -3062,7 +3161,7 @@ function Row({
             e.stopPropagation();
             onClick();
           }}
-          className={`text-left w-full truncate focus:outline-none focus-visible:underline focus-visible:decoration-blue-500 ${
+          className={`text-left w-full truncate rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--background)] ${
             isPlaceholder ? "text-themed-dim italic" : "text-themed font-medium"
           }`}
         >
@@ -3112,7 +3211,7 @@ function Row({
         )}
         {formatContext && (
           <span
-            className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-blue-800 dark:text-blue-300"
+            className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-[var(--link)]"
             title={formatContext.whyThisWorks ?? undefined}
             data-testid="format-context-marker"
           >
@@ -3144,7 +3243,14 @@ function Row({
       </div>
 
       <div
-        className="col-start-2 sm:col-start-3 min-w-0"
+        // The row action used to sit in a BLOCK stack under the status chip,
+        // which pushed those rows from 50px to ~78px — the planner's own
+        // density defect, on the two rows that most need to be scanned. The
+        // cell is a wrapping flex row instead, so the chip and the action
+        // share a line whenever the column is wide enough (it is, at every
+        // width the 4-column grid applies) and fall back to today's stack
+        // when it is not.
+        className="col-start-2 flex min-w-0 flex-wrap items-center gap-1.5 sm:col-start-3"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
@@ -3197,7 +3303,7 @@ function Row({
             />
             {post.footageApprovedAt && phase === "FEEDBACK" ? (
               <span
-                className="mt-1 inline-flex items-center rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300"
+                className="inline-flex items-center rounded-md bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-success)]"
                 data-testid="footage-approved-tag"
               >
                 Approved
@@ -3261,7 +3367,7 @@ function Row({
                 {scheduledLabel}
               </span>
             }
-            className="group/date -mx-1 -my-0.5 inline-flex max-w-full items-center rounded-lg px-1 py-0.5 text-themed-muted tabular-nums underline decoration-themed/40 underline-offset-2 transition-colors cursor-pointer hover:bg-black/[0.05] hover:text-themed hover:decoration-current focus-visible:bg-black/[0.05] focus-visible:text-themed dark:hover:bg-white/[0.07] dark:focus-visible:bg-white/[0.07] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+            className="group/date -mx-1 -my-0.5 inline-flex max-w-full items-center rounded-lg px-1 py-0.5 text-themed-muted tabular-nums underline decoration-themed/40 underline-offset-2 transition-colors cursor-pointer hover:bg-[var(--surface-hover)] hover:text-themed hover:decoration-current focus-visible:bg-[var(--surface-hover)] focus-visible:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--background)]"
           />
         ) : (
           /* Not reschedulable through PATCH /api/posts/[id] (published,

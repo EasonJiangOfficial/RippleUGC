@@ -151,12 +151,12 @@ describe("VideoPreviewSlideout — playable on RippleUGC, no link on the working
   it("renders the optional title/subtitle lines when present", async () => {
     render(
       <VideoPreviewSlideout
-        item={{ ...ITEM, title: "A caption", subtitle: "Example — Hook" }}
+        item={{ ...ITEM, title: "A caption", subtitle: "Example: Hook" }}
         onClose={() => {}}
       />,
     );
     expect(await screen.findByText("A caption")).toBeInTheDocument();
-    expect(await screen.findByText("Example — Hook")).toBeInTheDocument();
+    expect(await screen.findByText("Example: Hook")).toBeInTheDocument();
   });
 
   it("renders no link while the player is actually working (success state)", async () => {
@@ -187,7 +187,7 @@ describe("VideoPreviewSlideout — playable on RippleUGC, no link on the working
     render(<VideoPreviewSlideout item={tiktokItem} onClose={() => {}} />);
     const unavailable = await screen.findByTestId("inline-video-player-unavailable");
     expect(unavailable).toHaveTextContent(
-      "This TikTok couldn't be downloaded right now. It may be temporary — try again in a bit.",
+      "This TikTok couldn't be downloaded right now. It may be temporary, so try again in a bit.",
     );
 
     // Retryable — a fresh mirror attempt might succeed even after a prior
@@ -277,7 +277,7 @@ describe("VideoPreviewSlideout — playable on RippleUGC, no link on the working
       source: "TRENDING_FORMAT_EXAMPLE",
       thumbnailUrl: null,
       title: "caption 2",
-      subtitle: "Example — Other format",
+      subtitle: "Example: Other format",
       postUrl: "https://www.tiktok.com/@creator/video/2",
     };
     rerender(<VideoPreviewSlideout item={OTHER} onClose={() => {}} />);

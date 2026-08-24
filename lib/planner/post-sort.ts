@@ -26,7 +26,33 @@ export const PLANNER_SORT_LABELS: Record<PlannerSortMode, string> = {
   custom: "Custom order",
 };
 
-export const DEFAULT_PLANNER_SORT_MODE: PlannerSortMode = "recent";
+/**
+ * Soonest first — and it has to be, for a reason that is about POSITION and
+ * not about taste.
+ *
+ * "Add row" sits at the BOTTOM of the section it adds to, and it always dates
+ * the new row at the next free hour from today forward (`nextAddRowSlot`), so
+ * the row it mints always carries the NEWEST `scheduledAt` in its section. On
+ * a newest-first list that row can only ever appear at the TOP — a control at
+ * the bottom of the table that inserts at the top (owner, 2026-08-20: "when
+ * you add row which is at the bottom it adds it to the top of the table, make
+ * it add it to the bottom").
+ *
+ * There is no way to keep newest-first AND land the row at the bottom: the
+ * bottom of a newest-first list is the OLDEST timestamp, and back-dating a
+ * fresh row into the past is worse than the bug. `sortOrder` cannot pin it
+ * either — the floor is the widely-used `0` backfill sentinel and
+ * MIN_SORT_ORDER is 1, so there is no value below the existing rows.
+ *
+ * Soonest-first is also what the sections already claim to mean: "Up next" is
+ * "what do I do next?", and `lib/planner/date-sections.ts` documents exactly
+ * that rule for every non-POSTED bucket. Overdue rows now lead the section
+ * instead of being buried under next week's.
+ *
+ * The menu is unchanged: "Most recent" is still one click away and still
+ * persists per user.
+ */
+export const DEFAULT_PLANNER_SORT_MODE: PlannerSortMode = "earliest";
 
 const STORAGE_KEY = "planner:sortMode";
 

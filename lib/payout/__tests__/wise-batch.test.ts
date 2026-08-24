@@ -37,9 +37,11 @@ vi.mock("@/lib/notification-service", () => ({
 }));
 
 const mockRecordAlert = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => undefined));
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
+  }),
+);
 
 // Two distinct switches (spec 3.1): the AUTOMATIC-lane gate (run start) and the
 // GLOBAL emergency stop re-read FRESH as the FINAL gate before every send + fund.

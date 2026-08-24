@@ -25,6 +25,18 @@ import {
   PHASE_ORDER,
   type CreativePhase,
 } from "./creative-phase";
+import { EDITOR_HOLD_PHASE } from "@/lib/posts/editor-hold";
+
+/**
+ * The ONE exception to "no transition matrix" (rule 2 above), and it is not a
+ * workflow opinion: `EDITING` is the editor hold (lib/posts/editor-hold.ts).
+ * Picking it by hand used to list the post on `/editing` as sent to an editor,
+ * put it in that editor's queue, and hold it from publishing forever, with no
+ * clips sent to anyone. The server now refuses the same move, so disabling the
+ * option here is what keeps the client from offering what the server declines.
+ */
+const EDITOR_PHASE_REASON =
+  "Send your clips to your editor to use this phase.";
 
 // ─── Option shape ──────────────────────────────────────────────────────────
 
@@ -48,12 +60,19 @@ export interface PhaseOption {
 export function buildPickerOptions(current: CreativePhase): PhaseOption[] {
   return PHASE_ORDER.map<PhaseOption>((phase) => {
     const isCurrent = phase === current;
-    return {
-      phase,
-      enabled: !isCurrent,
-      current: isCurrent,
-      ...(isCurrent ? { disabledReason: "Current phase" } : {}),
-    };
+    const isEditorHold = phase === EDITOR_HOLD_PHASE;
+    if (isCurrent) {
+      return { phase, enabled: false, current: true, disabledReason: "Current phase" };
+    }
+    if (isEditorHold) {
+      return {
+        phase,
+        enabled: false,
+        current: false,
+        disabledReason: EDITOR_PHASE_REASON,
+      };
+    }
+    return { phase, enabled: true, current: false };
   });
 }
 

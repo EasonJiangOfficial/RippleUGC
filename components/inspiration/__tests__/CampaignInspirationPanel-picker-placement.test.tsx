@@ -173,7 +173,7 @@ describe("CampaignInspirationPanel — simplified heading", () => {
     const { container } = await renderPanel();
     expect(container.textContent).toContain("Tracked");
     expect(container.textContent).toContain(
-      "Follow specific accounts per campaign.",
+      "Follow specific accounts per UGC deal.",
     );
   });
 });

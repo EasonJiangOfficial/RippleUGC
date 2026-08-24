@@ -14,17 +14,23 @@ import { useEffect, useState } from "react";
 import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { ColorPickerPopover, DEFAULT_COLOR } from "@/components/ui/ColorPicker";
+import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
-import { cn } from "@/lib/utils";
 import { Plus, Save, Tags, Trash2 } from "lucide-react";
 import {
   parseStatusColor,
   type MemberStatusDefinitionPayload,
 } from "@/lib/org/member-statuses";
 
-const DEFAULT_NEW_COLOR = "#3B82F6";
-const HEX_PLACEHOLDER = "#4F7DF0";
+/**
+ * A new status starts on the live action blue. It used to start on `#3B82F6`,
+ * the blue this redesign retired, so every status this org ever created wears
+ * a colour the product no longer uses. DEFAULT_COLOR is the palette's own first
+ * swatch, so the default and the palette can never drift apart again.
+ */
+const DEFAULT_NEW_COLOR = DEFAULT_COLOR;
 
 type MemberStatusOrgKind = "brand" | "community";
 
@@ -45,14 +51,19 @@ function normalizeHexColor(raw: string): string {
 }
 
 /**
- * Hex-code text input + a small non-interactive swatch that live-previews
- * the entered color. Accepts input with or without a leading '#'; the
- * visible field normalizes to leading-# on blur, validity is (re)computed
- * on every keystroke via the shared `parseStatusColor` so the swatch and
- * error state track un-normalized entry too (e.g. "4F7DF0" previews green
- * before the user tabs away).
+ * The colour control for one status row: a swatch that opens the shared
+ * ColorPicker (drag, type a hex, or pick from the default palette).
+ *
+ * It used to be a 176px hex text field beside a dead preview square, repeated
+ * once per row — eight identical "#3B82F6" strings taking a third of the row
+ * and telling the reader nothing. The hex still exists and is still typeable;
+ * it moved inside the popover, where it is one field instead of eight.
+ *
+ * Validity is recomputed on every change with the shared `parseStatusColor`,
+ * the same rule the server enforces, so the trigger reads as invalid the moment
+ * the typed value stops being a colour.
  */
-function ColorHexField({
+function ColorField({
   value,
   onChange,
   ariaLabel,
@@ -63,45 +74,18 @@ function ColorHexField({
   ariaLabel: string;
   testId: string;
 }) {
-  const normalized = normalizeHexColor(value);
-  const valid = parseStatusColor(normalized).error === null;
+  const valid = parseStatusColor(normalizeHexColor(value)).error === null;
 
   return (
-    <div className="flex shrink-0 items-center gap-2">
-      <div
-        aria-hidden="true"
-        data-testid={`color-swatch-${testId}`}
-        className={cn(
-          "h-9 w-9 shrink-0 rounded-lg",
-          valid
-            ? "border border-themed"
-            : "border-2 border-dashed border-red-400/70 dark:border-red-500/60",
-        )}
-        style={valid ? { backgroundColor: normalized } : undefined}
+    <span data-testid={`color-swatch-${testId}`} className="contents">
+      <ColorPickerPopover
+        value={value}
+        onChange={onChange}
+        ariaLabel={ariaLabel}
+        idPrefix={`status-${testId}`}
+        invalid={!valid}
       />
-      <div className="w-28 shrink-0">
-        <Input
-          type="text"
-          aria-label={ariaLabel}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          onBlur={() => {
-            if (value.trim().length > 0) onChange(normalizeHexColor(value));
-          }}
-          placeholder={HEX_PLACEHOLDER}
-          maxLength={7}
-          spellCheck={false}
-          error={valid ? undefined : "Invalid hex color"}
-          // Input's `error` prop only adds Tailwind border/ring utility
-          // classes, which the shared .glass-input CSS class (same
-          // cascade layer, declared later) silently outweighs — force it
-          // inline so the field itself visibly reads as invalid, not just
-          // the helper text below it.
-          style={valid ? undefined : { borderColor: "var(--color-danger)" }}
-          className="w-full"
-        />
-      </div>
-    </div>
+    </span>
   );
 }
 
@@ -173,7 +157,7 @@ function StatusRow({
 
   return (
     <div className="flex items-center gap-2">
-      <ColorHexField
+      <ColorField
         ariaLabel={`Color for ${status.label}`}
         testId={status.id}
         value={color}
@@ -280,20 +264,15 @@ export function MemberStatusSettings({
   };
 
   return (
-    <Card className="p-5">
-      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-        <Tags className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-        <div>
-          <h2 className="text-base font-semibold text-themed">
-            Creator status
-          </h2>
-          <p className="text-xs text-themed-muted">
-            Custom statuses your team can set on each creator&apos;s card
-          </p>
-        </div>
-      </div>
+    <Card className="p-4" data-testid="card-member-statuses">
+      <SettingsCardHeader
+        icon={Tags}
+        meaning="people"
+        title="Creator status"
+        description="Custom statuses your team can set on each creator's card"
+      />
 
-      <div className="space-y-4">
+      <div className="space-y-3">
         {statuses.length > 0 ? (
           <div className="space-y-2">
             {statuses.map((s) => (
@@ -314,14 +293,14 @@ export function MemberStatusSettings({
           </div>
         ) : (
           <p className="text-sm text-themed-dim">
-            No statuses yet — add one below (e.g. &quot;Onboarding&quot;,
+            No statuses yet. Add one below (e.g. &quot;Onboarding&quot;,
             &quot;Active&quot;, &quot;Paused&quot;).
           </p>
         )}
 
         {/* Add form — label + color; sortOrder = insertion order. */}
         <div className="flex items-center gap-2 pt-1">
-          <ColorHexField
+          <ColorField
             ariaLabel="New status color"
             testId="new"
             value={newColor}
@@ -341,13 +320,17 @@ export function MemberStatusSettings({
             }}
             className="flex-1"
           />
+          {/* shrink-0: the label is `whitespace-nowrap`, so flex shrinking this
+              button beside the flex-1 Input clipped it (9px at 390) instead of
+              reflowing it. The Input gives up the width instead. */}
           <Button
             variant="primary"
             size="sm"
+            className="shrink-0"
             isLoading={isAdding}
             onClick={handleAdd}
           >
-            <Plus className="h-4 w-4 mr-1" />
+            <Plus className="h-4 w-4 mr-1 shrink-0" />
             Add
           </Button>
         </div>

@@ -42,7 +42,11 @@ const { prismaMock, recordAlertMock } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
-vi.mock("@/lib/alerts/record", () => ({ recordAlert: recordAlertMock }));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: recordAlertMock,
+  }),
+);
 
 import { enqueueEmail, drainOutbox, normaliseEmail } from "../outbox";
 import type { EmailProvider, EmailProviderSendResult } from "../providers";

@@ -22,6 +22,18 @@ const HOUR = 60 * 60 * 1000;
 const future = () => new Date(Date.now() + 48 * HOUR);
 const past = () => new Date(Date.now() - 48 * HOUR);
 
+/**
+ * A spent trial budget: five settled posts, the shape EFFECTIVE_PLAN_SELECT
+ * produces. ⚠️ SINCE THE OWNER RULING (2026-08-15) A PAST `trialEndsAt` NO
+ * LONGER ENDS A TRIAL — the trial is five posted videos and `trialEndsAt` is
+ * only the marker that one exists. Every fixture below that means "this trial
+ * is over" therefore carries this, not just a past date.
+ */
+const SPENT = Array.from({ length: 5 }, (_, i) => ({
+  createdAt: new Date(2026, 0, i + 1),
+}));
+
+
 /** A fully-subscribed (paid) user on the given plan — never trial-gated. */
 function paid(plan: Plan): EffectivePlanUser {
   return {
@@ -79,6 +91,7 @@ describe("evaluateDriveWatchPlan — fail-closed (plan lapsed)", () => {
     const lapsed: EffectivePlanUser = {
       plan: "MAX",
       trialEndsAt: past(),
+      scheduledPosts: SPENT,
       stripeSubscriptionId: null,
       trialDecisionMade: false,
     };
@@ -109,6 +122,7 @@ describe("evaluateDriveWatchPlan — fail-closed (plan lapsed)", () => {
     const proLapsed: EffectivePlanUser = {
       plan: "PRO",
       trialEndsAt: past(),
+      scheduledPosts: SPENT,
       stripeSubscriptionId: null,
       trialDecisionMade: false,
     };

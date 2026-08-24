@@ -16,18 +16,19 @@ import type { AdminTab } from "@/lib/admin/admin-tabs";
  * tab activated to a different accent color (blue / red / purple / amber /
  * emerald), with no shared rhythm.
  *
- * New design (matches the brand design system):
- * - Single horizontal pill row.
- * - Below md (≤768px), an edge-faded horizontal scroller — no clipping, no
- *   wrap. Gradient masks at both ends signal scrollability. The active tab
+ * Current design (RIPPLE x LINEAR, docs/design/RIPPLE-LINEAR-SPEC.md):
+ * - Single horizontal row, sized to its content, in a hairline-framed track.
+ * - Below md (≤768px) an edge-faded horizontal scroller: no clipping, no
+ *   wrap. The two gradient masks are an affordance, not decoration - they
+ *   appear only on a side that genuinely has more row. The active tab
  *   auto-scrolls into view on selection.
- * - At md+, fits the full row inside a `surface-secondary` track with the
- *   active pill rendered as a `layoutId` motion element so flipping between
- *   tabs glides instead of snapping.
- * - One accent color across all tabs (brand primary blue). The Debug tab
- *   keeps a count badge for open requests, but no separate accent.
- * - Active state uses the brand `surface` background + themed text, giving
- *   the same contrast in light and dark mode.
+ * - The track sits on surface rung 1 and the active pill on rung 2, so the
+ *   selection ELEVATES in both themes. The previous pairing was the other
+ *   way round, which raised the pill in dark and sank it in light.
+ * - No tab is ever chromatic: the accent is reserved for the one action on
+ *   a view (§6). Only the System Health count badge carries a hue, and only
+ *   because a count of open failures is genuine state.
+ * - 13px control text, 8/12px padding, 44px hit area on a thumb.
  */
 
 export interface AdminNavItem {
@@ -36,8 +37,13 @@ export interface AdminNavItem {
   icon: LucideIcon;
   /** Optional small numeric badge (e.g. open debug requests). */
   badge?: number;
-  /** Optional accent for the badge (defaults to danger when count > 0). */
-  badgeTone?: "danger" | "muted";
+  /**
+   * Optional accent for the badge (defaults to danger when count > 0).
+   * `warning` (amber) is the middle rung: nothing is on fire, but something is
+   * quietly stuck and needs a person. Keeping it out of `danger` is the point —
+   * a badge that is always red stops being read.
+   */
+  badgeTone?: "danger" | "warning" | "muted";
 }
 
 interface AdminNavProps {
@@ -112,7 +118,10 @@ export function AdminNav({ items, activeTab, onSelect }: AdminNavProps) {
         ref={scrollerRef}
         role="tablist"
         aria-label="Admin sections"
-        className="surface-secondary -mx-1 flex w-full snap-x snap-mandatory items-center gap-1 overflow-x-auto rounded-2xl border border-themed p-1 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+        /* The track sits on rung 1 and the active pill on rung 2, so the
+           selected tab elevates in BOTH themes. The old pairing (track on
+           rung 2, pill on rung 1) elevated in dark and sank in light. */
+        className="-mx-1 flex w-fit max-w-full snap-x snap-mandatory items-center gap-1 overflow-x-auto rounded-xl border border-themed bg-[var(--surface)] p-1 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
       >
         {items.map((item) => {
           const isActive = item.id === activeTab;
@@ -126,32 +135,42 @@ export function AdminNav({ items, activeTab, onSelect }: AdminNavProps) {
               type="button"
               onClick={() => onSelect(item.id)}
               className={cn(
-                "relative inline-flex shrink-0 snap-start items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-medium transition-colors",
-                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
+                /* 44px tall on a thumb, 32px on a pointer — the hit area is
+                   padded, the visual box is not (spec §4). */
+                "text-control relative inline-flex min-h-[44px] shrink-0 snap-start items-center gap-1.5 rounded-md px-3 py-2 transition-colors duration-state ease-state sm:min-h-[32px]",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
                 isActive
                   ? "text-themed"
                   : "text-themed-muted hover:text-themed",
               )}
             >
-              {/* Layout-shared active pill — animates between tabs. */}
+              {/* Layout-shared active pill — animates between tabs. Elevation
+                  is the rung plus a hairline; the 1px drop shadow it used to
+                  carry is the kind of decorative depth spec §5 removes. */}
               {isActive && (
                 <motion.span
                   layoutId="admin-nav-active-pill"
-                  className="absolute inset-0 -z-10 rounded-xl bg-[var(--surface)] shadow-[0_1px_2px_rgba(0,0,0,0.04)] ring-1 ring-[var(--glass-border)]"
+                  className="absolute inset-0 -z-10 rounded-md bg-[var(--surface-secondary)] ring-1 ring-[var(--glass-border)]"
                   transition={{ type: "spring", stiffness: 350, damping: 30 }}
                 />
               )}
-              <Icon className="h-4 w-4 shrink-0" aria-hidden />
+              <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
               <span className="whitespace-nowrap">{item.label}</span>
               {typeof item.badge === "number" && item.badge > 0 && (
                 <span
                   className={cn(
-                    "ml-0.5 inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1 text-[10px] font-bold tabular-nums",
+                    "text-micro nums ml-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-sm px-1",
                     item.badgeTone === "muted"
-                      ? "bg-[var(--surface-secondary)] text-themed-muted"
-                      : "bg-red-500 text-white",
+                      ? "bg-[var(--surface-hover)] text-themed-muted"
+                      : item.badgeTone === "warning"
+                        ? "bg-[var(--color-warning)] text-white"
+                        : "bg-[var(--color-danger)] text-white",
                   )}
-                  aria-label={`${item.badge} open`}
+                  aria-label={
+                    item.badgeTone === "warning"
+                      ? `${item.badge} open, needs attention`
+                      : `${item.badge} open`
+                  }
                 >
                   {item.badge > 99 ? "99+" : item.badge}
                 </span>

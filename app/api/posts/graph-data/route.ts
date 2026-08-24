@@ -12,7 +12,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { resolveActingUserId } from "@/lib/community";
 import {
-  scopeControlledCampaignIds,
+  scopeRowAdmission,
   connectedAccountScopeWhere,
 } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
@@ -29,7 +29,7 @@ export async function GET(req: NextRequest) {
   const campaignId = req.nextUrl.searchParams.get("campaignId");
 
   // POST-FILTER ARCHITECTURE (directive A exception): this route resolves scope
-  // over already-fetched rows (`scopedCampaignIds` post-filter) rather than a pure
+  // over already-fetched rows (`scopeRowAdmission` post-filter) rather than a pure
   // relation query. To close the connected-account-reassignment TOCTOU atomically
   // WITHOUT reworking that architecture, embed the account scope as a RELATION
   // predicate ANDed onto the two child READS that serialize view data — the
@@ -86,43 +86,38 @@ export async function GET(req: NextRequest) {
 
   // Impersonation scope (TENANT-BOUND): under "View as" only accounts/posts whose
   // CAMPAIGN is owned by the bound org (`scopeOrgId`) may feed the graph — a
-  // leader viewing member M must never chart M's other-brand reach. Accounts/
-  // posts with NO campaign linkage are denied under impersonation (fail-closed).
-  // ONE batched resolve over the union of both sources' campaign ids. No-op /
+  // leader viewing member M must never chart M's other-brand reach. ONE batched
+  // resolve over the union of both sources' campaign ids.
+  //
+  // Campaignless rows follow the SHARED rule (`scopeRowAdmission`): admitted
+  // under a COMMUNITY scope, denied under a BRAND one. Denying them outright is
+  // what erased the "Uncategorized" series from Views by UGC Deal. No-op /
   // byte-identical when not impersonating.
-  const scopedCampaignIds = impersonating
-    ? await scopeControlledCampaignIds(scopeOrgId!, [
-        ...connectedAccounts
-          .map((a) => a.campaignId)
-          .filter((c): c is string => c !== null),
-        ...allScheduledPosts
-          .map((p) => p.campaignId)
-          .filter((c): c is string => c !== null),
+  const admission = impersonating
+    ? await scopeRowAdmission(scopeOrgId!, [
+        ...connectedAccounts.map((a) => a.campaignId),
+        ...allScheduledPosts.map((p) => p.campaignId),
       ])
     : null;
   const accountIds = new Set(
-    (scopedCampaignIds
-      ? connectedAccounts.filter(
-          (a) => a.campaignId !== null && scopedCampaignIds.has(a.campaignId),
-        )
+    (admission
+      ? connectedAccounts.filter((a) => admission.admits(a.campaignId))
       : connectedAccounts
     ).map((a) => a.id),
   );
-  const scheduledPosts = scopedCampaignIds
-    ? allScheduledPosts.filter(
-        (p) => p.campaignId !== null && scopedCampaignIds.has(p.campaignId),
-      )
+  const scheduledPosts = admission
+    ? allScheduledPosts.filter((p) => admission.admits(p.campaignId))
     : allScheduledPosts;
 
-  // Reassignment escape (codex FINAL sweep): under View-as (scopedCampaignIds
+  // Reassignment escape (codex FINAL sweep): under View-as (the admission
   // set), drop a post's targets whose connectedAccount is NOT in the scoped
   // account set — the account was reassigned to a foreign org after publish, so
   // its current platform / viewCount must not feed the chart. `accountIds` is the
   // scoped set under impersonation; off-impersonation it is the acting user's own
-  // accounts, so gate the filter on `scopedCampaignIds` to keep self byte-
+  // accounts, so gate the filter on `admission` to keep self byte-
   // identical. Mirrors this route's existing post-scope filtering style.
   const usableTargetsFor = (targets: (typeof scheduledPosts)[number]["targets"]) =>
-    scopedCampaignIds
+    admission
       ? targets.filter((t) => accountIds.has(t.connectedAccountId))
       : targets;
 

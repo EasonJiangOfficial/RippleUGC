@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 export const metadata: Metadata = {
   title: "UGC Portfolio Maker - RippleUGC",
   description:
-    "Generate a bespoke, AI-built portfolio website for your UGC creator brand in minutes. Free 3-day preview, then keep it forever for a one-time $50.",
+    "Generate a bespoke, AI-built portfolio website for your UGC creator brand in minutes. Included free on every plan, yours to keep forever.",
   alternates: { canonical: "https://rippleugc.com/portfolio-maker" },
   openGraph: {
     title: "UGC Portfolio Maker - RippleUGC",

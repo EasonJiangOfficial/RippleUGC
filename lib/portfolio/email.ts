@@ -105,12 +105,7 @@ export async function sendPortfolioLiveEmail(params: {
   displayName: string;
   liveUrl: string;
   statusUrl: string;
-  trialEndsAt: Date;
 }): Promise<void> {
-  const endLabel = params.trialEndsAt.toLocaleDateString("en-US", {
-    month: "long",
-    day: "numeric",
-  });
   const html = shell(`
     <h1 style="font-size:24px;margin:0 0 12px;text-align:center;">Your portfolio is live 🎉</h1>
     <p style="color:#52525b;margin:0 0 8px;line-height:1.6;text-align:center;">
@@ -120,52 +115,21 @@ export async function sendPortfolioLiveEmail(params: {
       <a href="${safeHref(params.liveUrl)}" style="color:${ACCENT};font-weight:600;">${escapeHtml(params.liveUrl)}</a>
     </p>
     <p style="color:#52525b;margin:0 0 8px;line-height:1.6;text-align:center;">
-      It's free to preview for 3 days. To keep it online permanently, claim it
-      for a one-time <strong>$50</strong> before ${endLabel}.
+      It is included on your plan and stays online permanently, at no cost.
     </p>
-    ${button(params.statusUrl, "Keep my portfolio ($50)")}
+    ${button(params.statusUrl, "Open my portfolio")}
   `);
   await send(params.to, "Your RippleUGC portfolio is live", html);
 }
 
-// ─── Trial reminder ──────────────────────────────────────────────────────────
-
-export async function sendTrialReminderEmail(params: {
-  to: string;
-  displayName: string;
-  statusUrl: string;
-  hoursLeft: number;
-}): Promise<void> {
-  const html = shell(`
-    <h1 style="font-size:24px;margin:0 0 12px;text-align:center;">Your free preview ends soon ⏳</h1>
-    <p style="color:#52525b;margin:0 0 8px;line-height:1.6;text-align:center;">
-      Hi ${escapeHtml(params.displayName)}, your portfolio's free preview ends
-      in about ${Math.max(1, Math.round(params.hoursLeft))} hours. Claim it for
-      a one-time $50 to keep it online, otherwise it will be taken down.
-    </p>
-    ${button(params.statusUrl, "Keep my portfolio ($50)")}
-  `);
-  await send(params.to, "Your RippleUGC portfolio preview ends soon", html);
-}
-
-// ─── Taken down ──────────────────────────────────────────────────────────────
-
-export async function sendTakenDownEmail(params: {
-  to: string;
-  displayName: string;
-  statusUrl: string;
-}): Promise<void> {
-  const html = shell(`
-    <h1 style="font-size:24px;margin:0 0 12px;text-align:center;">Your portfolio was taken down</h1>
-    <p style="color:#52525b;margin:0 0 8px;line-height:1.6;text-align:center;">
-      Hi ${escapeHtml(params.displayName)}, the free preview has ended and your
-      portfolio is now offline. Your data is kept for 30 days. Pay the
-      one-time $50 within that window to restore it instantly.
-    </p>
-    ${button(params.statusUrl, "Restore my portfolio ($50)")}
-  `);
-  await send(params.to, "Your RippleUGC portfolio was taken down", html);
-}
+// ─── Trial reminder / taken-down ────────────────────────────────────────────
+//
+// REMOVED 2026-08-20. `sendTrialReminderEmail` and `sendTakenDownEmail` both
+// existed only to chase a $50 payment ("claim it or it goes offline"). The
+// portfolio is included free on every plan, so there is no payment to chase and
+// no take-down for non-payment — the lifecycle sweep in worker/portfolio.ts now
+// grants every remaining trial instead of expiring it. Do not reintroduce these
+// without the owner reversing that ruling.
 
 // ─── Failure notifications ───────────────────────────────────────────────────
 

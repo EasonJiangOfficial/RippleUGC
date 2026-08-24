@@ -81,7 +81,7 @@ describe("summarizePublishOutcome", () => {
     });
     expect(s.level).toBe("WARN");
     expect(s.message).toBe(
-      "No targets published — 2/2 target(s) cancelled (disconnected accounts or campaign deleted mid-flight)",
+      "No targets published — 2/2 target(s) cancelled (disconnected accounts or UGC deal deleted mid-flight)",
     );
   });
 });

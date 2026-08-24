@@ -12,7 +12,6 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { formatDurationMs } from "@/components/workspace/dashboard/format";
 import { Button } from "@/components/ui/Button";
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
-import { SEND_CLIPS_UPGRADE_TOOLTIP } from "@/lib/editor/send-clips-copy";
 
 interface EditorRow {
   userId: string;
@@ -75,9 +74,9 @@ export function CreatorEditorRoster({
         <GlassCard key={org.orgId}>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-themed pb-4">
             <div className="flex items-center gap-2.5">
-              <Scissors className="h-5 w-5 text-[var(--color-primary)]" />
+              <Scissors className="mt-0.5 shrink-0 h-4 w-4 text-themed-dim" />
               <div>
-                <h2 className="text-base font-semibold text-themed">
+                <h2 className="text-body-sm text-themed">
                   Your editors
                 </h2>
                 {org.orgName ? (
@@ -90,16 +89,23 @@ export function CreatorEditorRoster({
             </p>
           </div>
 
-          {onStartUpload && sendClips.status === "ready" ? (
+          {/* HIDDEN, never disabled, when the creator has no assigned editor
+              (owner 2026-08-21). `sendClips.allowed` is `canUseEditing`, which
+              since that date is exactly "an EditorAssignment row exists", so
+              this one condition covers it. The old greyed-out button carried
+              `SEND_CLIPS_UPGRADE_TOOLTIP`, which was also the WRONG advice:
+              buying Pro no longer opens this.
+
+              ⚠️ This component is not mounted anywhere today — the guard test
+              __tests__/components/editor-controls-placement.guard.test.ts pins
+              it off /posts/create. The fix lands anyway so remounting it
+              cannot re-introduce the defect. */}
+          {onStartUpload && sendClips.status === "ready" && sendClips.allowed ? (
             <div className="mb-4">
               <Button
                 type="button"
                 size="sm"
                 variant="secondary"
-                disabled={!sendClips.allowed}
-                title={
-                  sendClips.allowed ? undefined : SEND_CLIPS_UPGRADE_TOOLTIP
-                }
                 onClick={onStartUpload}
                 data-testid="planner-send-clips-cta"
               >
@@ -126,7 +132,7 @@ export function CreatorEditorRoster({
                         {label}
                       </span>
                       {editor.assignedToYou ? (
-                        <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                        <span className="rounded-full bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-success)]">
                           Assigned to you
                         </span>
                       ) : null}
@@ -137,7 +143,7 @@ export function CreatorEditorRoster({
                         {editor.pendingEdits} in queue
                       </span>
                       {editor.yourPendingEdits > 0 ? (
-                        <span className="inline-flex items-center gap-1 tabular-nums text-amber-600 dark:text-amber-400">
+                        <span className="inline-flex items-center gap-1 tabular-nums text-[var(--color-warning)]">
                           {editor.yourPendingEdits} yours
                         </span>
                       ) : null}

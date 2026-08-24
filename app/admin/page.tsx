@@ -16,11 +16,11 @@ import {
   Megaphone,
   Gift,
   FileText,
+  Film,
 } from "lucide-react";
 import type {
   AdminStats,
   SiteSettingsData,
-  InspirationStats,
   UsageData,
 } from "./components/AdminUI";
 import AdminStatsTab from "./components/AdminStatsTab";
@@ -34,13 +34,13 @@ import AdminInvoicesTab from "./components/AdminInvoicesTab";
 import AdminInspirationTab from "./components/AdminInspirationTab";
 import AdminPortfolioBuilderTab from "./components/AdminPortfolioBuilderTab";
 import AdminSystemHealthTab from "./components/AdminSystemHealthTab";
+import AdminEditJobQueue from "./components/AdminEditJobQueue";
 import { AdminNav, type AdminNavItem } from "./components/AdminNav";
 import { useAdminTab } from "@/lib/hooks/useAdminTab";
 import {
   readAdminApiResponse,
   describeAdminApiError,
 } from "@/lib/admin/api-fetch";
-import { formatHandle } from "@/lib/platform-display";
 
 // ─── Page ────────────────────────────────────────────────────────────────────
 
@@ -80,15 +80,7 @@ export default function AdminPage() {
   const [creatorList, setCreatorList] = useState<{ id: string; email: string; name: string | null; plan: string; onboardingCompleted: boolean; role: string; createdAt: string; postCount: number }[]>([]);
   const [togglingOnboardingId, setTogglingOnboardingId] = useState<string | null>(null);
 
-  // Inspiration
-  const [inspirationStats, setInspirationStats] = useState<InspirationStats | null>(null);
-  const [refreshingCreators, setRefreshingCreators] = useState(false);
-  const [refreshResult, setRefreshResult] = useState<string | null>(null);
 
-  // Add/sync/delete creators
-  const [addCreatorPlatform, setAddCreatorPlatform] = useState<"INSTAGRAM" | "TIKTOK">("INSTAGRAM");
-  const [addCreatorUsername, setAddCreatorUsername] = useState("");
-  const [addingCreator, setAddingCreator] = useState(false);
 
 
   // System Health alert counts — fed into the AdminNav badge so the
@@ -99,6 +91,8 @@ export default function AdminPage() {
     warn: number;
     error: number;
     critical: number;
+    /** Open WARNs that are no longer transient — see lib/alerts/persistent-warn.ts. */
+    persistentWarn?: number;
     total: number;
   } | null>(null);
 
@@ -123,6 +117,7 @@ export default function AdminPage() {
           warn: number;
           error: number;
           critical: number;
+          persistentWarn?: number;
           total: number;
         };
         if (!cancelled) setSystemAlertCounts(json);
@@ -193,26 +188,12 @@ export default function AdminPage() {
     loadStats();
   }, [loadStats]);
 
-  const loadInspirationStats = useCallback(async () => {
-    try {
-      const res = await fetch("/api/admin/inspiration");
-      if (res.ok) {
-        const data = await res.json();
-        setInspirationStats(data);
-      }
-    } catch {
-      // ignore
-    }
-  }, []);
-
-
   useEffect(() => {
     if (authenticated) {
       loadSettings();
-      loadInspirationStats();
       loadUsageData();
     }
-  }, [authenticated, loadSettings, loadInspirationStats, loadUsageData]);
+  }, [authenticated, loadSettings, loadUsageData]);
 
   // Reload usage when range changes
   useEffect(() => {
@@ -275,70 +256,6 @@ export default function AdminPage() {
       // ignore
     } finally {
       setSaving(false);
-    }
-  };
-
-  // ─── Bulk refresh creators ─────────────────────────────────────────────────
-
-  const handleBulkRefresh = async () => {
-    setRefreshingCreators(true);
-    setRefreshResult(null);
-    try {
-      const res = await fetch("/api/admin/inspiration", { method: "POST" });
-      const data = await readAdminApiResponse<{ message?: string }>(res);
-      setRefreshResult(data?.message ?? "Refresh queued");
-      loadInspirationStats();
-    } catch (err) {
-      // Previously this catch swallowed all errors (including TypeErrors
-      // from reading missing response fields) and labelled them "network
-      // error". Now we surface the real backend message — see
-      // lib/admin/api-fetch.ts.
-      setRefreshResult(`Refresh failed: ${describeAdminApiError(err)}`);
-    } finally {
-      setRefreshingCreators(false);
-      setTimeout(() => setRefreshResult(null), 8000);
-    }
-  };
-
-  // ─── Add creator ───────────────────────────────────────────────────────────
-
-  const handleAddCreator = async () => {
-    const trimmed = addCreatorUsername.toLowerCase().trim().replace(/^@/, "");
-    if (!trimmed) return;
-
-    setAddingCreator(true);
-    setRefreshResult(null);
-    try {
-      const res = await fetch("/api/admin/inspiration", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ platform: addCreatorPlatform, username: trimmed }),
-      });
-      // The PUT endpoint enqueues an async scrape job (IG/TikTok) — it does
-      // NOT scrape synchronously. Old copy said "X videos scraped" which was
-      // misleading because the count reflected pre-existing videos, not work
-      // the click had just performed.
-      const data = await readAdminApiResponse<{
-        creator?: { username?: string; platform?: string };
-        queued?: boolean;
-        note?: string;
-      }>(res);
-      const cr = data?.creator;
-      const handle = cr?.username ?? trimmed;
-      const platform = cr?.platform ?? addCreatorPlatform;
-      const note = data?.note ? ` Note: ${data.note}` : "";
-      setRefreshResult(
-        data?.queued
-          ? `Queued scrape for ${formatHandle(handle)} (${platform}). Videos will appear in a couple of minutes.${note}`
-          : `Saved ${formatHandle(handle)} (${platform}).${note}`,
-      );
-      setAddCreatorUsername("");
-      loadInspirationStats();
-    } catch (err) {
-      setRefreshResult(`Failed to add creator: ${describeAdminApiError(err)}`);
-    } finally {
-      setAddingCreator(false);
-      setTimeout(() => setRefreshResult(null), 8000);
     }
   };
 
@@ -663,28 +580,29 @@ export default function AdminPage() {
           transition={{ type: "spring", stiffness: 400, damping: 30 }}
           className="w-full max-w-sm"
         >
-          <div className="rounded-2xl border border-themed bg-[var(--surface)] p-8">
-            <div className="mb-6 flex flex-col items-center text-center">
-              <span className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--surface-secondary)]">
-                <Shield className="h-7 w-7 text-themed" />
-              </span>
-              <h1 className="text-xl font-bold text-themed [&_em]:font-display [&_em]:italic [&_em]:font-normal">
+          {/* RIPPLE x LINEAR: one framed panel, no 56px icon plate, no serif
+              display italic. The lock glyph beside the field is the only
+              ornament, and it labels the input rather than repeating the
+              title. */}
+          <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
+            <div className="mb-5">
+              <h1 className="text-heading-3 text-themed [&_em]:font-medium [&_em]:not-italic">
                 <em>Admin</em> Panel
               </h1>
-              <p className="mt-1 text-sm text-themed-muted">
+              <p className="text-caption mt-1 text-themed-muted">
                 Enter the admin password to continue
               </p>
             </div>
 
             <form onSubmit={handleLogin} className="space-y-4">
               <div className="relative">
-                <Lock className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-themed-muted" />
+                <Lock className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-themed-dim" />
                 <input
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Password"
-                  className="h-12 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 pl-10 text-sm text-themed"
+                  className="glass-input text-control h-11 w-full px-3 pl-9 focus:outline-none"
                   autoFocus
                 />
               </div>
@@ -692,7 +610,7 @@ export default function AdminPage() {
               {authError && (
                 <p
                   role="alert"
-                  className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-center text-sm text-red-600 dark:text-red-300"
+                  className="text-caption rounded-md border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-center text-[var(--color-danger)]"
                 >
                   {authError}
                 </p>
@@ -701,7 +619,7 @@ export default function AdminPage() {
               <button
                 type="submit"
                 disabled={authLoading || !password}
-                className="glass-button-primary h-11 w-full rounded-xl text-sm font-semibold transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+                className="glass-button-primary text-control h-11 w-full font-medium transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
               >
                 {authLoading ? "Verifying…" : "Unlock"}
               </button>
@@ -719,7 +637,7 @@ export default function AdminPage() {
   const navItems: AdminNavItem[] = [
     { id: "stats", label: "Stats", icon: BarChart3 },
     { id: "manage", label: "Manage", icon: Users },
-    { id: "campaigns", label: "Campaigns", icon: Megaphone },
+    { id: "campaigns", label: "UGC Deals", icon: Megaphone },
     { id: "settings", label: "Settings", icon: Settings },
     { id: "referrals", label: "Referrals", icon: Gift },
     { id: "costs", label: "Costs", icon: DollarSign },
@@ -731,11 +649,20 @@ export default function AdminPage() {
       label: "System Health",
       icon: AlertOctagon,
       badge: systemAlertCounts?.total ?? 0,
+      // Three rungs, deliberately: RED for an active failure (critical/error),
+      // AMBER for a WARN that has stopped being transient (open >= 72 h or
+      // >= 50 occurrences — lib/alerts/persistent-warn.ts), MUTED for routine
+      // open warnings that clear themselves. Making every WARN red would put
+      // the badge permanently in alarm and hide the real ones, which is exactly
+      // how SCRAPE_PROVIDER_PAYMENT_REQUIRED got ignored 422 times.
       badgeTone:
         (systemAlertCounts?.critical ?? 0) > 0 || (systemAlertCounts?.error ?? 0) > 0
           ? "danger"
-          : "muted",
+          : (systemAlertCounts?.persistentWarn ?? 0) > 0
+            ? "warning"
+            : "muted",
     },
+    { id: "edit-jobs", label: "Edit jobs", icon: Film },
   ];
 
   const handleSelectTab: (next: typeof activeTab) => void = (next) => {
@@ -747,18 +674,17 @@ export default function AdminPage() {
       <div className="mx-auto max-w-7xl space-y-6">
         {/* Header — stacks on narrow viewports, splits on wide. */}
         <div className="space-y-4 lg:flex lg:items-start lg:justify-between lg:gap-6 lg:space-y-0">
-          <div className="flex items-start gap-3">
-            <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--surface-secondary)]">
-              <Shield className="h-5 w-5 text-themed" />
-            </span>
-            <div className="min-w-0">
-              <h1 className="text-2xl font-bold text-themed [&_em]:font-display [&_em]:italic [&_em]:font-normal">
-                <em>Admin</em> Panel
-              </h1>
-              <p className="mt-1 text-sm text-themed-muted">
-                Platform overview, site settings, and operations
-              </p>
-            </div>
+          <div className="min-w-0">
+            <p className="text-micro flex items-center gap-1.5 uppercase text-themed-dim">
+              <Shield className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              Platform
+            </p>
+            <h1 className="text-heading-2 mt-1.5 text-themed [&_em]:font-medium [&_em]:not-italic">
+              <em>Admin</em> Panel
+            </h1>
+            <p className="text-caption mt-1.5 text-themed-muted">
+              Platform overview, site settings, and operations
+            </p>
           </div>
         </div>
 
@@ -800,22 +726,12 @@ export default function AdminPage() {
               usageData={usageData}
               usageRange={usageRange}
               usageLoading={usageLoading}
-              inspirationStats={inspirationStats}
-              refreshingCreators={refreshingCreators}
-              refreshResult={refreshResult}
-              addCreatorPlatform={addCreatorPlatform}
-              addCreatorUsername={addCreatorUsername}
-              addingCreator={addingCreator}
               deletingId={deletingId}
               togglingPlanId={togglingPlanId}
               togglingAdminRoleId={togglingAdminRoleId}
               togglingOnboardingId={togglingOnboardingId}
               currentUserId={currentUserId}
               onSetUsageRange={setUsageRange}
-              onSetAddCreatorPlatform={setAddCreatorPlatform}
-              onSetAddCreatorUsername={setAddCreatorUsername}
-              onBulkRefresh={handleBulkRefresh}
-              onAddCreator={handleAddCreator}
               onDeleteBrand={handleDeleteBrand}
               onTogglePlan={handleTogglePlan}
               onToggleAdminRole={handleToggleAdminRole}
@@ -852,6 +768,8 @@ export default function AdminPage() {
             <AdminPortfolioBuilderTab />
           ) : activeTab === "system-health" ? (
             <AdminSystemHealthTab />
+          ) : activeTab === "edit-jobs" ? (
+            <AdminEditJobQueue />
           ) : null}
         </AnimatePresence>
       </div>

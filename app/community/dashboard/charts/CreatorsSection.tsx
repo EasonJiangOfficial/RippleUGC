@@ -111,7 +111,11 @@ export function CreatorsSection({ creators, hiddenCards }: CreatorsSectionProps)
           cardKey="rosterActivity"
         >
           {activityEmpty ? (
-            <ChartEmpty icon={Users} message="No members to classify yet" />
+            <ChartEmpty
+              icon={Users}
+              message="No members to classify yet"
+              hint="This splits your roster into members who posted recently and members who did not. Add members to see it."
+            />
           ) : (
             <Donut
               slices={activitySlices}
@@ -135,7 +139,11 @@ export function CreatorsSection({ creators, hiddenCards }: CreatorsSectionProps)
           cardKey="rosterAvgViews"
         >
           {avgViews.length === 0 ? (
-            <ChartEmpty icon={Gauge} message="No videos yet" />
+            <ChartEmpty
+              icon={Gauge}
+              message="No videos yet"
+              hint="Average views per video appears once your members have published something."
+            />
           ) : (
             <RankedBarList items={avgViewsItems(avgViews)} limit={6} />
           )}
@@ -154,7 +162,11 @@ export function CreatorsSection({ creators, hiddenCards }: CreatorsSectionProps)
           cardKey="rosterEngagement"
         >
           {engagement.length === 0 ? (
-            <ChartEmpty icon={Heart} message="No engagement data yet" />
+            <ChartEmpty
+              icon={Heart}
+              message="No engagement data yet"
+              hint="Likes and comments per member appear once their published posts pick some up."
+            />
           ) : (
             <RankedBarList items={engagementItems(engagement)} limit={6} />
           )}
@@ -173,7 +185,11 @@ export function CreatorsSection({ creators, hiddenCards }: CreatorsSectionProps)
           cardKey="rosterMomentum"
         >
           {momentum.length === 0 ? (
-            <ChartEmpty icon={TrendingUp} message="No recent movement" />
+            <ChartEmpty
+              icon={TrendingUp}
+              message="No movement in the last 7 days"
+              hint="This compares the last 7 days against the 7 before. No member's views moved enough to rank."
+            />
           ) : (
             <MomentumList rows={momentum.slice(0, 6)} />
           )}

@@ -15,6 +15,7 @@ import { requireSession } from "@/lib/session";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { needsTrialDecision } from "@/lib/trial-gate";
+import { EFFECTIVE_PLAN_SELECT } from "@/lib/plan";
 import { cancelStripeSubscription, isRealStripeSubscriptionId } from "@/lib/plan";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
@@ -29,12 +30,10 @@ async function postHandler() {
 
   const user = await prisma.user.findUnique({
     where: { id: userId! },
-    select: {
-      plan: true,
-      stripeSubscriptionId: true,
-      trialEndsAt: true,
-      trialDecisionMade: true,
-    },
+    // EFFECTIVE_PLAN_SELECT, so the row carries the trial post budget the gate
+    // reads. A hand-listed subset would drop it and read as "trial unspent",
+    // turning every legitimate downgrade into a 409.
+    select: EFFECTIVE_PLAN_SELECT,
   });
   if (!user) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });

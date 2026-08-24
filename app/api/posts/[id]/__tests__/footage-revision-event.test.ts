@@ -10,6 +10,7 @@
  * commit in ONE transaction: a crash between the two can never orphan the
  * editRevisionCount bump without its event, or vice versa.
  */
+import { SEND_CLIPS_NO_EDITOR_REASON } from "@/lib/editor/send-clips-copy";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
@@ -112,6 +113,10 @@ function feedbackPost(overrides: Record<string, unknown> = {}) {
     footageApprovedAt: null,
     scheduledAt: null,
     videoId: "vid-1",
+    // The editor's delivered cut. The ledger row stamps it as
+    // `supersededVideoId` so this round's cut stays identifiable once the next
+    // delivery overwrites `editedVideoId`.
+    editedVideoId: "edited-cut-1",
     campaignId: "camp-1",
     publishJobId: null,
     warmupScheduled: false,
@@ -159,8 +164,67 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
         note: null,
         requestedByUserId: USER_ID,
         brandId: "brand-1",
+        // THE ROUND: editRevisionCount was 1, so this row opens round 2 — the
+        // same 2 the guarded write in this transaction bumped the column to.
+        revisionNumber: 2,
+        // THE CUT IT REJECTS, so the next delivery overwriting `editedVideoId`
+        // no longer destroys the history.
+        supersededVideoId: "edited-cut-1",
       },
     });
+  });
+
+  it("the round number is editRevisionCount AFTER the bump, not a running row count", async () => {
+    // `editRevisionCount` pre-dates the ledger table and already counted rounds
+    // nobody wrote a row for, so a post can sit at 4 with zero ledger rows. The
+    // next round is 5.
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(
+      feedbackPost({ editRevisionCount: 4 }),
+    );
+
+    await PATCH(makeReq({ footageAction: "REQUEST_REVISION" }), { params });
+
+    expect(prismaMock.postRevisionEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ revisionNumber: 5 }),
+    });
+  });
+
+  it("no delivered cut → supersededVideoId is null, never a placeholder", async () => {
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(
+      feedbackPost({ editedVideoId: null }),
+    );
+
+    await PATCH(makeReq({ footageAction: "REQUEST_REVISION" }), { params });
+
+    expect(prismaMock.postRevisionEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ supersededVideoId: null }),
+    });
+  });
+
+  it("DOUBLE SUBMIT: the unique index rejects the second round → 409, never a 500", async () => {
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(feedbackPost());
+    prismaMock.postRevisionEvent.create.mockRejectedValue(
+      Object.assign(new Error("Unique constraint failed"), {
+        code: "P2002",
+        meta: { target: ["scheduledPostId", "revisionNumber"] },
+      }),
+    );
+
+    const res = await PATCH(makeReq({ footageAction: "REQUEST_REVISION" }), { params });
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ reason: "revision-already-sent" });
+  });
+
+  it("a NON-P2002 failure inside the revision transaction still propagates (never a fake 409)", async () => {
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(feedbackPost());
+    prismaMock.postRevisionEvent.create.mockRejectedValue(new Error("DB down"));
+
+    // withJsonErrorBoundary turns it into a 500 — the point is that a real
+    // failure is NOT laundered into "this revision was already sent".
+    const res = await PATCH(makeReq({ footageAction: "REQUEST_REVISION" }), { params });
+
+    expect(res.status).toBe(500);
   });
 
   it("brandId is null when the post's campaign has no sponsoring brand", async () => {
@@ -236,7 +300,10 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
     expect(prismaMock.postRevisionEvent.create).not.toHaveBeenCalled();
   });
 
-  it("403 HAND_OFF when Lite has no assigned editor", async () => {
+  // The 403 body changed on 2026-08-21 with the rule: `canUseEditing` no longer
+  // admits a plan tier, so "Upgrade to Pro or Max" would send the creator to
+  // buy something that does not open this. It quotes the real blocker instead.
+  it("403 HAND_OFF when there is no assigned editor, whatever the plan", async () => {
     vi.mocked(resolveSendClipsAccess).mockResolvedValueOnce({
       allowed: false,
       hasAssignedEditor: false,
@@ -252,7 +319,7 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
     const res = await PATCH(makeReq({ footageAction: "HAND_OFF" }), { params });
 
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: "Upgrade to Pro or Max" });
+    expect(await res.json()).toEqual({ error: SEND_CLIPS_NO_EDITOR_REASON });
     expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
   });
 

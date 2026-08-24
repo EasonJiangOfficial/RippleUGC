@@ -25,20 +25,49 @@ import {
   YAxis,
 } from "recharts";
 import type { UnifiedChartPoint } from "@/lib/finances/earnings-report";
+import { ChartEmpty } from "@/app/community/dashboard/charts/chart-kit";
 
 export type UnifiedChartView = "current" | "projected";
 
 /**
- * Series colors. Current keeps the page's historic emerald/amber; Projected
- * highlights in BLUE (the owner's ask) — never violet/amber, so the estimate
- * can't be confused with the old Realistic styling. Dimmed series share one
- * neutral grey that reads on both themes.
+ * True when there is nothing in this window worth drawing a chart for.
+ *
+ * ⚠️ `data.length > 0` IS NOT "has data". `buildUnifiedChartData` emits one
+ * point per weekly BUCKET, and the buckets tile any bounded period whether or
+ * not anything landed in them — so a creator whose posts all sit outside the
+ * selected window still got a full-height grid with a flat line on zero, and
+ * read it as the page being broken (owner: "why is this not showing any
+ * data"). The chart was honest; it just never said so.
+ *
+ * ⚠️ `projected` COUNTS AS DATA. A window with nothing earned yet but a real
+ * server-computed projection is not empty — that projection is the
+ * forward-looking number the creator came to read, and collapsing it would
+ * hide information rather than explain its absence. Same for a bucket holding
+ * only an aggregate campaign bonus: that is still money.
+ */
+function hasNothingToPlot(data: readonly UnifiedChartPoint[]): boolean {
+  return data.every(
+    (d) => !d.earnings && !d.bonus && !d.projected,
+  );
+}
+
+/**
+ * Series colors, on the theme-aware chart tokens in globals.css. The old
+ * literals (emerald, amber, blue-500, gray-400) were fixed hex that ignored
+ * the theme entirely and put a green line on a page whose only chromatic
+ * accent is blue.
+ *
+ * Current is the anchor `--chart-1` (the blue line), Bonus its violet
+ * sibling `--chart-3`, Projected the teal `--chart-2`, dimmed the neutral
+ * axis grey. The DISTINCTION the old palette encoded is kept, because it is
+ * information, not decoration: Projected is also dashed, and never feeds
+ * payouts.
  */
 export const UNIFIED_CHART_COLORS = {
-  current: "#34d399", // emerald-400
-  bonus: "#fbbf24", // amber-400
-  projected: "#3b82f6", // blue-500
-  dimmed: "#9ca3af", // gray-400
+  current: "var(--chart-1)",
+  bonus: "var(--chart-3)",
+  projected: "var(--chart-2)",
+  dimmed: "var(--chart-neutral)",
 } as const;
 
 const SERIES_LABELS: Record<string, string> = {
@@ -143,6 +172,18 @@ export function UnifiedEarningsChart({
   const isProjected = view === "projected";
   const hasBonus = data.some((d) => (d.bonus ?? 0) > 0);
 
+  /* Nothing to plot: say why, in one strip, instead of reserving 208px of
+     gridlines plus a legend that toggles between two empty series. The panel
+     still renders — the creator needs to know it exists and what fills it. */
+  if (hasNothingToPlot(data)) {
+    return (
+      <ChartEmpty
+        message="No posts published in this window"
+        hint="Earnings are counted from the day a post goes live, so a window with no published posts has none to show. Widen the range to reach older posts."
+      />
+    );
+  }
+
   return (
     <div className="unified-earnings-chart" data-view={view}>
       {/* The highlight swap animation: only stroke/fill props change on a
@@ -184,15 +225,15 @@ export function UnifiedEarningsChart({
                 <stop offset="95%" stopColor={UNIFIED_CHART_COLORS.projected} stopOpacity={0} />
               </linearGradient>
             </defs>
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
+            <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
             <XAxis
               dataKey="week"
-              tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }}
+              tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
               axisLine={false}
               tickLine={false}
             />
             <YAxis
-              tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }}
+              tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
               axisLine={false}
               tickLine={false}
               tickFormatter={(v) => `$${v}`}
@@ -229,7 +270,7 @@ export function UnifiedEarningsChart({
                 isAnimationActive={false}
               />
             )}
-            {/* Projected line — thin grey on Current; bold blue with a soft
+            {/* Projected line — thin grey on Current; bold teal with a soft
                 gradient fill when selected. Dashed so the estimate can never
                 read as recorded earnings. */}
             <Area

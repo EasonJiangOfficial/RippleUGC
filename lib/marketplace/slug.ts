@@ -2,7 +2,7 @@
  * Per-creator public marketplace slug (server-only).
  *
  * Every CREATOR-role user is listed in the marketplace by default and reachable
- * at /creators/<marketplaceSlug>. This module generates a stable, unique,
+ * at /portfolio/<marketplaceSlug>. This module generates a stable, unique,
  * URL-safe slug from the creator's name (or email local-part), collision-safe
  * against the existing `User.marketplaceSlug` values and the reserved set.
  *
@@ -33,7 +33,19 @@ async function isSlugTaken(slug: string, exceptUserId?: string): Promise<boolean
     where: { marketplaceSlug: slug },
     select: { id: true },
   });
-  return existing != null && existing.id !== exceptUserId;
+  if (existing != null && existing.id !== exceptUserId) return true;
+
+  // A live /portfolio/[slug] may still resolve via a listed Portfolio.slug
+  // even when no User.marketplaceSlug matches. Treat those as taken too.
+  const portfolio = await prisma.portfolio.findFirst({
+    where: {
+      slug,
+      status: { not: "DELETED" },
+      ...(exceptUserId ? { NOT: { userId: exceptUserId } } : {}),
+    },
+    select: { id: true },
+  });
+  return portfolio != null;
 }
 
 /**

@@ -47,14 +47,35 @@ describe("buildPickerOptions", () => {
     }
   });
 
-  it("every non-current phase is enabled (no transition matrix)", () => {
+  it("every non-current phase except EDITING is enabled (no transition matrix)", () => {
     for (const current of CREATIVE_PHASES) {
       const opts = buildPickerOptions(current);
-      const nonCurrent = opts.filter((o) => o.phase !== current);
+      const nonCurrent = opts.filter(
+        (o) => o.phase !== current && o.phase !== "EDITING",
+      );
       for (const opt of nonCurrent) {
         expect(opt.enabled).toBe(true);
         expect(opt.disabledReason).toBeUndefined();
       }
+    }
+  });
+
+  /**
+   * EDITING is the editor hold, not a label. Picking it by hand listed the post
+   * on /editing as sent to an editor and held it from publishing forever with
+   * no clips sent to anyone; the server now 409s the same move, so the option
+   * must not be offered.
+   */
+  it("never offers EDITING as a destination", () => {
+    for (const current of CREATIVE_PHASES) {
+      const editing = buildPickerOptions(current).find(
+        (o) => o.phase === "EDITING",
+      )!;
+      expect(editing.enabled).toBe(false);
+      expect(editing.disabledReason).toBeTruthy();
+      expect(flattenEnabledOptions(buildPickerOptions(current))).not.toContain(
+        "EDITING",
+      );
     }
   });
 });

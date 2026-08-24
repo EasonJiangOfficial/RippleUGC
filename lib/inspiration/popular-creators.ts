@@ -780,7 +780,7 @@ async function resolveCampaignNiche(campaignId: string): Promise<string> {
     where: { id: campaignId },
     select: { nicheId: true, masterCampaignId: true },
   });
-  if (!campaign) throw new Error("Campaign not found");
+  if (!campaign) throw new Error("UGC Deal not found");
   let resolved = campaign.nicheId;
   if (!resolved && campaign.masterCampaignId) {
     const master = await prisma.campaign.findUnique({
@@ -791,7 +791,7 @@ async function resolveCampaignNiche(campaignId: string): Promise<string> {
   }
   if (!resolved) {
     throw new Error(
-      "This campaign has no niche yet — set a niche on the campaign first, then assign creators to it.",
+      "This UGC deal has no niche yet — set a niche on the UGC deal first, then assign creators to it.",
     );
   }
   return resolved;

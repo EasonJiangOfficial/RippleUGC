@@ -64,11 +64,11 @@ export async function GET(_req: NextRequest, { params }: Params) {
   });
 
   if (!campaign) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
   if (impersonating && !(await sessionControlsCampaign(scopeOrgId!, campaign))) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
   const accountIds = campaign.connectedAccounts.map((a) => a.id);

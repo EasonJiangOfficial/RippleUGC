@@ -195,3 +195,9 @@ scripts/scrape-viral-reel-playbook.ts
 # Playwright run artifacts
 test-results/
 playwright-report/
+
+# Playwright storage state holds a live session. Never commit it.
+.storage-state.json
+
+# Playwright signed-in browser state, written by the `setup` project.
+e2e/.auth/

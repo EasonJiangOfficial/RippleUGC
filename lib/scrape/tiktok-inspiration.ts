@@ -45,6 +45,13 @@ import {
   captureRapidApiHeaders,
 } from "@/lib/capacity/instrument";
 import {
+  captureDownloadQuotaHeaders,
+  ensureTikTokDownloadBudget,
+  meterTikTokDownloadRequest,
+  TikTokDownloadBudgetExhaustedError,
+  type TikTokDownloadTier,
+} from "@/lib/scrape/tiktok-download-budget";
+import {
   ensureTikTokApi23Budget,
   TikTokApi23BudgetExhaustedError,
   type TikTokApi23Tier,
@@ -443,6 +450,19 @@ export async function resolveTikTokPlayableUrl(
   postUrl: string,
   apiKey: string,
   tier: TikTokApi23Tier = "interactive",
+  /**
+   * Which DOWNLOAD-endpoint tier this resolve spends against — a quota that
+   * is entirely separate from `tier`'s plan-wide daily budget (500 per
+   * rolling window vs ~6,000/day; see lib/scrape/tiktok-download-budget.ts).
+   *
+   * Defaults to interactive for a plan tier of "interactive" and bulk
+   * otherwise, which preserves every existing caller's behaviour. The
+   * transcript path passes "bulk" EXPLICITLY while keeping its plan tier
+   * "interactive": a pasted-link transcript still has a user waiting on the
+   * cheap plan-wide quota, but it must never be the thing that consumes the
+   * last of the scarce download quota and leaves a video unplayable.
+   */
+  downloadTier: TikTokDownloadTier = tier === "interactive" ? "interactive" : "bulk",
 ): Promise<ResolvedTikTokPlayableUrl | null> {
   try {
     await ensureTikTokApi23Budget(tier);
@@ -459,8 +479,29 @@ export async function resolveTikTokPlayableUrl(
     return null;
   }
 
+  // SECOND gate: the /api/download/* endpoints carry their own small quota
+  // (500 per rolling window) that the plan-wide budget above cannot see. See
+  // lib/scrape/tiktok-download-budget.ts for the header evidence. Failure to
+  // pass resolves to null exactly like the plan-wide gate does — the caller
+  // reports an honest failure, nothing throws out of here.
+  try {
+    await ensureTikTokDownloadBudget(downloadTier);
+  } catch (err) {
+    if (err instanceof TikTokDownloadBudgetExhaustedError) {
+      console.warn(`[TikTok Inspiration] resolveTikTokPlayableUrl skipped — ${err.message}`);
+      return null;
+    }
+    console.warn(
+      `[TikTok Inspiration] resolveTikTokPlayableUrl download-quota check failed: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    );
+    return null;
+  }
+
   try {
     meterRapidApiRequest("rapidapi:tiktok-api23");
+    meterTikTokDownloadRequest();
     const res = await axios.get("https://tiktok-api23.p.rapidapi.com/api/download/video", {
       params: { url: postUrl },
       headers: {
@@ -470,6 +511,10 @@ export async function resolveTikTokPlayableUrl(
       timeout: 15_000,
     });
     captureRapidApiHeaders(TIKTOK_API23_HOST, res.headers);
+    // Prefer the provider's own remaining count over our local tally on the
+    // NEXT check. Awaited (not voided) so a burst of resolves cannot all read
+    // the same stale snapshot; the write is a single Redis SET.
+    await captureDownloadQuotaHeaders(res.headers);
 
     const play = res.data?.play;
     if (typeof play !== "string" || !play) {

@@ -5,22 +5,26 @@ import { signIn, signOut } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
-  AuthShell,
+  AUTH_LINK,
+  AUTH_LINK_MUTED,
   AuthCard,
   AuthDivider,
+  AuthHeading,
+  AuthNotice,
+  AuthShell,
   GoogleAuthButton,
 } from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { AlertCircle, ShieldCheck } from "lucide-react";
-import { motion } from "framer-motion";
+import { ShieldCheck } from "lucide-react";
 import { startTwoFactor, verifyTwoFactorCode } from "@/lib/auth/client";
 import { safeInternalPath } from "@/lib/safe-redirect";
 
 /**
  * Brand login — same AuthCard layout as the creator login (Google-first,
  * "or continue with", labeled fields, footer strip). Auth behavior (2FA
- * start / verify, brand-role assertion, redirect) is unchanged.
+ * start / verify, brand-role assertion, redirect) is unchanged; the RIPPLE x
+ * LINEAR pass replaced the hardcoded blue/red literals with tokens.
  */
 export default function BrandLoginPage() {
   const router = useRouter();
@@ -147,37 +151,20 @@ export default function BrandLoginPage() {
     <AuthShell>
       {twoFactor ? (
         <>
-          <div className="mb-5 text-center">
-            <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-blue-500/20 bg-blue-500/10">
-              <ShieldCheck size={20} className="text-blue-400" />
-            </div>
-            <h1 className="text-2xl font-bold tracking-tight text-themed">
-              Enter your code
-            </h1>
-            <p className="mt-1.5 text-sm text-themed-muted">
-              We emailed a 6-digit code{emailHint ? ` to ${emailHint}` : ""}.
-              It expires in 10 minutes.
-            </p>
-            {codeDelayed && (
-              <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
-                We&apos;re having trouble sending email right now, so your
-                code may take a minute or two to arrive.
-              </p>
-            )}
-          </div>
+          <AuthHeading icon={ShieldCheck} title="Enter your code">
+            We emailed a 6-digit code{emailHint ? ` to ${emailHint}` : ""}. It
+            expires in 10 minutes.
+          </AuthHeading>
 
           <AuthCard>
             <form onSubmit={handleVerifyCode} className="space-y-3">
-              {error && (
-                <motion.div
-                  initial={{ opacity: 0, y: -10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-2.5 text-sm text-red-400"
-                >
-                  <AlertCircle size={16} />
-                  <p>{error}</p>
-                </motion.div>
+              {codeDelayed && (
+                <AuthNotice tone="warning">
+                  We&apos;re having trouble sending email right now, so your
+                  code may take a minute or two to arrive.
+                </AuthNotice>
               )}
+              {error && <AuthNotice>{error}</AuthNotice>}
 
               <Input
                 className="h-11"
@@ -214,30 +201,22 @@ export default function BrandLoginPage() {
               setCode("");
               setError("");
             }}
-            className="mt-4 w-full text-center text-xs text-themed-dim transition-colors hover:text-themed-muted"
+            className={`mt-4 text-[13px] ${AUTH_LINK_MUTED}`}
           >
             Use a different account
           </button>
         </>
       ) : (
         <>
-          <div className="mb-5 text-center">
-            <h1 className="text-2xl font-bold tracking-tight text-themed">
-              Welcome back
-            </h1>
-            <p className="mt-1.5 text-sm text-themed-muted">
-              Sign in to your brand dashboard
-            </p>
-          </div>
+          <AuthHeading title="Welcome back">
+            Sign in to your brand dashboard
+          </AuthHeading>
 
           <AuthCard
             footer={
               <>
                 Don&apos;t have an account?{" "}
-                <Link
-                  href="/register/brand"
-                  className="font-medium text-blue-500 transition-colors hover:text-blue-400"
-                >
+                <Link href="/register/brand" className={AUTH_LINK}>
                   Talk to Sales
                 </Link>
               </>
@@ -252,16 +231,7 @@ export default function BrandLoginPage() {
             <AuthDivider />
 
             <form onSubmit={handleSubmit} className="space-y-4">
-              {error && (
-                <motion.div
-                  initial={{ opacity: 0, y: -10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-2.5 text-sm text-red-400"
-                >
-                  <AlertCircle size={16} />
-                  <p>{error}</p>
-                </motion.div>
-              )}
+              {error && <AuthNotice>{error}</AuthNotice>}
 
               <Input
                 label="Email address"
@@ -286,10 +256,10 @@ export default function BrandLoginPage() {
                   onChange={(e) => setPassword(e.target.value)}
                   required
                 />
-                <div className="mt-1.5 flex justify-end">
+                <div className="mt-2 flex justify-end">
                   <Link
                     href="/forgot-password"
-                    className="text-xs text-themed-dim transition-colors hover:text-themed-muted"
+                    className={`text-[12px] ${AUTH_LINK_MUTED}`}
                   >
                     Forgot password?
                   </Link>
@@ -307,8 +277,8 @@ export default function BrandLoginPage() {
             </form>
           </AuthCard>
 
-          <div className="mt-4 text-center text-xs text-themed-dim">
-            <Link href="/login" className="transition-colors hover:text-themed-muted">
+          <div className="mt-4 text-[13px]">
+            <Link href="/login" className={AUTH_LINK_MUTED}>
               Looking for Creator login?
             </Link>
           </div>

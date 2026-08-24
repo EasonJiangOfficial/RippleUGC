@@ -229,11 +229,16 @@ describe("AdminInspirationTab — approve and reject", () => {
         { creatorId: "cand-1", override: "PROMOTE" },
       ]);
     });
+    // All three settle together on the SAME render, so they belong in one
+    // waitFor. Asserting the last two synchronously after the row disappears
+    // races React under CPU load: the row can be gone a tick before the empty
+    // state paints. That gap is why this test flaked three times on 2026-08-23
+    // at load 25-46 while passing alone in 1.35s every time.
     await waitFor(() => {
       expect(screen.queryByText("@skynews")).toBeNull();
+      expect(screen.queryByLabelText(/waiting for review/)).toBeNull();
+      expect(screen.getByText("Nothing to review")).toBeInTheDocument();
     });
-    expect(screen.queryByLabelText(/waiting for review/)).toBeNull();
-    expect(screen.getByText("Nothing to review")).toBeInTheDocument();
   });
 
   it("Reject POSTs EXCLUDE (the permanent arm), not DEMOTE", async () => {

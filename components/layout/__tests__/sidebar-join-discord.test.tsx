@@ -376,11 +376,19 @@ describe("JoinDiscordCard — V2.1 treatment", () => {
     expect(source).not.toMatch(/bg-gradient-to-|from-\[#|via-\[#|to-\[#/);
   });
 
-  it("uses no shadow-as-depth and no rounded corners", () => {
-    // `shadow-[inset_…]` IS the V2.1 accent-edge idiom and is allowed; a
-    // drop shadow (shadow-sm/md/lg) is not.
+  it("uses no shadow-as-depth, and the CARD radius rather than a pill", () => {
+    // `shadow-[inset_…]` IS the accent-edge idiom and is allowed; a drop
+    // shadow (shadow-sm/md/lg) is not. That half is unchanged.
     expect(source).not.toMatch(/shadow-(sm|md|lg|xl)\b/);
-    expect(source).not.toMatch(/rounded-(xl|lg|md|full)\b/);
+    // UPDATED by the Ripple x Linear redesign (docs/design/RIPPLE-LINEAR-SPEC
+    // §4). This used to forbid every rounded-* utility, because the language it
+    // guarded set `--radius: 0` and everything was square. The vocabulary is
+    // now five values — cards 12 · controls 6 · badges 4 · pills 9999 — and a
+    // square footer card is the odd one out beside the sidebar's other cards.
+    // What still has to be true is that this is a CARD, not a pill: the pill
+    // radius belongs to chips and would make an 48px-tall CTA read as a tag.
+    expect(source).toMatch(/rounded-xl\b/);
+    expect(source).not.toMatch(/rounded-full\b/);
   });
 
   it("does not animate position or scale on hover/press", () => {

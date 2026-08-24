@@ -28,6 +28,12 @@ import {
   type CreatorEditingState,
 } from "@/components/creator-editing/editing-queue-format";
 import { getPublicUrlSafe } from "@/lib/media/safe-url";
+import {
+  VIEWER_POST_SELECT,
+  projectViewerPost,
+  type ProjectableScheduledPost,
+} from "@/lib/planner/viewer-projection";
+import type { ViewerPlannerPost } from "@/lib/planner/viewer-post";
 
 /** A cap, not a page. A creator with 200 rows out at an editor has a different
  *  problem than pagination solves, and the queue stays one honest fetch. */
@@ -54,8 +60,45 @@ export interface EditingQueueRow {
   readonly editStartedAt: string | null;
   readonly editorDeliveredAt: string | null;
   readonly videoId: string | null;
+  /**
+   * `ScheduledPost.status`. The row block feeds it to
+   * `SendClipsToEditorButton`, which refuses to offer a hand-off on a post
+   * that can no longer publish anything new (lib/posts/editor-hold.ts). This
+   * page can list such a row: the prefilter matches on staged edit assets, so
+   * clips a creator dropped on a post that later published are still here.
+   */
+  readonly status: string;
   readonly editedVideo: { id: string; filename: string } | null;
   readonly editedVideoUrl: string | null;
+  /**
+   * ── THE JOBS-LIST FIELDS ────────────────────────────────────────────────
+   * Everything `lib/editing/jobs-list.ts` needs and nothing more. All of it
+   * comes off columns that already existed; this route grew no write path and
+   * the schema grew no column.
+   */
+  /** Campaign logo, so the row can carry the brand avatar the mock shows. */
+  readonly campaignLogo: string | null;
+  /** PostEditAsset rows of kind VIDEO. */
+  readonly clipCount: number;
+  /** PostEditAsset rows of kind IMAGE or AUDIO. */
+  readonly refCount: number;
+  /** `editClaimDueAt` / `editDeliveryDueAt` (lib/editor/deadlines.ts). NULL on
+   *  every row predating those clocks, which is why the list prints a neutral
+   *  "waiting" line rather than a lateness nothing measured. */
+  readonly editClaimDueAt: string | null;
+  readonly editDeliveryDueAt: string | null;
+  /** An OPEN `EditBreak` on this post. The mock's "clock paused". */
+  readonly paused: boolean;
+  /**
+   * The post in the money-free read-only planner projection, so clicking the
+   * card opens `ReadOnlyPostDetail` (caption, script, the video and the
+   * REFERENCE VIDEO) without a second round trip for a row just read.
+   *
+   * The SAME projection the editor's board uses, so the two surfaces cannot
+   * show one post two different ways, and money-safe by construction: it
+   * selects no hashtag, no PostTarget and no pay column.
+   */
+  readonly detail: ViewerPlannerPost;
 }
 
 export async function GET() {
@@ -103,7 +146,14 @@ export async function GET() {
 
   // Prefilter is a strict SUPERSET of the two hold predicates: reason 1 is
   // `creativePhase === EDITING`, reason 2 always needs a non-null
-  // `editedVideoId`. The predicates below do the real deciding.
+  // `editedVideoId`, plus the hard editor stamps that outlive both. The
+  // predicates below do the real deciding.
+  //
+  // It stays a superset on purpose. `resolveEditingState` is what decides
+  // whether a row is, or ever was, an editing job — including the narrowing
+  // that keeps a plain posted video off this page (owner, 2026-08-20). Copying
+  // that decision into the `where` would be the second vocabulary this route
+  // was built not to have; the cap below is what keeps the read honest.
   const posts = await prisma.scheduledPost.findMany({
     where: {
       userId: userId!,
@@ -114,14 +164,30 @@ export async function GET() {
         // the material a creator drops in on this page is invisible until they
         // press send, and a withdrawn post disappears off the page.
         { editAssets: { some: {} } },
+        // The HARD editor signals, so a FINISHED job survives the creator
+        // moving the post on. FINISH itself leaves EDITING (-> FEEDBACK) and
+        // publishing leaves it again (-> POSTED), so without these three arms
+        // every completed job fell out of the read and the Done tab was empty
+        // on real data. `editorTouched` in editing-queue-format.ts is what
+        // actually decides; these only make sure the rows are fetched.
+        { editorState: { not: "NOT_STARTED" } },
+        { editorDeliveredAt: { not: null } },
+        { editRevisionCount: { gt: 0 } },
       ],
     },
-    orderBy: { scheduledAt: "asc" },
+    // NEWEST first. It was `asc` when the read could only return live rows;
+    // now that finished jobs stay in it, oldest-first would spend the cap on
+    // last year's published posts and starve the work in flight.
+    orderBy: { scheduledAt: "desc" },
     take: MAX_ROWS,
     select: {
+      // The read-only detail projection. Listed FIRST so the explicit keys
+      // below stay the authority on anything both name.
+      ...VIEWER_POST_SELECT,
       id: true,
       description: true,
       scheduledAt: true,
+      status: true,
       creativePhase: true,
       videoId: true,
       editedVideoId: true,
@@ -130,8 +196,29 @@ export async function GET() {
       editStartedAt: true,
       editorDeliveredAt: true,
       editedByUserId: true,
-      campaign: { select: { name: true } },
+      campaign: {
+        select: {
+          // `logo` is this page's; the rest is VIEWER_POST_SELECT's, restated
+          // because a nested select does not merge - the last one wins.
+          id: true,
+          name: true,
+          logo: true,
+          color: true,
+          brandId: true,
+          brand: { select: { id: true, brandName: true } },
+        },
+      },
       _count: { select: { editAssets: true } },
+      // The KINDS, for the "N clips · N refs" line. `_count` above stays the
+      // authority on how many assets there are, because `resolveEditingState`
+      // reads that number and a second way of counting the same thing is how
+      // two callers end up disagreeing.
+      editAssets: { select: { kind: true } },
+      editClaimDueAt: true,
+      editDeliveryDueAt: true,
+      // At most one break is OPEN per post (partial unique index). Taking one
+      // row is the whole question: is this post paused right now.
+      editBreaks: { where: { endedAt: null }, select: { id: true }, take: 1 },
       editedVideo: { select: { id: true, filename: true, storagePath: true } },
     },
   });
@@ -159,6 +246,7 @@ export async function GET() {
   ): EditingQueueRow => ({
     id: p.id,
     state,
+    status: p.status,
     description: p.description,
     scheduledAt: p.scheduledAt.toISOString(),
     campaignName: p.campaign?.name ?? null,
@@ -175,6 +263,17 @@ export async function GET() {
       ? { id: p.editedVideo.id, filename: p.editedVideo.filename }
       : null,
     editedVideoUrl: getPublicUrlSafe(p.editedVideo?.storagePath),
+    campaignLogo: p.campaign?.logo ?? null,
+    clipCount: p.editAssets.filter((a) => a.kind === "VIDEO").length,
+    refCount: p.editAssets.filter((a) => a.kind !== "VIDEO").length,
+    editClaimDueAt: p.editClaimDueAt?.toISOString() ?? null,
+    editDeliveryDueAt: p.editDeliveryDueAt?.toISOString() ?? null,
+    paused: p.editBreaks.length > 0,
+    detail: projectViewerPost(
+      p as unknown as ProjectableScheduledPost,
+      // The creator owns this footage, so the raw URL is theirs to have.
+      true,
+    ),
   });
 
   // ONE list, each row carrying its own state. The split into sections is the
@@ -189,7 +288,10 @@ export async function GET() {
   // __tests__/route.test.ts pins against the real hold predicates.
   const rows: EditingQueueRow[] = [];
   for (const p of posts) {
-    const state = resolveEditingState({ ...p, editAssetCount: p._count.editAssets });
+    const state = resolveEditingState({
+      ...p,
+      editAssetCount: p._count.editAssets,
+    });
     if (state) rows.push(toRow(p, state));
   }
 

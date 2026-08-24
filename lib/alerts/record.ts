@@ -299,6 +299,24 @@ export interface ResolveAlertInput {
   entityId?: string;
   /** Audit label for who/what closed the row (defaults to `auto/<source>`). */
   resolvedBy?: string;
+  /**
+   * Flap guard. Only close the row if it has NOT fired again within this many
+   * milliseconds. Callers whose evidence is "the same code path just ran and
+   * succeeded" (see lib/alerts/recovery.ts) MUST set this: on a high-churn
+   * class a per-run resolve would otherwise thrash — resolve, reopen, resolve —
+   * and every reopen clears `lastDigestedAt`, re-notifying the incident by
+   * email each time. A caller that positively RE-EVALUATED the condition
+   * (yt-dlp pin age, capacity headroom, a successful kill-switch read) has
+   * stronger evidence and should leave this unset.
+   */
+  quietForMs?: number;
+  /**
+   * Severities this call refuses to close. Weak-evidence callers pass
+   * ["CRITICAL"] — see the NEVER_AUTO_RESOLVE reasoning in
+   * lib/alerts/auto-resolve.ts. Condition re-evaluators leave it unset,
+   * exactly as `checkHeartbeatStaleness` already closes its own CRITICAL.
+   */
+  excludeSeverities?: readonly AlertSeverity[];
 }
 
 /**
@@ -324,7 +342,16 @@ export async function resolveAlert(input: ResolveAlertInput): Promise<number> {
     );
     const res = await withTimeout(
       prisma.systemAlert.updateMany({
-        where: { fingerprint, resolvedAt: null },
+        where: {
+          fingerprint,
+          resolvedAt: null,
+          ...(input.quietForMs !== undefined
+            ? { lastSeenAt: { lt: new Date(Date.now() - input.quietForMs) } }
+            : {}),
+          ...(input.excludeSeverities?.length
+            ? { severity: { notIn: [...input.excludeSeverities] } }
+            : {}),
+        },
         data: {
           resolvedAt: new Date(),
           resolvedBy: input.resolvedBy ?? `auto/${input.source}`,
@@ -337,6 +364,67 @@ export async function resolveAlert(input: ResolveAlertInput): Promise<number> {
     const errMsg = err instanceof Error ? err.message : String(err);
     console.error(
       `[alerts] resolveAlert dropped (${input.source}:${input.code}): ${errMsg}`,
+    );
+    return 0;
+  }
+}
+
+export interface ResolveAlertClassInput {
+  source: AlertSource;
+  code: AlertCode;
+  /**
+   * Keep the row for THIS entityId open; close every other open row of the
+   * class. This is what retires SUPERSEDED entity-scoped conditions.
+   *
+   * The motivating case: `YT_DLP_PIN_STALE` fingerprints on
+   * (source, code, "YtDlpPin", <pinned version>). When the pin is bumped, the
+   * condition for the OLD version is gone forever — but so is any call site
+   * that could name its fingerprint, because the code only ever knows the
+   * CURRENT pin. That row therefore cannot be closed by `resolveAlert` at any
+   * call site, ever. Resolving the class (minus the current entity) is the
+   * only shape that reaches it.
+   */
+  exceptEntityId?: string | null;
+  resolvedBy?: string;
+}
+
+/**
+ * Close every open alert of a (source, code) class, regardless of which entity
+ * each row is fingerprinted to. Use ONLY where the caller has just
+ * re-evaluated the underlying condition and knows it is false for the whole
+ * class — not as a bulk version of {@link resolveAlert}.
+ *
+ * Same contract as `resolveAlert`: never throws, bounded, returns the row
+ * count. Deliberately has NO severity backstop, for the same reason
+ * `checkHeartbeatStaleness` closes its own CRITICAL: a positively re-evaluated
+ * condition is stronger evidence than any severity heuristic.
+ */
+export async function resolveAlertClass(
+  input: ResolveAlertClassInput,
+): Promise<number> {
+  try {
+    const res = await withTimeout(
+      prisma.systemAlert.updateMany({
+        where: {
+          source: input.source,
+          code: input.code,
+          resolvedAt: null,
+          ...(input.exceptEntityId
+            ? { NOT: { entityId: input.exceptEntityId } }
+            : {}),
+        },
+        data: {
+          resolvedAt: new Date(),
+          resolvedBy: input.resolvedBy ?? `auto/${input.source}`,
+        },
+      }),
+      RECORD_TIMEOUT_MS,
+    );
+    return res.count;
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    console.error(
+      `[alerts] resolveAlertClass dropped (${input.source}:${input.code}): ${errMsg}`,
     );
     return 0;
   }

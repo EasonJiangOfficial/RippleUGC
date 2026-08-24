@@ -40,10 +40,11 @@ vi.mock("@/lib/prisma", () => {
   const genId = () => `id-${++store.seq}`;
 
   const prisma = {
-    // GET /api/brand/creators calls getPublicProfileUrls (#419), which reads
-    // prisma.portfolio.findMany for the "View profile" links. Stub it empty.
+    // GET /api/brand/creators calls getPublicProfileUrls, which reads
+    // prisma.user.findMany for the "View portfolio" links. Stub it empty.
     portfolio: { findMany: vi.fn(async () => []) },
     user: {
+      findMany: vi.fn(async () => []),
       findUnique: vi.fn(async ({ where, select }: any) => {
         const u =
           store.users.get(where.id) ||

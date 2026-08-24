@@ -153,10 +153,10 @@ function intensityClass(count: number): string {
   if (count === 0) {
     return "bg-black/[0.04] dark:bg-white/[0.05] border border-black/[0.04] dark:border-white/[0.04]";
   }
-  if (count === 1) return "bg-blue-500/25";
-  if (count <= 3) return "bg-blue-500/45";
-  if (count <= 5) return "bg-blue-500/70";
-  return "bg-blue-500";
+  if (count === 1) return "bg-[color-mix(in_srgb,var(--color-primary)_25%,transparent)]";
+  if (count <= 3) return "bg-[color-mix(in_srgb,var(--color-primary)_45%,transparent)]";
+  if (count <= 5) return "bg-[color-mix(in_srgb,var(--color-primary)_70%,transparent)]";
+  return "bg-[var(--color-primary)]";
 }
 
 function formatDateLabel(iso: string): string {
@@ -284,7 +284,11 @@ export function ConsistencyHeatmap() {
       }
     };
     void load();
-    const iv = window.setInterval(() => void load(), POLL_MS);
+    // Poll at the window we are CURRENTLY showing, not the default. Polling
+    // bare re-fetched the 365-day payload every 5 minutes and silently replaced
+    // a widened one, so a card that had grown to 679 columns kept the wide
+    // label over narrow data until a reload.
+    const iv = window.setInterval(() => void load(requestedDaysRef.current), POLL_MS);
     return () => {
       cancelled = true;
       window.clearInterval(iv);
@@ -335,11 +339,28 @@ export function ConsistencyHeatmap() {
       : groupIntoWeeks(data.days);
   }, [data, fittedWeeks]);
 
-  // Header label: the actual span being displayed — the fitted column count
-  // when the card grew the window, else the natural fetched window (365 by
-  // default). Replaces the old hardcoded "last 365 days".
-  const displayDays =
-    fittedWeeks != null ? fittedWeeks * 7 : (data?.windowDays ?? DEFAULT_WINDOW_DAYS);
+  // Header label: the span the DATA actually covers — always `windowDays` from
+  // the payload, never the fitted column count.
+  //
+  // It used to read `fittedWeeks * 7`, which is a measurement of the CARD'S
+  // PIXEL WIDTH (useFittedColumns' ResizeObserver), not of the data. Columns
+  // beyond the fetched window are padded with zero-state cells, and the widen
+  // refetch is best-effort and clamped to MAX_WINDOW_DAYS — so the label
+  // routinely claimed a range the grid had no data for. That is how the SAME
+  // creator read "last 553 days" in their own tab and "last 679 days" in a
+  // leader's wider shell minutes later (owner, 2026-08-24), which looked like a
+  // data-scoping bug and is not one: the two numbers were viewport widths.
+  const displayDays = data?.windowDays ?? DEFAULT_WINDOW_DAYS;
+
+  // Nothing has EVER been published: every one of the ~500 cells is the empty
+  // zero-state swatch, so the grid is ~200px of blank checkerboard saying
+  // nothing. It also makes the header lie twice over — "last N days" frames a
+  // window that contains no data, and the streak row is three zeroes. The
+  // empty-state collapse that landed for the chart-kit cards never reached
+  // this one because it is a plain `Card`, not a `ChartCard`. Same rule
+  // applied by hand: an empty card should be short, and it must still say the
+  // panel exists and what fills it.
+  const hasPosts = (data?.totalPosts ?? 0) > 0;
 
   // Month labels above the grid — one label at the first week-column
   // whose first non-null day lands in a new month. Every column (including
@@ -369,25 +390,27 @@ export function ConsistencyHeatmap() {
     <Card className="p-5">
       <div className="flex items-center justify-between mb-4 gap-3 flex-wrap">
         <div className="flex items-center gap-2 min-w-0">
-          <CalendarDays className="h-4 w-4 text-blue-500 shrink-0" />
+          <CalendarDays className="h-4 w-4 text-[var(--color-primary)] shrink-0" />
           <h2 className="text-sm font-semibold text-themed truncate">
             Posting consistency
           </h2>
-          <span className="text-xs text-themed-dim ml-1">
-            last {displayDays} days
-          </span>
+          {data && hasPosts && (
+            <span className="text-xs text-themed-dim ml-1">
+              last {displayDays} days
+            </span>
+          )}
         </div>
-        {data && (
+        {data && hasPosts && (
           <div className="flex items-center gap-4 text-xs text-themed-muted">
             <span className="inline-flex items-center gap-1.5">
-              <Flame className="h-3.5 w-3.5 text-blue-500" />
+              <Flame className="h-3.5 w-3.5 text-[var(--color-primary)]" />
               <span className="tabular-nums font-medium text-themed">
                 {data.currentStreak}
               </span>{" "}
               <span className="text-themed-dim">day streak</span>
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <Trophy className="h-3.5 w-3.5 text-blue-700 dark:text-blue-300" />
+              <Trophy className="h-3.5 w-3.5 text-[var(--color-primary)]" />
               <span className="tabular-nums font-medium text-themed">
                 {data.longestStreak}
               </span>{" "}
@@ -409,6 +432,17 @@ export function ConsistencyHeatmap() {
         </div>
       ) : error ? (
         <div className="text-center py-8 text-xs text-themed-dim">{error}</div>
+      ) : data && !hasPosts ? (
+        /* Left-aligned two-line strip, matching chart-kit's `ChartEmpty` —
+           not a centred poster, and no `measureRef`: with no grid to fit
+           there is nothing to measure and no widen-fetch to trigger. */
+        <div className="min-w-0 py-1 text-left">
+          <p className="text-body-sm text-themed-muted">No posting history yet</p>
+          <p className="text-label mt-1 max-w-[56ch] leading-relaxed text-themed-dim">
+            Publish your first post and your day-by-day posting rhythm fills in
+            here.
+          </p>
+        </div>
       ) : data ? (
         <div
           ref={measureRef}
@@ -492,7 +526,7 @@ export function ConsistencyHeatmap() {
                       return (
                         <div
                           key={cellKey}
-                          className="rounded-[3px]"
+                          className="rounded-sm"
                         />
                       );
                     }
@@ -501,7 +535,7 @@ export function ConsistencyHeatmap() {
                       <div
                         key={cellKey}
                         title={title}
-                        className={`rounded-[3px] transition-transform hover:scale-125 cursor-default ${intensityClass(day.count)}`}
+                        className={`rounded-sm transition-transform hover:scale-125 cursor-default ${intensityClass(day.count)}`}
                       />
                     );
                   }),
@@ -509,7 +543,11 @@ export function ConsistencyHeatmap() {
               </div>
             </div>
 
-            {/* Legend */}
+            {/* Legend — only when there is a scale to explain. With zero posts
+                every cell is empty, so the swatches were the brightest blue on
+                the whole dashboard while describing nothing. Colour follows the
+                VALUE here too: no data, no colour key. */}
+            {data.totalPosts > 0 && (
             <div className="flex items-center justify-end gap-1.5 mt-3 text-[10px] text-themed-dim">
               <span>Less</span>
               <div className={`w-2.5 h-2.5 rounded-sm ${intensityClass(0)}`} />
@@ -519,6 +557,7 @@ export function ConsistencyHeatmap() {
               <div className={`w-2.5 h-2.5 rounded-sm ${intensityClass(6)}`} />
               <span>More</span>
             </div>
+            )}
           </div>
         </div>
       ) : null}

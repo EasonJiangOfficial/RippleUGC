@@ -61,7 +61,11 @@ const mockWiseClient = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
-vi.mock("@/lib/alerts/record", () => ({ recordAlert: mockRecordAlert }));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: mockRecordAlert,
+  }),
+);
 vi.mock("@/lib/escrow/ledger", () => ({
   assertEscrowInvariant: mockAssertEscrowInvariant,
 }));

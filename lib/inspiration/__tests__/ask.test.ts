@@ -783,12 +783,22 @@ describe("retrieveAskContext", () => {
 
     // Retrieval is capped at the top-K constant, and always popular-gated
     // (2026-07-29 owner ruling — see ask-scope.test.ts for the guard tests).
+    //
+    // The last three keys are the time/script narrowings, and their INERT
+    // values are exactly why they are asserted here: "hooks" names no time
+    // phrase and asks for no script, so it must reach the query with no date
+    // predicate and no transcript requirement — retrieving precisely as it did
+    // before lib/inspiration/ask-time.ts existed. The populated cases live in
+    // ./ask-time-and-scripts.test.ts.
     expect(searchTrendVideosMock).toHaveBeenCalledWith("hooks", {
       nicheId: "n1",
       limit: RETRIEVAL_K,
       popularCreatorsOnly: true,
       popularCampaignId: undefined,
       orderBy: "similarity",
+      postedAfter: undefined,
+      postedBefore: undefined,
+      requireTranscript: false,
     });
   });
 

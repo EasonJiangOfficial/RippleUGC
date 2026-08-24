@@ -61,7 +61,7 @@ describe("LatestPostsSection · campaign filter", () => {
     );
     await waitFor(() => expect(fetchLatestPosts).toHaveBeenCalled());
     expect(
-      screen.queryByLabelText("Latest posts campaign filter"),
+      screen.queryByLabelText("Latest posts UGC deal filter"),
     ).not.toBeInTheDocument();
   });
 
@@ -83,7 +83,7 @@ describe("LatestPostsSection · campaign filter", () => {
     await waitFor(() => expect(fetchLatestPosts).toHaveBeenCalledTimes(1));
     expect(fetchLatestPosts.mock.calls[0][0].campaignId).toBeUndefined();
 
-    fireEvent.change(screen.getByLabelText("Latest posts campaign filter"), {
+    fireEvent.change(screen.getByLabelText("Latest posts UGC deal filter"), {
       target: { value: "camp-a" },
     });
 

@@ -9,13 +9,28 @@
  * heading between them, so unedited footage and a finished cut read as the
  * same upload. This is the heading.
  *
- * ⚠️ It hides on TWO inputs only:
+ * ⚠️ It hides on THREE inputs:
  *
- * 1. The creator's own auto-editing switch. That is the one case where the
- *    control inside also renders nothing, so the heading would otherwise be a
- *    titled empty box.
+ * 1. NO ASSIGNED EDITOR. Owner, 2026-08-21: *"make sure if theres no editors
+ *    assigned to creators htey dont see a place to submit clips for videos to
+ *    be edited across all surfaces"*.
  *
- * 2. The post already carries its FINAL video — see {@link hasFinalVideo}.
+ *    ⚠️ THIS REVERSES WHAT THIS DOCBLOCK USED TO SAY. It read: *"It must NOT
+ *    hide on a missing assigned editor … the control inside still renders,
+ *    disabled, with `SEND_CLIPS_NO_EDITOR_REASON` next to it, and hiding the
+ *    heading would take the explanation off screen. `canSeeAutoEditingUi` is
+ *    NOT the predicate here for exactly that reason."* That was the 2026-08-18
+ *    ruling and it is superseded: "dont see" means nothing in the DOM, so
+ *    there is no explanation left to keep on screen, and a heading with an
+ *    empty box under it is the hollow shell this guard exists to prevent.
+ *    `canSeeAutoEditingUi` IS the predicate here now, the same one
+ *    `SendClipsToEditorButton` uses, so the card and its control can never
+ *    disagree about whether this surface exists.
+ *
+ * 2. The creator's own auto-editing switch — folded into the same
+ *    `canSeeAutoEditingUi` call, which is the AND of both.
+ *
+ * 3. The post already carries its FINAL video — see {@link hasFinalVideo}.
  *    Owner, 2026-08-20: *"after a video is scheduled with the final video the
  *    editor thing with upload clips shouldnt show up on the sideout at all it
  *    just doesnt make sense because the final vid has obviously been edited and
@@ -26,17 +41,17 @@
  *    Removing the block removes the toggle, which is why this fixes the drift
  *    without a column that would retro-stamp every existing row.
  *
- * It must NOT hide on a missing assigned editor. That case is the whole point
- * of the "never blank, always explain" rule this area has broken twice: the
- * control inside still renders, disabled, with `SEND_CLIPS_NO_EDITOR_REASON`
- * next to it, and hiding the heading would take the explanation off screen.
- * `canSeeAutoEditingUi` is NOT the predicate here for exactly that reason.
+ * The "never blank, always explain" rule this area has broken twice still
+ * holds for every OTHER refusal — most of all "you have not attached clips
+ * yet", which the creator can fix from where they are standing. It no longer
+ * holds for "you have no editor", which they cannot.
  */
 import { useEffect, useState, type ReactNode } from "react";
 import { Scissors } from "lucide-react";
 import { ClipsHandoffPanel } from "@/components/posts/ClipsHandoffPanel";
 import {
   RAW_CLIPS_AREA_TITLE,
+  canSeeAutoEditingUi,
   rawClipsAreaHint,
 } from "@/lib/editor/send-clips-copy";
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
@@ -142,20 +157,23 @@ export function RawClipsArea({
   }, [postId]);
 
   if (access.status !== "ready") return null;
-  if (!access.autoEditingEnabled) return null;
+  // No assigned editor, or the creator switched auto editing off. Either way
+  // the whole card goes, not just the control inside it — see the docblock.
+  if (!canSeeAutoEditingUi(access.hasAssignedEditor, access.autoEditingEnabled))
+    return null;
   // The post is finished with editing, or we do not know yet.
   if (postId !== undefined && finalVideo !== false) return null;
 
   return (
     <section
       data-testid="raw-clips-area"
-      className="mt-4 rounded-2xl border border-themed p-4"
+      className="mt-3 rounded-md border border-themed p-3"
     >
-      <h3 className="flex items-center gap-2 text-sm font-semibold text-themed">
-        <Scissors className="h-4 w-4 text-blue-500 dark:text-blue-400" />
+      <h3 className="flex items-center gap-2 text-[13px] font-medium text-themed">
+        <Scissors className="h-3.5 w-3.5 text-themed-muted" />
         {RAW_CLIPS_AREA_TITLE}
       </h3>
-      <p className="mt-0.5 mb-2 text-xs text-themed-dim">
+      <p className="mt-0.5 mb-2 text-[12px] text-themed-dim">
         {/* With SEVERAL editors assigned there is no single name to put here:
             the choice is the picker below, and naming one editor in the
             heading while the picker names another is the contradiction this

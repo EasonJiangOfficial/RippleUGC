@@ -36,6 +36,7 @@ import type {
   CampaignLeaderboardResponse,
 } from "@/lib/campaigns/creator-leaderboard/types";
 import { loadedTerminalThumbPixel } from "@/lib/inspiration/thumbnail-proxy";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 function fmtNum(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -48,20 +49,13 @@ function fmtPct(rate: number): string {
 }
 
 function Avatar({ name, image }: { name: string | null; image: string | null }) {
-  if (image) {
-    return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img
-        src={image}
-        alt={name ?? "Creator"}
-        className="w-9 h-9 rounded-full object-cover"
-      />
-    );
-  }
   return (
-    <div className="w-9 h-9 rounded-full surface-secondary flex items-center justify-center text-xs font-bold text-themed-muted">
-      {(name ?? "?")[0]?.toUpperCase()}
-    </div>
+    <UserAvatar
+      image={image}
+      name={name}
+      alt={name ?? "Creator"}
+      className="h-9 w-9 shrink-0 rounded-full"
+    />
   );
 }
 
@@ -172,7 +166,7 @@ function CreatorRow({
         aria-expanded={expanded}
         className={`w-full flex items-center gap-3 px-4 py-3 text-left transition-colors ${
           row.isViewer
-            ? "bg-[var(--primary)]/5 ring-1 ring-[var(--primary)]/40"
+            ? "bg-[color-mix(in_srgb,var(--primary)_5%,transparent)] ring-1 ring-[color-mix(in_srgb,var(--primary)_40%,transparent)]"
             : "hover:bg-themed-hover"
         } ${expanded ? "rounded-t-xl" : "rounded-xl"}`}
       >
@@ -184,7 +178,7 @@ function CreatorRow({
               {row.isViewer ? "You" : row.name ?? "Creator"}
             </p>
             {row.isViewer && (
-              <span className="rounded-full bg-[var(--primary)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+              <span className="rounded-full bg-[var(--primary)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--color-primary-foreground)]">
                 You
               </span>
             )}
@@ -244,8 +238,8 @@ function CreatorRow({
               </div>
 
               {row.videos.length === 0 ? (
-                <p className="text-xs text-themed-dim italic">
-                  No videos on this campaign yet.
+                <p className="text-xs text-themed-dim">
+                  No videos on this UGC deal yet.
                 </p>
               ) : (
                 <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2">
@@ -327,13 +321,13 @@ export function CampaignCreatorLeaderboard({
       >
         <span
           aria-hidden
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/12 text-amber-500"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_14%,transparent)] text-[var(--color-warning)]"
         >
           <Trophy className="w-[18px] h-[18px]" />
         </span>
         <div className="flex-1 text-left min-w-0">
           <h3 className="text-[15px] font-semibold tracking-tight text-themed">
-            Campaign leaderboard
+            UGC Deal leaderboard
           </h3>
           <p className="text-xs text-themed-dim mt-0.5">
             How you rank vs the other {data.totalCreators} creators here

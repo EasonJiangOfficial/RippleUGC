@@ -305,14 +305,14 @@ export async function reconcileDowngrade(
     return {
       ok: false,
       error:
-        "You're within your plan's campaign limit, so there's nothing to reconcile.",
+        "You're within your plan's UGC deal limit, so there's nothing to reconcile.",
     };
   }
 
   if (uniqueKeep.length > campaignLimit) {
     return {
       ok: false,
-      error: `You can keep at most ${campaignLimit} campaign${
+      error: `You can keep at most ${campaignLimit} UGC deal${
         campaignLimit === 1 ? "" : "s"
       } on this plan. You selected ${uniqueKeep.length}.`,
     };
@@ -324,7 +324,7 @@ export async function reconcileDowngrade(
   if (uniqueKeep.length < campaignLimit) {
     return {
       ok: false,
-      error: `You must keep ${campaignLimit} campaign${
+      error: `You must keep ${campaignLimit} UGC deal${
         campaignLimit === 1 ? "" : "s"
       } on this plan. You selected ${uniqueKeep.length}.`,
     };
@@ -335,7 +335,7 @@ export async function reconcileDowngrade(
   if (invalid.length > 0) {
     return {
       ok: false,
-      error: "One or more selected campaigns are invalid or already archived.",
+      error: "One or more selected UGC deals are invalid or already archived.",
     };
   }
 
@@ -432,7 +432,7 @@ export async function restoreCampaign(
   if (target?.archiveReason === "ADMIN_RETIRED") {
     return {
       ok: false,
-      error: "This campaign was retired by the brand and can't be reactivated.",
+      error: "This UGC deal was retired by the brand and can't be reactivated.",
     };
   }
 
@@ -453,7 +453,7 @@ export async function restoreCampaign(
     if (activeCount >= campaignLimit) {
       return {
         ok: false,
-        error: `You're at your plan limit of ${campaignLimit} active campaign${
+        error: `You're at your plan limit of ${campaignLimit} active UGC deal${
           campaignLimit === 1 ? "" : "s"
         }. Upgrade or archive another to restore this one.`,
       };

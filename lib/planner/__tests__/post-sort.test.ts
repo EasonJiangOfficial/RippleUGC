@@ -125,10 +125,21 @@ describe("read/write planner sort mode (localStorage)", () => {
     };
   }
 
-  it("defaults to 'recent' with no window (SSR) and is the DEFAULT constant", () => {
+  it("defaults to the DEFAULT constant with no window (SSR)", () => {
     (globalThis as { window?: unknown }).window = undefined;
-    expect(readPlannerSortMode()).toBe("recent");
-    expect(DEFAULT_PLANNER_SORT_MODE).toBe("recent");
+    expect(readPlannerSortMode()).toBe(DEFAULT_PLANNER_SORT_MODE);
+  });
+
+  /**
+   * A STANDING RULING, not an implementation detail. "Add row" sits at the
+   * bottom of its section and dates the new row at the next free hour from
+   * today forward, so on a newest-first list it can only land at the TOP —
+   * the exact defect the owner reported on 2026-08-20. Soonest-first is what
+   * makes the bottom button tell the truth. Flipping this constant back
+   * re-opens that bug; see DEFAULT_PLANNER_SORT_MODE's own docblock.
+   */
+  it("defaults to soonest-first so a new bottom row stays at the bottom", () => {
+    expect(DEFAULT_PLANNER_SORT_MODE).toBe("earliest");
   });
 
   it("round-trips a written mode", () => {
@@ -142,6 +153,6 @@ describe("read/write planner sort mode (localStorage)", () => {
   it("falls back to default on a corrupt stored value", () => {
     fakeWindow();
     window.localStorage.setItem("planner:sortMode", "garbage");
-    expect(readPlannerSortMode()).toBe("recent");
+    expect(readPlannerSortMode()).toBe(DEFAULT_PLANNER_SORT_MODE);
   });
 });

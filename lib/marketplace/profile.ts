@@ -32,6 +32,8 @@ import {
 } from "@/lib/inspiration/thumbnail-proxy";
 import { buildProfileUrlMap } from "@/lib/account-profile-url";
 import { getPublicUrl } from "@/lib/storage";
+import { revalidatePath } from "next/cache";
+import { getOrCreateMarketplaceSlug } from "./slug";
 import type {
   CreatorProfileEditorData,
   CreatorProfileSettings,
@@ -134,6 +136,10 @@ interface PostRow {
 interface StatsRow {
   platform: string;
   viewCount: number;
+  likeCount: number;
+  commentCount: number;
+  /** Campaign membership lives on ConnectedAccount, not PlatformPost. */
+  connectedAccount: { campaignId: string | null } | null;
   unifiedVideoLink: { unifiedVideoId: string } | null;
 }
 
@@ -177,14 +183,18 @@ const DISPLAY_POST_SELECT = {
   unifiedVideoLink: { select: { unifiedVideoId: true } },
 } as const;
 
-/** UNCAPPED light pass: every owned post's view + dedupe key, for exact
- *  totalViews + deduped videoCount (no display fields, so it stays cheap). */
+/** UNCAPPED light pass: every owned post's view + likes/comments + campaign
+ *  membership (via the connected account) + dedupe key, for exact totalViews,
+ *  campaignViews, engagementRate, and deduped videoCount. */
 function loadStatsRows(creatorId: string): Promise<StatsRow[]> {
   return prisma.platformPost.findMany({
     where: ownedPostWhere(creatorId),
     select: {
       platform: true,
       viewCount: true,
+      likeCount: true,
+      commentCount: true,
+      connectedAccount: { select: { campaignId: true } },
       unifiedVideoLink: { select: { unifiedVideoId: true } },
     },
   }) as unknown as Promise<StatsRow[]>;
@@ -461,6 +471,8 @@ interface AssembleResult {
  */
 interface LiveProfileData {
   totalViews: number;
+  campaignViews: number;
+  engagementRate: number;
   videoCount: number;
   followers: number;
   followersByPlatform: MarketplacePlatformSplit;
@@ -489,9 +501,19 @@ async function buildLiveProfileData(
     ]);
 
   // ── Stats (exact — computed over the uncapped light pass, never the display
-  //    cap, so totalViews + deduped videoCount are not undercounts) ──
+  //    cap, so totalViews + campaignViews + engagementRate + deduped
+  //    videoCount are not undercounts) ──
   let totalViews = 0;
-  for (const r of statsRows) totalViews += r.viewCount;
+  let campaignViews = 0;
+  let likes = 0;
+  let comments = 0;
+  for (const r of statsRows) {
+    totalViews += r.viewCount;
+    likes += r.likeCount ?? 0;
+    comments += r.commentCount ?? 0;
+    if (r.connectedAccount?.campaignId) campaignViews += r.viewCount;
+  }
+  const engagementRate = totalViews === 0 ? 0 : (likes + comments) / totalViews;
 
   const { totalVideosDeduped: videoCount } = buildPlatformVideos(
     statsRows.map((r) => ({
@@ -532,6 +554,8 @@ async function buildLiveProfileData(
 
   return {
     totalViews,
+    campaignViews,
+    engagementRate,
     videoCount,
     followers,
     followersByPlatform,
@@ -604,6 +628,8 @@ async function assemble(
         ? portfolio.marketplaceTags
         : portfolio.form.niches,
     totalViews: live.totalViews,
+    campaignViews: live.campaignViews,
+    engagementRate: live.engagementRate,
     videoCount: live.videoCount,
     followers: live.followers,
     followersByPlatform: live.followersByPlatform,
@@ -612,6 +638,7 @@ async function assemble(
     topAccounts: topAccounts.slice(0, TOP_VIDEOS),
     brands,
     generatedSiteUrl: generatedSiteUrl(portfolio),
+    acceptsInquiries: true,
   };
 
   const pool: CreatorProfileEditorData["pool"] = {
@@ -625,11 +652,9 @@ async function assemble(
 
 /**
  * Default builder for a creator with NO listed portfolio. The profile is pulled
- * ENTIRELY from live data: avatar + name from the User, headline/bio/tags
- * absent, viral = the all-time top display set (capped), trending = the recent
- * top set, brands = the campaign brands. Public-safe by construction — same
- * proxied media + name/logo-only brands as the portfolio path, just no curated
- * fields.
+ * from live data plus User.creatorHeadline / User.creatorBio when set. Viral =
+ * the all-time top display set (capped), trending = the recent top set, brands =
+ * the campaign brands. Public-safe by construction.
  */
 async function assembleDefault(
   creatorId: string,
@@ -637,17 +662,23 @@ async function assembleDefault(
   creatorName: string | null,
   creatorImage: string | null,
   now: Date = new Date(),
+  about: { headline: string | null; bio: string | null } = {
+    headline: null,
+    bio: null,
+  },
 ): Promise<CreatorPublicProfile> {
   const live = await buildLiveProfileData(creatorId, now);
   return {
     slug,
     displayName: creatorName?.trim() || slug,
-    headline: null,
-    bio: null,
+    headline: about.headline?.trim() || null,
+    bio: about.bio?.trim() || null,
     location: null,
     avatarUrl: resolveAvatarUrl(creatorImage),
     tags: [],
     totalViews: live.totalViews,
+    campaignViews: live.campaignViews,
+    engagementRate: live.engagementRate,
     videoCount: live.videoCount,
     followers: live.followers,
     followersByPlatform: live.followersByPlatform,
@@ -658,6 +689,7 @@ async function assembleDefault(
     topAccounts: live.allAccounts.slice(0, TOP_VIDEOS),
     brands: live.campaignBrands,
     generatedSiteUrl: null,
+    acceptsInquiries: false,
   };
 }
 
@@ -715,6 +747,10 @@ interface ResolvedCreator {
   /** The slug the public profile is keyed on (the creator's marketplaceSlug
    *  when resolved that way, else the matched listed portfolio slug). */
   slug: string;
+  /** Persisted User.marketplaceSlug, or null when the creator still lacks one. */
+  marketplaceSlug: string | null;
+  creatorHeadline: string | null;
+  creatorBio: string | null;
   /** The creator's LISTED (or most-recent non-deleted) portfolio, or null. */
   portfolio: AssembledPortfolio | null;
 }
@@ -724,8 +760,8 @@ async function loadCreatorPortfolio(
   userId: string,
 ): Promise<AssembledPortfolio | null> {
   const row = await prisma.portfolio.findFirst({
-    where: { userId, marketplaceListed: true, status: { not: "DELETED" } },
-    orderBy: [{ createdAt: "desc" }],
+    where: { userId, status: { not: "DELETED" } },
+    orderBy: [{ marketplaceListed: "desc" }, { createdAt: "desc" }],
     select: PORTFOLIO_SELECT,
   });
   if (!row) return null;
@@ -750,7 +786,14 @@ async function resolveCreatorBySlug(
   // (1) marketplaceSlug — every non-hidden creator, portfolio or not.
   const user = await prisma.user.findFirst({
     where: { marketplaceSlug: slug, role: "CREATOR", marketplaceHidden: false },
-    select: { id: true, name: true, image: true },
+    select: {
+      id: true,
+      name: true,
+      image: true,
+      marketplaceSlug: true,
+      creatorHeadline: true,
+      creatorBio: true,
+    },
   });
   if (user) {
     return {
@@ -758,6 +801,9 @@ async function resolveCreatorBySlug(
       name: user.name,
       image: user.image,
       slug,
+      marketplaceSlug: user.marketplaceSlug,
+      creatorHeadline: user.creatorHeadline,
+      creatorBio: user.creatorBio,
       portfolio: await loadCreatorPortfolio(user.id),
     };
   }
@@ -774,7 +820,15 @@ async function resolveCreatorBySlug(
     select: {
       ...PORTFOLIO_SELECT,
       userId: true,
-      user: { select: { name: true, image: true } },
+      user: {
+        select: {
+          name: true,
+          image: true,
+          marketplaceSlug: true,
+          creatorHeadline: true,
+          creatorBio: true,
+        },
+      },
     },
   });
   if (!row || !row.userId) return null;
@@ -783,6 +837,9 @@ async function resolveCreatorBySlug(
     name: row.user?.name ?? null,
     image: row.user?.image ?? null,
     slug: row.slug,
+    marketplaceSlug: row.user?.marketplaceSlug ?? null,
+    creatorHeadline: row.user?.creatorHeadline ?? null,
+    creatorBio: row.user?.creatorBio ?? null,
     portfolio: toAssembled(row),
   };
 }
@@ -795,13 +852,19 @@ async function resolveCreatorBySlug(
  *  - WITHOUT one → a DEFAULT profile built entirely from live data (viral +
  *    trending + campaign brands; null headline/bio, empty tags).
  * Returns null when the slug doesn't resolve, the creator is hidden, or isn't a
- * creator. Powers /creators/[slug] + its generateMetadata. Public-safe.
+ * creator. Powers /portfolio/[slug] + its generateMetadata. Public-safe.
  */
 export async function getPublicCreatorProfile(
   slug: string,
 ): Promise<CreatorPublicProfile | null> {
   const resolved = await resolveCreatorBySlug(slug);
   if (!resolved) return null;
+
+  let publicSlug = resolved.marketplaceSlug ?? resolved.slug;
+  if (!resolved.marketplaceSlug) {
+    publicSlug =
+      (await getOrCreateMarketplaceSlug(resolved.userId)) ?? publicSlug;
+  }
 
   if (resolved.portfolio) {
     const { profile } = await assemble(
@@ -810,16 +873,21 @@ export async function getPublicCreatorProfile(
       resolved.name,
       resolved.image,
     );
-    // Pin the public slug to the value the page was resolved by (the
-    // marketplaceSlug path), not always the portfolio's own slug.
-    return { ...profile, slug: resolved.slug };
+    // Pin the public slug to the marketplace slug (share link), minting one
+    // lazily when a legacy portfolio-slug resolution still lacks one.
+    return { ...profile, slug: publicSlug };
   }
 
   return assembleDefault(
     resolved.userId,
-    resolved.slug,
+    publicSlug,
     resolved.name,
     resolved.image,
+    new Date(),
+    {
+      headline: resolved.creatorHeadline,
+      bio: resolved.creatorBio,
+    },
   );
 }
 
@@ -855,6 +923,8 @@ const EDITOR_USER_SELECT = {
   image: true,
   marketplaceHidden: true,
   marketplaceSlug: true,
+  creatorHeadline: true,
+  creatorBio: true,
 } as const;
 
 /**
@@ -889,7 +959,8 @@ export async function getCreatorProfileEditorData(
   const hidden = user?.marketplaceHidden ?? false;
   const name = user?.name ?? null;
   const image = user?.image ?? null;
-  const slug = user?.marketplaceSlug ?? null;
+  let slug = user?.marketplaceSlug ?? null;
+  if (!slug) slug = await getOrCreateMarketplaceSlug(creatorId);
 
   const assembled = row ? toAssembled(row) : null;
 
@@ -897,7 +968,17 @@ export async function getCreatorProfileEditorData(
   // DEFAULT preview from live data so the Hide toggle + preview render; the
   // portfolio-only fields stay empty.
   if (!assembled) {
-    const preview = await assembleDefault(creatorId, slug ?? "", name, image);
+    const preview = await assembleDefault(
+      creatorId,
+      slug ?? "",
+      name,
+      image,
+      new Date(),
+      {
+        headline: user?.creatorHeadline ?? null,
+        bio: user?.creatorBio ?? null,
+      },
+    );
     return {
       hasPortfolio: false,
       slug,
@@ -906,9 +987,9 @@ export async function getCreatorProfileEditorData(
         hidden,
         listed: false,
         tags: [],
-        headline: null,
+        headline: user?.creatorHeadline ?? null,
         displayName: name ?? "",
-        bio: null,
+        bio: user?.creatorBio ?? null,
         tagline: null,
         niches: [],
         curation: { featuredPostIds: [], featuredAccountIds: [], featuredBrandIds: [] },
@@ -921,7 +1002,7 @@ export async function getCreatorProfileEditorData(
   const { profile, pool } = await assemble(creatorId, assembled, name, image);
   return {
     hasPortfolio: true,
-    slug: assembled.slug,
+    slug: slug ?? assembled.slug,
     status: assembled.status,
     settings: toSettings(assembled, hidden),
     preview: profile,
@@ -978,12 +1059,10 @@ function normalizeTags(tags: readonly string[]): string[] {
  * Persist a creator's marketplace profile edits. Resolves everything from the
  * SESSION creatorId (no IDOR).
  *
- * The `hidden` opt-out is ALWAYS persisted to `User.marketplaceHidden` — it does
- * NOT require a portfolio, since every creator is in the all-creators
- * marketplace by default and hiding is the only visibility control. When the
- * creator HAS a portfolio, the editable basics/tags/headline/curation are also
- * saved (and the legacy `listed` flag, which now only ENRICHES the profile —
- * there is no eligibility gate). With no portfolio, only the hide flag is saved.
+ * The `hidden` opt-out, `User.name`, `User.creatorHeadline`, and
+ * `User.creatorBio` ALWAYS persist — they do not require a Portfolio row.
+ * When the creator HAS a portfolio, tags/headline/curation are also saved
+ * onto that row.
  *
  * Does NOT trigger a site regeneration — the public profile reads live; the
  * generated static site picks up the new curation on its next regen.
@@ -1005,11 +1084,16 @@ export async function savePortfolioProfile(
   if (row && !assembled)
     return { ok: false, status: 409, error: "Portfolio data is invalid." };
 
-  // Always persist the opt-out, scoped to the SESSION creatorId (no IDOR). This
-  // is the single source of marketplace visibility and never needs a portfolio.
+  // Always persist visibility, name, headline, and bio on User — none of
+  // these need a Portfolio row. creatorBio is VarChar(1000).
   await prisma.user.update({
     where: { id: creatorId },
-    data: { marketplaceHidden: input.hidden },
+    data: {
+      marketplaceHidden: input.hidden,
+      name: input.displayName,
+      creatorHeadline: input.headline,
+      creatorBio: input.bio ? input.bio.slice(0, 1000) : input.bio,
+    },
   });
 
   // When a portfolio exists, save the enriching fields too (basics, tags,
@@ -1054,5 +1138,6 @@ export async function savePortfolioProfile(
   }
 
   const data = await getCreatorProfileEditorData(creatorId);
+  if (data.slug) revalidatePath(`/portfolio/${data.slug}`);
   return { ok: true, data };
 }

@@ -12,7 +12,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { prismaMock, sendDigestMock, sendCriticalMock } = vi.hoisted(() => ({
+const { prismaMock, sendDigestMock, sendCriticalMock, sendWarnMock } = vi.hoisted(() => ({
   prismaMock: {
     systemAlert: {
       findMany: vi.fn(),
@@ -22,12 +22,14 @@ const { prismaMock, sendDigestMock, sendCriticalMock } = vi.hoisted(() => ({
   },
   sendDigestMock: vi.fn(),
   sendCriticalMock: vi.fn(),
+  sendWarnMock: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/email/admin-alerts", () => ({
   sendHealthAlertDigest: sendDigestMock,
   sendCriticalAlert: sendCriticalMock,
+  sendPersistentWarnDigest: sendWarnMock,
 }));
 
 import {
@@ -75,13 +77,16 @@ function mockRun(opts: {
 }
 
 beforeEach(() => {
-  prismaMock.systemAlert.findMany.mockReset();
+  prismaMock.systemAlert.findMany.mockReset().mockResolvedValue([]);
   prismaMock.systemAlert.count.mockReset().mockResolvedValue(0);
   prismaMock.systemAlert.updateMany.mockReset().mockResolvedValue({ count: 0 });
   sendDigestMock
     .mockReset()
     .mockResolvedValue([{ to: "a@x.com", deduped: false }]);
   sendCriticalMock
+    .mockReset()
+    .mockResolvedValue([{ to: "a@x.com", deduped: false }]);
+  sendWarnMock
     .mockReset()
     .mockResolvedValue([{ to: "a@x.com", deduped: false }]);
 });
@@ -166,11 +171,14 @@ describe("selection filter", () => {
     expect(sendDigestMock).not.toHaveBeenCalled();
     expect(sendCriticalMock).not.toHaveBeenCalled();
     expect(prismaMock.systemAlert.updateMany).not.toHaveBeenCalled();
+    expect(sendWarnMock).not.toHaveBeenCalled();
     expect(r).toEqual({
       errorAlerts: 0,
       criticalAlerts: 0,
       digestSent: false,
       criticalSent: 0,
+      persistentWarnAlerts: 0,
+      warnDigestSent: false,
     });
   });
 });
@@ -381,5 +389,111 @@ describe("resolve + reopen re-notifies", () => {
     expect(sendDigestMock.mock.calls[0][0][0].reopenCount).toBe(1);
     expect(r.digestSent).toBe(true);
     expect(prismaMock.systemAlert.updateMany).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ─── Persistent-WARN routing ────────────────────────────────────────────────
+//
+// Before this path existed a WARN reached nobody: this digest selected
+// ERROR+CRITICAL only. These cases pin BOTH halves of the design — the quiet
+// half (transient WARNs stay silent) and the loud half (a WARN that is quietly
+// dead reaches the ops email).
+
+/**
+ * findMany order in one run: criticals, ERROR slice, WARN slice.
+ * count order: ERROR total, WARN total.
+ */
+function mockRunWithWarns(opts: {
+  criticals?: ReturnType<typeof row>[];
+  errors?: ReturnType<typeof row>[];
+  warns?: ReturnType<typeof row>[];
+  warnTotal?: number;
+}) {
+  const warns = opts.warns ?? [];
+  prismaMock.systemAlert.findMany
+    .mockResolvedValueOnce(opts.criticals ?? [])
+    .mockResolvedValueOnce(opts.errors ?? [])
+    .mockResolvedValueOnce(warns);
+  prismaMock.systemAlert.count
+    .mockResolvedValueOnce(opts.errors?.length ?? 0)
+    .mockResolvedValueOnce(opts.warnTotal ?? warns.length);
+}
+
+describe("persistent-WARN digest", () => {
+  const NOW = new Date("2026-08-21T12:00:00Z");
+
+  it("sends nothing when no WARN has escalated", async () => {
+    mockRunWithWarns({});
+    const r = await runHealthAlertDigest(NOW);
+    expect(sendWarnMock).not.toHaveBeenCalled();
+    expect(r.persistentWarnAlerts).toBe(0);
+    expect(r.warnDigestSent).toBe(false);
+  });
+
+  it("emails the escalated WARNs and stamps them so they do not repeat", async () => {
+    const staleP = row({
+      id: "w-pin",
+      severity: "WARN",
+      source: "worker/scrape",
+      code: "YT_DLP_PIN_STALE",
+      message: "yt-dlp pin 2026.07.04 is 48 days old (threshold 30d)",
+      occurrenceCount: 18,
+      firstSeenAt: new Date("2026-08-03T12:00:00Z"),
+      lastSeenAt: new Date("2026-08-21T11:55:00Z"),
+    });
+    mockRunWithWarns({ warns: [staleP] });
+
+    const r = await runHealthAlertDigest(NOW);
+
+    expect(sendWarnMock).toHaveBeenCalledTimes(1);
+    const [rows, windowKey, total] = sendWarnMock.mock.calls[0];
+    expect(rows).toHaveLength(1);
+    expect(rows[0].code).toBe("YT_DLP_PIN_STALE");
+    expect(rows[0].firstSeenAt).toEqual(new Date("2026-08-03T12:00:00Z"));
+    expect(windowKey).toBe("2026-08-21");
+    expect(total).toBe(1);
+    expect(r.persistentWarnAlerts).toBe(1);
+    expect(r.warnDigestSent).toBe(true);
+
+    // Stamped so the weekly re-notify gate holds.
+    const stamp = prismaMock.systemAlert.updateMany.mock.calls.at(-1)?.[0];
+    expect(stamp.where.id.in).toEqual(["w-pin"]);
+    expect(stamp.data.lastDigestedAt).toEqual(NOW);
+  });
+
+  it("queries only OPEN, still-live WARNs past a threshold", async () => {
+    mockRunWithWarns({});
+    await runHealthAlertDigest(NOW);
+    const warnQuery = prismaMock.systemAlert.findMany.mock.calls[2][0].where;
+    expect(warnQuery.severity).toBe("WARN");
+    expect(warnQuery.resolvedAt).toBeNull();
+    expect(warnQuery.AND[0].OR[1].occurrenceCount.gte).toBe(50);
+  });
+
+  it("reports the TRUE total when the displayed slice is capped", async () => {
+    const warns = Array.from({ length: 25 }, (_, i) =>
+      row({ id: `w${i}`, severity: "WARN", occurrenceCount: 60 }),
+    );
+    mockRunWithWarns({ warns, warnTotal: 40 });
+    const r = await runHealthAlertDigest(NOW);
+    expect(sendWarnMock.mock.calls[0][2]).toBe(40);
+    expect(r.persistentWarnAlerts).toBe(40);
+  });
+
+  it("does not disturb the CRITICAL or ERROR paths", async () => {
+    mockRunWithWarns({
+      criticals: [row({ id: "c1", severity: "CRITICAL" })],
+      errors: [row({ id: "e1" })],
+      warns: [row({ id: "w1", severity: "WARN", occurrenceCount: 60 })],
+    });
+    const r = await runHealthAlertDigest(NOW);
+    expect(sendCriticalMock).toHaveBeenCalledTimes(1);
+    expect(sendDigestMock).toHaveBeenCalledTimes(1);
+    expect(sendWarnMock).toHaveBeenCalledTimes(1);
+    expect(r.criticalSent).toBe(1);
+    expect(r.digestSent).toBe(true);
+    // CRITICALs are still emailed one-by-one, never folded into a WARN email.
+    expect(sendWarnMock.mock.calls[0][0]).toHaveLength(1);
+    expect(sendWarnMock.mock.calls[0][0][0].id).toBe("w1");
   });
 });

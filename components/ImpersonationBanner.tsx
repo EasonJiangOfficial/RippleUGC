@@ -10,8 +10,8 @@
  *
  * While impersonating, the middleware blocks every non-GET /api/ request (the
  * security boundary). This banner is the visible affordance: it shows
- * "Viewing as <name> — read-only — Exit" and exposes the read-only state to the
- * rest of the UI via `useImpersonation()` so action buttons can disable
+ * "Viewing as <name> (read-only)" with an Exit control, and exposes the read-only
+ * state to the rest of the UI via `useImpersonation()` so action buttons can disable
  * themselves. The Exit button POSTs /api/community/impersonate/exit (the one
  * mutation allowed while impersonating) and returns the leader to their
  * community dashboard.
@@ -27,6 +27,7 @@ import React, {
 } from "react";
 import { usePathname } from "next/navigation";
 import { Eye, LogOut } from "lucide-react";
+import { BannerRow, BannerButton } from "@/components/layout/BannerRow";
 
 interface ImpersonationStatus {
   impersonating: boolean;
@@ -67,7 +68,13 @@ const LEADER_HOME_FALLBACK = "/brand/dashboard";
 
 /**
  * Provider + banner. Wraps the app shell children so descendants can consult
- * `useImpersonation()`, and renders the fixed banner when a session is live.
+ * `useImpersonation()`, and renders the banner row when a session is live.
+ *
+ * The row is IN FLOW, not `fixed`. It used to pin itself to the top of the
+ * viewport, where it painted over the sidebar header and the mobile menu button,
+ * and where a second live banner hid UNDER it instead of stacking. A fragment
+ * child is transparent to the shell's flex column, so the row now reserves its
+ * own height beside every other banner (components/layout/BannerRow.tsx).
  */
 export function ImpersonationBanner({
   children,
@@ -140,29 +147,24 @@ export function ImpersonationBanner({
   return (
     <ImpersonationContext.Provider value={value}>
       {status.impersonating && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed inset-x-0 top-0 z-[60] flex items-center justify-center gap-3 border-b border-amber-500/40 bg-amber-500 px-4 py-2 text-sm font-medium text-amber-950 shadow-md"
+        <BannerRow
+          tone="warning"
+          emphasis="identity"
+          icon={Eye}
+          testId="view-as-banner"
+          action={
+            <BannerButton type="button" onClick={handleExit} disabled={exiting}>
+              <LogOut className="h-3 w-3" aria-hidden="true" />
+              {exiting ? "Exiting…" : "Exit"}
+            </BannerButton>
+          }
         >
-          <Eye className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span className="truncate">
-            Viewing as{" "}
-            <span className="font-semibold">
-              {status.name ?? "member"}
-            </span>{" "}
-            (read-only)
-          </span>
-          <button
-            type="button"
-            onClick={handleExit}
-            disabled={exiting}
-            className="ml-2 inline-flex items-center gap-1.5 rounded-md bg-amber-950/90 px-3 py-1 text-xs font-semibold text-amber-50 transition-colors hover:bg-amber-950 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-            {exiting ? "Exiting…" : "Exit"}
-          </button>
-        </div>
+          Viewing as{" "}
+          <span className="font-medium text-themed">
+            {status.name ?? "member"}
+          </span>{" "}
+          (read-only)
+        </BannerRow>
       )}
       {children}
     </ImpersonationContext.Provider>

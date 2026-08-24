@@ -16,9 +16,14 @@
  *
  * Auth goes through the SAME impersonation-aware resolver the creator-todos
  * summary route uses (lib/community/acting-user), so admin "Log in as" is
- * transparently handled there — the one case THIS route must itself refuse is a
- * live read-only "View as" session (impersonating: true): it returns an empty
- * list rather than ever resolving/serving program data through that surface.
+ * transparently handled there.
+ *
+ * A live read-only "View as" session runs the SAME union for the previewed
+ * member and then FENCES the result to `scopeOrgId` — the ONE org the cookie is
+ * bound to. It used to hard-code an empty list, which is exactly why a leader
+ * previewing their own member saw no Creator Catalyst surface at all. The
+ * CROSS-ORG negative controls below are what make the widening safe: a member's
+ * rows for a SECOND org must never reach the leader of the first.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -41,6 +46,7 @@ import { GET } from "@/app/api/creator/programs/route";
 function seedActing(overrides: Partial<{
   actingUserId: string;
   sessionUserId: string;
+  scopeOrgId: string | null;
   impersonating: boolean;
 }> = {}) {
   mockResolveActingUserId.mockResolvedValue({
@@ -99,13 +105,113 @@ describe("GET /api/creator/programs — auth", () => {
     expect(mocks.prisma.brandTeamMember.findMany).not.toHaveBeenCalled();
   });
 
-  it("returns an EMPTY list while a read-only 'View as' impersonation is live — never queries the DB (do not leak data through that surface)", async () => {
-    seedActing({ impersonating: true, actingUserId: "impersonated-creator" });
+  it("fails CLOSED: a 'View as' session with NO bound org gets an empty list and never queries the DB", async () => {
+    seedActing({
+      impersonating: true,
+      actingUserId: "impersonated-creator",
+      scopeOrgId: null,
+    });
     const res = await GET();
     expect(res.status).toBe(200);
     expect((await res.json()).programs).toEqual([]);
     expect(mocks.prisma.brandMembership.findMany).not.toHaveBeenCalled();
     expect(mocks.prisma.brandTeamMember.findMany).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * CROSS-ORG NEGATIVE CONTROLS for the surface this change newly exposes.
+ *
+ * The rule is "everything inside the org, nothing across orgs". A previewed
+ * member may legitimately belong to several communities; the leader of ONE of
+ * them must see that one row and no other, even though the member's own session
+ * would see them all.
+ */
+describe("GET /api/creator/programs — 'View as' is fenced to the bound org", () => {
+  it("serves the PREVIEWED MEMBER's row for the bound org", async () => {
+    seedActing({
+      impersonating: true,
+      actingUserId: "impersonated-creator",
+      scopeOrgId: "community-1",
+    });
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      { brand: org("community-1", "Creator Catalyst") },
+    ]);
+
+    const res = await GET();
+    const { programs } = await res.json();
+
+    // The query runs for the MEMBER, not the leader — that swap is the fix.
+    expect(mocks.prisma.brandMembership.findMany.mock.calls[0][0].where)
+      .toEqual({ creatorId: "impersonated-creator" });
+    expect(programs.map((p: { id: string }) => p.id)).toEqual(["community-1"]);
+    expect(programs[0].relation).toBe("MEMBER");
+  });
+
+  it("CROSS-ORG: drops the member's rows for every OTHER org they belong to", async () => {
+    seedActing({
+      impersonating: true,
+      actingUserId: "impersonated-creator",
+      scopeOrgId: "community-1",
+    });
+    // The member genuinely belongs to both. Their own session sees both.
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      { brand: org("community-1", "Creator Catalyst") },
+      { brand: org("community-2", "Someone Else's Program") },
+    ]);
+
+    const { programs } = await (await GET()).json();
+
+    expect(programs.map((p: { id: string }) => p.id)).toEqual(["community-1"]);
+    expect(JSON.stringify(programs)).not.toContain("community-2");
+    expect(JSON.stringify(programs)).not.toContain("Someone Else's Program");
+  });
+
+  it("CROSS-ORG: the fence applies to the OWNER/STAFF branch of the union too", async () => {
+    seedActing({
+      impersonating: true,
+      actingUserId: "impersonated-creator",
+      scopeOrgId: "community-1",
+    });
+    mocks.prisma.brandTeamMember.findMany.mockResolvedValue([
+      { role: "OWNER", brand: org("community-2", "Their Own Community") },
+      { role: "MANAGER", brand: org("community-3", "One They Staff") },
+    ]);
+
+    const { programs } = await (await GET()).json();
+
+    // No branch of the union can escape the fence — it lands on the merged
+    // result, not on one query.
+    expect(programs).toEqual([]);
+  });
+
+  it("CROSS-ORG: the member's OWN org row is dropped when it is not the bound org", async () => {
+    seedActing({
+      impersonating: true,
+      actingUserId: "impersonated-creator",
+      scopeOrgId: "community-1",
+    });
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      ...org("community-9", "Their Own Org"),
+      role: "BRAND",
+    });
+
+    const { programs } = await (await GET()).json();
+    expect(programs).toEqual([]);
+  });
+
+  it("a NON-preview session keeps its full multi-org list (no fence)", async () => {
+    seedActing();
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      { brand: org("community-1", "One") },
+      { brand: org("community-2", "Two") },
+    ]);
+
+    const { programs } = await (await GET()).json();
+    expect(programs.map((p: { id: string }) => p.id)).toEqual([
+      "community-1",
+      "community-2",
+    ]);
   });
 });
 

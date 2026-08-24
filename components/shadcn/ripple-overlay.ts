@@ -47,18 +47,11 @@
  * SSR: acquiring on the server is a no-op returning a no-op.
  */
 
-/* ── v3 constants — still consumed by the BOUNDED (in-tree, section-level)
- *    mode in ripple-loader.tsx, which keeps the pure-CSS choreography ──── */
-export const RO_CALM_MS = 150
-export const RO_DROP_FALL_MS = 410
-export const RO_IMPACT_MS = RO_CALM_MS + RO_DROP_FALL_MS // 560
-export const RO_SPLASH_MS = 240
-export const RO_CREST_DELAYS_MS = [0, 210, 460] as const
-export const RO_CREST_TRAVEL_MS = [1450, 1900, 2400] as const
-export const RO_CREST_PEAK_OPACITY = [0.34, 0.22, 0.13] as const
-export const RO_CREST_FINAL_SCALE = [1, 0.9, 0.78] as const
-export const RO_WOBBLE_MS = 900
-export const RO_IDLE_AT_MS = 3000 // bounded-mode breathing swells only
+/* The v3 crest/droplet timing constants used to live here, exported only so
+ * the BOUNDED (in-tree) mode of ripple-loader.tsx could replay the same
+ * choreography in CSS. That mode now renders the techno-scan mark, which
+ * carries its own physics, so all ten were dead and are gone. The MANAGED
+ * overlay below — "the realistic ripple page switching on" — is unchanged. */
 
 /* ── v5 managed-overlay timeline ────────────────────────────────────────── */
 /** Droplet touches the surface (free-fall ends, cavity impulse fires). */
@@ -401,6 +394,8 @@ interface OverlayState {
   lastAmbientAt: number
   colors: WaterColors
   reduced: boolean
+  /** re-reads the palette when ThemeProvider lands the `dark` class */
+  themeObserver: MutationObserver | null
 }
 
 let state: OverlayState | null = null
@@ -772,6 +767,7 @@ function createOverlay(): void {
     lastAmbientAt: 0,
     colors: { base: [255, 255, 255], tint: [...LIGHT_BLUE], deep: [...DEFAULT_BLUE] },
     reduced,
+    themeObserver: null,
   }
   state = s
 
@@ -785,6 +781,20 @@ function createOverlay(): void {
 
   if (ctx) {
     initSim(s)
+    // MOUNT RACE, same class as components/auth/RippleField.tsx: ThemeProvider
+    // adds `dark` to <html> in an effect that runs AFTER this overlay mounts,
+    // so the single read in buildWaterColors() sampled the LIGHT --background
+    // (#f7f7f5) and painted a white sheet of water over every dark page. The
+    // veil is fine on its own (plain `var(--background)`, re-evaluated by CSS);
+    // only the canvas caches. Re-read whenever the class list changes.
+    s.themeObserver = new MutationObserver(() => {
+      if (!domAlive() || state !== s || !s.ctx) return
+      s.colors = buildWaterColors(s.ctx, s.node.querySelector<HTMLElement>(".rlo-veil"))
+    })
+    s.themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class"],
+    })
     s.rafId = requestAnimationFrame(frame)
   }
 }
@@ -798,6 +808,7 @@ function teardownState(): void {
   if (!state) return
   if (state.rafId !== null) cancelAnimationFrame(state.rafId)
   if (state.idleTimer) clearTimeout(state.idleTimer)
+  state.themeObserver?.disconnect()
   state.node.remove()
   state = null
 }

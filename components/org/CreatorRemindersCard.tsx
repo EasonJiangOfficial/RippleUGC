@@ -185,8 +185,8 @@ export function CreatorRemindersCard({
   return (
     <div className="surface-card p-6" data-testid="creator-reminders-card">
       <div className="mb-1 flex items-center gap-2">
-        <BellRing className="h-4 w-4 text-blue-500" aria-hidden="true" />
-        <h2 className="text-base font-semibold text-themed">Reminders</h2>
+        <BellRing className="h-4 w-4 text-[var(--color-primary)]" aria-hidden="true" />
+        <h2 className="text-body-sm text-themed">Reminders</h2>
       </div>
       <p className="mb-4 text-sm text-themed-muted">
         Notes to check in on this person, on a date you choose. They show up on
@@ -225,7 +225,7 @@ export function CreatorRemindersCard({
               type="button"
               onClick={() => void create()}
               disabled={!text.trim() || !dueOn || saving}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:bg-[var(--color-primary-hover)] disabled:opacity-40"
             >
               {saving ? "Saving…" : "Set reminder"}
             </button>
@@ -265,7 +265,7 @@ export function CreatorRemindersCard({
                         done
                           ? "font-medium text-themed-dim"
                           : r.dueOn <= today
-                            ? "font-medium text-amber-600 dark:text-amber-400"
+                            ? "font-medium text-[var(--color-warning)]"
                             : "font-medium text-themed"
                       }
                     >
@@ -289,7 +289,7 @@ export function CreatorRemindersCard({
                     type="button"
                     onClick={() => void remove(r.id)}
                     disabled={busyId === r.id}
-                    className="shrink-0 rounded-md p-1.5 text-themed-dim transition hover:text-red-500 disabled:opacity-40"
+                    className="shrink-0 rounded-md p-1.5 text-themed-dim transition hover:text-[var(--color-danger)] disabled:opacity-40"
                     aria-label="Delete reminder"
                   >
                     <Trash2 className="h-3.5 w-3.5" />

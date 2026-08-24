@@ -1,19 +1,38 @@
 "use client";
 
 /**
- * EmptyStatusRow — the planner's "Add row" affordance, rendered inside the
- * section whose rows it adds to. (Component name retained for legacy import
- * sites; it used to live inside PostStatus sections.)
+ * EmptyStatusRow — the planner's ONE add-a-video affordance, rendered inside
+ * the section whose rows it adds to. (Component name retained for legacy
+ * import sites; it used to live inside PostStatus sections.)
  *
- * Two variants:
- *   1. `variant="empty"` — section is empty. Reads "Add your first row".
- *   2. `variant="footer"` — section has rows. Reads "Add row".
+ * ═══ ONE CONTROL, ONE LOOK, ONE LABEL ══════════════════════════════════════
+ * Owner, 2026-08-23: *"why are there 2 add video buttons"*, and earlier —
+ * *"there are two different components for it I like the bigger one. The ad
+ * video thing at the bottom of all the rows is too small. People won't be able
+ * to see. Replace it with the bigger one That says 'add first video'. Also
+ * replace 'add first video' with just 'add video'"*.
  *
- * WHY "row" AND NOT "post" (2026-08-09). The owner asked for this control by
- * name — "on the planner page what happened to add row button" — and a
- * planner row is not yet a post: it has no video and no targets, and it is
- * only a post once it is filled in. Naming the button after the thing it
- * actually creates is also what makes it findable.
+ * So the `variant` split no longer decides the LOOK or the WORDS. Both read
+ * "Add video" and both wear the dashed frame. It survives only to key the test
+ * id, which distinguishes an empty section's control from a populated one's
+ * and is read by the planner suite and the e2e spec.
+ *
+ * ⚠️ The dashed frame WAS trimmed back on purpose once — a footer note here
+ * used to argue that "six dashed rectangles on a six-group board were the
+ * loudest thing on the planner". The owner has now overruled that directly:
+ * too quiet is worse than too loud when the control is the only way to add
+ * work. Do not re-quiet it without asking him.
+ *
+ * COPY HISTORY — "row" WAS the label, and is not any more.
+ *   2026-08-09: labelled "Add row". The owner asked for the control by that
+ *   name ("on the planner page what happened to add row button"), and the
+ *   argument was that a planner row is not yet a post — no video, no targets
+ *   — so naming the button after the thing it creates made it findable.
+ *   2026-08-23 — REVERSED by the owner: "you use the language 'new row' but
+ *   no one knows what a row is". "row" is our word for the record, not the
+ *   creator's word for the work. A creator plans VIDEOS. The internal names
+ *   below (component, props, testids) still say row on purpose; only the
+ *   words a creator reads changed.
  *
  * Click invokes onAdd(); copy is generic because the slideout doesn't
  * accept a phase prefill (new rows always land in NOT_STARTED).
@@ -50,19 +69,22 @@ export interface EmptyStatusRowProps {
   readonly isPending?: boolean;
 }
 
+/**
+ * One label, both variants. `_variant` is kept in the signature so the call
+ * sites and their tests do not all have to change with the copy.
+ */
 export function emptyStatusRowLabel(
   _phase: CreativePhase,
-  variant: EmptyStatusRowVariant,
+  _variant: EmptyStatusRowVariant,
 ): string {
-  if (variant === "empty") return "Add your first row";
-  return "Add row";
+  return "Add video";
 }
 
 export function emptyStatusRowAriaLabel(
   phase: CreativePhase,
   sectionLabel?: string,
 ): string {
-  return `Add row in ${sectionLabel ?? PHASE_PILL_STYLES[phase].label} section`;
+  return `Add a video in ${sectionLabel ?? PHASE_PILL_STYLES[phase].label} section`;
 }
 
 export function EmptyStatusRow({
@@ -90,11 +112,11 @@ export function EmptyStatusRow({
           ? `empty-phase-row-${testKey}`
           : `add-post-footer-${testKey}`
       }
-      className={`${
-        variant === "empty"
-          ? "w-full flex items-center gap-2 px-3 py-3 text-xs text-themed-dim hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-600/5 transition-colors border border-dashed border-themed rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
-          : "w-full flex items-center gap-2 px-3 py-2 text-xs text-themed-dim hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-600/5 transition-colors rounded-md border border-dashed border-themed/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
-      }${isPending ? " opacity-60 cursor-wait" : ""}`}
+      /* The dashed frame, in BOTH variants. It is the affordance the owner
+         picked; a populated section's control is the one he could not see. */
+      className={`w-full flex min-h-11 items-center gap-2 px-2.5 py-2.5 text-[12px] text-themed-dim hover:text-[var(--link)] hover:bg-[var(--surface-hover)] transition-colors border border-dashed border-themed rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]${
+        isPending ? " opacity-60 cursor-wait" : ""
+      }`}
     >
       <Plus className="w-3.5 h-3.5" />
       <span>{label}</span>

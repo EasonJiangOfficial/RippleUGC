@@ -1,6 +1,10 @@
+import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
+
+
 /**
  * Static knowledge base for the RippleUGC help bot.
- * Powered by Groq (Llama 3.3 70B). Keep under ~3,500 tokens.
+ * Powered by Groq (see GROQ_CHAT_MODEL in lib/groq-models.ts). Keep under
+ * ~3,500 tokens.
  *
  * UPDATE THIS FILE when adding/changing user-facing features.
  */
@@ -28,7 +32,7 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 **Inspiration** (/inspiration) — Research content: track competitor creators, browse popular creators by niche, study trending video formats, and (on Max) ask the AI research agent questions about what's working. Pro/Max only; Free users see a greyed preview with an upgrade CTA.
 
-**Portfolio Maker** (/portfolio-maker) — Generate a bespoke AI-built portfolio website for your creator brand. Free 3-day preview, then a one-time $50 to keep it forever — included free for Max and Admin users.
+**Portfolio Maker** (/portfolio-maker) — Generate a bespoke AI-built portfolio website for your creator brand. Included free on every plan and yours to keep forever, at no cost.
 
 **Settings** (/settings) — Update your profile, change password, manage billing (Stripe), toggle dark mode, toggle celebration sounds.
 
@@ -62,7 +66,7 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 ## Plan Tiers
 
-**Free Trial** — New accounts start with 7 days of full Max access, no credit card needed. When the trial ends you choose to keep Max, downgrade to Pro, or drop to Free — there's no automatic charge.
+**Free Trial** — New accounts start with ${TRIAL_FREE_POSTS} free posts on full Max access, no credit card needed. THERE IS NO TIME LIMIT: the trial is measured in videos that actually went out, not in days, and a post that failed to publish does not use one up. When the ${TRIAL_FREE_POSTS} are posted you choose to keep Max, downgrade to Pro, or drop to Free — there's no automatic charge.
 
 **Free Plan** — Post scheduling, 3 posts/day, 1 campaign, account connections, 1 view refresh/day, basic dashboard.
 

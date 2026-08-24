@@ -5,15 +5,18 @@ import { signIn, signOut } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
-  AuthShell,
+  AUTH_LINK,
+  AUTH_LINK_MUTED,
   AuthCard,
   AuthDivider,
+  AuthHeading,
+  AuthNotice,
+  AuthShell,
   GoogleAuthButton,
 } from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { AlertCircle, ShieldCheck } from "lucide-react";
-import { motion } from "framer-motion";
+import { ShieldCheck } from "lucide-react";
 import { startTwoFactor, verifyTwoFactorCode } from "@/lib/auth/client";
 import { safeInternalPath } from "@/lib/safe-redirect";
 import {
@@ -22,16 +25,22 @@ import {
 } from "@/lib/account-home";
 
 /**
- * Auth-card redesign: heading above a white AuthCard on the near-white
- * (#F9FAFB) panel — Google first, "or continue with", labeled fields, footer
- * strip. ALL auth behavior below (2FA start / verify, credential signIn,
- * brand-role bounce, VA / editor / coaching landings, callbackUrl handling,
- * error + loading states, links) is unchanged from the previous layout.
+ * RIPPLE x LINEAR redesign: left-aligned heading above a token-driven
+ * AuthCard — Google first, "or continue with", labeled fields, footer strip.
+ * The hardcoded blues, reds and greens are gone; every colour now comes from a
+ * token, so both themes flip together. ALL auth behavior below (2FA start /
+ * verify, credential signIn, brand-role bounce, VA / editor / coaching
+ * landings, callbackUrl handling, error + loading states, links) is unchanged.
  */
 export default function LoginPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const rawCallback = searchParams?.get("callbackUrl") ?? "";
+  // Set by /verify-email after it consumes the emailed code. That page is
+  // password-free (it is the recovery path, so it never holds one) and cannot
+  // auto sign-in, so it hands off here — and without this banner the handoff
+  // looked like a silent bounce back to a plain login form.
+  const justVerified = searchParams?.get("verified") === "1";
   // Open-redirect guarded by safeInternalPath: only a same-origin in-app path
   // is honored; absolute, protocol-relative, backslash, encoded-control-char,
   // and userinfo "@" payloads fall back to /dashboard. rawCallback is kept raw
@@ -179,37 +188,20 @@ export default function LoginPage() {
     <AuthShell>
       {twoFactor ? (
         <>
+          <AuthHeading icon={ShieldCheck} title="Enter your code">
+            We emailed a 6-digit code{emailHint ? ` to ${emailHint}` : ""}. It
+            expires in 10 minutes.
+          </AuthHeading>
+
           <AuthCard>
-            <div className="mb-5 text-center">
-              <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-blue-500/20 bg-blue-500/10">
-                <ShieldCheck size={20} className="text-blue-400" />
-              </div>
-              <h1 className="text-2xl font-bold tracking-tight text-themed">
-                Enter your code
-              </h1>
-              <p className="mt-1.5 text-sm text-themed-muted">
-                We emailed a 6-digit code{emailHint ? ` to ${emailHint}` : ""}.
-                It expires in 10 minutes.
-              </p>
+            <form onSubmit={handleVerifyCode} className="space-y-3">
               {codeDelayed && (
-                <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
+                <AuthNotice tone="warning">
                   We&apos;re having trouble sending email right now, so your
                   code may take a minute or two to arrive.
-                </p>
+                </AuthNotice>
               )}
-            </div>
-
-            <form onSubmit={handleVerifyCode} className="space-y-3">
-              {error && (
-                <motion.div
-                  initial={{ opacity: 0, y: -10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-2.5 text-sm text-red-400"
-                >
-                  <AlertCircle size={16} />
-                  <p>{error}</p>
-                </motion.div>
-              )}
+              {error && <AuthNotice>{error}</AuthNotice>}
 
               <Input
                 className="h-11"
@@ -246,30 +238,22 @@ export default function LoginPage() {
               setCode("");
               setError("");
             }}
-            className="mt-4 w-full text-center text-xs text-themed-dim transition-colors hover:text-themed-muted"
+            className={`mt-4 text-[13px] ${AUTH_LINK_MUTED}`}
           >
             Use a different account
           </button>
         </>
       ) : (
         <>
-          <div className="mb-5 text-center">
-            <h1 className="text-2xl font-bold tracking-tight text-themed">
-              Welcome back
-            </h1>
-            <p className="mt-1.5 text-sm text-themed-muted">
-              Sign in to your account
-            </p>
-          </div>
+          <AuthHeading title="Welcome back">
+            Sign in to your account
+          </AuthHeading>
 
           <AuthCard
             footer={
               <>
                 Don&apos;t have an account?{" "}
-                <Link
-                  href="/register"
-                  className="font-medium text-blue-500 transition-colors hover:text-blue-400"
-                >
+                <Link href="/register" className={AUTH_LINK}>
                   Create one
                 </Link>
               </>
@@ -284,15 +268,40 @@ export default function LoginPage() {
             <AuthDivider />
 
             <form onSubmit={handleSubmit} className="space-y-4">
-              {error && (
-                <motion.div
-                  initial={{ opacity: 0, y: -10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-2.5 text-sm text-red-400"
+              {justVerified && !error && (
+                <AuthNotice
+                  tone="success"
+                  icon={ShieldCheck}
+                  data-testid="login-verified-banner"
                 >
-                  <AlertCircle size={16} />
-                  <p>{error}</p>
-                </motion.div>
+                  Your email is verified. Sign in to finish setting up.
+                </AuthNotice>
+              )}
+              {error && (
+                <AuthNotice>
+                  {error}
+                  {/*
+                    The one refusal a user cannot act on from here: the
+                    account exists and the password is right, but the email
+                    was never verified. Until now the only code entry point
+                    was the /register tab they had already closed, which
+                    stranded the account for good. /verify-email is the way
+                    back. Rendered ONLY for this message, so it adds no
+                    enumeration signal the message itself did not already
+                    carry.
+                  */}
+                  {error.includes("verify your email") && (
+                    <>
+                      {" "}
+                      <Link
+                        href={`/verify-email${email ? `?email=${encodeURIComponent(email)}` : ""}`}
+                        data-testid="login-verify-email-link"
+                      >
+                        Enter your code
+                      </Link>
+                    </>
+                  )}
+                </AuthNotice>
               )}
 
               <Input
@@ -318,10 +327,10 @@ export default function LoginPage() {
                   onChange={(e) => setPassword(e.target.value)}
                   required
                 />
-                <div className="mt-1.5 flex justify-end">
+                <div className="mt-2 flex justify-end">
                   <Link
                     href="/forgot-password"
-                    className="text-xs text-themed-dim transition-colors hover:text-themed-muted"
+                    className={`text-[12px] ${AUTH_LINK_MUTED}`}
                   >
                     Forgot password?
                   </Link>
@@ -339,8 +348,8 @@ export default function LoginPage() {
             </form>
           </AuthCard>
 
-          <div className="mt-4 text-center text-xs text-themed-dim">
-            <Link href="/login/brand" className="transition-colors hover:text-themed-muted">
+          <div className="mt-4 text-[13px]">
+            <Link href="/login/brand" className={AUTH_LINK_MUTED}>
               Looking for Brand login?
             </Link>
           </div>

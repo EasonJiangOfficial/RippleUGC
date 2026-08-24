@@ -530,6 +530,10 @@ describe("AdminCostsPerUserSection", () => {
     );
     render(<AdminCostsPerUserSection />);
     await waitFor(() => expect(screen.getByText("-$21.00")).toBeInTheDocument());
-    expect(screen.getByText("-$21.00").className).toContain("text-red-400");
+    // RIPPLE x LINEAR redesign: the negative-margin ink is the --color-danger
+    // token now, so it flips with the theme. Same property, token vocabulary.
+    expect(screen.getByText("-$21.00").className).toContain(
+      "text-[var(--color-danger)]",
+    );
   });
 });

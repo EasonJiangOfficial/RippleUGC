@@ -1,4 +1,5 @@
 "use client";
+import { TRIAL_FREE_POSTS } from "@/app/trial-copy";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { motion } from "framer-motion";
@@ -9,7 +10,6 @@ import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { Users, Building2, Users2, Trash2, LogIn, RotateCcw } from "lucide-react";
 import type { AdminStats } from "./AdminUI";
 import CreateOrgCard from "./CreateOrgCard";
-import { AdminInHouseStaffCard } from "./AdminInHouseStaffCard";
 import type { CreateOrgForm } from "./createOrgForm";
 
 // ─── Props ──────────────────────────────────────────────────────────────────
@@ -84,18 +84,6 @@ export default function AdminManageTab({
         <CreateOrgCard orgType={COMMUNITY_ORG_TYPE} onCreateBrand={onCreateBrand} onLoadStats={onLoadStats} />
       </div>
 
-      {/* ── Create in-house staff (editors + VAs) ─────────────── */}
-      {/* Neutral, org-free creation: staff are minted under the Ripple platform
-          org and later assigned to campaigns/brands or to Ultra creators. Lives
-          here on Manage (not the Ultra tab) so staff creation is central. */}
-      <AdminInHouseStaffCard onStaffChange={onLoadStats} />
-
-      {/* ── Assign in-house staff to Ultra creators ───────────── */}
-      {/* Per-staff-member assignment management (Task #27): pair a created VA or
-          editor with the Ultra creators they manage. Brand-CAMPAIGN assignment
-          for normal brand staff is intentionally deferred — a platform-seated
-          staffer can't hold a second confined brand seat (lib/team/seat-conflict.ts). */}
-
       {/* ── Brand / Community Lists ───────────────────────────── */}
       {stats && stats.brands.brandList.length > 0 && (() => {
         // Split the single list into Communities (orgType=COMMUNITY) and
@@ -106,14 +94,14 @@ export default function AdminManageTab({
         const renderRow = (b: AdminStats["brands"]["brandList"][number]) => {
           const community = b.orgType === COMMUNITY_ORG_TYPE;
           return (
-            <div key={b.id} className="flex items-center justify-between p-3 rounded-lg border border-themed hover:bg-black/[0.03] dark:hover:bg-white/[0.03] transition-colors">
+            <div key={b.id} className="flex items-center justify-between p-3 rounded-lg border border-themed hover:bg-[var(--surface-hover)] transition-colors">
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-sm font-medium text-themed">{b.brandName || "Unnamed"}</span>
                   <Badge variant="default">
                     {community ? "Community" : "Brand"}
                   </Badge>
-                  <span className="text-xs text-themed-dim"><span className="font-mono tabular-nums">{b.campaignCount}</span> campaign{b.campaignCount !== 1 ? "s" : ""}</span>
+                  <span className="text-xs text-themed-dim"><span className="font-mono tabular-nums">{b.campaignCount}</span> UGC deal{b.campaignCount !== 1 ? "s" : ""}</span>
                 </div>
                 <span className="text-xs text-themed-dim">{b.email}</span>
               </div>
@@ -125,7 +113,7 @@ export default function AdminManageTab({
                     b.adminRole === "ADMIN" ||
                     b.id === currentUserId
                   }
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-blue-400/80 hover:text-blue-400 hover:bg-blue-500/10 text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[var(--color-primary)] hover:text-[color-mix(in_srgb,var(--color-primary)_78%,var(--foreground))] hover:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   title={
                     b.id === currentUserId
                       ? "This is your own account"
@@ -141,7 +129,7 @@ export default function AdminManageTab({
                   onClick={() => onToggleOnboarding(b.id, b.onboardingCompleted)}
                   disabled={togglingOnboardingId === b.id}
                   className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
-                    b.onboardingCompleted ? "bg-emerald-500/20 text-emerald-400" : "bg-amber-500/20 text-amber-400"
+                    b.onboardingCompleted ? "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]" : "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]"
                   }`}
                   title={`Onboarding ${b.onboardingCompleted ? "completed" : "not completed"}. Click to ${b.onboardingCompleted ? "reset" : "mark complete"}`}
                 >
@@ -150,7 +138,7 @@ export default function AdminManageTab({
                 <button
                   onClick={() => onDeleteBrand(b.id)}
                   disabled={deletingId === b.id}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-red-400/70 hover:text-red-400 hover:bg-red-500/10 text-xs font-medium transition-colors disabled:opacity-50"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[var(--color-danger)] hover:text-[color-mix(in_srgb,var(--color-danger)_78%,var(--foreground))] hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] text-xs font-medium transition-colors disabled:opacity-50"
                 >
                   {deletingId === b.id ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} /> : <Trash2 className="w-3.5 h-3.5" />}
                   Delete
@@ -164,8 +152,8 @@ export default function AdminManageTab({
           <>
             {brandsOnly.length > 0 && (
               <Card className="p-5">
-                <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
-                  <Building2 className="w-5 h-5 text-themed-dim" />
+                <h2 className="text-body-sm text-themed mb-4 flex items-center gap-2">
+                  <Building2 className="h-4 w-4 text-themed-dim" />
                   Brands ({brandsOnly.length})
                 </h2>
                 <div className="space-y-3">{brandsOnly.map(renderRow)}</div>
@@ -174,8 +162,8 @@ export default function AdminManageTab({
 
             {communities.length > 0 && (
               <Card className="p-5">
-                <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
-                  <Users2 className="w-5 h-5 text-themed-dim" />
+                <h2 className="text-body-sm text-themed mb-4 flex items-center gap-2">
+                  <Users2 className="h-4 w-4 text-themed-dim" />
                   Communities ({communities.length})
                 </h2>
                 <div className="space-y-3">{communities.map(renderRow)}</div>
@@ -188,13 +176,13 @@ export default function AdminManageTab({
       {/* ── Creator List ──────────────────────────────────────── */}
       {stats && stats.posts.topUsers.length > 0 && (
         <Card className="p-5">
-          <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
-            <Users className="w-5 h-5 text-themed-dim" />
+          <h2 className="text-body-sm text-themed mb-4 flex items-center gap-2">
+            <Users className="h-4 w-4 text-themed-dim" />
             Creators ({stats.posts.allUsers.length})
           </h2>
           <div className="space-y-2">
             {stats.posts.allUsers.map((u) => (
-              <div key={u.id} className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-black/[0.03] dark:hover:bg-white/[0.03] transition-colors">
+              <div key={u.id} className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-[var(--surface-hover)] transition-colors">
                 <span className="flex-1 min-w-0 flex items-center gap-1.5">
                   <span className="text-sm text-themed truncate">
                     {u.name || u.email}
@@ -234,7 +222,7 @@ export default function AdminManageTab({
                   onClick={() => onTogglePlan(u.id, u.plan)}
                   disabled={togglingPlanId === u.id}
                   className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
-                    u.plan === "ADMIN" ? "bg-red-500/20 text-red-300" : u.plan === "MAX" ? "bg-[var(--surface-secondary)] text-themed" : u.plan === "PRO" ? "bg-amber-500/20 text-amber-300" : "bg-zinc-500/20 text-themed-muted"
+                    u.plan === "ADMIN" ? "bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)]" : u.plan === "MAX" ? "bg-[var(--surface-secondary)] text-themed" : u.plan === "PRO" ? "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]" : "bg-[var(--surface-hover)] text-themed-muted"
                   }`}
                   title={`Plan (billing tier). Click to cycle: ${u.plan} → ${u.plan === "FREE" ? "PRO" : u.plan === "PRO" ? "ADMIN" : "FREE"}`}
                 >
@@ -252,7 +240,7 @@ export default function AdminManageTab({
                       disabled={togglingOpsAlertsId === u.id}
                       onChange={(e) => onToggleOpsAlerts(u.id, e.target.checked)}
                       aria-label={`Ops alert emails for ${u.email}`}
-                      className="h-4 w-4 shrink-0 cursor-pointer accent-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+                      className="h-4 w-4 shrink-0 cursor-pointer accent-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-50"
                     />
                     <span className="hidden lg:inline">Ops alerts</span>
                   </label>
@@ -264,7 +252,7 @@ export default function AdminManageTab({
                   className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
                     u.adminRole === "ADMIN"
                       ? "bg-[var(--surface-secondary)] text-themed"
-                      : "bg-zinc-500/20 text-themed-dim"
+                      : "bg-[var(--surface-hover)] text-themed-dim"
                   }`}
                   title={`Admin role (platform permission, separate from plan). Click to flip ${u.adminRole} → ${u.adminRole === "ADMIN" ? "USER" : "ADMIN"}${u.id === currentUserId ? ". WARNING: this is YOUR account. Demoting locks you out of /admin." : ""}`}
                 >
@@ -273,8 +261,8 @@ export default function AdminManageTab({
                 <button
                   onClick={() => {
                     const input = prompt(
-                      `Set trial days for ${u.name || u.email}\nCurrent: ${u.trialUser ? u.trialDaysLeft + " days left" : u.trialEndsAt ? "expired" : "no trial"}\n\nEnter number of days (0 to expire):`,
-                      String(u.trialDaysLeft ?? 7)
+                      `Grant or revoke the free trial for ${u.name || u.email}\nCurrent: ${u.trialUser ? u.trialPostsLeft + " free posts left" : u.trialEndsAt ? "used up" : "no trial"}\n\nThe trial is ${TRIAL_FREE_POSTS} posted videos with no time limit. Enter any non-zero number to GRANT a fresh trial, or 0 to REVOKE it:`,
+                      String(u.trialPostsLeft ?? 1)
                     );
                     if (input === null) return;
                     const days = parseInt(input, 10);
@@ -282,17 +270,17 @@ export default function AdminManageTab({
                     onSetTrialDays(u.id, days);
                   }}
                   className={`px-1.5 py-0.5 rounded-full text-[10px] font-medium cursor-pointer hover:opacity-80 transition-opacity ${
-                    u.trialUser ? "bg-emerald-500/20 text-emerald-400" : "bg-zinc-500/20 text-themed-dim"
+                    u.trialUser ? "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]" : "bg-[var(--surface-hover)] text-themed-dim"
                   }`}
                   title="Click to set trial days"
                 >
-                  {u.trialUser ? <><span className="font-mono tabular-nums">{u.trialDaysLeft}</span>d trial</> : "Set trial"}
+                  {u.trialUser ? <><span className="font-mono tabular-nums">{u.trialPostsLeft}</span> posts left</> : "Set trial"}
                 </button>
                 <button
                   onClick={() => onToggleOnboarding(u.id, u.onboardingCompleted)}
                   disabled={togglingOnboardingId === u.id}
                   className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
-                    u.onboardingCompleted ? "bg-emerald-500/20 text-emerald-400" : "bg-amber-500/20 text-amber-400"
+                    u.onboardingCompleted ? "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]" : "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]"
                   }`}
                   title={`Onboarding ${u.onboardingCompleted ? "completed" : "not completed"}. Click to ${u.onboardingCompleted ? "reset" : "mark complete"}`}
                 >
@@ -306,7 +294,7 @@ export default function AdminManageTab({
                     u.adminRole === "ADMIN" ||
                     u.id === currentUserId
                   }
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-blue-400/80 hover:text-blue-400 hover:bg-blue-500/10 text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[var(--color-primary)] hover:text-[color-mix(in_srgb,var(--color-primary)_78%,var(--foreground))] hover:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   title={
                     u.id === currentUserId
                       ? "This is your own account"
@@ -321,7 +309,7 @@ export default function AdminManageTab({
                 <button
                   onClick={() => onRestoreTrial(u.id)}
                   title="Undo a false-positive trial-recycle drop: restore this user's MAX trial and re-point their social fingerprints to them"
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-emerald-400/70 hover:text-emerald-400 hover:bg-emerald-500/10 text-xs font-medium transition-colors"
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[var(--color-success)] hover:text-[color-mix(in_srgb,var(--color-success)_78%,var(--foreground))] hover:bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] text-xs font-medium transition-colors"
                 >
                   <RotateCcw className="w-3 h-3" />
                   Restore trial
@@ -329,7 +317,7 @@ export default function AdminManageTab({
                 <button
                   onClick={() => onDeleteUser(u.id)}
                   disabled={deletingId === u.id}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-red-400/70 hover:text-red-400 hover:bg-red-500/10 text-xs font-medium transition-colors disabled:opacity-50"
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[var(--color-danger)] hover:text-[color-mix(in_srgb,var(--color-danger)_78%,var(--foreground))] hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] text-xs font-medium transition-colors disabled:opacity-50"
                 >
                   {deletingId === u.id ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} /> : <Trash2 className="w-3 h-3" />}
                   Delete

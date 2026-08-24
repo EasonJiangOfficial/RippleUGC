@@ -64,7 +64,7 @@ export default function OverviewSection() {
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold text-themed">
+        <h2 className="text-body-sm text-themed">
           Generation monitoring
         </h2>
         <button
@@ -110,7 +110,7 @@ export default function OverviewSection() {
       {/* Job + queue breakdown */}
       <div className="grid gap-4 md:grid-cols-2">
         <div className="rounded-xl border border-themed bg-[var(--surface)] p-4">
-          <h3 className="mb-3 text-sm font-medium uppercase tracking-wide text-themed-muted">
+          <h3 className="mb-3 text-caption uppercase tracking-wide text-themed-muted">
             Generation jobs by status
           </h3>
           <div className="space-y-2">
@@ -127,7 +127,7 @@ export default function OverviewSection() {
         </div>
 
         <div className="rounded-xl border border-themed bg-[var(--surface)] p-4">
-          <h3 className="mb-3 text-sm font-medium uppercase tracking-wide text-themed-muted">
+          <h3 className="mb-3 text-caption uppercase tracking-wide text-themed-muted">
             Queue depth
           </h3>
           {data.queueDepth.available ? (
@@ -138,7 +138,7 @@ export default function OverviewSection() {
               <Row label="Failed (BullMQ)" value={data.queueDepth.failed} />
             </div>
           ) : (
-            <p className="text-sm text-amber-500">
+            <p className="text-sm text-[var(--color-warning)]">
               Queue unavailable. Redis may be down.
             </p>
           )}
@@ -147,7 +147,7 @@ export default function OverviewSection() {
 
       {/* Recent failures */}
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-4">
-        <h3 className="mb-3 text-sm font-medium uppercase tracking-wide text-themed-muted">
+        <h3 className="mb-3 text-caption uppercase tracking-wide text-themed-muted">
           Recent failures
         </h3>
         {data.recentFailures.length === 0 ? (
@@ -185,7 +185,7 @@ export default function OverviewSection() {
                   </button>
                 </div>
                 {f.errorMessage && (
-                  <p className="mt-2 break-words rounded bg-red-500/10 px-2 py-1 text-xs text-red-500">
+                  <p className="mt-2 break-words rounded bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-2 py-1 text-xs text-[var(--color-danger)]">
                     {f.errorMessage.slice(0, 400)}
                   </p>
                 )}

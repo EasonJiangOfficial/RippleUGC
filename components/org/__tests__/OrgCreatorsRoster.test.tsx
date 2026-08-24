@@ -7,11 +7,11 @@
  * suite pinned the retired brand <table>; every behaviour it guarded is
  * re-pinned here on the shared card grid (metric columns, the canonical
  * ranking and its tie-breaks, sorting including the money dimensions, the
- * status column, the collapsed accounts summary, the whole-row click with its
+ * status column, the phase picker (org staff only), the whole-row click with its
  * modifier/drag exclusions, the real name link, the Remove action and its
  * disabled states, the freshness chip, and the emerald-is-money palette rule),
  * PLUS the affordances that used to exist only on the community card (About,
- * per-account @handle chips, the portfolio link, deal chips, the Analytics
+ * the portfolio link, UGC deal chips, the Analytics
  * action). Losing either side's affordance in the merge would be a regression,
  * so both sides' guards live here together.
  *
@@ -27,6 +27,7 @@ import {
   screen,
   fireEvent,
   within,
+  waitFor,
   cleanup,
 } from "@testing-library/react";
 import {
@@ -540,19 +541,19 @@ describe("OrgCreatorsRoster · per-card actions", () => {
     ).toBe(true);
   });
 
-  it("renders the marketplace 'View profile' action only for a listed creator", () => {
+  it("renders the marketplace 'View portfolio' action only when a public URL exists", () => {
     renderRoster({
       creators: [
-        creator({ id: "listed", name: "Listed", publicProfileUrl: "/creators/listed" }),
+        creator({ id: "listed", name: "Listed", publicProfileUrl: "/portfolio/listed" }),
         creator({ id: "unlisted", name: "Unlisted" }),
       ],
     });
     const link = within(cardFor("Listed")).getByRole("link", {
-      name: /view profile/i,
+      name: /view portfolio/i,
     });
-    expect(link.getAttribute("href")).toBe("/creators/listed");
+    expect(link.getAttribute("href")).toBe("/portfolio/listed");
     expect(
-      within(cardFor("Unlisted")).queryByRole("link", { name: /view profile/i }),
+      within(cardFor("Unlisted")).queryByRole("link", { name: /view portfolio/i }),
     ).toBeNull();
   });
 });
@@ -643,135 +644,174 @@ describe("OrgCreatorsRoster · whole-card click → creator detail", () => {
 });
 
 /* -------------------------------------------------------------------------- */
-/* Connected accounts — collapsed summary + handle chips                       */
+/* Phase — org-staff-set, and the row that REPLACED the accounts summary       */
 /* -------------------------------------------------------------------------- */
 
-describe("OrgCreatorsRoster · connected-account chips collapse", () => {
-  function manyAccounts() {
-    return [
-      ...Array.from({ length: 5 }, (_, i) => ({
-        platform: "INSTAGRAM",
-        username: `ig${i + 1}`,
-        profileUrl: null,
-      })),
-      ...Array.from({ length: 6 }, (_, i) => ({
-        platform: "TIKTOK",
-        username: `tt${i + 1}`,
-        profileUrl: null,
-      })),
-      ...Array.from({ length: 3 }, (_, i) => ({
-        platform: "YOUTUBE",
-        username: `yt${i + 1}`,
-        profileUrl: null,
-      })),
+/**
+ * The connected-account platform summary ("IG x5 TT x6 ... 14 accounts" behind
+ * a disclosure) is GONE from the card (owner, 2026-08-20: "get rid of attached
+ * accounts"). Platform counts are not what a manager scanning a roster needs;
+ * the row now carries the org-set PHASE and the member's UGC deals instead.
+ *
+ * The phase picker is an org-STAFF affordance. `canEditPhase` only decides
+ * what renders — the authority is server-side, on
+ * PATCH /api/org/members/[creatorId]/tracker (requireOrgSession, lib/brand-auth.ts).
+ * These tests pin that the component never mutates by any other route, so a
+ * non-staff viewer cannot reach a write path the server does not guard.
+ */
+const PHASES = [
+  { id: "p1", label: "Onboarding", sortOrder: 0 },
+  { id: "p2", label: "$0 - $5k/mo", sortOrder: 1 },
+];
+
+function withPhase(
+  over: Partial<OrgCreatorsRosterProps> = {},
+  phase: { id: string; label: string; sortOrder: number } | null = null,
+) {
+  return renderRoster({
+    orgKind: "community",
+    creators: [
+      creator({
+        id: "alice",
+        name: "Alice",
+        accounts: [
+          { platform: "INSTAGRAM", username: "alice_ig", profileUrl: null },
+          { platform: "TIKTOK", username: "alice_tt", profileUrl: null },
+        ],
+        tracker: {
+          light: null,
+          startDate: null,
+          milestone: null,
+          notes: null,
+          phase,
+        },
+      }),
+    ],
+    phaseOptions: PHASES,
+    ...over,
+  });
+}
+
+describe("OrgCreatorsRoster · the attached-accounts row is gone", () => {
+  it("renders no platform summary, no account count and no handle chips", () => {
+    withPhase({ canEditPhase: true });
+    expect(
+      screen.queryByRole("button", { name: /connected accounts for alice/i }),
+    ).toBeNull();
+    expect(screen.queryByText(/IG ×/)).toBeNull();
+    expect(screen.queryByText(/\d+ accounts?/)).toBeNull();
+    expect(screen.queryByText("@alice_ig")).toBeNull();
+  });
+});
+
+describe("OrgCreatorsRoster · phase is set by org staff", () => {
+  it("renders the phase picker for staff, seeded with the member's phase", () => {
+    withPhase({ canEditPhase: true }, PHASES[1]);
+    const select = screen.getByLabelText("Set phase for Alice") as HTMLSelectElement;
+    expect(select.value).toBe("p2");
+    expect(
+      Array.from(select.options).map((o) => o.textContent),
+    ).toEqual(["No phase", "Onboarding", "$0 - $5k/mo"]);
+  });
+
+  it("PATCHes the org-session-guarded tracker route on change", async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ tracker: { phase: PHASES[0] } }),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    withPhase({ canEditPhase: true });
+
+    fireEvent.change(screen.getByLabelText("Set phase for Alice"), {
+      target: { value: "p1" },
+    });
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
     ];
-  }
-
-  function withAccounts() {
-    return renderRoster({
-      creators: [
-        creator({ id: "alice", name: "Alice", accounts: manyAccounts() }),
-        creator({
-          id: "bob",
-          name: "Bob",
-          accounts: [
-            { platform: "TIKTOK", username: "bob_tt", profileUrl: null },
-          ],
-        }),
-      ],
-    });
-  }
-
-  it("collapses to a platform-icon + count summary and hides individual handles", () => {
-    withAccounts();
-    const toggle = screen.getByRole("button", {
-      name: /show connected accounts for alice/i,
-    });
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.getByText(/IG ×5/)).toBeTruthy();
-    expect(screen.getByText(/TT ×6/)).toBeTruthy();
-    expect(screen.getByText(/YT ×3/)).toBeTruthy();
-    expect(screen.getByText(/14 accounts/)).toBeTruthy();
-    expect(screen.queryByText("@ig1")).toBeNull();
+    expect(url).toBe("/api/org/members/alice/tracker?orgKind=community");
+    expect(init.method).toBe("PATCH");
+    expect(JSON.parse(init.body as string)).toEqual({ phaseId: "p1" });
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText("Set phase for Alice") as HTMLSelectElement).value,
+      ).toBe("p1"),
+    );
+    vi.unstubAllGlobals();
   });
 
-  it("reveals every handle chip on click, and the toggle label flips to Hide", () => {
-    withAccounts();
-    const toggle = screen.getByRole("button", {
-      name: /show connected accounts for alice/i,
+  it("rolls the picker back when the server refuses the write (403)", async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: false,
+      status: 403,
+      json: async () => ({ error: "Forbidden" }),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    withPhase({ canEditPhase: true }, PHASES[1]);
+
+    fireEvent.change(screen.getByLabelText("Set phase for Alice"), {
+      target: { value: "p1" },
     });
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    for (const handle of ["@ig1", "@ig5", "@tt1", "@tt6", "@yt1", "@yt3"]) {
-      expect(screen.getByText(handle)).toBeTruthy();
-    }
-    fireEvent.click(toggle);
-    expect(screen.queryByText("@ig1")).toBeNull();
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    // A refused write must never look like it landed.
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText("Set phase for Alice") as HTMLSelectElement).value,
+      ).toBe("p2"),
+    );
+    vi.unstubAllGlobals();
   });
 
-  it("links a handle chip to its resolved profile URL when there is one", () => {
+  it("gives a NON-STAFF viewer a static label and NO way to write", () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    withPhase({ canEditPhase: false }, PHASES[0]);
+
+    expect(screen.queryByLabelText("Set phase for Alice")).toBeNull();
+    expect(screen.getByText("Onboarding")).toBeTruthy();
+    // No control exists, so nothing in this card can reach the tracker route.
+    expect(fetchMock).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it("renders nothing at all when the org has configured no phases", () => {
+    withPhase({ canEditPhase: true, phaseOptions: [] });
+    expect(screen.queryByLabelText("Set phase for Alice")).toBeNull();
+    expect(screen.queryByText(/set up phases/i)).toBeNull();
+  });
+
+  it("does not navigate the card when the phase picker is clicked", () => {
+    withPhase({ canEditPhase: true });
+    fireEvent.click(screen.getByLabelText("Set phase for Alice"));
+    expect(routerPush).not.toHaveBeenCalled();
+  });
+
+  it("puts the phase and the UGC deals on ONE labelled row", () => {
     renderRoster({
+      orgKind: "community",
       creators: [
         creator({
           id: "alice",
           name: "Alice",
-          accounts: [
-            {
-              platform: "INSTAGRAM",
-              username: "alice_ig",
-              profileUrl: "https://instagram.com/alice_ig",
-            },
-            { platform: "TIKTOK", username: "alice_tt", profileUrl: null },
-          ],
+          deals: [{ campaignName: "Spring Drop", brandName: "Acme" }],
+          tracker: {
+            light: null,
+            startDate: null,
+            milestone: null,
+            notes: null,
+            phase: PHASES[0],
+          },
         }),
       ],
+      phaseOptions: PHASES,
+      canEditPhase: true,
     });
-    fireEvent.click(
-      screen.getByRole("button", { name: /show connected accounts for alice/i }),
-    );
-    const link = screen.getByRole("link", {
-      name: /open @alice_ig on INSTAGRAM/i,
-    });
-    expect(link.getAttribute("href")).toBe("https://instagram.com/alice_ig");
-    expect(link.getAttribute("target")).toBe("_blank");
-    // The handle with no resolvable URL renders as plain text, not a dead link.
-    expect(
-      screen.queryByRole("link", { name: /open @alice_tt/i }),
-    ).toBeNull();
-  });
-
-  it("does not navigate the card when the accounts toggle is clicked", () => {
-    withAccounts();
-    fireEvent.click(
-      screen.getByRole("button", { name: /show connected accounts for alice/i }),
-    );
-    expect(routerPush).not.toHaveBeenCalled();
-  });
-
-  it("expands cards independently — Alice open does not open Bob", () => {
-    withAccounts();
-    fireEvent.click(
-      screen.getByRole("button", { name: /show connected accounts for alice/i }),
-    );
-    expect(
-      screen
-        .getByRole("button", { name: /hide connected accounts for alice/i })
-        .getAttribute("aria-expanded"),
-    ).toBe("true");
-    expect(
-      screen
-        .getByRole("button", { name: /show connected accounts for bob/i })
-        .getAttribute("aria-expanded"),
-    ).toBe("false");
-  });
-
-  it("renders no toggle at all for a creator with zero connected accounts", () => {
-    renderRoster({
-      creators: [creator({ id: "alice", name: "Alice", accounts: [] })],
-    });
-    expect(
-      screen.queryByRole("button", { name: /connected accounts for alice/i }),
-    ).toBeNull();
+    const row = screen.getByLabelText("Phase and UGC deals for Alice");
+    expect(within(row).getByLabelText("Set phase for Alice")).toBeTruthy();
+    expect(within(row).getByText("Spring Drop — Acme")).toBeTruthy();
   });
 });
 
@@ -883,7 +923,8 @@ describe("OrgCreatorsRoster · progress-log freshness", () => {
       ],
     });
     const chip = screen.getByText(/Last update 4d ago/i);
-    expect(chip.className).toMatch(/amber/);
+    // RIPPLE x LINEAR redesign: the stale tone is --color-warning now.
+    expect(chip.className).toMatch(/color-warning/);
   });
 
   it("renders nothing when the creator has never posted", () => {
@@ -908,7 +949,8 @@ describe("OrgCreatorsRoster · emerald is the money accent, not a link accent", 
     renderRoster();
     const nameLink = screen.getByRole("link", { name: "Alice" });
     expect(nameLink.getAttribute("href")).toBe("/brand/creators/alice");
-    expect(nameLink.className).toMatch(/hover:text-blue-600/);
+    // RIPPLE x LINEAR redesign: the link hover is the accent token.
+    expect(nameLink.className).toMatch(/hover:text-\[var\(--color-primary\)\]/);
     expect(nameLink.className).not.toMatch(/emerald/);
   });
 
@@ -916,8 +958,8 @@ describe("OrgCreatorsRoster · emerald is the money accent, not a link accent", 
     renderRoster({
       creators: sample().map((c) => ({
         ...c,
-        portfolioUrl: "/creators/x",
-        publicProfileUrl: "/creators/y",
+        portfolioUrl: "/portfolio/x",
+        publicProfileUrl: "/portfolio/y",
       })),
     });
     const anchors = Array.from(document.querySelectorAll("a"));

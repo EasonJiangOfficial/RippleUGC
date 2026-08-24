@@ -20,12 +20,24 @@
  * an error card with Retry on a terminal error. A redirect fires ONLY on a
  * CONFIRMED not-impersonating result for a session that also lacks editor
  * access.
+ *
+ * ═══ THE ONBOARDING NUDGE (NOT THE GATE) ═══════════════════════════════════
+ * `requireEditor` (lib/editor/auth.ts) is the ONE enforcement point: it 403s an
+ * APPROVED self-serve editor who has not finished onboarding. This layout only
+ * SENDS them to the screen that clears it, so they land on the brief instead of
+ * on a dashboard whose every call is refused.
+ *
+ * ⚠️ IT REDIRECTS ONLY ON A DEFINITE `complete: false`. A loading, failed or
+ * absent answer renders the workspace exactly as before — the entire existing
+ * editor roster has NO `EditorProfile` row and must never see a spinner, let
+ * alone a bounce, because of a feature they were never part of.
  */
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   LayoutDashboard,
+  ListChecks,
   UserCog,
   FolderOpen,
   Video,
@@ -35,20 +47,31 @@ import {
   VerifyingAccessScreen,
 } from "@/components/access/ImpersonationGuardStates";
 import { useAdminImpersonationStatus } from "@/lib/admin/use-admin-impersonation";
+import { useImpersonationStatus } from "@/lib/community/use-impersonation";
+import {
+  usePreviewRoleStatus,
+  isPreviewingRole,
+} from "@/lib/org/use-preview-role";
+import { EDITOR_STAFF_ROLES } from "@/lib/editor/session";
 import {
   WorkspaceShell,
   type WorkspaceAssigneeNavConfig,
 } from "@/components/layout/WorkspaceShell";
 import {
+  HEAD_EDITOR_TEAM_ROLE,
   sessionIsEditor,
   sessionIsHeadEditor,
   type EditorSessionUser,
 } from "@/lib/editor/session";
 
 const EDITOR_HOME = "/editor/dashboard";
+const EDITOR_ONBOARDING = "/editor/onboarding";
 
 const EDITOR_NAV = [
   { name: "Dashboard", href: EDITOR_HOME, icon: LayoutDashboard },
+  // The editor's half of the shared editing jobs list (owner, 2026-08-23). It
+  // sits second because it is the work, and the dashboard is the report.
+  { name: "Jobs", href: "/editor/jobs", icon: ListChecks },
   // Org content the editor maintains for the org that employs them (owner
   // directive 2026-08-19) — the SAME library and builder the leader uses.
   { name: "Resources", href: "/editor/resources", icon: FolderOpen },
@@ -58,12 +81,38 @@ const EDITOR_NAV = [
 export default function EditorLayout({ children }: { children: React.ReactNode }) {
   const { data: session, status } = useSession();
   const router = useRouter();
+  const pathname = usePathname();
   const { status: adminActAs, retry: retryAdminActAs } =
     useAdminImpersonationStatus();
   const user = session?.user as EditorSessionUser | undefined;
   const isEditor = sessionIsEditor(user);
-  const isHeadEditor = sessionIsHeadEditor(user);
+  const sessionHeadEditor = sessionIsHeadEditor(user);
   const confirmedImpersonating = adminActAs === "impersonating";
+  // An org owner previewing one of their EDITOR/HEAD_EDITOR seats carries no
+  // editor JWT claim and is not an admin acting-as, so without this they were
+  // bounced to /dashboard the instant middleware let them in. Same three-valued
+  // discipline as the act-as check: admit only on a CONFIRMED preview, and
+  // never bounce while the answer is loading or errored.
+  const previewRole = usePreviewRoleStatus();
+  const previewingEditorSeat = isPreviewingRole(previewRole, EDITOR_STAFF_ROLES);
+  const previewUndecided = previewRole.status === "loading";
+  // Read-only "View as": a leader viewing one of their own members who holds an
+  // editor seat IN THE BOUND ORG (owner, 2026-08-23 — "he cant see editor side
+  // for student"). Same three-valued discipline as the two checks above: admit
+  // only on a CONFIRMED seat, never bounce while the status fetch is loading.
+  // The server still decides — requireEditor() 403s a member with no seat in
+  // that org, and the non-GET wall keeps the whole workspace read-only.
+  const viewAs = useImpersonationStatus();
+  const viewingAsEditorMember =
+    viewAs.impersonating && viewAs.editorRole !== null;
+  const viewAsUndecided = viewAs.loading;
+  // The label + the Assignments row follow the identity actually being served.
+  // While viewing as a member, that is the MEMBER's seat role, not the leader's
+  // (the leader carries no editor claim at all), so a head editor's workspace
+  // shows as a head editor's. requireHeadEditor() re-checks it server-side.
+  const isHeadEditor =
+    sessionHeadEditor ||
+    (viewAs.impersonating && viewAs.editorRole === HEAD_EDITOR_TEAM_ROLE);
   const navItems = useMemo(
     () => [
       ...EDITOR_NAV,
@@ -84,6 +133,40 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
     [],
   );
 
+  // null = not answered yet (loading, failed, or never asked). Only `false`
+  // moves anybody. See the docblock.
+  const [onboardingComplete, setOnboardingComplete] = useState<boolean | null>(
+    null,
+  );
+
+  useEffect(() => {
+    // The previewing OWNER is not the editor being onboarded — never send them
+    // to the editor onboarding brief.
+    if (status !== "authenticated" || !isEditor) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/editor/onboarding");
+        if (!res.ok) return;
+        const body = (await res.json()) as { complete?: boolean };
+        if (!cancelled && typeof body.complete === "boolean") {
+          setOnboardingComplete(body.complete);
+        }
+      } catch {
+        // Unanswered. The workspace renders; requireEditor is still the gate.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [status, isEditor]);
+
+  useEffect(() => {
+    if (onboardingComplete !== false) return;
+    if (pathname === EDITOR_ONBOARDING) return;
+    router.replace(EDITOR_ONBOARDING);
+  }, [onboardingComplete, pathname, router]);
+
   useEffect(() => {
     if (status === "unauthenticated") {
       router.replace("/login");
@@ -94,16 +177,36 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
     // Session-carried access needs no act-as check.
     if (isEditor) return;
 
+    // A confirmed seat preview is access. An undecided one is UNKNOWN — same
+    // rule as the act-as check below: never bounce on an unresolved answer.
+    if (previewingEditorSeat || previewUndecided) return;
+    if (viewingAsEditorMember || viewAsUndecided) return;
+
     // Redirect ONLY on a CONFIRMED not-impersonating result. "loading" and
     // terminal "error" leave the act-as state UNKNOWN — bouncing there is the
     // blank/bounce bug, so we wait / show a card instead.
     if (adminActAs !== "not-impersonating") return;
 
     router.replace("/dashboard");
-  }, [status, isEditor, router, adminActAs]);
+  }, [
+    status,
+    isEditor,
+    router,
+    adminActAs,
+    previewingEditorSeat,
+    previewUndecided,
+    viewingAsEditorMember,
+    viewAsUndecided,
+  ]);
 
   // Access confirmed — render the workspace.
-  if (status === "authenticated" && (isEditor || confirmedImpersonating)) {
+  if (
+    status === "authenticated" &&
+    (isEditor ||
+      confirmedImpersonating ||
+      previewingEditorSeat ||
+      viewingAsEditorMember)
+  ) {
     return (
       <WorkspaceShell
         roleLabel={isHeadEditor ? "Head editor" : "Editor"}
@@ -128,7 +231,15 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
   // Terminal act-as error for a non-editor session mid-check (no
   // session-carried access): show a Retry card instead of blanking/bouncing.
   // NO redirect.
-  if (status === "authenticated" && !isEditor && adminActAs === "error") {
+  if (
+    status === "authenticated" &&
+    !isEditor &&
+    !previewingEditorSeat &&
+    !previewUndecided &&
+    !viewingAsEditorMember &&
+    !viewAsUndecided &&
+    adminActAs === "error"
+  ) {
     return <AccessCheckFailedCard onRetry={retryAdminActAs} />;
   }
 

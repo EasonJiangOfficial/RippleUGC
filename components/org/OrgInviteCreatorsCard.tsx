@@ -56,6 +56,7 @@ import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
+import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
 
 /** Which org's invite API this card talks to. */
 export type OrgInviteKind = "brand" | "community";
@@ -157,20 +158,20 @@ export function inviteStatusBadge(invite: OrgInvite): StatusBadge {
   if (invite.status === "ACCEPTED") {
     return {
       label: "Accepted",
-      className: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+      className: "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]",
       icon: CheckCircle2,
     };
   }
   if (invite.expired || invite.status === "EXPIRED") {
     return {
       label: "Expired",
-      className: "bg-zinc-500/10 text-zinc-500 dark:text-zinc-400",
+      className: "bg-[var(--surface-hover)] text-themed-muted",
       icon: XCircle,
     };
   }
   return {
     label: "Pending",
-    className: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
+    className: "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]",
     icon: Clock,
   };
 }
@@ -204,6 +205,7 @@ export function OrgInviteCreatorsCard({
   const [inviting, setInviting] = useState(false);
   const [inviteError, setInviteError] = useState("");
   const [inviteSuccess, setInviteSuccess] = useState("");
+  const armTimeout = useUnmountSafeTimeout();
   const [codeCopied, setCodeCopied] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
 
@@ -277,7 +279,7 @@ export function OrgInviteCreatorsCard({
       setInviteEmail("");
       load();
       onInvited?.();
-      setTimeout(() => setInviteSuccess(""), 4000);
+      armTimeout(() => setInviteSuccess(""), 4000);
     } catch {
       setInviteError("Network error");
     } finally {
@@ -289,7 +291,7 @@ export function OrgInviteCreatorsCard({
     if (!inviteCode) return;
     await navigator.clipboard.writeText(inviteCode);
     setCodeCopied(true);
-    setTimeout(() => setCodeCopied(false), 1500);
+    armTimeout(() => setCodeCopied(false), 1500);
   };
 
   /** Server-mirroring gate for the rotate control (see the file header). */
@@ -320,9 +322,9 @@ export function OrgInviteCreatorsCard({
     <div className="space-y-6">
       {/* Invite creators — code + link + email */}
       <GlassCard>
-        <div className="mb-6 flex items-center gap-3 border-b border-themed pb-4">
-          <UserPlus className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-          <h2 className="text-base font-semibold text-themed">
+        <div className="mb-6 flex items-start gap-2.5 border-b border-themed pb-4">
+          <UserPlus className="h-4 w-4 text-themed-dim" />
+          <h2 className="text-body-sm text-themed">
             Invite creators
           </h2>
         </div>
@@ -333,7 +335,7 @@ export function OrgInviteCreatorsCard({
             Invite Code
           </label>
           <div className="flex flex-wrap items-center gap-2">
-            <code className="min-w-0 flex-1 truncate rounded-lg border border-themed bg-black/5 px-4 py-2.5 font-mono text-sm text-cyan-500 dark:bg-white/5 dark:text-cyan-300">
+            <code className="min-w-0 flex-1 truncate rounded-lg border border-themed bg-[var(--surface-hover)] px-4 py-2.5 font-mono text-sm text-themed-muted">
               {inviteCode ?? "—"}
             </code>
             <Button
@@ -376,7 +378,7 @@ export function OrgInviteCreatorsCard({
               Invite Link
             </label>
             <div className="flex flex-wrap items-center gap-2">
-              <div className="min-w-0 flex-1 truncate rounded-lg border border-themed bg-black/5 px-4 py-2.5 font-mono text-sm text-themed-muted dark:bg-white/5">
+              <div className="min-w-0 flex-1 truncate rounded-lg border border-themed bg-[var(--surface-hover)] px-4 py-2.5 font-mono text-sm text-themed-muted">
                 {inviteLink}
               </div>
               <Button
@@ -418,12 +420,12 @@ export function OrgInviteCreatorsCard({
             </Button>
           </form>
           {inviteError && (
-            <p className="mt-2 text-sm text-red-500 dark:text-red-400">
+            <p className="mt-2 text-sm text-[var(--color-danger)]">
               {inviteError}
             </p>
           )}
           {inviteSuccess && (
-            <p className="mt-2 text-sm text-emerald-600 dark:text-emerald-400">
+            <p className="mt-2 text-sm text-[var(--color-success)]">
               {inviteSuccess}
             </p>
           )}
@@ -439,9 +441,9 @@ export function OrgInviteCreatorsCard({
 
       {/* Sent invites — the brand side had NO way to see a pending invite. */}
       <GlassCard>
-        <div className="mb-6 flex items-center gap-3 border-b border-themed pb-4">
-          <Users className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-          <h2 className="text-base font-semibold text-themed">Invites</h2>
+        <div className="mb-6 flex items-start gap-2.5 border-b border-themed pb-4">
+          <Users className="h-4 w-4 text-themed-dim" />
+          <h2 className="text-body-sm text-themed">Invites</h2>
         </div>
 
         {loading ? (
@@ -473,7 +475,7 @@ export function OrgInviteCreatorsCard({
                   key={invite.id}
                   className="flex flex-wrap items-center gap-4 rounded-lg surface-secondary p-3"
                 >
-                  <div className="flex h-10 w-10 items-center justify-center rounded-full border border-themed bg-blue-600/15 text-sm font-medium text-themed">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-full border border-themed bg-[var(--surface-hover)] text-caption text-themed-muted">
                     {invite.email[0]?.toUpperCase()}
                   </div>
                   <div className="min-w-0 flex-1">

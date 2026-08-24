@@ -112,3 +112,31 @@ export function assertCreatorScopedCampaign(campaign: CampaignScopeRow): void {
     throw new OrgRootCampaignError();
   }
 }
+
+/**
+ * THE ONE ANSWER to "which campaigns may a creator plan against?".
+ *
+ * ⛳ THE PICKER AND THE DOOR MUST READ THE SAME ROW SET. The creator's UGC Deal
+ * pickers are built from GET /api/campaigns' active list, and four write doors
+ * decide whether a chosen deal is acceptable: POST /api/posts, POST
+ * /api/posts/draft, POST /api/posts/batch-plan and PATCH /api/posts/[id].
+ * Until 2026-08-24 all five hand-wrote their own filter, and they had already
+ * drifted: the list excluded `isMaster` rows (admin-owned group TEMPLATES,
+ * excluded since the 2026-07-02 owner report) and every door forgot to, so the
+ * doors accepted deals the picker never offers. One value, two questions, two
+ * answers. This helper is the one answer.
+ *
+ * ⚠️ IT IS HALF THE DEFINITION, NOT ALL OF IT. The org-root discriminator is
+ * `userId === brandId` — a comparison between two COLUMNS, which a Prisma
+ * `where` cannot express — so it stays a JS post-filter. Every caller pairs
+ * this where clause with `isCreatorScopedCampaign` (or
+ * `assertCreatorScopedCampaign`) on the rows it returns. The pair is the
+ * definition; neither half alone is.
+ */
+export function plannableCampaignWhere(userId: string, archived = false) {
+  return {
+    userId,
+    isMaster: false,
+    archivedAt: archived ? { not: null } : null,
+  };
+}

@@ -114,3 +114,85 @@ describe("niche chips — a count is never less legible than its own label", () 
     expect(badge).not.toMatch(/text-themed-dim/);
   });
 });
+
+/**
+ * ── The same rule, everywhere a sticky bar sits over content ─────────────────
+ *
+ * The guard above reads ONE file, and that gap shipped the defect twice more.
+ * `components/onboarding/WizardChrome.tsx` and `app/onboarding/brand/page.tsx`
+ * carried the identical wash+blur shape, spelled `bg-[var(--surface)]/80`,
+ * which Tailwind 3.4 compiles to NOTHING — so the treatment was inert and
+ * invisible for as long as it existed. PR #1495 respelled those dead classes
+ * with `color-mix`, which was correct, and the blurred plate appeared on
+ * screen for the first time. `components/alerts/AlertsFilterBar.tsx` was a
+ * third case hiding behind an UNDEFINED token (`--surface-primary`, never
+ * declared), falling back to `rgba(0,0,0,0.02)` under a `backdrop-blur`.
+ *
+ * A sticky bar is the one surface where translucency is guaranteed to matter:
+ * content scrolls underneath it by definition, so its contrast is a function
+ * of whatever happens to be behind it. app/globals.css: "V2.1 depth is
+ * structural (opaque surfaces, hairlines, frames), never a blur or a
+ * translucent plate."
+ *
+ * Scoped to STICKY elements on purpose. Modal scrims (`fixed inset-0
+ * bg-black/40 backdrop-blur-sm`) are a different idiom — they are meant to
+ * obscure, not to be read through — and this guard must not fail on them.
+ */
+describe("sticky bars, repo-wide — opaque, never a blurred plate", () => {
+  const ROOTS = ["app", "components"];
+
+  function walk(dir: string, out: string[] = []): string[] {
+    const fs = require("fs") as typeof import("fs");
+    if (!fs.existsSync(dir)) return out;
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        if (e.name === "node_modules" || e.name === ".next") continue;
+        // Visual-regression harnesses deliberately reproduce retired shapes.
+        if (full.includes("/review/harness")) continue;
+        walk(full, out);
+      } else if (e.name.endsWith(".tsx")) {
+        out.push(full);
+      }
+    }
+    return out;
+  }
+
+  const stickyLines = ROOTS.flatMap((r) => walk(path.join(REPO_ROOT, r)))
+    .flatMap((file) => {
+      const rel = path.relative(REPO_ROOT, file);
+      return readStripped(rel)
+        .split("\n")
+        .map((text, i) => ({ where: `${rel}:${i + 1}`, text }))
+        .filter(({ text }) => /\bsticky\b/.test(text) && /className/.test(text));
+    });
+
+  it("finds sticky bars to check (precondition — this guard cannot pass vacuously)", () => {
+    expect(stickyLines.length).toBeGreaterThan(3);
+  });
+
+  it("never blurs behind a sticky bar", () => {
+    const bad = stickyLines.filter(({ text }) => /backdrop-blur/.test(text));
+    expect(
+      bad.map((b) => b.where),
+      `A sticky bar has content scrolling under it, so a blurred translucent ` +
+        `plate makes its own labels' contrast depend on that content. Use an ` +
+        `opaque token fill plus a hairline border.\n` +
+        bad.map((b) => `${b.where}\n  ${b.text.trim()}`).join("\n"),
+    ).toEqual([]);
+  });
+
+  it("never puts alpha on a sticky bar's fill", () => {
+    const bad = stickyLines.filter(
+      ({ text }) =>
+        /bg-\[var\(--[a-z-]+\)\]\/\d+/.test(text) ||
+        /bg-(?:white|black|gray-\d+)\/\d+/.test(text) ||
+        /bg-\[color-mix\([^\]]*transparent[^\]]*\)\]/.test(text),
+    );
+    expect(
+      bad.map((b) => b.where),
+      `Translucent sticky fill — take it to 100%.\n` +
+        bad.map((b) => `${b.where}\n  ${b.text.trim()}`).join("\n"),
+    ).toEqual([]);
+  });
+});

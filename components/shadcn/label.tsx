@@ -6,8 +6,9 @@ import { cva, type VariantProps } from "class-variance-authority"
 
 import { cn } from "@/lib/utils"
 
+// RIPPLE x LINEAR redesign: 13px control text, weight 510, never bold.
 const labelVariants = cva(
-  "text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
+  "text-[13px] font-medium leading-none tracking-[-0.006em] text-foreground peer-disabled:cursor-not-allowed peer-disabled:text-[var(--text-faint)]"
 )
 
 const Label = React.forwardRef<

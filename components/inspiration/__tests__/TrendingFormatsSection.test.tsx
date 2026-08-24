@@ -7,15 +7,16 @@
  * filters in JS after the query), so pagination here is CLIENT-SIDE over the
  * already-fetched list: one fetch on mount/niche-change, then Prev/Next just
  * re-slices in memory (owner 2026-07-21: "a load limit of like five formats
- * and then add pages").
+ * and then add pages"; narrowed to FOUR 2026-08-20: "make the load limit of
+ * this on the inspo page 4").
  *
  * Pinned:
- *  - Initial render caps at 5 formats even when more are loaded.
+ *  - Initial render caps at 4 formats even when more are loaded.
  *  - Prev/Next re-slice the SAME in-memory list — no extra fetch — with a
  *    1-based "X–Y of N" indicator, matching the house pager idiom from
  *    BrandTopVideosSection / LatestPostsSection.
  *  - Disabled states at both bounds; no pager at all when everything fits on
- *    one page (≤5 after the recency-window filter).
+ *    one page (≤4 after the recency-window filter).
  *  - Switching the recency window (Week/Month/All) or the niche resets back
  *    to page 1.
  *  - Loading skeleton and error+retry states are unaffected by paging.
@@ -173,14 +174,14 @@ afterEach(() => {
 });
 
 describe("TrendingFormatsSection · initial page cap", () => {
-  it("renders only the first 5 formats when more than 5 are loaded", async () => {
+  it("renders only the first 4 formats when more than 4 are loaded", async () => {
     const formats = Array.from({ length: 12 }, (_, i) => makeFormat(`f${i}`));
     vi.stubGlobal("fetch", mockFetch(formats));
     render(<TrendingFormatsSection {...defaultProps} />);
 
     expect(await screen.findByText("Format f0")).toBeInTheDocument();
-    expect(screen.getByText("Format f4")).toBeInTheDocument();
-    expect(screen.queryByText("Format f5")).toBeNull();
+    expect(screen.getByText("Format f3")).toBeInTheDocument();
+    expect(screen.queryByText("Format f4")).toBeNull();
     expect(screen.queryByText("Format f11")).toBeNull();
   });
 
@@ -191,13 +192,13 @@ describe("TrendingFormatsSection · initial page cap", () => {
 
     await screen.findByText("Format f0");
     expect(screen.getByLabelText("Trending formats page")).toHaveTextContent(
-      "1–5 of 12",
+      "1–4 of 12",
     );
     expect(screen.getByText("Prev")).toBeDisabled();
     expect(screen.getByText("Next")).toBeEnabled();
   });
 
-  it("no pager at all when the loaded list already fits on one page (≤5)", async () => {
+  it("no pager at all when the loaded list already fits on one page (≤4)", async () => {
     const formats = Array.from({ length: 3 }, (_, i) => makeFormat(`f${i}`));
     vi.stubGlobal("fetch", mockFetch(formats));
     render(<TrendingFormatsSection {...defaultProps} />);
@@ -210,7 +211,7 @@ describe("TrendingFormatsSection · initial page cap", () => {
 });
 
 describe("TrendingFormatsSection · Prev/Next paging (client-side, no refetch)", () => {
-  it('"Next" reveals the next 5 formats WITHOUT another fetch', async () => {
+  it('"Next" reveals the next 4 formats WITHOUT another fetch', async () => {
     const formats = Array.from({ length: 12 }, (_, i) => makeFormat(`f${i}`));
     const fetcher = mockFetch(formats);
     vi.stubGlobal("fetch", fetcher);
@@ -226,12 +227,12 @@ describe("TrendingFormatsSection · Prev/Next paging (client-side, no refetch)",
     // getBy* is both correct AND immune to any real-clock timeout — unlike
     // findByText/waitFor, it can never fail from CPU contention alone (see
     // file-header comment).
-    expect(screen.getByText("Format f5")).toBeInTheDocument();
-    expect(screen.getByText("Format f9")).toBeInTheDocument();
+    expect(screen.getByText("Format f4")).toBeInTheDocument();
+    expect(screen.getByText("Format f7")).toBeInTheDocument();
     expect(screen.queryByText("Format f0")).toBeNull();
-    expect(screen.queryByText("Format f10")).toBeNull();
+    expect(screen.queryByText("Format f8")).toBeNull();
     expect(screen.getByLabelText("Trending formats page")).toHaveTextContent(
-      "6–10 of 12",
+      "5–8 of 12",
     );
     // No new network call — the page was already in memory.
     expect(fetcher.mock.calls.length).toBe(fetchCallsBefore);
@@ -245,13 +246,13 @@ describe("TrendingFormatsSection · Prev/Next paging (client-side, no refetch)",
     await screen.findByText("Format f0");
     fireEvent.click(screen.getByText("Next"));
     // Synchronous click result — see comment above.
-    screen.getByText("Format f5");
+    screen.getByText("Format f4");
     fireEvent.click(screen.getByText("Next"));
 
     expect(screen.getByText("Format f10")).toBeInTheDocument();
     expect(screen.getByText("Format f11")).toBeInTheDocument();
     expect(screen.getByLabelText("Trending formats page")).toHaveTextContent(
-      "11–12 of 12",
+      "9–12 of 12",
     );
     expect(screen.getByText("Next")).toBeDisabled();
     expect(screen.getByText("Prev")).toBeEnabled();
@@ -265,13 +266,13 @@ describe("TrendingFormatsSection · Prev/Next paging (client-side, no refetch)",
     await screen.findByText("Format f0");
     fireEvent.click(screen.getByText("Next"));
     // Synchronous click result — see comment above.
-    screen.getByText("Format f5");
+    screen.getByText("Format f4");
 
     fireEvent.click(screen.getByText("Prev"));
     expect(screen.getByText("Format f0")).toBeInTheDocument();
-    expect(screen.queryByText("Format f5")).toBeNull();
+    expect(screen.queryByText("Format f4")).toBeNull();
     expect(screen.getByLabelText("Trending formats page")).toHaveTextContent(
-      "1–5 of 12",
+      "1–4 of 12",
     );
     expect(screen.getByText("Prev")).toBeDisabled();
   });
@@ -289,9 +290,9 @@ describe("TrendingFormatsSection · paging resets", () => {
     await screen.findByText("Format f0");
     fireEvent.click(screen.getByText("Next"));
     // Synchronous click result — see file-header comment.
-    screen.getByText("Format f5");
+    screen.getByText("Format f4");
     expect(screen.getByLabelText("Trending formats page")).toHaveTextContent(
-      "6–10 of 12",
+      "5–8 of 12",
     );
 
     // Switch the recency tab — back to page 1 of the (still 12-item) filtered
@@ -300,7 +301,7 @@ describe("TrendingFormatsSection · paging resets", () => {
     // synchronous — no waitFor needed, nothing to time out.
     fireEvent.click(screen.getByRole("tab", { name: "Week" }));
     expect(screen.getByLabelText("Trending formats page")).toHaveTextContent(
-      "1–5 of 12",
+      "1–4 of 12",
     );
     expect(screen.getByText("Format f0")).toBeInTheDocument();
   });
@@ -321,7 +322,7 @@ describe("TrendingFormatsSection · paging resets", () => {
     await screen.findByText("Format a0");
     fireEvent.click(screen.getByText("Next"));
     // Synchronous click result — see file-header comment.
-    screen.getByText("Format a5");
+    screen.getByText("Format a4");
 
     rerender(
       <TrendingFormatsSection
@@ -338,7 +339,7 @@ describe("TrendingFormatsSection · paging resets", () => {
     // with it — no stale-page flash to race.
     expect(await screen.findByText("Format b0")).toBeInTheDocument();
     expect(screen.getByLabelText("Trending formats page")).toHaveTextContent(
-      "1–5 of 8",
+      "1–4 of 8",
     );
   });
 });

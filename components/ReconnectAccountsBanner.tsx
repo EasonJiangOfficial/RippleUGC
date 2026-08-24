@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * Site-wide "reconnect your accounts" announcement for the Post for Me →
- * Outstand cutover.
+ * Site-wide "reconnect your accounts" notice for connections that are
+ * genuinely DEAD.
  *
  * Mounted once in the authenticated app shell (components/layout/AppLayout.tsx)
  * directly beneath PostingPausedBanner, and deliberately modelled on it rather
@@ -12,9 +12,7 @@
  *     button, and so it stacks predictably under the maintenance notice.
  *   - Rendered ABOVE `TrialGate` / `ReconcileGate`, so a creator whose trial
  *     has lapsed still learns their connections need redoing.
- *   - Dismissal is component state only, so it reappears on reload. The
- *     accounts genuinely still need reconnecting, so the notice must not be
- *     permanently silenced while that is true.
+ *   - Dismissal is PERMANENT — see "DISMISSING IT IS FINAL" below.
  *
  * TWO DIFFERENT STATES, TWO DIFFERENT NOTICES
  * ───────────────────────────────────────────
@@ -24,29 +22,70 @@
  *
  * HOW IT DECIDES WHO SEES IT
  * ──────────────────────────
- * `cutover` is a SERVER-read prop threaded from app/layout.tsx
- * (lib/accounts/provider-cutover.ts#isProviderCutoverActive). Before the
- * cutover it is false and this component returns null immediately — no render
- * AND no network call, so the notice is genuinely inert in today's production
- * state rather than merely hidden.
+ * It reads the creator's OWN accounts from `/api/accounts` and counts the rows
+ * the server marked `tokenExpired` — the ONE credential-health predicate
+ * (lib/accounts/token-expired.ts). For an aggregator row that means
+ * `needsReauthAt` was stamped by an OBSERVED hard credential failure — today
+ * that is the publish path via lib/posts/needs-reauth.ts (the Outstand
+ * `account.token_expired` webhook also stamped it until PR #1509 deleted that
+ * provider). For a direct row it means a real token expiry.
  *
- * After the cutover it reads the creator's OWN accounts from `/api/accounts`
- * (the same endpoint components/dashboard/ExpiredTokenBanner.tsx uses) and
- * counts the rows the server marked `needsProviderReconnect`. A creator who
- * has already reconnected has no such rows and sees nothing; a creator with no
- * connected accounts at all sees nothing. It is never shown unconditionally.
+ * ⚠️ IT USED TO FIRE ON PROVIDER MISMATCH, WHICH WAS WRONG (2026-08-20)
+ * ────────────────────────────────────────────────────────────────────
+ * The previous version fired for any account stored against an aggregator
+ * other than the one `NON_ADMIN_PROVIDER` currently names, and told those
+ * creators their connections "cannot post any more". Publishing routes
+ * per-row on `ConnectedAccount.provider`, never on that env var, so those
+ * accounts publish perfectly well — the notice was about to call ten working
+ * Outstand connections broken. Being on a non-default provider is invisible
+ * to the creator and must stay that way. Only observed breakage shows a
+ * banner.
+ *
+ * A creator who has reconnected, or who has no connected accounts at all,
+ * sees nothing. It is never shown unconditionally.
+ *
+ * DISMISSING IT IS FINAL (owner ruling, 2026-08-23)
+ * ────────────────────────────────────────────────
+ * Owner: "even the reconnect banner if I hit x it shouldnt show up for me
+ * again". So the X hides it for good: no return when a different account
+ * breaks, no timed re-appearance. The counter-argument — this notice, unlike
+ * the maintenance one, describes a condition that is STILL TRUE after it is
+ * dismissed, so silencing it can mean a creator never reconnects and their
+ * posts quietly stop — was put to the owner and overruled. After this, the
+ * accounts surface is the remaining place that reports a dead connection.
+ *
+ * ⚠️ Presentation only. Nothing here changes account health, the publish
+ * gate, or the provider routing the composer uses to pick accounts.
+ *
+ * COPY IS PROVIDER-NEUTRAL ON PURPOSE (2026-08-20)
+ * ───────────────────────────────────────────────
+ * Two different rows reach this banner: a retired-provider row (OUTSTAND,
+ * dead because we stopped publishing through it) and a live-aggregator or
+ * direct row (dead because a credential actually broke). One sentence has to
+ * be true of both, so it names the CONSEQUENCE ("we cannot publish until you
+ * reconnect") rather than a cause that would be false for half the rows.
+ * Naming the aggregator would also mean naming an internal vendor the creator
+ * never chose.
+ *
+ * The reassurance sentence is a verified claim, not a soothing one: the
+ * publish path gates on `disconnectedAt` / `tokenExpiresAt` / the
+ * `needsReauthAt` column and never on this predicate, so nothing already
+ * scheduled, published or earned changes when a row starts reporting stale.
  */
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { PlugZap, X } from "lucide-react";
+import { PlugZap } from "lucide-react";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
+import { BannerRow } from "@/components/layout/BannerRow";
+import { useBannerDismissal } from "@/lib/hooks/useBannerDismissal";
 import { InlineReconnectButton } from "@/components/accounts/InlineReconnectButton";
 
 interface AccountSummary {
   id: string;
   platform: string;
-  needsProviderReconnect?: boolean;
+  tokenExpired?: boolean;
+  /** Campaign the account is bound to, so a reconnect lands back on it. */
   campaignId?: string | null;
 }
 
@@ -70,13 +109,10 @@ function platformLabel(platform: string): string {
   );
 }
 
-export function ReconnectAccountsBanner({ cutover }: { cutover: boolean }) {
+export function ReconnectAccountsBanner() {
   const [accounts, setAccounts] = useState<AccountSummary[] | null>(null);
-  const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
-    // Before the cutover there is nothing to ask for, so don't even fetch.
-    if (!cutover) return;
     let cancelled = false;
     fetch("/api/accounts")
       .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
@@ -91,14 +127,20 @@ export function ReconnectAccountsBanner({ cutover }: { cutover: boolean }) {
     return () => {
       cancelled = true;
     };
-  }, [cutover]);
+  }, []);
 
   const stale = useMemo(
-    () => (accounts ?? []).filter((a) => a.needsProviderReconnect === true),
+    () => (accounts ?? []).filter((a) => a.tokenExpired === true),
     [accounts],
   );
 
-  if (!cutover || dismissed || stale.length === 0) return null;
+  const { dismissed, dismiss } = useBannerDismissal(
+    "ripple:bannerDismissed:reconnectAccounts",
+    "reconnectBannerDismissed",
+    stale.length > 0,
+  );
+
+  if (dismissed || stale.length === 0) return null;
 
   const platforms = Array.from(
     new Set(stale.map((a) => platformLabel(a.platform))),
@@ -111,60 +153,46 @@ export function ReconnectAccountsBanner({ cutover }: { cutover: boolean }) {
         : `${platforms.slice(0, -1).join(", ")}, and ${platforms[platforms.length - 1]}`;
 
   return (
-    <div
-      role="status"
-      aria-live="polite"
-      data-testid="reconnect-accounts-banner"
-      /* pr-16: GlobalNotificationBell is `fixed top-2.5 right-3 z-40`. This
-         banner is the top one whenever posting is NOT paused, so it reserves
-         the bell's width on its right edge exactly as PostingPausedBanner
-         does. Keeping the reservation unconditional means the two banners can
-         stack in either state without one of them sliding under the bell. If
-         the bell's position changes, change this padding with it. */
-      className="shrink-0 border-b border-sky-500/40 bg-sky-500/15 py-2.5 pl-4 pr-16 text-sky-900 dark:text-sky-100"
+    <BannerRow
+      tone="accent"
+      icon={PlugZap}
+      testId="reconnect-accounts-banner"
+      collapsible
+      onDismiss={dismiss}
+      dismissLabel="Dismiss reconnect notice"
+      /* One stale account -> reconnect from the banner itself, carrying its
+         campaign, so the creator never leaves the page they are on. Several ->
+         only the "Reconnect now" link, which lands on the accounts surface
+         where each row has its own button.
+
+         It rides the `action` slot, NOT the message: `collapsible` clamps the
+         message to two lines below `sm`, which would clip the button out of
+         reach on exactly the phone screens that need it most. */
+      action={
+        stale.length === 1 ? (
+          <InlineReconnectButton
+            platform={stale[0].platform}
+            campaignId={stale[0].campaignId}
+          />
+        ) : undefined
+      }
     >
-      <div className="mx-auto flex max-w-[1600px] items-start gap-3">
-        <PlugZap
-          className="mt-0.5 h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400"
-          aria-hidden="true"
-        />
-        <p className="min-w-0 flex-1 text-sm leading-relaxed">
-          <span className="font-semibold">
-            {stale.length === 1
-              ? `Reconnect your ${platformList} account.`
-              : `Reconnect your ${stale.length} social accounts (${platformList}).`}
-          </span>{" "}
-          We moved to a new publishing partner, so your old connections cannot
-          post any more. Your campaigns, drafts and scheduled posts are all
-          safe.{" "}
-          <Link
-            href={ACCOUNTS_SURFACE_PATH}
-            className="font-medium underline underline-offset-2 hover:text-sky-950 dark:hover:text-white"
-          >
-            Reconnect now
-          </Link>
-          {/* One stale account → also reconnect from the banner itself,
-              carrying its campaign, so the creator never has to leave the page
-              they are on. Several → only the link, which lands on the accounts
-              surface where each row has its own button. */}
-          {stale.length === 1 && (
-            <span className="mt-2 flex">
-              <InlineReconnectButton
-                platform={stale[0].platform}
-                campaignId={stale[0].campaignId}
-              />
-            </span>
-          )}
-        </p>
-        <button
-          type="button"
-          onClick={() => setDismissed(true)}
-          aria-label="Dismiss reconnect notice"
-          className="shrink-0 rounded-md p-1 text-sky-700 transition-colors hover:bg-sky-500/20 dark:text-sky-300"
-        >
-          <X className="h-4 w-4" aria-hidden="true" />
-        </button>
-      </div>
-    </div>
+      <span className="font-medium text-themed">
+        {stale.length === 1
+          ? `Reconnect your ${platformList} account.`
+          : `Reconnect your ${stale.length} social accounts (${platformList}).`}
+      </span>{" "}
+      {stale.length === 1
+        ? "We cannot publish to it until you connect it again."
+        : "We cannot publish to them until you connect them again."}{" "}
+      Your UGC deals, drafts, scheduled posts, published videos and earnings are
+      not affected.{" "}
+      <Link
+        href={ACCOUNTS_SURFACE_PATH}
+        className="rounded font-medium text-[var(--link)] underline underline-offset-2 transition-colors duration-state ease-state hover:text-[var(--color-primary-hover)]"
+      >
+        Reconnect now
+      </Link>
+    </BannerRow>
   );
 }

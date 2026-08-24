@@ -185,6 +185,38 @@ describe("CampaignDetailPage — connect-accounts grid layout", () => {
     expect(wrapper!.className).not.toMatch(/2xl:grid-cols-4/);
   });
 
+  /**
+   * Owner 2026-08-20: "theres weird gaps, the heights should be standardized".
+   * These four are PEERS — one card per platform — so the row must be regular.
+   * The settings page's `items-start` rows pair genuinely different things and
+   * are explicitly NOT covered by this: do not generalise from here.
+   */
+  it("lets the cards fill the row height — no items-start on a uniform grid", async () => {
+    mockFetchWithCampaign(campaignFixture());
+    await renderPage();
+
+    const wrapper = document.querySelector('[data-tutorial="campaign-accounts"]');
+    expect(wrapper!.className).not.toMatch(/items-start/);
+  });
+
+  /**
+   * Facebook was the outlier at 280px against 183-209px, purely because its
+   * empty state carried four lines of Meta-flow instructions. Only the part
+   * you need BEFORE clicking Connect stays; the rest is already said by the
+   * connect flow's own failure message.
+   */
+  it("keeps the Facebook caveat to the one fact that changes what you do", async () => {
+    mockFetchWithCampaign(campaignFixture());
+    await renderPage();
+
+    const note = screen.getByText(/Page you admin/i).closest("p")!;
+    expect(note.textContent).toMatch(/not a personal profile/i);
+    expect(note.textContent).not.toMatch(/every permission/i);
+    expect(note.textContent).not.toMatch(/tick the Page/i);
+    // One sentence, not a paragraph.
+    expect(note.textContent!.length).toBeLessThan(80);
+  });
+
   it("renders all four platform cards, in order: Instagram, TikTok, YouTube, Facebook", async () => {
     mockFetchWithCampaign(campaignFixture());
     await renderPage();

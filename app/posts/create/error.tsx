@@ -48,30 +48,30 @@ export default function PostsCreateError({
 
   return (
     <div className="flex min-h-[60vh] items-center justify-center p-6">
-      <div className="max-w-md w-full rounded-2xl border border-red-200 dark:border-red-900/50 bg-white dark:bg-gray-900 p-8 text-center shadow-lg">
-        <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-red-100 dark:bg-red-900/30">
-          <svg className="h-6 w-6 text-red-600 dark:text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+      <div className="max-w-md w-full rounded-xl border border-themed bg-[var(--surface)] p-6 text-center">
+        <div className="mx-auto mb-4 flex h-9 w-9 items-center justify-center rounded-md bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)]">
+          <svg className="h-4 w-4 text-[var(--color-danger)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
             <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
           </svg>
         </div>
-        <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-2">
+        <h2 className="text-base font-medium text-themed mb-1.5">
           {chunk ? "A new version is available" : "Something went wrong"}
         </h2>
-        <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">
+        <p className="text-[13px] leading-relaxed text-themed-muted mb-5">
           {chunk
             ? "The app was updated in the background. Reload to get the latest version."
-            : "We've logged this automatically. Your scheduled posts and campaigns are safe — but this page won't work until it clears, so please try again. If it keeps happening, reload the page or head back to your dashboard."}
+            : "We've logged this automatically. Your scheduled posts and UGC deals are safe, but this page won't work until it clears, so please try again. If it keeps happening, reload the page or head back to your dashboard."}
         </p>
-        <div className="flex gap-3 justify-center">
+        <div className="flex gap-2 justify-center">
           <button
             onClick={chunk ? () => window.location.reload() : reset}
-            className="rounded-xl bg-blue-600 px-6 py-2.5 text-sm font-medium text-white hover:bg-blue-700 transition-colors"
+            className="min-h-11 sm:min-h-0 rounded-md bg-[var(--color-primary)] px-3 py-2 text-[13px] font-medium text-[var(--color-primary-foreground)] transition-colors hover:bg-[var(--color-primary-hover)]"
           >
             {chunk ? "Reload" : "Try Again"}
           </button>
           <button
             onClick={() => (window.location.href = "/dashboard")}
-            className="rounded-xl border border-gray-200 dark:border-gray-700 px-6 py-2.5 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
+            className="min-h-11 sm:min-h-0 rounded-md border border-themed px-3 py-2 text-[13px] font-medium text-themed-body transition-colors hover:bg-[var(--surface-hover)]"
           >
             Go to Dashboard
           </button>

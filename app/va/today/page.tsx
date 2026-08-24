@@ -77,8 +77,8 @@ export default function VaTodayPage() {
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="flex items-center gap-2 text-2xl font-bold text-themed">
-          <Flame className="h-6 w-6 text-[var(--color-warning)]" />
+        <h1 className="flex items-center gap-2 text-heading-3 text-themed">
+          <Flame className="h-6 w-6 text-themed-dim" />
           Today&apos;s runsheet
         </h1>
         {hasTasks && (

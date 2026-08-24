@@ -58,6 +58,7 @@ import { BrandTopCreators } from "./BrandTopCreatorsSection";
 import type { FetchTopCreators } from "./BrandTopCreatorsSection";
 import { CostPerDownloadTile } from "./CostPerDownloadTile";
 import { LatestPostsSection } from "./LatestPostsSection";
+import { headingSuffix } from "@/lib/org/heading";
 
 /** Full brand dashboard payload (same shape as the community dashboard). */
 interface DashboardData {
@@ -324,8 +325,8 @@ export default function BrandDashboardPage() {
     return (
       <div className="flex h-[50vh] items-center justify-center">
         <Card className="max-w-md p-6 text-center">
-          <AlertOctagon className="mx-auto h-10 w-10 text-red-400 mb-3" />
-          <h2 className="text-lg font-semibold mb-1 text-themed">
+          <AlertOctagon className="mx-auto h-10 w-10 text-themed-dim mb-3" />
+          <h2 className="text-body-sm mb-1 text-themed">
             Could not load dashboard
           </h2>
           <p className="text-themed-muted text-sm">{error}</p>
@@ -356,18 +357,21 @@ export default function BrandDashboardPage() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div>
-          <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-600 dark:text-blue-400">
+          <p className="mb-1 text-micro uppercase text-themed-dim">
             Brand analytics
           </p>
-          <h1 className="text-3xl sm:text-4xl font-bold leading-[1.05] tracking-tight text-themed">
-            {data.communityName}{" "}
-            <span className="font-display italic text-blue-600 dark:text-blue-400">
-              analytics
-            </span>
+          <h1 className="text-heading-2 text-themed">
+            {data.communityName}
+            {headingSuffix(data.communityName, "analytics") && (
+              <>
+                {" "}
+                <span className="text-themed-muted">analytics</span>
+              </>
+            )}
           </h1>
           <p className="mt-1.5 text-sm text-themed-muted">
             {data.hero.totalMembers} creator
-            {data.hero.totalMembers !== 1 ? "s" : ""} on your campaign
+            {data.hero.totalMembers !== 1 ? "s" : ""} on your UGC deal
           </p>
         </div>
         <div className="flex items-center gap-2">

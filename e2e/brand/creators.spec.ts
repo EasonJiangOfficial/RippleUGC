@@ -28,12 +28,12 @@ test.describe("Brand creators page", () => {
     await expect(page.getByText(/Alex/i).first()).toBeVisible();
 
     // Stat strip: Total Creators label + value of 4 (or more if extras seeded)
-    await expect(page.getByText("Total Creators")).toBeVisible();
+    await expect(page.getByText("Total Creators", { exact: true })).toBeVisible();
 
     // Total Views stat — should be >= 700K. The strip renders compact numbers
     // like "750.0K" or "1.2M", so we just assert the label + a reasonable
     // numeric-looking value are present in the card.
-    await expect(page.getByText("Total Views")).toBeVisible();
+    await expect(page.getByText("Total Views", { exact: true })).toBeVisible();
     const totalViewsCard = page
       .locator("div", { hasText: "Total Views" })
       .filter({ hasText: /\d+(\.\d+)?(K|M)?/ })
@@ -49,23 +49,35 @@ test.describe("Brand creators page", () => {
       timeout: 15_000,
     });
 
-    // Wait for table to render, then click the first creator row
-    const firstRow = page.locator("table tbody tr").first();
+    // The roster is a list of links, not a <table> — `table tbody tr` had
+    // matched nothing since the leaderboard was rebuilt, so this test timed
+    // out clicking a row that does not exist. Each entry is a link straight
+    // to the creator's detail page.
+    const firstRow = page.locator('a[href^="/brand/creators/"]').first();
     await expect(firstRow).toBeVisible({ timeout: 15_000 });
     await firstRow.click();
 
     // Should navigate to /brand/creators/[id]
     await page.waitForURL(/\/brand\/creators\/[^/]+$/, { timeout: 10_000 });
 
-    // Detail page shows the 4 charts by their card titles
-    await expect(page.getByText(/Views Over Time/i)).toBeVisible({
-      timeout: 15_000,
-    });
-    await expect(page.getByText(/Views Per Platform/i)).toBeVisible();
-    await expect(page.getByText(/Earnings Per Month/i)).toBeVisible();
-    await expect(page.getByText(/Post Frequency/i)).toBeVisible();
+    // Detail page charts, by their real card titles. The old names
+    // ("Views Per Platform", "Earnings Per Month", "Post Frequency") were
+    // renamed in the app and had matched nothing since.
+    await expect(
+      page.getByRole("heading", { name: "Views over time" }),
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(
+      page.getByRole("heading", { name: "Views by platform" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Earnings over time" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Posting Cadence" }),
+    ).toBeVisible();
 
-    // Top Videos card
-    await expect(page.getByText(/Top Videos/i)).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Top videos" }),
+    ).toBeVisible();
   });
 });

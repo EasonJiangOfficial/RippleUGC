@@ -42,17 +42,11 @@ import { CREATOR_HOME } from "@/lib/onboarding/home";
 export const AppLayout = ({
   children,
   postingPaused = false,
-  providerCutover = false,
 }: {
   children: React.ReactNode;
   /** Server-read `POSTING_PAUSED` (app/layout.tsx). Drives the shell-wide
    * maintenance notice; see components/PostingPausedBanner.tsx. */
   postingPaused?: boolean;
-  /** Server-read `NON_ADMIN_PROVIDER` cutover state (app/layout.tsx, via
-   * lib/accounts/provider-cutover.ts). Drives the shell-wide "reconnect your
-   * accounts" notice; see components/ReconnectAccountsBanner.tsx. False in
-   * today's production state, so the notice neither renders nor fetches. */
-  providerCutover?: boolean;
 }) => {
   const { data: session, status } = useSession();
   const router = useRouter();
@@ -166,13 +160,22 @@ export const AppLayout = ({
       status === "authenticated" &&
       !isPublicPage &&
       !isOnboarding &&
-      !isCommunityMemberView
+      !isCommunityMemberView &&
+      !isEditor &&
+      !isVaWorkspace
     ) {
       // isCommunityMemberView (/community-view/[communityId]) is exempt: a
       // creator who joined a community via its invite link/code must be able
       // to browse it (leaderboard/courses/roadmap, no money/posting) even if
       // onboardingCompleted hasn't flipped yet — the invite is useless if it
       // just bounces them into a forced setup flow instead.
+      //
+      // isEditor / isVaWorkspace are exempt for the same class of reason: those
+      // are shell-less staff seats. The BRAND-role bounce below sends the
+      // viewer to /onboarding/brand, which is the ORG OWNER's driver.js tour.
+      // A seat holder cannot finish it, so ejecting them there walls them out
+      // of the only workspace they have. Classifiers already live in
+      // lib/route-classification.ts — do not invent a third predicate.
       //
       // Creator model (2026-07-28): do NOT force the first-campaign wizard.
       // New creators auto-complete the legacy `onboardingCompleted` flag and
@@ -221,6 +224,26 @@ export const AppLayout = ({
           // permanently-skipped account behind.
           if (profile.adminRole === "ADMIN") return;
           if (profile.role === "BRAND") {
+            // SAY WHY. An org row with `onboardingCompleted = false` ejects
+            // EVERY workspace route to /onboarding/brand, silently — and the
+            // route it ejects from is often mid-render, so the symptom that
+            // reaches a developer is whatever that page does when it is torn
+            // down. On /editor it surfaced as React's "Rendered more hooks
+            // than during the previous render", which points at the editor
+            // component and not at this line; the crash vanished the moment
+            // the flag was flipped, after about an hour spent in the wrong
+            // subsystem (report from PR #1477).
+            //
+            // One console line is the whole fix: the next person reads the
+            // org state instead of re-deriving it. Deliberately NOT a toast —
+            // this fires on a redirect the user is meant to follow, and the
+            // audience for it is whoever is debugging, not the viewer.
+            console.warn(
+              `[onboarding] This account has onboardingCompleted = false, so ` +
+                `${pathname} is being redirected to /onboarding/brand. Any ` +
+                `render error you see on the route you just left is the ` +
+                `teardown, not the cause — finish or skip onboarding first.`,
+            );
             router.push("/onboarding/brand");
             return;
           }
@@ -239,6 +262,8 @@ export const AppLayout = ({
     isPublicPage,
     isOnboarding,
     isCommunityMemberView,
+    isEditor,
+    isVaWorkspace,
     router,
     pathname,
     session,
@@ -322,7 +347,7 @@ export const AppLayout = ({
           <PostingPausedBanner paused={postingPaused} />
         )}
         {status === "authenticated" && !isPublicPage && (
-          <ReconnectAccountsBanner cutover={providerCutover} />
+          <ReconnectAccountsBanner />
         )}
         <main className="min-h-screen w-full relative z-10">{children}</main>
       </ToastProvider>
@@ -336,31 +361,60 @@ export const AppLayout = ({
       {/* Auto-join a pending brand/community invite once signed in (the
           shell-full path, e.g. /dashboard where the register redirect lands). */}
       {canResolvePendingInvite && <PendingInviteResolver />}
-      <AdminImpersonationBanner />
-      <PreviewRoleBanner />
-      <StudentViewBanner />
-      <ImpersonationBanner>
       <div className="flex h-screen overflow-hidden flex-col">
-        {/* In-flow, above the mobile top bar and OUTSIDE TrialGate — it must
-            never cover the nav nor sit behind a plan gate. */}
+        {/* ══ THE BANNER STACK ═════════════════════════════════════════════
+            Every shell banner is IN FLOW here, in one priority order, sharing
+            one row primitive (components/layout/BannerRow.tsx).
+
+            Three of these used to be `fixed inset-x-0 top-0` with hand-picked
+            z-indexes. That was not a stack: the rows sat ON TOP of each other
+            at the same offset, so a second live banner HID the first, and all
+            of them painted over the sidebar header and the mobile menu button.
+            In flow they cost the content area their height instead of covering
+            the nav, and `h-screen` on this column means the page still never
+            grows a second scrollbar.
+
+            HOW MANY CAN SHOW AT ONCE: three.
+              1. ONE identity row. The four identity modes (admin act-as,
+                 community view-as, org preview-role, student view) are started
+                 by a POST, and middleware.ts 403s every non-GET /api/ request
+                 while any read-only cookie is set, so a second mode cannot be
+                 entered from inside the first.
+              2. Posting paused.
+              3. Reconnect accounts.
+            Nothing beyond three is reachable, so nothing is truncated or
+            queued: at 1440px three rows cost about 100px of an 900px viewport.
+            Below `sm` the two long system notices clamp to two lines with a
+            Show more toggle (the full text stays in the DOM), which is what
+            keeps three rows off a 390px screen's knees.
+
+            ORDER is loudest-identity-first, then service state, then account
+            state. Admin act-as leads because it is the only mode that can
+            WRITE as somebody else. */}
+        <AdminImpersonationBanner />
+        <ImpersonationBanner>
+        <PreviewRoleBanner />
+        <StudentViewBanner />
+        {/* OUTSIDE TrialGate — a notice must never sit behind a plan gate. */}
         <PostingPausedBanner paused={postingPaused} />
-        {/* Post for Me -> Outstand cutover: stacks directly UNDER the
-            maintenance notice (both are in-flow, both reserve the bell's
-            width) and states a different thing from it, never that posting
-            is down. Inert until the provider flips. */}
-        <ReconnectAccountsBanner cutover={providerCutover} />
+        {/* States a different thing from the maintenance notice, never that
+            posting is down. Renders nothing unless this creator actually has a
+            dead connection. */}
+        <ReconnectAccountsBanner />
         {/* Global notification bell — see GlobalNotificationBell.tsx for the
             visibility gate (org showNotificationBell preference). */}
         <GlobalNotificationBell />
-        {/* Mobile top bar — visible below lg */}
-        <div className="flex items-center gap-3 px-4 h-14 shrink-0 glass-panel border-b border-themed lg:hidden">
+        {/* Mobile top bar. `.glass-panel` carried the 12px CARD radius, which
+            is wrong on a full-bleed bar: flat surface, one hairline, elevation
+            from the border (spec §5). The button stays a 44px touch target. */}
+        <div className="flex items-center gap-3 px-3 h-14 shrink-0 bg-[var(--surface)] border-b border-themed lg:hidden">
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
-            className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-themed-muted hover:bg-themed-hover hover:text-themed transition-colors"
+            className="inline-flex h-11 w-11 items-center justify-center rounded-md text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
             aria-label="Open menu"
           >
-            <Menu className="h-5 w-5" />
+            <Menu className="h-[18px] w-[18px]" />
           </button>
           <Link href="/dashboard" className="flex items-center">
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -415,8 +469,8 @@ export const AppLayout = ({
         </div>
 
         <HelpWidget />
+        </ImpersonationBanner>
       </div>
-      </ImpersonationBanner>
     </ToastProvider>
   );
 };

@@ -52,6 +52,12 @@ const updateSchema = z
     // card (components/layout/JoinDiscordCard.tsx) — write-once true, never
     // sent back to false by any client surface today.
     joinDiscordDismissed: z.boolean().optional(),
+    // Permanent cross-device dismissal of the two dismissible app-shell
+    // banners (lib/hooks/useBannerDismissal.ts). Same write-once-true shape
+    // as joinDiscordDismissed above; presentation only — neither flag touches
+    // account health or any posting predicate.
+    postingPausedBannerDismissed: z.boolean().optional(),
+    reconnectBannerDismissed: z.boolean().optional(),
   })
   .refine(
     (v) =>
@@ -67,7 +73,9 @@ const updateSchema = z
       v.hideDashboardRoadmap !== undefined ||
       v.hideDashboardTodos !== undefined ||
       v.autoEditingEnabled !== undefined ||
-      v.joinDiscordDismissed !== undefined,
+      v.joinDiscordDismissed !== undefined ||
+      v.postingPausedBannerDismissed !== undefined ||
+      v.reconnectBannerDismissed !== undefined,
     { message: "No fields to update" },
   );
 
@@ -107,6 +115,8 @@ export async function PATCH(req: NextRequest) {
     hideDashboardTodos?: boolean;
     autoEditingEnabled?: boolean;
     joinDiscordDismissed?: boolean;
+    postingPausedBannerDismissed?: boolean;
+    reconnectBannerDismissed?: boolean;
   } = {};
   if (parsed.data.name !== undefined) data.name = parsed.data.name;
   // Persist the creator About with real blank→null normalization (never "").
@@ -134,6 +144,10 @@ export async function PATCH(req: NextRequest) {
     data.autoEditingEnabled = parsed.data.autoEditingEnabled;
   if (parsed.data.joinDiscordDismissed !== undefined)
     data.joinDiscordDismissed = parsed.data.joinDiscordDismissed;
+  if (parsed.data.postingPausedBannerDismissed !== undefined)
+    data.postingPausedBannerDismissed = parsed.data.postingPausedBannerDismissed;
+  if (parsed.data.reconnectBannerDismissed !== undefined)
+    data.reconnectBannerDismissed = parsed.data.reconnectBannerDismissed;
 
   const user = await prisma.user.update({
     where: { id: userId! },
@@ -155,6 +169,8 @@ export async function PATCH(req: NextRequest) {
       hideDashboardTodos: true,
       autoEditingEnabled: true,
       joinDiscordDismissed: true,
+      postingPausedBannerDismissed: true,
+      reconnectBannerDismissed: true,
     },
   });
 
@@ -199,6 +215,8 @@ export async function GET() {
       hideDashboardTodos: true,
       autoEditingEnabled: true,
       joinDiscordDismissed: true,
+      postingPausedBannerDismissed: true,
+      reconnectBannerDismissed: true,
       _count: {
         select: {
           connectedAccounts: true,

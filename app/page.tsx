@@ -1,6 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import {
+  TRIAL_FREE_POSTS,
+  TRIAL_LIMIT_SENTENCE,
+  TRIAL_SHORT_LABEL,
+} from "@/app/trial-copy";
 import dynamic from "next/dynamic";
 
 // Draggable 3D brain (react-three-fiber) — client-only, no SSR. Powers the
@@ -1926,7 +1931,7 @@ export default function LandingPage() {
               Track <span className="font-display italic text-shimmer text-[1.12em]">every</span> dollar you earn
             </h2>
             <p className="text-gray-500 text-sm md:text-base leading-relaxed max-w-2xl mx-auto">
-              See exactly how much you&apos;ve made: per video, per campaign, per month. RippleUGC
+              See exactly how much you&apos;ve made: per video, per UGC deal, per month. RippleUGC
               automatically calculates base pay plus view-based bonuses, so you always know what
               you&apos;re owed.
             </p>
@@ -1937,7 +1942,7 @@ export default function LandingPage() {
               <div className="flex items-center justify-between mb-5">
                 <div>
                   <h3 className="text-lg font-bold text-gray-900">Finances</h3>
-                  <p className="text-xs text-gray-400 mt-0.5">Track your earnings across all campaigns and videos.</p>
+                  <p className="text-xs text-gray-400 mt-0.5">Track your earnings across all UGC deals and videos.</p>
                 </div>
                 <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-200 text-xs text-gray-500">
                   <CloudUpload className="w-3 h-3" /> Export CSV
@@ -2014,7 +2019,7 @@ export default function LandingPage() {
           <motion.div variants={fadeUp} className="flex flex-wrap justify-center gap-x-8 gap-y-3 mt-10">
             {[
               "Base pay + view bonus tracking per video",
-              "Filter by campaign, time period, or platform",
+              "Filter by UGC deal, time period, or platform",
               "Export your earnings to CSV anytime",
             ].map((b) => (
               <div key={b} className="flex items-center gap-2 text-gray-600">
@@ -2136,7 +2141,7 @@ export default function LandingPage() {
               <span className="block whitespace-nowrap">we handle <span className="font-display italic text-shimmer text-[1.12em]">the&nbsp;rest</span></span>
             </h2>
             <p className="text-gray-500 text-sm md:text-base leading-relaxed mb-8">
-              Connect a Google Drive folder to any campaign. Every time you add a new video,
+              Connect a Google Drive folder to any UGC deal. Every time you add a new video,
               RippleUGC automatically detects it, uploads it, and schedules it across your accounts,
               with smart time spacing based on your daily posting target.
             </p>
@@ -2144,7 +2149,7 @@ export default function LandingPage() {
               {[
                 "Auto-detects new videos every 2 minutes",
                 "Smart scheduling based on your daily post target",
-                "Uses filename as caption + campaign default hashtags",
+                "Uses filename as caption + UGC deal default hashtags",
                 "Supports personal and shared Google Drive folders",
               ].map((b) => (
                 <li key={b} className="flex items-start gap-3 text-gray-600">
@@ -2482,14 +2487,14 @@ export default function LandingPage() {
           <motion.div variants={fadeUp} className="flex flex-wrap items-center justify-center gap-2 mb-4">
             <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-600 text-xs font-semibold">
               <Sparkles className="w-3 h-3" />
-              7-day free trial included
+              {TRIAL_SHORT_LABEL} included
             </span>
           </motion.div>
           <motion.h2 variants={fadeUp} className="text-4xl md:text-6xl font-bold text-gray-900 tracking-tight mb-4">
             Pricing, <span className="font-display italic font-normal text-shimmer">made simple</span>
           </motion.h2>
           <motion.p variants={fadeUp} className="text-base md:text-lg text-gray-500 mb-6">
-            Start with a 7-day free trial. Cancel anytime.
+            {TRIAL_LIMIT_SENTENCE} Cancel anytime.
           </motion.p>
         </motion.div>
 
@@ -2520,7 +2525,7 @@ export default function LandingPage() {
             className="relative rounded-3xl border border-gray-200 bg-white p-8 flex flex-col shadow-sm md:mt-6"
           >
             <h3 className="text-3xl font-bold text-gray-900 leading-none">Free</h3>
-            <p className="text-sm text-gray-400 mt-2 mb-6">After your 7-day trial ends</p>
+            <p className="text-sm text-gray-400 mt-2 mb-6">After your {TRIAL_FREE_POSTS} free posts</p>
             <div className="flex items-baseline">
               <span className="text-6xl font-extrabold text-gray-900 leading-none tracking-tight">$0</span>
               <span className="text-gray-400 text-sm ml-2">/forever</span>
@@ -2586,7 +2591,7 @@ export default function LandingPage() {
             ) : (
               <p className="text-sm text-gray-400 mt-1">Billed monthly</p>
             )}
-            <PlanEarningsBadge plan="pro" variant="light" className="mt-3" />
+            <PlanEarningsBadge plan="pro" className="mt-3" />
 
             <ul className="flex flex-col gap-3 text-sm text-gray-700 mt-8">
               {PLAN_LANDING_INCLUDED.pro.map((item) => (
@@ -2638,12 +2643,12 @@ export default function LandingPage() {
             ) : (
               <p className="text-sm text-gray-400 mt-1">Billed monthly</p>
             )}
-            <PlanEarningsBadge plan="max" variant="light" className="mt-3" />
+            <PlanEarningsBadge plan="max" className="mt-3" />
 
             <ul className="flex flex-col gap-3 text-sm text-gray-700 mt-8">
               {[
                 "40 posts per day",
-                "10 campaigns",
+                "10 UGC deals",
                 "5 view refreshes per day",
                 // "25 auto-warmups per day", // (hidden: auto-warmup feature disabled in UI)
                 // "AI Video Feedback — brain-response scoring", // (hidden: AI Video Feedback disabled in UI, pending re-enable)
@@ -2667,7 +2672,7 @@ export default function LandingPage() {
               >
                 Start free trial
               </Link>
-              <p className="text-center text-xs text-gray-400 mt-3">7-day trial starts on Max. Cancel anytime.</p>
+              <p className="text-center text-xs text-gray-400 mt-3">Your {TRIAL_SHORT_LABEL} start on Max. Cancel anytime.</p>
             </div>
           </motion.div>
 
@@ -2693,7 +2698,7 @@ export default function LandingPage() {
               </div>
               <h3 className="text-3xl font-bold text-gray-900">Brand: Custom Pricing</h3>
               <p className="text-sm text-gray-500 mt-1 max-w-2xl">
-                Per-seat pricing for your team: campaign management, creator payments, content
+                Per-seat pricing for your team: UGC deal management, creator payments, content
                 approval, analytics dashboard, pay cycles, team management, leaderboards &amp;
                 content briefs.
               </p>
@@ -2740,7 +2745,8 @@ export default function LandingPage() {
             </MagneticButton>
           </motion.div>
           <motion.p variants={fadeIn} className="mt-4 text-sm text-gray-500">
-            7-day free trial &middot; No credit card required &middot; Cancel anytime
+            {TRIAL_SHORT_LABEL}{" "}
+            &middot; No credit card required &middot; Cancel anytime
           </motion.p>
         </motion.div>
       </section>

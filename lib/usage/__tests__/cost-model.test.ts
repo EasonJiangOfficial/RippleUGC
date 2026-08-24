@@ -175,6 +175,52 @@ describe("findRate — version pinning", () => {
   });
 });
 
+describe("Groq chat model retirement (2026-08-21)", () => {
+  const AFTER = new Date("2026-09-01");
+
+  it("prices the CURRENT help-chat model openai/gpt-oss-120b on both units", () => {
+    const inputRate = findRate("groq", "chat", "openai/gpt-oss-120b", "input_token", AFTER);
+    const outputRate = findRate("groq", "chat", "openai/gpt-oss-120b", "output_token", AFTER);
+    expect(inputRate).not.toBeNull();
+    expect(outputRate).not.toBeNull();
+    // $0.15/1M input = 15c/1e6 (reduces to 3/200_000);
+    // $0.60/1M output = 60c/1e6 (reduces to 3/50_000).
+    expect(inputRate!.centsPerUnit.numerator).toBe(BigInt(3));
+    expect(inputRate!.centsPerUnit.denominator).toBe(BigInt(200_000));
+    expect(outputRate!.centsPerUnit.numerator).toBe(BigInt(3));
+    expect(outputRate!.centsPerUnit.denominator).toBe(BigInt(50_000));
+  });
+
+  it("costs 1M input at exactly 15c and 1M output at exactly 60c", () => {
+    const rows: UsageQuantityRow[] = [
+      { provider: "groq", operation: "chat", model: "openai/gpt-oss-120b", unit: "input_token", quantity: BigInt(1_000_000) },
+      { provider: "groq", operation: "chat", model: "openai/gpt-oss-120b", unit: "output_token", quantity: BigInt(1_000_000) },
+    ];
+    const costed = costUsageRows(rows, AFTER);
+    expect(costed.every((c) => c.rated)).toBe(true);
+    expect(roundCategoryCents(sumRational(costed.map((c) => c.costCents)))).toBe(75);
+  });
+
+  it("STILL back-prices retired llama-3.3-70b-versatile rows at the OLD rate after the switch", () => {
+    // Historical UsageEvent rows persist in production; deleting the retired
+    // model's rate would silently zero every month before 2026-08-21.
+    const rows: UsageQuantityRow[] = [
+      { provider: "groq", operation: "chat", model: "llama-3.3-70b-versatile", unit: "input_token", quantity: BigInt(1_000_000) },
+      { provider: "groq", operation: "chat", model: "llama-3.3-70b-versatile", unit: "output_token", quantity: BigInt(1_000_000) },
+    ];
+    const costed = costUsageRows(rows, AFTER);
+    expect(costed.every((c) => c.rated)).toBe(true);
+    expect(roundCategoryCents(sumRational(costed.map((c) => c.costCents)))).toBe(138);
+  });
+
+  it("the new model does NOT poach the retired model's rate, or vice versa", () => {
+    expect(findRate("groq", "chat", "openai/gpt-oss-120b", "input_token", AFTER)!.centsPerUnit.numerator)
+      .not.toBe(BigInt(59));
+    expect(findRate("groq", "chat", "llama-3.3-70b-versatile", "input_token", AFTER)!.centsPerUnit.numerator)
+      .toBe(BigInt(59));
+  });
+});
+
 describe("S3: Groq chat costing (llama-3.3-70b-versatile)", () => {
   it("costs 1,000,000 input tokens at exactly 59 cents and 1,000,000 output tokens at exactly 79 cents", () => {
     const rows: UsageQuantityRow[] = [

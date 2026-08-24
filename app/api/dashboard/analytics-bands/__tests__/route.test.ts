@@ -38,7 +38,10 @@ vi.mock("@/lib/community/session-scope", () => ({
 
 const mockPrisma = vi.hoisted(() => ({
   user: { findUnique: vi.fn() },
-  platformPost: { findMany: vi.fn(), count: vi.fn() },
+  // `findFirst` + `count` back the all-time empty-state context
+  // (`fetchLifetimeContext`) — two scoped reads that feed the chart copy and
+  // no series.
+  platformPost: { findMany: vi.fn(), count: vi.fn(), findFirst: vi.fn() },
   campaign: { findMany: vi.fn() },
   brandMembership: { findMany: vi.fn() },
 }));
@@ -93,6 +96,8 @@ beforeEach(() => {
   mockResolveActingUserId.mockResolvedValue(selfActing);
   mockPrisma.user.findUnique.mockResolvedValue({ name: "Jess" });
   mockPrisma.platformPost.findMany.mockResolvedValue([]);
+  mockPrisma.platformPost.count.mockResolvedValue(0);
+  mockPrisma.platformPost.findFirst.mockResolvedValue(null);
   mockPrisma.campaign.findMany.mockResolvedValue([]);
   mockPrisma.brandMembership.findMany.mockResolvedValue([]);
 });
@@ -281,5 +286,63 @@ describe("GET /api/dashboard/analytics-bands · page-level range (from/to)", () 
     const garbage = await GET(req("?from=not-a-date&to=also-not-a-date"));
     expect(garbage.status).toBe(200);
     expect((await garbage.json()).trends.window).toBe("30d");
+  });
+});
+
+describe("GET /api/dashboard/analytics-bands · window=all (\"All time\")", () => {
+  const OLD = new Date("2025-01-05T00:00:00.000Z");
+
+  it("REGRESSION: All time is NOT a 30-day window — the lower bound is the creator's earliest post", async () => {
+    // The owner's report: the selector read "All time" while the card read
+    // "last 30 days", because the All-time selection resolved to a 30-day
+    // window. Posts older than 30 days must now be inside the trend window.
+    mockPrisma.platformPost.findFirst.mockResolvedValue({ postedAt: OLD });
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePost({ id: "old", views: 999, postedAt: OLD }),
+    ]);
+
+    const res = await GET(req("?window=all"));
+    expect(res.status).toBe(200);
+
+    // The TRENDS read (the one carrying a postedAt.gte) reaches back to the
+    // earliest post, not ~30 days.
+    const gtes = mockPrisma.platformPost.findMany.mock.calls
+      .map((c) => c[0].where.postedAt?.gte)
+      .filter(Boolean) as Date[];
+    expect(gtes.length).toBeGreaterThan(0);
+    for (const gte of gtes) {
+      expect(gte.getTime()).toBe(OLD.getTime());
+      // …and emphatically not the trailing 30-day floor.
+      expect(Date.now() - gte.getTime()).toBeGreaterThan(
+        40 * 24 * 60 * 60 * 1000,
+      );
+    }
+
+    // The zero-seeded day axis spans the real history, not 30 buckets.
+    const body = await res.json();
+    expect(body.trends.earnings.length).toBeGreaterThan(300);
+    expect(body.trends.earnings[0].date).toBe("2025-01-05");
+  });
+
+  it("no posts at all → falls back to the 30d default rather than inventing a floor", async () => {
+    mockPrisma.platformPost.findFirst.mockResolvedValue(null);
+    const res = await GET(req("?window=all"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.trends.earnings.length).toBe(30);
+  });
+
+  it("explicit from/to still wins over window=all", async () => {
+    mockPrisma.platformPost.findFirst.mockResolvedValue({ postedAt: OLD });
+    const res = await GET(
+      req("?window=all&from=2026-06-01T00:00:00.000Z&to=2026-06-07T00:00:00.000Z"),
+    );
+    expect(res.status).toBe(200);
+    const gtes = mockPrisma.platformPost.findMany.mock.calls
+      .map((c) => c[0].where.postedAt?.gte)
+      .filter(Boolean) as Date[];
+    for (const gte of gtes) {
+      expect(gte.toISOString()).toBe("2026-06-01T00:00:00.000Z");
+    }
   });
 });

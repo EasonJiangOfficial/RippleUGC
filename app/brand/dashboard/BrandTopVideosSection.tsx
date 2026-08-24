@@ -222,7 +222,7 @@ export function BrandTopVideos({
   initialVideos,
   fetchTopVideos,
   controlledRange,
-  scopeLabel = "on your campaign",
+  scopeLabel = "on your UGC deal",
   thumbnailHealUrl,
   campaignOptions = [],
 }: BrandTopVideosProps) {
@@ -446,7 +446,7 @@ export function BrandTopVideos({
             value={campaignId}
             onChange={setCampaignId}
             disabled={isLoading || (range === "custom" && !customReady)}
-            ariaLabel="Top videos campaign filter"
+            ariaLabel="Top videos UGC deal filter"
           />
         </div>
       }
@@ -598,7 +598,7 @@ function PlatformInline({ platform }: { platform: DashboardPlatform }) {
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 font-medium text-red-600 dark:text-red-400">
+    <span className="inline-flex items-center gap-1 font-medium text-[var(--color-danger)]">
       <YouTubeIcon className={cls} /> YouTube
     </span>
   );

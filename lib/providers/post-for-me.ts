@@ -41,6 +41,8 @@ import { Prisma, type ConnectedAccount, type Platform } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { meterPostForMePublish } from "@/lib/capacity/instrument";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
+import { resolveViewFreezeDays } from "@/lib/view-freeze";
+import { differenceInDays } from "date-fns";
 import { highestTierReached } from "@/lib/milestones/select";
 import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
 import {
@@ -73,6 +75,10 @@ import {
   legacyFacebookPlatformPostId,
   normalizeFacebookPlatformPostId,
 } from "./normalize-facebook-post-id";
+import {
+  phantomMergeSkipReason,
+  phantomPayoutDollars,
+} from "./phantom-duplicate";
 import {
   buildBatchPublishBody,
   demuxBatchResults,
@@ -619,8 +625,10 @@ export const postForMeProvider: PostingProvider = {
       incrementalSync = { knownPlatformPostIds };
     }
 
-    const feed = await fetchSocialAccountFeed(
+    const { items: feed, seenPostIds } = await fetchSocialAccountFeed(
       providerAccountId,
+      account.platform,
+      account.platformUserId,
       incrementalSync,
     );
     let synced = 0;
@@ -634,20 +642,63 @@ export const postForMeProvider: PostingProvider = {
     // recomputed at the campaign's CURRENT rate. Write the four *Snapshot
     // fields on CREATE only (never on update), matching the IG behavior.
     // campaignViewFreezeDays is a ride-along (stack 2), not a snapshot
-    // column — drop it so the spread writes only real Prisma columns. (PFM
-    // ingest has no view-freeze pass of its own.)
-    const { campaignViewFreezeDays: _viewFreezeDays, ...paySnapshot } =
+    // column — destructured off so the spread writes only real Prisma
+    // columns, then fed to resolveViewFreezeDays below.
+    const { campaignViewFreezeDays, ...paySnapshot } =
       (await loadCampaignPaySnapshot(account.id)) ?? {};
+    // Effective counting window (stack 2): campaign override → the caller's
+    // site value → the shared DEFAULT_VIEW_FREEZE_DAYS, which
+    // resolveViewFreezeDays already terminates at (do NOT add a local `??`
+    // fallback here — PR #1503). `?? null` guards mocked/legacy snapshot
+    // shapes.
+    //
+    // This used to be discarded outright, on the claim that "PFM ingest has
+    // no view-freeze pass of its own". It doesn't get to opt out: PFM
+    // carries 100% of production PlatformPost rows, so discarding the window
+    // meant the owner-ruled counting window — and all 38 per-campaign
+    // overrides — bound nothing at all, and views kept counting toward pay
+    // forever. Owner ruling 2026-08-24: "for postforme view freeze apply it".
+    const viewFreezeDays = resolveViewFreezeDays(
+      campaignViewFreezeDays ?? null,
+      options.viewFreezeDays,
+    );
 
     // ── Ripple-published de-duplication ──────────────────────────────────
     //
     // A video published THROUGH Ripple via Post-for-Me mints a "phantom"
-    // PlatformPost at publish time (trackPublishedPost) keyed on the PFM
-    // publish ref (`v_pub_url~…`), because PFM does NOT return the native
-    // platform post id until the post surfaces in THIS feed. Without
-    // reconciliation the feed would then create a SECOND row keyed on the
-    // native id → two rows for one video → double-counted views/earnings and
-    // a duplicate card.
+    // PlatformPost at publish time (trackPublishedPost) keyed on whatever
+    // `platform_data.id` handed back, because PFM does NOT reliably return
+    // the native platform post id until the post surfaces in THIS feed.
+    // Without reconciliation the feed would then create a SECOND row keyed on
+    // the native id → two rows for one video → double-counted views/earnings
+    // and a duplicate card.
+    //
+    // WHAT A PHANTOM ACTUALLY LOOKS LIKE (measured on production 2026-08-24)
+    // ─────────────────────────────────────────────────────────────────────
+    // This used to identify a phantom as `platformPostId startsWith
+    // "v_pub_url"`. That literal covers ONE of the three shapes publish
+    // confirmation really stores, and the two it missed are the whole reason
+    // 583 duplicate pairs exist:
+    //
+    //   v_pub_url~…  PFM url-upload publish handle       104 TikTok rows
+    //   v_pub_file~… PFM file-upload publish handle      211 TikTok rows  ← missed
+    //   1052343770488747  a BARE Facebook Reel id        602 FB rows      ← missed
+    //
+    // The Facebook one is the instructive case: it IS a genuine Facebook id,
+    // so no string test can spot it. The feed returns the Page-post composite
+    // `<pageId>_<postId>`, whose postId is a DIFFERENT number in a DIFFERENT
+    // id space — normalizeFacebookPlatformPostId cannot bridge them because
+    // there is nothing to bridge. Every one of those rows sat at 0 views
+    // forever while its duplicate twin, created 15–80s later by this very
+    // sync, held the real counts.
+    //
+    // So stop pattern-matching the id and ask the feed instead: a phantom is
+    // a row WE minted at publish time (`scheduledPostTargetId` set), that no
+    // provider read has ever landed on (`viewsSyncedAt` null), holding an id
+    // THIS DRAIN NEVER SAW. That last clause is what makes widening safe —
+    // a row whose id the feed does know is joinable by definition and is
+    // never a promotion candidate, so promotion can never steal the identity
+    // of a healthy row that merely happens to share a caption.
     //
     // So before creating a feed row we try to PROMOTE a matching phantom:
     // reuse its row (keeping its scheduledPostTargetId + publish-time pay
@@ -657,14 +708,25 @@ export const postForMeProvider: PostingProvider = {
     // recognised as already-posted and never duplicated, while two genuinely
     // different videos are never merged. The deterministic linker then groups
     // the promoted rows by their shared ScheduledPost.
-    const ripplePhantoms = await prisma.platformPost.findMany({
-      where: {
-        connectedAccountId: account.id,
-        scheduledPostTargetId: { not: null },
-        platformPostId: { startsWith: "v_pub_url" },
-      },
-      select: { id: true, caption: true, postedAt: true },
-    });
+    const ripplePhantoms = (
+      await prisma.platformPost.findMany({
+        where: {
+          connectedAccountId: account.id,
+          scheduledPostTargetId: { not: null },
+          viewsSyncedAt: null,
+        },
+        select: {
+          id: true,
+          caption: true,
+          postedAt: true,
+          platformPostId: true,
+          scheduledPostTargetId: true,
+          paymentPerVideoSnapshot: true,
+          basePayMinViewsSnapshot: true,
+          manualEarningsOverride: true,
+        },
+      })
+    ).filter((p) => !seenPostIds.has(p.platformPostId));
     const consumedPhantomIds = new Set<string>();
     const normCaption = (c: string | null | undefined): string =>
       (c ?? "").trim().toLowerCase().replace(/\s+/g, " ");
@@ -782,6 +844,11 @@ export const postForMeProvider: PostingProvider = {
           }
         }
         const postedAt = item.posted_at ? new Date(item.posted_at) : new Date();
+        // Past the counting window the post's views are final: display and
+        // pay freeze TOGETHER. Same rule and same comparison the direct
+        // syncs use (lib/sync/instagram-sync.ts). `force` does NOT bypass it
+        // — the freeze is a pay-counting boundary, not a rate-limit throttle.
+        const isFrozen = differenceInDays(new Date(), postedAt) > viewFreezeDays;
         const metrics = normalizeMetrics(item, account.platform);
         // Thumbnail: resolved by the durable-mirror pre-pass above (see
         // `pfmFeedThumbnailUrl` for the derivation, including the YouTube
@@ -811,6 +878,11 @@ export const postForMeProvider: PostingProvider = {
         // snapshot. This is what makes "syncing recognises Ripple posts and
         // never duplicates them" true — one row per video, grouped
         // deterministically by linkFromScheduledPosts.
+        //
+        // If a native-id row ALREADY exists, promotion is skipped here (the
+        // unique key is taken). Remaining phantoms are merged onto their
+        // twins AFTER the loop — see the post-loop pass below — so a split
+        // pair heals on the next sync instead of staying stranded forever.
         const existingNative = await prisma.platformPost.findUnique({
           where: {
             connectedAccountId_platformPostId: {
@@ -822,7 +894,7 @@ export const postForMeProvider: PostingProvider = {
         });
         if (!existingNative) {
           const itemCap = normCaption(item.caption);
-          let bestPhantomId: string | null = null;
+          let bestPhantom: (typeof ripplePhantoms)[number] | null = null;
           let bestDiff = Infinity;
           if (itemCap) {
             for (const p of ripplePhantoms) {
@@ -833,26 +905,31 @@ export const postForMeProvider: PostingProvider = {
               );
               if (diff < bestDiff) {
                 bestDiff = diff;
-                bestPhantomId = p.id;
+                bestPhantom = p;
               }
             }
           }
-          if (bestPhantomId && bestDiff <= PROMOTE_WINDOW_MS) {
+
+          if (bestPhantom && bestDiff <= PROMOTE_WINDOW_MS) {
             // Mark consumed locally regardless of outcome so this process never
             // tries the same phantom for two different native ids.
-            consumedPhantomIds.add(bestPhantomId);
+            consumedPhantomIds.add(bestPhantom.id);
             try {
-              // DB-level 1:1 claim: only promote if the row is STILL a v_pub_url
-              // phantom. A concurrent sync (the 3 worker services all run this)
-              // may have already promoted it — the `startsWith` guard makes the
-              // claim atomic, so updateMany's count tells us if WE won the race.
+              // DB-level 1:1 claim, as a compare-and-swap on the exact id we
+              // read. A concurrent sync (the 3 worker services all run this)
+              // may have already promoted the row; if it has, the stored id no
+              // longer equals what we read, the WHERE matches nothing and
+              // updateMany's count tells us we lost the race. This replaces a
+              // `startsWith("v_pub_url")` guard that was not just narrow but
+              // unsound for the widened candidate set — a bare Facebook Reel
+              // id has no prefix to test.
               const claim = await prisma.platformPost.updateMany({
                 where: {
-                  id: bestPhantomId,
-                  platformPostId: { startsWith: "v_pub_url" },
+                  id: bestPhantom.id,
+                  platformPostId: bestPhantom.platformPostId,
                 },
                 data: {
-                  // PFM ref (v_pub_url~…) → native id; future syncs now dedupe
+                  // publish-time id → native id; future syncs now dedupe
                   // on the native key. scheduledPostTargetId + *Snapshot are
                   // intentionally NOT touched (the phantom carries them).
                   platformPostId,
@@ -872,16 +949,22 @@ export const postForMeProvider: PostingProvider = {
                   // facebook-metrics-refresh dual writer, kept as a safe no-op
                   // — see buildPfmMetricsUpdate's docstring); non-FB keeps the
                   // unconditional un-freeze.
-                  ...buildPfmMetricsUpdate(account.platform, metrics, new Date()),
+                  ...buildPfmMetricsUpdate(
+                    account.platform,
+                    metrics,
+                    new Date(),
+                    isFrozen,
+                  ),
                 },
               });
               if (claim.count > 0) {
                 // View-history heartbeat — only when this claim actually
                 // wrote a positive view count (buildPfmMetricsUpdate's own
                 // zero-guard: a sparse item never touches viewCount, so
-                // there is no fresh value to snapshot here).
-                if (metrics.viewCount > 0) {
-                  await appendViewSnapshot(bestPhantomId, {
+                // there is no fresh value to snapshot here; nor does a frozen
+                // one, whose stored count is final).
+                if (metrics.viewCount > 0 && !isFrozen) {
+                  await appendViewSnapshot(bestPhantom.id, {
                     views: metrics.viewCount,
                     likes: metrics.likeCount,
                     comments: metrics.commentCount,
@@ -931,9 +1014,39 @@ export const postForMeProvider: PostingProvider = {
             shareCount: metrics.shareCount,
             savedCount: metrics.savedCount,
             postedAt,
-            // viewCount above came from this feed fetch's metrics — stamp the
-            // freshness watermark (CREATE always ingests provider view data).
-            viewsSyncedAt: new Date(),
+            // Freshness watermark — stamped ONLY when a POSITIVE view count
+            // actually arrived, matching the update branch's rule exactly.
+            //
+            // This used to stamp unconditionally, on the claim that "CREATE
+            // always ingests provider view data". It does not:
+            // `normalizeMetrics` ZERO-FILLS an absent counter, so a feed item
+            // carrying no `video_views`/`media_views` (Facebook) or no `views`
+            // (IG/YouTube) created a row reading `viewCount = 0` AND
+            // `viewsSyncedAt = now` — a fabricated zero wearing a
+            // freshly-synced badge. That is the exact shape the no-overwrite
+            // guard in `buildPfmMetricsUpdate` below exists to prevent, and it
+            // bites hardest on Facebook, whose only remaining metrics source is
+            // this feed sync (the Apify job that used to second-source it was
+            // deleted in #1381).
+            //
+            // `viewCount` still lands as 0 — the column is `Int @default(0)`
+            // with no null state, so there is nowhere else for it to go. But
+            // leaving the watermark NULL is what makes the absence VISIBLE:
+            // `viewCount = 0 AND viewsSyncedAt IS NULL` reads as "never had a
+            // real reading", distinguishable from a measured zero. Two live
+            // consumers were being told a lie by the old stamp — the brand
+            // payments roster shows this watermark as "views synced N ago"
+            // right before a human approves a payout, and
+            // lib/scrape/pfm-preferred.ts treats a stamped row as fresh and
+            // skips re-reading it.
+            ...(metrics.viewCount > 0 && !isFrozen
+              ? { viewsSyncedAt: new Date() }
+              : {}),
+            // A row first seen ALREADY past its window is born frozen: its
+            // provider view count is written verbatim on create (there is no
+            // stored value to protect and the column has no null state), but
+            // it is marked final so no later sync rewrites it.
+            viewsFrozen: isFrozen,
             // A post FIRST SEEN at high views is history, not a fresh
             // milestone crossing — seed the marker at its current tier (null
             // below 5k) so the congrats cron only emails FUTURE growth.
@@ -960,7 +1073,12 @@ export const postForMeProvider: PostingProvider = {
             // as a safe no-op — see buildPfmMetricsUpdate's docstring); non-FB
             // never had such a dual writer and keeps the unconditional
             // un-freeze.
-            ...buildPfmMetricsUpdate(account.platform, metrics, new Date()),
+            ...buildPfmMetricsUpdate(
+              account.platform,
+              metrics,
+              new Date(),
+              isFrozen,
+            ),
           },
         });
         // View-history heartbeat — uses the post-write row's stored counts
@@ -979,6 +1097,131 @@ export const postForMeProvider: PostingProvider = {
           err instanceof Error ? err.message : err,
         );
         errors++;
+      }
+    }
+
+    // ── Merge stranded phantoms onto native-id twins ──────────────────
+    // Promotion above only runs when the native id has NO row yet. Once a
+    // duplicate exists, every later sync took the upsert branch and left
+    // the phantom at 0 views forever. Remaining unconsumed phantoms are
+    // those duplicates: the twin (real id) survives, scheduledPostTargetId
+    // moves onto it, the phantom is deleted. Same rule as
+    // scripts/reconcile-phantom-duplicate-posts.ts, including the money
+    // guard — a phantom with ungated base pay pays real money at 0 views
+    // and a background sync must never remove that silently.
+    const remainingPhantoms = ripplePhantoms.filter(
+      (p) => !consumedPhantomIds.has(p.id),
+    );
+    if (remainingPhantoms.length > 0) {
+      type MergeCandidate = {
+        phantom: (typeof ripplePhantoms)[number];
+        twinId: string;
+        twinTargetId: string | null;
+      };
+      const mergeCandidates: MergeCandidate[] = [];
+      for (const phantom of remainingPhantoms) {
+        const phantomCap = normCaption(phantom.caption);
+        if (!phantomCap) continue;
+        let bestId: string | null = null;
+        let bestDiff = Infinity;
+        for (const item of feed) {
+          const canonical = pfmCanonicalPostId(
+            item,
+            account.platform,
+            account.platformUserId,
+          );
+          if (!canonical) continue;
+          if (normCaption(item.caption) !== phantomCap) continue;
+          const itemPostedAt = item.posted_at
+            ? new Date(item.posted_at)
+            : new Date();
+          const diff = Math.abs(
+            (phantom.postedAt?.getTime() ?? 0) - itemPostedAt.getTime(),
+          );
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            bestId = canonical;
+          }
+        }
+        if (!bestId || bestDiff > PROMOTE_WINDOW_MS) continue;
+        consumedPhantomIds.add(phantom.id);
+        const twin = await prisma.platformPost.findUnique({
+          where: {
+            connectedAccountId_platformPostId: {
+              connectedAccountId: account.id,
+              platformPostId: bestId,
+            },
+          },
+          select: { id: true, scheduledPostTargetId: true },
+        });
+        if (!twin || twin.id === phantom.id) continue;
+        mergeCandidates.push({
+          phantom,
+          twinId: twin.id,
+          twinTargetId: twin.scheduledPostTargetId,
+        });
+      }
+
+      const twinClaimCount = new Map<string, number>();
+      for (const c of mergeCandidates) {
+        twinClaimCount.set(c.twinId, (twinClaimCount.get(c.twinId) ?? 0) + 1);
+      }
+
+      for (const c of mergeCandidates) {
+        if ((twinClaimCount.get(c.twinId) ?? 0) > 1) continue;
+        const pay = {
+          stuckPayPerVideo:
+            c.phantom.paymentPerVideoSnapshot == null
+              ? null
+              : Number(c.phantom.paymentPerVideoSnapshot),
+          stuckBasePayMinViews: c.phantom.basePayMinViewsSnapshot ?? 0,
+          stuckManualOverride:
+            c.phantom.manualEarningsOverride == null
+              ? null
+              : Number(c.phantom.manualEarningsOverride),
+          stuckTargetId: c.phantom.scheduledPostTargetId ?? null,
+          twinTargetId: c.twinTargetId ?? null,
+        };
+        const skip = phantomMergeSkipReason(pay);
+        if (skip) {
+          if (skip === "phantom-is-paying") {
+            console.warn(
+              `[POST_FOR_ME sync] account=${account.id} skip phantom merge ` +
+                `phantom=${c.phantom.id} twin=${c.twinId} ` +
+                `reason=phantom-is-paying pays=$${phantomPayoutDollars(pay)}`,
+            );
+          }
+          continue;
+        }
+        try {
+          // Delete first so UNIQUE scheduledPostTargetId is free for the twin.
+          await prisma.$transaction(async (tx) => {
+            await tx.platformPost.delete({ where: { id: c.phantom.id } });
+            if (c.phantom.scheduledPostTargetId) {
+              await tx.platformPost.update({
+                where: { id: c.twinId },
+                data: {
+                  scheduledPostTargetId: c.phantom.scheduledPostTargetId,
+                },
+              });
+            }
+          });
+        } catch (err) {
+          // P2025 = phantom already gone; P2002 = twin already linked.
+          // Either way the native row was upserted above — do not fail the sync.
+          if (
+            !(
+              err instanceof Prisma.PrismaClientKnownRequestError &&
+              (err.code === "P2025" || err.code === "P2002")
+            )
+          ) {
+            console.error(
+              `[POST_FOR_ME sync] account=${account.id} phantom merge failed ` +
+                `phantom=${c.phantom.id} twin=${c.twinId}:`,
+              err instanceof Error ? err.message : err,
+            );
+          }
+        }
       }
     }
 
@@ -1301,11 +1544,28 @@ const MAX_FEED_PAGE_RETRY_WAIT_MS = 5_000;
 /** Fallback wait when PFM 429s/5xxs with no (or unparseable) `Retry-After`. */
 const DEFAULT_FEED_PAGE_RETRY_WAIT_MS = 1_000;
 
+/**
+ * One drained feed, plus EVERY canonical post id the drain saw.
+ *
+ * `seenPostIds` is deliberately a superset of `items`: it also carries the
+ * ids the incremental cutoff dropped. It is the answer to "does the feed
+ * know this id?", and phantom promotion needs that answer over the WHOLE
+ * feed — a candidate filtered out by the cutoff is still a joinable row and
+ * must never be promoted onto some other post's id.
+ */
+interface PfmFeedDrain {
+  items: PfmFeedItem[];
+  seenPostIds: Set<string>;
+}
+
 async function fetchSocialAccountFeed(
   providerAccountId: string,
+  platform: string,
+  platformUserId: string | null,
   incremental?: IncrementalSyncOptions,
-): Promise<PfmFeedItem[]> {
+): Promise<PfmFeedDrain> {
   const items: PfmFeedItem[] = [];
+  const seenPostIds = new Set<string>();
   let cursor: string | null = null;
   // PFM doesn't promise sort order on the feed endpoint (see comment on
   // findRecentSocialAccount), so we can't assume "new videos always land on
@@ -1392,12 +1652,20 @@ async function fetchSocialAccountFeed(
     const pageItems = res.data?.data ?? [];
 
     for (const item of pageItems) {
-      if (cutoffBoundary && item.platform_post_id && item.posted_at) {
+      // Record BEFORE the cutoff filter — see PfmFeedDrain.
+      const canonical = pfmCanonicalPostId(item, platform, platformUserId);
+      if (canonical) seenPostIds.add(canonical);
+      // Compare the CANONICAL id to knownPlatformPostIds. Stored Facebook
+      // rows are bare (normalizeFacebookPlatformPostId strips the page-id
+      // prefix); the feed item's platform_post_id is the raw composite
+      // `pageId_postId`. Using the raw value here meant no Facebook item
+      // ever matched the cutoff, so every FB row was upserted every sync.
+      if (cutoffBoundary && canonical && item.posted_at) {
         const postedAt = new Date(item.posted_at);
         if (
           shouldStopAtPost(
             postedAt,
-            item.platform_post_id,
+            canonical,
             knownIds,
             cutoffBoundary,
           )
@@ -1433,7 +1701,7 @@ async function fetchSocialAccountFeed(
     );
   }
 
-  return items;
+  return { items, seenPostIds };
 }
 
 /**
@@ -1523,6 +1791,12 @@ function normalizeMetrics(
  * this — the `create` branch below writes provider values verbatim,
  * including legitimate zeros, exactly as it always has.
  *
+ * A FROZEN post short-circuits all of the above: past the campaign's counting
+ * window the stored `viewCount` is final, so the payload writes `viewsFrozen:
+ * true` and NO view columns at all (no `viewCount`, no `viewsSyncedAt`, and
+ * never an un-freeze), while the non-pay-counted engagement counters keep
+ * refreshing. That mirrors lib/sync/instagram-sync.ts exactly.
+ *
  * `viewsFrozen` un-freezing (reset to `false`) stays FACEBOOK-ONLY, gated to
  * the same positive-view-write condition as `viewsSyncedAt`. That gate was
  * introduced because Facebook had a real DUAL WRITER: the Apify
@@ -1553,8 +1827,22 @@ function buildPfmMetricsUpdate(
     savedCount: number;
   },
   now: Date,
+  isFrozen: boolean,
 ): Prisma.PlatformPostUpdateManyMutationInput {
   const payload: Prisma.PlatformPostUpdateManyMutationInput = {};
+  if (isFrozen) {
+    // Past the counting window: the stored viewCount is FINAL. Write no
+    // viewCount, no viewsSyncedAt (a frozen pass ingests nothing, so it must
+    // not look freshly synced), and never un-freeze. Likes/comments/shares/
+    // saves keep refreshing — only VIEWS are pay-counted, and the direct
+    // syncs freeze exactly the same narrow set.
+    payload.viewsFrozen = true;
+    if (metrics.likeCount > 0) payload.likeCount = metrics.likeCount;
+    if (metrics.commentCount > 0) payload.commentCount = metrics.commentCount;
+    if (metrics.shareCount > 0) payload.shareCount = metrics.shareCount;
+    if (metrics.savedCount > 0) payload.savedCount = metrics.savedCount;
+    return payload;
+  }
   if (metrics.viewCount > 0) {
     payload.viewCount = metrics.viewCount;
     payload.viewsSyncedAt = now;

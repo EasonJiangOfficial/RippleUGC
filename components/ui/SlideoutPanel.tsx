@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { X } from "lucide-react";
+import { useFocusTrap } from "@/lib/use-focus-trap";
 
 interface SlideoutPanelProps {
   open: boolean;
@@ -30,6 +31,20 @@ interface SlideoutPanelProps {
    */
   layer?: SlideoutLayer;
 }
+
+/**
+ * How long the panel's slide-OUT takes, in ms.
+ *
+ * Exported because a consumer that conditionally MOUNTS its slideout
+ * (`{open && <Panel/>}`) destroys this component — and its `AnimatePresence`
+ * — before the exit can play, so the panel vanishes instead of sliding back
+ * to the edge. Such a consumer must keep the child mounted for at least this
+ * long after flipping `open` to false; see `app/posts/create/page.tsx`.
+ *
+ * The exit is a fixed-duration tween rather than the enter's spring for that
+ * reason too: a spring has no single "done" moment to hand a caller.
+ */
+export const SLIDEOUT_EXIT_MS = 220;
 
 /** Backdrop + panel z-index classes for one stacking layer. */
 export interface SlideoutLayer {
@@ -108,6 +123,22 @@ export function SlideoutPanel({
     setPortalTarget(document.body);
   }, []);
 
+  // Focus containment. The note below used to say a trap was "separate,
+  // larger work and intentionally out of scope" — it is now lib/use-focus-trap
+  // and shared with components/ui/Modal.tsx, so `aria-modal="true"` is honest
+  // and Tab actually enters the panel. Escape closes, matching Modal.
+  const panelRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(panelRef, open);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
   // Body scroll-lock while open — ref-counted (see acquireBodyScrollLock
   // above) so nested/simultaneous panels don't unlock each other early.
   useEffect(() => {
@@ -131,29 +162,22 @@ export function SlideoutPanel({
           />
 
           {/* Panel */}
-          {/*
-            NOTE on `role="dialog"` without `aria-modal="true"`: `aria-modal`
-            tells assistive tech to hide (from its accessibility tree) every
-            node outside this one — that's only honest if focus is actually
-            moved inside and trapped there. This component does neither: on
-            open, focus stays on whatever trigger opened it, and Tab walks the
-            underlying page's tabbable elements right along with the panel's,
-            landing on controls behind the backdrop. Shipping `aria-modal`
-            here previously told AT users a subset of nodes don't exist while
-            leaving focus parked on exactly those nodes. `role="dialog"` +
-            `aria-label` are kept — a real, strict improvement (the panel is
-            at least named and identifiable as a dialog) — but a focus trap +
-            initial-focus move + Escape handling is separate, larger work and
-            intentionally out of scope here; add `aria-modal="true"` back
-            ONLY alongside that.
-          */}
           <motion.div
+            ref={panelRef}
             role="dialog"
+            aria-modal="true"
             aria-label={title}
             className={`fixed inset-y-0 right-0 ${layer.panel} w-full ${width} flex flex-col bg-white/95 dark:bg-[var(--background)] backdrop-blur-xl border-l border-themed`}
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
-            exit={{ x: "100%" }}
+            exit={{
+              x: "100%",
+              transition: {
+                type: "tween",
+                duration: SLIDEOUT_EXIT_MS / 1000,
+                ease: "easeIn",
+              },
+            }}
             transition={{ type: "spring", damping: 30, stiffness: 300 }}
           >
             {/* Header */}

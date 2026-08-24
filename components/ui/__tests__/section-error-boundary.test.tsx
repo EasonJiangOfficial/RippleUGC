@@ -73,7 +73,7 @@ describe("SectionErrorBoundary", () => {
     );
     const panel = screen.getByTestId("section-error-planner");
     expect(panel).toHaveTextContent("We couldn't show your planner.");
-    expect(panel).toHaveTextContent("your posts and campaigns are safe");
+    expect(panel).toHaveTextContent("your posts and UGC deals are safe");
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
     // Announced, so a screen-reader user is not left on a silently blank panel.
     expect(panel).toHaveAttribute("role", "alert");

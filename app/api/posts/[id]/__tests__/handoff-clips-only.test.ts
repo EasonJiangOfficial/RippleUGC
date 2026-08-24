@@ -15,8 +15,9 @@
  * and nothing else makes them agree.
  *
  * Clips-only is not an edge case: it is the ENTIRE Plan flow. That path has no
- * video step by design (`PLAN_TAIL` has `reference` + `clips` where `POST_TAIL`
- * has `video`), so every Plan-flow hand-off arrives with no `videoId`.
+ * video step by design (`PLAN_TAIL` has `clips` where `POST_TAIL` has `video`;
+ * both carry `reference`), so every Plan-flow hand-off arrives with no
+ * `videoId`.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";

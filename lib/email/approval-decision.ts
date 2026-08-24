@@ -94,7 +94,7 @@ function detailsBlock(content: ApprovalDecisionEmailContent): string {
   const rows: string[] = [];
   if (content.campaignName) {
     rows.push(
-      `<tr><td style="padding:4px 0;color:${EMAIL_BRAND.faint};font-size:13px;width:90px;">Campaign</td><td style="padding:4px 0;color:${EMAIL_BRAND.ink};font-size:13px;font-weight:500;">${esc(content.campaignName)}</td></tr>`,
+      `<tr><td style="padding:4px 0;color:${EMAIL_BRAND.faint};font-size:13px;width:90px;">UGC Deal</td><td style="padding:4px 0;color:${EMAIL_BRAND.ink};font-size:13px;font-weight:500;">${esc(content.campaignName)}</td></tr>`,
     );
   }
   const caption = captionFirstLine(content.caption);

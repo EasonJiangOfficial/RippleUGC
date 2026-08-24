@@ -39,6 +39,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { platformPostKey } from "@/lib/platform-post-identity";
 import {
   effectivePlan,
   EFFECTIVE_PLAN_SELECT,
@@ -208,6 +209,20 @@ export async function GET(_req: NextRequest) {
   // materialized account-id snapshot (a check/use race). Null off-impersonation.
   let accountCampaignWhere: Prisma.ConnectedAccountWhereInput | null = null;
   let admitPersonal = false;
+  /**
+   * How many of the acting user's campaigns this View-as session is NOT allowed
+   * to see — i.e. campaigns owned by ANOTHER organisation, the single exclusion
+   * the owner permits ("org when impersonating should see everything thats the
+   * same except for other communities for brand sponsored campaigns",
+   * 2026-08-24).
+   *
+   * DISCLOSED, never silently subtracted. An "Earnings $850" tile that quietly
+   * means "$850 of a real $7,805, the rest belongs to campaigns you may not
+   * see" is a lie by omission, and it is the number a human reads before
+   * approving a payout. The client renders this as "N campaigns hidden".
+   * Always 0 for a normal self-session, which sees all of its own campaigns.
+   */
+  let hiddenCampaignCount = 0;
   if (impersonating) {
     const allCampaigns = await prisma.campaign.findMany({
       where: { userId: userId! },
@@ -215,6 +230,8 @@ export async function GET(_req: NextRequest) {
     });
     const owned = await filterSessionControlledCampaigns(scopeOrgId!, allCampaigns);
     scopedCampaignIdSet = new Set(owned.map((c) => c.id));
+    // Both sets are already in hand — the disclosure costs no extra query.
+    hiddenCampaignCount = allCampaigns.length - owned.length;
     // Owned standalone-master ids the acting user references — derivable straight
     // from `owned` (a brandId-null owned campaign is admissible ONLY because its
     // master is owned by scopeOrgId), so no extra query. Feeds the relation
@@ -472,7 +489,14 @@ export async function GET(_req: NextRequest) {
         // Impersonation scope: only groups touching an in-scope account (no-op self).
         where: { userId: userId!, ...scopedUnifiedLinksWhere },
       }),
-      prisma.platformPost.count({
+      // NOT a `count()`. The same social account connected through both
+      // Outstand and Post for Me syncs the SAME media twice (production: 247
+      // Instagram pairs) and nothing here filters on
+      // `ConnectedAccount.provider`, so a row count reads one video as two.
+      // Selecting the identity column and counting DISTINCT posts is the only
+      // honest count. Ungrouped rows only, so this stays a narrow read.
+      // See lib/platform-post-identity.ts.
+      prisma.platformPost.findMany({
         where: {
           connectedAccount: {
             userId: userId!,
@@ -483,6 +507,7 @@ export async function GET(_req: NextRequest) {
           // Analytics window (ungrouped unique-video lane) — `{}` all-time.
           ...postedAtWindow,
         },
+        select: { platform: true, platformPostId: true },
       }),
     ]),
 
@@ -692,8 +717,11 @@ export async function GET(_req: NextRequest) {
     viewsMap[row.platform] = row._sum.viewCount ?? 0;
   }
 
-  // Unique video count: grouped videos (UnifiedVideo) + ungrouped platform posts
-  const [groupedVideoCount, ungroupedPostCount] = uniqueVideoCounts;
+  // Unique video count: grouped videos (UnifiedVideo) + ungrouped platform
+  // posts, the ungrouped side counted by DISTINCT platform post id so a post
+  // synced under two providers is one video, not two.
+  const [groupedVideoCount, ungroupedPosts] = uniqueVideoCounts;
+  const ungroupedPostCount = new Set(ungroupedPosts.map(platformPostKey)).size;
   const uniqueVideoCount = groupedVideoCount + ungroupedPostCount;
 
   // Build thumbnail URLs for recent posts (same as campaign route).
@@ -742,6 +770,15 @@ export async function GET(_req: NextRequest) {
     totalComments: platformPostStats._sum.commentCount ?? 0,
     platformPostCount: uniqueVideoCount, // unique videos, not per-platform duplicates
     totalEarnings,
+    // Number of the creator's campaigns withheld from every figure above
+    // because another organisation owns them. 0 for a normal self-session.
+    hiddenCampaignCount,
+    // The bound org's campaignless answer, so the client can state the RIGHT
+    // shortfall. A BRAND View-as also withholds the creator's campaignless
+    // posts, which `hiddenCampaignCount` cannot count (they belong to no
+    // campaign), so a brand session must disclose even at 0. Undefined off
+    // impersonation — no scope, nothing withheld, nothing claimed.
+    scopeAdmitsPersonalRows: impersonating ? admitPersonal : undefined,
     // Video pay is `totalEarnings`; this is the retainer owed PER PAY CYCLE,
     // summed across the creator's retainer campaigns. 0 = no retainer lane.
     retainerPerCycle,

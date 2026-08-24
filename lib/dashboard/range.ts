@@ -173,13 +173,30 @@ export function viaRippleLabel(range: DashboardRangeKey): string {
 
 /**
  * Human span text for the ported analytics bands' "Earnings over time" card
- * (`CreatorAnalyticsBands.tsx`), which used to hardcode "last 30 days"
- * regardless of the selected range. Mirrors `resolveDashboardWindow`'s own
- * preset semantics (trailing windows ending at now) — "all" is deliberately
- * NOT "all time": that selection sends no window param at all (the analytics-
- * bands endpoint's existing 30d default), so the label stays "last 30 days"
- * too, keeping the all-time/default view byte-identical to before this range
- * was wired up.
+ * (`CreatorAnalyticsBands.tsx`). Mirrors `resolveDashboardWindow`'s own preset
+ * semantics (trailing windows ending at now).
+ *
+ * Every string here is consumed in TWO templates and must be grammatical in
+ * both: the card subtitle `Accrued per day · ${span}` and the empty-state copy
+ * `No views in the ${span}` (`lib/community/chart-empty-copy.ts`) — which is
+ * why "all" reads "all-time range" and not the bare "all time".
+ *
+ * `all` used to return "last 30 days", matching a client that sent a hardcoded
+ * `window=30d` for the All-time selection. Both halves of that lie are gone:
+ * the client now sends `window=all` and the endpoint resolves a real
+ * no-lower-bound window (see `app/api/dashboard/analytics-bands/route.ts`).
+ *
+ * `default` is deliberately NOT folded in with `all`: an unrecognised key is
+ * an unknown span, so it claims no duration at all rather than asserting a
+ * window nobody asked for.
+ *
+ * ⚠️ GRAMMAR IS NOT THE WHOLE CONTRACT. "all-time range" slots into both
+ * templates, but a span is also used to tell a creator to WIDEN the dates, and
+ * for `all` there is nothing wider — which is how the view-distribution card
+ * came to tell a creator with zero posts "It needs at least one post in the
+ * all-time range". Callers that give date advice must branch on
+ * {@link rangeIsAllTime} rather than reading the label; `chartEmptyCopy`'s
+ * `allTime` input is that branch, made once for the whole copy family.
  */
 export function earningsSpanLabel(range: DashboardRangeKey): string {
   switch (range) {
@@ -194,7 +211,16 @@ export function earningsSpanLabel(range: DashboardRangeKey): string {
     case "custom":
       return "custom range";
     case "all":
+      return "all-time range";
     default:
-      return "last 30 days";
+      return "selected range";
   }
+}
+
+/**
+ * True when the selected range has NO lower bound, so no wider range exists.
+ * The one fact `earningsSpanLabel`'s string cannot carry — see its doc.
+ */
+export function rangeIsAllTime(range: DashboardRangeKey): boolean {
+  return range === "all";
 }

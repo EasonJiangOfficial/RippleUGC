@@ -115,6 +115,9 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Post I have the video/ }).click();
+      // The count screen (owner, 2026-08-20: "there should be a single video
+      // or batch video option"). Every capture below is the SINGLE flow.
+      await page.getByRole("button", { name: /^Just one/ }).click();
       await page.waitForTimeout(300);
     },
   },
@@ -125,6 +128,9 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      // The count screen (owner, 2026-08-20: "there should be a single video
+      // or batch video option"). Every capture below is the SINGLE flow.
+      await page.getByRole("button", { name: /^Just one/ }).click();
       await page.waitForTimeout(250);
       await page.getByRole("radio", { name: /Glow Skincare/ }).click();
       await page.waitForTimeout(250);
@@ -137,6 +143,9 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Post I have the video/ }).click();
+      // The count screen (owner, 2026-08-20: "there should be a single video
+      // or batch video option"). Every capture below is the SINGLE flow.
+      await page.getByRole("button", { name: /^Just one/ }).click();
       await page.waitForTimeout(250);
       await page.getByRole("radio", { name: /Glow Skincare/ }).click();
       await page.getByRole("button", { name: "Continue" }).click();
@@ -152,6 +161,9 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      // The count screen (owner, 2026-08-20: "there should be a single video
+      // or batch video option"). Every capture below is the SINGLE flow.
+      await page.getByRole("button", { name: /^Just one/ }).click();
       await page.waitForTimeout(250);
       await page.getByRole("radio", { name: /Glow Skincare/ }).click();
       for (let i = 0; i < 2; i++) {
@@ -172,6 +184,9 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Post I have the video/ }).click();
+      // The count screen (owner, 2026-08-20: "there should be a single video
+      // or batch video option"). Every capture below is the SINGLE flow.
+      await page.getByRole("button", { name: /^Just one/ }).click();
       await page.waitForTimeout(300);
     },
   },
@@ -183,6 +198,9 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      // The count screen (owner, 2026-08-20: "there should be a single video
+      // or batch video option"). Every capture below is the SINGLE flow.
+      await page.getByRole("button", { name: /^Just one/ }).click();
       await page.waitForTimeout(250);
       for (let i = 0; i < 2; i++) {
         await page.getByRole("button", { name: "Continue" }).click();
@@ -199,6 +217,9 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Post I have the video/ }).click();
+      // The count screen (owner, 2026-08-20: "there should be a single video
+      // or batch video option"). Every capture below is the SINGLE flow.
+      await page.getByRole("button", { name: /^Just one/ }).click();
       await page.waitForTimeout(250);
       // The campaign is step ① now, so the ACCOUNT LIST on this screen is
       // already scoped by the time it renders — there is no picker left here.
@@ -228,6 +249,9 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Post I have the video/ }).click();
+      // The count screen (owner, 2026-08-20: "there should be a single video
+      // or batch video option"). Every capture below is the SINGLE flow.
+      await page.getByRole("button", { name: /^Just one/ }).click();
       await page.waitForTimeout(250);
       await page.getByRole("radio", { name: /Glow Skincare/ }).click();
       await page.getByRole("button", { name: "Continue" }).click();
@@ -257,6 +281,9 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      // The count screen (owner, 2026-08-20: "there should be a single video
+      // or batch video option"). Every capture below is the SINGLE flow.
+      await page.getByRole("button", { name: /^Just one/ }).click();
       await page.waitForTimeout(250);
       await page.getByRole("radio", { name: /Glow Skincare/ }).click();
       await page.getByRole("button", { name: "Continue" }).click();
@@ -271,6 +298,9 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      // The count screen (owner, 2026-08-20: "there should be a single video
+      // or batch video option"). Every capture below is the SINGLE flow.
+      await page.getByRole("button", { name: /^Just one/ }).click();
       await page.waitForTimeout(250);
       // Two campaigns in the fixture, so step ① starts unanswered and blocks —
       // the real behaviour, and worth driving rather than fixturing around.
@@ -285,6 +315,179 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(150);
       await page.getByRole("button", { name: "Continue" }).click();
       await page.waitForTimeout(300);
+    },
+  },
+  // ═══ One or many (owner, 2026-08-20) ═══════════════════════════════════
+  // *"when I hit post or plan there should be a single video or batch video
+  // option just like v2"*. The count screen on BOTH paths, then the batch
+  // screen each answer opens. `world=oneCampaign` so the campaign step is
+  // dropped and the batch surface is one click away rather than three.
+  {
+    slug: "auto-poster-count-post",
+    path: "/review/harness/auto-poster?world=oneCampaign",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Post I have the video/ }).click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // The Plan count screen also carries the no-editor line: the batch still
+    // works, it just stops at the planner, and that is said out loud rather
+    // than discovered at the end.
+    slug: "auto-poster-count-plan",
+    path: "/review/harness/auto-poster?world=oneCampaign",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // The organiser, EMPTY. Its two empty states are different sentences and
+    // both are on screen: the tray is absent until something is dropped, and
+    // the board says how to start.
+    slug: "auto-poster-batch-organise-empty",
+    path: "/review/harness/auto-poster?world=oneCampaign",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      await page.getByRole("button", { name: /^Many at once/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByRole("button", { name: "Continue" }).click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // …and SORTED: four files across two videos, one still in the pile. The
+    // leftover line and the per-video counts are the state worth evidence of.
+    slug: "auto-poster-batch-organise-assigned",
+    path: "/review/harness/auto-poster?world=oneCampaign",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      await page.getByRole("button", { name: /^Many at once/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByRole("button", { name: "Continue" }).click();
+      await page.waitForTimeout(300);
+      await page.setInputFiles('[data-testid="batch-organise-input"]', [
+        { name: "hook-take-1.webm", mimeType: "video/webm", buffer: TINY_WEBM },
+        { name: "b-roll-shelf.webm", mimeType: "video/webm", buffer: TINY_WEBM },
+        { name: "voiceover.webm", mimeType: "audio/webm", buffer: TINY_WEBM },
+        { name: "product-still.png", mimeType: "image/png", buffer: TINY_WEBM },
+      ]);
+      await page.waitForTimeout(300);
+      await page.getByTestId("batch-organise-new-video").click();
+      await page.getByTestId("batch-organise-new-video").click();
+      await page.waitForTimeout(200);
+      await page
+        .getByTestId("batch-assign-staged-1")
+        .selectOption({ label: "Video 1" });
+      await page
+        .getByTestId("batch-assign-staged-2")
+        .selectOption({ label: "Video 1" });
+      await page
+        .getByTestId("batch-assign-staged-3")
+        .selectOption({ label: "Video 2" });
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // ⛳ A REFUSED BATCH, WITH ITS ONE REASON. An empty video on the board is
+    // refused as a WHOLE-batch problem by lib/planner/batch-handoff.ts, in one
+    // sentence, with Continue disabled and nothing created.
+    slug: "auto-poster-batch-refused",
+    path: "/review/harness/auto-poster?world=oneCampaign",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      await page.getByRole("button", { name: /^Many at once/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByRole("button", { name: "Continue" }).click();
+      await page.waitForTimeout(300);
+      await page.setInputFiles('[data-testid="batch-organise-input"]', [
+        { name: "hook-take-1.webm", mimeType: "video/webm", buffer: TINY_WEBM },
+      ]);
+      await page.waitForTimeout(250);
+      await page.getByTestId("batch-organise-new-video").click();
+      await page.getByTestId("batch-organise-new-video").click();
+      await page.waitForTimeout(200);
+      await page
+        .getByTestId("batch-assign-staged-1")
+        .selectOption({ label: "Video 1" });
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // The POST batch: finished videos, one post each, with the time every one
+    // of them lands on shown on its own row.
+    slug: "auto-poster-batch-queue",
+    path: "/review/harness/auto-poster?world=oneCampaign",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Post I have the video/ }).click();
+      await page.getByRole("button", { name: /^Many at once/ }).click();
+      await page.waitForTimeout(250);
+      await page.setInputFiles('[data-testid="batch-video-input"]', [
+        { name: "monday-grwm.webm", mimeType: "video/webm", buffer: TINY_WEBM },
+        { name: "tuesday-haul.webm", mimeType: "video/webm", buffer: TINY_WEBM },
+        { name: "friday-review.webm", mimeType: "video/webm", buffer: TINY_WEBM },
+      ]);
+      await page.waitForTimeout(900);
+    },
+  },
+  {
+    // The POST batch's schedule step: one start time and ONE gap, with the
+    // span it produces spelled out. Ten date pickers is the long form this
+    // composer exists to replace.
+    slug: "auto-poster-batch-schedule",
+    path: "/review/harness/auto-poster?world=oneCampaign",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Post I have the video/ }).click();
+      await page.getByRole("button", { name: /^Many at once/ }).click();
+      await page.waitForTimeout(250);
+      await page.setInputFiles('[data-testid="batch-video-input"]', [
+        { name: "monday-grwm.webm", mimeType: "video/webm", buffer: TINY_WEBM },
+        { name: "tuesday-haul.webm", mimeType: "video/webm", buffer: TINY_WEBM },
+      ]);
+      await page.waitForTimeout(900);
+      for (let i = 0; i < 2; i++) {
+        await page.getByRole("button", { name: "Continue" }).click();
+        await page.waitForTimeout(250);
+      }
+      await page.getByRole("button", { name: /@sunnyhaul/ }).click();
+      await page.waitForTimeout(200);
+      await page.getByRole("button", { name: "Continue" }).click();
+      await page.waitForTimeout(400);
+    },
+  },
+  {
+    // ⛳ THE RESULTS SCREEN — one line per video. A batch that reports "done"
+    // or a single red toast has thrown away the only thing the creator needs
+    // to know: WHICH of the ten landed.
+    slug: "auto-poster-batch-results",
+    path: "/review/harness/auto-poster?world=oneCampaign",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Post I have the video/ }).click();
+      await page.getByRole("button", { name: /^Many at once/ }).click();
+      await page.waitForTimeout(250);
+      await page.setInputFiles('[data-testid="batch-video-input"]', [
+        { name: "monday-grwm.webm", mimeType: "video/webm", buffer: TINY_WEBM },
+        { name: "tuesday-haul.webm", mimeType: "video/webm", buffer: TINY_WEBM },
+      ]);
+      await page.waitForTimeout(900);
+      for (let i = 0; i < 2; i++) {
+        await page.getByRole("button", { name: "Continue" }).click();
+        await page.waitForTimeout(250);
+      }
+      await page.getByRole("button", { name: /@sunnyhaul/ }).click();
+      await page.waitForTimeout(200);
+      await page.getByRole("button", { name: "Continue" }).click();
+      await page.waitForTimeout(300);
+      await page.getByRole("button", { name: /Schedule 2 videos/ }).click();
+      await page.waitForTimeout(900);
     },
   },
   {
@@ -391,7 +594,7 @@ const SURFACES: Surface[] = [
     path: "/review/harness/auto-poster",
     settleMs: 700,
     action: async (page) => {
-      await page.getByRole("tab", { name: "Campaigns" }).click();
+      await page.getByRole("tab", { name: "UGC Deals" }).click();
       await page.waitForTimeout(1500);
     },
   },
@@ -498,6 +701,27 @@ const SURFACES: Surface[] = [
   {
     slug: "account-reconnect-banner",
     path: "/review/harness/account-reconnect-banner",
+  },
+  // ── Outstand retired (2026-08-20) ────────────────────────────────────────
+  // Both halves of the proof. `settleMs` covers the banner's own
+  // /api/accounts fetch → setState → first paint; `networkidle` cannot see it
+  // because the fetch is stubbed client-side and never hits the network.
+  // The ABSENT surface matters as much as the PRESENT one: retiring a
+  // provider must not start showing a notice to creators who never used it.
+  {
+    slug: "outstand-reconnect-banner",
+    path: "/review/harness/outstand-reconnect-banner",
+    settleMs: 500,
+  },
+  {
+    slug: "outstand-reconnect-banner-absent",
+    path: "/review/harness/outstand-reconnect-banner-absent",
+    settleMs: 500,
+  },
+  {
+    slug: "outstand-accounts-card",
+    path: "/review/harness/outstand-accounts-card",
+    settleMs: 800,
   },
   // "Trending Now" after the popular-creators-only ruling. `settleMs` covers
   // the section's own fetch → setState → first paint.
@@ -765,6 +989,16 @@ const SURFACES: Surface[] = [
   },
   // Planner phase pills — the six-state style map, on both bases, both themes.
   // Real import of PHASE_PILL_STYLES, so it cannot drift from what ships.
+  // ═══ System Health tab badge — the four states an operator must tell apart ═══
+  // A REAL import of AdminNav. The badge previously had two states (red for an
+  // open CRITICAL/ERROR, muted for everything else), so a WARN was invisible —
+  // an 18-day stale yt-dlp pin and 422 dead-Instagram occurrences both reached
+  // nobody. The amber middle rung has to be distinguishable from BOTH the muted
+  // and the red one, in light and dark.
+  {
+    slug: "admin-nav-badge",
+    path: "/review/harness/admin-nav-badge",
+  },
   {
     slug: "phase-pills",
     path: "/review/harness/phase-pills",
@@ -983,6 +1217,43 @@ const SURFACES: Surface[] = [
     slug: "ask-panel-general-fallback",
     path: "/review/harness/ask-panel-general-fallback",
     settleMs: 500,
+  },
+  // ── Ask proposes planner rows ─────────────────────────────────────────────
+  // Eight states on one page — the add card's five plus the removal card's
+  // three — nearly all of which only exist as a server RESPONSE (see
+  // AskProposalHarness.tsx). The confirmed and partially-failed states are
+  // produced by pressing the real buttons, never by hand-feeding a fixture.
+  {
+    slug: "ask-proposal-card",
+    path: "/review/harness/ask-proposal",
+    settleMs: 400,
+    action: async (page) => {
+      await page
+        .locator('[data-testid="proposal-confirm-target"] button')
+        .click();
+      await page
+        .locator("text=/Added 3 rows to your planner/i")
+        .first()
+        .waitFor({ timeout: 5000 });
+      // The removal card's PARTIAL result, produced the same way: press the
+      // real button against a door that answers 409 for one of the three rows.
+      await page
+        .locator('[data-testid="removal-confirm-target"] button')
+        .click();
+      await page
+        .locator("text=/being published right now/i")
+        .first()
+        .waitFor({ timeout: 5000 });
+    },
+  },
+  // ── Link-only Ask (owner report 2026-08-20) ───────────────────────────────
+  // A pasted link plus "give me the transcript" now skips corpus retrieval.
+  // Both halves of that change are COPY — the wait bubble and the Sources
+  // strip — so they are captured beside the comparative ask, which must be
+  // visibly unchanged.
+  {
+    slug: "ask-link-only",
+    path: "/review/harness/ask-link-only",
   },
 
   // ── Org Resources library + picker (#1165/#1166) ─────────────────────────
@@ -1309,7 +1580,7 @@ const SURFACES: Surface[] = [
     // The locked reason ("Locked — Open your planner to unlock") only paints
     // on screen via the toast Sidebar fires on click of a locked item — the
     // title-attribute tooltip and sr-only span are both invisible in a
-    // screenshot. Driven through a real click on the real "Analytics" link.
+    // screenshot. Driven through a real click on the real "Dashboard" nav link.
     slug: "onboarding-plan-step-locked-nav-reason",
     path: "/review/harness/onboarding-plan-step-locked-nav",
     settleMs: 400,
@@ -1318,7 +1589,7 @@ const SURFACES: Surface[] = [
       // disabled state; it stays a clickable <a> with an onClick that
       // preventDefault()s and fires the toast), which Playwright's
       // actionability check otherwise refuses to click.
-      await page.getByRole("link", { name: /Analytics/i }).click({ force: true });
+      await page.getByRole("link", { name: /Dashboard/i }).first().click({ force: true });
       await page.waitForTimeout(300);
     },
   },
@@ -1473,7 +1744,7 @@ const SURFACES: Surface[] = [
     path: "/review/harness/inspiration-picker-preview?case=no-campaign",
     settleMs: 600,
     action: async (page) => {
-      await page.getByRole("tab", { name: "This campaign" }).click();
+      await page.getByRole("tab", { name: "This UGC deal" }).click();
       await page.waitForTimeout(400);
     },
   },
@@ -1494,7 +1765,7 @@ const SURFACES: Surface[] = [
     path: "/review/harness/inspiration-picker-preview?case=no-campaign",
     settleMs: 600,
     action: async (page) => {
-      await page.getByRole("tab", { name: "This campaign" }).click();
+      await page.getByRole("tab", { name: "This UGC deal" }).click();
       await page.waitForTimeout(300);
       await page
         .getByTestId("picker-notice-campaign")
@@ -1841,7 +2112,133 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(300);
     },
   },
+  // ═══ Batch plan — the composer panel (prod/batch-plan-ui) ══════════════
+  // The REAL `BatchPlanPanel` behind stubbed `BatchRunDeps`, driven through
+  // its own controls. The states that matter here are the ones a single happy
+  // screenshot would hide: fifty staged rows (is it a usable list or a wall?),
+  // the whole-batch refusal (ONE sentence, never fifty), a run in flight, and
+  // a finished run with a retry.
+  {
+    slug: "batch-plan-source-empty",
+    path: "/review/harness/batch-plan-panel",
+    settleMs: 400,
+  },
+  {
+    slug: "batch-plan-source-staged",
+    path: "/review/harness/batch-plan-panel",
+    settleMs: 400,
+    action: (page) => stageBatchClips(page, 5),
+  },
+  {
+    // ⛳ FIFTY ROWS. The bound itself, so "is this usable or is it a wall?" is
+    // a thing that can be looked at rather than assumed.
+    slug: "batch-plan-source-at-limit",
+    path: "/review/harness/batch-plan-panel",
+    settleMs: 400,
+    action: (page) => stageBatchClips(page, 50),
+  },
+  {
+    // ⛳ 51 — ONE sentence for the whole batch, and a dead Continue, BEFORE a
+    // single byte moves. Never fifty-one errors.
+    slug: "batch-plan-refused-too-many",
+    path: "/review/harness/batch-plan-panel",
+    settleMs: 400,
+    action: (page) => stageBatchClips(page, 51),
+  },
+  {
+    // The other refusal: a creator with two posts left staging five. Same
+    // shape, different reason, and the reason carries the shortfall.
+    slug: "batch-plan-refused-day-cap",
+    path: "/review/harness/batch-plan-panel?gate=capped",
+    settleMs: 400,
+    action: (page) => stageBatchClips(page, 5),
+  },
+  {
+    slug: "batch-plan-review-times",
+    path: "/review/harness/batch-plan-panel",
+    settleMs: 400,
+    action: async (page) => {
+      await stageBatchClips(page, 6);
+      await page.getByTestId("batch-plan-continue").click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // Mid-run. The stub ticks an upload to 40% and then HANGS, so the frame
+    // holds still: a progress screenshot of a race is not evidence.
+    slug: "batch-plan-running",
+    path: "/review/harness/batch-plan-panel?run=slow",
+    settleMs: 400,
+    action: async (page) => {
+      await stageBatchClips(page, 6);
+      await page.getByTestId("batch-plan-continue").click();
+      await page.waitForTimeout(250);
+      await page.getByTestId("batch-plan-run").click();
+      await page.waitForTimeout(900);
+    },
+  },
+  {
+    // A finished run where the plan request was refused: every item failed
+    // retryably, so the retry button is offered and says how many.
+    slug: "batch-plan-done-retry",
+    path: "/review/harness/batch-plan-panel?run=fail",
+    settleMs: 400,
+    action: async (page) => {
+      await stageBatchClips(page, 6);
+      await page.getByTestId("batch-plan-continue").click();
+      await page.waitForTimeout(250);
+      await page.getByTestId("batch-plan-run").click();
+      await page.getByTestId("batch-plan-retry").waitFor({ timeout: 10_000 });
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // ⛳ FIVE LANDED, ONE DID NOT. A partial success that reads as a failure
+    // is the other half of "never fifty errors", and it is the state a single
+    // green or single red screenshot would hide.
+    slug: "batch-plan-partial-success",
+    path: "/review/harness/batch-plan-panel?run=partial",
+    settleMs: 400,
+    action: async (page) => {
+      await stageBatchClips(page, 6);
+      await page.getByTestId("batch-plan-continue").click();
+      await page.waitForTimeout(250);
+      await page.getByTestId("batch-plan-run").click();
+      await page.getByTestId("batch-plan-summary").waitFor({ timeout: 10_000 });
+      await page.waitForTimeout(700);
+    },
+  },
+  {
+    // The entry itself: the third card on the Plan count screen, in situ.
+    slug: "batch-plan-entry-card",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      await page.waitForTimeout(300);
+    },
+  },
 ];
+
+/**
+ * Stage `count` clips through the batch panel's REAL file input.
+ *
+ * One `setInputFiles` call, because that is what a real multi-select is — and
+ * because the panel's `addFiles` snapshots the live `FileList` before the
+ * input is reset, which is exactly the code fifty separate calls would not
+ * exercise.
+ */
+async function stageBatchClips(page: Page, count: number): Promise<void> {
+  await page.setInputFiles(
+    '[data-testid="batch-plan-file-input"]',
+    Array.from({ length: count }, (_, i) => ({
+      name: `clip-${String(i + 1).padStart(2, "0")}.webm`,
+      mimeType: "video/webm",
+      buffer: TINY_WEBM,
+    })),
+  );
+  await page.waitForTimeout(400);
+}
 
 /**
  * Optional slug filter: `npx tsx e2e/visual/capture.ts alert-groups` captures

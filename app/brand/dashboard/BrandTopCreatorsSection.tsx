@@ -53,6 +53,7 @@ import {
   fmtCompact,
   PLATFORM_LABELS,
 } from "@/app/community/dashboard/charts/chart-kit";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 /**
  * Fetch one page of top creators. The PARENT owns the network call (it knows
@@ -173,7 +174,7 @@ export function BrandTopCreators({ fetchTopCreators }: BrandTopCreatorsProps) {
   const subtitle =
     total != null
       ? `Ranked by views · ${total} total`
-      : "Ranked by views on your campaign";
+      : "Ranked by views on your UGC deal";
 
   // Pager bounds — same convention as Top Videos / Latest Posts: "Prev" steps
   // back one fixed-size page; "Next" follows the server cursor; the indicator
@@ -349,7 +350,11 @@ function accountChipParts(platform: TopCreatorAccount["platform"]): {
   if (platform === "FACEBOOK") {
     return { Icon: FacebookIcon, tint: "text-[var(--chart-facebook)]" };
   }
-  return { Icon: YouTubeIcon, tint: "text-red-600 dark:text-red-400" };
+  // YouTube red is a PLATFORM identity, not a failure — --chart-youtube is
+  // the token for it, exactly as --chart-facebook is for the branch above.
+  // (Was `text-red-600 dark:text-red-400`, which read as an error tone and
+  // never flipped from a token.)
+  return { Icon: YouTubeIcon, tint: "text-[var(--chart-youtube)]" };
 }
 
 /**
@@ -417,19 +422,12 @@ function TopCreatorRankedRow({
       </span>
 
       {/* Avatar. */}
-      {creator.image ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={creator.image}
-          alt={creator.name ?? "Creator"}
-          loading="lazy"
-          className="h-9 w-9 shrink-0 rounded-full object-cover"
-        />
-      ) : (
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full surface-secondary text-xs font-bold text-themed-muted">
-          {(creator.name ?? "?")[0]?.toUpperCase()}
-        </div>
-      )}
+      <UserAvatar
+        image={creator.image}
+        name={creator.name}
+        alt={creator.name ?? "Creator"}
+        className="h-9 w-9 shrink-0 rounded-full"
+      />
 
       {/* Identity: name · email · platform-handle chips. */}
       <div className="min-w-0 flex-1">

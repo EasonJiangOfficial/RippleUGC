@@ -133,13 +133,14 @@ interface SendClips {
 }
 
 /**
- * Pro / Max with no assignment yet. The SERVER allows them (`canUseEditing`
- * admits any Pro tier), but since 2026-08-18 the UI does not — the owner
- * moved the client gate onto the ASSIGNMENT: *"dont gate it to plans gate it
- * to people with assigned editors"*. Painted, disabled, explained.
+ * Pro / Max with no assignment yet. As of 2026-08-21 the SERVER refuses them
+ * too (`canUseEditing` reads the assignment only), and the slide-out renders
+ * NOTHING: owner, *"make sure if theres no editors assigned to creators htey
+ * dont see a place to submit clips for videos to be edited across all
+ * surfaces"*.
  */
 const PAID_NO_EDITOR: SendClips = {
-  allowed: true,
+  allowed: false,
   hasAssignedEditor: false,
   editorName: null,
   label: SEND_CLIPS_FALLBACK_LABEL,
@@ -212,18 +213,29 @@ beforeEach(() => {
   vi.unstubAllGlobals();
 });
 
+/**
+ * ⚠️ The two no-editor cases below were REWRITTEN 2026-08-21. They used to
+ * assert a painted, disabled control with `SEND_CLIPS_NO_EDITOR_REASON` beside
+ * it. The owner replaced "explain the refusal" with "do not show it": a greyed
+ * control is still something the creator sees. The WHOLE CARD goes with it —
+ * `RawClipsArea` collapses rather than leaving a titled empty box — so the
+ * heading is asserted absent too.
+ */
+async function expectNoClipsSurface() {
+  await waitFor(() => {
+    expect(screen.queryByTestId("send-clips-to-editor")).toBeNull();
+  });
+  expect(screen.queryByTestId("send-clips-refusal-reason")).toBeNull();
+  // The collapsed container: no hollow "Raw clips for your editor" shell.
+  expect(screen.queryByTestId("raw-clips-area")).toBeNull();
+  expect(screen.queryByText(SEND_CLIPS_NO_EDITOR_REASON)).toBeNull();
+}
+
 describe("post planner slide-out — single existing post", () => {
-  it("Pro/Max with no editor yet: painted, but DISABLED — there is no editor to send to", async () => {
+  it("PRO/MAX with no editor: no control AND no raw-clips card (2026-08-21)", async () => {
     stubFetch(makePost(), PAID_NO_EDITOR);
     render(<PlannerSlideout {...slideoutProps()} />);
-
-    const button = await control();
-    // Painted is the point: blank is the defect (#1337), not the refusal.
-    expect(button.textContent).toContain("Upload clips to your editor");
-    expect(button.disabled).toBe(true);
-    expect(
-      (await screen.findByTestId("send-clips-refusal-reason")).textContent,
-    ).toBe(SEND_CLIPS_NO_EDITOR_REASON);
+    await expectNoClipsSurface();
   });
 
   it("names the assigned editor, with the space intact", async () => {
@@ -250,13 +262,12 @@ describe("post planner slide-out — single existing post", () => {
     expect(button.textContent).toContain("Send clips to Priya");
   });
 
-  it("locked creators still SEE it, disabled, with the way in — never blank", async () => {
+  // WAS "locked creators still SEE it, disabled, with the way in — never
+  // blank". Blank is now the requirement, not the defect.
+  it("a Lite creator with no editor sees no clips surface at all", async () => {
     stubFetch(makePost(), LOCKED);
     render(<PlannerSlideout {...slideoutProps()} />);
-
-    const button = await control();
-    expect(button.disabled).toBe(true);
-    expect(button.getAttribute("title")).toBe(SEND_CLIPS_NO_EDITOR_REASON);
+    await expectNoClipsSurface();
   });
 
   it("THE OWNER'S BUG: a planned row with NO video still shows the control", async () => {

@@ -47,15 +47,19 @@ const WINDOW_OPTIONS: ReadonlyArray<{ value: FormatWindow; label: string }> = [
 ];
 
 /**
- * Fixed page size (owner 2026-07-21: "a load limit of like five formats and
- * then add pages"). The formats API returns the full published list in one
- * shot (no limit/offset — lib/inspiration/trending-formats.ts filters
- * in-memory after the query), so paging here just re-slices the already-
- * fetched list — no extra network round trip per page, matching the house
- * Prev/Next pager idiom (BrandTopVideosSection / LatestPostsSection) but
- * client-side instead of server-cursor-driven.
+ * Fixed page size — the "load limit" for this section (owner 2026-07-21: "a
+ * load limit of like five formats and then add pages"; narrowed 2026-08-20:
+ * "make the load limit of this on the inspo page 4").
+ *
+ * THIS is the section's real limit, not a render-layer slice, and it belongs
+ * here rather than on the query. The formats API returns the full published
+ * list in one shot (no limit/offset — lib/inspiration/trending-formats.ts
+ * filters in-memory after the query, so a DB `take` could not honour a count
+ * anyway), and Prev/Next pages through that already-fetched list with no extra
+ * round trip. Capping the fetch at 4 would not save a request; it would delete
+ * pages 2..N and take the pager with them.
  */
-const PAGE_SIZE = 5;
+const PAGE_SIZE = 4;
 
 /**
  * A published format as this section consumes it: the card's own data plus the
@@ -318,7 +322,7 @@ export function TrendingFormatsSection({
             ))}
           </div>
           {/* Prev/Next PAGE pagination over the already-fetched list — fixed
-              5-per-page with a 1-based "X–Y of N" indicator, hidden when
+              4-per-page with a 1-based "X–Y of N" indicator, hidden when
               everything fits on one page. */}
           {pageCount > 1 && (
             <div className="flex items-center justify-center gap-3">

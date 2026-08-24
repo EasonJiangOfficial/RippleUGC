@@ -35,6 +35,11 @@ const prismaMock = vi.hoisted(() => ({
   scheduledPost: { findUnique: vi.fn(), updateMany: vi.fn() },
   video: { findUnique: vi.fn() },
   editBreak: { findFirst: vi.fn() },
+  postEditDelivery: {
+    findFirst: vi.fn(),
+    aggregate: vi.fn(),
+    create: vi.fn(),
+  },
   $transaction: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
@@ -44,6 +49,17 @@ const closeBreaksMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/editor/locked-post", () => ({
   lockEditPostRow: (...a: unknown[]) => lockEditPostRowMock(...a),
   closeAndSummarizeSessionBreaks: (...a: unknown[]) => closeBreaksMock(...a),
+}));
+
+/**
+ * FINISH now also files the cut as a `PostEditDelivery` row (one row per
+ * delivered FILE), so the round keeps its whole set and an earlier round's cut
+ * survives the next `editedVideoId` overwrite. That needs a storage HEAD and
+ * the delivery table; both are stubbed here so these tests keep asserting the
+ * transition, which is what they are about.
+ */
+vi.mock("@/lib/storage", () => ({
+  headObject: async () => ({ contentLength: 1_024, contentType: "video/mp4" }),
 }));
 
 import { PATCH } from "@/app/api/editor/videos/[id]/route";
@@ -84,6 +100,9 @@ beforeEach(() => {
   prismaMock.editBreak.findFirst.mockResolvedValue(null);
   lockEditPostRowMock.mockResolvedValue(IN_PROGRESS_ROW);
   closeBreaksMock.mockResolvedValue({ closedMs: 0, closedCount: 0 });
+  prismaMock.postEditDelivery.findFirst.mockResolvedValue(null);
+  prismaMock.postEditDelivery.aggregate.mockResolvedValue({ _max: { sortOrder: null } });
+  prismaMock.postEditDelivery.create.mockResolvedValue({ id: "del-1" });
   prismaMock.scheduledPost.updateMany.mockResolvedValue({ count: 1 });
   prismaMock.$transaction.mockImplementation(
     async (cb: (tx: unknown) => Promise<unknown>) => cb(prismaMock),

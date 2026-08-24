@@ -184,7 +184,7 @@ export default function BrandLibrarySection() {
         <>
           {/* Add a brand */}
           <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
-            <h3 className="text-sm font-medium text-themed">
+            <h3 className="text-caption text-themed">
               Add a brand logo
             </h3>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -243,7 +243,7 @@ export default function BrandLibrarySection() {
               type="button"
               onClick={create}
               disabled={busy === "create"}
-              className="mt-3 flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-600 disabled:opacity-60"
+              className="mt-3 flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)] disabled:opacity-60"
             >
               {busy === "create" ? (
                 <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
@@ -296,7 +296,7 @@ export default function BrandLibrarySection() {
                       disabled={busy === `${b.id}:active`}
                       className={`rounded-full px-2.5 py-1 text-xs font-medium ${
                         b.active
-                          ? "bg-emerald-500/10 text-emerald-500"
+                          ? "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]"
                           : "surface-secondary text-themed-muted"
                       }`}
                     >
@@ -320,7 +320,7 @@ export default function BrandLibrarySection() {
 
       {tab === "review" && (
         <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
-          <h3 className="text-sm font-medium text-themed">
+          <h3 className="text-caption text-themed">
             User-submitted brands awaiting review
           </h3>
           <p className="mt-1 text-xs text-themed-dim">
@@ -366,7 +366,7 @@ export default function BrandLibrarySection() {
                         patch(b.id, { status: "APPROVED" }, "approve")
                       }
                       disabled={busy === `${b.id}:approve`}
-                      className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+                      className="flex items-center gap-1.5 rounded-lg bg-[var(--color-success)] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
                     >
                       <Check className="h-3 w-3" /> Approve
                     </button>
@@ -446,7 +446,7 @@ function SubTab({
       onClick={onClick}
       className={`rounded-lg px-4 py-2 text-sm font-medium transition-all ${
         active
-          ? "bg-blue-600/20 text-blue-400"
+          ? "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]"
           : "text-themed-muted hover:text-themed"
       }`}
     >

@@ -52,6 +52,21 @@ function row(overrides: Partial<PublicReviewRow> = {}): PublicReviewRow {
     id: "post-1",
     status: "PENDING_APPROVAL",
     description: "Morning routine w/ the new serum ☀️ #ad",
+    // Publishing appends these under the caption. The campaign default below
+    // is deliberately DIFFERENT so precedence is actually exercised.
+    hashtags: "#ad #skincare #glowup",
+    referenceVideoType: "TREND_VIDEO",
+    referenceVideoId: "trend-1",
+    referenceVideoSnapshot: {
+      title: "WE all getting bread like this",
+      thumbnailUrl: "https://media.rippleugc.com/inspiration/ref.jpg",
+      postUrl: "https://www.instagram.com/reel/DcPfoArAYQ4/",
+      platform: "INSTAGRAM",
+      // Present on the row and NEVER on the wire — a signed third-party CDN
+      // URL carrying an access token. Asserted below.
+      videoUrl: "https://scontent.cdninstagram.com/o1/v/t2/f2/m86/SIGNED?oe=6A8865DA",
+      createdAt: "2026-07-24T04:00:06.540Z",
+    },
     videoId: "vid-1",
     // Decision-only columns (never serialized). A finished video by default:
     // no editor phase, no unaccepted delivery.
@@ -74,8 +89,14 @@ function row(overrides: Partial<PublicReviewRow> = {}): PublicReviewRow {
       brandId: "brand-1",
       approvalMode: "ON_SITE",
       requireApproval: true,
+      defaultHashtags: "#campaigndefault",
     },
     video: { storagePath: "videos/a.webm", thumbnailPath: "thumbs/a.jpg" },
+    // Two targets on the SAME platform, so the dedupe below is real.
+    targets: [
+      { connectedAccount: { platform: "INSTAGRAM" } },
+      { connectedAccount: { platform: "INSTAGRAM" } },
+    ],
     ...overrides,
   };
 }
@@ -106,10 +127,32 @@ describe("toPublicReviewView — exact response shape (leak guard)", () => {
       thumbnailUrl: "https://media.rippleugc.com/thumbs/a.jpg",
       submittedFeedback: null,
       expiresAt: "2026-08-01T00:00:00.000Z",
+      // The post's own tags WIN over the campaign default, split and normalised
+      // exactly as the publisher will emit them.
+      hashtags: ["#ad", "#skincare", "#glowup"],
+      // Deduped. Platform ENUM only — never the ConnectedAccount behind it.
+      platforms: ["INSTAGRAM"],
+      // Serialized as of 2026-08-23: a reviewer cannot consent to an
+      // irreversible publish on a date nobody showed them.
+      scheduledAt: "2026-07-31T16:00:00.000Z",
+      reference: {
+        title: "WE all getting bread like this",
+        thumbnailUrl: "https://media.rippleugc.com/inspiration/ref.jpg",
+        postUrl: "https://www.instagram.com/reel/DcPfoArAYQ4/",
+        platform: "INSTAGRAM",
+        // No live overlay was passed, so every stat is null rather than 0 —
+        // "no numbers" must stay distinguishable from "zero".
+        creatorHandle: null,
+        hook: null,
+        postedAt: null,
+        viewCount: null,
+        likeCount: null,
+        commentCount: null,
+      },
     });
   });
 
-  it("has exactly 9 top-level keys — a 10th means something new is public", () => {
+  it("has exactly 13 top-level keys — a 14th means something new is public", () => {
     // Belt-and-braces companion to the equality assert: this one fails with a
     // message that names the count, which is a faster read in CI output.
     expect(Object.keys(toPublicReviewView(row())).sort()).toEqual([
@@ -118,10 +161,49 @@ describe("toPublicReviewView — exact response shape (leak guard)", () => {
       "caption",
       "creatorName",
       "expiresAt",
+      "hashtags",
+      "platforms",
+      "reference",
+      "scheduledAt",
       "status",
       "submittedFeedback",
       "thumbnailUrl",
       "videoUrl",
+    ]);
+  });
+
+  it("never serializes publishJobId — the queue is not public", () => {
+    // `scheduledAt` was promoted to the wire on 2026-08-23; `publishJobId`
+    // explicitly was NOT. It is a BullMQ job id and tells an anonymous holder
+    // about our queue.
+    expect(JSON.stringify(toPublicReviewView(row()))).not.toContain(
+      "post-post-1-1753800000000",
+    );
+  });
+
+  it("never serializes the reference's signed third-party media URL", () => {
+    // The snapshot carries a direct CDN URL with an embedded access token. The
+    // permalink is what a reviewer wants; the signed URL is a credential.
+    const json = JSON.stringify(toPublicReviewView(row()));
+    expect(json).not.toContain("SIGNED");
+    expect(json).not.toContain("scontent.cdninstagram.com");
+    expect(json).toContain("https://www.instagram.com/reel/DcPfoArAYQ4/");
+  });
+
+  it("has exactly 10 reference keys — the snapshot's extras stay off the wire", () => {
+    expect(
+      Object.keys(toPublicReviewView(row()).reference ?? {}).sort(),
+    ).toEqual([
+      "commentCount",
+      "creatorHandle",
+      "hook",
+      "likeCount",
+      "platform",
+      "postUrl",
+      "postedAt",
+      "thumbnailUrl",
+      "title",
+      "viewCount",
     ]);
   });
 
@@ -132,6 +214,135 @@ describe("toPublicReviewView — exact response shape (leak guard)", () => {
     const view = toPublicReviewView(row({ user: { name: null, reviewLinksDisabled: false } }));
     expect(view.creatorName).toBeNull();
     expect(JSON.stringify(view)).not.toMatch(/@/);
+  });
+});
+
+/**
+ * The four fields added on 2026-08-23. The owner's complaint was that the page
+ * was bland because it withheld what a reviewer needs: "captions should show
+ * up, hashtags, etc" and "if there's a reference video attached to this page
+ * then it should show up with the stats".
+ */
+describe("toPublicReviewView — what actually publishes", () => {
+  it("falls back to the campaign default when the post carries no hashtags", () => {
+    // Same precedence as `resolvePublishHashtags`, which is the single
+    // chokepoint every publish path flows through. Showing the row's own tags
+    // when the DEFAULT is what posts would be showing the reviewer a caption
+    // that never ships.
+    expect(toPublicReviewView(row({ hashtags: null })).hashtags).toEqual([
+      "#campaigndefault",
+    ]);
+    expect(toPublicReviewView(row({ hashtags: "   " })).hashtags).toEqual([
+      "#campaigndefault",
+    ]);
+  });
+
+  it("is an empty list when neither the post nor the campaign has any", () => {
+    const view = toPublicReviewView(
+      row({
+        hashtags: null,
+        campaign: {
+          name: "Summer Glow Launch",
+          brandId: "brand-1",
+          approvalMode: "ON_SITE",
+          requireApproval: true,
+          defaultHashtags: null,
+        },
+      }),
+    );
+    expect(view.hashtags).toEqual([]);
+  });
+
+  it("gives a bare token its # back", () => {
+    // The reviewer is being asked to read these AS hashtags — several are paid
+    // disclosure tags — so a token that lost its sigil upstream must not render
+    // as an ordinary word.
+    expect(toPublicReviewView(row({ hashtags: "ad #skincare" })).hashtags).toEqual([
+      "#ad",
+      "#skincare",
+    ]);
+  });
+
+  it("dedupes platforms, keeps order, and never leaks the account", () => {
+    const view = toPublicReviewView(
+      row({
+        targets: [
+          { connectedAccount: { platform: "TIKTOK" } },
+          { connectedAccount: { platform: "INSTAGRAM" } },
+          { connectedAccount: { platform: "TIKTOK" } },
+          { connectedAccount: null },
+        ],
+      }),
+    );
+    expect(view.platforms).toEqual(["TIKTOK", "INSTAGRAM"]);
+    // Structural proof that only the enum crossed: the select names one scalar.
+    expect(JSON.stringify(view)).not.toContain("connectedAccount");
+  });
+
+  it("is an empty platform list when the post has no targets", () => {
+    expect(toPublicReviewView(row({ targets: [] })).platforms).toEqual([]);
+  });
+
+  it("returns no reference when none is attached", () => {
+    const view = toPublicReviewView(
+      row({ referenceVideoType: null, referenceVideoId: null, referenceVideoSnapshot: null }),
+    );
+    expect(view.reference).toBeNull();
+  });
+
+  it("returns no reference when the pointer survives but nothing else did", () => {
+    // A loose pointer with a dead snapshot and a dead source row must read as
+    // "none on file", not as a blank card the reviewer cannot interpret.
+    const view = toPublicReviewView(
+      row({ referenceVideoSnapshot: null }),
+      NOW,
+      null,
+    );
+    expect(view.reference).toBeNull();
+  });
+
+  it("overlays the live stats onto the snapshot", () => {
+    const view = toPublicReviewView(row(), NOW, {
+      creatorHandle: "steveknowsfr",
+      hook: "I emailed every single millionaire in the world.",
+      postedAt: new Date("2026-07-24T00:39:25.000Z"),
+      viewCount: 15012,
+      likeCount: 416,
+      commentCount: 7,
+    });
+    expect(view.reference).toEqual({
+      title: "WE all getting bread like this",
+      thumbnailUrl: "https://media.rippleugc.com/inspiration/ref.jpg",
+      postUrl: "https://www.instagram.com/reel/DcPfoArAYQ4/",
+      platform: "INSTAGRAM",
+      creatorHandle: "steveknowsfr",
+      hook: "I emailed every single millionaire in the world.",
+      postedAt: "2026-07-24T00:39:25.000Z",
+      viewCount: 15012,
+      likeCount: 416,
+      commentCount: 7,
+    });
+  });
+
+  it("reports a zero metric as null, not as the number 0", () => {
+    // 23% of referenced rows lose their source. A row that never got a metric
+    // reads 0 in the database, and "0 views" is a claim we cannot support.
+    const view = toPublicReviewView(row(), NOW, {
+      creatorHandle: null,
+      hook: null,
+      postedAt: null,
+      viewCount: 0,
+      likeCount: 0,
+      commentCount: 0,
+    });
+    expect(view.reference?.viewCount).toBeNull();
+    expect(view.reference?.likeCount).toBeNull();
+    expect(view.reference?.commentCount).toBeNull();
+  });
+
+  it("serializes scheduledAt, and null when there is none", () => {
+    expect(toPublicReviewView(row()).scheduledAt).toBe("2026-07-31T16:00:00.000Z");
+    expect(toPublicReviewView(row({ scheduledAt: null })).scheduledAt).toBeNull();
   });
 
   it("never exposes the raw internal post status", () => {
@@ -583,22 +794,29 @@ describe("toPublicReviewView — the owner's stalled row, end to end", () => {
     expect(toPublicReviewView(ownersRow(), NOW).availableActions).toEqual([]);
   });
 
-  it("STILL does not leak scheduledAt or publishJobId onto the wire", () => {
-    // The two new columns are read for the DECISION only. This is the same
-    // rule `requireApproval` / `reviewLinksDisabled` follow, and it is the
-    // reason the 9-key leak guard above must keep passing unchanged.
+  it("STILL prints no publish date for the stalled row, and no job id ever", () => {
+    // `scheduledAt` reached the wire on 2026-08-23 so the reviewer can see what
+    // Approve commits them to. It must NOT reach it HERE. This row is past due
+    // with nothing enqueued: printing its date would tell the reviewer the
+    // video publishes at a moment that has already gone by, which is the exact
+    // lie `NO_APPROVAL_NEEDED` was split out to stop.
     const view = toPublicReviewView(ownersRow(), NOW) as unknown as Record<
       string,
       unknown
     >;
-    expect(view).not.toHaveProperty("scheduledAt");
+    expect(view.scheduledAt).toBeNull();
     expect(view).not.toHaveProperty("publishJobId");
+    expect(JSON.stringify(view)).not.toContain("2026-07-29");
     expect(Object.keys(view).sort()).toEqual([
       "availableActions",
       "campaignName",
       "caption",
       "creatorName",
       "expiresAt",
+      "hashtags",
+      "platforms",
+      "reference",
+      "scheduledAt",
       "status",
       "submittedFeedback",
       "thumbnailUrl",

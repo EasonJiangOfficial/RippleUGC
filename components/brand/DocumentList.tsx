@@ -34,10 +34,10 @@ const CATEGORY_LABELS: Record<string, string> = {
 
 function getCategoryColor(cat: string): string {
   switch (cat) {
-    case "BRAND_GUIDELINES": return "bg-purple-500/20 text-purple-600 dark:text-purple-300";
-    case "VIDEO_GUIDELINES": return "bg-blue-500/20 text-blue-600 dark:text-blue-300";
-    case "WARMUP": return "bg-amber-500/20 text-amber-600 dark:text-amber-300";
-    case "CONTACT": return "bg-green-500/20 text-green-600 dark:text-green-300";
+    case "BRAND_GUIDELINES": return "bg-[var(--surface-hover)] text-themed-muted";
+    case "VIDEO_GUIDELINES": return "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]";
+    case "WARMUP": return "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]";
+    case "CONTACT": return "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]";
     default: return "surface-secondary text-themed-muted";
   }
 }
@@ -103,7 +103,7 @@ export function DocumentList({ campaignId }: DocumentListProps) {
         ) : (
           <ChevronRight className="w-4 h-4 text-themed-dim" />
         )}
-        <ClipboardList className="w-4 h-4 text-blue-400" />
+        <ClipboardList className="w-4 h-4 text-[var(--color-primary)]" />
         <span className="text-sm font-medium text-themed-muted">
           Onboarding Documents
         </span>
@@ -127,7 +127,7 @@ export function DocumentList({ campaignId }: DocumentListProps) {
                 return (
                   <div
                     key={doc.id}
-                    className="flex items-center gap-3 p-2.5 rounded-lg bg-black/5 dark:bg-white/5"
+                    className="flex items-center gap-3 p-2.5 rounded-lg bg-[var(--surface-hover)]"
                   >
                     <Icon className="w-4 h-4 text-themed-dim shrink-0" />
                     <div className="flex-1 min-w-0">
@@ -145,9 +145,9 @@ export function DocumentList({ campaignId }: DocumentListProps) {
                       href={doc.downloadUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="p-1.5 rounded-lg hover:bg-white/10 transition-colors"
+                      className="p-1.5 rounded-lg hover:bg-[var(--surface-hover)] transition-colors"
                     >
-                      <Download className="w-4 h-4 text-blue-400" />
+                      <Download className="w-4 h-4 text-[var(--color-primary)]" />
                     </a>
                   </div>
                 );

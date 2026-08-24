@@ -11,6 +11,11 @@
 import "dotenv/config";
 import { Worker, Job } from "bullmq";
 import { prisma } from "@/lib/prisma";
+import {
+  countTrialPostsPublished,
+  TRIAL_FREE_POSTS,
+  TRIAL_POSTS_SELECT,
+} from "@/lib/trial-gate";
 import { getStripeConnectEnabled } from "@/lib/site-settings";
 import { createSignedDownloadUrl, uploadBuffer, getPublicUrl, deleteStorageObject, ensureVideoStoragePathInBucket, storagePathHasFileExtension } from "@/lib/storage";
 import { buildDriveImportStoragePath } from "@/lib/drive/import-storage-path";
@@ -24,7 +29,6 @@ import {
   findExistingPfmPostByExternalId,
 } from "@/lib/providers/post-for-me";
 import { shouldLeavePublishing } from "@/lib/posts/publish-error";
-import { reconcileOutstandPosts } from "@/lib/providers/outstand-reconcile";
 import {
   buildFinalCaption,
   buildYouTubePublishDescription,
@@ -130,7 +134,7 @@ import {
   sendFailureEmail,
   sendWarmupReminderEmail,
   sendTokenExpiryEmail,
-  sendTrialExpiryEmail,
+  sendTrialBudgetEmail,
 } from "@/lib/notifications";
 import type {
   PublishJobData,
@@ -186,7 +190,7 @@ import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 // from this file's old local copy.
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
 import { publishPostEvent } from "@/lib/redis-pubsub";
-import { canUploadVideo } from "@/lib/plan";
+import { canUploadVideo, EFFECTIVE_PLAN_SELECT } from "@/lib/plan";
 import { precondition } from "@/lib/guards";
 import { verifyTargetCampaignIntact } from "@/lib/publish-guard";
 import { isPostingPaused } from "@/lib/posting/maintenance";
@@ -226,6 +230,7 @@ import { runCreatorTodoReminders } from "./creator-todo-reminders";
 import { runWeeklyGoalReminders } from "./weekly-goal-reminders";
 import { runCreatorReminderEmails } from "./creator-reminder-emails";
 import { runDailyDiscordDigest } from "./daily-discord-digest";
+import { runDiscordMemberProvisioningSweep } from "./discord-member-provision";
 import { generateDailyWarmupTasks } from "@/lib/va/warmup-queue";
 import { markMissedWarmupTasks } from "@/lib/va/warmup-missed-sweep";
 import { runBackfillMirrorThumbnails } from "@/scripts/backfill-mirror-thumbnails";
@@ -234,8 +239,10 @@ import {
   withWorkerAlerts,
   attachWorkerEventAlerts,
 } from "@/lib/alerts/wrappers";
-import { recordAlert } from "@/lib/alerts/record";
+import { recordAlert, resolveAlert } from "@/lib/alerts/record";
+import { noteAlertRecovery } from "@/lib/alerts/recovery";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import { findRetiredGroqModels } from "@/lib/groq-models";
 import { runAlertCleanup } from "@/lib/alerts/cleanup";
 import { utcDateKey } from "@/lib/date-utc";
 import { runHealthAlertDigest } from "@/lib/health/digest";
@@ -391,18 +398,35 @@ function safeWithCronLock(
   ttlMs: number,
   fn: () => Promise<unknown>,
 ): Promise<unknown> {
-  return withCronLock(name, ttlMs, fn).catch((err) => {
-    console.error(`[cron:${name}] failed:`, err);
-    return recordAlert({
-      severity: "ERROR",
-      source: ALERT_SOURCES.WORKER_PROCESS,
-      code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
-      message: `Cron "${name}" failed: ${
-        err instanceof Error ? err.message : String(err)
-      }`,
-      error: err,
-    }).catch(() => {});
-  });
+  return withCronLock(name, ttlMs, fn)
+    .then((outcome) => {
+      // The CLOSE half (lib/alerts/recovery.ts). Every cron in this file files
+      // its failures under WORKER_PROCESS/WORKER_UNHANDLED_ERROR, so a tick
+      // that actually RAN and returned is evidence for that one row. `ran:
+      // false` (lock held elsewhere / Redis fail-closed) is NOT evidence and
+      // is deliberately skipped. The uncaughtException handler above escalates
+      // the same fingerprint to CRITICAL, which noteAlertRecovery refuses to
+      // close — a healthy cron must not retire a crashed process.
+      if (outcome.ran) {
+        void noteAlertRecovery({
+          source: ALERT_SOURCES.WORKER_PROCESS,
+          code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        });
+      }
+      return outcome as unknown;
+    })
+    .catch((err) => {
+      console.error(`[cron:${name}] failed:`, err);
+      return recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.WORKER_PROCESS,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: `Cron "${name}" failed: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+        error: err,
+      }).catch(() => {});
+    });
 }
 
 /** Helper to record a service heartbeat after a cron/job run. */
@@ -1670,43 +1694,6 @@ if (publishActive) {
   console.log("[publish-recovery] stuck-PUBLISHING recovery cron registered (every 60s)");
 }
 
-// ─── Outstand reconciliation cron ────────────────────────────────────────────
-//
-// The Outstand webhook (app/api/webhooks/outstand/route.ts) is the fast path
-// for a publish outcome, but Outstand's docs allow an event to be dropped, and
-// a dropped post.published leaves a creator's target PUBLISHING forever. This
-// is the same safety net recoverStuckPublishingTargets() is for Post for Me:
-// poll GET /posts/{id} for anything still PUBLISHING and quiet, then settle it
-// through the SAME applier the webhook uses, whose atomic conditional claims
-// make the two paths safe to race.
-//
-// Registered unconditionally with the other publish crons rather than behind a
-// provider check: the scan is filtered on connectedAccount.provider = OUTSTAND,
-// so while POST_FOR_ME is still the active provider this is one cheap indexed
-// query per minute that matches nothing. That also means the safety net is
-// already running the moment the owner flips NON_ADMIN_PROVIDER, with no
-// second deploy.
-if (publishActive) {
-  // Boot sweep — settle anything already stuck from before this deploy.
-  void reconcileOutstandPosts().catch((e) =>
-    console.error(
-      "[outstand-reconcile] boot sweep failed:",
-      e instanceof Error ? e.message : e,
-    ),
-  );
-  cron.schedule("* * * * *", () => {
-    void safeWithCronLock("outstand-reconcile", 5 * 60 * 1000, async () => {
-      const { scanned, applied, abandoned } = await reconcileOutstandPosts();
-      if (scanned > 0) {
-        console.log(
-          `[outstand-reconcile] scanned=${scanned} applied=${applied} abandoned=${abandoned}`,
-        );
-      }
-    });
-  });
-  console.log("[outstand-reconcile] Outstand reconciliation cron registered (every 60s)");
-}
-
 // ─── Overdue-SCHEDULED recovery cron ─────────────────────────────────────────
 //
 // The publish pipeline has no scan-for-due-posts loop — a SCHEDULED post fires
@@ -2280,67 +2267,67 @@ if (roles.has("housekeeping")) cron.schedule("0 9 * * *", () => {
 // ─── Trial-end notification cron — runs daily at 09:30 ──────────────────────
 //
 // IMPORTANT: trial end does NOT auto-downgrade the plan and does NOT charge.
-// When a 7-day trial lapses the user keeps plan: "MAX" in the DB; the app
-// instead force-redirects them to the pricing decision page (/pricing/decide)
-// where they explicitly choose Free or a paid plan. That decision flips
-// `trialDecisionMade` (see app/api/pricing/decision/*). This cron's ONLY job
-// is to send notification emails — it never mutates a plan.
+// When the trial's post budget is spent the user keeps plan: "MAX" in the DB;
+// the app instead force-redirects them to the pricing decision page
+// (/pricing/decide) where they explicitly choose Free or a paid plan. That
+// decision flips `trialDecisionMade` (see app/api/pricing/decision/*). This
+// cron's ONLY job is to send notification emails — it never mutates a plan.
 //
-// It covers two cases in one pass:
-//   1. Trial ending soon (within 24h)     → "trial expires in N days" email
-//   2. Trial just ended (within last 24h) → one-time "trial ended" email,
-//      prompting the user to make their pricing decision.
-// The narrow 24h windows keep each user from being emailed more than once.
+// ⚠️ REKEYED FROM DAYS TO POSTS (owner ruling, 2026-08-15). This used to select
+// users whose `trialEndsAt` fell within ±24h of now and mail them "your trial
+// expires in N days". There is no clock any more — `trialEndsAt` is only the
+// MARKER that an account HAS a trial — so that window selects nothing
+// meaningful and the copy named a deadline that does not exist.
+//
+// It now covers the same two cases, measured in videos:
+//   1. One free video left  → "1 free video left" email
+//   2. All of them posted   → "you have used all your free posts" email
+//
+// ⚠️ THE ±24h WINDOW WAS THE OLD ANTI-SPAM AND IT IS GONE, so the dedupe moved
+// into the message key: `sendTrialBudgetEmail` keys on the REMAINING COUNT, not
+// on the day, and therefore sends each threshold exactly once ever. Without
+// that, "the budget is spent" being a STANDING condition would mail the same
+// creator every morning until they decided.
 if (roles.has("housekeeping")) cron.schedule("30 9 * * *", () => {
   // 10 min TTL — one email per affected user; bounded by email throughput.
   void safeWithCronLock("trial-end-alerts", 10 * 60 * 1000, async () => {
-    console.log("[cron] Checking for trials ending / just ended...");
+    console.log("[cron] Checking trial post budgets...");
     try {
-      const now = new Date();
-
-      // Trials whose end date sits within ±24h of now. "Soon" (future end)
-      // and "just ended" (past end) are split by comparing trialEndsAt to now.
-      const oneDayFromNow = new Date(now.getTime() + 1 * 24 * 60 * 60 * 1000);
-      const oneDayAgo = new Date(now.getTime() - 1 * 24 * 60 * 60 * 1000);
-
       const users = await prisma.user.findMany({
         where: {
           // Trial users are plan: "MAX" with no real Stripe subscription.
           // Once they make a decision (trialDecisionMade) or actually
-          // subscribe, they no longer need a trial-end nudge.
+          // subscribe, they no longer need a trial nudge. `trialEndsAt` is
+          // read for PRESENCE only — it is the marker that a trial exists.
           plan: "MAX",
           stripeSubscriptionId: null,
           trialDecisionMade: false,
-          trialEndsAt: {
-            gte: oneDayAgo,
-            lte: oneDayFromNow,
-          },
+          trialEndsAt: { not: null },
         },
-        select: { email: true, trialEndsAt: true },
+        select: {
+          email: true,
+          creatorTrialGrantedAt: true,
+          scheduledPosts: TRIAL_POSTS_SELECT,
+        },
       });
 
-      if (users.length === 0) {
-        console.log("[cron] No trials ending or recently ended");
-        return;
-      }
-
+      let sent = 0;
       for (const user of users) {
-        if (!user.email || !user.trialEndsAt) continue;
+        if (!user.email) continue;
+        const left = TRIAL_FREE_POSTS - countTrialPostsPublished(user);
+        // Only nudge at the last video and at zero. Anything earlier is noise.
+        if (left > 1) continue;
 
-        // daysLeft <= 0 → sendTrialExpiryEmail renders the "trial has ended"
-        // variant; > 0 → the "expires in N days" variant.
-        const daysLeft = Math.max(
-          0,
-          Math.ceil((user.trialEndsAt.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
+        await sendTrialBudgetEmail(user.email, left).catch((e) =>
+          console.error(`[cron] Failed to send trial-budget email to ${user.email}:`, e)
         );
-
-        await sendTrialExpiryEmail(user.email, daysLeft).catch((e) =>
-          console.error(`[cron] Failed to send trial-end email to ${user.email}:`, e)
-        );
-        console.log(`[cron] Sent trial-end email to ${user.email} (${daysLeft} day(s) left)`);
+        sent++;
+        console.log(`[cron] Sent trial-budget email to ${user.email} (${left} free video(s) left)`);
       }
+
+      if (sent === 0) console.log("[cron] No trial budgets near their limit");
     } catch (err) {
-      console.error("[cron] Trial-end alert error:", err);
+      console.error("[cron] Trial-budget alert error:", err);
       await recordAlert({
         severity: "ERROR",
         source: ALERT_SOURCES.CRON_TRIAL_END_ALERTS,
@@ -2392,6 +2379,40 @@ if (roles.has("housekeeping")) cron.schedule("0 8 * * *", () => {
     console.log(
       `[cron] discord digest: ${summary.sent} sent, ${summary.skipped} skipped, ${summary.errors} error(s)`,
     );
+  });
+});
+
+// ─── Discord member provisioning — every 10 minutes ─────────────────────────
+// Creates the private support + editing channel pair for anyone in the Ripple
+// guild who does not have one yet, reconciles the creator/editor role, repairs
+// drifted channel permission overwrites, and stamps anyone who has left.
+//
+// This is a RECONCILER, not an event handler: Discord has no outbound webhook
+// for a member join, and the only push path (the GUILD_MEMBER_ADD gateway
+// event) needs a persistent WebSocket that cannot live on Vercel, would need a
+// new dependency here, would be duplicated across worker replicas, and loses
+// events across a deploy. A sweep is idempotent by construction, self-heals
+// after downtime and detects departures for free — at the cost of up to one
+// tick of latency. Full reasoning in worker/discord-member-provision.ts.
+//
+// Fail-closed: with DISCORD_COMMUNITY_GUILD_ID / DISCORD_COMMUNITY_STAFF_ROLE_IDS
+// unset (their state in EVERY environment today) this is a no-op that touches
+// neither Discord nor the database — and in a PROD-LIKE runtime it also files
+// an ops alert, so a half-deployed feature cannot stay quiet.
+if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
+  void safeWithCronLock("discord-member-provision", 9 * 60 * 1000, async () => {
+    const summary = await runDiscordMemberProvisioningSweep();
+    // Quiet by default: an unconfigured deployment must not print a line every
+    // ten minutes forever, and a tick with nothing to do is not news. A tick
+    // that stopped early is ALERTED, not merely logged — see the sweep.
+    if (summary.provisioned > 0 || summary.failed > 0 || summary.departed > 0) {
+      console.log(
+        `[cron] discord provisioning: ${summary.provisioned} provisioned, ` +
+          `${summary.alreadyProvisioned} already, ${summary.failed} failed, ` +
+          `${summary.departed} departed (${summary.seen} member(s) seen)` +
+          (summary.stoppedReason ? `. stopped: ${summary.stoppedReason}` : ""),
+      );
+    }
   });
 });
 
@@ -3087,6 +3108,40 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
   });
 });
 
+// ─── Editor deadline sweep — runs every 10 min ──────────────────────────────
+// Bounds the editor hold. A post handed to an editor sits in EDITING and
+// lib/posts/editor-hold.ts refuses to publish the creator's RAW clips while it
+// is there; nothing ever timed that out, so an editor who never pressed Start
+// (or never delivered) held the post forever. This tick raises an
+// EditorEscalation and notifies the creator.
+//
+// ⛔ IT IS NOT A PUBLISH GATE and it releases none either: it changes no
+// creativePhase, no status and no video pointer. lib/posts/editor-hold.ts
+// remains the single authority on the hold.
+//
+// ponytail: logs only, no `heartbeat()`. A new heartbeat service costs three
+// edits in files this unit does not own (the `ServiceName` union AND
+// `STALE_THRESHOLDS` in lib/worker-heartbeat.ts, plus `HEARTBEAT_OWNER` in
+// lib/worker/roles.ts, which a unit test asserts stays exhaustive). Upgrade
+// path when a silently-dead sweep matters: add "edit-deadline-sweep" to those
+// three maps under `housekeeping` with a 20 min threshold (the sapient-poll-
+// sweep shape — same 10 min cadence), and swap these logs for heartbeat calls.
+if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
+  // 5 min TTL — an indexed scan over two SPARSE columns, capped at 200 rows.
+  void safeWithCronLock("edit-deadline-sweep", 5 * 60 * 1000, async () => {
+    try {
+      const { runEditDeadlineSweep } = await import("@/worker/edit-deadline-sweep");
+      const r = await runEditDeadlineSweep();
+      console.log(
+        `[cron] edit-deadline-sweep: ${r.scanned} overdue, ${r.escalated} escalated, ${r.alreadyEscalated} already open`,
+      );
+    } catch (err) {
+      console.error("[cron] Edit deadline sweep error:", err);
+    }
+  });
+});
+
+
 // ─── Creator trend alerts — runs daily at 05:30 UTC ─────────────────────────
 // Evaluates the 9-type creator trend catalog (lib/alerts/creator-trends) for
 // every BRAND-role org (brands AND communities) and upserts CreatorTrendAlert
@@ -3326,7 +3381,7 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
       await heartbeat(
         "health-alert-digest",
         "ok",
-        `${r.criticalAlerts} crit (${r.criticalSent} paged), ${r.errorAlerts} err${r.digestSent ? " (digest sent)" : ""}`,
+        `${r.criticalAlerts} crit (${r.criticalSent} paged), ${r.errorAlerts} err${r.digestSent ? " (digest sent)" : ""}, ${r.persistentWarnAlerts} stuck warn${r.warnDigestSent ? " (warn digest sent)" : ""}`,
         Date.now() - start,
       );
     } catch (err) {
@@ -3382,6 +3437,43 @@ if (roles.has("housekeeping")) cron.schedule("0 7 * * *", () => {
         code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
         message: err instanceof Error ? err.message : String(err),
         error: err,
+      });
+    }
+  });
+});
+
+// ─── Groq model-availability check — runs daily at 07:20 UTC ───────────────
+// Groq retired `llama-3.3-70b-versatile` under us and help chat was hard-down
+// in production with nobody the wiser. This asks Groq which models the account
+// is actually served and files a CRITICAL alert for any model string our code
+// depends on that has gone missing — BEFORE a user hits it, and for Whisper as
+// well as chat. FAILS OPEN: findRetiredGroqModels returns null when it cannot
+// establish an answer (no key, non-OK, network error, odd payload) and we do
+// nothing with null. One network call a day, never on a request path.
+
+if (roles.has("housekeeping")) cron.schedule("20 7 * * *", () => {
+  void safeWithCronLock("groq-model-check", 5 * 60 * 1000, async () => {
+    const missing = await findRetiredGroqModels();
+    if (missing === null) {
+      console.log("[cron] Groq model check: could not determine (failing open)");
+      return;
+    }
+    if (missing.length === 0) return;
+    console.error(`[cron] Groq no longer serves: ${missing.join(", ")}`);
+    // One alert per model — entity-scoped so a dead chat model and a dead
+    // Whisper model are two rows, not one collapsing over the other.
+    for (const model of missing) {
+      await recordAlert({
+        severity: "CRITICAL",
+        source: ALERT_SOURCES.PROVIDER_GROQ,
+        code: ALERT_CODES.PROVIDER_MODEL_UNAVAILABLE,
+        message:
+          `Groq no longer serves model "${model}" to this account. Every code ` +
+          `path pinned to it will fail permanently. Update the model string in ` +
+          `lib/groq-models.ts (and lib/usage/cost-model.ts) and deploy.`,
+        context: { model, missing },
+        entityType: "groq-model",
+        entityId: model,
       });
     }
   });
@@ -3447,9 +3539,9 @@ if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
     try {
       const { runAlertRollup } = await import("@/lib/alerts/rollup");
       const r = await runAlertRollup();
-      if (r.rolled > 0 || r.baselined > 0) {
+      if (r.rolled > 0 || r.baselined > 0 || r.failed > 0) {
         console.log(
-          `[cron] Alert rollup: ${r.rolled} rolled (+${r.addedOccurrences} occ), ${r.baselined} baselined, ${r.scanned} scanned`,
+          `[cron] Alert rollup: ${r.rolled} rolled (+${r.addedOccurrences} occ), ${r.baselined} baselined, ${r.failed} skipped, ${r.scanned} scanned`,
         );
       }
     } catch (err) {
@@ -3690,10 +3782,7 @@ const driveWatchWorker = roles.has("scrape") ? new Worker(
           select: {
             id: true,
             email: true,
-            plan: true,
-            trialEndsAt: true,
-            stripeSubscriptionId: true,
-            trialDecisionMade: true,
+            ...EFFECTIVE_PLAN_SELECT,
           },
         },
       },
@@ -3756,6 +3845,26 @@ const driveWatchWorker = roles.has("scrape") ? new Worker(
           "`scrape` role, not a per-user problem.",
         context: { folderCount: folders.length, authFailedFolders },
       }).catch(() => {});
+    }
+
+    // ...and the mirror image: a cycle in which folders were actually polled
+    // and NONE failed on auth means the integration-wide outage is over, so
+    // close the cycle-level row. Guarded on `folders.length > 0` because a
+    // cycle with nothing to poll is silence, not evidence.
+    //
+    // This row is filed with NO entity pointer, so its fingerprint is the
+    // legacy sha256(source:code) shape; resolving it with the same absent
+    // pointer targets that row and leaves every per-folder
+    // sha256(source:code:driveWatchFolder:<id>) row alone.
+    if (folders.length > 0 && authFailedFolders === 0) {
+      await resolveAlert({
+        source: ALERT_SOURCES.DRIVE_WATCH,
+        code: ALERT_CODES.DRIVE_TOKEN_AUTH_FAILED,
+      }).catch(() => {
+        // Belt-and-braces. resolveAlert is contractually non-throwing and
+        // self-bounded, but alert hygiene must NEVER be able to fail a path
+        // that already moved money or already imported a file.
+      });
     }
   },
   ),
@@ -3872,6 +3981,10 @@ type DriveWatchFolderWithRelations = Awaited<
     trialEndsAt: Date | null;
     stripeSubscriptionId: string | null;
     trialDecisionMade: boolean;
+    // The trial post budget — without it a SPENT trial resolves back to MAX and
+    // the poller keeps importing forever (owner ruling, 2026-08-15).
+    creatorTrialGrantedAt: Date | null;
+    scheduledPosts: { createdAt: Date }[];
   };
 };
 
@@ -3961,6 +4074,21 @@ async function processDriveWatchFolder(
     return;
   }
 
+  // The fail-closed config is FIXED — `resolveDriveImportFolderId` just returned
+  // a safe READY folder, which is the exact condition whose absence raised the
+  // alert above, re-tested on every single poll tick. Nothing else ever closed
+  // that row, so a corrected folder config kept nagging until a human cleared it.
+  // Mirrors the raise's ("driveWatchFolder", folder.id) scoping, so one folder's
+  // fixed config cannot clear another folder's still-broken one.
+  await resolveAlert({
+    source: ALERT_SOURCES.DRIVE_WATCH,
+    code: ALERT_CODES.DRIVE_READY_FOLDER_MISSING,
+    entityType: "driveWatchFolder",
+    entityId: folder.id,
+  }).catch(() => {
+    // Belt-and-braces; resolveAlert is contractually non-throwing and bounded.
+  });
+
   // 0. Never import into a soft-archived campaign. The poll query already
   // filters these out, but guard here too (defense-in-depth) so a direct call
   // or a campaign archived mid-poll can never create scheduledPosts that
@@ -3993,6 +4121,27 @@ async function processDriveWatchFolder(
   }
 
   const accessToken = await getValidDriveAccessToken(folder.id);
+
+  // Google just accepted this folder's credentials, so "imports are STOPPED for
+  // folder X" is no longer true — close the row alertOnDriveTokenAuthFailure
+  // filed for it. This is the exact proof point and nothing weaker: the two
+  // early returns above (inactive folder, missing tokens) reach neither Google
+  // nor this line, so a folder that is merely SKIPPED never clears its alert.
+  //
+  // Same (source, code, entityType "driveWatchFolder", entityId folder.id)
+  // tuple as the raise, so one folder recovering cannot clear another folder's
+  // still-dead grant. Best-effort: resolveAlert never throws and is bounded, so
+  // it cannot break the poll it sits in.
+  await resolveAlert({
+    source: ALERT_SOURCES.DRIVE_WATCH,
+    code: ALERT_CODES.DRIVE_TOKEN_AUTH_FAILED,
+    entityType: "driveWatchFolder",
+    entityId: folder.id,
+  }).catch(() => {
+    // Belt-and-braces. resolveAlert is contractually non-throwing and
+    // self-bounded, but alert hygiene must NEVER be able to fail a path
+    // that already moved money or already imported a file.
+  });
 
   // 2. Query Google Drive for every video in the folder.
   //

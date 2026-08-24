@@ -140,7 +140,7 @@ export async function GET() {
       description: m.description,
       color: m.color,
       logoUrl: await signLogo(m.logo),
-      brandLabel: m.brand?.brandName || m.brand?.name || "Ripple campaign",
+      brandLabel: m.brand?.brandName || m.brand?.name || "Ripple UGC deal",
       niche: m.niche?.name ?? null,
       // Pay lane for the picker card (Decimal → number at the boundary).
       paymentPerVideo: toNumOrNull(m.paymentPerVideo),

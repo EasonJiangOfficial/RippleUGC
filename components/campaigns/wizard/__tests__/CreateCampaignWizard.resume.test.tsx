@@ -235,7 +235,7 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
 
     render(<CreateCampaignWizardPage />);
 
-    await screen.findByRole("heading", { name: /create your campaign/i });
+    await screen.findByRole("heading", { name: /create your UGC deal/i });
     expect(rawDraft()).toBeNull();
     // After clearing, it fell through to the (unlimited) cap check.
     expect(calls.some((c) => c.url === "/api/campaigns/limit")).toBe(true);
@@ -248,7 +248,7 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
     render(<CreateCampaignWizardPage />);
     await screen.findByRole("heading", { name: /review & finish/i });
 
-    await userEvent.click(screen.getByRole("button", { name: /go to campaign/i }));
+    await userEvent.click(screen.getByRole("button", { name: /go to UGC deal/i }));
     expect(pushSpy).toHaveBeenCalledWith("/campaigns/existing1");
     expect(rawDraft()).toBeNull();
   });
@@ -260,9 +260,9 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
     render(<CreateCampaignWizardPage />);
     await screen.findByRole("heading", { name: /daily video limit/i });
 
-    await userEvent.click(screen.getByRole("button", { name: /back to campaigns/i }));
+    await userEvent.click(screen.getByRole("button", { name: /back to UGC deals/i }));
     // Explicit choice dialog appears (a row exists).
-    await screen.findByRole("dialog", { name: /leave campaign setup/i });
+    await screen.findByRole("dialog", { name: /leave UGC deal setup/i });
     await userEvent.click(screen.getByRole("button", { name: /discard draft/i }));
 
     await waitFor(() =>
@@ -281,8 +281,8 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
     render(<CreateCampaignWizardPage />);
     await screen.findByRole("heading", { name: /daily video limit/i });
 
-    await userEvent.click(screen.getByRole("button", { name: /back to campaigns/i }));
-    await screen.findByRole("dialog", { name: /leave campaign setup/i });
+    await userEvent.click(screen.getByRole("button", { name: /back to UGC deals/i }));
+    await screen.findByRole("dialog", { name: /leave UGC deal setup/i });
     await userEvent.click(screen.getByRole("button", { name: /keep draft/i }));
 
     expect(pushSpy).toHaveBeenCalledWith("/campaigns");
@@ -301,8 +301,8 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
     render(<CreateCampaignWizardPage />);
     await screen.findByRole("heading", { name: /daily video limit/i });
 
-    await userEvent.click(screen.getByRole("button", { name: /back to campaigns/i }));
-    await screen.findByRole("dialog", { name: /leave campaign setup/i });
+    await userEvent.click(screen.getByRole("button", { name: /back to UGC deals/i }));
+    await screen.findByRole("dialog", { name: /leave UGC deal setup/i });
 
     // First attempt: DELETE 500 → error shown, draft PRESERVED, no navigation,
     // dialog still open (no orphan campaign with a lost resume path).
@@ -313,7 +313,7 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
     expect(rawDraft()).toEqual({ campaignId: "existing1", step: 3 });
     expect(pushSpy).not.toHaveBeenCalled();
     expect(
-      screen.getByRole("dialog", { name: /leave campaign setup/i }),
+      screen.getByRole("dialog", { name: /leave UGC deal setup/i }),
     ).toBeInTheDocument();
 
     // Retry: DELETE now succeeds → draft cleared + navigated.
@@ -336,7 +336,7 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
 
     // A brand-linked row is not a create-your-own draft — clear it and start
     // fresh at Step 1 (this guards the parsed.brandId === null resume gate).
-    await screen.findByRole("heading", { name: /create your campaign/i });
+    await screen.findByRole("heading", { name: /create your UGC deal/i });
     expect(rawDraft()).toBeNull();
     expect(calls.some((c) => c.url === "/api/campaigns/limit")).toBe(true);
   });
@@ -346,11 +346,11 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
 
     render(<CreateCampaignWizardPage />);
 
-    await screen.findByRole("heading", { name: /campaign limit reached/i });
+    await screen.findByRole("heading", { name: /UGC deal limit reached/i });
     expect(
-      screen.queryByRole("heading", { name: /create your campaign/i }),
+      screen.queryByRole("heading", { name: /create your UGC deal/i }),
     ).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/campaign name/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/UGC deal name/i)).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: /upgrade plan/i }));
     expect(pushSpy).toHaveBeenCalledWith("/pricing");

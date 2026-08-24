@@ -103,7 +103,7 @@ function ChartTooltip({
   if (!active || !payload?.length) return null;
   const t = payload[0]?.payload?.t;
   return (
-    <div className="bg-white/95 dark:bg-[var(--background)] border border-themed rounded-xl p-3 text-sm shadow-xl">
+    <div className="bg-[var(--surface)] border border-themed rounded-md p-2.5 text-[13px] overlay-shadow">
       {typeof t === "number" && (
         <p className="text-themed-muted mb-2 text-xs">
           {format(new Date(t), "MMM d, yyyy · h:mm a")}
@@ -173,8 +173,8 @@ export function ViewsOverTimeChart({ series, isLoading }: ViewsOverTimeChartProp
           <TrendingUp className="h-6 w-6 text-themed-dim" />
           <p className="text-sm font-medium text-themed">
             {earliestCapturedAt
-              ? `View tracking started ${format(new Date(earliestCapturedAt), "MMM d, yyyy")} — history builds from here`
-              : "View tracking started — history builds from here"}
+              ? `View tracking started ${format(new Date(earliestCapturedAt), "MMM d, yyyy")}. History builds from here.`
+              : "View tracking started. History builds from here."}
           </p>
           <p className="text-xs text-themed-dim">
             Check back after the next sync to see the trend.
@@ -188,14 +188,14 @@ export function ViewsOverTimeChart({ series, isLoading }: ViewsOverTimeChartProp
     <Card className="p-5 space-y-4">
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-semibold text-themed">Views over time</h3>
-        <div className="flex gap-1 p-1 bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-xl">
+        <div className="flex gap-1 p-1 bg-[var(--surface-secondary)] border border-[var(--glass-border)] rounded-xl">
           {RANGES.map((r) => (
             <button
               key={r.value}
               onClick={() => setRange(r.value)}
               className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${
                 range === r.value
-                  ? "bg-black/10 dark:bg-white/10 text-themed"
+                  ? "bg-[var(--surface-secondary)] text-themed"
                   : "text-themed-dim bg-themed-hover"
               }`}
             >

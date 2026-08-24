@@ -45,6 +45,24 @@ export interface BoundElsewhereCardProps {
  * app/campaigns/[id]/page.tsx (campaign-detail connect card) so the copy and
  * behavior can never drift between the two connect surfaces.
  */
+/**
+ * RIPPLE x LINEAR redesign. Both states drew the same box out of six raw
+ * amber utilities (a pastel plate, a 40%-alpha border, and two text colours
+ * with light/dark pairs and /80 variants), so nothing here flipped with a
+ * theme token and the plate was a solid pastel slab in light.
+ *
+ * The old class names are deliberately NOT written out. Tailwind globs this
+ * file and matches class-shaped strings without parsing comments, so naming
+ * them here would generate dead rules for classes nothing renders. It is one warning-toned notice now: the semantic token at 12% for
+ * the plate, 30% for the hairline, full strength for the ink, which is the
+ * pairing __tests__/design/palette-contrast.test.ts holds to AA. Copy is
+ * untouched.
+ */
+const NOTICE_CLASS =
+  "space-y-1 rounded-md border p-3 " +
+  "border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] " +
+  "bg-[color-mix(in_srgb,var(--color-warning)_12%,var(--surface))]";
+
 export function BoundElsewhereCard({
   platformLabel,
   campaignName,
@@ -52,31 +70,25 @@ export function BoundElsewhereCard({
 }: BoundElsewhereCardProps) {
   if (reason === "slot_occupied") {
     return (
-      <div
-        role="status"
-        className="p-3 rounded-xl border border-amber-400/40 bg-amber-50 dark:bg-amber-500/10 text-sm text-amber-700 dark:text-amber-300 space-y-1"
-      >
-        <p className="font-medium">
+      <div role="status" className={NOTICE_CLASS}>
+        <p className="text-caption font-medium text-[var(--color-warning)]">
           This {platformLabel} account is connected but not attached to “
           {campaignName}”.
         </p>
-        <p className="text-amber-700/80 dark:text-amber-300/80">
-          This campaign already has a {platformLabel} account. Assign the new
+        <p className="text-caption leading-relaxed text-themed-body">
+          This UGC deal already has a {platformLabel} account. Assign the new
           one from the Accounts page, or move the existing one off first.
         </p>
       </div>
     );
   }
   return (
-    <div
-      role="status"
-      className="p-3 rounded-xl border border-amber-400/40 bg-amber-50 dark:bg-amber-500/10 text-sm text-amber-700 dark:text-amber-300 space-y-1"
-    >
-      <p className="font-medium">
+    <div role="status" className={NOTICE_CLASS}>
+      <p className="text-caption font-medium text-[var(--color-warning)]">
         This {platformLabel} account is already connected to “{campaignName}”.
       </p>
-      <p className="text-amber-700/80 dark:text-amber-300/80">
-        An account can post for one campaign at a time. Move it from the
+      <p className="text-caption leading-relaxed text-themed-body">
+        An account can post for one UGC deal at a time. Move it from the
         Accounts page, or connect a different {platformLabel} account.
       </p>
     </div>

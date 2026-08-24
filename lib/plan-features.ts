@@ -69,11 +69,11 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     max: true,
   },
   {
-    feature: "Campaigns",
-    name: "Campaigns",
-    free: `${PLAN_LIMITS.free.campaigns} campaign`,
-    pro: `${PLAN_LIMITS.pro.campaigns} campaigns`,
-    max: `${PLAN_LIMITS.max.campaigns} campaigns`,
+    feature: "UGC Deals",
+    name: "UGC Deals",
+    free: `${PLAN_LIMITS.free.campaigns} UGC deal`,
+    pro: `${PLAN_LIMITS.pro.campaigns} UGC deals`,
+    max: `${PLAN_LIMITS.max.campaigns} UGC deals`,
   },
   {
     feature: "Posts per day",
@@ -129,12 +129,12 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     max: true,
   },
   {
-    // Portfolio Maker is a standalone $50 one-time product for Free/Pro, but
-    // it's included free for Max (and Admin) — see lib/portfolio/entitlement.ts.
+    // Portfolio Maker is included free on EVERY plan since 2026-08-08 — see
+    // lib/portfolio/entitlement.ts. There is no paid tier of it left.
     feature: "Creator portfolio website",
     name: "Creator portfolio website",
-    free: "$50 one-time",
-    pro: "$50 one-time",
+    free: "Included free",
+    pro: "Included free",
     max: "Included free",
   },
 ] as const;

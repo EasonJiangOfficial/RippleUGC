@@ -92,7 +92,7 @@ export default function AdminPortfolioBrandsPage() {
 
   return (
     <main className="mx-auto max-w-3xl px-6 py-10">
-      <h1 className="text-2xl font-bold">Portfolio brand library</h1>
+      <h1 className="text-heading-3">Portfolio brand library</h1>
       <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
         Logos creators can pick from in the portfolio form. Upload the logo to
         S3 first, then paste its storage key here.
@@ -174,7 +174,7 @@ export default function AdminPortfolioBrandsPage() {
                   onClick={() => toggleActive(b)}
                   className={`rounded-full px-2.5 py-1 text-xs font-medium ${
                     b.active
-                      ? "bg-[var(--color-success)]/10 text-[var(--color-success)]"
+                      ? "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]"
                       : "bg-[var(--surface-secondary)] text-[var(--glass-text-muted)]"
                   }`}
                 >
