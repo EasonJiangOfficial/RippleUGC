@@ -9,13 +9,15 @@ import { formatHandle } from "@/lib/platform-display";
  *
  * Two paths, forked by one question — "do you already have the video?" (D2):
  *
- *   Post → ① videos  ② video  ③ caption + hashtags  ④ platforms  ⑤ schedule
- *   Plan → ① videos  ② clips  ③ reference  ④ caption + hashtags  ⑤ platforms
+ *   Post → ① videos  ② reference  ③ video  ④ caption + hashtags
+ *          ⑤ platforms  ⑥ schedule
+ *   Plan → ① videos  ② reference  ③ clips  ④ caption + hashtags  ⑤ platforms
  *          ⑥ schedule
  *
  * ① `videos` is BATCH ONLY; a single flow gets the `campaign` step in its place
  *   (and only when there is more than one campaign to choose between).
- * ② `clips` is PLAN ONLY, and only when this creator has an editor.
+ * ② `reference` is on BOTH paths as of 2026-08-23 — see `POST_TAIL`.
+ * ③ `clips` is PLAN ONLY, and only when this creator has an editor.
  *
  * ── Why the campaign comes FIRST (owner, 2026-08-02) ───────────────────────
  * *"since the flow is different when you plan a video or make it, the first
@@ -86,8 +88,35 @@ export type ComposerStepId =
   | "platforms"
   | "schedule";
 
-/** Everything after the campaign — the part that differs between the paths. */
+/**
+ * Everything after the head step — the part that differs between the paths.
+ *
+ * ── ⛳ POST GETS THE REFERENCE STEP TOO (owner, 2026-08-23) ────────────────
+ *
+ * *"the posting flow needs the assign refernce video step before the caption
+ * and hashtags step, probably right after add videos in teh batch video posting
+ * flwo"*, *"and smae for the single psoting flow it should be after the
+ * campaign selector step"*, and, settling it: *"the rerfernce video attachment
+ * should be in both posting flows"*.
+ *
+ * So `reference` is the FIRST entry of the tail on BOTH paths, which puts it
+ * directly after whichever head step that flow has — `videos` on a batch,
+ * `campaign` on a single, and first of all when there is no head step at all.
+ *
+ * ⚠️ IT MUST COME BEFORE `caption`, and that is the reason for the position
+ * rather than screen order. Attaching a reference auto-fills an empty script
+ * and caption from it server-side, so a reference chosen AFTER the caption step
+ * would either overwrite what was typed or be silently dropped. Per-video
+ * captions default from that video's reference too, so before the step existed
+ * on Post that default had no source and every Post caption opened blank.
+ *
+ * ⚠️ NO GATE COMES WITH IT. The "a video going to an editor must carry a
+ * reference" rule blocks on `clips`, which is Plan-only, so it cannot start
+ * firing here. On Post the reference is shown, optional, and never blocks —
+ * exactly as it is on the single Plan flow.
+ */
 const POST_TAIL: ReadonlyArray<ComposerStepId> = [
+  "reference",
   "video",
   "caption",
   "platforms",
@@ -100,11 +129,18 @@ const POST_TAIL: ReadonlyArray<ComposerStepId> = [
  * **Post is for work that is finished. Plan is for work that does not exist
  * yet.** Every step sits on exactly one side of that, or on both:
  *
- *   only meaningful UNFINISHED → Plan.  Clips for an editor. A reference to
- *                                       cut toward.
+ *   only meaningful UNFINISHED → Plan.  Clips for an editor.
  *   only meaningful FINISHED   → Post.  The final video file.
- *   meaningful either way      → both.  The list of videos, the caption, the
- *                                       accounts, the schedule.
+ *   meaningful either way      → both.  The list of videos, the REFERENCE, the
+ *                                       caption, the accounts, the schedule.
+ *
+ * ⚠️ `reference` USED TO BE LISTED AS PLAN-ONLY HERE, on the reading that a
+ * reference is something you cut TOWARD and so only means anything while the
+ * video is unfinished. The owner settled it the other way on 2026-08-23
+ * (*"the rerfernce video attachment should be in both posting flows"*), and the
+ * rule above still explains why: a finished video can perfectly well be modelled
+ * on a trend, so "what is this one like?" is meaningful on both sides. What is
+ * Plan-only is the REQUIREMENT, not the step — see the gate note below.
  *
  * Three owner corrections on 2026-08-23 are all this one rule, and each was a
  * step sitting on the wrong side:
@@ -178,7 +214,7 @@ const PLAN_TAIL: ReadonlyArray<ComposerStepId> = [
 /** The FULL Post flow — what a creator with more than one campaign walks. */
 export const POST_STEPS: ReadonlyArray<ComposerStepId> = ["campaign", ...POST_TAIL];
 
-/** The FULL Plan flow — same, with the reference step in the video's place. */
+/** The FULL Plan flow — same, with `clips` where Post has its finished video. */
 export const PLAN_STEPS: ReadonlyArray<ComposerStepId> = ["campaign", ...PLAN_TAIL];
 
 /**
@@ -207,6 +243,12 @@ export const PLAN_STEPS: ReadonlyArray<ComposerStepId> = ["campaign", ...PLAN_TA
  * The single-video Plan flow rides the same order and loses nothing: the
  * reference is still shown, still optional, and Inspiration is still on the
  * walked path, which is the whole reason it is a step rather than a field.
+ *
+ * ⚠️ AND IT IS WHY POST COULD TAKE THE REFERENCE STEP WITHOUT TAKING THE GATE.
+ * `clips` is Plan-only and editor-only, so a rule that blocks on `clips` can
+ * never fire on a path that has no `clips` step. Post shows the reference,
+ * optional, blocking nothing — the same deal the single Plan flow gets. Moving
+ * this gate onto `reference` would arm it on Post as a side effect; do not.
  */
 
 /**

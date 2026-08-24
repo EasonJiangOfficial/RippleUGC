@@ -6,10 +6,14 @@
  * the video. It just skips over it. I think that's a bug."
  *
  * Resolved as NOT a bug — the Plan flow deliberately has no upload step
- * (PLAN_STEPS swaps `video` for `reference`; lib/planner/composer-steps.ts).
- * This pins the copy that makes the absence read as intentional: the
- * `reference` step (which only ever appears on the Plan path) must say the
- * video comes later.
+ * (PLAN_TAIL has `clips` where POST_TAIL has `video`;
+ * lib/planner/composer-steps.ts). This pins the copy that makes the absence
+ * read as intentional: the `reference` step must say the video comes later.
+ *
+ * ⚠️ AND IT IS PLAN-ONLY COPY ON A STEP THAT IS NOT PLAN-ONLY ANY MORE. Owner,
+ * 2026-08-23: *"the rerfernce video attachment should be in both posting
+ * flows"*. On Post the very next step IS the upload, so the sentence must not
+ * appear there — the second test is what keeps that true.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
@@ -84,7 +88,7 @@ describe("NewVideoComposer — Plan flow explains the missing video-upload step"
     expect(await screen.findByText(COPY)).toBeInTheDocument();
   });
 
-  it("does NOT show that copy on the Post path's video step", async () => {
+  it("does NOT show that copy anywhere on the Post path — reference step included", async () => {
     const user = userEvent.setup();
     render(
       <ToastProvider>
@@ -100,7 +104,19 @@ describe("NewVideoComposer — Plan flow explains the missing video-upload step"
     // The count screen: this walk is the SINGLE flow.
     await user.click(screen.getByRole("button", { name: /^Just one/ }));
 
-    expect(await screen.findByText(/Upload the file you want Ripple to post/i)).toBeInTheDocument();
+    // ⛳ POST NOW OPENS ON THE REFERENCE STEP (no campaigns, so no deal step).
+    // The Plan-only sentence must be absent HERE, on the very screen it would
+    // have leaked onto.
+    expect(
+      await screen.findByRole("heading", { name: "Start from a reference" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(COPY)).toBeNull();
+
+    // …and still absent one step later, on the upload it would contradict.
+    await user.click(screen.getByRole("button", { name: /^Continue$/ }));
+    expect(
+      await screen.findByText(/Upload the file you want Ripple to post/i),
+    ).toBeInTheDocument();
     expect(screen.queryByText(COPY)).toBeNull();
   });
 });

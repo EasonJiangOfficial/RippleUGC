@@ -37,16 +37,19 @@ const EMPTY_STATE: ComposerState = {
 
 describe("the clips step exists only when the creator can hand off", () => {
   it("Plan gains it as its ONLY material step", () => {
-    // ⚠️ REORDERED 2026-08-23. `reference` now follows both material steps,
-    // because "this video needs a reference because it is going to an editor"
-    // is only knowable after the clips step has answered who the editor is and
-    // which videos carry clips. See the note above `PLAN_STEPS`.
+    // ⚠️ REORDERED 2026-08-23, AND THEN CORRECTED. Owner: *"the editing step
+    // should be after the set reference vdieo step in the plan flow"* — the
+    // reference is the target the editor cuts TOWARD, so it is chosen first and
+    // the material is dispatched second. The gate ("required when it goes to an
+    // editor") stays on `clips`, the LAST step that settles its inputs. These
+    // expectations described the intermediate order and were left behind by
+    // that correction. See the note above `PLAN_TAIL`.
     expect(
       stepsForPath("plan", { ...MANY_CAMPAIGNS, autoEditingAvailable: true }),
     ).toEqual([
       "campaign",
-      "clips",
       "reference",
+      "clips",
       "caption",
       "platforms",
       "schedule",
@@ -81,28 +84,38 @@ describe("the clips step exists only when the creator can hand off", () => {
   it("the POST path never gains it — it already has a video step", () => {
     expect(
       stepsForPath("post", { ...MANY_CAMPAIGNS, autoEditingAvailable: true }),
-    ).toEqual(["campaign", "video", "caption", "platforms", "schedule"]);
-  });
-
-  it("composes with the campaign step being dropped", () => {
-    expect(
-      stepsForPath("plan", { campaignCount: 1, autoEditingAvailable: true }),
-).toEqual([
-      "clips",
+    // ⛳ IT DOES GAIN `reference` (2026-08-23, owner: *"the rerfernce video
+    // attachment should be in both posting flows"*) — but never `clips`, which
+    // is the whole point of this assertion.
+    ).toEqual([
+      "campaign",
       "reference",
+      "video",
       "caption",
       "platforms",
       "schedule",
     ]);
   });
 
-  it("the campaign leads into it, and it leads into the reference step", () => {
+  it("composes with the campaign step being dropped", () => {
+    expect(
+      stepsForPath("plan", { campaignCount: 1, autoEditingAvailable: true }),
+).toEqual([
+      "reference",
+      "clips",
+      "caption",
+      "platforms",
+      "schedule",
+    ]);
+  });
+
+  it("the reference leads into it, and it leads into the caption step", () => {
     const opts = { ...MANY_CAMPAIGNS, autoEditingAvailable: true };
-    expect(nextStep("plan", "campaign", opts)).toBe("clips");
-    // ⛳ AND `reference` COMES AFTER BOTH, which is what makes "required when it
-    // goes to an editor" enforceable without ever sending anyone backwards.
-    expect(nextStep("plan", "clips", opts)).toBe("reference");
-    expect(nextStep("plan", "reference", opts)).toBe("caption");
+    expect(nextStep("plan", "campaign", opts)).toBe("reference");
+    // ⛳ `reference` FIRST: the editor must be given a target before the
+    // footage. The gate still fires on `clips`, the later of the two.
+    expect(nextStep("plan", "reference", opts)).toBe("clips");
+    expect(nextStep("plan", "clips", opts)).toBe("caption");
   });
 });
 
