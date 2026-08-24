@@ -26,6 +26,7 @@ import { IdCard, Sparkles, Check } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { TimeField } from "@/components/ui/TimeField";
 import type { MemberOpsApiPrefix } from "@/components/community/member-ops-api";
+import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
 
 interface Info {
   phone: string | null;
@@ -79,6 +80,7 @@ export function CreatorInfoCard({
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const armTimeout = useUnmountSafeTimeout();
 
   useEffect(() => {
     let cancelled = false;
@@ -127,7 +129,7 @@ export function CreatorInfoCard({
         return;
       }
       setSaved(true);
-      setTimeout(() => setSaved(false), 2000);
+      armTimeout(() => setSaved(false), 2000);
     } catch {
       setErr("Connection error.");
     } finally {

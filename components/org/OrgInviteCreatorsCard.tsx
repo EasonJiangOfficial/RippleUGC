@@ -56,6 +56,7 @@ import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
+import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
 
 /** Which org's invite API this card talks to. */
 export type OrgInviteKind = "brand" | "community";
@@ -204,6 +205,7 @@ export function OrgInviteCreatorsCard({
   const [inviting, setInviting] = useState(false);
   const [inviteError, setInviteError] = useState("");
   const [inviteSuccess, setInviteSuccess] = useState("");
+  const armTimeout = useUnmountSafeTimeout();
   const [codeCopied, setCodeCopied] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
 
@@ -277,7 +279,7 @@ export function OrgInviteCreatorsCard({
       setInviteEmail("");
       load();
       onInvited?.();
-      setTimeout(() => setInviteSuccess(""), 4000);
+      armTimeout(() => setInviteSuccess(""), 4000);
     } catch {
       setInviteError("Network error");
     } finally {
@@ -289,7 +291,7 @@ export function OrgInviteCreatorsCard({
     if (!inviteCode) return;
     await navigator.clipboard.writeText(inviteCode);
     setCodeCopied(true);
-    setTimeout(() => setCodeCopied(false), 1500);
+    armTimeout(() => setCodeCopied(false), 1500);
   };
 
   /** Server-mirroring gate for the rotate control (see the file header). */

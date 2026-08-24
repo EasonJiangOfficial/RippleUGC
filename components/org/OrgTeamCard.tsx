@@ -48,6 +48,7 @@ import { ShareableInviteLink } from "@/components/team/ShareableInviteLink";
 import { safeJson } from "@/lib/safe-json";
 import { useToast } from "@/lib/toast-context";
 import { UserAvatar } from "@/components/ui/UserAvatar";
+import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
 
 /** Which org's team API this card talks to. */
 export type OrgTeamKind = "brand" | "community";
@@ -161,6 +162,7 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
   const [inviting, setInviting] = useState(false);
   const [inviteError, setInviteError] = useState("");
   const [inviteSuccess, setInviteSuccess] = useState("");
+  const armTimeout = useUnmountSafeTimeout();
   // Partial success: the member was added but their (credentials /
   // notification) email could not be delivered — amber, not red.
   const [inviteWarning, setInviteWarning] = useState("");
@@ -251,7 +253,7 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
       }
       setInviteEmail("");
       loadTeam();
-      setTimeout(() => setInviteSuccess(""), 6000);
+      armTimeout(() => setInviteSuccess(""), 6000);
     } catch {
       setInviteError("Network error");
     } finally {

@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
+import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -146,6 +147,7 @@ export const PayNowModal = ({ payment, onClose, onPaid, kind = "PAYMENT" }: PayN
   const toast = useToast();
   const [state, setState] = useState<ModalState>({ kind: "loading" });
   const [remindLoading, setRemindLoading] = useState(false);
+  const armTimeout = useUnmountSafeTimeout();
 
   const loadData = useCallback(async (target: PayNowPaymentRecord) => {
     setState({ kind: "loading" });
@@ -234,7 +236,7 @@ export const PayNowModal = ({ payment, onClose, onPaid, kind = "PAYMENT" }: PayN
   const handleRemindCreator = () => {
     setRemindLoading(true);
     // TODO: wire to real notification endpoint — stub for now
-    window.setTimeout(() => {
+    armTimeout(() => {
       toast.success("Reminder sent");
       setRemindLoading(false);
     }, 400);
@@ -275,7 +277,7 @@ export const PayNowModal = ({ payment, onClose, onPaid, kind = "PAYMENT" }: PayN
         toast.info(
           `Sent to ${method === "PAYPAL" ? "PayPal" : "Wise"} — confirming payout`,
         );
-        window.setTimeout(() => {
+        armTimeout(() => {
           onPaid();
           onClose();
         }, 2200);
@@ -283,7 +285,7 @@ export const PayNowModal = ({ payment, onClose, onPaid, kind = "PAYMENT" }: PayN
       }
       setState({ kind: "success" });
       toast.success("Payout sent!");
-      window.setTimeout(() => {
+      armTimeout(() => {
         onPaid();
         onClose();
       }, 1500);

@@ -15,6 +15,7 @@ import {
   Download,
 } from "lucide-react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
 
 interface DocumentItem {
   id: string;
@@ -75,6 +76,7 @@ export function DocumentUpload({ campaignId }: DocumentUploadProps) {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const toast = useToast();
+  const armTimeout = useUnmountSafeTimeout();
 
   const fetchDocuments = useCallback(async () => {
     const res = await fetch(`/api/brand/campaigns/${campaignId}/documents`);
@@ -125,7 +127,7 @@ export function DocumentUpload({ campaignId }: DocumentUploadProps) {
       toast.error("Failed to upload document");
     } finally {
       clearInterval(progressInterval);
-      setTimeout(() => {
+      armTimeout(() => {
         setUploading(false);
         setUploadProgress(0);
       }, 500);

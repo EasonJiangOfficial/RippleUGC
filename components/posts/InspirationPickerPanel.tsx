@@ -129,6 +129,7 @@ import {
 import { filterAndSortCampaignCards } from "@/lib/inspiration/campaign-video-grid";
 import { type InspirationVideoSort } from "@/lib/inspiration/video-sort";
 import { InspirationGridControls } from "@/components/inspiration/InspirationGridControls";
+import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
 
 // ─── Props ──────────────────────────────────────────────────────────────────
 
@@ -1514,17 +1515,18 @@ function PickerPreview({ card, attaching, onBack, onAttach }: PickerPreviewProps
   // picker-preview unification — see InspirationVideoCard.)
   const copyUrl = resolveCopyLinkUrl(snapshot);
   const [copied, setCopied] = useState(false);
+  const armTimeout = useUnmountSafeTimeout();
   const handleCopyLink = useCallback(async () => {
     if (!copyUrl) return;
     try {
       await navigator.clipboard.writeText(copyUrl);
       setCopied(true);
       toast.success("Link copied");
-      setTimeout(() => setCopied(false), 2000);
+      armTimeout(() => setCopied(false), 2000);
     } catch {
       toast.error("Couldn't copy link");
     }
-  }, [copyUrl, toast]);
+  }, [copyUrl, toast, armTimeout]);
 
   return (
     <div className="space-y-4">

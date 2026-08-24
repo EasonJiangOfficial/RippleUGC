@@ -14,6 +14,7 @@ import { useCallback, useState } from "react";
 import { CalendarPlus, Check, Copy, ExternalLink } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
+import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
 
 interface CalendarUrls {
   readonly httpsUrl: string;
@@ -30,6 +31,7 @@ type LoadState =
 export function VaCalendarSubscribeCard() {
   const [state, setState] = useState<LoadState>({ kind: "idle" });
   const [copied, setCopied] = useState(false);
+  const armTimeout = useUnmountSafeTimeout();
 
   const reveal = useCallback(async () => {
     setState({ kind: "loading" });
@@ -50,11 +52,11 @@ export function VaCalendarSubscribeCard() {
     try {
       await navigator.clipboard.writeText(value);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
+      armTimeout(() => setCopied(false), 2000);
     } catch {
       setCopied(false);
     }
-  }, []);
+  }, [armTimeout]);
 
   return (
     <GlassCard className="space-y-3">
