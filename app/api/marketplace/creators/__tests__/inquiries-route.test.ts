@@ -21,6 +21,7 @@ import { NextRequest } from "next/server";
 // ─── Mocks ─────────────────────────────────────────────────────────────────
 
 const mockPrisma = vi.hoisted(() => ({
+  user: { findFirst: vi.fn() },
   portfolio: { findFirst: vi.fn() },
   creatorInquiry: { create: vi.fn() },
 }));
@@ -73,7 +74,9 @@ beforeEach(() => {
   mockCheckRateLimit.mockResolvedValue(allowed);
   mockGetClientIp.mockReturnValue("203.0.113.9");
   mockCreateNotification.mockResolvedValue({ ok: true });
-  // Default: a listed, claimed creator exists; create succeeds.
+  // Default: slug resolves on User.marketplaceSlug; a live Portfolio exists
+  // because CreatorInquiry.portfolioId is required.
+  mockPrisma.user.findFirst.mockResolvedValue({ id: "creator-1" });
   mockPrisma.portfolio.findFirst.mockResolvedValue({
     id: "portfolio-1",
     userId: "creator-1",
@@ -199,6 +202,7 @@ describe("POST inquiries · success", () => {
 
 describe("POST inquiries · submit 404 passthrough", () => {
   it("passes a submit-time 404 (unlisted/unclaimed/missing) through as 404", async () => {
+    mockPrisma.user.findFirst.mockResolvedValue(null);
     mockPrisma.portfolio.findFirst.mockResolvedValue(null);
     const res = await POST(postReq(validBody), params("ghost"));
     expect(res.status).toBe(404);

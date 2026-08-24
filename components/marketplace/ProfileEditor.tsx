@@ -267,7 +267,7 @@ export function ProfileEditor() {
           <div className="flex flex-wrap gap-6 pt-1">
             <PreviewStat label="Total views" value={fmtCompact(preview.totalViews)} />
             <PreviewStat
-              label="Campaign views"
+              label="UGC Deal views"
               value={fmtCompact(preview.campaignViews)}
             />
             <PreviewStat label="Videos" value={fmtCompact(preview.videoCount)} />

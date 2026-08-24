@@ -80,7 +80,7 @@ describe("ProfileEditor", () => {
     );
     expect(screen.getByText(/Live preview/)).toBeTruthy();
     expect(screen.getByText("Total views")).toBeTruthy();
-    expect(screen.getByText("Campaign views")).toBeTruthy();
+    expect(screen.getByText("UGC Deal views")).toBeTruthy();
     expect(screen.getByText("Followers")).toBeTruthy();
     expect(screen.getByText("Engagement")).toBeTruthy();
     expect(screen.getByText("/portfolio/jane")).toBeTruthy();

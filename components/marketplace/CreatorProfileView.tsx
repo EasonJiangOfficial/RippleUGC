@@ -217,7 +217,7 @@ export function CreatorProfileView({
         <div className="grid w-full grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3 md:w-auto md:min-w-[280px] md:grid-cols-2">
           <Stat label="Total views" value={fmtCompact(profile.totalViews)} />
           <Stat
-            label="Campaign views"
+            label="UGC Deal views"
             value={fmtCompact(profile.campaignViews)}
           />
           <Stat label="Videos" value={fmtCompact(profile.videoCount)} />
