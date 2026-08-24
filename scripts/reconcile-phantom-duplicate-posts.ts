@@ -57,17 +57,20 @@
  */
 import "dotenv/config";
 import { PrismaClient } from "@prisma/client";
+import {
+  phantomMergeSkipReason,
+  phantomPayoutDollars,
+  type PhantomPayFields,
+} from "@/lib/providers/phantom-duplicate";
+
+export { phantomPayoutDollars };
+export type { PhantomPayFields };
 
 /** One candidate pair as read from the database. */
-export interface DuplicatePairRow {
+export interface DuplicatePairRow extends PhantomPayFields {
   stuckId: string;
   stuckPlatformPostId: string;
   stuckTargetId: string | null;
-  /** Base-pay rate snapshotted on the phantom, in dollars. */
-  stuckPayPerVideo: number | null;
-  /** Minimum views the phantom's base pay is gated on. 0 = ungated. */
-  stuckBasePayMinViews: number;
-  stuckManualOverride: number | null;
   twinId: string;
   twinPlatformPostId: string;
   twinTargetId: string | null;
@@ -120,35 +123,16 @@ export function planReconciliation(
       skipped.push({ pair, reason: "twin-claimed-twice" });
       continue;
     }
-    if (pair.twinTargetId !== null && pair.twinTargetId !== pair.stuckTargetId) {
-      skipped.push({ pair, reason: "twin-already-linked" });
+    const skip = phantomMergeSkipReason(pair, options);
+    if (skip) {
+      skipped.push({ pair, reason: skip });
       continue;
     }
-    const paying = phantomPayoutDollars(pair);
-    if (paying > 0 && !options.includePaying) {
-      skipped.push({ pair, reason: "phantom-is-paying" });
-      continue;
-    }
-    dollarsRemoved += paying;
+    dollarsRemoved += phantomPayoutDollars(pair);
     retire.push(pair);
   }
 
   return { retire, skipped, dollarsRemoved };
-}
-
-/**
- * What the phantom pays TODAY, in dollars, at its stored 0 views.
- *
- * A manual override is the truth for finances when set, and otherwise base
- * pay only clears when the view gate is at or below 0 — a phantom has no
- * views, so any positive gate means it pays nothing. CPM is deliberately not
- * counted: every CPM lane multiplies by views, and 0 views is $0 whatever the
- * rate.
- */
-export function phantomPayoutDollars(pair: DuplicatePairRow): number {
-  if (pair.stuckManualOverride !== null) return pair.stuckManualOverride;
-  if (pair.stuckBasePayMinViews > 0) return 0;
-  return pair.stuckPayPerVideo ?? 0;
 }
 
 const PAIR_SQL = `

@@ -97,6 +97,13 @@ describe("resolveNonAdminProvider", () => {
     process.env.NON_ADMIN_PROVIDER = "YOUTUBE_DIRECT"; // not a valid non-admin provider
     expect(resolveNonAdminProvider()).toBe("POST_FOR_ME");
   });
+
+  it("ignores NON_ADMIN_PROVIDER=OUTSTAND — the provider is retired", () => {
+    // The env var was the last switch that could still point every new
+    // connection at a provider that answers HTTP 402 on every route.
+    process.env.NON_ADMIN_PROVIDER = "OUTSTAND";
+    expect(resolveNonAdminProvider()).toBe("POST_FOR_ME");
+  });
 });
 
 describe("getProvider — YouTube providers", () => {

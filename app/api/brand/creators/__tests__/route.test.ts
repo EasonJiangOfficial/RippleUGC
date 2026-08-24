@@ -462,4 +462,46 @@ describe("GET /api/brand/creators", () => {
     expect(body.creators[0].platforms).toEqual(["INSTAGRAM", "TIKTOK"]);
     expect(body.creators[0].connectedAccountCount).toBe(3);
   });
+
+  it("collapses two live rows for the same platform + handle into one chip", async () => {
+    seedBrand();
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-A",
+        joinedAt: new Date(),
+        creator: { id: "creator-A", name: "A", email: "a@x", image: null },
+      },
+    ]);
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([
+      {
+        id: "outstand",
+        userId: "creator-A",
+        platform: "INSTAGRAM",
+        username: "quadtradewayz",
+        platformUserId: "out-1",
+        provider: "OUTSTAND",
+        tokenExpiresAt: null,
+        needsReauthAt: null,
+      },
+      {
+        id: "pfm",
+        userId: "creator-A",
+        platform: "INSTAGRAM",
+        username: "quadtradewayz",
+        platformUserId: "pfm-1",
+        provider: "POST_FOR_ME",
+        tokenExpiresAt: null,
+        needsReauthAt: null,
+      },
+    ]);
+
+    const res = await GET(req());
+    const body = await res.json();
+    expect(body.creators[0].accounts).toHaveLength(1);
+    expect(body.creators[0].connectedAccountCount).toBe(1);
+    expect(body.creators[0].accounts[0]).toMatchObject({
+      platform: "INSTAGRAM",
+      username: "quadtradewayz",
+    });
+  });
 });

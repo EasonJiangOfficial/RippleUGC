@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { DiscordIcon } from "@/components/ui/PlatformIcon";
 
-const DISCORD_INVITE_URL = "https://discord.gg/KCC4QztBh";
+export const DISCORD_INVITE_URL = "https://discord.gg/KCC4QztBh";
 
 // `ripple:` prefix matches the repo's other localStorage keys (e.g.
 // `ripple:sidebar-collapsed`, `ripple:roadmapCardDismissed:${id}`). This is

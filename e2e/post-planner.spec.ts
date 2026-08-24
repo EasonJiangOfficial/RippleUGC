@@ -73,7 +73,7 @@ test.describe('Auto Poster (/posts/create)', () => {
 
   test('clicking a planner row opens the slideout panel', async ({ page }) => {
     if (!(await openPlannerSlideout(page))) {
-      test.skip();
+      test.skip(true, "Planner has no rows for this user — not a selector bug");
       return;
     }
 
@@ -93,7 +93,7 @@ test.describe('Auto Poster (/posts/create)', () => {
     // `openPlannerSlideout` returns false only when the planner genuinely has
     // no rows, which is a real reason to skip.
     if (!(await openPlannerSlideout(page))) {
-      test.skip();
+      test.skip(true, "Planner has no rows for this user — not a selector bug");
       return;
     }
 
@@ -123,7 +123,7 @@ test.describe('Auto Poster (/posts/create)', () => {
 
   test('slideout closes via the X button', async ({ page }) => {
     if (!(await openPlannerSlideout(page))) {
-      test.skip();
+      test.skip(true, "Planner has no rows for this user — not a selector bug");
       return;
     }
 
@@ -146,7 +146,7 @@ test.describe('Auto Poster (/posts/create)', () => {
 
   test('slideout closes via backdrop click', async ({ page }) => {
     if (!(await openPlannerSlideout(page))) {
-      test.skip();
+      test.skip(true, "Planner has no rows for this user — not a selector bug");
       return;
     }
 

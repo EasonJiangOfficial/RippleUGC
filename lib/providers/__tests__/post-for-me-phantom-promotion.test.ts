@@ -23,6 +23,22 @@ const mockPlatformPostUpsert = vi.fn();
 const mockPlatformPostFindMany = vi.fn();
 const mockPlatformPostFindUnique = vi.fn();
 const mockPlatformPostUpdateMany = vi.fn();
+const mockPlatformPostDelete = vi.fn();
+const mockPlatformPostUpdate = vi.fn();
+const mockTransaction = vi.fn(
+  async (fn: (tx: {
+    platformPost: {
+      delete: typeof mockPlatformPostDelete;
+      update: typeof mockPlatformPostUpdate;
+    };
+  }) => Promise<unknown>) =>
+    fn({
+      platformPost: {
+        delete: (...args: unknown[]) => mockPlatformPostDelete(...args),
+        update: (...args: unknown[]) => mockPlatformPostUpdate(...args),
+      },
+    }),
+);
 
 vi.mock("axios", async () => {
   const actual = await vi.importActual<typeof import("axios")>("axios");
@@ -42,11 +58,14 @@ vi.mock("@/lib/prisma", () => ({
       findFirst: vi.fn().mockResolvedValue(null),
       create: vi.fn().mockResolvedValue({ id: "snap-mock" }),
     },
+    $transaction: (...args: unknown[]) => mockTransaction(...args),
     platformPost: {
       upsert: (...args: unknown[]) => mockPlatformPostUpsert(...args),
       findMany: (...args: unknown[]) => mockPlatformPostFindMany(...args),
       findUnique: (...args: unknown[]) => mockPlatformPostFindUnique(...args),
       updateMany: (...args: unknown[]) => mockPlatformPostUpdateMany(...args),
+      delete: (...args: unknown[]) => mockPlatformPostDelete(...args),
+      update: (...args: unknown[]) => mockPlatformPostUpdate(...args),
     },
     connectedAccount: {
       findUnique: async () => ({ campaign: null }),
@@ -59,6 +78,10 @@ interface PhantomRow {
   caption: string;
   postedAt: Date;
   platformPostId: string;
+  scheduledPostTargetId?: string | null;
+  paymentPerVideoSnapshot?: number | null;
+  basePayMinViewsSnapshot?: number;
+  manualEarningsOverride?: number | null;
 }
 
 /**
@@ -109,7 +132,15 @@ function servePhantoms(rows: PhantomRow[]) {
   mockPlatformPostFindMany.mockImplementation(async (args: unknown) => {
     const where = (args as { where?: { scheduledPostTargetId?: unknown } })
       .where;
-    return where && where.scheduledPostTargetId ? rows : [];
+    if (!where || !where.scheduledPostTargetId) return [];
+    return rows.map((r) => ({
+      scheduledPostTargetId: "target-1",
+      paymentPerVideoSnapshot: 20,
+      // Gated by default — merge is allowed. Paying fixtures override this.
+      basePayMinViewsSnapshot: 1000,
+      manualEarningsOverride: null,
+      ...r,
+    }));
   });
 }
 
@@ -139,6 +170,22 @@ beforeEach(() => {
   mockPlatformPostFindMany.mockResolvedValue([]);
   mockPlatformPostFindUnique.mockResolvedValue(null);
   mockPlatformPostUpdateMany.mockResolvedValue({ count: 1 });
+  mockPlatformPostDelete.mockResolvedValue({});
+  mockPlatformPostUpdate.mockResolvedValue({});
+  mockTransaction.mockImplementation(
+    async (fn: (tx: {
+      platformPost: {
+        delete: typeof mockPlatformPostDelete;
+        update: typeof mockPlatformPostUpdate;
+      };
+    }) => Promise<unknown>) =>
+      fn({
+        platformPost: {
+          delete: (...args: unknown[]) => mockPlatformPostDelete(...args),
+          update: (...args: unknown[]) => mockPlatformPostUpdate(...args),
+        },
+      }),
+  );
 });
 
 afterEach(() => {
@@ -275,5 +322,130 @@ describe("phantom promotion covers every publish-time id shape", () => {
     // `known` was nearer in time, but it is not a candidate at all.
     expect(claim!.where.id).toBe("stuck");
     expect(claim!.data.platformPostId).toBe("7688888888888888888");
+    // Promotion consumed the phantom; do not also merge it onto `known`.
+    expect(mockPlatformPostDelete).not.toHaveBeenCalled();
+  });
+});
+
+describe("phantom merge retries when a native-id row already exists", () => {
+  it("moves the phantom's scheduledPostTargetId onto the twin and deletes the phantom", async () => {
+    servePhantoms([
+      {
+        id: "phantom-tt",
+        caption: "gym day",
+        postedAt: new Date(RECENT_MS),
+        platformPostId: "v_pub_file~v2-1.7674891042742618120",
+        scheduledPostTargetId: "target-stuck",
+      },
+    ]);
+    mockAxiosGet.mockResolvedValueOnce(
+      feedResponse([
+        {
+          platform: "tiktok",
+          platform_post_id: "7677475666245340424",
+          posted_at: recentIso(30),
+          caption: "gym day",
+          metrics: { view_count: 1451 },
+        },
+      ]),
+    );
+    mockPlatformPostFindUnique.mockResolvedValue({
+      id: "twin-1",
+      scheduledPostTargetId: null,
+    });
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+
+    expect(promotionClaim()).toBeNull();
+    expect(mockTransaction).toHaveBeenCalledTimes(1);
+    expect(mockPlatformPostDelete).toHaveBeenCalledWith({
+      where: { id: "phantom-tt" },
+    });
+    expect(mockPlatformPostUpdate).toHaveBeenCalledWith({
+      where: { id: "twin-1" },
+      data: { scheduledPostTargetId: "target-stuck" },
+    });
+    expect(mockPlatformPostUpsert).toHaveBeenCalledTimes(1);
+  });
+
+  it("REFUSES to delete a phantom that pays ungated base pay at 0 views", async () => {
+    servePhantoms([
+      {
+        id: "phantom-pay",
+        caption: "gym day",
+        postedAt: new Date(RECENT_MS),
+        platformPostId: "v_pub_file~v2-1.7674891042742618120",
+        scheduledPostTargetId: "target-pay",
+        basePayMinViewsSnapshot: 0,
+        paymentPerVideoSnapshot: 16.6,
+      },
+    ]);
+    mockAxiosGet.mockResolvedValueOnce(
+      feedResponse([
+        {
+          platform: "tiktok",
+          platform_post_id: "7677475666245340424",
+          posted_at: recentIso(30),
+          caption: "gym day",
+          metrics: { view_count: 1451 },
+        },
+      ]),
+    );
+    mockPlatformPostFindUnique.mockResolvedValue({
+      id: "twin-1",
+      scheduledPostTargetId: null,
+    });
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+
+    expect(mockPlatformPostDelete).not.toHaveBeenCalled();
+    expect(mockTransaction).not.toHaveBeenCalled();
+    expect(mockPlatformPostUpsert).toHaveBeenCalledTimes(1);
+    expect(
+      warnSpy.mock.calls.some((args) =>
+        args.some(
+          (a) =>
+            typeof a === "string" && a.includes("reason=phantom-is-paying"),
+        ),
+      ),
+    ).toBe(true);
+    warnSpy.mockRestore();
+  });
+
+  it("REFUSES to overwrite a twin that already carries a different target link", async () => {
+    servePhantoms([
+      {
+        id: "phantom-tt",
+        caption: "gym day",
+        postedAt: new Date(RECENT_MS),
+        platformPostId: "v_pub_file~v2-1.7674891042742618120",
+        scheduledPostTargetId: "target-stuck",
+      },
+    ]);
+    mockAxiosGet.mockResolvedValueOnce(
+      feedResponse([
+        {
+          platform: "tiktok",
+          platform_post_id: "7677475666245340424",
+          posted_at: recentIso(30),
+          caption: "gym day",
+          metrics: { view_count: 1451 },
+        },
+      ]),
+    );
+    mockPlatformPostFindUnique.mockResolvedValue({
+      id: "twin-1",
+      scheduledPostTargetId: "target-other",
+    });
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+
+    expect(mockPlatformPostDelete).not.toHaveBeenCalled();
+    expect(mockTransaction).not.toHaveBeenCalled();
+    expect(mockPlatformPostUpsert).toHaveBeenCalledTimes(1);
   });
 });

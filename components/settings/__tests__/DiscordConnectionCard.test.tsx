@@ -34,6 +34,21 @@ import {
   DISCORD_LINK_STATUSES,
   describeDiscordLinkStatus,
 } from "@/lib/discord/link-status";
+import { DISCORD_INVITE_URL } from "@/components/layout/JoinDiscordCard";
+
+function expectJoinInvite(container: HTMLElement) {
+  const links = screen.getAllByTestId("discord-join-server-link");
+  expect(links.length).toBeGreaterThan(0);
+  for (const link of links) {
+    expect(link.getAttribute("href")).toBe(DISCORD_INVITE_URL);
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toMatch(/noopener/);
+    expect(link.textContent).toMatch(/join the Ripple server/i);
+  }
+  expect(container.textContent).toMatch(/private channels/i);
+  expect(container.textContent).toMatch(/Ripple server/i);
+  expect(container.textContent ?? "").not.toMatch(/[—–]/);
+}
 
 const NOT_LINKED: LinkStatus = {
   linked: false,
@@ -68,9 +83,24 @@ const viewProps = {
 describe("DiscordConnectionCardView states", () => {
   it("renders NOT CONNECTED with a Connect button", () => {
     render(<DiscordConnectionCardView {...viewProps} />);
-    expect(screen.getByTestId("discord-not-connected")).toBeTruthy();
+    const notConnected = screen.getByTestId("discord-not-connected");
+    expect(notConnected).toBeTruthy();
     expect(screen.getByTestId("discord-connect-button")).toBeTruthy();
     expect(screen.queryByTestId("discord-linked-state")).toBeNull();
+    // Pre-connect copy must name joining the server. Connecting only stores
+    // the Discord account id; private channels come from the guild invite.
+    expect(notConnected.textContent).toMatch(/private channels/i);
+    expect(notConnected.textContent).toMatch(/Ripple server/i);
+    expectJoinInvite(screen.getByTestId("discord-connection-card"));
+  });
+
+  it("names joining the Ripple server in the header after connect too", () => {
+    render(<DiscordConnectionCardView {...viewProps} status={LINKED} />);
+    expectJoinInvite(screen.getByTestId("discord-connection-card"));
+    // The invite is not only on the not-connected panel. JoinDiscordCard is
+    // permanently dismissible, so this card is the remaining route.
+    expect(screen.queryByTestId("discord-not-connected")).toBeNull();
+    expect(screen.getAllByTestId("discord-join-server-link").length).toBe(1);
   });
 
   it("renders CONNECTED with the display name and date, never a raw id", () => {

@@ -20,6 +20,7 @@
  */
 import type { Platform } from "@prisma/client";
 import { isReviewer } from "@/lib/feature-flags";
+import { assertProviderSupportsPlatform } from "./platform-support";
 import type { PostingProvider, ProviderName } from "./types";
 
 const VALID_NON_ADMIN_PROVIDERS: ProviderName[] = ["POST_FOR_ME"];
@@ -46,10 +47,11 @@ export function resolveProviderForNewConnection(args: {
   email: string | null | undefined;
   platform: Platform;
 }): ProviderName {
-  if (isReviewer(args.adminRole)) {
-    return resolveDirectProviderFor(args.platform);
-  }
-  return resolveNonAdminProvider();
+  const name = isReviewer(args.adminRole)
+    ? resolveDirectProviderFor(args.platform)
+    : resolveNonAdminProvider();
+  assertProviderSupportsPlatform(name, args.platform);
+  return name;
 }
 
 /**
