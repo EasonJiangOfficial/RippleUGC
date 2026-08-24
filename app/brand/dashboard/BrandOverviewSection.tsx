@@ -49,6 +49,7 @@ import {
 } from "lucide-react";
 import type { ComponentType } from "react";
 import { MeaningIcon } from "@/components/ui/MeaningIcon";
+import { CustomRangePicker } from "@/components/dashboard/RangeControls";
 import type { IconMeaning } from "@/lib/design/icon-meaning";
 import {
   TikTokIcon,
@@ -284,54 +285,6 @@ function RangeSelector({
       >
         Custom
       </button>
-    </div>
-  );
-}
-
-interface CustomRangePickerProps {
-  start: string;
-  end: string;
-  onStart: (v: string) => void;
-  onEnd: (v: string) => void;
-  disabled?: boolean;
-}
-
-/** Native start–end date inputs shown only when the `custom` tab is active. */
-function CustomRangePicker({
-  start,
-  end,
-  onStart,
-  onEnd,
-  disabled,
-}: CustomRangePickerProps) {
-  const inputCls =
-    "rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed focus:outline-none focus:ring-1 focus:ring-[var(--ring)] disabled:opacity-60";
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <label className="flex items-center gap-1.5 text-xs text-themed-dim">
-        <span>From</span>
-        <input
-          type="date"
-          aria-label="Overview custom range start"
-          value={start}
-          max={end || undefined}
-          disabled={disabled}
-          onChange={(e) => onStart(e.target.value)}
-          className={inputCls}
-        />
-      </label>
-      <label className="flex items-center gap-1.5 text-xs text-themed-dim">
-        <span>To</span>
-        <input
-          type="date"
-          aria-label="Overview custom range end"
-          value={end}
-          min={start || undefined}
-          disabled={disabled}
-          onChange={(e) => onEnd(e.target.value)}
-          className={inputCls}
-        />
-      </label>
     </div>
   );
 }
@@ -648,6 +601,8 @@ export function BrandOverviewSection({
       {range === "custom" && (
         <div>
           <CustomRangePicker
+            startAriaLabel="Overview custom range start"
+            endAriaLabel="Overview custom range end"
             start={customStart}
             end={customEnd}
             onStart={setCustomStart}

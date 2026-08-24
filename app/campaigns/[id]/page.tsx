@@ -17,6 +17,10 @@ import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { ColorPickerPanel, DEFAULT_COLOR } from "@/components/ui/ColorPicker";
 import { CampaignStatsCard } from "@/components/campaigns/CampaignStatsCard";
 import {
+  SegmentedTabs,
+  type SegmentedTabOption,
+} from "@/components/dashboard/RangeControls";
+import {
   ManualMatchPanel,
   creatorMatchPanelEndpoints,
 } from "@/components/campaigns/ManualMatchPanel";
@@ -32,6 +36,15 @@ import { CampaignLeaderboard } from "@/components/campaigns/CampaignLeaderboard"
 import { CampaignCreatorLeaderboard } from "@/components/campaigns/CampaignCreatorLeaderboard";
 import { CampaignFeedbackFeed } from "@/components/campaigns/CampaignFeedbackFeed";
 import { CampaignAnalyticsSection } from "@/components/campaigns/analytics/CampaignAnalyticsSection";
+
+/** The Earnings stat tile's scope segments. Module scope so the array identity
+ *  is stable across renders (a fresh literal would re-render the control). */
+type EarningsScope = "day" | "month" | "all";
+const EARNINGS_SCOPE_OPTIONS: ReadonlyArray<SegmentedTabOption<EarningsScope>> = [
+  { value: "day", label: "Today" },
+  { value: "month", label: "This month" },
+  { value: "all", label: "All time" },
+];
 import { SponsoredClickStats } from "@/components/campaigns/SponsoredClickStats";
 import { PayStructureForm } from "@/components/campaigns/PayStructureForm";
 
@@ -1800,7 +1813,7 @@ export default function CampaignDetailPage() {
   // want at-a-glance (current pay cycle). Day / month / lifetime.
   // A video's full pay counts toward a scope when any of its posts
   // went live on/after the scope's cutoff.
-  const [earningsScope, setEarningsScope] = useState<"day" | "month" | "all">(
+  const [earningsScope, setEarningsScope] = useState<EarningsScope>(
     "month",
   );
   const dayCutoff = useMemo(() => startOfDay(new Date()).getTime(), []);
@@ -2249,27 +2262,23 @@ export default function CampaignDetailPage() {
                   <p className="text-xs text-themed-dim truncate">{stat.label}</p>
                   <p className="text-2xl font-bold text-themed truncate tabular-nums">{stat.value}</p>
                   {"scopeToggle" in stat && stat.scopeToggle && (
-                    <div
-                      role="group"
-                      aria-label="Earnings range"
-                      className="mt-2 flex w-full justify-between gap-0.5 p-0.5 surface-secondary border border-themed rounded-md"
-                    >
-                      {(["day", "month", "all"] as const).map((s) => (
-                        <button
-                          key={s}
-                          type="button"
-                          onClick={() => setEarningsScope(s)}
-                          aria-pressed={earningsScope === s}
-                          className={`min-w-0 truncate rounded-sm px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
-                            earningsScope === s
-                              ? "bg-[var(--surface-hover)] text-themed"
-                              : "text-themed-dim hover:text-themed-muted"
-                          }`}
-                        >
-                          {s === "day" ? "Today" : s === "month" ? "This month" : "All time"}
-                        </button>
-                      ))}
-                    </div>
+                    /* Owner 2026-08-24: *"this is weird spacing"*. This was a
+                       SECOND COPY of the segmented control, laid out with
+                       `justify-between` over labels of very different widths —
+                       so each gap was set by the label lengths and no two
+                       matched, and picking "All time" reflowed the other two.
+                       It now routes through the SHARED SegmentedTabs (the same
+                       component as the page-level range selector) in its
+                       equal-width `fill` mode at the stat-tile `xs` scale. */
+                    <SegmentedTabs
+                      ariaLabel="Earnings range"
+                      className="mt-2"
+                      fill
+                      size="xs"
+                      value={earningsScope}
+                      onChange={setEarningsScope}
+                      options={EARNINGS_SCOPE_OPTIONS}
+                    />
                   )}
                 </div>
               </Card>

@@ -678,7 +678,7 @@ export default function DashboardPage() {
             aria-hidden="true"
           />
           <h2 className="text-body-sm font-medium text-themed">
-            Could not load dashboard
+            Could not load analytics
           </h2>
           <p className="mt-1.5 text-caption leading-relaxed text-themed-muted">
             {error}
