@@ -21,6 +21,10 @@ import { WorkspaceActivityFeed } from "./WorkspaceActivityFeed";
 import { WorkspaceQueueBars } from "./WorkspaceQueueBars";
 import { VaShiftCard } from "./VaShiftCard";
 import type { VaDashboardResponse } from "./types";
+import {
+  greetingNameForPreview,
+  usePreviewRoleStatus,
+} from "@/lib/org/use-preview-role-status";
 
 const WorkspaceTrendChart = dynamic(
   () =>
@@ -216,7 +220,11 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
     [creators],
   );
 
-  const displayName = session?.user?.name ?? "VA";
+  // Same rule as the editor workspace: while an owner previews this seat the
+  // greeting must name the PREVIEWED VA, not the org. See
+  // lib/org/use-preview-role-status.ts.
+  const preview = usePreviewRoleStatus();
+  const displayName = greetingNameForPreview(preview, session?.user?.name, "VA");
 
   if (error) {
     return (
