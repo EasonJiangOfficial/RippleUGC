@@ -232,6 +232,7 @@ describe("isReportableAskFallback — a ladder that never moved is not news", ()
     short: false,
     adapted: false,
     relaxed: false,
+    pastCreatorCap: 0,
   };
   it("rung 0 meeting the count reports nothing", () => {
     expect(isReportableAskFallback(base)).toBe(false);

@@ -631,7 +631,9 @@ export function describeAskScope(
   // verbatim and more forcefully, by the `widenedTimeWindow` note above.
   if (
     scope.fallback &&
-    (scope.fallback.rungs.length > 1 || scope.fallback.short)
+    (scope.fallback.rungs.length > 1 ||
+      scope.fallback.short ||
+      scope.fallback.pastCreatorCap > 0)
   ) {
     parts.push(describeAskFallback(scope.fallback));
   }
