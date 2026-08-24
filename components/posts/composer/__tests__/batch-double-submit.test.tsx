@@ -116,7 +116,33 @@ vi.mock("@/components/posts/InspirationPickerPanel", () => ({
   InspirationPickerPanel: () => null,
 }));
 vi.mock("@/components/ui/DateTimePicker", () => ({
-  DateTimePicker: () => <div data-testid="datetime-picker" />,
+  /**
+   * ⛳ A FUNCTIONAL STUB, NOT `() => null`.
+   *
+   * The per-video schedule rows use the real `DateTimePicker` now (owner:
+   * *"use the already availble calendar component for individual
+   * scheduling"*), so a stub that renders nothing would delete the only
+   * control those tests drive. This renders the one thing the composer
+   * depends on — a labelled control that reports a value — and the picker's
+   * own behaviour is covered by its own tests.
+   */
+  DateTimePicker: ({
+    value,
+    onChange,
+    triggerAriaLabel,
+  }: {
+    value: string;
+    onChange: (v: string) => void;
+    triggerAriaLabel?: string;
+  }) => (
+    <input
+      type="datetime-local"
+      data-testid="datetime-picker"
+      aria-label={triggerAriaLabel}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  ),
 }));
 vi.mock("@/components/posts/TikTokPostSettings", () => ({
   TikTokPostSettings: () => <div />,
