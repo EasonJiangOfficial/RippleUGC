@@ -624,10 +624,12 @@ export async function provisionMemberChannels(
         discordUserId,
         displayName,
         staffRoleIds: config.staffRoleIds,
-        // Owner, 2026-08-24: the EDITOR role reads every editing channel.
-        // Scoped to that kind inside `staffRoleIdsForKind` — the support
-        // channel (account, billing, payouts) is deliberately untouched.
+        // Owner, 2026-08-24: the EDITOR role reads every CREATOR's editing
+        // channel. Scoped inside `staffRoleIdsForKind` — the support channel
+        // (account, billing, payouts) is untouched, and so is a Ripple
+        // editor's OWN editing channel, which is their room with the admins.
         editorRoleId: discordEditorRoleId(),
+        isRippleEditor: isEditor,
         // PER KIND, not per member: a creator's support chat and their editor
         // chat go to DIFFERENT categories. Guaranteed non-null by the 2b guard
         // above, which refuses the whole member unless BOTH are configured.
@@ -786,6 +788,13 @@ export async function repairChannelOverwrites(
   config: DiscordProvisioningConfig,
   limit: number = MAX_OVERWRITE_REPAIRS_PER_TICK,
   now: Date = new Date(),
+  /**
+   * The tick's Ripple-editor set, from {@link loadRippleEditorsByDiscordId}.
+   * PASSED IN by the sweep, which already loaded it for the member loop —
+   * "ONE query for the whole tick" is a property this function must not break.
+   * Omitted (a direct call, or a test) means load it here.
+   */
+  rippleEditorsByDiscordId?: ReadonlyMap<string, string>,
 ): Promise<{ repaired: number; failure?: DiscordFailure }> {
   if (limit <= 0) return { repaired: 0 };
 
@@ -833,6 +842,20 @@ export async function repairChannelOverwrites(
   // mid-loop would repair half the rotation window against a different rule.
   const editorRoleId = discordEditorRoleId();
 
+  // ⚠️ THE REPAIR NEEDS TO KNOW WHO IS A RIPPLE EDITOR, because a creator's
+  // editing channel and an editor's own editing channel are the SAME `kind`
+  // and get DIFFERENT overwrites — see `staffRoleIdsForKind`. Repairing
+  // without this would re-assert the over-broad grant on every tick forever.
+  //
+  // One query per tick, not one per row, and it is the same tiny set the
+  // member loop already loads. On failure it returns an EMPTY map, whose
+  // effect here is that an editor's own channel is treated like a creator's;
+  // that is the pre-existing failure shape of every caller of this function
+  // and it self-heals on the next tick.
+  const rippleEditors = !editorRoleId
+    ? null
+    : (rippleEditorsByDiscordId ?? (await loadRippleEditorsByDiscordId()));
+
   let repaired = 0;
   for (const row of rows) {
     // ⚠️ PER KIND, NOT PER ROW. The two channels no longer share one overwrite
@@ -844,6 +867,8 @@ export async function repairChannelOverwrites(
     // built by the same pure builder the create path uses, so repairing an
     // already-correct channel is a no-op in effect, and the tick is bounded by
     // MAX_OVERWRITE_REPAIRS_PER_TICK exactly as before.
+    const isRippleEditor = rippleEditors?.has(row.discordUserId) ?? false;
+
     for (const [kind, channelId] of [
       ["support", row.supportChannelId],
       ["editing", row.editingChannelId],
@@ -852,7 +877,7 @@ export async function repairChannelOverwrites(
       const desired = buildPrivateChannelOverwrites({
         guildId: config.guildId,
         discordUserId: row.discordUserId,
-        staffRoleIds: staffRoleIdsForKind(kind, config.staffRoleIds, editorRoleId),
+        staffRoleIds: staffRoleIdsForKind(kind, config.staffRoleIds, editorRoleId, isRippleEditor),
         botUserId: config.botUserId,
       });
       const res = await replaceChannelOverwrites(config.botToken, channelId, desired);
@@ -1022,6 +1047,8 @@ export async function runDiscordMemberProvisioning(
       config.value,
       MAX_OVERWRITE_REPAIRS_PER_TICK,
       now,
+      // Reuse the set the member loop already loaded — one query per tick.
+      editors,
     );
     overwriteRepairs = repair.repaired;
     if (repair.failure?.kind === "rate_limited") {

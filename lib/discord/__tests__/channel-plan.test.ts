@@ -296,15 +296,28 @@ describe("buildChannelCreatePayload", () => {
  * side effect nobody asked for — so both halves are asserted, not just the one
  * that was asked for.
  */
-describe("the editor role reads every EDITING channel, and no support channel", () => {
+describe("the editor role reads every CREATOR's editing channel, and nothing else", () => {
   const EDITOR_ROLE = "777777777777777777";
 
-  it("adds the editor role to the editing kind", () => {
-    expect(staffRoleIdsForKind("editing", [STAFF_A], EDITOR_ROLE)).toEqual([STAFF_A, EDITOR_ROLE]);
+  it("adds the editor role to a CREATOR's editing channel", () => {
+    expect(staffRoleIdsForKind("editing", [STAFF_A], EDITOR_ROLE, false)).toEqual([
+      STAFF_A,
+      EDITOR_ROLE,
+    ]);
   });
 
-  it("NEVER adds it to the support kind", () => {
-    expect(staffRoleIdsForKind("support", [STAFF_A], EDITOR_ROLE)).toEqual([STAFF_A]);
+  it("NEVER adds it to a RIPPLE EDITOR's OWN editing channel — that is their room with the admins", () => {
+    // Owner: "theres 2 different types of editing channels the creator chanell
+    // editors can see and the chanel specifically for the editor and admins".
+    // Both are kind "editing", so the MEMBER is the only thing that separates
+    // them. Getting this wrong lets every editor read every other editor's
+    // private admin conversation.
+    expect(staffRoleIdsForKind("editing", [STAFF_A], EDITOR_ROLE, true)).toEqual([STAFF_A]);
+  });
+
+  it("NEVER adds it to the support kind, for a creator or an editor", () => {
+    expect(staffRoleIdsForKind("support", [STAFF_A], EDITOR_ROLE, false)).toEqual([STAFF_A]);
+    expect(staffRoleIdsForKind("support", [STAFF_A], EDITOR_ROLE, true)).toEqual([STAFF_A]);
   });
 
   it("is a no-op when no editor role is configured — it never guesses a snowflake", () => {
@@ -338,6 +351,30 @@ describe("the editor role reads every EDITING channel, and no support channel", 
     expect(everyone).toHaveLength(1);
     expect(everyone[0].deny).toBe(EVERYONE_DENY.toString());
     expect(everyone[0].allow).toBe("0");
+  });
+
+  it("keeps a Ripple editor's OWN editing payload free of the editor role", () => {
+    const base = {
+      guildId: GUILD,
+      discordUserId: MEMBER,
+      displayName: "Sam the editor",
+      staffRoleIds: [STAFF_A],
+      botUserId: BOT,
+      editorRoleId: EDITOR_ROLE,
+      kind: "editing" as const,
+    };
+    const creators = buildChannelCreatePayload({ ...base, isRippleEditor: false });
+    const editors = buildChannelCreatePayload({ ...base, isRippleEditor: true });
+
+    expect(creators.permission_overwrites.map((o) => o.id)).toContain(EDITOR_ROLE);
+    expect(editors.permission_overwrites.map((o) => o.id)).not.toContain(EDITOR_ROLE);
+    // The editor still reads their own room, and it is still private.
+    expect(editors.permission_overwrites.find((o) => o.id === MEMBER)!.allow).toBe(
+      MEMBER_ALLOW.toString(),
+    );
+    expect(editors.permission_overwrites.find((o) => o.id === GUILD)!.deny).toBe(
+      EVERYONE_DENY.toString(),
+    );
   });
 
   it("puts the editor role on the editing payload and NOT on the support payload", () => {

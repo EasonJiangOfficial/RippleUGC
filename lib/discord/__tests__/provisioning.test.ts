@@ -938,6 +938,29 @@ describe("the editor role and the editor category", () => {
     }
   });
 
+  it("does NOT give the editor role read on an editor's OWN new channels — creators' editing channels only", async () => {
+    // The two rooms share one `kind`. An editor's own editing channel is where
+    // they talk to the ADMINS; their colleagues do not belong in it.
+    await provisionMemberChannels(configured(), member(ALICE), NOW, editors());
+    for (const call of restMock.createGuildChannel.mock.calls) {
+      expect(call[2].permission_overwrites.map((o: { id: string }) => o.id)).not.toContain(
+        EDITOR_ROLE,
+      );
+    }
+
+    // A CREATOR's editing channel is the opposite case, on the same tick.
+    restMock.createGuildChannel.mockClear();
+    await provisionMemberChannels(configured(), member(BOB), NOW, editors());
+    const byCategory = new Map(
+      restMock.createGuildChannel.mock.calls.map((c) => [
+        c[2].parent_id as string,
+        (c[2].permission_overwrites as Array<{ id: string }>).map((o) => o.id),
+      ]),
+    );
+    expect(byCategory.get(CREATOR_EDITOR_CHAT_CATEGORY)).toContain(EDITOR_ROLE);
+    expect(byCategory.get(MEMBER_CATEGORY)).not.toContain(EDITOR_ROLE);
+  });
+
   it("grants NOTHING to a member who is not a Ripple editor", async () => {
     const out = await provisionMemberChannels(configured(), member(BOB), NOW, editors());
 
@@ -1234,6 +1257,7 @@ describe("repairChannelOverwrites — taking staff access back", () => {
    */
   it("backfills the editor role onto an EXISTING editing channel, and not onto the support channel", async () => {
     seedRow(1, ALICE, new Date(0));
+    store.editors = []; // ALICE is a CREATOR here — the other case is below.
     process.env.DISCORD_EDITOR_ROLE_ID = EDITOR_ROLE;
 
     const out = await repairChannelOverwrites(configured(), 5, NOW);
@@ -1249,6 +1273,31 @@ describe("repairChannelOverwrites — taking staff access back", () => {
     expect(byChannel.get("sup-1")).not.toContain(EDITOR_ROLE);
     // Both stay private: the @everyone deny is still the first overwrite.
     for (const ids of byChannel.values()) expect(ids[0]).toBe(GUILD);
+  });
+
+  /**
+   * THE CORRECTION TO #1459. Both rooms are kind "editing", so granting on kind
+   * alone let every editor read every other editor's private admin room. The
+   * repair PATCHes the FULL desired set (not a merge), so tightening the
+   * builder actively REMOVES the over-broad grant from channels that already
+   * have it — asserted here rather than assumed, because a repair that only
+   * ever added would leave it in place forever.
+   */
+  it("does NOT put the editor role on a RIPPLE EDITOR's own editing channel, and strips it if present", async () => {
+    seedRow(1, ALICE, new Date(0));
+    store.editors = [{ userId: "ed_1", discordUserId: ALICE }];
+    process.env.DISCORD_EDITOR_ROLE_ID = EDITOR_ROLE;
+
+    const out = await repairChannelOverwrites(configured(), 5, NOW);
+    expect(out.repaired).toBe(2);
+
+    for (const call of restMock.replaceChannelOverwrites.mock.calls) {
+      const ids = (call[2] as Array<{ id: string }>).map((o) => o.id);
+      expect(ids).not.toContain(EDITOR_ROLE);
+      // Still their room, and still private.
+      expect(ids).toContain(ALICE);
+      expect(ids[0]).toBe(GUILD);
+    }
   });
 
   it("adds nothing when DISCORD_EDITOR_ROLE_ID is unset — the repair is unchanged", async () => {
