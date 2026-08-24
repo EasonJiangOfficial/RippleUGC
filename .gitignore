@@ -201,3 +201,6 @@ playwright-report/
 
 # Playwright signed-in browser state, written by the `setup` project.
 e2e/.auth/
+
+# scrollcraft design workspace (assets, node_modules, screenshots)
+scrollcraft/
