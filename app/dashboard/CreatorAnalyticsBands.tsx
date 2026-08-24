@@ -465,7 +465,18 @@ export function CreatorAnalyticsBands({
             <ChartEmpty
               icon={BarChart3}
               message="Nothing to group yet"
-              hint={`This sorts your posts into view-count buckets. It needs at least one post in the ${span}.`}
+              // Two different facts, and the span explains only ONE of them.
+              // `lastPostedAt === null` means nothing has ever been published,
+              // so no date range would fill this card and naming one is a
+              // false lead. It also read wrong out loud: with All time
+              // selected, `earningsSpanLabel("all")` is "all-time range", so
+              // the old single sentence told a creator with no posts at all to
+              // widen a range that is already as wide as it goes.
+              hint={
+                emptyInput.lastPostedAt === null
+                  ? "This sorts your posts into view-count buckets. It needs at least one published post."
+                  : `This sorts your posts into view-count buckets. It needs at least one post in the ${span}.`
+              }
             />
           ) : (
             <ResponsiveContainer width="100%" height="100%">

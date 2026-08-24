@@ -263,7 +263,7 @@ export function CreatorCadenceSection({ creatorId }: { creatorId: string }) {
                   contentStyle={{
                     background: "var(--surface)",
                     border: "1px solid var(--glass-border)",
-                    borderRadius: "0.5rem",
+                    borderRadius: "var(--radius-control)",
                     color: "var(--glass-text)",
                     fontSize: "12px",
                   }}

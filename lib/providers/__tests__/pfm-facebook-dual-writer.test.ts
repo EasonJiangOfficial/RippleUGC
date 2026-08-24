@@ -692,3 +692,87 @@ describe("(b) Instagram/TikTok/YouTube — sparse zero-guard extended (owner dec
     });
   });
 });
+
+/**
+ * The CREATE branch of the same upsert. The update branch has been guarded for
+ * a while; CREATE stamped `viewsSyncedAt` unconditionally, so a metric-less
+ * feed item minted a row reading `viewCount = 0` AND "synced just now".
+ *
+ * `viewCount` cannot avoid 0 — the column is `Int @default(0)` with no null
+ * state. What must NOT happen is the row also claiming freshness: that is what
+ * lets a fabricated zero price a payout with no visible symptom, on Facebook
+ * above all (this feed sync is its ONLY metrics source since #1381 deleted the
+ * Apify job).
+ */
+describe("(d) CREATE branch — a metric-less item must not claim freshness", () => {
+  beforeEach(() => {
+    // No native row yet, so the upsert's CREATE branch is the live path.
+    mockFindUnique.mockResolvedValue(null);
+  });
+
+  it.each([
+    ["FACEBOOK", "facebook", "REEL"],
+    ["INSTAGRAM", "instagram", "REEL"],
+    ["TIKTOK", "tiktok", "VIDEO"],
+    ["YOUTUBE", "youtube", "VIDEO"],
+  ] as const)(
+    "%s: metrics {} → create writes viewCount 0 but leaves viewsSyncedAt UNSET",
+    async (platform, slug, mediaType) => {
+      feedWith({
+        platform: slug,
+        platform_post_id: `${slug}_new_1`,
+        posted_at: "2026-06-01T10:00:00Z",
+        caption: "no metrics at all",
+        media: [],
+        metrics: {},
+      });
+      const { postForMeProvider } = await import("../post-for-me");
+
+      await postForMeProvider.syncPosts(makeAccount(platform), { force: true });
+
+      const create = mockUpsert.mock.calls[0][0].create as Record<string, unknown>;
+      expect(create.mediaType).toBe(mediaType);
+      expect(create.viewCount).toBe(0);
+      // THE ASSERTION THIS FILE EXISTS FOR: absence stays visible.
+      expect(create.viewsSyncedAt).toBeUndefined();
+    },
+  );
+
+  it("FACEBOOK: likes-only item → still no freshness stamp (views never arrived)", async () => {
+    feedWith({
+      platform: "facebook",
+      platform_post_id: "fb_new_2",
+      posted_at: "2026-06-01T10:00:00Z",
+      caption: "reactions but no views",
+      media: [],
+      metrics: { reactions_total: 12, comments: 3 },
+    });
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount("FACEBOOK"), { force: true });
+
+    const create = mockUpsert.mock.calls[0][0].create as Record<string, unknown>;
+    expect(create.likeCount).toBe(12);
+    expect(create.commentCount).toBe(3);
+    expect(create.viewCount).toBe(0);
+    expect(create.viewsSyncedAt).toBeUndefined();
+  });
+
+  it("FACEBOOK: a REAL view count still stamps the watermark", async () => {
+    feedWith({
+      platform: "facebook",
+      platform_post_id: "fb_new_3",
+      posted_at: "2026-06-01T10:00:00Z",
+      caption: "real views",
+      media: [],
+      metrics: { video_views: 4321, reactions_total: 7 },
+    });
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount("FACEBOOK"), { force: true });
+
+    const create = mockUpsert.mock.calls[0][0].create as Record<string, unknown>;
+    expect(create.viewCount).toBe(4321);
+    expect(create.viewsSyncedAt).toBeInstanceOf(Date);
+  });
+});

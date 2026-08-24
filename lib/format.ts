@@ -13,7 +13,7 @@ export function formatCurrency(n: number): string {
 export const chartTooltipStyle = {
   background: "var(--glass-bg)",
   border: "1px solid var(--glass-border)",
-  borderRadius: "0.75rem",
+  borderRadius: "var(--radius-card)",
   backdropFilter: "blur(12px)",
   color: "var(--glass-text)",
 } as const;

@@ -92,6 +92,8 @@ export function Confetti({ active, count = 40, onComplete }: ConfettiProps) {
                 width: piece.size,
                 height: piece.size,
                 backgroundColor: piece.color,
+                // Confetti particles, not UI chrome: the 50%/2px coin-flip IS the
+                // shape variety. Allowlisted in the radius guard.
                 borderRadius: Math.random() > 0.5 ? "50%" : "2px",
               }}
             />
