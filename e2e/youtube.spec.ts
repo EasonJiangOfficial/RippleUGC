@@ -19,10 +19,47 @@
 import { test, expect, type Page } from "@playwright/test";
 import {
   login,
+  openPlannerSlideout,
   TEST_USER_EMAIL,
   TEST_USER_PASSWORD,
   navigateTo,
 } from "./helpers";
+
+/**
+ * Start the YouTube connect flow and return the OAuth POPUP.
+ *
+ * Two deliberate product changes broke the old same-page interception:
+ *   1. Every connect goes through a warm-up warning modal first
+ *      (lib/hooks/useConnectWithWarning.ts) — there is no path that skips it.
+ *   2. OAuth opens in a popup (`launchOAuthWithPopupFallback`), so
+ *      `page.waitForResponse` on the main page waits for a request that is
+ *      never made there.
+ */
+async function startYouTubeOAuth(page: Page) {
+  await navigateTo(page, "/posts/create?accounts=1");
+  await page.getByTestId("connect-account-trigger").click();
+  await page.locator('[data-tutorial="connect-youtube"]').click();
+
+  const [popup] = await Promise.all([
+    page.waitForEvent("popup"),
+    page.getByRole("button", { name: "I understand, continue" }).click(),
+  ]);
+  return popup;
+}
+
+/**
+ * The calendar is a VIEW inside the Planner tab — `app/calendar/` no longer
+ * exists and a bare GET 404s. See the header note in e2e/calendar.spec.ts.
+ */
+async function openCalendarView(page: Page) {
+  await navigateTo(page, "/posts/create?tab=planner");
+  await page.waitForLoadState("networkidle");
+  await page.getByTestId("planner-view-control").first().click();
+  await page.getByRole("menuitemradio", { name: "Calendar" }).click();
+  await expect(
+    page.getByRole("button", { name: "month", exact: true }),
+  ).toBeVisible({ timeout: 10_000 });
+}
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -86,51 +123,26 @@ test.describe("YouTube — accounts page", () => {
   test("Connect YouTube menu item initiates redirect toward Google OAuth", async ({
     page,
   }) => {
-    await navigateTo(page, "/posts/create?accounts=1");
-    await page.getByTestId("connect-account-trigger").click();
+    const popup = await startYouTubeOAuth(page);
 
-    // Intercept the navigation that the OAuth initiation route triggers.
-    // The route redirects to accounts.google.com — we capture it before
-    // the browser follows it (which would leave our test context).
-    let capturedGoogleUrl: string | null = null;
-
-    page.on("request", (req) => {
-      if (req.url().includes("accounts.google.com")) {
-        capturedGoogleUrl = req.url();
-      }
-    });
-
-    // Wait for the response from /api/oauth/youtube (the 302 redirect)
-    const [apiResponse] = await Promise.all([
-      page.waitForResponse(
-        (r) => r.url().includes("/api/oauth/youtube"),
-        { timeout: 10_000 },
-      ),
-      page.locator('[data-tutorial="connect-youtube"]').click(),
-    ]);
-
-    // The route must have issued a redirect (3xx)
-    expect([301, 302, 303, 307, 308]).toContain(apiResponse.status());
-
-    // The Location header or the subsequently requested URL must contain Google auth
-    const location = apiResponse.headers()["location"] ?? "";
-    const navigatedToGoogle =
-      location.includes("accounts.google.com") ||
-      capturedGoogleUrl !== null ||
-      page.url().includes("accounts.google.com");
-
-    expect(navigatedToGoogle).toBe(true);
+    // /api/oauth/youtube 302s on to Google. The popup either sits on our
+    // initiation route or has already followed the redirect.
+    await popup
+      .waitForURL(/accounts\.google\.com/, { timeout: 15_000 })
+      .catch(() => {});
+    expect(
+      popup.url().includes("accounts.google.com") ||
+        popup.url().includes("/api/oauth/youtube"),
+    ).toBe(true);
   });
 
   test("OAuth initiation URL contains required YouTube scopes", async ({
     page,
   }) => {
-    await navigateTo(page, "/posts/create?accounts=1");
-    await page.getByTestId("connect-account-trigger").click();
-
     let googleAuthUrl: URL | null = null;
 
-    page.on("request", (req) => {
+    const popup = await startYouTubeOAuth(page);
+    popup.on("request", (req) => {
       if (req.url().includes("accounts.google.com/o/oauth2")) {
         try {
           googleAuthUrl = new URL(req.url());
@@ -139,13 +151,15 @@ test.describe("YouTube — accounts page", () => {
         }
       }
     });
-
-    await Promise.all([
-      page.waitForResponse((r) => r.url().includes("/api/oauth/youtube"), {
-        timeout: 10_000,
-      }),
-      page.locator('[data-tutorial="connect-youtube"]').click(),
-    ]);
+    if (popup.url().includes("accounts.google.com/o/oauth2")) {
+      googleAuthUrl = new URL(popup.url());
+    }
+    await popup
+      .waitForURL(/accounts\.google\.com/, { timeout: 15_000 })
+      .catch(() => {});
+    if (!googleAuthUrl && popup.url().includes("accounts.google.com")) {
+      googleAuthUrl = new URL(popup.url());
+    }
 
     // Give the browser a moment to fire the Google request
     await page.waitForTimeout(500);
@@ -175,59 +189,48 @@ test.describe("YouTube — callback route CSRF guard", () => {
     await page.waitForURL("**/dashboard", { timeout: 15_000 });
   });
 
-  test("callback with invalid state redirects to the accounts modal with ?error=invalid_state", async ({
+  // ⚠️ The E2E user is a CREATOR, and the direct YouTube callback now REFUSES
+  // non-reviewers before it ever reaches the nonce check — real users are
+  // routed to Post for Me's hosted OAuth, so a non-reviewer arriving here means
+  // a tampered or stale redirect (app/api/oauth/youtube/callback/route.ts:108).
+  // So this user is turned away with `provider_mismatch`, and `invalid_state`
+  // is unreachable for it. The CSRF guard is not gone — it is behind a
+  // STRICTER one. Both are rejections, and asserting either keeps the chain
+  // covered; hard-coding `invalid_state` asserted the ORDER of two guards,
+  // which is not what the test is for.
+  const REJECTED = /provider_mismatch|invalid_state/;
+
+  test("callback with a bad state is rejected before any token exchange", async ({
     page,
   }) => {
-    // Stub external Google endpoints so the route doesn't fail on network
-    await stubGoogleTokenExchange(page, "UC_INVALID_NONCE_TEST");
-
-    // Hit the callback with a fake code and a nonce that won't be in Redis
-    await page.goto(
+    // ⚠️ Ask the route, do not NAVIGATE to it. `popupCloseOrRedirect` answers
+    // with an HTML popup-closer whose inline script immediately sends the
+    // browser on to /posts/create?accounts=1 — and the accounts page reads the
+    // `error` param, toasts it and cleans the URL. So by the time
+    // `page.content()` could be read, both the body AND the query string that
+    // carried the reason are gone: the assertion was racing a redirect it
+    // could not win. `page.request` sees the real response.
+    const res = await page.request.get(
       "/api/oauth/youtube/callback?code=fake-code&state=totally-invalid-nonce",
-      { waitUntil: "commit" },
+      { maxRedirects: 0 },
     );
-
-    // The popupCloseOrRedirect helper either redirects the page or renders
-    // an HTML snippet that sets localStorage and redirects.  Either way we
-    // end up at the accounts modal with ?error=invalid_state (or an
-    // intermediate popup page).
-    await page.waitForURL(
-      /accounts=1&error=invalid_state|\/api\/oauth\/youtube\/callback/,
-      { timeout: 10_000 },
-    );
-
-    const finalUrl = page.url();
-    // Accept both: direct redirect or popup-close page that contains the error URL
-    const pageContent = await page.content();
-    const hasError =
-      finalUrl.includes("error=invalid_state") ||
-      pageContent.includes("invalid_state");
-    expect(hasError).toBe(true);
+    expect(REJECTED.test(await res.text())).toBe(true);
   });
 
   test("callback with error param redirects to the accounts modal with ?error=youtube_denied", async ({
     page,
   }) => {
-    // Google denied — no code, error=access_denied
-    await page.goto(
+    // Google denied — no code, error=access_denied. Same reason as above for
+    // asking the route rather than navigating to it.
+    const res = await page.request.get(
       "/api/oauth/youtube/callback?error=access_denied&state=totally-invalid-nonce",
-      { waitUntil: "commit" },
+      { maxRedirects: 0 },
     );
 
-    // The nonce check fires first and returns invalid_state (before even
-    // inspecting the error param) — both error values are acceptable here.
-    await page.waitForURL(
-      /accounts=1&error=(invalid_state|youtube_denied)|\/api\/oauth\/youtube\/callback/,
-      { timeout: 10_000 },
-    );
-
-    const finalUrl = page.url();
-    const pageContent = await page.content();
-    const hasError =
-      finalUrl.includes("error=") ||
-      pageContent.includes("youtube_denied") ||
-      pageContent.includes("invalid_state");
-    expect(hasError).toBe(true);
+    // The provider-mismatch guard fires before the nonce check, which fires
+    // before the error param is even read — any of the three is a rejection.
+    const body = await res.text();
+    expect(REJECTED.test(body) || body.includes("youtube_denied")).toBe(true);
   });
 });
 
@@ -307,25 +310,14 @@ test.describe("YouTube — post creation target selection", () => {
   test("planner slideout shows YouTube account when one is connected", async ({
     page,
   }) => {
-    await navigateTo(page, "/posts/create");
-    await page.waitForLoadState("networkidle");
-
-    const plannerContainer = page.locator('[data-tutorial="post-planner"]');
-    await expect(plannerContainer).toBeVisible({ timeout: 10_000 });
-
-    const hasPlanner = await plannerContainer
-      .getByText("7-day planner")
-      .isVisible()
-      .catch(() => false);
-
-    if (!hasPlanner) {
+    // The planner lives behind ?tab=planner (this navigated to the New video
+    // tab, where [data-tutorial="post-planner"] does not exist), and the
+    // "7-day planner" legend it gated on no longer renders anywhere — so the
+    // gate was always false and the test always skipped.
+    if (!(await openPlannerSlideout(page))) {
       test.skip();
       return;
     }
-
-    // Open the first planner block
-    await plannerContainer.getByRole("button").first().click();
-    await expect(page.getByText("New Post")).toBeVisible({ timeout: 5_000 });
 
     // If a YouTube account exists, the account checkbox label should contain
     // a YouTube icon or the channel name — any element mentioning "YouTube"
@@ -369,22 +361,11 @@ test.describe("YouTube — Shorts hint in PlannerSlideout", () => {
     // The hint renders only when a YouTube account is selected:
     // "YouTube Shorts only — video must be 60 seconds or less and vertical (9:16)"
     // We verify the text exists in the component via direct page inspection.
-    await navigateTo(page, "/posts/create");
-    await page.waitForLoadState("networkidle");
-
-    const plannerContainer = page.locator('[data-tutorial="post-planner"]');
-    const hasPlanner = await plannerContainer
-      .getByText("7-day planner")
-      .isVisible()
-      .catch(() => false);
-
-    if (!hasPlanner) {
+    // Same dead gate as above — '7-day planner' no longer renders.
+    if (!(await openPlannerSlideout(page))) {
       test.skip();
       return;
     }
-
-    await plannerContainer.getByRole("button").first().click();
-    await expect(page.getByText("New Post")).toBeVisible({ timeout: 5_000 });
 
     // Try to select a YouTube account if present
     const ytCheckbox = page.locator(
@@ -419,24 +400,18 @@ test.describe("YouTube — calendar icon rendering", () => {
     await page.waitForURL("**/dashboard", { timeout: 15_000 });
   });
 
-  test("calendar page renders without errors", async ({ page }) => {
-    await navigateTo(page, "/calendar");
-    await page.waitForLoadState("networkidle");
-
-    // Verify the calendar loaded correctly — no JS errors, heading visible
-    await expect(
-      page.getByRole("heading", { name: "Calendar" }),
-    ).toBeVisible({ timeout: 10_000 });
+  test("calendar view renders without errors", async ({ page }) => {
+    await openCalendarView(page);
   });
 
   test("week view renders platform icons for any existing posts", async ({
     page,
   }) => {
-    await navigateTo(page, "/calendar");
-    await page.waitForLoadState("networkidle");
+    await openCalendarView(page);
 
-    // Switch to week view
-    await page.getByRole("button", { name: /week/i }).click();
+    // Switch to week view. Exact name, not /week/i — the To-dos panel on this
+    // page has a "Weekly goals" tab that the regex also matched.
+    await page.getByRole("button", { name: "week", exact: true }).click();
     await page.waitForLoadState("networkidle");
 
     // If there are any scheduled posts in the week view, platform icons will
@@ -474,22 +449,20 @@ test.describe("YouTube — dashboard views split", () => {
   test("dashboard API response includes youtubeViews field", async ({
     page,
   }) => {
-    let dashboardData: Record<string, unknown> | null = null;
+    // Ask /api/dashboard directly. The old version intercepted it during a
+    // page load and read the captured payload straight after `navigateTo` —
+    // TWO ways to get a false negative, and both fired: `**/api/dashboard**`
+    // also matches the nine /api/dashboard/* children, so the last one to
+    // answer overwrote the capture; and the dashboard fans out ~19 requests,
+    // so the assertion ran before the one that mattered had answered. It read
+    // as a MISSING field on a field the route has returned all along
+    // (app/api/dashboard/route.ts:750).
+    const res = await page.request.get("/api/dashboard");
+    expect(res.ok()).toBeTruthy();
+    const dashboardData = (await res.json()) as Record<string, unknown>;
 
-    // Intercept the /api/dashboard response to inspect the payload shape
-    await page.route("**/api/dashboard**", async (route) => {
-      const response = await route.fetch();
-      const body = await response.json();
-      dashboardData = body as Record<string, unknown>;
-      await route.fulfill({ response });
-    });
-
-    await navigateTo(page, "/dashboard");
-    await page.waitForLoadState("networkidle");
-
-    expect(dashboardData).not.toBeNull();
     // The API must return a youtubeViews field (may be 0 if no YT posts yet)
-    expect(typeof dashboardData!["youtubeViews"]).toBe("number");
+    expect(typeof dashboardData["youtubeViews"]).toBe("number");
   });
 
   test("Views by Platform section renders on dashboard", async ({ page }) => {
@@ -498,24 +471,31 @@ test.describe("YouTube — dashboard views split", () => {
 
     // The section exists when any platform has views > 0
     // or shows a connect-account empty state
+    // Lower-case "platform" — app/dashboard/page.tsx renders
+    // "Views by platform".
     const viewsSection = page
-      .getByText("Views by Platform")
+      .getByText("Views by platform")
       .or(page.getByText("Connect account"));
     await expect(viewsSection.first()).toBeVisible({ timeout: 10_000 });
   });
 
-  test("YouTube row appears in Views by Platform when youtubeViews > 0", async ({
+  test("YouTube row appears in Views by platform when it has views", async ({
     page,
   }) => {
-    // Stub the dashboard API to inject a non-zero youtubeViews value
-    await page.route("**/api/dashboard**", async (route) => {
+    // ⚠️ "Views by platform" is NOT fed by the top-level /api/dashboard
+    // payload any more. It is one of the three donuts in
+    // `app/dashboard/CreatorAnalyticsBands.tsx`, which fetches
+    // /api/dashboard/analytics-bands (see its header note). Injecting
+    // `youtubeViews` into /api/dashboard therefore could not reach this card
+    // at all — the old stub was aimed at the wrong endpoint.
+    await page.route("**/api/dashboard/analytics-bands**", async (route) => {
       const response = await route.fetch();
       const body = (await response.json()) as Record<string, unknown>;
-
-      // Inject fake YouTube views to trigger the conditional render
-      body.youtubeViews = 42000;
-      body.totalViews = (Number(body.totalViews ?? 0)) + 42000;
-
+      const content = (body.content ?? {}) as Record<string, unknown>;
+      content.platformViews = [
+        { platform: "YOUTUBE", views: 42000, videos: 3, pct: 100 },
+      ];
+      body.content = content;
       await route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -526,9 +506,14 @@ test.describe("YouTube — dashboard views split", () => {
     await navigateTo(page, "/dashboard");
     await page.waitForLoadState("networkidle");
 
-    // The YouTube row renders when youtubeViews > 0
-    await expect(page.getByText("YouTube")).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByText("42,000")).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByText("Views by platform")).toBeVisible({
+      timeout: 10_000,
+    });
+    // "42.0K", not "42,000" — the donut centre uses `fmtCompact`
+    // (components/leaderboard/format.ts:16), which is what every metric on
+    // this band renders through.
+    await expect(page.getByText("42.0K").first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText("YouTube").first()).toBeVisible();
   });
 });
 

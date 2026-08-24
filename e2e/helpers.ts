@@ -52,6 +52,31 @@ export function uniqueEmail(): string {
 // No `data-testid` is added for this. A testid would be one more thing to keep
 // in sync, and it would assert less than the native semantics already do.
 
+// ⚠️ THIS IS THE ONLY SIGN-IN IN THE SUITE, AND THAT IS ENFORCED.
+// There were FOUR hand-rolled copies of this form (here, e2e/helpers/auth.ts,
+// e2e/admin.spec.ts, e2e/admin-panel.spec.ts, plus four inline copies in
+// e2e/brand/login.spec.ts). One redesign broke them one at a time, and nothing
+// noticed, because a broken login reads as a navigation timeout in whatever
+// spec happened to run next. `__tests__/e2e-single-login-helper.test.ts` now
+// fails the unit suite if any spec navigates to a sign-in page itself, so the
+// next copy is rejected instead of rotting.
+export type LoginOptions = {
+  /**
+   * Which sign-in page to use. Brands sign in at `/login/brand`, creators at
+   * `/login`; the app rejects the cross-role attempt on purpose, which is what
+   * e2e/brand/login.spec.ts asserts.
+   */
+  at?: string;
+  /** Clear cookies first — see the note inside. */
+  clearCookies?: boolean;
+  /**
+   * Wait for this URL pattern instead of `landOn`. Brand sign-in may land on
+   * the dashboard OR the onboarding flow, so there is no single path to wait
+   * for.
+   */
+  expectURL?: RegExp;
+};
+
 export async function login(
   page: Page,
   email: string,
@@ -76,23 +101,37 @@ export async function login(
    * on /login and any wait for a destination would simply time out.
    */
   landOn: string | null = '/dashboard',
+  opts: LoginOptions = {},
 ): Promise<void> {
+  const at = opts.at ?? '/login';
+  // "Log in as X" has to mean "start as nobody, then become X". The `setup`
+  // project seeds a signed-in CREATOR into every spec's storage state, and the
+  // already-signed-in short circuit below would otherwise bounce a brand or
+  // admin sign-in off the form before it rendered.
+  if (opts.clearCookies) await page.context().clearCookies();
+
   // Already signed in? Then do NOT sign in again. Every call that reaches the
   // form spends one of the ten attempts `lib/auth/credentials.ts` allows per
   // email per 15 minutes, and the suite has 82 tests. With the `setup`
   // project's storage state loaded this returns on the first navigation and
   // costs nothing; with it cleared, the real sign-in below runs as normal.
-  if (landOn) {
+  // Skipped when the caller cleared cookies (there is nothing to short
+  // circuit) or named a non-default sign-in page (landing there signed in as
+  // somebody else proves nothing).
+  if (landOn && !opts.clearCookies && at === '/login') {
     await page.goto(landOn);
     if (!new URL(page.url()).pathname.startsWith('/login')) return;
   }
-  await page.goto(landOn ? `/login?callbackUrl=${encodeURIComponent(landOn)}` : '/login');
+  await page.goto(
+    landOn && at === '/login' ? `${at}?callbackUrl=${encodeURIComponent(landOn)}` : at,
+  );
   await page.locator('input[type="email"]').fill(email);
   await page.locator('input[type="password"]').fill(password);
   await page.locator('button[type="submit"]:visible').click();
   // Block until the app has actually arrived. Without this the helper returned
   // mid-submit and every caller raced its own first assertion.
-  if (landOn) await page.waitForURL(`**${landOn}`, { timeout: 30_000 });
+  if (opts.expectURL) await page.waitForURL(opts.expectURL, { timeout: 30_000 });
+  else if (landOn) await page.waitForURL(`**${landOn}`, { timeout: 30_000 });
 }
 
 // ─── Register helper ────────────────────────────────────────────────────────
@@ -144,4 +183,44 @@ export async function navigateTo(page: Page, path: string): Promise<void> {
 export async function waitForPageReady(page: Page): Promise<void> {
   // Wait for the main loading spinner to disappear
   await page.waitForLoadState('networkidle');
+}
+
+// ─── Planner slideout ───────────────────────────────────────────────────────
+/**
+ * Open the post slideout from the Auto Poster's Planner tab.
+ *
+ * WHY THIS IS SHARED: the post form is no longer a page. The standalone manual
+ * upload form under /posts/create — "Manual Upload", "Video Asset", "Schedule
+ * Time", "Batch Upload from Drive Folder" — is gone; none of those strings
+ * exist in app/ or components/ any more. Everything it did now happens in
+ * `components/posts/PlannerSlideout`, reached by clicking a planner row.
+ * e2e/posts.spec.ts and e2e/post-planner.spec.ts both need that, and neither
+ * should own it.
+ *
+ * Returns `false` when the planner has no rows, so a caller can skip HONESTLY.
+ * The gate this replaces looked for a '7-day planner' legend that no longer
+ * renders, so it was always false — those tests had been silently skipping
+ * rather than passing, which is the worst of both.
+ */
+export async function openPlannerSlideout(page: Page): Promise<boolean> {
+  await navigateTo(page, '/posts/create?tab=planner');
+  await page.waitForLoadState('networkidle');
+
+  const planner = page.locator('[data-tutorial="post-planner"]');
+  await expect(planner).toBeVisible({ timeout: 15_000 });
+
+  // `data-testid="planner-row"` (components/posts/PostPlannerTable.tsx:3097),
+  // NOT the row's title text: an unfilled row reads "New video" but a real one
+  // carries the creator's own title, so keying on the words would work only on
+  // an empty planner.
+  const row = planner.getByTestId('planner-row').first();
+  if ((await row.count()) === 0) return false;
+  if (!(await row.isVisible().catch(() => false))) return false;
+
+  await row.click();
+  // The caption field is the slideout's own — the planner behind it has none.
+  await expect(page.getByPlaceholder('Write an engaging caption...')).toBeVisible({
+    timeout: 10_000,
+  });
+  return true;
 }

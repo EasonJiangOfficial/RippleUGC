@@ -1,5 +1,11 @@
 import { test, expect } from '@playwright/test';
-import { login, TEST_USER_EMAIL, TEST_USER_PASSWORD, navigateTo } from './helpers';
+import {
+  login,
+  openPlannerSlideout,
+  TEST_USER_EMAIL,
+  TEST_USER_PASSWORD,
+  navigateTo,
+} from './helpers';
 
 test.describe('Mobile Responsiveness', () => {
   test.use({ viewport: { width: 375, height: 812 } }); // iPhone X dimensions
@@ -36,8 +42,12 @@ test.describe('Mobile Responsiveness', () => {
       page.getByRole('heading', { name: 'Auto Poster' }),
     ).toBeVisible({ timeout: 10_000 });
 
-    // Scroll to the manual upload form
-    await page.getByText('Manual Upload').scrollIntoViewIfNeeded();
+    // The standalone "Manual Upload" block is gone — the post form is the
+    // planner slideout now. See e2e/helpers.ts#openPlannerSlideout.
+    if (!(await openPlannerSlideout(page))) {
+      test.skip();
+      return;
+    }
 
     // Description textarea is visible and interactable
     const textarea = page.getByPlaceholder('Write an engaging caption...');
@@ -55,10 +65,14 @@ test.describe('Mobile Responsiveness', () => {
     expect(scrollWidth).toBeLessThanOrEqual(clientWidth + 2);
   });
 
-  test('posts list renders properly on mobile', async ({ page }) => {
-    await navigateTo(page, '/posts');
+  test('the planner renders properly on mobile', async ({ page }) => {
+    // /posts is a bare redirect to /posts/create; "Your Drops" went with the
+    // page it named. The list is the Planner tab.
+    await navigateTo(page, '/posts/create?tab=planner');
 
-    await expect(page.getByText('Your Drops')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('[data-tutorial="post-planner"]')).toBeVisible({
+      timeout: 10_000,
+    });
 
     // No horizontal overflow
     const scrollWidth = await page.evaluate(() => document.body.scrollWidth);
@@ -66,9 +80,22 @@ test.describe('Mobile Responsiveness', () => {
     expect(scrollWidth).toBeLessThanOrEqual(clientWidth + 2);
   });
 
-  test('calendar renders on mobile', async ({ page }) => {
-    await navigateTo(page, '/calendar');
+  test('the calendar view renders on mobile', async ({ page }) => {
+    // `app/calendar/` no longer exists — a bare GET 404s. The calendar is a
+    // view inside the Planner tab; see the header note in e2e/calendar.spec.ts.
+    await navigateTo(page, '/posts/create?tab=planner');
+    await page.waitForLoadState('networkidle');
+    await page.getByTestId('planner-view-control').first().click();
+    await page.getByRole('menuitemradio', { name: 'Calendar' }).click();
 
-    await expect(page.getByRole('heading', { name: 'Calendar' })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('button', { name: /month/i })).toBeVisible({
+      timeout: 10_000,
+    });
+
+    // The month grid is wider than a 390px viewport, so it scrolls INSIDE its
+    // own box — the page body must not (app/posts/create/page.tsx:404).
+    const scrollWidth = await page.evaluate(() => document.body.scrollWidth);
+    const clientWidth = await page.evaluate(() => document.body.clientWidth);
+    expect(scrollWidth).toBeLessThanOrEqual(clientWidth + 2);
   });
 });
