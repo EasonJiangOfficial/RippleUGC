@@ -2,7 +2,7 @@
  * ONE-OFF REPAIR — retire the duplicate rows the cross-provider reconnect bug
  * already created in production.
  *
- * WHAT WENT WRONG: app/api/oauth/outstand/callback/route.ts upserts on
+ * WHAT WENT WRONG: the Outstand OAuth callback (deleted in PR #1509) upserted on
  * `@@unique([userId, platform, platformUserId])`. `platformUserId` is
  * PROVIDER-SPECIFIC — Post for Me and Outstand return different ids for the
  * same social account — so a reconnect never matched and always inserted a
@@ -11,8 +11,9 @@
  * for Me's subscription has since lapsed (401 Invalid or expired token), so
  * those posts cannot publish.
  *
- * The callback now calls `retireSupersededAccounts` on every connect, so NEW
- * reconnects self-heal. This script is for the rows that already exist.
+ * Every surviving connect path now calls `retireSupersededAccounts`
+ * (`app/api/webhooks/post-for-me/route.ts`, `lib/providers/pfm-reconcile.ts`),
+ * so NEW reconnects self-heal. This script is for the rows that already exist.
  *
  * It applies exactly the same rule and the same writes as the live path
  * (lib/accounts/retire-superseded.ts) — one implementation, so a repaired row

@@ -1,5 +1,8 @@
 /**
- * READ-SIDE counterpart to the write guard in lib/metrics/metrics-update.ts.
+ * READ-SIDE counterpart to the metric write guards: `PlatformPost.viewCount`
+ * is only ever written from a usable POSITIVE reading (see
+ * `buildPfmMetricsUpdate` in lib/providers/post-for-me.ts), so a stored 0 is
+ * "never measured", not "measured as zero".
  *
  * That module enforces the WRITE rule: `PlatformPost.viewCount` is only ever
  * written from a POSITIVE provider reading, so an absent / partial / zero

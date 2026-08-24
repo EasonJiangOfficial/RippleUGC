@@ -8,9 +8,10 @@
  * second full set of PlatformPost rows for the same media — production reached
  * 247 duplicate Instagram rows this way.
  *
- * `app/api/oauth/outstand/callback/route.ts` and `lib/providers/pfm-reconcile.ts`
- * both retire the superseded row after their upsert. THIS route — its own
- * comment calls it "the PRIMARY connect path" — did not, which is the gap.
+ * `lib/providers/pfm-reconcile.ts` retires the superseded row after its
+ * upsert, as the Outstand callback did before PR #1509 deleted that provider.
+ * THIS route — its own comment calls it "the PRIMARY connect path" — did not,
+ * which is the gap.
  *
  * These tests run the REAL `retireSupersededAccounts` against a mocked Prisma,
  * so they fail if the call is removed AND if it is wired up wrongly.

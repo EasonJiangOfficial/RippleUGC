@@ -362,10 +362,12 @@ export function AccountsContent({
     const error = searchParams.get("error");
     const detail = searchParams.get("detail");
     const success = searchParams.get("success");
-    // The written failure sentence, put on the URL by the callback that failed
-    // (see app/api/oauth/outstand/callback/route.ts#fail). It is ALWAYS
-    // preferred over anything we could compose here: the callback knew which
-    // step broke, we do not. Read before the replaceState below strips it.
+    // The written failure sentence, put on the URL by the callback that failed.
+    // Its only writer was the Outstand callback, deleted with that provider in
+    // PR #1509, so NO live callback sets it today — this read is kept because
+    // the contract is the right one: a callback that knows which step broke
+    // should say so, and that sentence is ALWAYS preferred over anything we
+    // could compose here. Read before the replaceState below strips it.
     const message = searchParams.get("message");
 
     // Independent of the success/error chain below: the connect succeeded but the

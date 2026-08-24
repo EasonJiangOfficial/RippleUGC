@@ -726,8 +726,9 @@ export async function reconcilePfmAccounts(args: {
     });
 
     // RETIRE THE ROW THIS RECONNECT SUPERSEDED — the return leg of the
-    // provider move. `app/api/oauth/outstand/callback/route.ts` has always
-    // done this for POST_FOR_ME → OUTSTAND; the reverse direction did not, so
+    // provider move. The Outstand callback always did this for
+    // POST_FOR_ME → OUTSTAND (that route was deleted with the provider in
+    // PR #1509); the reverse direction did not, so
     // a creator who moved back to Post for Me kept a LIVE Outstand row for the
     // same handle. Outstand is a RETIRED_PROVIDER, so
     // `isAccountTokenExpired` calls every such row dead regardless of its
