@@ -134,6 +134,22 @@ describe("E-3: the sweep alerts instead of going silent when the bot is broken",
     expect(recordAlertMock).not.toHaveBeenCalled();
   });
 
+  // ── REGRESSION, 2026-08-24. Only `rate_limited` / `unauthorized` /
+  //    `forbidden` set `stoppedReason`. Every other per-member failure lets the
+  //    loop run to the end, so the sweep looked clean and RESOLVED the open
+  //    incident while members were still getting nothing. In production the 403
+  //    incident was resolved at 00:50 in the very tick where two members failed.
+  it("does not resolve the incident on a tick that finished with failures", async () => {
+    runMock.mockResolvedValue({ ...SUMMARY, seen: 3, failed: 2 });
+
+    await runDiscordMemberProvisioningSweep();
+
+    expect(resolveAlertMock).not.toHaveBeenCalled();
+    expect(recordAlertMock).toHaveBeenCalledTimes(1);
+    const input = recordAlertMock.mock.calls[0]![0] as { message: string };
+    expect(input.message).toContain("2 of 3");
+  });
+
   it("alerts when the sweep THROWS, not just when it returns a bad summary", async () => {
     runMock.mockRejectedValue(new Error("prisma exploded"));
 

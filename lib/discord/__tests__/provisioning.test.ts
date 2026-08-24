@@ -444,16 +444,17 @@ describe("IDEMPOTENCY — the property this whole model exists for", () => {
 
 describe("failures are bounded, not retried forever", () => {
   it("counts a MEMBER-SPECIFIC failure and records why", async () => {
-    // Deliberately not a 401/403: those are guild-wide and must NOT be
-    // counted — see the block below and `isGuildWideFailureKind`.
+    // Deliberately not a 401/403/5xx: those are guild-wide and must NOT be
+    // counted — see the block below and `isGuildWideFailureKind`. `not_found`
+    // is the one kind that really is about THIS member.
     restMock.createGuildChannel.mockResolvedValue({
       ok: false,
-      failure: { kind: "unavailable", message: "Discord is unreachable right now." },
+      failure: { kind: "not_found", message: "Discord returned not found." },
     });
     await provisionMemberChannels(configured(), member(ALICE), NOW);
     const row = (store.rows as Row[])[0];
     expect(row.failedAttempts).toBe(1);
-    expect(row.lastError).toContain("unavailable");
+    expect(row.lastError).toContain("not_found");
   });
 
   // ── REGRESSION, 2026-08-23. The Ripple guild had 13 of 13 members parked at
@@ -505,7 +506,7 @@ describe("failures are bounded, not retried forever", () => {
     it("still parks a genuinely poison row whose failures are its own", async () => {
       restMock.createGuildChannel.mockResolvedValue({
         ok: false,
-        failure: { kind: "unavailable", message: "no" },
+        failure: { kind: "not_found", message: "no" },
       });
       for (let i = 0; i < MAX_PROVISION_ATTEMPTS; i++) {
         await provisionMemberChannels(configured(), member(ALICE), NOW);
@@ -516,23 +517,58 @@ describe("failures are bounded, not retried forever", () => {
       expect(restMock.createGuildChannel).not.toHaveBeenCalled();
     });
 
-    it("classifies exactly the two guild-wide kinds, and parses our own lastError", () => {
+    it("classifies exactly the three not-the-member's-fault kinds, and parses our own lastError", () => {
       expect(isGuildWideFailureKind("forbidden")).toBe(true);
       expect(isGuildWideFailureKind("unauthorized")).toBe(true);
-      for (const k of ["unavailable", "not_found", "rate_limited", null, undefined, ""]) {
+      // 2026-08-24: `unavailable` is a network throw, a 5xx, OR a guild that
+      // hit a Discord channel ceiling — never one member's own problem.
+      expect(isGuildWideFailureKind("unavailable")).toBe(true);
+      for (const k of ["not_found", "rate_limited", null, undefined, ""]) {
         expect(isGuildWideFailureKind(k)).toBe(false);
       }
       expect(failureKindOf("forbidden: Discord refused the request.")).toBe("forbidden");
+      expect(failureKindOf("unavailable: [HTTP 400] nope")).toBe("unavailable");
       expect(failureKindOf(null)).toBeNull();
       expect(failureKindOf("no colon here")).toBeNull();
       expect(failureKindOf(": leading colon")).toBeNull();
+    });
+
+    // ── REGRESSION, 2026-08-24. Hours after the 403 above was fixed, the last
+    //    TWO members of the last tick — and only those two, with all 50 before
+    //    them provisioned — parked at exactly MAX_PROVISION_ATTEMPTS on
+    //    `unavailable`. That is the shape of a guild-level ceiling, not of two
+    //    poison members, and it was the same permanent park in a new coat.
+    it("does not spend the member's retry budget on an `unavailable`", async () => {
+      restMock.createGuildChannel.mockResolvedValue({
+        ok: false,
+        failure: { kind: "unavailable", message: "Discord is unreachable right now.", status: 400 },
+      });
+      for (let i = 0; i < MAX_PROVISION_ATTEMPTS + 3; i++) {
+        await provisionMemberChannels(configured(), member(ALICE), NOW);
+      }
+      const row = (store.rows as Row[])[0];
+      expect(row.failedAttempts).toBe(0);
+      // ...and the STATUS is recorded, so 400 "you hit a limit" is
+      // distinguishable from a transient 502 without calling Discord.
+      expect(row.lastError).toContain("unavailable");
+      expect(row.lastError).toContain("[HTTP 400]");
+    });
+
+    it("omits the status bracket for a network throw, whose fate is unknown", async () => {
+      restMock.createGuildChannel.mockResolvedValue({
+        ok: false,
+        failure: { kind: "unavailable", message: "Discord is unreachable right now." },
+      });
+      await provisionMemberChannels(configured(), member(ALICE), NOW);
+      const row = (store.rows as Row[])[0];
+      expect(row.lastError).toBe("unavailable: Discord is unreachable right now.");
     });
   });
 
   it("parks a poison row after MAX_PROVISION_ATTEMPTS", async () => {
     restMock.createGuildChannel.mockResolvedValue({
       ok: false,
-      failure: { kind: "unavailable", message: "no" },
+      failure: { kind: "not_found", message: "no" },
     });
     for (let i = 0; i < MAX_PROVISION_ATTEMPTS; i++) {
       await provisionMemberChannels(configured(), member(ALICE), NOW);
