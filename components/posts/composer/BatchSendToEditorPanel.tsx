@@ -38,7 +38,7 @@
  * when this component would render, so a creator with nobody assigned never
  * meets a "Many at once" card that leads to an empty box.
  */
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Layers, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
@@ -70,6 +70,7 @@ import {
 import {
   browserBatchSendDeps,
   runBatchSendToEditor,
+  type BatchSendDeps,
   type BatchSendProgress,
 } from "@/lib/planner/batch-send-run";
 
@@ -80,12 +81,21 @@ export interface BatchSendToEditorPanelProps {
   readonly onSent: () => void;
   /** Leave the batch and go back to the single-video form. */
   readonly onCancel: () => void;
+  /**
+   * The transport seam, and the ONLY one. Production leaves it undefined and
+   * gets {@link browserBatchSendDeps}; the visual harness and the tests replace
+   * it whole. Same shape `BatchPlanPanel` exposes for `BatchRunDeps`, and for
+   * the same reason: the states worth looking at are the ones a real network
+   * cannot be asked to produce on demand.
+   */
+  readonly deps?: BatchSendDeps;
 }
 
 export function BatchSendToEditorPanel({
   brandId,
   onSent,
   onCancel,
+  deps,
 }: BatchSendToEditorPanelProps) {
   const access = useSendClipsAccess(brandId);
 
@@ -95,7 +105,17 @@ export function BatchSendToEditorPanel({
   const [videos, setVideos] = useState<readonly MaterialVideo[]>(() => [
     newMaterialVideo([]),
   ]);
-  const [nextKey, setNextKey] = useState(1);
+  /**
+   * ⚠️ A REF, NOT STATE, AND THAT IS THE BUG THIS COMMENT EXISTS FOR.
+   *
+   * It was `useState` with the staging done INSIDE the updater. React invokes a
+   * state updater twice under StrictMode, so every drop staged its files twice
+   * and the tray filled with duplicate rows under duplicate keys — seen
+   * rendered: four chosen files became nine. A key counter is not render state
+   * (nothing displays it, and it must survive without a re-render), so it is a
+   * ref and the staging is a plain effect-free call.
+   */
+  const nextKey = useRef(1);
   const [editorId, setEditorId] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<BatchSendProgress | null>(null);
@@ -126,11 +146,9 @@ export function BatchSendToEditorPanel({
   );
 
   const addFiles = useCallback((files: readonly File[]) => {
-    setNextKey((key) => {
-      const { staged } = stageBatchFiles(files, key);
-      setMaterial((cur) => [...cur, ...staged]);
-      return key + files.length;
-    });
+    const { staged } = stageBatchFiles(files, nextKey.current);
+    nextKey.current += files.length;
+    setMaterial((cur) => [...cur, ...staged]);
   }, []);
 
   const removeFile = useCallback((storagePath: string) => {
@@ -149,9 +167,11 @@ export function BatchSendToEditorPanel({
           material,
           editorUserId: chosenEditor,
           only,
-          deps: browserBatchSendDeps((postId, file) =>
-            uploadEditAssetFile(postId, file),
-          ),
+          deps:
+            deps ??
+            browserBatchSendDeps((postId, file) =>
+              uploadEditAssetFile(postId, file),
+            ),
           onProgress: setProgress,
         });
         // A retry re-runs ONLY the retryable failures, so its results REPLACE
@@ -168,7 +188,7 @@ export function BatchSendToEditorPanel({
         setProgress(null);
       }
     },
-    [running, videos, material, chosenEditor, onSent],
+    [running, videos, material, chosenEditor, onSent, deps],
   );
 
   // ── Screen ③: what happened to each one ───────────────────────────────────
@@ -217,9 +237,24 @@ export function BatchSendToEditorPanel({
 
   // ── Screen ①: the organiser ───────────────────────────────────────────────
   const videoCount = videos.length;
-  const nothingStaged = material.length === 0;
+  /**
+   * ⛳ NOT `material.length === 0` — SEEN RENDERED, AND IT MATTERED.
+   *
+   * With four files in the tray and none of them yet dropped into a video, the
+   * submit was live and read "Send 1 video to Maya". Pressing it would have
+   * minted one empty planner row and handed the editor nothing, because every
+   * item would be `handoffSkipped`. That outcome is legitimate on the PLAN
+   * path — planning is what you do before you film, which is why
+   * `batch-handoff.ts` deliberately stopped refusing an empty video — but this
+   * panel is the SEND surface, reached from "send a new video to your editor",
+   * and a send that sends nothing is not a batch, it is a mis-click.
+   *
+   * It stays a DISABLED control with a visible sentence, never a hidden one:
+   * the creator has an editor and can fix this from where they stand.
+   */
+  const nothingAssigned = !videos.some((v) => v.materialPaths.length > 0);
   const blocked = offer.offered ? (offer.blocked?.detail ?? null) : offer.detail;
-  const canSend = offer.offered && !offer.blocked && !nothingStaged;
+  const canSend = offer.offered && !offer.blocked && !nothingAssigned;
 
   return (
     <section className="mt-6" data-testid="batch-send-panel">
@@ -292,9 +327,11 @@ export function BatchSendToEditorPanel({
       {/* VISIBLE TEXT, never a tooltip — the defect this area has shipped
           twice (lib/editor/send-clips-copy.ts). `blocked` already prints inside
           the organiser; this covers the one refusal it cannot know about. */}
-      {nothingStaged && !blocked ? (
+      {nothingAssigned && !blocked ? (
         <p className="mt-2 text-caption text-themed-muted">
-          Add your clips above, then send them all in one press.
+          {material.length === 0
+            ? "Add your clips above, then send them all in one press."
+            : "Put at least one clip in a video. Anything left unassigned is not sent."}
         </p>
       ) : null}
     </section>
