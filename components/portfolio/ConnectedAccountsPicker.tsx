@@ -214,7 +214,7 @@ export function ConnectedAccountsPicker({
               aria-pressed={selected}
               className={`flex items-center gap-2.5 rounded-lg border p-2.5 text-left transition ${
                 selected
-                  ? "border-[var(--color-primary)] bg-[var(--color-primary)]/10"
+                  ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]"
                   : "border-[var(--input-border)] bg-[var(--surface)] hover:border-[var(--color-primary)]"
               }`}
             >

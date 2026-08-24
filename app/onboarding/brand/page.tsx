@@ -1335,7 +1335,7 @@ function BrandCreatorDetailView() {
       <Card className="p-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-4">
-            <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--color-primary)]/15 border border-themed text-lg font-bold text-themed">
+            <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] border border-themed text-lg font-bold text-themed">
               SM
             </div>
             <div>
@@ -1674,7 +1674,7 @@ function BrandTeamView() {
                 key={member.id}
                 className="flex items-center gap-4 p-3 rounded-lg surface-secondary"
               >
-                <div className="w-10 h-10 rounded-full bg-[var(--color-primary)]/15 border border-themed flex items-center justify-center text-sm font-medium text-themed shrink-0">
+                <div className="w-10 h-10 rounded-full bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] border border-themed flex items-center justify-center text-sm font-medium text-themed shrink-0">
                   {member.name.charAt(0).toUpperCase()}
                 </div>
                 <div className="flex-1 min-w-0">
@@ -2649,7 +2649,7 @@ export default function BrandOnboardingPage() {
         </div>
 
         {/* Bottom nav — manual prev/next in case user wants to skip driver popover */}
-        <div className="sticky bottom-0 z-[40] flex items-center justify-between gap-3 px-4 sm:px-6 py-3 border-t border-themed bg-[var(--surface)]/80 backdrop-blur-md">
+        <div className="sticky bottom-0 z-[40] flex items-center justify-between gap-3 px-4 sm:px-6 py-3 border-t border-themed bg-[color-mix(in_srgb,var(--surface)_80%,transparent)] backdrop-blur-md">
           <Button
             variant="ghost"
             size="sm"

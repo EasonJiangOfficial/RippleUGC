@@ -240,7 +240,7 @@ function LessonRow({
       onClick={onSelect}
       className={`flex w-full items-start gap-3 rounded-xl p-2 text-left transition ${
         active
-          ? "surface-secondary ring-1 ring-[var(--color-primary)]/50"
+          ? "surface-secondary ring-1 ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
           : "hover:surface-secondary"
       }`}
     >

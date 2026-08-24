@@ -332,7 +332,7 @@ export function CreatorWorkspaceHub() {
               >
                 {label}
                 {badge > 0 && (
-                  <span className="rounded-full bg-[var(--color-primary)]/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[var(--color-primary)]">
+                  <span className="rounded-full bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[var(--color-primary)]">
                     {badge}
                   </span>
                 )}

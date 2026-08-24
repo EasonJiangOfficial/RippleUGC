@@ -417,7 +417,7 @@ export default function ReferralsPage() {
                 {data.attributions.map((row) => (
                   <tr
                     key={row.id}
-                    className="border-b border-themed/60 last:border-0 hover:bg-[var(--surface-hover)]/50"
+                    className="border-b border-themed/60 last:border-0 hover:bg-[color-mix(in_srgb,var(--surface-hover)_50%,transparent)]"
                   >
                     <td className="px-6 py-4">
                       <p className="font-medium text-themed">{displayName(row)}</p>

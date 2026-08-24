@@ -101,12 +101,12 @@ export function MemberResourcesView({ communityId }: { communityId: string }) {
       </nav>
 
       {error && (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/5 px-3 py-2 text-sm text-[var(--color-danger)]">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] px-3 py-2 text-sm text-[var(--color-danger)]">
           <p>{error}</p>
           <button
             type="button"
             onClick={() => void load(folderId)}
-            className="shrink-0 rounded-md border border-[var(--color-danger)]/40 px-2.5 py-1 text-xs font-medium hover:bg-[var(--color-danger)]/10"
+            className="shrink-0 rounded-md border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] px-2.5 py-1 text-xs font-medium hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)]"
           >
             Try again
           </button>

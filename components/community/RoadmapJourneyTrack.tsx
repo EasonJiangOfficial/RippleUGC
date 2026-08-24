@@ -85,7 +85,7 @@ function Dot({ node, active }: { node: TrailNode; active: boolean }) {
   }
   if (active) {
     return (
-      <span className="inline-block h-3.5 w-3.5 rounded-full border-2 border-[var(--color-primary)] bg-[var(--surface)] ring-4 ring-[var(--color-primary)]/15" />
+      <span className="inline-block h-3.5 w-3.5 rounded-full border-2 border-[var(--color-primary)] bg-[var(--surface)] ring-4 ring-[color-mix(in_srgb,var(--color-primary)_15%,transparent)]" />
     );
   }
   return (
