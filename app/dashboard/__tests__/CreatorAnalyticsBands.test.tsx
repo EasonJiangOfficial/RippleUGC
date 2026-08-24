@@ -365,3 +365,63 @@ describe("REGRESSION: \"All time\" is not a 30-day window", () => {
     expect(qs).toContain("window=all");
   });
 });
+
+/**
+ * "View distribution" is the ONE card in the trio that writes its own empty
+ * copy instead of going through `chartEmptyCopy`, so it needs its own pin for
+ * the distinction that module exists to protect: "nothing in these dates" and
+ * "nothing has EVER been published" are different facts.
+ *
+ * The bug this pins: one sentence served both, ending "in the {span}". With
+ * All time selected `earningsSpanLabel("all")` is "all-time range", so a
+ * creator who had never posted was told to widen a range that is already as
+ * wide as it goes.
+ */
+describe("View distribution empty state", () => {
+  /** All-zero histogram + a chosen lifetime context. */
+  function emptyHistPayload(lastPostedAt: string | null) {
+    return {
+      ...bandsPayload,
+      trends: { ...bandsPayload.trends, lifetime: { lastPostedAt } },
+      content: {
+        ...bandsPayload.content,
+        viewDistribution: [
+          { label: "0", min: 0, max: 1, count: 0 },
+          { label: "1-100", min: 1, max: 100, count: 0 },
+        ],
+      },
+    };
+  }
+
+  function mountWith(lastPostedAt: string | null) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify(emptyHistPayload(lastPostedAt)), {
+            status: 200,
+          }),
+      ),
+    );
+    return render(<CreatorAnalyticsBands span="all-time range" />);
+  }
+
+  it("never published: names no date range, because no range would fill the card", async () => {
+    mountWith(null);
+    expect(
+      await screen.findByText(
+        "This sorts your posts into view-count buckets. It needs at least one published post.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/all-time range/)).toBeNull();
+  });
+
+  it("published, just not in these dates: names the span, which IS the reason", async () => {
+    mountWith("2026-07-12T09:30:00.000Z");
+    expect(
+      await screen.findByText(
+        "This sorts your posts into view-count buckets. It needs at least one post in the all-time range.",
+      ),
+    ).toBeInTheDocument();
+  });
+});
