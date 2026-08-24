@@ -200,7 +200,7 @@ Admin has **no shared layout/nav** and no cross-feature dup with brand/community
 - `components/alerts/*` — AlertsPageClient `[shared:brand,community]`; AlertNotificationStrip `[shared]`; AlertCard (hand-rolls card chrome — §3A #13); AlertRoutingMatrix (hand-rolls toggle — §3A #13).
 - `components/settings/*` — CreatorAccountCard `[shared]` (brand only today), CreatorAlertEmailCard `[shared:brand,community]`, PasswordSection `[creator-only]`.
 - `components/charts/*` — CreatorCadenceSection `[brand-only]`, MonthPostingCalendar `[brand-only]`, PostingCadenceCalendar (documented-reusable but only self-consumed so far).
-- `components/sapient/*` — Brain3D `[shared]` (landing + VideoFeedback), ScanResults, VideoFeedback; BrainViz `[DEAD]`, TimelineChart `[DEAD]`.
+- `components/sapient/*` — Brain3D `[shared]` (landing + VideoFeedback), ScanResults, VideoFeedback. (BrainViz and TimelineChart were dead and are deleted.)
 - `components/landing/InteractiveDemo.tsx` (1097L) — app/page.tsx only, single-use.
 - `components/workspace/*` — AssignedPersonCard (→ Grid only), AssignedPersonGrid `[shared:brand,editor,va]`, WorkspaceAssigneeNav `[shared:editor,va]`, PerformanceStrip `[DEAD]`; `components/workspace/dashboard/*` (12 files) — editor/va dashboard views; **WorkspaceOverviewTiles is the de facto canonical stat tile but is scoped to workspace/ (not promoted to ui/) — §3D.**
 - `components/leaderboard/*` (5 files) — CreatorLeaderboard/RankedCreatorRows/WindowedCreatorLeaderboard/shared.tsx/format.ts — **well-factored shared layer, zero dup. The model (§3F).**
@@ -253,8 +253,6 @@ Each: **verify no feature-flag / dynamic-string (`import()`, string-built path) 
 | `components/layout/BrandSidebar.tsx` | 256 | superseded by Sidebar's `isBrand` branch; owner-suspected, confirmed |
 | `components/brand/Leaderboard.tsx` | — | predecessor of the retired BrandCreatorsLeaderboard ("merged two cards"); superseded by the shared `components/org/OrgCreatorsRoster.tsx` |
 | `components/brand/WiseOnboardingWizard.tsx` | — | 0 importers repo-wide |
-| `components/sapient/BrainViz.tsx` | — | superseded by Brain3D |
-| `components/sapient/TimelineChart.tsx` | — | ScanResults reimplemented its own timeline |
 | `components/workspace/PerformanceStrip.tsx` | — | 0 importers |
 | `components/posts/PostPlanner.tsx` | 1306 | superseded by PostPlannerTable. **CORRECTED (map-verify):** the map's stated reason ("only an old test references it") is WRONG — word-boundary grep found only the definition + a doc comment; NO test references it. Fully orphaned, still safe to delete. |
 | `components/posts/VideoUploadSection.tsx` | — | **CORRECTED (map-verify):** map said "only a logic-extracted test file" — no file, test or otherwise, references it. Fully orphaned. |
@@ -436,7 +434,7 @@ per creator" is one instance.
 ### PHASE 1 — Delete dead code (safe, shrinks surface)
 
 Confirmed zero real importers, no dynamic/lazy: `layout/BrandSidebar`, `brand/Leaderboard`,
-`brand/WiseOnboardingWizard`, `sapient/BrainViz`, `sapient/TimelineChart`, `workspace/PerformanceStrip`,
+`brand/WiseOnboardingWizard`, `workspace/PerformanceStrip`,
 `posts/PostPlanner` (1306L), `posts/VideoUploadSection`, `posts/BatchDriveModal`,
 `components/campaigns/UnifiedVideoCard`, and `app/communities/[id]/page.tsx` (the PAGE). **S / Med.**
 - **CARVE-OUT:** keep `app/api/communities/[id]/route.ts` — LIVE (`CommunityLeaderboard` passes it as `apiPath`, has its own passing test suite).
