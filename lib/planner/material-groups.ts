@@ -60,6 +60,40 @@ export interface MaterialVideo {
   readonly id: string;
   /** In assignment order — the order the editor will see them in. */
   readonly materialPaths: readonly string[];
+  /**
+   * ⛳ THE NAME THE CREATOR TYPED, ON THE VIDEO ITSELF.
+   *
+   * Owner, 2026-08-23: *"when I renamed them why doesnt it reflect the names on
+   * the next page"*. The name shipped in a map beside the board, so the ONE
+   * screen holding that map showed it and the four screens rendering the board
+   * showed "Video 1..N" — every one of them building that string itself.
+   *
+   * It lives here instead because the board IS the batch: every batch step
+   * already receives this list, so a name on the row reaches all of them with
+   * no prop to thread and nothing to keep in sync. Undefined and "" both mean
+   * "not named" — {@link videoLabel} is the only thing that decides what a
+   * video is called.
+   */
+  readonly name?: string;
+}
+
+/**
+ * ⛳ THE ONE PLACE A VIDEO GETS ITS DISPLAY NAME. Every surface that lists a
+ * batch calls this — the list step, the clips organiser, the finished-file
+ * queue, the reference step, the schedule step and the results — so "Video 2"
+ * means the same video on all of them and a rename reaches all of them at once.
+ *
+ * Positional, because the fallback IS positional: an unnamed video is called by
+ * where it sits, which is what the creator sees on the list.
+ *
+ * ⚠️ NEVER BUILD `Video ${i + 1}` ANYWHERE ELSE. Four screens each built their
+ * own copy, which is exactly how a rename could reach one of them and no other.
+ */
+export function videoLabel(
+  video: Pick<MaterialVideo, "name"> | undefined,
+  index: number,
+): string {
+  return video?.name?.trim() || `Video ${index + 1}`;
 }
 
 /**

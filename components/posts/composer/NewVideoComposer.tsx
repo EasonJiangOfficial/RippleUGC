@@ -131,6 +131,7 @@ import {
   dropMaterial,
   MAX_BATCH_HANDOFF_ITEMS,
   MAX_MATERIAL_VIDEOS,
+  videoLabel,
   newMaterialVideo,
   removeMaterialVideo,
   type MaterialVideo,
@@ -400,17 +401,13 @@ export function NewVideoComposer({
   >({});
 
   /**
-   * ⛳ PER-VIDEO NAME. Owner, 2026-08-23: *"when the person adds the video they
-   * should be able to name it"*, *"allow naming videos for both batch flows"*.
-   *
-   * Sparse on purpose, exactly like `campaignByRef`: it holds only the videos
-   * the creator actually named, so the fallback stays "Video N" by position and
-   * a video added later needs no entry to be labelled. Empty for every batch
-   * nobody names, which is most of them.
+   * ⚠️ THE NAME USED TO LIVE HERE, in a map beside the board — and that is
+   * exactly why it did not reach the other screens. Owner: *"when I renamed
+   * them why doesnt it reflect the names on the next page"*. It is a field on
+   * the board row now (`MaterialVideo.name`), so every batch step, all of which
+   * already receive the board, gets it with no prop to thread. See
+   * `videoLabel`.
    */
-  const [nameByRef, setNameByRef] = useState<Readonly<Record<string, string>>>(
-    {},
-  );
 
   /**
    * ⛳ PER-VIDEO REFERENCE, CHOSEN BEFORE ANY ROW EXISTS.
@@ -591,12 +588,19 @@ export function NewVideoComposer({
    */
   const nameFor = useCallback(
     (ref: string) => {
-      const typed = nameByRef[ref]?.trim();
-      if (typed) return typed;
       const i = board.findIndex((v) => v.id === ref);
-      return `Video ${(i < 0 ? 0 : i) + 1}`;
+      return videoLabel(board[i], i);
     },
-    [board, nameByRef],
+    [board],
+  );
+
+  /** Rename one video. The board is the batch, so this is the only writer. */
+  const renameVideo = useCallback(
+    (videoId: string, name: string) =>
+      setBoard((prev) =>
+        prev.map((v) => (v.id === videoId ? { ...v, name } : v)),
+      ),
+    [],
   );
 
   /**
@@ -1387,7 +1391,6 @@ export function NewVideoComposer({
     setAutoEditing(true);
     setPickedEditorId(null);
     setCampaignByRef({});
-    setNameByRef({});
     setReferenceByRef({});
     setPickerForRef(null);
     setTimesByRef({});
@@ -1622,7 +1625,6 @@ export function NewVideoComposer({
       setBoard((prev) => {
         if (prev.length <= 1) return prev;
         setCampaignByRef(({ [videoId]: _c, ...rest }) => rest);
-        setNameByRef(({ [videoId]: _n, ...rest }) => rest);
         // ⛳ AND ITS FILE, on the Post path. A queue item keyed to a video that
         // no longer exists is an orphan: `batchItems` reads the board, so it
         // would render nowhere, be removable nowhere, and still count against
@@ -2965,10 +2967,8 @@ export function NewVideoComposer({
                  heads every batch with this step, Plan and Post alike, so the
                  owner's *"allow naming videos for both batch flows"* is one
                  pair of props rather than two implementations to drift. */
-              nameFor={(id) => nameByRef[id] ?? ""}
-              onName={(id, name) =>
-                setNameByRef((prev) => ({ ...prev, [id]: name }))
-              }
+              nameFor={(id) => board.find((v) => v.id === id)?.name ?? ""}
+              onName={renameVideo}
               onAdd={addBoardVideo}
               onRemove={removeBoardVideo}
               canAdd={board.length < MAX_MATERIAL_VIDEOS}
@@ -3091,9 +3091,12 @@ export function NewVideoComposer({
               </ul>
               {batchSpansCampaigns && (
                 <p className="text-xs text-themed-dim">
-                  These videos are on {batchCampaignIds.length} UGC deals. Each
-                  one only posts to the accounts its own UGC deal allows, and
-                  uses its own UGC deal&apos;s hashtags.
+                  {/* ⚠️ EXPLICIT `{" "}`. Without it this renders "2UGC
+                      deals" — the space after the expression is eaten. Spotted
+                      on screen at 1440, not by any test. */}
+                  These videos are on {batchCampaignIds.length}{" "}
+                  UGC deals. Each one only posts to the accounts its own UGC
+                  deal allows, and uses its own UGC deal&apos;s hashtags.
                 </p>
               )}
             </div>

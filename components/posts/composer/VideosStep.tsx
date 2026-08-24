@@ -59,6 +59,8 @@
  */
 import { Plus, Trash2 } from "lucide-react";
 
+import { videoLabel } from "@/lib/planner/material-groups";
+
 /** Longest name a row will hold — the planner clamps titles at 80 too. */
 export const MAX_VIDEO_NAME_LENGTH = 80;
 
@@ -96,8 +98,11 @@ export function VideosStep({
     <div className="space-y-3" data-testid="composer-videos-step">
       <ul className="max-h-96 overflow-y-auto rounded-md border border-themed">
         {videos.map((video, i) => {
-          const fallback = `Video ${i + 1}`;
-          const label = nameFor(video.id).trim() || fallback;
+          // ⚠️ THE SAME HELPER EVERY OTHER BATCH SCREEN USES, so the row a
+          // creator names here is called that on all of them and the blank
+          // fallback is identical. This step used to build the string itself.
+          const fallback = videoLabel(undefined, i);
+          const label = videoLabel({ name: nameFor(video.id) }, i);
           return (
             <li
               key={video.id}

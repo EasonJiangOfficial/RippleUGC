@@ -874,22 +874,46 @@ export async function executeProposeTool(
   // is scoped by `userId`, so a name the model invented (or one belonging to
   // somebody else) resolves to nothing rather than to a foreign row. It is
   // never trusted, and never echoed back unless it matched.
-  const requestedCampaign =
+  //
+  // ⛳ TWO CANDIDATES, IN ORDER, AND THE FALLBACK IS THE WHOLE POINT.
+  //
+  // ⚠️ FIXED 2026-08-23, SECOND REPORT OF THE SAME SYMPTOM. #1442 made
+  // `ctx.campaignName` the default when the model OMITTED its optional argument.
+  // The model does not always omit it: asked *"Add 7 videos to Phrasly"* it sent
+  // its own wording — "Phrasly campaign" — which matches no deal the creator
+  // owns, so the override resolved to NOTHING and took the deal the SERVER had
+  // already resolved down with it. Seven rows landed with no deal while the
+  // answer above them named Phrasly.
+  //
+  // So a model name that fails to resolve is not a decision to plan without a
+  // deal; it is a name that did not match, and the server-resolved deal behind
+  // it still stands. `ctx.campaignName` is null unless the QUESTION named a deal
+  // the caller owns, so a question naming none still plans rows with none —
+  // this can only ever recover a deal the creator asked for by name, never
+  // invent one.
+  const candidates = [
     typeof args.campaignName === "string" && args.campaignName.trim().length > 0
       ? args.campaignName.trim()
-      : // ⛳ NEVER A GUESS. `ctx.campaignName` is null unless the QUESTION named
-        // a deal the caller owns, so a question naming none still plans rows
-        // with none — exactly as before.
-        ctx.campaignName;
+      : null,
+    ctx.campaignName,
+  ].filter((n): n is string => typeof n === "string" && n.length > 0);
+
+  let requestedCampaign: string | null = candidates[0] ?? null;
   let campaignId: string | null = null;
-  if (requestedCampaign) {
+  if (candidates.length > 0) {
     const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
     const owned = await prisma.campaign.findMany({
       where: { userId: ctx.userId, archivedAt: null },
       select: { id: true, name: true },
     });
-    campaignId =
-      owned.find((c) => norm(c.name) === norm(requestedCampaign))?.id ?? null;
+    for (const candidate of candidates) {
+      const hit = owned.find((c) => norm(c.name) === norm(candidate));
+      if (hit) {
+        campaignId = hit.id;
+        requestedCampaign = candidate;
+        break;
+      }
+    }
   }
 
   const picked = [

@@ -140,9 +140,36 @@ const POST_TAIL: ReadonlyArray<ComposerStepId> = [
  * with correction 2 it is now absent from Post for EVERYONE regardless of
  * editors.
  */
+/**
+ * ── ⛳ REFERENCE BEFORE CLIPS (owner, 2026-08-23) ──────────────────────────
+ *
+ * *"the editing step should be after the set reference vdieo step in the plan
+ * flow"*. This order was the other way round until that correction, and the
+ * reason it flipped is about what the two steps MEAN, not about screen order.
+ *
+ * The reference is what the video is being modelled ON. The clips step is where
+ * that video's raw footage goes to an editor who will cut it TOWARD that
+ * reference. Choosing your material and dispatching it before deciding what you
+ * are copying is backwards: the editor receives footage with no target. So the
+ * target is chosen first, and the material is gathered and handed off second.
+ *
+ * ⚠️ THIS MOVED THE REFERENCE GATE. "A video going to an editor must carry a
+ * reference" used to block on `reference`, which worked only while `clips` ran
+ * first — the toggle and the per-video clips were already settled by then. They
+ * are not any more. The rule now blocks on `clips`, the step where the last of
+ * its inputs is decided, and `blockedReason` names the videos. That keeps the
+ * standing rule intact: the gate fires on the step that owns the control which
+ * fixes it — here, the clips you would take back off that video — and nothing
+ * is ever discovered as missing at submit.
+ *
+ * ⚠️ `reference` MUST STILL COME BEFORE `caption`. Attaching a reference
+ * auto-fills an empty script and caption from it server-side, so a reference
+ * chosen after the caption step would either overwrite what was typed or be
+ * silently dropped. The swap is with `clips` only; `caption` still follows both.
+ */
 const PLAN_TAIL: ReadonlyArray<ComposerStepId> = [
-  "clips",
   "reference",
+  "clips",
   "caption",
   "platforms",
   "schedule",
@@ -155,33 +182,25 @@ export const POST_STEPS: ReadonlyArray<ComposerStepId> = ["campaign", ...POST_TA
 export const PLAN_STEPS: ReadonlyArray<ComposerStepId> = ["campaign", ...PLAN_TAIL];
 
 /**
- * ── Why `reference` moved BEHIND the material steps (owner, 2026-08-23) ─────
+ * ── The reference requirement, and where it is allowed to fire ─────────────
  *
  * *"for plannign mutlipel videos each video should get a refernce video,
  * attaching a refernce video is optional unless theyre sending it to an editor,
  * then it's required, you might have to rearange some steps"*.
  *
- * The rearrangement is forced, not cosmetic. "Required because it is going to
- * an editor" is a fact about ONE video, and it is only knowable once two
- * earlier answers exist:
+ * "Required because it is going to an editor" is a fact about ONE video, and it
+ * is only knowable once two answers exist:
  *
  *   1. is auto editing on, and who is the editor  -> the `clips` step's toggle
  *   2. does THIS video have clips on it           -> the `clips` organiser
  *
- * Both live on `clips`. With `reference` in front of it a creator could pass
- * the reference step, switch the toggle on, and the requirement would have to
- * appear on a screen they had already left, or worse at submit. The standing
- * rule on this composer is that a blocking condition lives on the step that
- * owns the control which fixes it, and nothing may be discovered as missing at
- * the end.
+ * Both live on `clips`, so `clips` is the earliest step that can enforce it —
+ * which is why the gate sits there and not on `reference`. That was true when
+ * `clips` ran first and it is still true now that it runs second; only the
+ * screen the creator is looking at when it fires has changed. See `PLAN_TAIL`
+ * for why the two swapped.
  *
- * Moving `reference` behind `clips` and `finished` satisfies the whole chain in
- * one direction, with no revisiting:
- *
- *   campaign (the batch default) -> clips (who edits, and which videos) ->
- *   finished -> reference (per video: its own campaign, then its reference)
- *
- * ⚠️ IT MUST STILL COME BEFORE `caption`. Attaching a reference auto-fills an
+ * ⚠️ BOTH MUST STILL COME BEFORE `caption`. Attaching a reference auto-fills an
  * empty script and caption from it server-side, so a reference chosen AFTER the
  * caption step would either overwrite what was typed or be silently dropped.
  *
@@ -456,11 +475,14 @@ export function canAdvance(step: ComposerStepId, state: ComposerState): boolean 
      * unreferenced hand-off never stops a video that is already cut from being
      * planned.
      *
-     * It can block HERE because `clips` runs first: by this step it is settled
-     * whether there is an editor, whether the toggle is on, and which videos
-     * carry clips. See the note above `PLAN_STEPS`.
+     * ⚠️ IT BLOCKS ON `clips`, NOT ON `reference` — moved 2026-08-23 with the
+     * swap above. All three of its inputs (is there an editor, is the toggle
+     * on, does THIS video carry clips) are only settled once the clips step has
+     * been answered, and `clips` is now the LAST of the two. Left on
+     * `reference` the gate would read an empty gap list every time and silently
+     * never fire.
      */
-    case "reference":
+    case "clips":
       return (state.referenceGaps?.length ?? 0) === 0;
     /**
      * ⛳ THE LIST IS NEVER EMPTY, so there is nothing here to block on. It is
@@ -468,7 +490,7 @@ export function canAdvance(step: ComposerStepId, state: ComposerState): boolean 
      * control you cannot press beats a gate you can walk into.
      */
     case "videos":
-    case "clips":
+    case "reference":
     case "caption":
       return true;
   }
@@ -495,13 +517,17 @@ export function blockedReason(
         : null;
     case "schedule":
       return "Pick a date and time.";
-    case "reference": {
+    // ⚠️ ON `clips`, NOT `reference` — see the note above `PLAN_TAIL`. The
+    // reference step now runs FIRST, so it is the step BEFORE this one that
+    // holds the picker; the sentence says so, because a refusal that does not
+    // name the control that clears it is a dead end.
+    case "clips": {
       const gaps = state.referenceGaps ?? [];
       if (gaps.length === 0) return null;
       // Names the videos, so the fix is a specific one rather than a hunt.
       const which = gaps.length <= 3 ? gaps.join(", ") : `${gaps.length} videos`;
       const one = gaps.length === 1;
-      return `${which} ${one ? "is" : "are"} going to your editor, so ${one ? "it needs" : "they need"} a reference. Without one your editor has nothing to cut toward.`;
+      return `${which} ${one ? "is" : "are"} going to your editor, so ${one ? "it needs" : "they need"} a reference. Go back a step to pick one, or take ${one ? "its" : "their"} clips off.`;
     }
     default:
       return null;
