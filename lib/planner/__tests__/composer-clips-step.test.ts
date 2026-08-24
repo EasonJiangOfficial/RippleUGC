@@ -86,7 +86,17 @@ describe("the clips step exists only when the creator can hand off", () => {
   it("the POST path never gains it — it already has a video step", () => {
     expect(
       stepsForPath("post", { ...MANY_CAMPAIGNS, autoEditingAvailable: true }),
-    ).toEqual(["campaign", "video", "caption", "platforms", "schedule"]);
+    // ⛳ IT DOES GAIN `reference` (2026-08-23, owner: *"the rerfernce video
+    // attachment should be in both posting flows"*) — but never `clips`, which
+    // is the whole point of this assertion.
+    ).toEqual([
+      "campaign",
+      "reference",
+      "video",
+      "caption",
+      "platforms",
+      "schedule",
+    ]);
   });
 
   it("composes with the campaign step being dropped", () => {

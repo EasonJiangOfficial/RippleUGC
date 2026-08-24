@@ -51,9 +51,16 @@ const ONE: ComposerFlowOptions = { campaignCount: 1 };
 const NONE: ComposerFlowOptions = { campaignCount: 0 };
 
 describe("the two paths", () => {
-  it("Post is campaign → video → caption → platforms → schedule", () => {
+  it("Post is campaign → reference → video → caption → platforms → schedule", () => {
+    // ⛳ THE REFERENCE STEP IS ON POST TOO — owner, 2026-08-23: *"the posting
+    // flow needs the assign refernce video step before the caption and hashtags
+    // step"* and *"the rerfernce video attachment should be in both posting
+    // flows"*. It sits directly after the head step, so it is the first entry
+    // of POST_TAIL, and it is before `caption` because attaching a reference
+    // pre-fills an empty caption.
     expect(POST_STEPS).toEqual([
       "campaign",
+      "reference",
       "video",
       "caption",
       "platforms",
@@ -61,7 +68,7 @@ describe("the two paths", () => {
     ]);
   });
 
-  it("Plan swaps the video step for a reference step, and has TWO material steps", () => {
+  it("Plan swaps the video step for a clips step, and both paths carry the reference", () => {
     // `PLAN_STEPS` is the FULL plan shape. Owner, 2026-08-23: *"have two
     // separate steps for uploading clips for sending to the editor for the
     // video and then also a final video upload. They should not be a part of
@@ -83,6 +90,17 @@ describe("the two paths", () => {
       "platforms",
       "schedule",
     ]);
+    // ⛳ SAME LENGTH, SAME SHAPE, ONE STEP DIFFERENT. With no editor the two
+    // paths differ by exactly one step: Post's finished-video upload where Plan
+    // has nothing (its clips step is dropped without an editor).
+    expect(stepsForPath("post", MANY)).toEqual([
+      "campaign",
+      "reference",
+      "video",
+      "caption",
+      "platforms",
+      "schedule",
+    ]);
     // A creator WITH an editor walks both material steps, in this order —
     // reference first, then the hand-off that has to cut toward it.
     expect(stepsForPath("plan", { ...MANY, autoEditingAvailable: true })).toEqual([
@@ -93,10 +111,11 @@ describe("the two paths", () => {
       "platforms",
       "schedule",
     ]);
-    // The Plan flow is one step longer than the Post flow either way: the Post
-    // path's single video step answers both questions at once, because a post
-    // is by definition already made.
-    expect(stepsForPath("plan", MANY).length).toBe(POST_STEPS.length);
+    // The Post flow with an editor available is unchanged — `clips` is not in
+    // POST_TAIL and the filter drops it on Post regardless.
+    expect(stepsForPath("post", { ...MANY, autoEditingAvailable: true })).toEqual(
+      stepsForPath("post", MANY),
+    );
   });
 
   it("the CAMPAIGN is the first decision on BOTH paths", () => {
@@ -111,6 +130,7 @@ describe("the two paths", () => {
   it("puts the campaign AHEAD of the video and of the reference", () => {
     const post = stepsForPath("post", MANY);
     expect(post.indexOf("campaign")).toBeLessThan(post.indexOf("video"));
+    expect(post.indexOf("campaign")).toBeLessThan(post.indexOf("reference"));
     const plan = stepsForPath("plan", MANY);
     expect(plan.indexOf("campaign")).toBeLessThan(plan.indexOf("reference"));
   });
@@ -123,10 +143,16 @@ describe("the two paths", () => {
     expect(POST_STEPS.filter((s) => s === "caption")).toHaveLength(1);
   });
 
-  it("Plan ALWAYS shows the reference step — it is never conditionally hidden", () => {
+  it("BOTH paths ALWAYS show the reference step — it is never conditionally hidden", () => {
     expect(stepsForPath("plan", MANY)).toContain("reference");
     expect(stepsForPath("plan", ONE)).toContain("reference");
     expect(stepsForPath("plan", NONE)).toContain("reference");
+    expect(stepsForPath("post", MANY)).toContain("reference");
+    expect(stepsForPath("post", ONE)).toContain("reference");
+    expect(stepsForPath("post", NONE)).toContain("reference");
+    expect(stepsForPath("post", { campaignCount: 3, batch: true })).toContain(
+      "reference",
+    );
     // ⚠️ NO LONGER THE FIRST THING AFTER THE CAMPAIGN — it moved behind the two
     // material steps on 2026-08-23 so the "required when it goes to an editor"
     // rule is decidable where it is enforced. It is still ALWAYS present, which
@@ -134,6 +160,15 @@ describe("the two paths", () => {
     const plan = stepsForPath("plan", ONE);
     expect(plan.indexOf("reference")).toBeLessThan(plan.indexOf("caption"));
     expect(plan.indexOf("reference")).toBeGreaterThan(-1);
+    // ⚠️ AND BEFORE THE CAPTION ON POST TOO — a reference chosen after the
+    // caption step would overwrite what was typed or be silently dropped.
+    for (const o of [MANY, ONE, NONE, { campaignCount: 3, batch: true }]) {
+      const post = stepsForPath("post", o);
+      expect(post.indexOf("reference")).toBeGreaterThan(-1);
+      expect(post.indexOf("reference")).toBeLessThan(post.indexOf("caption"));
+      // …and before the finished-video upload, which is where the owner put it.
+      expect(post.indexOf("reference")).toBeLessThan(post.indexOf("video"));
+    }
   });
 
   it("neither path is a single screen — that is the whole point", () => {
@@ -149,6 +184,7 @@ describe("the campaign step only exists when it is a real decision", () => {
     // composer auto-selects that campaign anyway — so the flow stays scoped
     // without asking.
     expect(stepsForPath("post", ONE)).toEqual([
+      "reference",
       "video",
       "caption",
       "platforms",
@@ -163,7 +199,7 @@ describe("the campaign step only exists when it is a real decision", () => {
     expect(stepsForPath("plan", NONE)).not.toContain("campaign");
     // The flow still exists and still ends at schedule; the platforms step is
     // what tells that creator to create a campaign.
-    expect(stepsForPath("post", NONE)[0]).toBe("video");
+    expect(stepsForPath("post", NONE)[0]).toBe("reference");
     expect(stepsForPath("post", NONE).at(-1)).toBe("schedule");
   });
 
@@ -402,7 +438,9 @@ describe("every step says what it is and, when it is optional, that it can be sk
 
 describe("navigation", () => {
   it("walks forward to the end and stops", () => {
-    expect(nextStep("post", "campaign", MANY)).toBe("video");
+    // ⛳ THE REFERENCE STEP SITS BETWEEN THEM ON POST NOW (2026-08-23).
+    expect(nextStep("post", "campaign", MANY)).toBe("reference");
+    expect(nextStep("post", "reference", MANY)).toBe("video");
     expect(nextStep("post", "video", MANY)).toBe("caption");
     // The merged step goes straight to platforms — there is no hashtags step
     // between them any more.
@@ -431,24 +469,29 @@ describe("navigation", () => {
 
   it("walks backward to the start and stops", () => {
     expect(previousStep("post", "caption", MANY)).toBe("video");
-    expect(previousStep("post", "video", MANY)).toBe("campaign");
+    expect(previousStep("post", "video", MANY)).toBe("reference");
+    expect(previousStep("post", "reference", MANY)).toBe("campaign");
     expect(previousStep("post", "campaign", MANY)).toBeNull();
     expect(previousStep("plan", "reference", MANY)).toBe("campaign");
   });
 
   it("skips the campaign step in BOTH directions when it does not exist", () => {
     expect(nextStep("post", "video", ONE)).toBe("caption");
-    expect(previousStep("post", "video", ONE)).toBeNull();
+    // ⛳ `reference` IS THE FIRST STEP OF A ONE-DEAL POST FLOW, so Back from it
+    // is the end of the road — not a hop to a campaign step that is not there.
+    expect(previousStep("post", "video", ONE)).toBe("reference");
+    expect(previousStep("post", "reference", ONE)).toBeNull();
     expect(previousStep("plan", "reference", NONE)).toBeNull();
   });
 
   it("indexes a step within its own path", () => {
-    expect(stepIndex("post", "platforms", MANY)).toBe(3);
-    // One later than the Post path's: the Plan path has `reference` AND
-    // `finished` where Post has one `video` step.
+    // campaign → reference → video → caption → platforms.
+    expect(stepIndex("post", "platforms", MANY)).toBe(4);
+    // One LOWER on Plan without an editor: it has no finished-video step where
+    // Post does, and its `clips` step is dropped for a creator with no editor.
     expect(stepIndex("plan", "platforms", MANY)).toBe(3);
-    // …and one lower when the campaign step was dropped.
-    expect(stepIndex("post", "platforms", ONE)).toBe(2);
+    // …and one lower again when the campaign step was dropped.
+    expect(stepIndex("post", "platforms", ONE)).toBe(3);
     // "video" does not exist on the Plan path.
     expect(stepIndex("plan", "video", MANY)).toBe(-1);
     // Nor does "campaign" when the creator has none to choose between.
@@ -485,6 +528,7 @@ describe("the videos step replaces the campaign step on a batch", () => {
     ]);
     expect(stepsForPath("post", BATCH)).toEqual([
       "videos",
+      "reference",
       "video",
       "caption",
       "platforms",
@@ -538,13 +582,31 @@ describe("the videos step replaces the campaign step on a batch", () => {
         "post batch, editor",
         "post",
         { campaignCount: 3, batch: true, ...withEditor },
-        ["videos", "video", "caption", "platforms", "schedule"],
+        ["videos", "reference", "video", "caption", "platforms", "schedule"],
+      ],
+      [
+        "post batch, NO editor — identical; clips is not on this path at all",
+        "post",
+        { campaignCount: 3, batch: true },
+        ["videos", "reference", "video", "caption", "platforms", "schedule"],
       ],
       [
         "post single",
         "post",
-        "post" === "post" ? { campaignCount: 3 } : { campaignCount: 3 },
-        ["campaign", "video", "caption", "platforms", "schedule"],
+        { campaignCount: 3 },
+        ["campaign", "reference", "video", "caption", "platforms", "schedule"],
+      ],
+      [
+        "post single, one campaign — no campaign step, so the rail opens on reference",
+        "post",
+        { campaignCount: 1 },
+        ["reference", "video", "caption", "platforms", "schedule"],
+      ],
+      [
+        "post single, NO campaigns — same rail",
+        "post",
+        { campaignCount: 0 },
+        ["reference", "video", "caption", "platforms", "schedule"],
       ],
     ];
     for (const [name, path, options, expected] of cases) {
@@ -597,6 +659,7 @@ describe("the videos step replaces the campaign step on a batch", () => {
 
   it("one deal is still no decision, so a single flow drops that step too", () => {
     expect(stepsForPath("post", { campaignCount: 1 })).toEqual([
+      "reference",
       "video",
       "caption",
       "platforms",
@@ -620,8 +683,12 @@ describe("the videos step replaces the campaign step on a batch", () => {
     // Plan batch, no editor — the clips step is simply absent.
     expect(n("plan", { campaignCount: 3, batch: true })).toBe(5);
     // Post single, several deals.
-    expect(n("post", { campaignCount: 3 })).toBe(5);
+    expect(n("post", { campaignCount: 3 })).toBe(6);
     // Post batch.
-    expect(n("post", { campaignCount: 3, batch: true })).toBe(5);
+    expect(n("post", { campaignCount: 3, batch: true })).toBe(6);
+    // Post single with ONE deal — the campaign step is gone, so five, and the
+    // counter must say "1/5" on the reference step it now opens on.
+    expect(n("post", { campaignCount: 1 })).toBe(5);
+    expect(stepIndex("post", "reference", { campaignCount: 1 })).toBe(0);
   });
 });
