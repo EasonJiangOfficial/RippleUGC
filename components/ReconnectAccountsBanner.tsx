@@ -132,6 +132,8 @@ export function ReconnectAccountsBanner() {
 
   const { dismissed, dismiss } = useBannerDismissal(
     "ripple:bannerDismissed:reconnectAccounts",
+    "reconnectBannerDismissed",
+    stale.length > 0,
   );
 
   if (dismissed || stale.length === 0) return null;

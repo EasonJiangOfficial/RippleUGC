@@ -462,6 +462,25 @@ model User {
   /// sees the card until they act on it once).
   joinDiscordDismissed Boolean @default(false)
 
+  /// Permanent, cross-device dismissal of the two dismissible app-shell
+  /// banners — the posting-paused maintenance notice
+  /// (components/PostingPausedBanner.tsx) and the reconnect-accounts notice
+  /// (components/ReconnectAccountsBanner.tsx). Same shape and same reasons as
+  /// `joinDiscordDismissed` directly above: written through
+  /// PATCH /api/user/profile the first time the user hits that banner's X,
+  /// cached in localStorage for an instant same-device re-hide, and read back
+  /// through GET /api/user/profile so the dismissal follows the user to a new
+  /// device/browser. Owner ruling 2026-08-23: "if I exit from an announcment
+  /// it should not come back", and specifically "even the reconnect banner if
+  /// I hit x it shouldnt show up for me again" — no TTL, no return when the
+  /// underlying condition changes.
+  ///
+  /// PRESENTATION ONLY. Neither column touches account health, NON_ADMIN_PROVIDER
+  /// or any posting predicate; they hide a row and nothing else. Defaults OFF,
+  /// so no backfill and no existing row changes behaviour.
+  postingPausedBannerDismissed Boolean @default(false)
+  reconnectBannerDismissed     Boolean @default(false)
+
   /// The Discord SNOWFLAKE of the Discord account this user has linked, or null
   /// when they have never linked one (the default for every existing row — the
   /// column is nullable and UNIQUE, so "not linked" needs no backfill and the
