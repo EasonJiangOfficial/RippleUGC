@@ -6,7 +6,7 @@
  * still have to write SOMETHING into the non-null `accessToken` column, so they
  * write an encrypted marker string:
  *
- *   app/api/oauth/outstand/callback/route.ts  → encrypt("outstand:" + providerAccountId)
+ *   the Outstand callback (deleted 2026-08-24) → encrypt("outstand:" + providerAccountId)
  *
  * That marker DECRYPTS FINE. Nothing throws. It is only rejected at the far end,
  * by the platform, as `The access token is invalid or not found in the request.`
@@ -57,8 +57,8 @@ export function holdsPlaceholderToken(
  *   - POST_FOR_ME maps our four-value enum onto its own `privacy_status`
  *     "public" | "private" (lib/providers/post-for-me.ts#mapTikTokPrivacy), so
  *     both ends of that mapping are real.
- *   - OUTSTAND's create-post body carries caption + media only
- *     (lib/providers/outstand.ts) — no privacy field exists, so
+ *   - OUTSTAND's create-post body carried caption + media only — the
+ *     provider is retired and its client is deleted; no privacy field, so
  *     PUBLIC_TO_EVERYONE is the only outcome we can truthfully promise.
  *
  * Typed as a total Record over the union ON PURPOSE: adding a provider to

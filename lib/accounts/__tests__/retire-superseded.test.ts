@@ -1,6 +1,9 @@
 /**
  * Retiring the row a cross-provider reconnect superseded.
  *
+ * Direction, since 2026-08-24: the OUTSTAND row is the dead one and the
+ * POST_FOR_ME row is the survivor. See OLD_OUTSTAND below.
+ *
  * Every case here FAILS on the code as it shipped: the Outstand callback
  * upserted on (userId, platform, platformUserId), a key that cannot match
  * across providers, so the old Post-for-Me row survived live beside the new
@@ -111,24 +114,32 @@ function makeDb(accounts: Account[], targets: Target[], posts: Post[]) {
   } as any;
 }
 
-const OLD_PFM: Account = {
+/**
+ * The superseded row. It was a POST_FOR_ME row until 2026-08-24, when the
+ * owner cancelled Outstand and the direction of every real reconnect flipped:
+ * creators now leave Outstand FOR Post for Me, not the other way round. A
+ * retired provider can never be the survivor, so the fixtures have to face the
+ * way production does or they pin a rule the code no longer has.
+ */
+const OLD_OUTSTAND: Account = {
   id: "ca_old",
-  userId: "u1",
-  platform: "INSTAGRAM",
-  username: "ftc.develops",
-  provider: "POST_FOR_ME",
-  platformUserId: "17841426004801",
-  campaignId: "camp_1",
-  disconnectedAt: null,
-};
-
-const NEW_OUTSTAND: Account = {
-  id: "ca_new",
   userId: "u1",
   platform: "INSTAGRAM",
   username: "ftc.develops",
   provider: "OUTSTAND",
   platformUserId: "28233288879639",
+  campaignId: "camp_1",
+  disconnectedAt: null,
+};
+
+/** The row the creator just reconnected and can see working. */
+const NEW_PFM: Account = {
+  id: "ca_new",
+  userId: "u1",
+  platform: "INSTAGRAM",
+  username: "ftc.develops",
+  provider: "POST_FOR_ME",
+  platformUserId: "17841426004801",
   campaignId: "camp_1",
   disconnectedAt: null,
 };
@@ -143,6 +154,36 @@ const survivorOf = (a: Account): SurvivingAccount => ({
   campaignId: a.campaignId,
 });
 
+describe("a retired provider can never be the survivor", () => {
+  it("makes no match when the surviving row is itself on a retired provider", async () => {
+    // Production 2026-08-24, INSTAGRAM @quadtradewayz: the OUTSTAND row was
+    // NEWER than the POST_FOR_ME row that held 62 published posts and the
+    // campaign link. Every caller here picks a survivor by recency, so without
+    // this clause the dead row wins and the creator's earning account is the
+    // one soft-retired. Outstand answers HTTP 402 on every route, so there is
+    // no reading under which that row should survive anything.
+    const accounts = [{ ...NEW_PFM }, { ...OLD_OUTSTAND }];
+    const db = makeDb(accounts, [], []);
+
+    expect(await findSupersededAccounts(survivorOf(OLD_OUTSTAND), db)).toEqual([]);
+
+    // ...and the full pass writes nothing at all.
+    const result = await retireSupersededAccounts(survivorOf(OLD_OUTSTAND), db);
+    expect(result.retiredAccountIds).toEqual([]);
+    expect(accounts.find((a) => a.id === "ca_new")!.disconnectedAt).toBeNull();
+  });
+
+  it("still retires the retired row when the LIVE row is the survivor", async () => {
+    const accounts = [{ ...NEW_PFM }, { ...OLD_OUTSTAND }];
+    const db = makeDb(accounts, [], []);
+
+    const result = await retireSupersededAccounts(survivorOf(NEW_PFM), db);
+
+    expect(result.retiredAccountIds).toEqual(["ca_old"]);
+    expect(accounts.find((a) => a.id === "ca_old")!.disconnectedAt).toBeInstanceOf(Date);
+  });
+});
+
 describe("normalizeHandle", () => {
   it("ignores case, whitespace and a leading @", () => {
     expect(normalizeHandle("  @FTC.Develops ")).toBe("ftc.develops");
@@ -152,7 +193,7 @@ describe("normalizeHandle", () => {
 
 describe("retireSupersededAccounts", () => {
   it("leaves exactly ONE live account after a cross-provider reconnect", async () => {
-    const accounts = [{ ...OLD_PFM }, { ...NEW_OUTSTAND }];
+    const accounts = [{ ...OLD_OUTSTAND }, { ...NEW_PFM }];
     const db = makeDb(accounts, [], []);
 
     const result = await retireSupersededAccounts(survivorOf(accounts[1]), db);
@@ -165,7 +206,7 @@ describe("retireSupersededAccounts", () => {
   });
 
   it("re-points a pending target and refuses to touch a published one", async () => {
-    const accounts = [{ ...OLD_PFM }, { ...NEW_OUTSTAND }];
+    const accounts = [{ ...OLD_OUTSTAND }, { ...NEW_PFM }];
     const targets: Target[] = [
       {
         id: "t_pending",
@@ -209,7 +250,7 @@ describe("retireSupersededAccounts", () => {
   });
 
   it("skips a pending target whose post already targets the survivor", async () => {
-    const accounts = [{ ...OLD_PFM }, { ...NEW_OUTSTAND }];
+    const accounts = [{ ...OLD_OUTSTAND }, { ...NEW_PFM }];
     const targets: Target[] = [
       {
         id: "t_old",
@@ -242,8 +283,8 @@ describe("retireSupersededAccounts", () => {
     // The production 119-pair case: one creator, two real Instagram accounts,
     // both connected through the SAME provider.
     const accounts: Account[] = [
-      { ...OLD_PFM, id: "ca_a", username: "brand.main", platformUserId: "111" },
-      { ...OLD_PFM, id: "ca_b", username: "brand.alt", platformUserId: "222" },
+      { ...NEW_PFM, id: "ca_a", username: "brand.main", platformUserId: "111" },
+      { ...NEW_PFM, id: "ca_b", username: "brand.alt", platformUserId: "222" },
     ];
     const db = makeDb(accounts, [], []);
 
@@ -255,8 +296,8 @@ describe("retireSupersededAccounts", () => {
 
   it("NEVER retires a same-provider row even when the handles match", async () => {
     const accounts: Account[] = [
-      { ...OLD_PFM, id: "ca_a", platformUserId: "111" },
-      { ...OLD_PFM, id: "ca_b", platformUserId: "222" },
+      { ...NEW_PFM, id: "ca_a", platformUserId: "111" },
+      { ...NEW_PFM, id: "ca_b", platformUserId: "222" },
     ];
     const db = makeDb(accounts, [], []);
     expect(
@@ -265,9 +306,11 @@ describe("retireSupersededAccounts", () => {
   });
 
   it("makes no match when the callback fell back to the provider id as a handle", async () => {
+    // The survivor's "handle" IS its own provider id, so there is nothing
+    // honest to compare against.
     const accounts: Account[] = [
-      { ...OLD_PFM, username: "28233288879639" },
-      { ...NEW_OUTSTAND, username: "28233288879639" },
+      { ...OLD_OUTSTAND, username: "17841426004801" },
+      { ...NEW_PFM, username: "17841426004801" },
     ];
     const db = makeDb(accounts, [], []);
     expect(
@@ -276,7 +319,7 @@ describe("retireSupersededAccounts", () => {
   });
 
   it("does nothing at all on a first-time connect with no prior row", async () => {
-    const accounts = [{ ...NEW_OUTSTAND, campaignId: null }];
+    const accounts = [{ ...NEW_PFM, campaignId: null }];
     const db = makeDb(accounts, [], []);
 
     const result = await retireSupersededAccounts(survivorOf(accounts[0]), db);
@@ -291,7 +334,7 @@ describe("retireSupersededAccounts", () => {
   });
 
   it("carries the campaign link across when the new row has none", async () => {
-    const accounts = [{ ...OLD_PFM }, { ...NEW_OUTSTAND, campaignId: null }];
+    const accounts = [{ ...OLD_OUTSTAND }, { ...NEW_PFM, campaignId: null }];
     const db = makeDb(accounts, [], []);
 
     const result = await retireSupersededAccounts(survivorOf(accounts[1]), db);
@@ -309,8 +352,8 @@ describe("retireSupersededAccounts", () => {
 
   it("keeps the campaign the creator picked during THIS connect", async () => {
     const accounts = [
-      { ...OLD_PFM, campaignId: "camp_old" },
-      { ...NEW_OUTSTAND, campaignId: "camp_chosen" },
+      { ...OLD_OUTSTAND, campaignId: "camp_old" },
+      { ...NEW_PFM, campaignId: "camp_chosen" },
     ];
     const db = makeDb(accounts, [], []);
 
@@ -331,9 +374,9 @@ describe("retireSupersededAccounts — the rest of the surface", () => {
     // A creator who went META_DIRECT → POST_FOR_ME → OUTSTAND has two dead
     // rows. Retiring one of them leaves the card duplicated all the same.
     const accounts: Account[] = [
-      { ...OLD_PFM, id: "ca_meta", provider: "META_DIRECT", platformUserId: "1" },
-      { ...OLD_PFM, id: "ca_pfm", platformUserId: "2" },
-      { ...NEW_OUTSTAND },
+      { ...OLD_OUTSTAND, id: "ca_meta", provider: "META_DIRECT", platformUserId: "1" },
+      { ...OLD_OUTSTAND, id: "ca_outstand", platformUserId: "2" },
+      { ...NEW_PFM },
     ];
     const targets: Target[] = [
       {
@@ -347,7 +390,7 @@ describe("retireSupersededAccounts — the rest of the surface", () => {
       {
         id: "t_pfm",
         scheduledPostId: "sp_2",
-        connectedAccountId: "ca_pfm",
+        connectedAccountId: "ca_outstand",
         status: "SCHEDULED",
         publishedAt: null,
         platformPostId: null,
@@ -360,7 +403,7 @@ describe("retireSupersededAccounts — the rest of the surface", () => {
 
     const result = await retireSupersededAccounts(survivorOf(accounts[2]), db);
 
-    expect(result.retiredAccountIds.sort()).toEqual(["ca_meta", "ca_pfm"]);
+    expect(result.retiredAccountIds.sort()).toEqual(["ca_meta", "ca_outstand"]);
     expect(result.repointedTargetIds.sort()).toEqual(["t_meta", "t_pfm"]);
     expect(accounts.filter((a) => a.disconnectedAt === null).map((a) => a.id)).toEqual(
       ["ca_new"],
@@ -372,8 +415,8 @@ describe("retireSupersededAccounts — the rest of the surface", () => {
     // Post for Me stored the handle as the platform rendered it; Outstand
     // sends it back bare and lowercased. A raw string compare misses this.
     const accounts = [
-      { ...OLD_PFM, username: " @FTC.Develops " },
-      { ...NEW_OUTSTAND, username: "ftc.develops" },
+      { ...OLD_OUTSTAND, username: " @FTC.Develops " },
+      { ...NEW_PFM, username: "ftc.develops" },
     ];
     const db = makeDb(accounts, [], []);
 
@@ -384,8 +427,8 @@ describe("retireSupersededAccounts — the rest of the surface", () => {
 
   it("makes no match when the callback sent an empty handle", async () => {
     const accounts = [
-      { ...OLD_PFM, username: "" },
-      { ...NEW_OUTSTAND, username: "" },
+      { ...OLD_OUTSTAND, username: "" },
+      { ...NEW_PFM, username: "" },
     ];
     const db = makeDb(accounts, [], []);
 
@@ -399,7 +442,7 @@ describe("retireSupersededAccounts — the rest of the surface", () => {
     // The module header promises this order: a publish worker reading
     // mid-transaction must never see a retired account still holding
     // scheduled work, which would cancel a post that had somewhere to go.
-    const accounts = [{ ...OLD_PFM }, { ...NEW_OUTSTAND }];
+    const accounts = [{ ...OLD_OUTSTAND }, { ...NEW_PFM }];
     const targets: Target[] = [
       {
         id: "t_pending",
@@ -447,8 +490,8 @@ describe("retireSupersededAccounts — the rest of the surface", () => {
     // bought nothing — and it cost creators money, because both pay paths
     // scope the earnings basis by `connectedAccount.campaign.brandId`.
     const accounts = [
-      { ...OLD_PFM, campaignId: "camp_old" },
-      { ...NEW_OUTSTAND, campaignId: "camp_chosen" },
+      { ...OLD_OUTSTAND, campaignId: "camp_old" },
+      { ...NEW_PFM, campaignId: "camp_chosen" },
     ];
     const db = makeDb(accounts, [], []);
 
