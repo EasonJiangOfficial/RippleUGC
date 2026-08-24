@@ -28,6 +28,13 @@ interface DateFieldProps {
   readonly placeholder?: string;
   /** To-dos can be backdated/overdue, so past days are selectable by default. */
   readonly allowPast?: boolean;
+  readonly disabled?: boolean;
+  /** Earliest selectable day, `YYYY-MM-DD`. */
+  readonly min?: string;
+  /** Latest selectable day, `YYYY-MM-DD`. */
+  readonly max?: string;
+  /** Accessible name for the trigger button. */
+  readonly ariaLabel?: string;
 }
 
 export function DateField({
@@ -37,6 +44,10 @@ export function DateField({
   size,
   placeholder = "Pick a date",
   allowPast = true,
+  disabled,
+  min,
+  max,
+  ariaLabel,
 }: DateFieldProps) {
   return (
     <DateTimePicker
@@ -44,6 +55,10 @@ export function DateField({
       onChange={(v) => onChange(fromDateTimeValue(v))}
       dateOnly
       allowPast={allowPast}
+      min={toDateTimeValue(min ?? "") || undefined}
+      max={toDateTimeValue(max ?? "") || undefined}
+      disabled={disabled}
+      triggerAriaLabel={ariaLabel}
       className={className}
       size={size}
       placeholder={placeholder}

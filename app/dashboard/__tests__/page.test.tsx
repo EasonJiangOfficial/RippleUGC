@@ -215,6 +215,38 @@ vi.mock("@/app/brand/dashboard/LatestPostsSection", () => ({
 
 import DashboardPage from "@/app/dashboard/page";
 
+/**
+ * The custom range's From/To fields are this repo's own calendar popover
+ * (DateField → DateTimePicker) since owner 2026-08-24: *"for custom time on
+ * dashboard use calendar component"*. Stubbed to a plain labelled input — the
+ * same discipline CreatorRemindersCard's and MyTodosCard's suites use — so
+ * these tests keep targeting the RANGE WIRING (which fetch fires, with what
+ * bounds) rather than the picker's portal/animation internals. That the real
+ * control is no longer a native `<input type="date">` is pinned separately, by
+ * __tests__/components/RangeControls.custom-picker.component.test.tsx.
+ */
+vi.mock("@/components/ui/DateField", () => ({
+  DateField: ({
+    value,
+    onChange,
+    ariaLabel,
+    disabled,
+  }: {
+    value: string;
+    onChange: (v: string) => void;
+    ariaLabel?: string;
+    disabled?: boolean;
+  }) => (
+    <input
+      aria-label={ariaLabel}
+      value={value}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  ),
+}));
+
+
 function payload(overrides: Record<string, unknown> = {}) {
   return {
     scheduledCount: 1,

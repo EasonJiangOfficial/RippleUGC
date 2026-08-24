@@ -123,12 +123,13 @@ const creatorCoreNavigation: CreatorNavItem[] = [
   // (was third, after Analytics) — order-only swap, route/icon/proOnly gate
   // and the onboarding-lock condition below are unchanged for both items.
   { name: "Inspiration", href: "/inspiration", icon: Sparkles, proOnly: true },
-  // Labelled for the page it actually opens. It read "Analytics" while
-  // pointing at /dashboard, and /analytics does not exist — so the label was
-  // the dishonest half, not the link. The destination IS this account's
-  // dashboard (greeting, overview cards, consistency, engagement), and the
-  // icon already said so.
-  { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
+  // Owner 2026-08-24: *"rename dashboard to analytics"*. The label read
+  // "Analytics" once before and was changed to "Dashboard" because /analytics
+  // 404'd; that half is now fixed too — app/analytics/page.tsx redirects here,
+  // so the word and the destination finally agree. The route stays /dashboard
+  // because it owns three children (inbox, portfolio, profile), the middleware
+  // auth prefix and every bookmark/email link.
+  { name: "Analytics", href: "/dashboard", icon: LayoutDashboard },
   { name: "Finances", href: "/finances", icon: DollarSign },
 ];
 
