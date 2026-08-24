@@ -28,6 +28,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // ─── Mocks ─────────────────────────────────────────────────────────────────
 
 const mockPrisma = vi.hoisted(() => ({
+  user: { findFirst: vi.fn() },
   portfolio: { findFirst: vi.fn() },
   creatorInquiry: {
     create: vi.fn(),
@@ -190,33 +191,40 @@ const validInput = {
 };
 
 describe("submitInquiry · target resolution + 404", () => {
-  it("queries findFirst with the public-safe where (listed, claimed, non-deleted)", async () => {
+  it("resolves the creator by marketplaceSlug first, then loads any non-deleted portfolio", async () => {
+    mockPrisma.user.findFirst.mockResolvedValue({ id: "creator-1" });
     mockPrisma.portfolio.findFirst.mockResolvedValue(null);
     await submitInquiry("katie", validInput, "1.2.3.4");
-    const where = mockPrisma.portfolio.findFirst.mock.calls[0][0].where;
-    expect(where.slug).toBe("katie");
-    expect(where.marketplaceListed).toBe(true);
-    expect(where.userId).toEqual({ not: null });
-    expect(where.status).toEqual({ not: "DELETED" });
+    const userWhere = mockPrisma.user.findFirst.mock.calls[0][0].where;
+    expect(userWhere).toEqual({
+      marketplaceSlug: "katie",
+      role: "CREATOR",
+      marketplaceHidden: false,
+    });
+    const pfWhere = mockPrisma.portfolio.findFirst.mock.calls[0][0].where;
+    expect(pfWhere.userId).toBe("creator-1");
+    expect(pfWhere.status).toEqual({ not: "DELETED" });
+    expect(pfWhere.marketplaceListed).toBeUndefined();
   });
 
-  it("404s when the slug resolves to no portfolio", async () => {
+  it("404s when the slug does not resolve to a public creator", async () => {
+    mockPrisma.user.findFirst.mockResolvedValue(null);
     mockPrisma.portfolio.findFirst.mockResolvedValue(null);
     const r = await submitInquiry("nope", validInput, "1.2.3.4");
     expect(r).toEqual({ ok: false, status: 404, error: "Creator not found." });
     expect(mockPrisma.creatorInquiry.create).not.toHaveBeenCalled();
   });
 
-  it("404s when the resolved portfolio has a null userId (unclaimed)", async () => {
-    // The where already excludes these, but the code also re-guards userId.
-    mockPrisma.portfolio.findFirst.mockResolvedValue({ id: "p1", userId: null });
+  it("404s when the creator has no Portfolio row to attach the inquiry to", async () => {
+    mockPrisma.user.findFirst.mockResolvedValue({ id: "creator-1" });
+    mockPrisma.portfolio.findFirst.mockResolvedValue(null);
     const r = await submitInquiry("katie", validInput, "1.2.3.4");
-    expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.status).toBe(404);
+    expect(r).toEqual({ ok: false, status: 404, error: "Creator not found." });
     expect(mockPrisma.creatorInquiry.create).not.toHaveBeenCalled();
   });
 
   it("does not notify when resolution fails", async () => {
+    mockPrisma.user.findFirst.mockResolvedValue(null);
     mockPrisma.portfolio.findFirst.mockResolvedValue(null);
     await submitInquiry("nope", validInput, "1.2.3.4");
     expect(mockCreateNotification).not.toHaveBeenCalled();
@@ -227,11 +235,23 @@ describe("submitInquiry · target resolution + 404", () => {
 
 describe("submitInquiry · happy path persistence", () => {
   beforeEach(() => {
+    mockPrisma.user.findFirst.mockResolvedValue({ id: "creator-1" });
     mockPrisma.portfolio.findFirst.mockResolvedValue({
       id: "portfolio-1",
       userId: "creator-1",
     });
     mockPrisma.creatorInquiry.create.mockResolvedValue({ id: "inq-1" });
+  });
+
+  it("succeeds when the slug is marketplaceSlug and the portfolio is unlisted", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue({
+      id: "portfolio-unlisted",
+      userId: "creator-1",
+    });
+    const r = await submitInquiry("katie", validInput, "1.2.3.4");
+    expect(r).toEqual({ ok: true, id: "inq-1" });
+    const data = mockPrisma.creatorInquiry.create.mock.calls[0][0].data;
+    expect(data.portfolioId).toBe("portfolio-unlisted");
   });
 
   it("creates a CreatorInquiry scoped to the resolved creator + portfolio, status NEW", async () => {
@@ -276,6 +296,8 @@ describe("submitInquiry · happy path persistence", () => {
     expect(arg.title).not.toContain(validInput.message);
     expect(arg.body).not.toContain(validInput.message);
     expect(arg.body).toContain(validInput.fromName);
+    expect(arg.body).toContain("portfolio");
+    expect(arg.body).not.toContain("marketplace profile");
   });
 
   it("does NOT leak the message body through ANY notification field", async () => {

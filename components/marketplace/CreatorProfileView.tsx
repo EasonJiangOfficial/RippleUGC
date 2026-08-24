@@ -204,12 +204,14 @@ export function CreatorProfileView({
             </ul>
           )}
 
-          <a
-            href="#contact"
-            className="mt-5 inline-flex shrink-0 items-center justify-center rounded-full bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-[var(--color-primary-foreground)] transition hover:opacity-90"
-          >
-            Work with {firstName}
-          </a>
+          {profile.acceptsInquiries && (
+            <a
+              href="#contact"
+              className="mt-5 inline-flex shrink-0 items-center justify-center rounded-full bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-[var(--color-primary-foreground)] transition hover:opacity-90"
+            >
+              Work with {firstName}
+            </a>
+          )}
         </div>
 
         <div className="grid w-full grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3 md:w-auto md:min-w-[280px] md:grid-cols-2">
@@ -310,18 +312,20 @@ export function CreatorProfileView({
         </section>
       )}
 
-      <section
-        id="contact"
-        className="mt-12 scroll-mt-8 rounded-2xl border border-themed surface-card p-6 sm:p-8"
-      >
-        <SectionHeading>Work with {firstName}</SectionHeading>
-        <p className="mt-2 text-sm text-themed-muted">
-          Send a message. It goes straight to {firstName}&apos;s inbox.
-        </p>
-        <div className="mt-5">
-          <InquiryForm slug={profile.slug} creatorName={profile.displayName} />
-        </div>
-      </section>
+      {profile.acceptsInquiries && (
+        <section
+          id="contact"
+          className="mt-12 scroll-mt-8 rounded-2xl border border-themed surface-card p-6 sm:p-8"
+        >
+          <SectionHeading>Work with {firstName}</SectionHeading>
+          <p className="mt-2 text-sm text-themed-muted">
+            Send a message. It goes straight to {firstName}&apos;s inbox.
+          </p>
+          <div className="mt-5">
+            <InquiryForm slug={profile.slug} creatorName={profile.displayName} />
+          </div>
+        </section>
+      )}
 
       {/* Back to directory — disabled (owner directive 2026-07-17 — /marketplace route killed). Restore when re-enabled.
       <footer className="mt-10 border-t border-themed pt-8">

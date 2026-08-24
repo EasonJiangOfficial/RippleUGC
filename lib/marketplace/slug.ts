@@ -33,7 +33,19 @@ async function isSlugTaken(slug: string, exceptUserId?: string): Promise<boolean
     where: { marketplaceSlug: slug },
     select: { id: true },
   });
-  return existing != null && existing.id !== exceptUserId;
+  if (existing != null && existing.id !== exceptUserId) return true;
+
+  // A live /portfolio/[slug] may still resolve via a listed Portfolio.slug
+  // even when no User.marketplaceSlug matches. Treat those as taken too.
+  const portfolio = await prisma.portfolio.findFirst({
+    where: {
+      slug,
+      status: { not: "DELETED" },
+      ...(exceptUserId ? { NOT: { userId: exceptUserId } } : {}),
+    },
+    select: { id: true },
+  });
+  return portfolio != null;
 }
 
 /**

@@ -48,6 +48,7 @@ function editorData(over: Partial<CreatorProfileEditorData> = {}): CreatorProfil
       topAccounts: [],
       brands: [],
       generatedSiteUrl: null,
+      acceptsInquiries: true,
     },
     pool: { videos: [], accounts: [], brands: [] },
     ...over,

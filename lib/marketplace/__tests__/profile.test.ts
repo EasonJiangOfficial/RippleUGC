@@ -61,6 +61,7 @@ vi.mock("@/lib/account-profile-url", () => ({
 vi.mock("@/lib/storage", () => ({
   getPublicUrl: (path: string) => `https://cdn.example.com/${path}`,
 }));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import {
   getPublicCreatorProfile,
@@ -360,10 +361,16 @@ describe("getPublicCreatorProfile · resolve by marketplaceSlug", () => {
       role: "CREATOR",
       marketplaceHidden: false,
     });
-    // loadCreatorPortfolio scopes by the resolved userId + listed.
-    const pfWhere = mockPrisma.portfolio.findFirst.mock.calls[0][0].where;
-    expect(pfWhere.userId).toBe("creator-1");
-    expect(pfWhere.marketplaceListed).toBe(true);
+    // loadCreatorPortfolio scopes by the resolved userId + non-deleted,
+    // listed first then most recent.
+    const pfArg = mockPrisma.portfolio.findFirst.mock.calls[0][0];
+    expect(pfArg.where.userId).toBe("creator-1");
+    expect(pfArg.where.status).toEqual({ not: "DELETED" });
+    expect(pfArg.where.marketplaceListed).toBeUndefined();
+    expect(pfArg.orderBy).toEqual([
+      { marketplaceListed: "desc" },
+      { createdAt: "desc" },
+    ]);
   });
 
   it("returns null when the slug belongs to a HIDDEN/missing/non-creator user AND no listed portfolio matches", async () => {
@@ -408,6 +415,7 @@ describe("getPublicCreatorProfile · default (portfolio-less) profile", () => {
     expect(profile!.totalViews).toBe(500);
     expect(profile!.campaignViews).toBe(0);
     expect(profile!.engagementRate).toBe(0);
+    expect(profile!.acceptsInquiries).toBe(false);
     // Avatar comes from the User image (proxied https).
     expect(profile!.avatarUrl).toBe(
       "proxied::https://lh3.googleusercontent.com/a/pic",
@@ -420,6 +428,21 @@ describe("getPublicCreatorProfile · default (portfolio-less) profile", () => {
     wireReads({ accounts: [], stats: [], display: [], trending: [] });
     const profile = await getPublicCreatorProfile("katie");
     expect(profile!.displayName).toBe("katie");
+  });
+
+  it("shows User.creatorHeadline and creatorBio on the public page when there is no listed portfolio", async () => {
+    mockPrisma.user.findFirst.mockResolvedValue(
+      creatorUser({
+        creatorHeadline: "Beauty UGC from User",
+        creatorBio: "I make skincare demos.",
+      }),
+    );
+    mockPrisma.portfolio.findFirst.mockResolvedValue(null);
+    wireReads({ accounts: [], stats: [], display: [], trending: [] });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.headline).toBe("Beauty UGC from User");
+    expect(profile!.bio).toBe("I make skincare demos.");
+    expect(profile!.acceptsInquiries).toBe(false);
   });
 
   it("viral (topVideos) is the all-time top set; trending is the recent set — DISTINCT", async () => {
@@ -1055,6 +1078,8 @@ describe("getCreatorProfileEditorData", () => {
       image: null,
       marketplaceHidden: false,
       marketplaceSlug: "katie",
+      creatorHeadline: "Beauty UGC",
+      creatorBio: "I make skincare content.",
     });
     wireReads({
       accounts: [account({ followersCount: 7 })],
@@ -1074,6 +1099,10 @@ describe("getCreatorProfileEditorData", () => {
     expect(data.preview!.totalViews).toBe(90);
     // displayName seeds from the User name so the form isn't blank.
     expect(data.settings.displayName).toBe("Solo Katie");
+    expect(data.settings.headline).toBe("Beauty UGC");
+    expect(data.settings.bio).toBe("I make skincare content.");
+    expect(data.preview!.headline).toBe("Beauty UGC");
+    expect(data.preview!.bio).toBe("I make skincare content.");
   });
 
   it("reflects a HIDDEN portfolio-less creator's opt-out state", async () => {
@@ -1302,6 +1331,8 @@ describe("savePortfolioProfile · hidden opt-out (no portfolio required, no IDOR
     expect(updateArg.data).toEqual({
       marketplaceHidden: true,
       name: "Katie Updated",
+      creatorHeadline: "new headline",
+      creatorBio: "new bio",
     });
   });
 
@@ -1322,7 +1353,12 @@ describe("savePortfolioProfile · hidden opt-out (no portfolio required, no IDOR
     expect(res.ok).toBe(true);
     expect(mockPrisma.user.update).toHaveBeenCalledWith({
       where: { id: "creator-1" },
-      data: { marketplaceHidden: true, name: "Katie Updated" },
+      data: {
+        marketplaceHidden: true,
+        name: "Katie Updated",
+        creatorHeadline: "new headline",
+        creatorBio: "new bio",
+      },
     });
     // No portfolio → no portfolio write at all.
     expect(mockPrisma.$transaction).not.toHaveBeenCalled();
@@ -1404,7 +1440,12 @@ describe("savePortfolioProfile · happy save (write shape)", () => {
     });
     expect(mockPrisma.user.update).toHaveBeenCalledWith({
       where: { id: "creator-1" },
-      data: { marketplaceHidden: true, name: "Katie Updated" },
+      data: {
+        marketplaceHidden: true,
+        name: "Katie Updated",
+        creatorHeadline: "new headline",
+        creatorBio: "new bio",
+      },
     });
     expect(mockPrisma.portfolio.update).toHaveBeenCalled();
   });

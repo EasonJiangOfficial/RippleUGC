@@ -72,6 +72,7 @@ export const HARNESS_PUBLIC_PORTFOLIO: CreatorPublicProfile = {
     { key: "Acme", name: "Acme", logoUrl: null, websiteUrl: null },
   ],
   generatedSiteUrl: "https://jane.rippleugc.com",
+  acceptsInquiries: true,
 };
 
 export const HARNESS_EDITOR_DATA: CreatorProfileEditorData = {

@@ -32,6 +32,7 @@ import {
 } from "@/lib/inspiration/thumbnail-proxy";
 import { buildProfileUrlMap } from "@/lib/account-profile-url";
 import { getPublicUrl } from "@/lib/storage";
+import { revalidatePath } from "next/cache";
 import { getOrCreateMarketplaceSlug } from "./slug";
 import type {
   CreatorProfileEditorData,
@@ -637,6 +638,7 @@ async function assemble(
     topAccounts: topAccounts.slice(0, TOP_VIDEOS),
     brands,
     generatedSiteUrl: generatedSiteUrl(portfolio),
+    acceptsInquiries: true,
   };
 
   const pool: CreatorProfileEditorData["pool"] = {
@@ -650,11 +652,9 @@ async function assemble(
 
 /**
  * Default builder for a creator with NO listed portfolio. The profile is pulled
- * ENTIRELY from live data: avatar + name from the User, headline/bio/tags
- * absent, viral = the all-time top display set (capped), trending = the recent
- * top set, brands = the campaign brands. Public-safe by construction — same
- * proxied media + name/logo-only brands as the portfolio path, just no curated
- * fields.
+ * from live data plus User.creatorHeadline / User.creatorBio when set. Viral =
+ * the all-time top display set (capped), trending = the recent top set, brands =
+ * the campaign brands. Public-safe by construction.
  */
 async function assembleDefault(
   creatorId: string,
@@ -662,13 +662,17 @@ async function assembleDefault(
   creatorName: string | null,
   creatorImage: string | null,
   now: Date = new Date(),
+  about: { headline: string | null; bio: string | null } = {
+    headline: null,
+    bio: null,
+  },
 ): Promise<CreatorPublicProfile> {
   const live = await buildLiveProfileData(creatorId, now);
   return {
     slug,
     displayName: creatorName?.trim() || slug,
-    headline: null,
-    bio: null,
+    headline: about.headline?.trim() || null,
+    bio: about.bio?.trim() || null,
     location: null,
     avatarUrl: resolveAvatarUrl(creatorImage),
     tags: [],
@@ -685,6 +689,7 @@ async function assembleDefault(
     topAccounts: live.allAccounts.slice(0, TOP_VIDEOS),
     brands: live.campaignBrands,
     generatedSiteUrl: null,
+    acceptsInquiries: false,
   };
 }
 
@@ -744,6 +749,8 @@ interface ResolvedCreator {
   slug: string;
   /** Persisted User.marketplaceSlug, or null when the creator still lacks one. */
   marketplaceSlug: string | null;
+  creatorHeadline: string | null;
+  creatorBio: string | null;
   /** The creator's LISTED (or most-recent non-deleted) portfolio, or null. */
   portfolio: AssembledPortfolio | null;
 }
@@ -753,8 +760,8 @@ async function loadCreatorPortfolio(
   userId: string,
 ): Promise<AssembledPortfolio | null> {
   const row = await prisma.portfolio.findFirst({
-    where: { userId, marketplaceListed: true, status: { not: "DELETED" } },
-    orderBy: [{ createdAt: "desc" }],
+    where: { userId, status: { not: "DELETED" } },
+    orderBy: [{ marketplaceListed: "desc" }, { createdAt: "desc" }],
     select: PORTFOLIO_SELECT,
   });
   if (!row) return null;
@@ -779,7 +786,14 @@ async function resolveCreatorBySlug(
   // (1) marketplaceSlug — every non-hidden creator, portfolio or not.
   const user = await prisma.user.findFirst({
     where: { marketplaceSlug: slug, role: "CREATOR", marketplaceHidden: false },
-    select: { id: true, name: true, image: true, marketplaceSlug: true },
+    select: {
+      id: true,
+      name: true,
+      image: true,
+      marketplaceSlug: true,
+      creatorHeadline: true,
+      creatorBio: true,
+    },
   });
   if (user) {
     return {
@@ -788,6 +802,8 @@ async function resolveCreatorBySlug(
       image: user.image,
       slug,
       marketplaceSlug: user.marketplaceSlug,
+      creatorHeadline: user.creatorHeadline,
+      creatorBio: user.creatorBio,
       portfolio: await loadCreatorPortfolio(user.id),
     };
   }
@@ -804,7 +820,15 @@ async function resolveCreatorBySlug(
     select: {
       ...PORTFOLIO_SELECT,
       userId: true,
-      user: { select: { name: true, image: true, marketplaceSlug: true } },
+      user: {
+        select: {
+          name: true,
+          image: true,
+          marketplaceSlug: true,
+          creatorHeadline: true,
+          creatorBio: true,
+        },
+      },
     },
   });
   if (!row || !row.userId) return null;
@@ -814,6 +838,8 @@ async function resolveCreatorBySlug(
     image: row.user?.image ?? null,
     slug: row.slug,
     marketplaceSlug: row.user?.marketplaceSlug ?? null,
+    creatorHeadline: row.user?.creatorHeadline ?? null,
+    creatorBio: row.user?.creatorBio ?? null,
     portfolio: toAssembled(row),
   };
 }
@@ -857,6 +883,11 @@ export async function getPublicCreatorProfile(
     publicSlug,
     resolved.name,
     resolved.image,
+    new Date(),
+    {
+      headline: resolved.creatorHeadline,
+      bio: resolved.creatorBio,
+    },
   );
 }
 
@@ -892,6 +923,8 @@ const EDITOR_USER_SELECT = {
   image: true,
   marketplaceHidden: true,
   marketplaceSlug: true,
+  creatorHeadline: true,
+  creatorBio: true,
 } as const;
 
 /**
@@ -935,7 +968,17 @@ export async function getCreatorProfileEditorData(
   // DEFAULT preview from live data so the Hide toggle + preview render; the
   // portfolio-only fields stay empty.
   if (!assembled) {
-    const preview = await assembleDefault(creatorId, slug ?? "", name, image);
+    const preview = await assembleDefault(
+      creatorId,
+      slug ?? "",
+      name,
+      image,
+      new Date(),
+      {
+        headline: user?.creatorHeadline ?? null,
+        bio: user?.creatorBio ?? null,
+      },
+    );
     return {
       hasPortfolio: false,
       slug,
@@ -944,9 +987,9 @@ export async function getCreatorProfileEditorData(
         hidden,
         listed: false,
         tags: [],
-        headline: null,
+        headline: user?.creatorHeadline ?? null,
         displayName: name ?? "",
-        bio: null,
+        bio: user?.creatorBio ?? null,
         tagline: null,
         niches: [],
         curation: { featuredPostIds: [], featuredAccountIds: [], featuredBrandIds: [] },
@@ -1016,12 +1059,10 @@ function normalizeTags(tags: readonly string[]): string[] {
  * Persist a creator's marketplace profile edits. Resolves everything from the
  * SESSION creatorId (no IDOR).
  *
- * The `hidden` opt-out AND `User.name` ALWAYS persist — they do not require a
- * portfolio, since every creator is in the all-creators marketplace by default
- * and hiding is the only visibility control. When the creator HAS a portfolio,
- * the editable basics/tags/headline/curation are also saved (and the legacy
- * `listed` flag, which now only ENRICHES the profile — there is no eligibility
- * gate). With no portfolio, headline/bio/tags are not written.
+ * The `hidden` opt-out, `User.name`, `User.creatorHeadline`, and
+ * `User.creatorBio` ALWAYS persist — they do not require a Portfolio row.
+ * When the creator HAS a portfolio, tags/headline/curation are also saved
+ * onto that row.
  *
  * Does NOT trigger a site regeneration — the public profile reads live; the
  * generated static site picks up the new curation on its next regen.
@@ -1043,11 +1084,16 @@ export async function savePortfolioProfile(
   if (row && !assembled)
     return { ok: false, status: 409, error: "Portfolio data is invalid." };
 
-  // Always persist the opt-out AND display name, scoped to the SESSION
-  // creatorId (no IDOR). Neither needs a portfolio row.
+  // Always persist visibility, name, headline, and bio on User — none of
+  // these need a Portfolio row. creatorBio is VarChar(1000).
   await prisma.user.update({
     where: { id: creatorId },
-    data: { marketplaceHidden: input.hidden, name: input.displayName },
+    data: {
+      marketplaceHidden: input.hidden,
+      name: input.displayName,
+      creatorHeadline: input.headline,
+      creatorBio: input.bio ? input.bio.slice(0, 1000) : input.bio,
+    },
   });
 
   // When a portfolio exists, save the enriching fields too (basics, tags,
@@ -1092,5 +1138,6 @@ export async function savePortfolioProfile(
   }
 
   const data = await getCreatorProfileEditorData(creatorId);
+  if (data.slug) revalidatePath(`/portfolio/${data.slug}`);
   return { ok: true, data };
 }

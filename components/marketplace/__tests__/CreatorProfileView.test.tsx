@@ -71,6 +71,7 @@ function makeProfile(
       { key: "Acme", name: "Acme", logoUrl: null, websiteUrl: null },
     ],
     generatedSiteUrl: "https://jane.rippleugc.com",
+    acceptsInquiries: true,
     ...over,
   };
 }
@@ -218,6 +219,15 @@ describe("CreatorProfileView", () => {
     // Restore below when re-enabling.
     expect(screen.queryByRole("link", { name: /Browse all creators/ })).toBeNull();
     // expect(screen.getByRole("link", { name: /Browse all creators/ })).toBeTruthy();
+  });
+
+  it("omits the inquiry form when the creator has no portfolio to write to", () => {
+    render(
+      <CreatorProfileView profile={makeProfile({ acceptsInquiries: false })} />,
+    );
+    expect(screen.queryByRole("link", { name: /Work with Jane/ })).toBeNull();
+    expect(screen.queryByText(/Send a message/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Contact Jane/ })).toBeNull();
   });
 
   it("falls back to initials when no avatar", () => {

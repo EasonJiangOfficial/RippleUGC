@@ -121,6 +121,12 @@ export interface CreatorPublicProfile {
 
   /** Link to the bespoke generated portfolio site — only when it is live. */
   generatedSiteUrl: string | null;
+  /**
+   * True when this creator has a non-deleted Portfolio row inquiries can
+   * attach to (CreatorInquiry.portfolioId is required). The public form is
+   * omitted when false.
+   */
+  acceptsInquiries: boolean;
 }
 
 /** Inbox lifecycle of an inquiry (mirrors the Prisma CreatorInquiryStatus). */
