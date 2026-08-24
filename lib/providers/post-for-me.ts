@@ -619,8 +619,10 @@ export const postForMeProvider: PostingProvider = {
       incrementalSync = { knownPlatformPostIds };
     }
 
-    const feed = await fetchSocialAccountFeed(
+    const { items: feed, seenPostIds } = await fetchSocialAccountFeed(
       providerAccountId,
+      account.platform,
+      account.platformUserId,
       incrementalSync,
     );
     let synced = 0;
@@ -642,12 +644,39 @@ export const postForMeProvider: PostingProvider = {
     // ── Ripple-published de-duplication ──────────────────────────────────
     //
     // A video published THROUGH Ripple via Post-for-Me mints a "phantom"
-    // PlatformPost at publish time (trackPublishedPost) keyed on the PFM
-    // publish ref (`v_pub_url~…`), because PFM does NOT return the native
-    // platform post id until the post surfaces in THIS feed. Without
-    // reconciliation the feed would then create a SECOND row keyed on the
-    // native id → two rows for one video → double-counted views/earnings and
-    // a duplicate card.
+    // PlatformPost at publish time (trackPublishedPost) keyed on whatever
+    // `platform_data.id` handed back, because PFM does NOT reliably return
+    // the native platform post id until the post surfaces in THIS feed.
+    // Without reconciliation the feed would then create a SECOND row keyed on
+    // the native id → two rows for one video → double-counted views/earnings
+    // and a duplicate card.
+    //
+    // WHAT A PHANTOM ACTUALLY LOOKS LIKE (measured on production 2026-08-24)
+    // ─────────────────────────────────────────────────────────────────────
+    // This used to identify a phantom as `platformPostId startsWith
+    // "v_pub_url"`. That literal covers ONE of the three shapes publish
+    // confirmation really stores, and the two it missed are the whole reason
+    // 583 duplicate pairs exist:
+    //
+    //   v_pub_url~…  PFM url-upload publish handle       104 TikTok rows
+    //   v_pub_file~… PFM file-upload publish handle      211 TikTok rows  ← missed
+    //   1052343770488747  a BARE Facebook Reel id        602 FB rows      ← missed
+    //
+    // The Facebook one is the instructive case: it IS a genuine Facebook id,
+    // so no string test can spot it. The feed returns the Page-post composite
+    // `<pageId>_<postId>`, whose postId is a DIFFERENT number in a DIFFERENT
+    // id space — normalizeFacebookPlatformPostId cannot bridge them because
+    // there is nothing to bridge. Every one of those rows sat at 0 views
+    // forever while its duplicate twin, created 15–80s later by this very
+    // sync, held the real counts.
+    //
+    // So stop pattern-matching the id and ask the feed instead: a phantom is
+    // a row WE minted at publish time (`scheduledPostTargetId` set), that no
+    // provider read has ever landed on (`viewsSyncedAt` null), holding an id
+    // THIS DRAIN NEVER SAW. That last clause is what makes widening safe —
+    // a row whose id the feed does know is joinable by definition and is
+    // never a promotion candidate, so promotion can never steal the identity
+    // of a healthy row that merely happens to share a caption.
     //
     // So before creating a feed row we try to PROMOTE a matching phantom:
     // reuse its row (keeping its scheduledPostTargetId + publish-time pay
@@ -657,14 +686,21 @@ export const postForMeProvider: PostingProvider = {
     // recognised as already-posted and never duplicated, while two genuinely
     // different videos are never merged. The deterministic linker then groups
     // the promoted rows by their shared ScheduledPost.
-    const ripplePhantoms = await prisma.platformPost.findMany({
-      where: {
-        connectedAccountId: account.id,
-        scheduledPostTargetId: { not: null },
-        platformPostId: { startsWith: "v_pub_url" },
-      },
-      select: { id: true, caption: true, postedAt: true },
-    });
+    const ripplePhantoms = (
+      await prisma.platformPost.findMany({
+        where: {
+          connectedAccountId: account.id,
+          scheduledPostTargetId: { not: null },
+          viewsSyncedAt: null,
+        },
+        select: {
+          id: true,
+          caption: true,
+          postedAt: true,
+          platformPostId: true,
+        },
+      })
+    ).filter((p) => !seenPostIds.has(p.platformPostId));
     const consumedPhantomIds = new Set<string>();
     const normCaption = (c: string | null | undefined): string =>
       (c ?? "").trim().toLowerCase().replace(/\s+/g, " ");
@@ -822,7 +858,7 @@ export const postForMeProvider: PostingProvider = {
         });
         if (!existingNative) {
           const itemCap = normCaption(item.caption);
-          let bestPhantomId: string | null = null;
+          let bestPhantom: (typeof ripplePhantoms)[number] | null = null;
           let bestDiff = Infinity;
           if (itemCap) {
             for (const p of ripplePhantoms) {
@@ -833,26 +869,31 @@ export const postForMeProvider: PostingProvider = {
               );
               if (diff < bestDiff) {
                 bestDiff = diff;
-                bestPhantomId = p.id;
+                bestPhantom = p;
               }
             }
           }
-          if (bestPhantomId && bestDiff <= PROMOTE_WINDOW_MS) {
+
+          if (bestPhantom && bestDiff <= PROMOTE_WINDOW_MS) {
             // Mark consumed locally regardless of outcome so this process never
             // tries the same phantom for two different native ids.
-            consumedPhantomIds.add(bestPhantomId);
+            consumedPhantomIds.add(bestPhantom.id);
             try {
-              // DB-level 1:1 claim: only promote if the row is STILL a v_pub_url
-              // phantom. A concurrent sync (the 3 worker services all run this)
-              // may have already promoted it — the `startsWith` guard makes the
-              // claim atomic, so updateMany's count tells us if WE won the race.
+              // DB-level 1:1 claim, as a compare-and-swap on the exact id we
+              // read. A concurrent sync (the 3 worker services all run this)
+              // may have already promoted the row; if it has, the stored id no
+              // longer equals what we read, the WHERE matches nothing and
+              // updateMany's count tells us we lost the race. This replaces a
+              // `startsWith("v_pub_url")` guard that was not just narrow but
+              // unsound for the widened candidate set — a bare Facebook Reel
+              // id has no prefix to test.
               const claim = await prisma.platformPost.updateMany({
                 where: {
-                  id: bestPhantomId,
-                  platformPostId: { startsWith: "v_pub_url" },
+                  id: bestPhantom.id,
+                  platformPostId: bestPhantom.platformPostId,
                 },
                 data: {
-                  // PFM ref (v_pub_url~…) → native id; future syncs now dedupe
+                  // publish-time id → native id; future syncs now dedupe
                   // on the native key. scheduledPostTargetId + *Snapshot are
                   // intentionally NOT touched (the phantom carries them).
                   platformPostId,
@@ -881,7 +922,7 @@ export const postForMeProvider: PostingProvider = {
                 // zero-guard: a sparse item never touches viewCount, so
                 // there is no fresh value to snapshot here).
                 if (metrics.viewCount > 0) {
-                  await appendViewSnapshot(bestPhantomId, {
+                  await appendViewSnapshot(bestPhantom.id, {
                     views: metrics.viewCount,
                     likes: metrics.likeCount,
                     comments: metrics.commentCount,
@@ -1324,11 +1365,28 @@ const MAX_FEED_PAGE_RETRY_WAIT_MS = 5_000;
 /** Fallback wait when PFM 429s/5xxs with no (or unparseable) `Retry-After`. */
 const DEFAULT_FEED_PAGE_RETRY_WAIT_MS = 1_000;
 
+/**
+ * One drained feed, plus EVERY canonical post id the drain saw.
+ *
+ * `seenPostIds` is deliberately a superset of `items`: it also carries the
+ * ids the incremental cutoff dropped. It is the answer to "does the feed
+ * know this id?", and phantom promotion needs that answer over the WHOLE
+ * feed — a candidate filtered out by the cutoff is still a joinable row and
+ * must never be promoted onto some other post's id.
+ */
+interface PfmFeedDrain {
+  items: PfmFeedItem[];
+  seenPostIds: Set<string>;
+}
+
 async function fetchSocialAccountFeed(
   providerAccountId: string,
+  platform: string,
+  platformUserId: string | null,
   incremental?: IncrementalSyncOptions,
-): Promise<PfmFeedItem[]> {
+): Promise<PfmFeedDrain> {
   const items: PfmFeedItem[] = [];
+  const seenPostIds = new Set<string>();
   let cursor: string | null = null;
   // PFM doesn't promise sort order on the feed endpoint (see comment on
   // findRecentSocialAccount), so we can't assume "new videos always land on
@@ -1415,6 +1473,9 @@ async function fetchSocialAccountFeed(
     const pageItems = res.data?.data ?? [];
 
     for (const item of pageItems) {
+      // Record BEFORE the cutoff filter — see PfmFeedDrain.
+      const canonical = pfmCanonicalPostId(item, platform, platformUserId);
+      if (canonical) seenPostIds.add(canonical);
       if (cutoffBoundary && item.platform_post_id && item.posted_at) {
         const postedAt = new Date(item.posted_at);
         if (
@@ -1456,7 +1517,7 @@ async function fetchSocialAccountFeed(
     );
   }
 
-  return items;
+  return { items, seenPostIds };
 }
 
 /**

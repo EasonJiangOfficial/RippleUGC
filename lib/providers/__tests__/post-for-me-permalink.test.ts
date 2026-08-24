@@ -154,19 +154,20 @@ describe("POST_FOR_ME syncPosts — permalink capture (B3)", () => {
   });
 
   it("phantom PROMOTION fills the permalink the publish path could not know", async () => {
-    // One Ripple phantom (v_pub_url ref) with a caption matching the feed item.
+    // One Ripple phantom (a PFM publish handle) with a caption matching the
+    // feed item. The phantom read is now identified by scheduledPostTargetId
+    // + viewsSyncedAt rather than an id prefix — see the promotion comment in
+    // post-for-me.ts.
     mockPlatformPostFindMany.mockImplementation(async (args: unknown) => {
-      const where = (args as { where?: { platformPostId?: unknown } }).where;
-      if (
-        where &&
-        typeof where.platformPostId === "object" &&
-        where.platformPostId !== null
-      ) {
+      const where = (args as { where?: { scheduledPostTargetId?: unknown } })
+        .where;
+      if (where && where.scheduledPostTargetId) {
         return [
           {
             id: "phantom-1",
             caption: "hi",
             postedAt: new Date("2026-06-01T10:00:00Z"),
+            platformPostId: "v_pub_url~v2-1.765263672222120552",
           },
         ];
       }
