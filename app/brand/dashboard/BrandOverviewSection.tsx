@@ -36,7 +36,6 @@
  * guard, custom needs both dates).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { motion } from "framer-motion";
 import {
   Video,
   Eye,
@@ -48,7 +47,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import type { ComponentType } from "react";
-import { MeaningIcon } from "@/components/ui/MeaningIcon";
+import { StatTile } from "@/components/org/StatTile";
 import { CustomRangePicker } from "@/components/dashboard/RangeControls";
 import type { IconMeaning } from "@/lib/design/icon-meaning";
 import {
@@ -58,7 +57,6 @@ import {
   FacebookIcon,
 } from "@/components/ui/PlatformIcon";
 import {
-  DeltaPill,
   fmtCompact,
   fmtCurrency,
 } from "@/app/community/dashboard/charts/chart-kit";
@@ -352,7 +350,8 @@ interface OverviewTileProps {
 }
 
 /**
- * One Overview tile.
+ * One Overview tile — now a thin adapter over the SHARED `StatTile`
+ * (components/org/StatTile.tsx).
  *
  * RIPPLE x LINEAR redesign: this carried THREE decorative devices per tile —
  * a 3px coloured bar across the top, a blurred coloured glow blob behind the
@@ -371,11 +370,17 @@ interface OverviewTileProps {
  * same colour — under the old prop they were deliberately given different
  * hues so the roster tile would not "spend" the members hue twice, which is
  * exactly the rotation the map exists to stop.
+ *
+ * 2026-08-24: the markup moved OUT of this file, because two other org
+ * surfaces had never taken this redesign and the same metric was rendering as
+ * two different cards depending on who was looking. This band's appearance is
+ * unchanged — `StatTile` IS this tile, lifted verbatim — but it is no longer
+ * the only copy of it.
  */
-function OverviewTile({
+export function OverviewTile({
   label,
   value,
-  icon: Icon,
+  icon,
   meaning,
   index,
   delta,
@@ -384,40 +389,18 @@ function OverviewTile({
   cardKey,
 }: OverviewTileProps) {
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 16 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{
-        duration: 0.45,
-        ease: [0.16, 1, 0.3, 1],
-        delay: index * 0.07,
-      }}
-      data-testid="overview-tile"
-      data-dashboard-card={cardKey}
-      className="chart-card relative flex flex-col overflow-hidden p-4 sm:p-5"
+    <StatTile
+      label={label}
+      value={value}
+      icon={icon}
+      meaning={meaning}
+      index={index}
+      delta={delta}
+      caption={caption}
+      cardKey={cardKey}
     >
-      <div className="flex items-start justify-between gap-2">
-        <p className="text-micro uppercase text-themed-muted">{label}</p>
-        <MeaningIcon meaning={meaning} icon={Icon} className="h-3.5 w-3.5" />
-      </div>
-
-      <p className="nums text-heading-2 mt-2.5 text-themed">{value}</p>
-
       {children}
-
-      <div className="mt-2.5 flex items-center gap-2">
-        {delta ? (
-          <>
-            <DeltaPill direction={delta.direction} deltaPct={delta.deltaPct} />
-            <span className="text-label text-themed-dim">
-              {delta.deltaPct === null ? "new this period" : caption}
-            </span>
-          </>
-        ) : (
-          <span className="text-label text-themed-dim">{caption}</span>
-        )}
-      </div>
-    </motion.div>
+    </StatTile>
   );
 }
 
