@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Confetti } from "@/components/ui/Confetti";
 import { ConsistencyHeatmap } from "@/components/dashboard/ConsistencyHeatmap";
+import { HiddenCampaignDisclosure } from "@/components/dashboard/HiddenCampaignDisclosure";
 import { AnimatedNumber, formatCompactNumber } from "@/app/dashboard/animated-number";
 import { EngagementCard } from "@/app/dashboard/EngagementCard";
 import { SectionHeading } from "@/app/community/dashboard/charts/TrendsSection";
@@ -868,22 +869,8 @@ export default function DashboardPage() {
         {/* CROSS-ORG DISCLOSURE. Every tile below is narrowed to the campaigns
             this session controls; say so instead of quietly reporting a
             smaller number as if it were the whole truth (owner, 2026-08-24).
-            Renders only in a View-as session with something actually hidden. */}
-        {(data.hiddenCampaignCount ?? 0) > 0 && (
-          <p
-            role="note"
-            data-testid="hidden-campaign-disclosure"
-            className="border-b border-[var(--glass-border)] px-4 py-2 text-xs text-themed-muted"
-          >
-            {`Showing this creator's own and your organisation's campaigns only. ${
-              data.hiddenCampaignCount
-            } ${
-              data.hiddenCampaignCount === 1 ? "campaign" : "campaigns"
-            } owned by another organisation ${
-              data.hiddenCampaignCount === 1 ? "is" : "are"
-            } excluded from these totals.`}
-          </p>
-        )}
+            Self-hides when nothing is hidden. */}
+        <HiddenCampaignDisclosure count={data.hiddenCampaignCount ?? 0} />
         <div className="grid grid-cols-2 gap-px bg-[var(--glass-border)] sm:grid-cols-3 lg:grid-cols-6">
           {[
             { label: "Posted", value: data.totalPosted, icon: CheckCircle2 },
