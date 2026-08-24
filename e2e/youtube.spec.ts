@@ -500,8 +500,10 @@ test.describe("YouTube — dashboard views split", () => {
 
     // The section exists when any platform has views > 0
     // or shows a connect-account empty state
+    // Lower-case "platform" — app/dashboard/page.tsx renders
+    // "Views by platform".
     const viewsSection = page
-      .getByText("Views by Platform")
+      .getByText("Views by platform")
       .or(page.getByText("Connect account"));
     await expect(viewsSection.first()).toBeVisible({ timeout: 10_000 });
   });
@@ -509,9 +511,16 @@ test.describe("YouTube — dashboard views split", () => {
   test("YouTube row appears in Views by Platform when youtubeViews > 0", async ({
     page,
   }) => {
-    // Stub the dashboard API to inject a non-zero youtubeViews value
+    // Stub the dashboard API to inject a non-zero youtubeViews value.
+    // ⚠️ Only the EXACT /api/dashboard path. The glob also matches
+    // /api/dashboard/posting-calendar and its siblings, and rewriting those
+    // with the top-level payload broke every card that reads them.
     await page.route("**/api/dashboard**", async (route) => {
       const response = await route.fetch();
+      if (new URL(route.request().url()).pathname !== "/api/dashboard") {
+        await route.fulfill({ response });
+        return;
+      }
       const body = (await response.json()) as Record<string, unknown>;
 
       // Inject fake YouTube views to trigger the conditional render
@@ -529,7 +538,7 @@ test.describe("YouTube — dashboard views split", () => {
     await page.waitForLoadState("networkidle");
 
     // The YouTube row renders when youtubeViews > 0
-    await expect(page.getByText("YouTube")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText("YouTube").first()).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText("42,000")).toBeVisible({ timeout: 5_000 });
   });
 });
