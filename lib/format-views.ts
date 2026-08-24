@@ -9,15 +9,34 @@
  *
  * WHY THE TWO STATES COLLAPSE. `viewCount` is `Int @default(0)` with no null
  * state, so "we have never had a reading" and "this genuinely has zero views"
- * are the same stored value. Because the write guard never writes a 0, the
- * converse holds and is the whole basis of this module:
+ * are the same stored value, and no read surface can separate them:
  *
- *     viewCount === 0  =>  no provider reading has ever landed for this row.
+ *     viewCount === 0  =>  no reading, OR a real measured zero.
  *
- * `viewsSyncedAt IS NULL` is the second half of the same signal and is what
- * the DB-side sweeps select on, but a display surface does not need it — the
- * stored 0 is already sufficient, so this stays a pure one-argument function
- * with nothing to plumb through.
+ * An earlier version of this comment claimed the write guard never writes a 0,
+ * so a stored 0 always meant "no reading". That is NOT true. The PFM CREATE
+ * branch in lib/providers/post-for-me.ts writes `viewCount: metrics.viewCount`
+ * verbatim — legitimate zeros included, as its own comment says. Rendering a
+ * dash is still the safe direction, because a dash on a genuine zero costs far
+ * less than "0 views" on a post nobody ever measured, but it rests on that
+ * trade and not on the false converse.
+ *
+ * THE DB-SIDE RULE IS NARROWER THAN THE STAMP ALONE. `viewsSyncedAt IS NULL`
+ * by itself is NOT "no reading ever landed". The column shipped 2026-07-11
+ * (a09444ef5, PR #773) with no backfill, so every row last written before that
+ * date reads NULL however good its data is, and no later sync repairs it: only
+ * a fresh POSITIVE view write stamps, and the 30-day cutoff in
+ * lib/scrape/incremental-sync.ts drops older known posts before the upsert.
+ * Measured on production 2026-08-24, 9124 rows carry a NULL stamp and 6526 of
+ * them hold a POSITIVE viewCount — the raw predicate over-counts by about 68%.
+ * The correct rule is BOTH clauses together, named once as
+ * `NO_VIEW_READING_WHERE` below; it returns 2598, matching the 2591 this module
+ * was scoped around. Do not hand-write the stamp check at a call site.
+ *
+ * NOT EVERY USE OF `viewsSyncedAt` IS THIS QUESTION. "How fresh is the reading
+ * we have" is a different question and must NOT be narrowed: the payments
+ * roster watermark, its refresh-views response, and lib/scrape/pfm-preferred.ts
+ * all ask that one and are correct as they stand.
  *
  * MEASURED, 2026-08-24, production: 2591 PlatformPost rows sit in that state
  * (Facebook 681, YouTube 748, TikTok 497, Instagram 665), and 1613 of them
@@ -59,4 +78,29 @@ export function formatViewCount(viewCount: number | null | undefined): string {
   if (viewCount >= 1_000_000) return `${(viewCount / 1_000_000).toFixed(1)}M`;
   if (viewCount >= 1_000) return `${(viewCount / 1_000).toFixed(1)}K`;
   return String(viewCount);
+}
+
+/**
+ * The ONE definition of "no provider view reading has ever landed for this
+ * row", as a Prisma `where` fragment for DB-side selection.
+ *
+ * BOTH clauses are required — see the module docstring: the stamp alone
+ * over-counts by ~68% because it predates its own backfill. Spread this into a
+ * query rather than repeating the pair; this repo has shipped several defects
+ * from the same rule written out by hand at each site.
+ */
+export const NO_VIEW_READING_WHERE = {
+  viewsSyncedAt: null,
+  viewCount: 0,
+} as const;
+
+/**
+ * In-memory counterpart of `NO_VIEW_READING_WHERE`, for a row already loaded.
+ * Same rule, same two clauses.
+ */
+export function hasNoViewReading(row: {
+  viewsSyncedAt: Date | null;
+  viewCount: number;
+}): boolean {
+  return row.viewsSyncedAt === null && row.viewCount === 0;
 }
