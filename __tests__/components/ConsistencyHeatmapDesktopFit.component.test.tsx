@@ -12,8 +12,18 @@
  *   1. Cell size stays fixed (≤12px) even at a very wide measured width —
  *      regression guard against the rejected 18px-growth behavior.
  *   2. The column count grows PAST the natural (fetched) week count to
- *      fill a wide card, and the header label reflects that fitted count
- *      ("last N days"), not a hardcoded 365.
+ *      fill a wide card — but the header label reports the span the DATA
+ *      covers (the payload's `windowDays`), NEVER the fitted count.
+ *      CONTRACT CORRECTION (2026-08-24): this used to assert the label
+ *      followed `fittedWeeks * 7`. That made the label a function of the
+ *      viewer's CARD WIDTH rather than of the data, and since the extra
+ *      columns are zero-state padding, a card measured at 1200px happily
+ *      claimed "last 581 days" over 365 days of history. The owner met it as
+ *      the SAME creator reading "last 553 days" in their own tab and "last
+ *      679 days" in an org leader's wider shell minutes later, which looked
+ *      like a data-scoping bug and was not one. The label must never
+ *      over-claim; when the widen refetch really does return more history,
+ *      the label follows the NEW payload.
  *   3. A measured width that ISN'T wide enough to add columns leaves the
  *      natural/mobile-fallback column count alone (doesn't shrink it).
  *   4. Widening beyond the loaded 365-day window re-requests
@@ -157,7 +167,9 @@ describe("ConsistencyHeatmap — desktop column fitting", () => {
     expect(grid.style.gridTemplateRows).toMatch(/^repeat\(7, (11|12)px\)$/);
   });
 
-  it("grows the column count to fill the card and updates the 'last N days' label", async () => {
+  it("grows the column count to fill the card WITHOUT over-claiming the label", async () => {
+    // The server keeps answering with 365 days however wide the card gets —
+    // the realistic case for a creator with only a year of history.
     const fetchMock = vi.fn(() =>
       jsonResponse({
         windowDays: 365,
@@ -179,15 +191,53 @@ describe("ConsistencyHeatmap — desktop column fitting", () => {
       expect(columnCount(grid)).toBeGreaterThan(53);
     });
 
+    // The grid DOES fill the card — the owner's original ask is intact...
     const fittedWeeks = columnCount(grid);
-    const expectedDays = fittedWeeks * 7;
-    // Hardcoded "last 365 days" is gone — the label reflects the fitted span.
+    expect(fittedWeeks * 7).toBeGreaterThan(365);
+
+    // ...but the label states only what the data covers. This is the
+    // assertion that fails if the label is ever wired back to the layout.
+    expect(screen.getByText("last 365 days")).toBeInTheDocument();
+    expect(
+      screen.queryByText(`last ${fittedWeeks * 7} days`),
+    ).not.toBeInTheDocument();
+  });
+
+  it("follows the WIDENED payload once the refetch returns more real history", async () => {
+    // Second call (the `?days=` widen) answers with genuinely more history, so
+    // the label may — and must — grow to match it.
+    const fetchMock = vi.fn((url: string) =>
+      jsonResponse(
+        url.includes("days=")
+          ? {
+              windowDays: 581,
+              days: makeDays(581),
+              totalPosts: 90,
+              currentStreak: 4,
+              longestStreak: 9,
+            }
+          : {
+              windowDays: 365,
+              days: makeDays(365),
+              totalPosts: 52,
+              currentStreak: 4,
+              longestStreak: 9,
+            },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    installFakeResizeObserver(1200);
+
+    render(<ConsistencyHeatmap />);
+    await screen.findByTestId("heatmap-scroll");
+
     await waitFor(() => {
-      expect(
-        screen.getByText(`last ${expectedDays} days`),
-      ).toBeInTheDocument();
+      expect(screen.getByText("last 581 days")).toBeInTheDocument();
     });
-    expect(screen.queryByText("last 365 days")).not.toBeInTheDocument();
+    // The widen request was actually made, and asked for a real window.
+    expect(
+      fetchMock.mock.calls.some(([u]) => String(u).includes("days=")),
+    ).toBe(true);
   });
 
   it("does NOT shrink below the natural week count on a card too narrow to add columns", async () => {
