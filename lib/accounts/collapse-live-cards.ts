@@ -9,10 +9,8 @@
  * non-retired provider so a reconnectable aggregator is not hidden behind
  * a retired one.
  */
-import {
-  isAccountTokenExpired,
-  isRetiredProvider,
-} from "@/lib/accounts/token-expired";
+import { isAccountTokenExpired } from "@/lib/accounts/token-expired";
+import { isRetiredProvider } from "@/lib/providers/types";
 
 export type LiveAccountCard = {
   id: string;

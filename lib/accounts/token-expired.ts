@@ -53,11 +53,6 @@ import { addHours, isBefore } from "date-fns";
 import { holdsPlaceholderToken } from "@/lib/providers/placeholder-token";
 import { isRetiredProvider } from "@/lib/providers/types";
 
-/** True when we have stopped publishing through this provider. */
-export function isRetiredProvider(provider: string): boolean {
-  return RETIRED_PROVIDERS.includes(provider);
-}
-
 export function isAccountTokenExpired(account: {
   provider: string;
   platform: string;
