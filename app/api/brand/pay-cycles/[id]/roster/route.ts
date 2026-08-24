@@ -73,12 +73,13 @@ interface RosterCreator {
   /** True when a persisted PayCycleEntry exists for this creator + cycle. */
   hasEntry: boolean;
   /**
-   * Freshness watermark for this creator's counted views: the MAX
-   * PlatformPost.viewsSyncedAt across their in-lens accounts' posts, falling
-   * back to the MAX post.updatedAt when no row has ever been stamped (legacy
-   * rows). null when the creator has no in-lens posts at all. The payments-page
-   * snapshot flow renders "views last refreshed ~X ago" from this and warns
-   * when it is stale (older than 6h), so a brand can refresh before capturing.
+   * Freshness watermark for this creator's counted views: the OLDEST (min)
+   * PlatformPost.viewsSyncedAt across their in-lens accounts. null when the
+   * creator has no in-lens posts, OR when any one of those accounts has never
+   * been read — never a borrowed timestamp, so "not refreshed" in the UI means
+   * exactly that. The payments-page snapshot flow renders "views last refreshed
+   * ~X ago" from this and warns when it is stale (older than 6h), so a brand
+   * can refresh before capturing.
    */
   viewsSyncedAt: string | null;
   /**
@@ -286,9 +287,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
         transaction: { select: { providerStatus: true } },
       },
     }),
-    // View-freshness watermark per in-lens account: the MAX viewsSyncedAt and
-    // MAX updatedAt of that account's PlatformPosts. Grouped by account (Prisma
-    // can't group by a relation field), then rolled up to the creator below.
+    // View-freshness watermark per in-lens account: the MAX viewsSyncedAt of
+    // that account's PlatformPosts. Grouped by account (Prisma can't group by a
+    // relation field), then rolled up to the creator below. `updatedAt` is
+    // deliberately NOT selected — see the roll-up.
     creatorIds.length === 0
       ? []
       : prisma.platformPost.groupBy({
@@ -300,7 +302,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
               disconnectedAt: null,
             },
           },
-          _max: { viewsSyncedAt: true, updatedAt: true },
+          _max: { viewsSyncedAt: true },
         }),
   ]);
 
@@ -319,19 +321,43 @@ export async function GET(_req: NextRequest, { params }: Params) {
     ]);
   }
 
-  // Roll each account's freshness up to its creator: the freshest viewsSyncedAt
-  // across the creator's in-lens accounts, falling back to the freshest
-  // updatedAt when nothing has ever been stamped (legacy rows). null-safe.
+  // Roll each account's freshness up to its creator. Two deliberate rules, both
+  // of them about not lying to the human who reads this immediately before
+  // approving a payout:
+  //
+  //   1. NO `?? updatedAt` FALLBACK. An account whose posts were never read has
+  //      no sync time, and a post's unrelated write time is not one. Borrowing
+  //      it printed "views synced 3h ago" over views nobody had ever fetched.
+  //      A null reaches the UI as "not refreshed", which an approver can act on.
+  //   2. OLDEST (min), NOT freshest (max) — and null the moment ANY in-lens
+  //      account of theirs has no reading at all. The views a payout prices on
+  //      are only as fresh as the stalest account feeding them, so one
+  //      freshly-synced account must not vouch for the rest. This is the same
+  //      min semantics the roster banner already applies across creators
+  //      (components/brand/PaymentsCreatorRoster.tsx, computeRosterFreshness) —
+  //      one value, one question, one answer.
+  //
+  // Accounts with no PlatformPost rows at all are absent from `freshnessRows`
+  // and stay out of this: they contribute no counted views, so there is nothing
+  // stale about them (the common never-read case is rows that DO exist —
+  // track-published-post creates a PlatformPost without stamping viewsSyncedAt).
   const freshnessByCreator = new Map<string, Date>();
+  const creatorsWithUnreadAccount = new Set<string>();
   for (const row of freshnessRows) {
     const creatorId = creatorByAccountId.get(row.connectedAccountId);
     if (!creatorId) continue;
-    const candidate = row._max.viewsSyncedAt ?? row._max.updatedAt;
-    if (!candidate) continue;
-    const existing = freshnessByCreator.get(creatorId);
-    if (!existing || candidate.getTime() > existing.getTime()) {
-      freshnessByCreator.set(creatorId, candidate);
+    const syncedAt = row._max.viewsSyncedAt;
+    if (!syncedAt) {
+      creatorsWithUnreadAccount.add(creatorId);
+      continue;
     }
+    const existing = freshnessByCreator.get(creatorId);
+    if (!existing || syncedAt.getTime() < existing.getTime()) {
+      freshnessByCreator.set(creatorId, syncedAt);
+    }
+  }
+  for (const creatorId of creatorsWithUnreadAccount) {
+    freshnessByCreator.delete(creatorId);
   }
 
   const entryByCreator = new Map(entries.map((e) => [e.creatorId, e]));
