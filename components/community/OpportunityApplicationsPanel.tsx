@@ -17,6 +17,7 @@ import {
   type LeaderApplication,
   type LeaderApplicationsResponse,
 } from "./opportunities-shared";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 const STATUS_PILL: Record<ApplicationStatus, string> = {
   PENDING: "bg-amber-500/15 text-amber-600 dark:text-amber-300",
@@ -136,16 +137,12 @@ export function OpportunityApplicationsPanel({
                 className="flex items-start justify-between gap-3 rounded-lg bg-themed-hover px-3 py-2.5"
               >
                 <div className="flex min-w-0 items-start gap-2.5">
-                  {a.applicant?.image ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={a.applicant.image}
-                      alt=""
-                      className="mt-0.5 h-7 w-7 shrink-0 rounded-full object-cover"
-                    />
-                  ) : (
-                    <div className="mt-0.5 h-7 w-7 shrink-0 rounded-full bg-themed-hover" />
-                  )}
+                  <UserAvatar
+                    image={a.applicant?.image}
+                    name={a.applicant?.name}
+                    className="mt-0.5 h-7 w-7 shrink-0 rounded-full"
+                    fallbackClassName="bg-themed-hover text-[10px]"
+                  />
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-themed">
                       {a.applicant?.name ?? "Former member"}

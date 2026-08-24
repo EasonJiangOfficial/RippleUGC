@@ -486,6 +486,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
     impersonating,
     name: impersonatedName,
     image: impersonatedImage,
+    editorRole: impersonatedEditorRole,
   } = useImpersonationStatus();
 
   // Managed-org logo: show the org's custom logo (fallback: the Ripple logo)
@@ -652,18 +653,25 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   const showReferralsInMenu = hasCreatorIdentity && referralsMenuItem !== null;
 
   // Unread creator-trend-alert badges for the Alerts nav items. Polls ONLY
-  // the workspace nav(s) actually shown (enabled flags) — creators and
-  // impersonation sessions never fetch. Silent failure ⇒ badge hidden.
+  // the workspace nav(s) actually shown (enabled flags). Silent failure ⇒
+  // badge hidden.
+  //
+  // These no longer exclude `impersonating`. While a leader views one of their
+  // members, the sidebar keeps the leader's OWN org section (see navSections)
+  // so there is a route back to the organisation side — these two predicates
+  // are what load that section's feature flags and badges. They read the
+  // LEADER's own session (isBrand / isCommunity), which is the correct identity
+  // for the leader's own org: nothing about the impersonated member is
+  // consulted here, and `isHybridCoach` still excludes impersonation so the
+  // MEMBER's sections can never be drawn from the leader's memberships.
   const showsBrandNav =
-    !impersonating &&
-    ((isBrand && !isCommunity) ||
-      coachOnlyNav === brandNavigation ||
-      (isHybridCoach && hasBrandMembership(teamMemberships)));
+    (isBrand && !isCommunity) ||
+    coachOnlyNav === brandNavigation ||
+    (isHybridCoach && hasBrandMembership(teamMemberships));
   const showsCommunityNav =
-    !impersonating &&
-    (isCommunity ||
-      coachOnlyNav === communityNavigation ||
-      (isHybridCoach && hasCommunityMembership(teamMemberships)));
+    isCommunity ||
+    coachOnlyNav === communityNavigation ||
+    (isHybridCoach && hasCommunityMembership(teamMemberships));
   // Community program group (leader-UX item 5, extended to OWNED communities).
   //
   // This gate decides ONLY whether <CreatorProgramNav> mounts (its single use,
@@ -675,10 +683,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // self-hides when nothing is left, so mounting it is never a visual
   // commitment.
   //
-  // It excludes exactly two session shapes:
-  //  - `impersonating` — the View-as branch below renders the plain
-  //    creatorNavigation with no program group, and /api/creator/programs also
-  //    fails closed to an empty list for that case (server-side backstop).
+  // It excludes exactly one session shape:
   //  - `coachOnlyNav` — a provisioned coaching account IS "part of the team",
   //    and the owner's rule is that a community you merely staff must not
   //    clutter the sidebar. Such an account has no creator life of its own, so
@@ -690,7 +695,16 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // already implied `!isCommunity` (isCommunity is defined as isBrand && …), so
   // dropping `!isCommunity` alone would have changed nothing — the real gate was
   // `!isBrand`, and both are gone now.
-  const showsCommunityProgramNav = !impersonating && !coachOnlyNav;
+  // It no longer excludes `impersonating`. That exclusion is exactly why a
+  // leader viewing one of their members saw no Creator Catalyst surface at all
+  // (owner, 2026-08-23 — "cant see what they see for creator catalyst"): the
+  // member's community rows were the one thing the preview was missing. The
+  // rows now come from /api/creator/programs FENCED to the single org the
+  // preview is bound to, so the leader sees the member's community and NEVER
+  // a second org the member also belongs to. `/community-view/[communityId]`
+  // has enforced that same binding server-side since CJ-7
+  // (isImpersonationCommunityMismatch), so the links land on an authorized page.
+  const showsCommunityProgramNav = !coachOnlyNav;
   // Org feature flags (Roadmap/Alerts master toggles): fetched from the same
   // settings endpoint the logo fetch already uses, but on its OWN trigger —
   // showsBrandNav/showsCommunityNav (below) already capture EXACTLY when
@@ -818,11 +832,40 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // single-surface navs); labeled sections appear only for hybrids.
   // Impersonation wins over everything: the full creator nav (the
   // impersonated creator's plan gates pages server-side, so no Pro filter).
+
+  // GAP B: the previewed member's own editing workspace. Offered ONLY when the
+  // status endpoint reports a real EDITOR/HEAD_EDITOR seat for that member IN
+  // THE BOUND ORG — a fact the server resolved, never a guess from the leader's
+  // session (the leader carries no editor claim at all, which is why this row
+  // could not exist before). requireEditor() re-derives and fences the same
+  // seat on every read, so an offered link can never outrun the authorization.
+  const viewAsCreatorItems: CreatorNavItem[] = impersonatedEditorRole
+    ? [...creatorNavigation, { name: "Editing", href: "/editor", icon: Film }]
+    : creatorNavigation;
+
+  // The leader's own org nav, kept visible during a preview (gap C above).
+  // `filtered*Navigation` already applied that org's hidden-nav-items list.
+  const viewAsOrgSection: { label: string; items: typeof creatorNavigation } | null =
+    !impersonating
+      ? null
+      : isCommunity
+        ? { label: "Organisation", items: filteredCommunityNavigation }
+        : isBrand
+          ? { label: "Organisation", items: filteredBrandNavigation }
+          : null;
   const navSections: Array<{
     label: string | null;
     items: typeof creatorNavigation;
   }> = impersonating
-    ? [{ label: null, items: creatorNavigation }]
+    ? [
+        { label: null, items: viewAsCreatorItems },
+        // GAP C: a route back to the organisation side. The leader still holds
+        // their own org authority during a preview — the impersonation cookie
+        // never touches it — so their own workspace nav is drawn from their own
+        // session and rendered as a labelled section. No new mechanism, no new
+        // authority: every one of these rows is a page they could already open.
+        ...(viewAsOrgSection ? [viewAsOrgSection] : []),
+      ]
     : coachOnlyNav
       ? [{ label: null, items: filteredCoachOnlyNav }]
       : isCommunity

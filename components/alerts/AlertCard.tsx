@@ -34,6 +34,7 @@ import { alertChipText as campaignAlertChipText } from "@/lib/alerts/campaign-tr
 import type { OrgTrendAlertDTO } from "@/lib/alerts/org-trend-feed";
 import type { AvailableChannel } from "@/lib/approval/messaging-types";
 import type { AlertsVariant } from "./useUnreadAlerts";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 // Re-exported so existing importers (and tests) keep resolving it from here
 // while the money-free implementation lives in the shared chip module.
@@ -215,18 +216,12 @@ export function AlertCard({
         <div className="min-w-0 flex-1">
           {/* Creator identity + timestamp */}
           <div className="flex items-center gap-2">
-            {subjectImage ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={subjectImage}
-                alt=""
-                className="h-8 w-8 rounded-full object-cover"
-              />
-            ) : (
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-500/30 text-xs font-bold text-themed">
-                {(subjectName ?? "?")[0]?.toUpperCase()}
-              </span>
-            )}
+            <UserAvatar
+              image={subjectImage}
+              name={subjectName}
+              className="h-8 w-8 shrink-0 rounded-full"
+              fallbackClassName="bg-blue-500/30 text-themed"
+            />
             <span className="truncate text-sm font-medium text-themed">
               {subjectName ?? subject.unknownName}
             </span>

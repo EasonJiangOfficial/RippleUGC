@@ -50,6 +50,7 @@ import type {
   TrackerLight,
   TrackerPhasePayload,
 } from "@/lib/org/tracker";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 type TrackerOrgKind = "brand" | "community";
 
@@ -318,18 +319,12 @@ function TrackerRow({
       {/* Creator identity */}
       <td className="px-4 py-3 text-sm">
         <div className="flex items-center gap-3">
-          {c.image ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={c.image}
-              alt={displayName}
-              className="h-8 w-8 rounded-full object-cover"
-            />
-          ) : (
-            <div className="flex h-8 w-8 items-center justify-center rounded-full surface-secondary text-xs font-bold text-themed-muted">
-              {displayName[0]?.toUpperCase()}
-            </div>
-          )}
+          <UserAvatar
+            image={c.image}
+            name={displayName}
+            alt={displayName}
+            className="h-8 w-8 shrink-0 rounded-full"
+          />
           <span className="min-w-0 truncate font-medium text-themed">
             {c.name ?? "Unknown Creator"}
           </span>

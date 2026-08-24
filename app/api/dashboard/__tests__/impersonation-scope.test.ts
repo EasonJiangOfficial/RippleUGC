@@ -594,3 +594,113 @@ describe("GET /api/dashboard — impersonation tenant scope (F1)", () => {
     expect(inIds).not.toContain("campB");
   });
 });
+
+/**
+ * DISCLOSURE, not silent subtraction (owner, 2026-08-24).
+ *
+ * The tenant guard legitimately withholds another organisation's campaigns, so
+ * an impersonated "Earnings" tile is genuinely smaller than the creator's own.
+ * What is NOT acceptable is reporting the smaller number as if it were the
+ * whole truth: *"Earnings $850"* where the creator sees $7,805 is the figure a
+ * human reads before approving a payout. The payload therefore states how many
+ * campaigns were withheld, and the client renders it.
+ */
+describe("GET /api/dashboard — hiddenCampaignCount discloses what the scope withheld", () => {
+  it("counts the campaigns withheld from the totals under View-as", async () => {
+    const body = await (await GET(req())).json();
+
+    // M owns four campaigns and the bound org controls exactly one (campA).
+    // campB (another org), campDangling (unresolvable master) and campPersonal
+    // (personal rows are admitted only under a COMMUNITY-typed bound org, and
+    // this harness's default org row carries no orgType, so brand rules apply)
+    // are all withheld — and the payload SAYS SO instead of just shrinking.
+    expect(body.hiddenCampaignCount).toBe(3);
+  });
+
+  it("shrinks as the bound org controls more: a COMMUNITY scope also admits the personal campaign", async () => {
+    // Same four campaigns, one more admitted, so one fewer disclosed. This
+    // pins that the number tracks the ACTUAL scope rather than a constant.
+    mocks.prisma.user.findUnique.mockImplementation(
+      (args: { select?: Record<string, unknown> }) =>
+        Promise.resolve(
+          args?.select && "orgType" in args.select
+            ? { orgType: "COMMUNITY" }
+            : {
+                plan: "FREE",
+                adminRole: null,
+                dashboardRefreshCount: 0,
+                dashboardRefreshDate: null,
+              },
+        ),
+    );
+
+    const body = await (await GET(req())).json();
+
+    expect(body.hiddenCampaignCount).toBe(2);
+  });
+
+  it("is 0 for a normal self-session — nothing is withheld, so nothing is claimed", async () => {
+    mocks.resolveActingUserId.mockResolvedValue({
+      actingUserId: MEMBER,
+      sessionUserId: MEMBER,
+      scopeOrgId: null,
+      impersonating: false,
+      error: null,
+    });
+
+    const body = await (await GET(req())).json();
+
+    expect(body.hiddenCampaignCount).toBe(0);
+  });
+});
+
+/**
+ * The scope's campaignless answer must reach the client, because the two scopes
+ * withhold DIFFERENT things and the disclosure has to name the right one
+ * (owner, 2026-08-24: *"For BrandView they can only see the brand metrics of
+ * the creator but for a community they should be able to see everything"*).
+ * `hiddenCampaignCount` alone cannot carry it: a brand also hides the creator's
+ * CAMPAIGNLESS posts, which belong to no campaign and so are counted nowhere.
+ */
+describe("GET /api/dashboard — scopeAdmitsPersonalRows tells the client WHICH scope it is in", () => {
+  it("is false under a BRAND-typed bound org", async () => {
+    const body = await (await GET(req())).json();
+
+    // The harness's default org row carries no orgType, so brand rules apply.
+    expect(body.scopeAdmitsPersonalRows).toBe(false);
+  });
+
+  it("is true under a COMMUNITY-typed bound org", async () => {
+    mocks.prisma.user.findUnique.mockImplementation(
+      (args: { select?: Record<string, unknown> }) =>
+        Promise.resolve(
+          args?.select && "orgType" in args.select
+            ? { orgType: "COMMUNITY" }
+            : {
+                plan: "FREE",
+                adminRole: null,
+                dashboardRefreshCount: 0,
+                dashboardRefreshDate: null,
+              },
+        ),
+    );
+
+    const body = await (await GET(req())).json();
+
+    expect(body.scopeAdmitsPersonalRows).toBe(true);
+  });
+
+  it("is absent for a normal self-session — no scope, so no claim either way", async () => {
+    mocks.resolveActingUserId.mockResolvedValue({
+      actingUserId: MEMBER,
+      sessionUserId: MEMBER,
+      scopeOrgId: null,
+      impersonating: false,
+      error: null,
+    });
+
+    const body = await (await GET(req())).json();
+
+    expect(body.scopeAdmitsPersonalRows).toBeUndefined();
+  });
+});

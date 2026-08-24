@@ -15,6 +15,7 @@
  *   6. Verify default scheduledAt + creativePhase application.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { plannableCampaignWhere } from "@/lib/campaigns/creator-scope";
 import { NextRequest } from "next/server";
 
 // ─── Mocks ──────────────────────────────────────────────────────────────────
@@ -152,12 +153,14 @@ describe("POST /api/posts/draft — campaign ownership", () => {
 
     const res = await POST(makeRequest({ campaignId: "stolen-cmp" }));
     expect(res.status).toBe(404);
-    // Verify the ownership query was scoped to the session user AND excludes
-    // archived campaigns (archivedAt: null) — a draft can't target an archived
-    // (downgrade-dropped) campaign.
+    // Verify the ownership query asks the SHARED admission rule — the same
+    // `plannableCampaignWhere` GET /api/campaigns builds the creator's UGC
+    // Deal picker from — rather than a filter spelled out here. Written
+    // against the helper, not a literal, so the door and the picker cannot
+    // drift apart again without this failing.
     expect(campaignFindFirstMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "stolen-cmp", userId: "user-1", archivedAt: null },
+        where: { id: "stolen-cmp", ...plannableCampaignWhere("user-1") },
       }),
     );
     expect(scheduledPostCreateMock).not.toHaveBeenCalled();

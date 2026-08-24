@@ -24,6 +24,11 @@ import { prisma } from "@/lib/prisma";
 import { requireEditor } from "@/lib/editor/auth";
 import { resolveEditingState } from "@/components/creator-editing/editing-queue-format";
 import type { EditingJobRow } from "@/lib/editing/jobs-list";
+import {
+  VIEWER_POST_SELECT,
+  projectViewerPost,
+  type ProjectableScheduledPost,
+} from "@/lib/planner/viewer-projection";
 
 /** Same cap and same reasoning as the creator route: one honest fetch. */
 const MAX_ROWS = 200;
@@ -49,6 +54,10 @@ export async function GET() {
     orderBy: { scheduledAt: "desc" },
     take: MAX_ROWS,
     select: {
+      // The money-free read-only detail projection, so a click on the card can
+      // open `ReadOnlyPostDetail` without a second round trip for a row this
+      // query already read. The SAME projection the editor's board uses.
+      ...VIEWER_POST_SELECT,
       id: true,
       description: true,
       scheduledAt: true,
@@ -101,9 +110,11 @@ export async function GET() {
       editClaimDueAt: p.editClaimDueAt?.toISOString() ?? null,
       editDeliveryDueAt: p.editDeliveryDueAt?.toISOString() ?? null,
       paused: p.editBreaks.length > 0,
-      // The editor's job opens on the client's board, which is where their
-      // Start / Pause / Finish controls already live. No new detail surface.
+      // The chevron still goes to the client's whole board. The CARD opens the
+      // job's own detail, which is the thing the board does not show.
       href: `/editor/${p.user.id}`,
+      // Editors download the raw file to cut it, so the video URL is theirs.
+      detail: projectViewerPost(p as unknown as ProjectableScheduledPost, true),
     });
   }
 

@@ -27,11 +27,23 @@ const store = vi.hoisted(() => ({
   /** Set to a ref that should blow up mid-transaction. */
   failOnRef: null as string | null,
   remaining: null as number | null,
-  campaign: { id: "camp-1", userId: "u1", brandId: null } as Record<
-    string,
-    unknown
-  > | null,
+  /**
+   * The creator's campaign rows, filtered by the REAL admission where clause
+   * below — so this suite exercises `plannableCampaignWhere` rather than
+   * asserting against a stub that always says yes.
+   */
+  campaigns: [] as Array<{
+    id: string;
+    userId: string;
+    brandId: string | null;
+    isMaster: boolean;
+    archivedAt: Date | null;
+  }>,
 }));
+
+const DEFAULT_CAMPAIGNS = [
+  { id: "camp-1", userId: "u1", brandId: null, isMaster: false, archivedAt: null },
+];
 
 vi.mock("@/lib/session", () => ({
   requireSession: vi.fn(async () => ({ userId: "u1", error: null })),
@@ -40,10 +52,6 @@ vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: async () => ({ allowed: true }),
 }));
 vi.mock("@/lib/feature-flags", () => ({ PLANNER_OPTIMISTIC_DRAFTS: true }));
-vi.mock("@/lib/campaigns/creator-scope", () => ({
-  isOrgRootBrandCampaign: (c: { userId: string; brandId: string | null }) =>
-    c.brandId !== null && c.userId === c.brandId,
-}));
 vi.mock("@/lib/plan", () => ({
   remainingPostsToday: vi.fn(async () => store.remaining),
 }));
@@ -58,7 +66,32 @@ type Queued = () => { id: string };
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     campaign: {
-      findFirst: vi.fn(async () => store.campaign),
+      /**
+       * Applies the route's own `where` for real — `plannableCampaignWhere`
+       * ships `isMaster: false` and `archivedAt: null`, and a mock that ignored
+       * them would pass whether the door read the shared rule or not.
+       */
+      findMany: vi.fn(
+        async ({
+          where,
+        }: {
+          where: {
+            id: { in: string[] };
+            userId: string;
+            isMaster: boolean;
+            archivedAt: null | { not: null };
+          };
+        }) =>
+          store.campaigns.filter(
+            (c) =>
+              where.id.in.includes(c.id) &&
+              c.userId === where.userId &&
+              c.isMaster === where.isMaster &&
+              (where.archivedAt === null
+                ? c.archivedAt === null
+                : c.archivedAt !== null),
+          ),
+      ),
     },
     batchOperation: {
       findMany: vi.fn(
@@ -170,7 +203,7 @@ beforeEach(() => {
   store.claims = [];
   store.failOnRef = null;
   store.remaining = null;
-  store.campaign = { id: "camp-1", userId: "u1", brandId: null };
+  store.campaigns = [...DEFAULT_CAMPAIGNS];
   vi.clearAllMocks();
 });
 
@@ -227,10 +260,186 @@ describe("the batch is refused AS ONE THING", () => {
   });
 
   it("refuses the WHOLE batch when any campaign in play is not the creator's", async () => {
-    store.campaign = null;
     const res = await post(body(5, { campaignId: "someone-elses" }));
     expect(res.status).toBe(404);
     expect(store.posts).toHaveLength(0);
+  });
+});
+
+/**
+ * ── THE SEAM ────────────────────────────────────────────────────────────────
+ *
+ * A creator's UGC Deal picker is built from GET /api/campaigns' active list;
+ * this route is the door that accepts what they picked. Both now read ONE rule
+ * — `plannableCampaignWhere` + `isCreatorScopedCampaign` in
+ * lib/campaigns/creator-scope.ts. These tests fail the moment the two drift
+ * again in EITHER direction.
+ */
+describe("the door admits exactly what the picker offers", () => {
+  /**
+   * Every row the picker's query drops. Mirrors the `where` +
+   * `isCreatorScopedCampaign` post-filter in app/api/campaigns/route.ts GET,
+   * built from the SAME helper — so a row here is a row the creator can never
+   * choose, and the door must refuse it.
+   */
+  const NEVER_OFFERED = [
+    {
+      why: "a master template (admin-owned group template)",
+      row: {
+        id: "camp-x",
+        userId: "u1",
+        brandId: null,
+        isMaster: true,
+        archivedAt: null,
+      },
+    },
+    {
+      why: "an archived deal",
+      row: {
+        id: "camp-x",
+        userId: "u1",
+        brandId: null,
+        isMaster: false,
+        archivedAt: new Date("2026-01-01T00:00:00.000Z"),
+      },
+    },
+    {
+      why: "an org-root brand program row (userId === brandId)",
+      row: {
+        id: "camp-x",
+        userId: "u1",
+        brandId: "u1",
+        isMaster: false,
+        archivedAt: null,
+      },
+    },
+    {
+      why: "somebody else's deal",
+      row: {
+        id: "camp-x",
+        userId: "someone-else",
+        brandId: null,
+        isMaster: false,
+        archivedAt: null,
+      },
+    },
+  ];
+
+  for (const { why, row } of NEVER_OFFERED) {
+    it(`refuses ${why}, which the picker never offers`, async () => {
+      store.campaigns = [...DEFAULT_CAMPAIGNS, row];
+      const res = await post(body(3, { campaignId: "camp-x" }));
+      expect(res.status).toBe(404);
+      expect(store.posts).toHaveLength(0);
+      // The four reasons stay indistinguishable — no enumeration oracle.
+      const json = (await res.json()) as { error: string; reason: string };
+      expect(json.reason).toBe("CAMPAIGN_UNAVAILABLE");
+      expect(json.error).not.toContain("master");
+      expect(json.error).not.toContain("archiv");
+    });
+  }
+
+  it("accepts a replica deal (brandId set but not the creator's own id)", async () => {
+    store.campaigns = [
+      {
+        id: "camp-replica",
+        userId: "u1",
+        brandId: "other-brand",
+        isMaster: false,
+        archivedAt: null,
+      },
+    ];
+    const res = await post(body(3, { campaignId: "camp-replica" }));
+    expect(res.status).toBe(201);
+    expect(store.posts).toHaveLength(3);
+  });
+
+  it("a batch deal every row overrode is not in play and cannot refuse the batch", async () => {
+    const res = await post({
+      batchRunId: "run-1",
+      campaignId: "camp-dead",
+      items: [
+        {
+          ref: "a",
+          scheduledAt: "2026-09-01T09:00:00.000Z",
+          campaignId: "camp-1",
+        },
+        {
+          ref: "b",
+          scheduledAt: "2026-09-01T10:00:00.000Z",
+          campaignId: "camp-1",
+        },
+      ],
+    });
+    expect(res.status).toBe(201);
+    expect(store.posts).toHaveLength(2);
+  });
+});
+
+/**
+ * ── ONE BAD ROW MUST NOT MAKE A BATCH VANISH ────────────────────────────────
+ *
+ * The batch stays all-or-nothing on purpose. What must never happen again is
+ * the creator losing fifty rows to one bad deal with NO way to tell which row
+ * caused it.
+ */
+describe("a refused row is named, not swallowed", () => {
+  it("names the offending refs and ids, and says how many of how many", async () => {
+    const res = await post({
+      batchRunId: "run-1",
+      campaignId: "camp-1",
+      items: [
+        { ref: "good-1", scheduledAt: "2026-09-01T09:00:00.000Z" },
+        { ref: "good-2", scheduledAt: "2026-09-01T10:00:00.000Z" },
+        {
+          ref: "bad-1",
+          scheduledAt: "2026-09-01T11:00:00.000Z",
+          campaignId: "camp-dead",
+        },
+      ],
+    });
+    expect(res.status).toBe(404);
+    const json = (await res.json()) as {
+      error: string;
+      reason: string;
+      refusedCampaignIds: string[];
+      refusedRefs: string[];
+    };
+    expect(json.reason).toBe("CAMPAIGN_UNAVAILABLE");
+    // WHICH row.
+    expect(json.refusedRefs).toEqual(["bad-1"]);
+    expect(json.refusedCampaignIds).toEqual(["camp-dead"]);
+    // AND how many of how many, in the sentence the client shows verbatim.
+    expect(json.error).toContain("1 of 3");
+    // Still all-or-nothing: the two good rows were NOT committed.
+    expect(store.posts).toHaveLength(0);
+  });
+
+  it("reports EVERY dead deal, not just the first one it met", async () => {
+    const res = await post({
+      batchRunId: "run-1",
+      items: [
+        {
+          ref: "bad-1",
+          scheduledAt: "2026-09-01T09:00:00.000Z",
+          campaignId: "camp-dead-a",
+        },
+        {
+          ref: "bad-2",
+          scheduledAt: "2026-09-01T10:00:00.000Z",
+          campaignId: "camp-dead-b",
+        },
+      ],
+    });
+    const json = (await res.json()) as {
+      refusedCampaignIds: string[];
+      refusedRefs: string[];
+    };
+    expect(json.refusedCampaignIds.sort()).toEqual([
+      "camp-dead-a",
+      "camp-dead-b",
+    ]);
+    expect(json.refusedRefs.sort()).toEqual(["bad-1", "bad-2"]);
   });
 });
 

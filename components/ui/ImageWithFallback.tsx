@@ -54,6 +54,26 @@ export function ImageWithFallback({
       loading={loading}
       className={className}
       onError={() => setFailed(true)}
+      // THE onError PROP ALONE IS NOT ENOUGH ON A SERVER-RENDERED IMAGE.
+      // The browser starts fetching `src` the moment it parses the SSR'd HTML,
+      // which is BEFORE React hydrates and attaches this handler. If the
+      // request fails in that window the native `error` event has already come
+      // and gone — nothing is listening, `failed` stays false, and the broken
+      // image (plus its alt text) paints permanently.
+      //
+      // Caught with a real browser on 2026-08-24: the same dead URL swapped to
+      // its fallback on one run and painted the glyph on the next, purely on
+      // whether the DNS failure beat hydration. That race is why this looked
+      // intermittent rather than broken.
+      //
+      // `complete` is true only for an image that has finished — loaded OR
+      // failed — and a failed one reports `naturalWidth === 0`. Checking both
+      // at mount recovers exactly the event we missed. (An empty `src` also
+      // reports complete, which is why the `!src` guard above comes first.)
+      // Same reasoning as components/inspiration/InspirationThumb.tsx.
+      ref={(el) => {
+        if (el?.complete && el.naturalWidth === 0) setFailed(true);
+      }}
     />
   );
 }

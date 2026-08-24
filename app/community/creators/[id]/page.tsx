@@ -53,6 +53,7 @@ import { useToast } from "@/lib/toast-context";
 import { useImpersonation } from "@/components/ImpersonationBanner";
 import { ProgressLogTimeline } from "@/components/org/ProgressLogTimeline";
 import { CreatorRemindersCard } from "@/components/org/CreatorRemindersCard";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 interface CreatorDetail {
   id: string;
@@ -304,18 +305,12 @@ export default function CommunityCreatorDetailPage({
       <GlassCard>
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-4">
-            {creator.image ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={creator.image}
-                alt=""
-                className="h-16 w-16 rounded-full object-cover border border-themed"
-              />
-            ) : (
-              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] border border-themed text-lg font-bold text-themed">
-                {initials(creator.name, creator.username)}
-              </div>
-            )}
+            <UserAvatar
+              image={creator.image}
+              fallback={initials(creator.name, creator.username)}
+              className="h-16 w-16 shrink-0 rounded-full border border-themed"
+              fallbackClassName="bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-lg text-themed"
+            />
             <div>
               <h1 className="text-heading-3 text-themed">
                 {creator.name ?? creator.username ?? "Unknown Member"}

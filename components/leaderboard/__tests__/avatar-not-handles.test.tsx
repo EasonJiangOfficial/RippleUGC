@@ -374,7 +374,15 @@ describe("leaderboard · no @handle list in the source (derived from the tree)",
     expect(src).not.toMatch(/@\{[^}]*username[^}]*\}/);
   });
 
-  it("BOTH views still render the avatar (image + initial fallback) in the source", () => {
+  // The `<img>` and the `[0].toUpperCase()` initial USED to be inline in both
+  // of these files. They moved (2026-08-24) into components/ui/UserAvatar.tsx,
+  // which is a STRENGTHENING of what this guard was protecting, not a retreat
+  // from it: the inline version handled "no image" and NOT "image that 404s",
+  // so a dead URL painted the browser's broken-image glyph. UserAvatar routes
+  // through ImageWithFallback and covers both. The assertion therefore pins the
+  // shared home rather than the raw tag — drifting BACK to an inline <img>
+  // here, which is what would reintroduce the glyph, still fails this.
+  it("BOTH views render the avatar through the shared UserAvatar (image + initial fallback)", () => {
     for (const relPath of [
       `${LEADERBOARD_DIR}/CreatorLeaderboard.tsx`,
       `${LEADERBOARD_DIR}/RankedCreatorRows.tsx`,
@@ -382,10 +390,12 @@ describe("leaderboard · no @handle list in the source (derived from the tree)",
       const src = stripComments(
         readFileSync(path.resolve(process.cwd(), relPath), "utf8"),
       );
-      expect(src).toMatch(/<img\b/);
+      expect(src).toMatch(/<UserAvatar\b/);
+      expect(src).toMatch(/from "@\/components\/ui\/UserAvatar"/);
       expect(src).toMatch(/\bentry\.image\b/);
-      expect(src).toMatch(/\[0\][^\n]*toUpperCase/);
       expect(src).toMatch(/rounded-full/);
+      // A raw <img> here is the drift that brings the glyph back.
+      expect(src).not.toMatch(/<img\b/);
     }
   });
 });

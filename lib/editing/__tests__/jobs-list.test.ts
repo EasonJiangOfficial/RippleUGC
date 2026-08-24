@@ -13,6 +13,8 @@ import {
   countNeedsViewer,
   durationLabel,
   jobProgress,
+  jobStepLabel,
+  showJobProgress,
   jobTint,
   liveStateLine,
   matchesFilter,
@@ -278,5 +280,32 @@ describe("tint and progress", () => {
     expect(jobProgress("DELIVERED")).toBe(3);
     expect(jobProgress("IN_USE")).toBe(4);
     expect(jobProgress("EDITOR_FINISHED")).toBe(4);
+  });
+
+  /**
+   * Owner, 2026-08-24: *"what does 4/4 done mean"*. It meant the badge, said
+   * again as a number, next to a line of clip counts it looked like it should
+   * agree with. A finished job gets no progress element at all now, and the
+   * live ones name the step instead of counting.
+   */
+  it("shows no progress once the round trip is over", () => {
+    expect(showJobProgress("IN_USE")).toBe(false);
+    expect(showJobProgress("EDITOR_FINISHED")).toBe(false);
+    expect(showJobProgress("READY_TO_SEND")).toBe(true);
+    expect(showJobProgress("AWAITING_EDITOR")).toBe(true);
+    expect(showJobProgress("EDITOR_WORKING")).toBe(true);
+    expect(showJobProgress("REVISING")).toBe(true);
+    expect(showJobProgress("DELIVERED")).toBe(true);
+  });
+
+  it("names the step the job is AT, never the one after it", () => {
+    expect(jobStepLabel("AWAITING_EDITOR")).toBe("Step 1 of 4: Sent");
+    expect(jobStepLabel("REVISING")).toBe("Step 1 of 4: Sent");
+    expect(jobStepLabel("EDITOR_WORKING")).toBe("Step 2 of 4: Editing");
+    expect(jobStepLabel("DELIVERED")).toBe("Step 3 of 4: Delivered");
+    expect(jobStepLabel("IN_USE")).toBe("Step 4 of 4: Accepted");
+    expect(jobStepLabel("READY_TO_SEND")).toBe(
+      "Not started. Step 1 of 4 is Sent",
+    );
   });
 });

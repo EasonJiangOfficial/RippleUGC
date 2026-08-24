@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
-import { scopeControlledCampaignIds } from "@/lib/community/session-scope";
+import { scopeRowAdmission } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { createNotification } from "@/lib/notification-service";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
@@ -44,16 +44,14 @@ export async function GET(
   // Impersonation scope (TENANT-BOUND): the comment thread exposes AUTHOR EMAILS,
   // so a leader "viewing as" M must never read comments on a post whose campaign
   // is owned by ANOTHER brand M belongs to. Admit iff the post's campaign is
-  // owned by the bound org (`scopeOrgId`); a post with no campaign is denied
-  // under impersonation (fail-closed). 404 hides existence, matching this route's
-  // not-found style. No-op / byte-identical when not impersonating.
+  // owned by the bound org (`scopeOrgId`). 404 hides existence, matching this
+  // route's not-found style. No-op / byte-identical when not impersonating.
   if (impersonating) {
-    if (
-      post.campaignId === null ||
-      !(await scopeControlledCampaignIds(scopeOrgId!, [post.campaignId])).has(
-        post.campaignId,
-      )
-    ) {
+    // Campaignless posts follow the SHARED rule (`scopeRowAdmission`): admitted
+    // under a COMMUNITY scope, denied under a BRAND one — the same answer the
+    // list surfaces give, so a post the leader can SEE listed never 404s here.
+    const admission = await scopeRowAdmission(scopeOrgId!, [post.campaignId]);
+    if (!admission.admits(post.campaignId)) {
       return NextResponse.json({ error: "Post not found" }, { status: 404 });
     }
   }

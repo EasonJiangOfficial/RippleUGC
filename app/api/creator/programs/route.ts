@@ -39,12 +39,20 @@
  * Auth via the SAME impersonation-aware resolver
  * (lib/community/acting-user.ts) the creator-todos summary route uses —
  * admin "Log in as" is handled transparently there (requireSession already
- * resolves to the act-as target). The one case this route refuses on its own:
- * a live read-only "View as" session (impersonating: true). That surface
- * shows a LEADER browsing as one of their members; the Sidebar's own
- * `impersonating` branch never mounts CreatorProgramNav for it, and this is
- * the server-side backstop — an empty list, never a DB read, so no program
- * membership data is ever served through that path.
+ * resolves to the act-as target).
+ *
+ * READ-ONLY "View as": this route used to return a hard-coded EMPTY list for a
+ * live preview, which is why a leader viewing one of their own members saw no
+ * community nav at all — the member's Creator Catalyst surface simply was not
+ * in the payload (owner, 2026-08-23: *"the impersonation should allow the org
+ * leader ... to see basically everything except for other organziations"*).
+ * It now runs the SAME query for the previewed member and then FENCES the
+ * result to `acting.scopeOrgId` — the ONE org the cookie is bound to and the
+ * live session proved it controls. So a leader of org A previewing member M
+ * sees M's rows for A and NEVER M's rows for org B, even though M holds them.
+ * The fence is applied to the RESULT of the union, so no branch of the union
+ * can escape it. `scopeOrgId` null while impersonating stays an empty list
+ * (fail closed).
  */
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -168,7 +176,9 @@ export async function GET() {
   const acting = await resolveActingUserId();
   if (acting.error) return acting.error;
 
-  if (acting.impersonating) {
+  // While previewing, act as the member but never leave the bound org.
+  const orgFence = acting.impersonating ? acting.scopeOrgId : null;
+  if (acting.impersonating && !orgFence) {
     return NextResponse.json({ programs: [] });
   }
 
@@ -216,8 +226,10 @@ export async function GET() {
     add(self, "OWNER");
   }
 
-  const programs = [...byId.values()].map(({ org, relations }) =>
-    toRow(org, [...relations]),
-  );
+  const programs = [...byId.values()]
+    // CROSS-ORG BOUNDARY. Non-preview sessions have no fence (they see their
+    // own orgs); a preview sees exactly one org and nothing else.
+    .filter(({ org }) => orgFence === null || org.id === orgFence)
+    .map(({ org, relations }) => toRow(org, [...relations]));
   return NextResponse.json({ programs });
 }

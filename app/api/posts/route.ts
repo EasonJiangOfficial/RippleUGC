@@ -8,7 +8,7 @@ import { Prisma } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
 import {
-  scopeControlledCampaignIds,
+  scopeRowAdmission,
   connectedAccountScopeWhere,
 } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
@@ -32,7 +32,10 @@ import { shouldScheduleWarmupAtCreation } from "@/lib/posts/warmup-gate";
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
 import { notifyApprovalRequest } from "@/lib/messaging";
-import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import {
+  isCreatorScopedCampaign,
+  plannableCampaignWhere,
+} from "@/lib/campaigns/creator-scope";
 import { syncReviewLinkForPostSafe } from "@/lib/review-link/auto-mint";
 import {
   buildReviewLinkSurface,
@@ -247,7 +250,7 @@ export async function POST(req: NextRequest) {
   } | null = null;
   if (campaignId) {
     postCampaign = await prisma.campaign.findFirst({
-      where: { id: campaignId, userId: userId!, archivedAt: null },
+      where: { id: campaignId, ...plannableCampaignWhere(userId!) },
       select: {
         id: true,
         // userId is loaded so the org-root guard below can compare it to
@@ -267,7 +270,7 @@ export async function POST(req: NextRequest) {
     // brandId (the org paying its own owner). Reject with the SAME 404 the
     // not-found/archived branch returns, so the org-root row is indistinguishable
     // from a non-existent one (no enumeration signal).
-    if (!postCampaign || isOrgRootBrandCampaign(postCampaign)) {
+    if (!postCampaign || !isCreatorScopedCampaign(postCampaign)) {
       return NextResponse.json(
         { error: "UGC Deal not found or is archived" },
         { status: 404 },
@@ -760,21 +763,18 @@ export async function GET(req: NextRequest) {
 
   // Impersonation scope (TENANT-BOUND): under "View as" only posts whose
   // CAMPAIGN is owned by the bound org (`scopeOrgId`) are visible — a leader
-  // viewing member M must never see M's other-brand posts. Posts with NO campaign
-  // linkage are denied under impersonation (fail-closed). No-op / byte-identical
-  // when not impersonating (a normal creator sees all their own posts).
-  const scopedCampaignIds = impersonating
-    ? await scopeControlledCampaignIds(
-        scopeOrgId!,
-        posts
-          .map((p) => p.campaignId)
-          .filter((c): c is string => c !== null),
-      )
+  // viewing member M must never see M's other-brand posts.
+  //
+  // Campaignless posts follow the SHARED rule (lib/community/session-scope.ts,
+  // `scopeRowAdmission`): admitted under a COMMUNITY scope, still denied under a
+  // BRAND one. This used to deny them unconditionally, which is what made an
+  // impersonated Analytics page read 164 posts where the creator's own read 367.
+  // No-op / byte-identical when not impersonating.
+  const admission = impersonating
+    ? await scopeRowAdmission(scopeOrgId!, posts.map((p) => p.campaignId))
     : null;
-  const scopedPosts = scopedCampaignIds
-    ? posts.filter(
-        (p) => p.campaignId !== null && scopedCampaignIds.has(p.campaignId),
-      )
+  const scopedPosts = admission
+    ? posts.filter((p) => admission.admits(p.campaignId))
     : posts;
 
   // Ultra viral-script P3 (creator surface) — join TrendingFormat name +

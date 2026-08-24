@@ -73,6 +73,7 @@ import { ProgressLogFreshnessChip } from "@/components/org/ProgressLogFreshnessC
 import type { OrgRosterCreator } from "@/lib/org/roster-row";
 import type { TrackerPhasePayload } from "@/lib/org/tracker";
 import { formatHandle } from "@/lib/platform-display";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 /** Which org's roster this is — drives ONLY the detail href and the noun. */
 export type OrgRosterKind = "brand" | "community";
@@ -499,18 +500,13 @@ function CreatorCard({
           led a brand table row (same badge, same canonical ordering). */}
       <div className="flex items-center gap-3">
         <CreatorRankBadge rank={c.rank} />
-        {c.image ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={c.image}
-            alt={c.name ?? "Member"}
-            className="h-11 w-11 shrink-0 rounded-full object-cover"
-          />
-        ) : (
-          <div className="surface-secondary flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-sm font-bold text-themed-muted">
-            {(c.name ?? subline ?? "?")[0]?.toUpperCase()}
-          </div>
-        )}
+        <UserAvatar
+          image={c.image}
+          name={c.name ?? subline}
+          alt={c.name ?? "Member"}
+          className="h-11 w-11 shrink-0 rounded-full"
+          fallbackClassName="text-sm"
+        />
         <div className="min-w-0">
           {/* A REAL link, so cmd-click / keyboard / open-in-new-tab all work.
               Blue is the app's link accent; emerald is reserved for MONEY. */}

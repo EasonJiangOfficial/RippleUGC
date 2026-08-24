@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Confetti } from "@/components/ui/Confetti";
 import { ConsistencyHeatmap } from "@/components/dashboard/ConsistencyHeatmap";
+import { HiddenCampaignDisclosure } from "@/components/dashboard/HiddenCampaignDisclosure";
 import { AnimatedNumber, formatCompactNumber } from "@/app/dashboard/animated-number";
 import { EngagementCard } from "@/app/dashboard/EngagementCard";
 import { SectionHeading } from "@/app/community/dashboard/charts/TrendsSection";
@@ -143,6 +144,21 @@ interface DashboardData {
    *  totalEarnings (which is video pay only). Optional so a cached/older
    *  payload degrades to "no retainer line" rather than NaN. */
   retainerPerCycle?: number;
+  /**
+   * Campaigns withheld from every figure on this page because ANOTHER
+   * organisation owns them — only ever non-zero in a read-only "View as"
+   * session. Disclosed to the viewer rather than silently subtracted: a tile
+   * reading "$850" that really means "$850 of $7,805, the rest is a campaign
+   * you may not see" is the number a human reads before approving a payout.
+   * Optional so an older/cached payload degrades to "no disclosure".
+   */
+  hiddenCampaignCount?: number;
+  /**
+   * Whether the bound org's scope admits the creator's campaignless / personal
+   * rows: true under a COMMUNITY "View as", false under a BRAND one, absent for
+   * a normal self-session. Decides WHICH shortfall the disclosure states.
+   */
+  scopeAdmitsPersonalRows?: boolean;
   instagramViews: number;
   tiktokViews: number;
   youtubeViews: number;
@@ -856,6 +872,14 @@ export default function DashboardPage() {
           isRangeLoading ? "opacity-60" : ""
         }`}
       >
+        {/* CROSS-ORG DISCLOSURE. Every tile below is narrowed to the campaigns
+            this session controls; say so instead of quietly reporting a
+            smaller number as if it were the whole truth (owner, 2026-08-24).
+            Self-hides when nothing is hidden. */}
+        <HiddenCampaignDisclosure
+          count={data.hiddenCampaignCount ?? 0}
+          admitsPersonal={data.scopeAdmitsPersonalRows}
+        />
         <div className="grid grid-cols-2 gap-px bg-[var(--glass-border)] sm:grid-cols-3 lg:grid-cols-6">
           {[
             { label: "Posted", value: data.totalPosted, icon: CheckCircle2 },
