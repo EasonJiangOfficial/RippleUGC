@@ -26,7 +26,7 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import { ScheduledPostsPagination } from "@/components/posts/ScheduledPostsPagination";
 import { useToast } from "@/lib/toast-context";
-import { formatViewCount } from "@/lib/format-views";
+import { formatViewCount, formatCompactCount } from "@/lib/format-views";
 import {
   emptySelection,
   selectPost,
@@ -391,11 +391,6 @@ const MATCHED_GROUPS_PAGE_SIZE = 5;
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
-function fmtCount(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return String(n);
-}
 
 function fmtPostedDate(iso: string): string | null {
   const d = new Date(iso);
@@ -2401,7 +2396,7 @@ function PostCard({
             <div className="flex items-center gap-2 text-[10px] text-themed/40">
               {post.viewCount > 0 && (
                 <span className="flex items-center gap-0.5">
-                  <Eye className="w-2.5 h-2.5" /> {fmtCount(post.viewCount)}
+                  <Eye className="w-2.5 h-2.5" /> {formatCompactCount(post.viewCount)}
                 </span>
               )}
             </div>

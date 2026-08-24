@@ -13,10 +13,7 @@ import axios from "axios";
 import { prisma } from "@/lib/prisma";
 import { highestTierReached } from "@/lib/milestones/select";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
-import {
-  resolveViewFreezeDays,
-  resolveViewFreezeDaysForAccount,
-} from "@/lib/view-freeze";
+import { resolveViewFreezeDays } from "@/lib/view-freeze";
 import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
 import {
   mirrorThumbnails,
@@ -364,84 +361,4 @@ export async function syncYouTubePosts(
 
   console.log(`[YT Sync] Complete: ${synced} synced, ${errors} errors`);
   return { synced, errors };
-}
-
-/**
- * Refresh view counts only for non-frozen YouTube posts. `viewFreezeDays` is
- * the caller's SITE-level window; campaign-over-site resolution applies
- * (lib/view-freeze.ts).
- */
-export async function refreshYouTubeViews(
-  connectedAccountId: string,
-  accessToken: string,
-  viewFreezeDays: number = DEFAULT_VIEW_FREEZE_DAYS,
-): Promise<number> {
-  const effectiveFreezeDays = await resolveViewFreezeDaysForAccount(
-    connectedAccountId,
-    viewFreezeDays,
-  );
-  const posts = await prisma.platformPost.findMany({
-    where: {
-      connectedAccountId,
-      platform: "YOUTUBE",
-      viewsFrozen: false,
-    },
-    select: { id: true, platformPostId: true, postedAt: true },
-  });
-
-  console.log(`[YT Refresh] Refreshing views for ${posts.length} posts`);
-
-  // Freeze posts that just crossed the freeze threshold
-  const toFreeze = posts.filter(
-    (p) => differenceInDays(new Date(), p.postedAt) > effectiveFreezeDays,
-  );
-  if (toFreeze.length > 0) {
-    await prisma.platformPost.updateMany({
-      where: { id: { in: toFreeze.map((p) => p.id) } },
-      data: { viewsFrozen: true },
-    });
-  }
-
-  const activePosts = posts.filter(
-    (p) => differenceInDays(new Date(), p.postedAt) <= effectiveFreezeDays,
-  );
-  if (activePosts.length === 0) return 0;
-
-  const activeIds = activePosts.map((p) => p.platformPostId);
-  const videos = await fetchVideoDetails(activeIds, accessToken);
-
-  const statsById = new Map<string, { viewCount: number; likeCount: number; commentCount: number }>();
-  for (const v of videos) {
-    statsById.set(v.id, {
-      viewCount: parseStatNumber(v.statistics?.viewCount),
-      likeCount: parseStatNumber(v.statistics?.likeCount),
-      commentCount: parseStatNumber(v.statistics?.commentCount),
-    });
-  }
-
-  let updated = 0;
-  for (const post of activePosts) {
-    const stats = statsById.get(post.platformPostId);
-    if (!stats) continue;
-    await prisma.platformPost.update({
-      where: { id: post.id },
-      data: {
-        viewCount: stats.viewCount,
-        likeCount: stats.likeCount,
-        commentCount: stats.commentCount,
-        // viewsSyncedAt: this IS a provider reading landing — stamp the
-        // freshness watermark or the row stays indistinguishable from one
-        // that was never read (and renders as an em dash, PR #1483).
-        viewsSyncedAt: new Date(),
-      },
-    });
-    await appendViewSnapshot(post.id, {
-      views: stats.viewCount,
-      likes: stats.likeCount,
-      comments: stats.commentCount,
-    });
-    updated++;
-  }
-
-  return updated;
 }

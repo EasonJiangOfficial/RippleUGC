@@ -1,7 +1,7 @@
 /**
  * Integration tests for lib/sync/youtube-sync.ts
  *
- * Tests the syncYouTubePosts and refreshYouTubeViews functions.
+ * Tests the syncYouTubePosts function.
  * All HTTP (axios) and Prisma calls are mocked so no network or DB access occurs.
  *
  * Covered:
@@ -48,7 +48,6 @@ import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import {
   syncYouTubePosts,
   syncYouTubeChannelStats,
-  refreshYouTubeViews,
 } from "@/lib/sync/youtube-sync";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
