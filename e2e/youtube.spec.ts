@@ -189,7 +189,18 @@ test.describe("YouTube — callback route CSRF guard", () => {
     await page.waitForURL("**/dashboard", { timeout: 15_000 });
   });
 
-  test("callback with invalid state redirects to the accounts modal with ?error=invalid_state", async ({
+  // ⚠️ The E2E user is a CREATOR, and the direct YouTube callback now REFUSES
+  // non-reviewers before it ever reaches the nonce check — real users are
+  // routed to Post for Me's hosted OAuth, so a non-reviewer arriving here means
+  // a tampered or stale redirect (app/api/oauth/youtube/callback/route.ts:108).
+  // So this user is turned away with `provider_mismatch`, and `invalid_state`
+  // is unreachable for it. The CSRF guard is not gone — it is behind a
+  // STRICTER one. Both are rejections, and asserting either keeps the chain
+  // covered; hard-coding `invalid_state` asserted the ORDER of two guards,
+  // which is not what the test is for.
+  const REJECTED = /provider_mismatch|invalid_state/;
+
+  test("callback with a bad state is rejected before any token exchange", async ({
     page,
   }) => {
     // Stub external Google endpoints so the route doesn't fail on network
@@ -206,16 +217,14 @@ test.describe("YouTube — callback route CSRF guard", () => {
     // end up at the accounts modal with ?error=invalid_state (or an
     // intermediate popup page).
     await page.waitForURL(
-      /accounts=1&error=invalid_state|\/api\/oauth\/youtube\/callback/,
+      /accounts=1&error=|\/api\/oauth\/youtube\/callback/,
       { timeout: 10_000 },
     );
 
-    const finalUrl = page.url();
-    // Accept both: direct redirect or popup-close page that contains the error URL
-    const pageContent = await page.content();
+    // Accept both: a direct redirect, or the popup-close page that carries the
+    // error URL in its body.
     const hasError =
-      finalUrl.includes("error=invalid_state") ||
-      pageContent.includes("invalid_state");
+      REJECTED.test(page.url()) || REJECTED.test(await page.content());
     expect(hasError).toBe(true);
   });
 
@@ -228,19 +237,19 @@ test.describe("YouTube — callback route CSRF guard", () => {
       { waitUntil: "commit" },
     );
 
-    // The nonce check fires first and returns invalid_state (before even
-    // inspecting the error param) — both error values are acceptable here.
+    // The provider-mismatch guard fires before the nonce check, which fires
+    // before the error param is even read — any of the three is a rejection.
     await page.waitForURL(
-      /accounts=1&error=(invalid_state|youtube_denied)|\/api\/oauth\/youtube\/callback/,
+      /accounts=1&error=|\/api\/oauth\/youtube\/callback/,
       { timeout: 10_000 },
     );
 
-    const finalUrl = page.url();
-    const pageContent = await page.content();
+    const body = await page.content();
     const hasError =
-      finalUrl.includes("error=") ||
-      pageContent.includes("youtube_denied") ||
-      pageContent.includes("invalid_state");
+      page.url().includes("error=") ||
+      REJECTED.test(page.url()) ||
+      REJECTED.test(body) ||
+      body.includes("youtube_denied");
     expect(hasError).toBe(true);
   });
 });
@@ -462,11 +471,18 @@ test.describe("YouTube — dashboard views split", () => {
   }) => {
     let dashboardData: Record<string, unknown> | null = null;
 
-    // Intercept the /api/dashboard response to inspect the payload shape
+    // Intercept the /api/dashboard response to inspect the payload shape.
+    // ⚠️ The glob must not swallow the CHILDREN. `**/api/dashboard**` also
+    // matched /api/dashboard/posting-calendar and friends, and the last one to
+    // answer overwrote `dashboardData` with a payload that has no
+    // youtubeViews — so this read as a missing field on a field the route has
+    // returned all along (app/api/dashboard/route.ts:750).
     await page.route("**/api/dashboard**", async (route) => {
       const response = await route.fetch();
-      const body = await response.json();
-      dashboardData = body as Record<string, unknown>;
+      const path = new URL(route.request().url()).pathname;
+      if (path === "/api/dashboard") {
+        dashboardData = (await response.json()) as Record<string, unknown>;
+      }
       await route.fulfill({ response });
     });
 

@@ -57,15 +57,23 @@ test.describe("Provider routing — OAuth start redirects", () => {
     await page.waitForURL("**/dashboard", { timeout: 15_000 });
     await navigateTo(page, "/posts/create?accounts=1");
 
-    const responsePromise = page.waitForResponse((r) =>
-      r.url().includes("/api/oauth/instagram"),
-    );
-    await page
-      .getByRole("button", { name: /Connect Instagram/ })
-      .click()
-      .catch(() => {});
+    // Two deliberate product changes: the per-platform "Connect Instagram"
+    // button is gone (one "Connect account" dropdown lists every platform),
+    // and OAuth opens in a POPUP behind a warm-up warning modal
+    // (lib/hooks/useConnectWithWarning.ts, launchOAuthWithPopupFallback). The
+    // old wait was on the MAIN page, which never issues the request.
+    await page.getByRole("button", { name: "Connect account", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Instagram" }).click();
 
-    const response = await responsePromise;
+    const [popup] = await Promise.all([
+      page.waitForEvent("popup"),
+      page.getByRole("button", { name: "I understand, continue" }).click(),
+    ]);
+
+    const response = await popup.waitForResponse(
+      (r) => r.url().includes("/api/oauth/instagram"),
+      { timeout: 20_000 },
+    );
     const status = response.status();
     const location = response.headers()["location"] ?? "";
     const body = await response.text().catch(() => "");
