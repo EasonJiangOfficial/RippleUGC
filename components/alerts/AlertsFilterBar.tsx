@@ -127,7 +127,7 @@ export function AlertsFilterBar({
   );
 
   return (
-    <div className="sticky top-0 z-10 -mx-1 rounded-xl border border-themed bg-[var(--surface-primary,rgba(0,0,0,0.02))] px-3 py-2 backdrop-blur surface-card">
+    <div className="sticky top-0 z-10 -mx-1 rounded-xl border border-themed px-3 py-2 surface-card">
       {/* ≥640px: inline controls */}
       <div className="hidden flex-wrap items-center gap-2 sm:flex">{controls}</div>
 

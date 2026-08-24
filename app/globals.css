@@ -1299,3 +1299,27 @@
       0 0 0 4px var(--color-primary);
   }
 }
+
+/* ── The focus halo must NEVER fade in ────────────────────────────────
+   The halo above is a box-shadow, so any control carrying Tailwind's
+   `transition-all` (119 call sites) animates it: the ring eases in over
+   200ms instead of appearing the instant focus lands. A keyboard user needs
+   the indicator AT the moment focus arrives, and the in-flight state is
+   genuinely indistinguishable from having no focus ring at all — two
+   separate agents have now read `box-shadow: rgba(0,0,0,0) 0 0 0 0` back
+   from a freshly focused control and reported a broken focus indicator.
+
+   So drop box-shadow (and anything else `all` swept up) from the transition
+   WHILE the element is focus-visible. Hover colour, background, opacity and
+   transform keep animating — this narrows the property list, it does not
+   remove the transition. On blur the element loses the rule and the ring
+   fades out, which is fine: nobody is waiting on it.
+
+   NOT inside `@layer base`: `.transition-all` is a Tailwind UTILITY and
+   would win the tie on source order. Unlayered and last in the file, this
+   rule wins. Keep it that way. */
+:where(:not(input, textarea, select, [contenteditable])):focus-visible {
+  transition-property: color, background-color, border-color,
+    text-decoration-color, fill, stroke, opacity, transform, filter,
+    backdrop-filter;
+}

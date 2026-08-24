@@ -16,19 +16,19 @@ import { render, screen } from "@testing-library/react";
 import { HiddenCampaignDisclosure } from "@/components/dashboard/HiddenCampaignDisclosure";
 
 describe("HiddenCampaignDisclosure", () => {
-  it("says how many campaigns another organisation owns", () => {
+  it("says how many UGC Deals another organisation owns", () => {
     render(<HiddenCampaignDisclosure count={2} />);
 
     const note = screen.getByTestId("hidden-campaign-disclosure");
-    expect(note).toHaveTextContent("2 campaigns owned by another organisation");
+    expect(note).toHaveTextContent("2 UGC Deals owned by another organisation");
     expect(note).toHaveTextContent("are excluded from these totals");
   });
 
-  it("reads naturally for a single hidden campaign", () => {
+  it("reads naturally for a single hidden UGC Deal", () => {
     render(<HiddenCampaignDisclosure count={1} />);
 
     const note = screen.getByTestId("hidden-campaign-disclosure");
-    expect(note).toHaveTextContent("1 campaign owned by another organisation");
+    expect(note).toHaveTextContent("1 UGC Deal owned by another organisation");
     expect(note).toHaveTextContent("is excluded from these totals");
   });
 
@@ -70,7 +70,7 @@ describe("HiddenCampaignDisclosure — BRAND scope", () => {
 
     const note = screen.getByTestId("hidden-campaign-disclosure");
     expect(note).toHaveTextContent(
-      "only this creator's posts in your organisation's campaigns",
+      "only this creator's posts in your organisation's UGC Deals",
     );
     expect(note).toHaveTextContent("Their personal posts");
     // At 0 it must not invent a cross-org count.
@@ -82,7 +82,7 @@ describe("HiddenCampaignDisclosure — BRAND scope", () => {
 
     const note = screen.getByTestId("hidden-campaign-disclosure");
     expect(note).toHaveTextContent(
-      "2 campaigns owned by another organisation are excluded too",
+      "2 UGC Deals owned by another organisation are excluded too",
     );
   });
 
@@ -90,7 +90,7 @@ describe("HiddenCampaignDisclosure — BRAND scope", () => {
     render(<HiddenCampaignDisclosure count={2} admitsPersonal={true} />);
 
     const note = screen.getByTestId("hidden-campaign-disclosure");
-    expect(note).toHaveTextContent("2 campaigns owned by another organisation");
+    expect(note).toHaveTextContent("2 UGC Deals owned by another organisation");
     // A community sees the creator's personal posts, so it must never claim
     // otherwise.
     expect(note).not.toHaveTextContent("Their personal posts");
