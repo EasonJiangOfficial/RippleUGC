@@ -203,54 +203,34 @@ test.describe("YouTube — callback route CSRF guard", () => {
   test("callback with a bad state is rejected before any token exchange", async ({
     page,
   }) => {
-    // Stub external Google endpoints so the route doesn't fail on network
-    await stubGoogleTokenExchange(page, "UC_INVALID_NONCE_TEST");
-
-    // Hit the callback with a fake code and a nonce that won't be in Redis
-    await page.goto(
+    // ⚠️ Ask the route, do not NAVIGATE to it. `popupCloseOrRedirect` answers
+    // with an HTML popup-closer whose inline script immediately sends the
+    // browser on to /posts/create?accounts=1 — and the accounts page reads the
+    // `error` param, toasts it and cleans the URL. So by the time
+    // `page.content()` could be read, both the body AND the query string that
+    // carried the reason are gone: the assertion was racing a redirect it
+    // could not win. `page.request` sees the real response.
+    const res = await page.request.get(
       "/api/oauth/youtube/callback?code=fake-code&state=totally-invalid-nonce",
-      { waitUntil: "commit" },
+      { maxRedirects: 0 },
     );
-
-    // The popupCloseOrRedirect helper either redirects the page or renders
-    // an HTML snippet that sets localStorage and redirects.  Either way we
-    // end up at the accounts modal with ?error=invalid_state (or an
-    // intermediate popup page).
-    await page.waitForURL(
-      /accounts=1&error=|\/api\/oauth\/youtube\/callback/,
-      { timeout: 10_000 },
-    );
-
-    // Accept both: a direct redirect, or the popup-close page that carries the
-    // error URL in its body.
-    const hasError =
-      REJECTED.test(page.url()) || REJECTED.test(await page.content());
-    expect(hasError).toBe(true);
+    expect(REJECTED.test(await res.text())).toBe(true);
   });
 
   test("callback with error param redirects to the accounts modal with ?error=youtube_denied", async ({
     page,
   }) => {
-    // Google denied — no code, error=access_denied
-    await page.goto(
+    // Google denied — no code, error=access_denied. Same reason as above for
+    // asking the route rather than navigating to it.
+    const res = await page.request.get(
       "/api/oauth/youtube/callback?error=access_denied&state=totally-invalid-nonce",
-      { waitUntil: "commit" },
+      { maxRedirects: 0 },
     );
 
     // The provider-mismatch guard fires before the nonce check, which fires
     // before the error param is even read — any of the three is a rejection.
-    await page.waitForURL(
-      /accounts=1&error=|\/api\/oauth\/youtube\/callback/,
-      { timeout: 10_000 },
-    );
-
-    const body = await page.content();
-    const hasError =
-      page.url().includes("error=") ||
-      REJECTED.test(page.url()) ||
-      REJECTED.test(body) ||
-      body.includes("youtube_denied");
-    expect(hasError).toBe(true);
+    const body = await res.text();
+    expect(REJECTED.test(body) || body.includes("youtube_denied")).toBe(true);
   });
 });
 
@@ -469,29 +449,20 @@ test.describe("YouTube — dashboard views split", () => {
   test("dashboard API response includes youtubeViews field", async ({
     page,
   }) => {
-    let dashboardData: Record<string, unknown> | null = null;
+    // Ask /api/dashboard directly. The old version intercepted it during a
+    // page load and read the captured payload straight after `navigateTo` —
+    // TWO ways to get a false negative, and both fired: `**/api/dashboard**`
+    // also matches the nine /api/dashboard/* children, so the last one to
+    // answer overwrote the capture; and the dashboard fans out ~19 requests,
+    // so the assertion ran before the one that mattered had answered. It read
+    // as a MISSING field on a field the route has returned all along
+    // (app/api/dashboard/route.ts:750).
+    const res = await page.request.get("/api/dashboard");
+    expect(res.ok()).toBeTruthy();
+    const dashboardData = (await res.json()) as Record<string, unknown>;
 
-    // Intercept the /api/dashboard response to inspect the payload shape.
-    // ⚠️ The glob must not swallow the CHILDREN. `**/api/dashboard**` also
-    // matched /api/dashboard/posting-calendar and friends, and the last one to
-    // answer overwrote `dashboardData` with a payload that has no
-    // youtubeViews — so this read as a missing field on a field the route has
-    // returned all along (app/api/dashboard/route.ts:750).
-    await page.route("**/api/dashboard**", async (route) => {
-      const response = await route.fetch();
-      const path = new URL(route.request().url()).pathname;
-      if (path === "/api/dashboard") {
-        dashboardData = (await response.json()) as Record<string, unknown>;
-      }
-      await route.fulfill({ response });
-    });
-
-    await navigateTo(page, "/dashboard");
-    await page.waitForLoadState("networkidle");
-
-    expect(dashboardData).not.toBeNull();
     // The API must return a youtubeViews field (may be 0 if no YT posts yet)
-    expect(typeof dashboardData!["youtubeViews"]).toBe("number");
+    expect(typeof dashboardData["youtubeViews"]).toBe("number");
   });
 
   test("Views by Platform section renders on dashboard", async ({ page }) => {
@@ -508,25 +479,23 @@ test.describe("YouTube — dashboard views split", () => {
     await expect(viewsSection.first()).toBeVisible({ timeout: 10_000 });
   });
 
-  test("YouTube row appears in Views by Platform when youtubeViews > 0", async ({
+  test("YouTube row appears in Views by platform when it has views", async ({
     page,
   }) => {
-    // Stub the dashboard API to inject a non-zero youtubeViews value.
-    // ⚠️ Only the EXACT /api/dashboard path. The glob also matches
-    // /api/dashboard/posting-calendar and its siblings, and rewriting those
-    // with the top-level payload broke every card that reads them.
-    await page.route("**/api/dashboard**", async (route) => {
+    // ⚠️ "Views by platform" is NOT fed by the top-level /api/dashboard
+    // payload any more. It is one of the three donuts in
+    // `app/dashboard/CreatorAnalyticsBands.tsx`, which fetches
+    // /api/dashboard/analytics-bands (see its header note). Injecting
+    // `youtubeViews` into /api/dashboard therefore could not reach this card
+    // at all — the old stub was aimed at the wrong endpoint.
+    await page.route("**/api/dashboard/analytics-bands**", async (route) => {
       const response = await route.fetch();
-      if (new URL(route.request().url()).pathname !== "/api/dashboard") {
-        await route.fulfill({ response });
-        return;
-      }
       const body = (await response.json()) as Record<string, unknown>;
-
-      // Inject fake YouTube views to trigger the conditional render
-      body.youtubeViews = 42000;
-      body.totalViews = (Number(body.totalViews ?? 0)) + 42000;
-
+      const content = (body.content ?? {}) as Record<string, unknown>;
+      content.platformViews = [
+        { platform: "YOUTUBE", views: 42000, videos: 3, pct: 100 },
+      ];
+      body.content = content;
       await route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -537,9 +506,14 @@ test.describe("YouTube — dashboard views split", () => {
     await navigateTo(page, "/dashboard");
     await page.waitForLoadState("networkidle");
 
-    // The YouTube row renders when youtubeViews > 0
-    await expect(page.getByText("YouTube").first()).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByText("42,000")).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByText("Views by platform")).toBeVisible({
+      timeout: 10_000,
+    });
+    // "42.0K", not "42,000" — the donut centre uses `fmtCompact`
+    // (components/leaderboard/format.ts:16), which is what every metric on
+    // this band renders through.
+    await expect(page.getByText("42.0K").first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText("YouTube").first()).toBeVisible();
   });
 });
 

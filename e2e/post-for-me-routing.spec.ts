@@ -55,24 +55,34 @@ test.describe("Provider routing — OAuth start redirects", () => {
   }) => {
     await login(page, TEST_USER_EMAIL, TEST_USER_PASSWORD);
     await page.waitForURL("**/dashboard", { timeout: 15_000 });
-    await navigateTo(page, "/posts/create?accounts=1");
+    // Ask the ROUTE directly, with the signed-in session's cookies.
+    //
+    // The old version drove the UI and waited for the request on the main
+    // page. It cannot work any more and it never needed to: the per-platform
+    // "Connect Instagram" button is gone (one "Connect account" dropdown lists
+    // every platform), and OAuth opens in a POPUP behind a warm-up warning
+    // modal (lib/hooks/useConnectWithWarning.ts,
+    // launchOAuthWithPopupFallback) — the popup navigates the instant it
+    // opens, so even a listener attached on IT races the response.
+    //
+    // What this test is actually about is a SERVER decision: which provider a
+    // non-admin is routed to. `page.request` carries the page's cookies, so
+    // this asks that question directly and deterministically, with no UI in
+    // the way. `maxRedirects: 0` keeps the 302 for inspection instead of
+    // following it out to a third party.
+    // There is an INTERSTITIAL first: a 200 "Confirm the Instagram account
+    // first" page warning that Post for Me may reuse whatever Instagram
+    // session the browser already has. Its continue link carries
+    // `?pfm_confirm_account=1`, and only THAT hop redirects to the provider.
+    // Assert the interstitial, then follow it — routing is decided on the
+    // second hop, so stopping at the first proves nothing.
+    const gate = await page.request.get("/api/oauth/instagram", { maxRedirects: 0 });
+    expect(gate.status()).toBe(200);
+    expect(await gate.text()).toContain("/api/oauth/instagram?pfm_confirm_account=1");
 
-    // Two deliberate product changes: the per-platform "Connect Instagram"
-    // button is gone (one "Connect account" dropdown lists every platform),
-    // and OAuth opens in a POPUP behind a warm-up warning modal
-    // (lib/hooks/useConnectWithWarning.ts, launchOAuthWithPopupFallback). The
-    // old wait was on the MAIN page, which never issues the request.
-    await page.getByRole("button", { name: "Connect account", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Instagram" }).click();
-
-    const [popup] = await Promise.all([
-      page.waitForEvent("popup"),
-      page.getByRole("button", { name: "I understand, continue" }).click(),
-    ]);
-
-    const response = await popup.waitForResponse(
-      (r) => r.url().includes("/api/oauth/instagram"),
-      { timeout: 20_000 },
+    const response = await page.request.get(
+      "/api/oauth/instagram?pfm_confirm_account=1",
+      { maxRedirects: 0 },
     );
     const status = response.status();
     const location = response.headers()["location"] ?? "";
