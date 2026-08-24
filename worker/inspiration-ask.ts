@@ -910,8 +910,40 @@ export async function executeProposeTool(
   let requestedCampaign: string | null = candidates[0] ?? null;
   let campaignId: string | null = null;
   if (candidates.length > 0) {
+    // ⛳ `isMaster: false` — THE FOURTH REPORT, AND THE FIRST ONE THAT WAS NOT
+    // ABOUT THE MATCHER.
+    //
+    // Read out of production on 2026-08-23: the owner holds a MASTER "Phrasly"
+    // (`cmr5dy6bd…`, an admin-owned group TEMPLATE) AND their own replica
+    // "Phrasly" (`cmpcvm2q…`). This query listed both, `matchAskCampaign`
+    // returned the whole same-named group, and `ids[0]` was whichever the
+    // database handed back first — the MASTER. The live proposal blob for the
+    // owner's own ask carried exactly that id. The rows were NOT deal-less;
+    // they carried a deal the planner deliberately never lists.
+    //
+    // `GET /api/campaigns` excludes masters (`isMaster: false`), and the
+    // planner builds BOTH its grouping map and its "UGC Deal" <select> options
+    // from that list — so a master id groups as "uncategorized"
+    // (lib/planner/grouping.ts#brandGroupKey) and renders a select whose value
+    // is not among its own options. lib/posts/ensure-daily-rows.ts states the
+    // same rule for the rows IT mints; this seam was the one write path that
+    // never applied it.
+    //
+    // ⚠️ THE ROUTE MUST KEEP SEEING MASTERS AND DOES. `resolveAskCampaign`
+    // (app/api/inspiration/ask/route.ts) narrows RETRIEVAL, where the master is
+    // the row the popular creators are actually attached to — copying this
+    // filter there would make the agent report no Phrasly data at all, which
+    // its docblock records as a worse failure already fixed once. Two callers,
+    // two different questions: "which corpus do I search" keeps the master,
+    // "which deal may I attach" cannot have it. The filter belongs here, at
+    // the one call site that ATTACHES.
+    //
+    // A creator whose only same-named row IS a master now resolves to nothing
+    // and the rows land deal-less — correct, because there is no deal of
+    // theirs the planner could show, and the tool's `note` tells the model to
+    // say so plainly instead of claiming a deal was set.
     const owned = await prisma.campaign.findMany({
-      where: { userId: ctx.userId, archivedAt: null },
+      where: { userId: ctx.userId, isMaster: false, archivedAt: null },
       select: { id: true, name: true },
     });
     for (const candidate of candidates) {
