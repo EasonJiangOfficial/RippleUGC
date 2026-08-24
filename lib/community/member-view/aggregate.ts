@@ -36,6 +36,7 @@ import { prisma } from "@/lib/prisma";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { aggregateMemberViewStats } from "@/lib/brand-view-stats";
+import { dedupePlatformPosts } from "@/lib/platform-post-identity";
 import type {
   MemberLeaderboardRow,
   MemberVideo,
@@ -140,6 +141,8 @@ export async function aggregateMemberLeaderboard(
       select: {
         id: true,
         platform: true,
+        // Cross-provider identity (lib/platform-post-identity.ts).
+        platformPostId: true,
         mediaUrl: true,
         caption: true,
         viewCount: true,
@@ -161,7 +164,10 @@ export async function aggregateMemberLeaderboard(
   const accByMember = new Map<string, MemberAccumulator>();
   for (const id of ids) accByMember.set(id, emptyAccumulator());
 
-  for (const p of posts) {
+  // Collapse the same real-world post fetched under two providers before the
+  // scan: engagement, cadence and the drill-down list all read one row as one
+  // video.
+  for (const p of dedupePlatformPosts(posts)) {
     const acc = accByMember.get(p.connectedAccount.userId);
     if (!acc) continue;
     const views = p.viewCount ?? 0;

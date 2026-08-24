@@ -21,6 +21,10 @@
  */
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import {
+  dedupePlatformPosts,
+  platformPostKey,
+} from "@/lib/platform-post-identity";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import { orgCanonicalAccountWhere } from "@/lib/brand/member-visibility";
 import type {
@@ -238,7 +242,7 @@ export async function aggregateContent(
         }
       : {};
 
-  const rows: ContentPostRow[] =
+  const rawRows: ContentPostRow[] =
     memberIds.length === 0
       ? []
       : (
@@ -271,6 +275,15 @@ export async function aggregateContent(
           })
         ).map(toContentPostRow);
 
+  // CROSS-PROVIDER DEDUPE, before anything counts. One social account
+  // connected through both Outstand and Post for Me syncs the same media
+  // twice and nothing above filters on provider, so the donut, the histogram
+  // and the video totals would each see one post as two.
+  // `rankDedupedVideos` already keyed on `post::<platformPostId>` and so was
+  // already immune; this gives the rest of the bundle the SAME answer rather
+  // than a second one. See lib/platform-post-identity.ts.
+  const rows = dedupePlatformPosts(rawRows);
+
   const { platformVideos, totalVideosDeduped } = buildPlatformVideos(rows);
 
   return {
@@ -299,9 +312,11 @@ function rankDedupedVideos(
 ): ContentPostRow[] {
   const bestByVideo = new Map<string, ContentPostRow>();
   for (const r of rows) {
+    // Un-unified posts key on the SHARED platform-post identity rather than a
+    // second hand-rolled one — same rule the rest of the bundle now uses.
     const key = r.unifiedVideoId
       ? `${r.creatorId}::${r.unifiedVideoId}`
-      : `post::${r.platformPostId}`;
+      : `post::${platformPostKey(r)}`;
     const prev = bestByVideo.get(key);
     if (!prev || r.viewCount > prev.viewCount) bestByVideo.set(key, r);
   }
@@ -688,7 +703,7 @@ export async function aggregateTopVideos(
         }
       : {};
 
-  const rows: ContentPostRow[] = (
+  const rawRows: ContentPostRow[] = (
     await prisma.platformPost.findMany({
       where: {
         connectedAccount: {
@@ -715,6 +730,10 @@ export async function aggregateTopVideos(
       orderBy: TOP_VIDEOS_ORDER_BY,
     })
   ).map(toContentPostRow);
+
+  // Same cross-provider dedupe as the initial bake above, so the paginated
+  // page and the baked grid keep reading the same row set.
+  const rows = dedupePlatformPosts(rawRows);
 
   const ranked = rankDedupedVideos(rows);
   // `recent` re-orders the SAME de-duped list (representative pick untouched);

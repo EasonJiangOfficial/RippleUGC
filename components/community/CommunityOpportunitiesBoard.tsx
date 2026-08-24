@@ -31,6 +31,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Modal } from "@/components/ui/Modal";
 import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
+import { toDateInputValue } from "@/lib/date-only";
 import { OpportunityFormModal } from "./OpportunityFormModal";
 import { OpportunityApplicationsPanel } from "./OpportunityApplicationsPanel";
 import {
@@ -40,7 +41,6 @@ import {
   fmtDeadline,
   isHttpUrl,
   leaderSlotsLabel,
-  toDateInputValue,
   type LeaderCounts,
   type LeaderListResponse,
   type LeaderOpp,

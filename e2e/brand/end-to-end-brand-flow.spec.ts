@@ -1,5 +1,15 @@
 import { test, expect, type Page } from "@playwright/test";
 import { loginAsBrand, loginAsCreator, CREATOR_EMAILS } from "../helpers/auth";
+import { openBrandCampaign } from "../helpers/brand-campaign";
+
+// ⚠️ NOT Sarah (CREATOR_EMAILS[0]). Each test here signs in twice for real —
+// once as the brand, once as a creator — and `lib/auth/credentials.ts` meters
+// `login:<email>` at ten per fifteen minutes PER EMAIL. Sarah is already the
+// default for every other creator spec, so putting these two on her as well
+// pushed her over the limit mid-run and the next spec to use her was handed
+// "Invalid email or password" with correct credentials. Any roster member
+// sees the same brand-set values, so a different one costs nothing.
+const HANDSHAKE_CREATOR = CREATOR_EMAILS[1];
 
 // ───────────────────────────────────────────────────────────────────────────
 // End-to-end brand → creator flow smoke tests.
@@ -29,28 +39,10 @@ async function logout(page: Page): Promise<void> {
   }
 }
 
-/**
- * Navigate a logged-in creator into the brand campaign detail page. Returns
- * true if the navigation succeeded, false if no brand campaign link was
- * visible (caller should `test.skip`).
- */
-async function openBrandCampaign(page: Page): Promise<boolean> {
-  await page.goto("/campaigns");
-  await page.waitForLoadState("domcontentloaded");
 
-  // Look for any campaign link. The seed gives each creator at least one
-  // brand-campaign row. If none appear, skip.
-  const campaignLink = page.locator('a[href*="/campaigns/"]').first();
-  const count = await campaignLink.count();
-  if (count === 0) return false;
-
-  await campaignLink.click();
-  await page.waitForURL(/\/campaigns\/[^/]+$/, { timeout: 10_000 });
-  return true;
-}
 
 test.describe("Brand → creator: payment settings", () => {
-  test("brand sets base pay → Sarah sees it on her campaign view", async ({
+  test("brand sets base pay → the creator sees it on her campaign view", async ({
     page,
   }) => {
     // ── Brand side: change Base Pay per Video to $50 ────────────────────
@@ -61,12 +53,16 @@ test.describe("Brand → creator: payment settings", () => {
       page.getByRole("heading", { name: "Payment Structure" }),
     ).toBeVisible({ timeout: 15_000 });
 
-    // The input sits directly under the "Base Pay per Video ($)" label.
-    const basePayLabel = page.getByText("Base Pay per Video ($)").first();
-    await expect(basePayLabel).toBeVisible();
-    const basePayInput = basePayLabel
-      .locator("xpath=following::input[@type='number']")
-      .first();
+    // ⚠️ The label reads "Base pay / video $" and the control carries the
+    // accessible name "Base pay per video". This walked from the literal
+    // string "Base Pay per Video ($)" — which the page has not rendered for
+    // some time — through an xpath `following::input`, so it failed on the
+    // label lookup and never reached the field. Select the input by its
+    // accessible name and the xpath walk goes away with it.
+    const basePayInput = page.getByRole("textbox", {
+      name: "Base pay per video",
+    });
+    await expect(basePayInput).toBeVisible({ timeout: 10_000 });
 
     await basePayInput.fill("50");
 
@@ -77,22 +73,21 @@ test.describe("Brand → creator: payment settings", () => {
     // Give the save toast time to surface (non-fatal if it doesn't appear).
     await page.waitForLoadState("networkidle");
 
-    // ── Logout and switch to Sarah ─────────────────────────────────────
+    // ── Logout and switch to the handshake creator ────────────────────
     await logout(page);
-    await loginAsCreator(page, CREATOR_EMAILS[0]);
+    await loginAsCreator(page, HANDSHAKE_CREATOR);
 
-    const opened = await openBrandCampaign(page);
-    test.skip(
-      !opened,
-      "No brand campaign visible for Sarah — brand membership may not be seeded",
-    );
+    await openBrandCampaign(page);
 
     // Revenue Tracking section should show the updated $50
     await expect(
       page.getByRole("heading", { name: "Revenue Tracking" }),
     ).toBeVisible({ timeout: 15_000 });
 
-    await expect(page.getByText(/Base pay per video/i).first()).toBeVisible();
+    // The Revenue Tracking card renders the term as "Base pay" (the "/ video"
+    // half is part of the VALUE: "$25.00 / video"). Matching the whole
+    // sentence found nothing.
+    await expect(page.getByText("Base pay", { exact: true }).first()).toBeVisible();
 
     // The displayed value is rendered as `$50` (or `$50.00`). Match the
     // dollar-prefixed 50 as a standalone visible element.
@@ -106,7 +101,7 @@ test.describe("Brand → creator: payment settings", () => {
 // on-site approval). Posts now publish without any approval gate.
 
 test.describe("Brand → creator: default hashtags", () => {
-  test("brand updates default hashtags → Sarah sees them on campaign", async ({
+  test("brand updates default hashtags → the creator sees them on campaign", async ({
     page,
   }) => {
     const hashtags = "#brandtest #ugctest";
@@ -135,15 +130,11 @@ test.describe("Brand → creator: default hashtags", () => {
       .click();
     await page.waitForLoadState("networkidle");
 
-    // ── Logout and switch to Sarah ─────────────────────────────────────
+    // ── Logout and switch to the handshake creator ────────────────────
     await logout(page);
-    await loginAsCreator(page, CREATOR_EMAILS[0]);
+    await loginAsCreator(page, HANDSHAKE_CREATOR);
 
-    const opened = await openBrandCampaign(page);
-    test.skip(
-      !opened,
-      "No brand campaign visible for Sarah — brand membership may not be seeded",
-    );
+    await openBrandCampaign(page);
 
     // The Default Hashtags card renders the raw string under the header.
     await expect(page.getByText("Default Hashtags").first()).toBeVisible({

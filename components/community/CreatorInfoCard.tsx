@@ -24,6 +24,7 @@
 import { useEffect, useState } from "react";
 import { IdCard, Sparkles, Check } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
+import { TimeField } from "@/components/ui/TimeField";
 import type { MemberOpsApiPrefix } from "@/components/community/member-ops-api";
 
 interface Info {
@@ -211,11 +212,11 @@ export function CreatorInfoCard({
                       </option>
                     ))}
                   </select>
-                  <input
-                    aria-label="Meeting time"
-                    type="time"
+                  <TimeField
+                    ariaLabel="Meeting time"
                     value={time}
-                    onChange={(e) => setTime(e.target.value)}
+                    onChange={setTime}
+                    placeholder="No set time"
                     className={inputCls}
                   />
                 </div>

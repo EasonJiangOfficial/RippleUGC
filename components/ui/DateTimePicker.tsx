@@ -22,7 +22,6 @@ import {
 } from "date-fns";
 import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
-import { useToast } from "@/lib/toast-context";
 import {
   buildCalendarGrid,
   isAfterDay,
@@ -50,6 +49,22 @@ interface DateTimePickerProps {
   readonly placeholder?: string;
   readonly size?: "default" | "sm";
   readonly dateOnly?: boolean;
+  /**
+   * Time-only mode: the calendar, the view tabs and the quick picks are all
+   * hidden, and the popover opens straight onto the hour/minute/AM-PM face.
+   *
+   * For a RECURRING wall-clock time that has no day attached — a VA shift
+   * start, an auto-post slot, a weekly meeting. Those five surfaces were the
+   * last native `<input type="time">` in the app, and a native time input
+   * draws the same browser-owned chrome the native calendar did: a
+   * `::-webkit-calendar-picker-indicator` glyph we do not draw, an OS-painted
+   * drop-down, a zero-padded `09:00 AM` we cannot restyle, and an empty state
+   * that reads `--:-- --` because the placeholder is the browser's, not ours.
+   *
+   * Callers should use `components/ui/TimeField.tsx`, which speaks plain
+   * `HH:MM` and anchors the date part for you, rather than this flag directly.
+   */
+  readonly timeOnly?: boolean;
   readonly allowPast?: boolean;
   /**
    * Minimum minutes ahead of "now" the user is allowed to schedule.
@@ -120,6 +135,16 @@ function to24Hour(hour12: number, period: "AM" | "PM"): number {
   return hour12 === 12 ? 12 : hour12 + 12;
 }
 
+/**
+ * The private day a time-only value hangs off. Any day works — TimeField only
+ * ever reads the `HH:MM` back out — but a FIXED one keeps the emitted string
+ * stable across a midnight boundary instead of silently changing under an open
+ * popover.
+ */
+function TIME_ONLY_ANCHOR(): Date {
+  return new Date(2000, 0, 1);
+}
+
 function clampDate(date: Date, min: Date | null): Date {
   if (!min) return date;
   return isBefore(date, min) ? min : date;
@@ -137,6 +162,7 @@ export function DateTimePicker({
   placeholder = "Select date & time",
   size = "default",
   dateOnly = false,
+  timeOnly = false,
   allowPast = false,
   minLeadMinutes = DEFAULT_MIN_LEAD_MINUTES,
   openOnHover = false,
@@ -145,9 +171,28 @@ export function DateTimePicker({
   triggerVariant = "input",
 }: DateTimePickerProps) {
   const minLeadMs = Math.max(0, minLeadMinutes) * 60 * 1000;
-  const toast = useToast();
   const [isOpen, setIsOpen] = useState(false);
-  const [view, setView] = useState<View>("calendar");
+  // The min-lead refusal is said INLINE, on the popover, rather than through
+  // the toast context. Two reasons, and the second is the one that mattered:
+  //
+  //  1. It is a validation message about the control you are looking at, and
+  //     the popover is where you are looking. `components/editing/
+  //     EditorJobsView.tsx` already chose this pattern for the same reason.
+  //  2. `useToast()` THROWS without a `ToastProvider` above it, and
+  //     `__tests__/no-native-date-inputs.guard.test.ts` now makes this picker
+  //     the ONLY legal date or time control in `app/`, `components/` and
+  //     `lib/`. A mandated control that hard-throws on a missing provider taxes
+  //     every consumer: converting one meeting-time input took ten of
+  //     CreatorInfoCard's tests down with "useToast must be used within a
+  //     ToastProvider" until a mock was added. Dropping the dependency ends
+  //     that class WITHOUT adding a toast export — 145 test files replace
+  //     `@/lib/toast-context` wholesale with `vi.mock`, so any new export is
+  //     `undefined` in all of them (tried and reverted once already).
+  //
+  // Nothing is lost: both call sites REFUSE the value independently, so the
+  // notification never carried information the refusal did not.
+  const [leadError, setLeadError] = useState<string | null>(null);
+  const [view, setView] = useState<View>(timeOnly ? "time" : "calendar");
   const [viewMonth, setViewMonth] = useState(() => {
     const parsed = parseDatetimeLocal(value);
     return parsed ?? new Date();
@@ -198,6 +243,7 @@ export function DateTimePicker({
   const closePicker = useCallback(() => {
     clearHoverTimer();
     pinnedRef.current = false;
+    setLeadError(null);
     setIsOpen(false);
   }, [clearHoverTimer]);
 
@@ -374,12 +420,12 @@ export function DateTimePicker({
   const prevOpen = useRef(false);
   useEffect(() => {
     if (isOpen && !prevOpen.current) {
-      setView("calendar");
+      setView(timeOnly ? "time" : "calendar");
       const parsed = parseDatetimeLocal(value);
       if (parsed) setViewMonth(parsed);
     }
     prevOpen.current = isOpen;
-  }, [isOpen, value]);
+  }, [isOpen, value, timeOnly]);
 
   /* ── Emit value ───────────────────────────────────────────────────────────── */
 
@@ -428,18 +474,22 @@ export function DateTimePicker({
 
   const applyTime = useCallback(
     (hour12: number, minute: number, period: "AM" | "PM") => {
-      if (!selectedDate) return;
+      // In time-only mode nobody ever picks a day, so an empty value would
+      // otherwise leave every control inert. Fall back to the wrapper's anchor
+      // day; TimeField throws the date part away again on the way out.
+      const base = selectedDate ?? (timeOnly ? TIME_ONLY_ANCHOR() : null);
+      if (!base) return;
       const hour24 = to24Hour(hour12, period);
       const newDate = new Date(
-        selectedDate.getFullYear(),
-        selectedDate.getMonth(),
-        selectedDate.getDate(),
+        base.getFullYear(),
+        base.getMonth(),
+        base.getDate(),
         hour24,
         minute
       );
       emitValue(newDate);
     },
-    [selectedDate, emitValue]
+    [selectedDate, emitValue, timeOnly]
   );
 
   const incrementHour = useCallback(() => {
@@ -512,7 +562,7 @@ export function DateTimePicker({
       setRawMinute(editMinute.toString().padStart(2, "0"));
       return;
     }
-    if (!allowPast && selectedDate) {
+    if (!allowPast && !timeOnly && selectedDate) {
       const hour24 = to24Hour(h, editPeriod);
       const candidate = new Date(
         selectedDate.getFullYear(),
@@ -522,17 +572,18 @@ export function DateTimePicker({
         m,
       );
       if (minLeadMs > 0 && candidate.getTime() < Date.now() + minLeadMs) {
-        toast.error(
+        setLeadError(
           `Posts must be scheduled at least ${minLeadMinutes} minutes from now.`,
         );
         return;
       }
     }
+    setLeadError(null);
     setEditHour(h);
     setEditMinute(m);
     applyTime(h, m, editPeriod);
     closePicker();
-  }, [rawHour, rawMinute, editHour, editMinute, editPeriod, applyTime, allowPast, selectedDate, toast, closePicker, minLeadMs, minLeadMinutes]);
+  }, [rawHour, rawMinute, editHour, editMinute, editPeriod, applyTime, allowPast, timeOnly, selectedDate, closePicker, minLeadMs, minLeadMinutes]);
 
   /* ── Quick picks ──────────────────────────────────────────────────────────── */
 
@@ -555,15 +606,16 @@ export function DateTimePicker({
   const handleQuickPick = useCallback(
     (date: Date) => {
       if (!allowPast && minLeadMs > 0 && date.getTime() < Date.now() + minLeadMs) {
-        toast.error(
+        setLeadError(
           `Posts must be scheduled at least ${minLeadMinutes} minutes from now.`,
         );
         return;
       }
+      setLeadError(null);
       emitValue(date);
       closePicker();
     },
-    [emitValue, allowPast, toast, minLeadMs, minLeadMinutes, closePicker]
+    [emitValue, allowPast, minLeadMs, minLeadMinutes, closePicker]
   );
 
   /* ── Calendar grid ────────────────────────────────────────────────────────── */
@@ -574,9 +626,10 @@ export function DateTimePicker({
 
   const displayText = useMemo(() => {
     if (!selectedDate) return "";
+    if (timeOnly) return format(selectedDate, "h:mm a");
     if (dateOnly) return format(selectedDate, "MMM d, yyyy");
     return format(selectedDate, "MMM d, yyyy") + " at " + format(selectedDate, "h:mm a");
-  }, [selectedDate, dateOnly]);
+  }, [selectedDate, dateOnly, timeOnly]);
 
   /* ── Render ────────────────────────────────────────────────────────────────── */
 
@@ -589,7 +642,13 @@ export function DateTimePicker({
             ref={popoverRef}
             id={popoverId}
             role="dialog"
-            aria-label={dateOnly ? "Choose a date" : "Choose a date and time"}
+            aria-label={
+              timeOnly
+                ? "Choose a time"
+                : dateOnly
+                  ? "Choose a date"
+                  : "Choose a date and time"
+            }
             // Focusable so a keyboard-opened popover can receive focus; the
             // portal renders at the end of <body>, so without this Tab would
             // skip straight past the calendar.
@@ -636,7 +695,7 @@ export function DateTimePicker({
           >
             <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-secondary)] shadow-[var(--shadow-overlay)] overflow-hidden">
               {/* View tabs */}
-              {!dateOnly && (
+              {!dateOnly && !timeOnly && (
               <div className="flex border-b border-[var(--border-hairline)]">
                 <button
                   type="button"
@@ -770,8 +829,9 @@ export function DateTimePicker({
                       exit={{ opacity: 0, x: 10 }}
                       transition={{ duration: 0.12 }}
                     >
-                      {/* Selected date label */}
-                      {selectedDate && (
+                      {/* Selected date label — never in time-only mode, where
+                          the date part is a private anchor, not a value. */}
+                      {selectedDate && !timeOnly && (
                         <div className="text-center mb-4">
                           <p className={cn("text-xs", "text-[var(--text-muted)]")}>
                             {format(selectedDate, "EEEE, MMMM d, yyyy")}
@@ -895,7 +955,7 @@ export function DateTimePicker({
                 </AnimatePresence>
 
                 {/* Quick picks */}
-                {!dateOnly && (
+                {!dateOnly && !timeOnly && (
                 <div className={cn("mt-3 pt-3 border-t", "border-[var(--border-hairline)]")}>
                   <p className={cn("text-[10px] font-medium uppercase tracking-wider mb-2", "text-[var(--text-faint)]")}>
                     Quick pick
@@ -922,6 +982,24 @@ export function DateTimePicker({
                     })}
                   </div>
                 </div>
+                )}
+
+                {/* The min-lead refusal, said where the refusal happened.
+                    `role="alert"` so it is announced, not just drawn — this is
+                    the only feedback for a rejected time. */}
+                {leadError && (
+                  <p
+                    role="alert"
+                    data-testid="datetime-lead-error"
+                    className={cn(
+                      "mt-3 rounded-lg px-2.5 py-2 text-xs",
+                      "bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)]",
+                      "text-[var(--color-danger)]",
+                      "border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)]",
+                    )}
+                  >
+                    {leadError}
+                  </p>
                 )}
               </div>
             </div>
@@ -977,7 +1055,11 @@ export function DateTimePicker({
       >
         {triggerContent ?? (
           <>
-            <Calendar className={cn("shrink-0", "text-[var(--text-muted)]", isSmall ? "w-3 h-3" : "w-4 h-4")} />
+            {timeOnly ? (
+              <Clock className={cn("shrink-0", "text-[var(--text-muted)]", isSmall ? "w-3 h-3" : "w-4 h-4")} />
+            ) : (
+              <Calendar className={cn("shrink-0", "text-[var(--text-muted)]", isSmall ? "w-3 h-3" : "w-4 h-4")} />
+            )}
             <span className="flex-1 truncate">
               {displayText || placeholder}
             </span>
