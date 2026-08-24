@@ -94,7 +94,6 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     platform: "YOUTUBE",
   });
 
-
   // Non-reviewers route through Post for Me's hosted OAuth. The interstitial
   // gate is hoisted out of the provider branch so the connect-start telemetry
   // below covers the DIRECT branch too (a reviewer connect is a start as much

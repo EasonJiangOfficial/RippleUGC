@@ -458,10 +458,12 @@ function AddToPlannerBody({
               </div>
             )}
 
-            <div className="flex flex-col items-start gap-1">
+            {/* Stretch the CTA to match the w-full UGC-deal select above. */}
+            <div className="flex flex-col gap-1">
               <Button
                 type="button"
                 variant="primary"
+                className="w-full justify-center"
                 onClick={() => void handleAdd()}
                 disabled={submitting || campaignsLoading || !selectedCampaign}
               >
