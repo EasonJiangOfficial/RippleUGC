@@ -11,8 +11,8 @@
  * real platform credential, so our `tokenExpiresAt` is null and meaningless
  * for those rows. `needsReauthAt` is the honest signal instead — stamped by
  * the publish path on a HARD credential failure (lib/posts/needs-reauth.ts)
- * and by the Outstand `account.token_expired` webhook
- * (lib/providers/outstand-reconcile.ts).
+ * (the Outstand `account.token_expired` webhook used to stamp it too, until
+ * the provider was retired and its code deleted on 2026-08-24).
  * Direct providers: a real `tokenExpiresAt` expiry, with a 24h grace window
  * for TikTok (one refresh cycle) so a transient gap doesn't alarm.
  *
@@ -32,7 +32,10 @@
  * publish perfectly well while the default points at Post for Me. Deleted
  * 2026-08-20; do not reintroduce a provider-mismatch predicate here.
  *
- * RETIRED PROVIDERS (2026-08-20). Outstand is no longer a publishing provider
+ * RETIRED PROVIDERS (2026-08-20). The list itself lives in
+ * lib/providers/types.ts (`isRetiredProvider`) because the duplicate-account
+ * repair in lib/accounts/retire-superseded.ts needs the same answer.
+ * Outstand is no longer a publishing provider
  * and its code is being removed. Ten live OUTSTAND rows across four creators
  * still exist, so those creators are told to reconnect BEFORE the removal
  * lands, rather than discovering it as a publish failure afterwards. A
@@ -48,13 +51,7 @@
  */
 import { addHours, isBefore } from "date-fns";
 import { holdsPlaceholderToken } from "@/lib/providers/placeholder-token";
-
-/**
- * Providers we have STOPPED publishing through. Every stored row against one
- * is dead regardless of what its timestamps say. Remove a name from here only
- * when the provider comes back, never to quieten the banner.
- */
-const RETIRED_PROVIDERS: readonly string[] = ["OUTSTAND"];
+import { isRetiredProvider } from "@/lib/providers/types";
 
 /** True when we have stopped publishing through this provider. */
 export function isRetiredProvider(provider: string): boolean {

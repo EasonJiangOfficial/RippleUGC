@@ -94,22 +94,6 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     platform: "YOUTUBE",
   });
 
-  // OUTSTAND owns its own hosted connect page, so it deliberately does NOT
-  // implement `buildAuthRedirectUrl` — calling it throws. Hand the creator to
-  // the Outstand start route instead, which mints the signed state cookie and
-  // redirects. Doing the swap HERE rather than in the UI means every existing
-  // "Connect" button keeps working unchanged, on every surface.
-  if (providerName === "OUTSTAND") {
-    const outstandStart = new URL("/api/oauth/outstand/start", req.url);
-    outstandStart.searchParams.set("network", "youtube");
-    // `campaignId` is the OWNERSHIP-VALIDATED value, never the raw param.
-    if (campaignId) outstandStart.searchParams.set("campaignId", campaignId);
-    const rawTransport = searchParams.get(OAUTH_TRANSPORT_PARAM);
-    if (rawTransport) {
-      outstandStart.searchParams.set(OAUTH_TRANSPORT_PARAM, rawTransport);
-    }
-    return NextResponse.redirect(outstandStart);
-  }
 
   // Non-reviewers route through Post for Me's hosted OAuth. The interstitial
   // gate is hoisted out of the provider branch so the connect-start telemetry

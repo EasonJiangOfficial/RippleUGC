@@ -88,22 +88,6 @@ export async function GET(req: NextRequest) {
     platform: "TIKTOK",
   });
 
-  // OUTSTAND owns its own hosted connect page, so it deliberately does NOT
-  // implement `buildAuthRedirectUrl` — calling it throws. Hand the creator to
-  // the Outstand start route instead, which mints the signed state cookie and
-  // redirects. Doing the swap HERE rather than in the UI means every existing
-  // "Connect" button keeps working unchanged, on every surface.
-  if (providerName === "OUTSTAND") {
-    const outstandStart = new URL("/api/oauth/outstand/start", req.url);
-    outstandStart.searchParams.set("network", "tiktok");
-    // `campaignId` is the OWNERSHIP-VALIDATED value, never the raw param.
-    if (campaignId) outstandStart.searchParams.set("campaignId", campaignId);
-    const rawTransport = searchParams.get(OAUTH_TRANSPORT_PARAM);
-    if (rawTransport) {
-      outstandStart.searchParams.set(OAUTH_TRANSPORT_PARAM, rawTransport);
-    }
-    return NextResponse.redirect(outstandStart);
-  }
 
   if (
     providerName === "POST_FOR_ME" &&
