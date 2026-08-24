@@ -42,6 +42,7 @@ import {
   MemberStatusPicker,
   type MemberStatusOption,
 } from "@/components/org/MemberStatusPicker";
+import { DateField } from "@/components/ui/DateField";
 import { ProgressLogFreshnessChip } from "@/components/org/ProgressLogFreshnessChip";
 import type { LatestProgressLogEntryPayload } from "@/lib/org/progress-log";
 import type {
@@ -433,14 +434,14 @@ function TrackerRow({
             {toDateInputValue(t.startDate) || "—"}
           </span>
         ) : (
-          <input
-            type="date"
-            aria-label={`Start date for ${displayName}`}
+          <DateField
+            ariaLabel={`Start date for ${displayName}`}
             value={toDateInputValue(t.startDate)}
-            onChange={(e) =>
-              onCommit(c.id, { startDate: e.target.value || null })
+            size="sm"
+            placeholder="Pick a date"
+            onChange={(startDate) =>
+              onCommit(c.id, { startDate: startDate || null })
             }
-            className="glass-input rounded-lg px-2 py-1 text-xs text-themed tabular-nums"
           />
         )}
       </td>
