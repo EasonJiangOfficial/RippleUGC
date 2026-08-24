@@ -36,6 +36,7 @@ import {
   type OrgRosterCreator,
   type OrgRosterDeal,
 } from "@/lib/org/roster-row";
+import { collapseLiveAccountCards } from "@/lib/accounts/collapse-live-cards";
 
 /**
  * The membership `include` for the roster read: the creator basics + the
@@ -123,6 +124,11 @@ export async function GET(_req: NextRequest) {
           platform: true,
           username: true,
           platformUserId: true,
+          // Credential fields so collapseLiveAccountCards can keep the
+          // usable row when Outstand + Post for Me share a handle.
+          provider: true,
+          tokenExpiresAt: true,
+          needsReauthAt: true,
         },
       }),
       // Per-creator views/videos from PlatformPost (the real metrics store),
@@ -162,14 +168,18 @@ export async function GET(_req: NextRequest) {
       getPublicProfileUrls(creatorIds),
     ]);
 
+  // Collapse duplicate live rows (same platform + handle) to the usable
+  // credential before resolving profile URLs or painting chips.
+  const uniqueAccounts = collapseLiveAccountCards(connectedAccounts);
+
   // Phase 2: resolve working profile URLs from the accounts fetched above
   // (consumes the accounts query's result — a SECOND phase, not the same
   // Promise.all). One batched permalink read, never per-account.
-  const profileUrlByAccount = await buildProfileUrlMap(connectedAccounts);
+  const profileUrlByAccount = await buildProfileUrlMap(uniqueAccounts);
 
   // Connected accounts → per-member handle chips.
   const accountsByCreator = new Map<string, OrgRosterAccount[]>();
-  for (const acc of connectedAccounts) {
+  for (const acc of uniqueAccounts) {
     const list = accountsByCreator.get(acc.userId) ?? [];
     list.push({
       platform: acc.platform,

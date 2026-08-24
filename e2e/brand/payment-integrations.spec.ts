@@ -18,25 +18,32 @@ test.describe("Payment integrations card", () => {
     await loginAsBrand(page);
   });
 
-  test("shows the Wise row with its connection status", async ({ page }) => {
+  test("shows the Wise row with its connection status, or the gated-off copy", async ({
+    page,
+  }) => {
     await page.goto("/brand/payments");
 
-    // Card heading
     await expect(
       page.getByRole("heading", { name: "Payment Integrations" }),
     ).toBeVisible({ timeout: 15_000 });
 
-    // Wise is the one provider a brand can actually connect today.
-    await expect(page.getByText("Wise", { exact: true }).first()).toBeVisible();
+    // Gate OFF (PaymentIntegrationsCard when `gate.wiseAllowed` is not true)
+    // renders "Automated payouts aren't enabled..." with no Wise row. The old
+    // assertion required the Wise row and then skipped Connect as
+    // "already connected" — a skip that blamed the fixture for a gated-off
+    // card. Assert whichever state the env actually renders.
+    const wiseRow = page.getByText("Wise", { exact: true }).first();
+    const gatedCopy = page.getByText(/Automated payouts aren't enabled/i);
+    await expect(wiseRow.or(gatedCopy).first()).toBeVisible({ timeout: 10_000 });
 
-    // In fresh test state it is "Not connected". If a previous run connected
-    // it, the row is still there — assert the status badge exists either way.
-    await expect(
-      page
-        .getByText("Not connected")
-        .or(page.getByText("Connected"))
-        .first(),
-    ).toBeVisible({ timeout: 10_000 });
+    if ((await wiseRow.count()) > 0) {
+      await expect(
+        page
+          .getByText("Not connected")
+          .or(page.getByText("Connected"))
+          .first(),
+      ).toBeVisible({ timeout: 10_000 });
+    }
   });
 
   test("Connect Wise opens the credential modal", async ({ page }) => {
@@ -46,22 +53,31 @@ test.describe("Payment integrations card", () => {
     ).toBeVisible({ timeout: 15_000 });
 
     const connectBtn = page.getByRole("button", { name: "Connect Wise" });
-    // Already connected in this test DB? Then there is no Connect button and
-    // there is nothing here to assert.
-    test.skip(
-      (await connectBtn.count()) === 0,
-      "Wise already connected in this test DB",
-    );
+    if ((await connectBtn.count()) > 0) {
+      await connectBtn.first().click();
 
-    await connectBtn.first().click();
+      await expect(
+        page.getByRole("heading", { name: /Connect Wise/i }),
+      ).toBeVisible({ timeout: 5_000 });
+
+      await page.getByRole("button", { name: "Cancel" }).click();
+      await expect(
+        page.getByRole("heading", { name: /Connect Wise/i }),
+      ).toBeHidden({ timeout: 5_000 });
+      return;
+    }
+
+    // No Connect button. Either the rail is gated off, or this DB already
+    // connected Wise. Both are real states — name them, don't blame the
+    // fixture for a missing button.
+    const disconnectBtn = page.getByRole("button", { name: "Disconnect" });
+    if ((await disconnectBtn.count()) > 0) {
+      test.skip(true, "Wise already connected in this test DB");
+      return;
+    }
 
     await expect(
-      page.getByRole("heading", { name: /Connect Wise/i }),
-    ).toBeVisible({ timeout: 5_000 });
-
-    await page.getByRole("button", { name: "Cancel" }).click();
-    await expect(
-      page.getByRole("heading", { name: /Connect Wise/i }),
-    ).toBeHidden({ timeout: 5_000 });
+      page.getByText(/Automated payouts aren't enabled/i),
+    ).toBeVisible();
   });
 });
