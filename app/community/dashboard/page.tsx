@@ -73,6 +73,7 @@ import { BrandTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
 import type { FetchTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
 import { LatestPostsSection } from "@/app/brand/dashboard/LatestPostsSection";
 import type { FetchLatestPosts } from "@/app/brand/dashboard/LatestPostsSection";
+import { headingSuffix } from "@/lib/org/heading";
 
 /** Full dashboard payload (the foundation shape; `hero` feeds the header). */
 interface DashboardData {
@@ -348,10 +349,13 @@ export default function CommunityDashboardPage() {
             Community analytics
           </p>
           <h1 className="text-heading-2 text-themed">
-            {data.communityName}{" "}
-            <span className="text-themed-muted">
-              community
-            </span>
+            {data.communityName}
+            {headingSuffix(data.communityName, "community") && (
+              <>
+                {" "}
+                <span className="text-themed-muted">community</span>
+              </>
+            )}
           </h1>
           <p className="mt-1.5 text-sm text-themed-muted">
             {data.hero.totalMembers} member
