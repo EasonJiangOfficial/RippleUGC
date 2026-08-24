@@ -10,18 +10,11 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 
-// The picker toasts on a min-lead rejection, a path time-only mode never
-// reaches — but the hook is unconditional, so the provider has to exist.
-vi.mock("@/lib/toast-context", () => ({
-  useToast: () => ({
-    success: vi.fn(),
-    error: vi.fn(),
-    warning: vi.fn(),
-    info: vi.fn(),
-    dismiss: vi.fn(),
-  }),
-}));
-
+// NO toast mock, deliberately. The picker used to call `useToast()`
+// unconditionally, which THROWS without a provider, so every test rendering a
+// date or time field had to carry the mock above. It now reports the min-lead
+// refusal inline instead, so this file renders the real thing with nothing
+// above it — which is the assertion.
 import { TimeField } from "@/components/ui/TimeField";
 
 describe("TimeField", () => {

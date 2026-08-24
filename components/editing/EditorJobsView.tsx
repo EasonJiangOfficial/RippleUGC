@@ -84,9 +84,18 @@ function RowActions({
   readonly onDone: () => void;
 }) {
   const [busy, setBusy] = useState<JobAction | null>(null);
-  // ⚠️ NOT a toast. The editor route group mounts `WorkspaceShell`, which has no
-  // `ToastProvider`, so `useToast()` throws here. The failure is said on the row
-  // it belongs to instead, which is also where the retry is.
+  // NOT a toast, on purpose: the failure is said on the row it belongs to,
+  // which is also where the retry is.
+  //
+  // ⚠️ The previous note here claimed `useToast()` THROWS in this route group
+  // because `WorkspaceShell` mounts no `ToastProvider`. That is wrong about the
+  // runtime and sent one ticket (14b5dffe) chasing a crash that cannot happen:
+  // `app/layout.tsx` is the app's ONLY root layout, and it wraps every route in
+  // `AppLayout`, whose two render branches BOTH return inside a
+  // `<ToastProvider>`. The editor group nests under it like every other group.
+  // WorkspaceShell does not mount its own provider; it does not need to.
+  // The inline choice stands on its own merits — keep it, just not for that
+  // reason.
   const [failed, setFailed] = useState<string | null>(null);
   const actions = jobActionsFor(row);
   if (actions.length === 0) return null;
