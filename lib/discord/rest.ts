@@ -109,6 +109,21 @@ function isGlobalRateLimit(body: unknown): boolean {
 }
 
 /**
+ * Discord's own sentence for a failure, when its error body carries one.
+ * `{ "message": "Maximum number of channels in category reached", "code": 30013 }`
+ * becomes `Maximum number of channels in category reached (code 30013)`.
+ * Anything else (an HTML error page, an empty body, a hostile shape) is `null`
+ * so the caller falls back to its own wording rather than echoing junk.
+ */
+export function discordErrorMessage(body: unknown): string | null {
+  if (typeof body !== "object" || body === null) return null;
+  const { message, code } = body as { message?: unknown; code?: unknown };
+  if (typeof message !== "string" || message.trim().length === 0) return null;
+  const suffix = typeof code === "number" ? ` (code ${code})` : "";
+  return `${message.trim().slice(0, 200)}${suffix}`;
+}
+
+/**
  * Map a caught transport error onto a {@link DiscordFailure}. Never rethrows,
  * never includes credentials (the transport already strips query strings and
  * the token never leaves the header).
@@ -137,9 +152,23 @@ export function classifyDiscordError(err: unknown): DiscordFailure {
       default:
         // A DEFINITE response from Discord with a real status code. Distinct
         // from the network-throw branch below, which has no status at all.
+        //
+        // ⚠️ AND IT MUST QUOTE DISCORD, NOT PARAPHRASE IT. "Discord is
+        // unreachable right now." is FALSE for every status that lands here:
+        // Discord answered. On 2026-08-24 two production rows sat parked on
+        // `unavailable: [HTTP 400] Discord is unreachable right now.` and the
+        // cause stayed unknowable, because the one sentence that said WHICH
+        // 400 ("Maximum number of channels in category reached") was in
+        // `err.body` and thrown away. #1467 added the status and got half way;
+        // this is the other half.
+        //
+        // Discord's error body is `{ message, code }` and carries no
+        // credentials (the token is only ever an Authorization header), so
+        // quoting it leaks nothing. Truncated because `formatLastError` writes
+        // this into a 500-char column.
         return {
           kind: "unavailable",
-          message: "Discord is unreachable right now.",
+          message: discordErrorMessage(err.body) ?? "Discord returned an error with no explanation.",
           status: err.status,
         };
     }
@@ -160,6 +189,13 @@ export interface DiscordGuildMember {
     readonly id?: string;
     readonly username?: string;
     readonly global_name?: string | null;
+    /**
+     * Discord sends this on every member whose account is an APPLICATION
+     * (a bot). It is absent, not `false`, on a human — so only `=== true`
+     * may be read as "this is a bot", and an absent flag means human.
+     * Provisioning skips bots on it; see `provisionMemberChannels`.
+     */
+    readonly bot?: boolean;
   };
   readonly nick?: string | null;
   readonly roles?: readonly string[];

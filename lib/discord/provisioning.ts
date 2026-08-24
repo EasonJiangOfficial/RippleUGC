@@ -500,6 +500,28 @@ export async function provisionMemberChannels(
     return { status: "skipped", reason: "member has no user id" };
   }
 
+  // ── 0. BOTS ARE NOT PEOPLE. Every application in the guild is returned by
+  //       the member list exactly like a human, so without this the sweep
+  //       opened a private support channel AND a private editing channel for
+  //       each one, and granted it the creator role.
+  //
+  //       Not a security problem (the channels are private and correctly
+  //       scoped) but a CAPACITY one: Discord caps a category at 50 channels,
+  //       and on 2026-08-24 that ceiling is what parked the last two members
+  //       of the tick on `unavailable: [HTTP 400]` — one of them after its
+  //       support channel had already been created. Two wasted slots per bot
+  //       come straight out of the budget real creators need.
+  //
+  //       ⚠️ BEFORE THE UPSERT, deliberately. Skipping later would still mint
+  //       a DiscordMemberProvision row per bot; skipping here means a bot
+  //       leaves no trace at all. And `=== true` is the only safe read —
+  //       Discord OMITS the flag on humans rather than sending `false`, so a
+  //       truthiness test on a garbled payload must fall to "human", which is
+  //       the direction that can only cost a channel, never deny one.
+  if (member.user?.bot === true) {
+    return { status: "skipped", reason: "member is a bot" };
+  }
+
   // ── 1. Atomic claim. The unique index on (guildId, discordUserId) is what
   //       makes this safe against a duplicate event or a second replica.
   const row = (await prisma.discordMemberProvision.upsert({

@@ -440,6 +440,40 @@ describe("IDEMPOTENCY — the property this whole model exists for", () => {
     expect(out.status).toBe("skipped");
     expect(restMock.createGuildChannel).not.toHaveBeenCalled();
   });
+
+  /**
+   * BOTS ARE NOT PEOPLE. Discord's member listing returns every application in
+   * the guild exactly like a human, and until 2026-08-24 the sweep provisioned
+   * them: two private channels and the creator role apiece. Harmless in
+   * isolation, expensive in aggregate — a category holds 50 channels, and that
+   * ceiling is what parked two real members on `[HTTP 400]`.
+   *
+   * The row assertion is the half that matters most: skipping AFTER the upsert
+   * would still leave a DiscordMemberProvision row per bot, which is the same
+   * bookkeeping junk one layer down.
+   */
+  it("provisions nothing at all for a bot, not even a row", async () => {
+    const out = await provisionMemberChannels(
+      configured(),
+      { user: { id: "900000000000000001", username: "MEE6", bot: true }, roles: [] },
+      NOW,
+    );
+    expect(out).toMatchObject({ status: "skipped", reason: "member is a bot" });
+    expect(restMock.createGuildChannel).not.toHaveBeenCalled();
+    expect(restMock.addGuildMemberRole).not.toHaveBeenCalled();
+    expect(store.rows).toHaveLength(0);
+  });
+
+  /**
+   * The other direction, and the reason the guard reads `=== true`: Discord
+   * OMITS `bot` on a human rather than sending `false`, so an absent flag must
+   * provision normally or every real creator loses their channels.
+   */
+  it("still provisions a human, whose payload carries no bot flag at all", async () => {
+    const out = await provisionMemberChannels(configured(), member(ALICE), NOW);
+    expect(out.status).toBe("created");
+    expect(restMock.createGuildChannel).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("failures are bounded, not retried forever", () => {
