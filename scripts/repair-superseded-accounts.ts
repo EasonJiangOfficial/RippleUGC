@@ -46,6 +46,7 @@ import {
   normalizeHandle,
   type SurvivingAccount,
 } from "@/lib/accounts/retire-superseded";
+import { isRetiredProvider } from "@/lib/providers/types";
 
 /** A live row as this script reads it. */
 export type CandidateRow = SurvivingAccount & { createdAt: Date };
@@ -83,7 +84,13 @@ export function groupDuplicateCandidates(
   for (const g of groups.values()) {
     if (g.length < 2) continue;
     if (new Set(g.map((r) => r.provider)).size < 2) continue;
-    out.push({ survivor: g[g.length - 1], rows: g });
+    // Newest wins, but never a row on a RETIRED provider — that row is dead by
+    // definition, and picking it would retire the creator's working account
+    // instead of the dead one. See the matching clause in
+    // `findSupersededAccounts`, which refuses the same survivor.
+    const eligible = g.filter((r) => !isRetiredProvider(r.provider));
+    if (eligible.length === 0) continue;
+    out.push({ survivor: eligible[eligible.length - 1], rows: g });
   }
   return out;
 }

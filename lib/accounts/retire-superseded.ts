@@ -73,6 +73,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { isRetiredProvider } from "@/lib/providers/types";
 
 /** Prisma client or an open interactive transaction — either works here. */
 type Db = Prisma.TransactionClient | typeof prisma;
@@ -132,6 +133,17 @@ export async function findSupersededAccounts(
 ): Promise<
   Array<{ id: string; username: string; provider: string; campaignId: string | null }>
 > {
+  // A row on a RETIRED provider can never be the survivor. This rule keeps
+  // the survivor and retires everything that matches it, so accepting a dead
+  // row here would soft-retire the creator's WORKING account — the exact
+  // inversion. Production 2026-08-24, INSTAGRAM @quadtradewayz: the OUTSTAND
+  // row (created 08-21) is newer than the POST_FOR_ME row (created 07-23) that
+  // holds 62 published posts and the campaign link, so every "newest wins"
+  // caller would have picked the dead one. Under-matching is the safe
+  // direction; a leftover duplicate card is cosmetic, retiring a live earning
+  // account is not.
+  if (isRetiredProvider(survivor.provider)) return [];
+
   const handle = normalizeHandle(survivor.username);
   // No handle, or a handle that is really the provider's own id (the
   // callback's `username || platformUserId` fallback) — no honest match

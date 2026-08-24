@@ -32,7 +32,10 @@
  * publish perfectly well while the default points at Post for Me. Deleted
  * 2026-08-20; do not reintroduce a provider-mismatch predicate here.
  *
- * RETIRED PROVIDERS (2026-08-20). Outstand is no longer a publishing provider
+ * RETIRED PROVIDERS (2026-08-20). The list itself lives in
+ * lib/providers/types.ts (`isRetiredProvider`) because the duplicate-account
+ * repair in lib/accounts/retire-superseded.ts needs the same answer.
+ * Outstand is no longer a publishing provider
  * and its code is being removed. Ten live OUTSTAND rows across four creators
  * still exist, so those creators are told to reconnect BEFORE the removal
  * lands, rather than discovering it as a publish failure afterwards. A
@@ -48,13 +51,7 @@
  */
 import { addHours, isBefore } from "date-fns";
 import { holdsPlaceholderToken } from "@/lib/providers/placeholder-token";
-
-/**
- * Providers we have STOPPED publishing through. Every stored row against one
- * is dead regardless of what its timestamps say. Remove a name from here only
- * when the provider comes back, never to quieten the banner.
- */
-const RETIRED_PROVIDERS: readonly string[] = ["OUTSTAND"];
+import { isRetiredProvider } from "@/lib/providers/types";
 
 export function isAccountTokenExpired(account: {
   provider: string;
@@ -62,7 +59,7 @@ export function isAccountTokenExpired(account: {
   tokenExpiresAt: Date | null;
   needsReauthAt: Date | null;
 }): boolean {
-  if (RETIRED_PROVIDERS.includes(account.provider)) return true;
+  if (isRetiredProvider(account.provider)) return true;
   if (holdsPlaceholderToken(account.provider))
     return account.needsReauthAt != null;
   if (!account.tokenExpiresAt) return false;

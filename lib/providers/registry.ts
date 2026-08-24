@@ -7,16 +7,22 @@
  *   - Everyone else (USER and ADMIN) → POST_FOR_ME.
  *
  * Override the active third-party provider with the env var
- * `NON_ADMIN_PROVIDER` — set it to "OUTSTAND" to route every NEW non-reviewer
- * connection through Outstand instead of Post for Me. Existing accounts keep
- * the provider stored on their row, so this is a forward-looking switch, not a
- * migration of live connections.
+ * `NON_ADMIN_PROVIDER`. Existing accounts keep the provider stored on their
+ * row, so this is a forward-looking switch, not a migration of live
+ * connections.
+ *
+ * OUTSTAND was accepted here until 2026-08-24, when the owner cancelled the
+ * subscription. It is deliberately NOT in the list any more: the env var is
+ * the one switch that could still point every new connection at a provider
+ * that answers HTTP 402 on every route, and an unknown value falls back to
+ * POST_FOR_ME rather than failing. Retired providers are listed in
+ * lib/providers/types.ts.
  */
 import type { Platform } from "@prisma/client";
 import { isReviewer } from "@/lib/feature-flags";
 import type { PostingProvider, ProviderName } from "./types";
 
-const VALID_NON_ADMIN_PROVIDERS: ProviderName[] = ["POST_FOR_ME", "OUTSTAND"];
+const VALID_NON_ADMIN_PROVIDERS: ProviderName[] = ["POST_FOR_ME"];
 
 export function resolveNonAdminProvider(): ProviderName {
   const env = process.env.NON_ADMIN_PROVIDER as ProviderName | undefined;
