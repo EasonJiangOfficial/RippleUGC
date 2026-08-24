@@ -13,7 +13,10 @@ import { requireNonEmptyString } from "@/lib/guards";
 import { toNumOrNull } from "@/lib/money";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { isSponsoredCampaignCard } from "@/lib/campaigns/sponsored-click";
-import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import {
+  isCreatorScopedCampaign,
+  plannableCampaignWhere,
+} from "@/lib/campaigns/creator-scope";
 import { reallyScheduledWhere } from "@/lib/posts/really-scheduled-where";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
@@ -56,10 +59,11 @@ export async function GET(req: NextRequest) {
     req.nextUrl.searchParams.get("excludeCommunities") === "1";
 
   const campaigns = await prisma.campaign.findMany({
-    // isMaster campaigns are admin-owned group TEMPLATES, never a creator's
-    // working campaign — exclude them so a master an admin creates doesn't
-    // leak into their own creator campaign list (owner report 2026-07-02).
-    where: { userId: userId!, isMaster: false, archivedAt: archived ? { not: null } : null },
+    // ⛳ THE AUTHORITATIVE ROW SET for "a deal a creator may plan against",
+    // shared verbatim with every write door (see `plannableCampaignWhere`). It
+    // drops isMaster rows — admin-owned group TEMPLATES, never a creator's
+    // working campaign (owner report 2026-07-02) — and archived rows.
+    where: plannableCampaignWhere(userId!, archived),
     orderBy: archived ? { archivedAt: "desc" } : { createdAt: "asc" },
     include: {
       connectedAccounts: {
@@ -134,9 +138,7 @@ export async function GET(req: NextRequest) {
   // Prisma `where` — because the discriminator compares two columns (userId vs
   // brandId), which a single findMany filter can't express; this list has no
   // pagination cap so post-filtering is exact.
-  const ownCreatorCampaigns = campaigns.filter(
-    (c) => !isOrgRootBrandCampaign(c),
-  );
+  const ownCreatorCampaigns = campaigns.filter(isCreatorScopedCampaign);
 
   // Impersonation scope (TENANT-BOUND): when a leader "views as" a member M who
   // also belongs to another brand B, M's OTHER-brand campaigns must NOT leak to

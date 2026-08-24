@@ -38,7 +38,10 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { PLANNER_OPTIMISTIC_DRAFTS } from "@/lib/feature-flags";
 import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
-import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import {
+  isCreatorScopedCampaign,
+  plannableCampaignWhere,
+} from "@/lib/campaigns/creator-scope";
 import { EDITOR_HOLD_PHASE } from "@/lib/posts/editor-hold";
 
 // ─── Schema ────────────────────────────────────────────────────────────────
@@ -124,7 +127,7 @@ export async function POST(req: NextRequest) {
     // soft-archived (downgrade-dropped) campaign.
     if (campaignId) {
       const campaign = await prisma.campaign.findFirst({
-        where: { id: campaignId, userId: userId!, archivedAt: null },
+        where: { id: campaignId, ...plannableCampaignWhere(userId!) },
         select: { id: true, userId: true, brandId: true },
       });
       // Dual-account F1: an `isCreatorEnabled` brand owner's session userId IS the
@@ -132,7 +135,7 @@ export async function POST(req: NextRequest) {
       // campaign (userId === brandId) — a creator draft must never be parked in
       // it (it is the create-path for a schedulable post). Reject with the SAME
       // 404 as not-found/archived (no enumeration signal). Mirrors POST /api/posts.
-      if (!campaign || isOrgRootBrandCampaign(campaign)) {
+      if (!campaign || !isCreatorScopedCampaign(campaign)) {
         return NextResponse.json(
           { error: "UGC Deal not found or is archived" },
           { status: 404 },
