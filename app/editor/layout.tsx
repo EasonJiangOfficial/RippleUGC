@@ -37,6 +37,7 @@ import { useSession } from "next-auth/react";
 import { usePathname, useRouter } from "next/navigation";
 import {
   LayoutDashboard,
+  ListChecks,
   UserCog,
   FolderOpen,
   Video,
@@ -66,6 +67,9 @@ const EDITOR_ONBOARDING = "/editor/onboarding";
 
 const EDITOR_NAV = [
   { name: "Dashboard", href: EDITOR_HOME, icon: LayoutDashboard },
+  // The editor's half of the shared editing jobs list (owner, 2026-08-23). It
+  // sits second because it is the work, and the dashboard is the report.
+  { name: "Jobs", href: "/editor/jobs", icon: ListChecks },
   // Org content the editor maintains for the org that employs them (owner
   // directive 2026-08-19) — the SAME library and builder the leader uses.
   { name: "Resources", href: "/editor/resources", icon: FolderOpen },
