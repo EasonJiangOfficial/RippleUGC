@@ -44,7 +44,7 @@ import {
   User,
 } from "lucide-react";
 import {
-  SettingsPair,
+  SettingsColumns,
   SettingsStack,
 } from "@/components/settings/SettingsLayout";
 import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
@@ -314,8 +314,19 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
 
   return (
     <SettingsStack>
-      {/* Rule 2 — two form peers. */}
-      <SettingsPair>
+      {/* Rule 2 — packed, not paired. Only TWO cards, so today this lays out
+          exactly like the old pair did: with two cards, "balanced columns" and
+          "one card per column" are the same split. It is a packing group
+          anyway so that a third card, or a Community Profile that grows,
+          rebalances instead of stretching or ending early.
+
+          MEASURED, so nobody repeats the experiment: the creator-alert card
+          (133.9px) was folded into this group to give column 2 something to
+          continue with, and it made things WORSE — column 2 became 616.7 to
+          column 1's 530.7, an 86px seam, where the two cards alone leave 63.9.
+          Folding a short card in only helps when the tall card DOMINATES, as
+          on the Brand facet (867 vs 467). Here it overshoots. */}
+      <SettingsColumns>
       {/* ── Community Profile ──────────────────────────────────────── */}
       <Card className="p-4">
         <SettingsCardHeader
@@ -610,7 +621,8 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
           </div>
         </div>
       </Card>
-      </SettingsPair>
+
+      </SettingsColumns>
 
       <SettingsStack data-testid="settings-copy-card-stack">
       {/* Discord (daily digest + alert routing) moved to the Alerts page,

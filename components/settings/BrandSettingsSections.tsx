@@ -53,8 +53,7 @@ import {
   Hash,
 } from "lucide-react";
 import {
-  SettingsPair,
-  SettingsShareRow,
+  SettingsColumns,
   SettingsStack,
 } from "@/components/settings/SettingsLayout";
 import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
@@ -421,9 +420,13 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
 
   return (
     <SettingsStack>
-      {/* Rule 2 — two form peers: both are a fixed stack of labelled fields
-          whose height is set by the markup, not by the org's data. */}
-      <SettingsPair>
+      {/* Rule 2 — ONE packing group: the two org forms AND the three short
+          preference cards. Split into a pair row plus a share row they were
+          two separate level starts, so each left its own ragged bottom.
+          Packed together the browser balances all five into two columns.
+          Payout cycle can grow a day picker and Post approval a radio group;
+          that just makes their own column taller, it cannot leave a hole. */}
+      <SettingsColumns>
       {/* ── Program Details ────────────────────────────────────────── */}
       <Card className="p-4">
         <SettingsCardHeader
@@ -624,7 +627,25 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
         </div>
       </Card>
 
+      {/* ── Payout Cycle ───────────────────────────────────────────── */}
+      {/* Manager-OK: PATCH /api/brand/campaign uses requireBrandSession (owner
+          OR manager) — no owner-only field gate. */}
+      <PayoutCycleCard />
+
+      {/* ── Post Approval (Auto Feedback) ──────────────────────────── */}
+      {/* Manager-OK: same /api/brand/campaign route as PayoutCycleCard. */}
+      <ApprovalModeCard />
+
+      {/* ── Required platforms ────────────────────────────────────── */}
+      <RequiredPlatformsCard />
+
       {/* ── Brand Colors ───────────────────────────────────────────── */}
+      {/* LAST in the group, and that is measured, not aesthetic. Program
+          Details is 867px — far the tallest card here — so with Brand Colors
+          next to it the browser filled column 1 to 1350 and column 2 to 925,
+          a 425px void that was the worst dead space on any facet. Splitting
+          the two tall cards across the columns gives 1124 and 1151, a 26px
+          one. Config first, branding last. */}
       <Card className="p-4">
         <SettingsCardHeader
           icon={Palette}
@@ -802,26 +823,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
           </div>
         </div>
       </Card>
-      </SettingsPair>
-
-      {/* Rule 3 — a share row, NOT a three-column grid. None of these three is
-          a guaranteed peer: Payout cycle grows a day picker on "Specific
-          days", and Post approval grows a destination radio group when the
-          toggle is on. A grid cell that empties out leaves a hole; a share row
-          just re-shares the width. */}
-      <SettingsShareRow>
-      {/* ── Payout Cycle ───────────────────────────────────────────── */}
-      {/* Manager-OK: PATCH /api/brand/campaign uses requireBrandSession (owner
-          OR manager) — no owner-only field gate. */}
-      <PayoutCycleCard />
-
-      {/* ── Post Approval (Auto Feedback) ──────────────────────────── */}
-      {/* Manager-OK: same /api/brand/campaign route as PayoutCycleCard. */}
-      <ApprovalModeCard />
-
-      {/* ── Required platforms ────────────────────────────────────── */}
-      <RequiredPlatformsCard />
-      </SettingsShareRow>
+      </SettingsColumns>
 
       <SettingsStack data-testid="settings-copy-card-stack">
       {/* Messaging Integrations (Discord / Slack) moved to the Alerts page,
