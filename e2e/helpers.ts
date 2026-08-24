@@ -184,3 +184,38 @@ export async function waitForPageReady(page: Page): Promise<void> {
   // Wait for the main loading spinner to disappear
   await page.waitForLoadState('networkidle');
 }
+
+// ─── Planner slideout ───────────────────────────────────────────────────────
+/**
+ * Open the post slideout from the Auto Poster's Planner tab.
+ *
+ * WHY THIS IS SHARED: the post form is no longer a page. The standalone manual
+ * upload form under /posts/create — "Manual Upload", "Video Asset", "Schedule
+ * Time", "Batch Upload from Drive Folder" — is gone; none of those strings
+ * exist in app/ or components/ any more. Everything it did now happens in
+ * `components/posts/PlannerSlideout`, reached by clicking a planner row.
+ * e2e/posts.spec.ts and e2e/post-planner.spec.ts both need that, and neither
+ * should own it.
+ *
+ * Returns `false` when the planner has no rows, so a caller can skip HONESTLY.
+ * The gate this replaces looked for a '7-day planner' legend that no longer
+ * renders, so it was always false — those tests had been silently skipping
+ * rather than passing, which is the worst of both.
+ */
+export async function openPlannerSlideout(page: Page): Promise<boolean> {
+  await navigateTo(page, '/posts/create?tab=planner');
+  await page.waitForLoadState('networkidle');
+
+  const planner = page.locator('[data-tutorial="post-planner"]');
+  await expect(planner).toBeVisible({ timeout: 15_000 });
+
+  const row = planner.getByText('New video').first();
+  if (!(await row.isVisible().catch(() => false))) return false;
+
+  await row.click();
+  // The caption field is the slideout's own — the planner behind it has none.
+  await expect(page.getByPlaceholder('Write an engaging caption...')).toBeVisible({
+    timeout: 10_000,
+  });
+  return true;
+}

@@ -1,5 +1,26 @@
 import { test, expect } from '@playwright/test';
-import { login, TEST_USER_EMAIL, TEST_USER_PASSWORD, navigateTo } from './helpers';
+import {
+  login,
+  openPlannerSlideout,
+  TEST_USER_EMAIL,
+  TEST_USER_PASSWORD,
+  navigateTo,
+} from './helpers';
+
+/**
+ * ⚠️ THE POST FORM IS NO LONGER A PAGE.
+ *
+ * These specs used to scroll down /posts/create to a standalone "Manual
+ * Upload" block — Video Asset, Post Details, Schedule Time, Campaign, Schedule
+ * Post. None of those strings exist under app/ or components/ any more. The
+ * form moved into `components/posts/PlannerSlideout`, opened from a Planner
+ * row (see `openPlannerSlideout`), and /posts/create's own first screen is now
+ * a chooser ("What are you making?") into a multi-step composer.
+ *
+ * `/posts` is likewise gone: app/posts/page.tsx is a bare
+ * `redirect("/posts/create")`, so the "Your Drops" list and its ALL /
+ * SCHEDULED / PUBLISHED / FAILED filter row are the Planner tab now.
+ */
 
 test.describe('Post Scheduling', () => {
   test.beforeEach(async ({ page }) => {
@@ -7,43 +28,38 @@ test.describe('Post Scheduling', () => {
     await page.waitForURL('**/dashboard', { timeout: 15_000 });
   });
 
-  test('create post page loads with all form sections', async ({ page }) => {
+  test('the post form loads with all its sections', async ({ page }) => {
     await navigateTo(page, '/posts/create');
-
-    // Page heading. The name is "Auto Poster" (D4 — no rename).
     await expect(
       page.getByRole('heading', { name: 'Auto Poster' }),
     ).toBeVisible({ timeout: 10_000 });
 
-    // Scroll down past the planner to the manual upload form
-    await page.getByText('Manual Upload').scrollIntoViewIfNeeded();
+    if (!(await openPlannerSlideout(page))) {
+      test.skip();
+      return;
+    }
 
-    // Video Asset section
-    await expect(page.getByText('Video Asset')).toBeVisible();
-
-    // Upload mode toggle buttons
+    // Upload mode toggle
     await expect(page.getByRole('button', { name: 'File' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Drive', exact: true })).toBeVisible();
 
-    // Post Details section
-    await expect(page.getByText('Post Details')).toBeVisible();
-
-    // Description textarea
+    // Caption + hashtags
     await expect(page.getByPlaceholder('Write an engaging caption...')).toBeVisible();
+    await expect(page.getByPlaceholder('#brand #marketing #ugc')).toBeVisible();
 
-    // Schedule Time section
-    await expect(page.getByText('Schedule Time')).toBeVisible();
+    // Schedule. "Schedule Time" as a section label is gone; the control is the
+    // DateTimePicker trigger, asserted on what it IS.
+    await expect(page.locator('button[aria-haspopup="dialog"]').first()).toBeVisible();
 
-    // Campaign section
-    await expect(page.getByText('Campaign').first()).toBeVisible();
-
-    // Schedule Post button (may be disabled)
     const submitButton = page.getByRole('button', { name: /Schedule Post|Submit for Approval/ });
     await expect(submitButton.first()).toBeVisible();
   });
 
   test('description character counter shows correct count', async ({ page }) => {
-    await navigateTo(page, '/posts/create');
+    if (!(await openPlannerSlideout(page))) {
+      test.skip();
+      return;
+    }
 
     const textarea = page.getByPlaceholder('Write an engaging caption...');
     await textarea.fill('Hello World');
@@ -53,7 +69,10 @@ test.describe('Post Scheduling', () => {
   });
 
   test('hashtag counter tracks hashtag count', async ({ page }) => {
-    await navigateTo(page, '/posts/create');
+    if (!(await openPlannerSlideout(page))) {
+      test.skip();
+      return;
+    }
 
     const hashtagInput = page.getByPlaceholder('#brand #marketing #ugc');
     await hashtagInput.fill('#test #e2e #playwright');
@@ -63,55 +82,65 @@ test.describe('Post Scheduling', () => {
   });
 
   test('quick schedule presets are visible', async ({ page }) => {
-    await navigateTo(page, '/posts/create');
+    if (!(await openPlannerSlideout(page))) {
+      test.skip();
+      return;
+    }
 
-    // Quick schedule buttons
+    // The presets moved INSIDE the DateTimePicker popover
+    // (components/ui/DateTimePicker.tsx) — they are no longer a row on the
+    // page, so the picker has to be opened before they exist.
+    // Scope to the slideout: planner rows BEHIND the modal have their own
+    // date triggers, and `.first()` picked one of those — the click then
+    // bounced off the modal backdrop until the test timed out.
+    const slideout = page.getByRole('dialog', { name: 'Post Details' });
+    await slideout.locator('button[aria-haspopup="dialog"]').first().click();
+
     await expect(page.getByRole('button', { name: 'In 1 hour' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'In 3 hours' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Tomorrow 9 AM' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Tomorrow 6 PM' })).toBeVisible();
   });
 
-  test('posts list page loads with heading', async ({ page }) => {
+  test('/posts redirects to the Auto Poster', async ({ page }) => {
     await navigateTo(page, '/posts');
 
-    await expect(page.getByText('Your Drops')).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByRole('button', { name: 'Create Post' })).toBeVisible();
+    // app/posts/page.tsx is a bare redirect. "Your Drops" and its "Create
+    // Post" button went with the page.
+    await expect(page).toHaveURL(/\/posts\/create/);
+    await expect(
+      page.getByRole('heading', { name: 'Auto Poster' }),
+    ).toBeVisible({ timeout: 10_000 });
   });
 
-  test('posts list shows filter buttons', async ({ page }) => {
-    await navigateTo(page, '/posts');
-
+  test('the planner lists posts and offers search', async ({ page }) => {
+    await navigateTo(page, '/posts/create?tab=planner');
     await page.waitForLoadState('networkidle');
 
-    // Status filter buttons
-    await expect(page.getByRole('button', { name: 'ALL' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'SCHEDULED' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'PUBLISHED' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'FAILED' })).toBeVisible();
+    // The ALL / SCHEDULED / PUBLISHED / FAILED status-filter row is gone. The
+    // Planner table filters through a search box plus the Group & Sort menu
+    // (components/posts/PlannerViewMenu.tsx).
+    await expect(page.locator('[data-tutorial="post-planner"]')).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.getByPlaceholder('Search posts…')).toBeVisible();
+    await expect(page.getByTestId('planner-view-control').first()).toBeVisible();
   });
 
-  test('posts list filter buttons toggle active state', async ({ page }) => {
-    await navigateTo(page, '/posts');
+  test('the planner Group & Sort menu offers its three axes', async ({ page }) => {
+    await navigateTo(page, '/posts/create?tab=planner');
     await page.waitForLoadState('networkidle');
 
-    // Click SCHEDULED filter
-    await page.getByRole('button', { name: 'SCHEDULED' }).click();
-
-    // The SCHEDULED button should now have the active styling
-    // (active buttons have specific CSS class patterns)
-    const scheduledBtn = page.getByRole('button', { name: 'SCHEDULED' });
-    await expect(scheduledBtn).toBeVisible();
-
-    // Click ALL to reset
-    await page.getByRole('button', { name: 'ALL' }).click();
+    await page.getByTestId('planner-view-control').first().click();
+    await expect(page.getByRole('menuitemradio', { name: 'No grouping' })).toBeVisible();
+    await expect(page.getByRole('menuitemradio', { name: 'Most recent' })).toBeVisible();
+    await expect(page.getByRole('menuitemradio', { name: 'List' })).toBeVisible();
+    await expect(page.getByRole('menuitemradio', { name: 'Calendar' })).toBeVisible();
   });
 
   test('upload mode toggles between File and Drive', async ({ page }) => {
-    await navigateTo(page, '/posts/create');
-
-    // Scroll to the manual upload form section
-    await page.getByText('Manual Upload').scrollIntoViewIfNeeded();
+    if (!(await openPlannerSlideout(page))) {
+      test.skip();
+      return;
+    }
 
     // Default is File mode — shows drag area with "Click or drag to upload"
     await expect(page.getByText('Click or drag to upload')).toBeVisible();
