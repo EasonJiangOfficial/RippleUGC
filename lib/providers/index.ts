@@ -7,8 +7,10 @@
  */
 import type { ConnectedAccount } from "@prisma/client";
 import { getProvider } from "./registry";
+import { assertProviderSupportsPlatform } from "./platform-support";
 import {
   isProviderName,
+  isRetiredProvider,
   type PostingProvider,
   type ProviderName,
   type PublishOptions,
@@ -19,6 +21,11 @@ import {
 
 export type { PostingProvider, ProviderName, PublishOptions, PublishResult, SyncOptions, SyncResult };
 export { getProvider, resolveProviderForNewConnection } from "./registry";
+export {
+  assignedProvider,
+  assertProviderSupportsPlatform,
+  providerSupportsPlatform,
+} from "./platform-support";
 
 function castProviderName(account: ConnectedAccount): ProviderName {
   // isProviderName lives in ./types next to the ProviderName union so a new
@@ -38,7 +45,17 @@ function castProviderName(account: ConnectedAccount): ProviderName {
 export async function getProviderForAccount(
   account: ConnectedAccount,
 ): Promise<PostingProvider> {
-  return getProvider(castProviderName(account));
+  const name = castProviderName(account);
+  // Retired providers (OUTSTAND) still throw their own reconnect error from
+  // getProvider. For live providers, refuse a platform the implementation
+  // cannot serve — otherwise FACEBOOK/TIKTOK rows on META_DIRECT only fail
+  // later inside syncPosts.
+  if (!isRetiredProvider(name)) {
+    assertProviderSupportsPlatform(name, account.platform, {
+      accountId: account.id,
+    });
+  }
+  return getProvider(name);
 }
 
 export async function publishForAccount(

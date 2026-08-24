@@ -116,14 +116,32 @@ describe("getProviderForAccount — provider resolution", () => {
   });
 
   it.each([
-    ["META_DIRECT", "META_DIRECT"],
-    ["TIKTOK_DIRECT", "TIKTOK_DIRECT"],
-    ["YOUTUBE_DIRECT", "YOUTUBE_DIRECT"],
-    ["POST_FOR_ME", "POST_FOR_ME"],
-  ] as const)("resolves %s to the matching concrete provider", async (provider, expected) => {
-    const p = await getProviderForAccount(makeAccount({ provider }));
-    expect(p.name).toBe(expected);
-  });
+    ["META_DIRECT", "INSTAGRAM", "META_DIRECT"],
+    ["TIKTOK_DIRECT", "TIKTOK", "TIKTOK_DIRECT"],
+    ["YOUTUBE_DIRECT", "YOUTUBE", "YOUTUBE_DIRECT"],
+    ["POST_FOR_ME", "FACEBOOK", "POST_FOR_ME"],
+  ] as const)(
+    "resolves %s + %s to %s",
+    async (provider, platform, expected) => {
+      const p = await getProviderForAccount(makeAccount({ provider, platform }));
+      expect(p.name).toBe(expected);
+    },
+  );
+
+  it.each(["FACEBOOK", "TIKTOK"] as const)(
+    "refuses a %s account assigned META_DIRECT",
+    async (platform) => {
+      await expect(
+        getProviderForAccount(
+          makeAccount({ provider: "META_DIRECT", platform, id: "acc-mismatch" }),
+        ),
+      ).rejects.toThrow(
+        /Account acc-mismatch: PROVIDER_PLATFORM_MISMATCH: provider META_DIRECT cannot serve platform/,
+      );
+      expect(mockMetaPublish).not.toHaveBeenCalled();
+      expect(mockMetaSync).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("castProviderName — fail CLOSED on unknown providers (cross-feature P1-1)", () => {
@@ -232,6 +250,20 @@ describe("publishForAccount — delegates to the resolved provider", () => {
     ).rejects.toThrow(/IG container EXPIRED/);
   });
 
+  it("refuses to publish a FACEBOOK account assigned META_DIRECT", async () => {
+    await expect(
+      publishForAccount(
+        makeAccount({
+          provider: "META_DIRECT",
+          platform: "FACEBOOK",
+          id: "acc-fb-meta",
+        }),
+        { videoUrl: "x", caption: "c" },
+      ),
+    ).rejects.toThrow(/PROVIDER_PLATFORM_MISMATCH/);
+    expect(mockMetaPublish).not.toHaveBeenCalled();
+  });
+
   it("a corrupt provider never reaches publish — throws at resolution", async () => {
     await expect(
       publishForAccount(makeAccount({ provider: "ZZZ" as ConnectedAccount["provider"] }), {
@@ -261,6 +293,19 @@ describe("syncPostsForAccount — delegates to the resolved provider", () => {
     const account = makeAccount({ provider: "POST_FOR_ME" });
     await syncPostsForAccount(account);
     expect(mockPfmSync).toHaveBeenCalledWith(account, {});
+  });
+
+  it("refuses to sync a TIKTOK account assigned META_DIRECT", async () => {
+    await expect(
+      syncPostsForAccount(
+        makeAccount({
+          provider: "META_DIRECT",
+          platform: "TIKTOK",
+          id: "acc-tt-meta",
+        }),
+      ),
+    ).rejects.toThrow(/PROVIDER_PLATFORM_MISMATCH/);
+    expect(mockMetaSync).not.toHaveBeenCalled();
   });
 
   it("a corrupt provider never reaches syncPosts — throws at resolution", async () => {
