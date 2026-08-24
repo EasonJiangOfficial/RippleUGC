@@ -322,7 +322,10 @@ export async function refreshTikTokViews(
         // viewsFrozen: false — only in-window posts reach here (activeIds),
         // so a force-included previously-frozen row that is STILL inside a
         // (widened) window legitimately un-freezes; IG refresh parity.
-        data: { viewCount: views, viewsFrozen: false },
+        // viewsSyncedAt: this IS a provider reading landing — stamp the
+        // freshness watermark or the row stays indistinguishable from one
+        // that was never read (and renders as an em dash, PR #1483).
+        data: { viewCount: views, viewsFrozen: false, viewsSyncedAt: new Date() },
       });
       await appendViewSnapshot(post.id, { views });
       updated++;

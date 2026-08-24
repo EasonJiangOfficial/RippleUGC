@@ -429,6 +429,10 @@ export async function refreshYouTubeViews(
         viewCount: stats.viewCount,
         likeCount: stats.likeCount,
         commentCount: stats.commentCount,
+        // viewsSyncedAt: this IS a provider reading landing — stamp the
+        // freshness watermark or the row stays indistinguishable from one
+        // that was never read (and renders as an em dash, PR #1483).
+        viewsSyncedAt: new Date(),
       },
     });
     await appendViewSnapshot(post.id, {
