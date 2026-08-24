@@ -51,6 +51,7 @@ import {
   EDITOR_STAFF_ROLES,
   HEAD_EDITOR_TEAM_ROLE,
 } from "@/lib/editor/session";
+import { resolveLivePreviewRole } from "@/lib/org/preview-role-session";
 
 export interface EditorSessionSuccess {
   userId: string;
@@ -183,6 +184,55 @@ export async function requireEditor(
   const userId = user.id;
   if (!userId) {
     return editorError(401, "Unauthorized");
+  }
+
+  // ── "Preview as a team-member role": the owner sees THIS seat's workspace ──
+  // An org owner who started a preview of an EDITOR/HEAD_EDITOR seat acts as
+  // that seat here, read-only (the middleware non-GET wall blocks every write
+  // while the cookie is present). Resolved BEFORE the caller's own seats so an
+  // owner who ALSO holds an editor seat somewhere sees the PREVIEWED editor,
+  // not themselves.
+  //
+  // ⚠️ SINGLE-ORG ON PURPOSE. The normal path is deliberately MULTI-SEAT: a real
+  // editor's `brandIds` is every org they staff, and `creatorUserIds` is the
+  // union across all of them. A preview must NOT inherit that. Org A's owner may
+  // see only org A's work, so `brandIds` is exactly `[preview.orgId]` and the
+  // assignment query keeps the same per-seat DOUBLE scope against that one org.
+  // Widening this to the target's other seats is a cross-tenant leak.
+  const preview = await resolveLivePreviewRole(userId, EDITOR_STAFF_ROLES);
+  if (preview) {
+    const previewSeatOrg = await prisma.user
+      .findUnique({
+        where: { id: preview.orgId },
+        select: { isPlatformOrg: true },
+      })
+      .catch(() => null);
+
+    const previewAssignments = await prisma.editorAssignment
+      .findMany({
+        where: {
+          editorUserId: preview.targetUserId,
+          brandId: preview.orgId,
+          creator: { creatorMemberships: { some: { brandId: preview.orgId } } },
+        },
+        select: { creatorUserId: true },
+        orderBy: { createdAt: "asc" },
+      })
+      .catch(() => [] as { creatorUserId: string }[]);
+
+    const previewIsHead = preview.role === HEAD_EDITOR_TEAM_ROLE;
+    return {
+      userId: preview.targetUserId,
+      brandId: preview.orgId,
+      brandIds: [preview.orgId],
+      headEditorBrandIds: previewIsHead ? [preview.orgId] : [],
+      creatorUserIds: [
+        ...new Set(previewAssignments.map((a) => a.creatorUserId)),
+      ],
+      isHeadEditor: previewIsHead,
+      hasOrgRelationship: previewSeatOrg?.isPlatformOrg === false,
+      error: null,
+    };
   }
 
   // EVERY editor seat, oldest first. One query — the seats drive both the
