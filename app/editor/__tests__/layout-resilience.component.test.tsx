@@ -59,6 +59,23 @@ vi.mock("@/lib/admin/use-admin-impersonation", () => ({
   useAdminImpersonationStatus: () => hookState,
 }));
 
+// The read-only "View as" status hook. EditorLayout now waits on it too (a
+// leader viewing a member who holds an editor seat opens that member's
+// workspace), and it waits on an UNRESOLVED answer by design — so, exactly as
+// with the seat-preview hook above, an unstubbed fetch would hold every case
+// here at the "Verifying access" screen. Confirmed NOT viewing-as.
+vi.mock("@/lib/community/use-impersonation", () => ({
+  useImpersonationStatus: () => ({
+    impersonating: false,
+    creatorId: null,
+    name: null,
+    image: null,
+    orgId: null,
+    editorRole: null,
+    loading: false,
+  }),
+}));
+
 // WorkspaceShell pulls in real nav/assignee-list fetching — irrelevant to the
 // guard decision, so stub it to just render its children.
 vi.mock("@/components/layout/WorkspaceShell", () => ({

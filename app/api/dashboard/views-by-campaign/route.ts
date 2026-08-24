@@ -18,7 +18,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { resolveActingUserId } from "@/lib/community";
-import { scopeControlledCampaignIds } from "@/lib/community/session-scope";
+import { scopeRowAdmission } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import {
   utcDateKey,
@@ -135,22 +135,24 @@ export async function GET(req: NextRequest) {
 
   // Impersonation scope (TENANT-BOUND): under "View as" the chart must include
   // ONLY posts whose CAMPAIGN is owned by the bound org (`scopeOrgId`) — never
-  // M's other-brand campaigns. Uncategorized (campaignless) posts have no owning
-  // org, so they are dropped under impersonation (fail-closed). No-op /
+  // M's other-brand campaigns.
+  //
+  // "Uncategorized" (campaignless) posts follow the SHARED rule
+  // (`scopeRowAdmission`): admitted under a COMMUNITY scope, denied under a
+  // BRAND one. Dropping them outright is precisely why the "Uncategorized"
+  // series vanished from this chart under View-as while the creator's own view
+  // showed it (owner, 2026-08-24) — a post in no campaign cannot be another
+  // organisation's brand-sponsored campaign, so it was never a secret. No-op /
   // byte-identical when not impersonating.
-  const scopedCampaignIds = impersonating
-    ? await scopeControlledCampaignIds(
+  const admission = impersonating
+    ? await scopeRowAdmission(
         scopeOrgId!,
-        allPosts
-          .map((p) => p.connectedAccount.campaign?.id)
-          .filter((c): c is string => c != null),
+        allPosts.map((p) => p.connectedAccount.campaign?.id ?? null),
       )
     : null;
-  const posts = scopedCampaignIds
-    ? allPosts.filter(
-        (p) =>
-          p.connectedAccount.campaign != null &&
-          scopedCampaignIds.has(p.connectedAccount.campaign.id),
+  const posts = admission
+    ? allPosts.filter((p) =>
+        admission.admits(p.connectedAccount.campaign?.id ?? null),
       )
     : allPosts;
 

@@ -8,7 +8,7 @@ import { Prisma } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
 import {
-  scopeControlledCampaignIds,
+  scopeRowAdmission,
   connectedAccountScopeWhere,
 } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
@@ -760,21 +760,18 @@ export async function GET(req: NextRequest) {
 
   // Impersonation scope (TENANT-BOUND): under "View as" only posts whose
   // CAMPAIGN is owned by the bound org (`scopeOrgId`) are visible — a leader
-  // viewing member M must never see M's other-brand posts. Posts with NO campaign
-  // linkage are denied under impersonation (fail-closed). No-op / byte-identical
-  // when not impersonating (a normal creator sees all their own posts).
-  const scopedCampaignIds = impersonating
-    ? await scopeControlledCampaignIds(
-        scopeOrgId!,
-        posts
-          .map((p) => p.campaignId)
-          .filter((c): c is string => c !== null),
-      )
+  // viewing member M must never see M's other-brand posts.
+  //
+  // Campaignless posts follow the SHARED rule (lib/community/session-scope.ts,
+  // `scopeRowAdmission`): admitted under a COMMUNITY scope, still denied under a
+  // BRAND one. This used to deny them unconditionally, which is what made an
+  // impersonated Analytics page read 164 posts where the creator's own read 367.
+  // No-op / byte-identical when not impersonating.
+  const admission = impersonating
+    ? await scopeRowAdmission(scopeOrgId!, posts.map((p) => p.campaignId))
     : null;
-  const scopedPosts = scopedCampaignIds
-    ? posts.filter(
-        (p) => p.campaignId !== null && scopedCampaignIds.has(p.campaignId),
-      )
+  const scopedPosts = admission
+    ? posts.filter((p) => admission.admits(p.campaignId))
     : posts;
 
   // Ultra viral-script P3 (creator surface) — join TrendingFormat name +

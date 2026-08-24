@@ -495,7 +495,19 @@ export async function middleware(req: NextRequest) {
     } else if (isEditorPage || isEditorApi) {
       // Non-editor reaching the editor surface. An owner previewing an editor
       // seat (verified above) is admitted here — that IS the feature.
-      if (!adminActingAs && !previewingEditorSeat) {
+      //
+      // So is a live read-only "View as" (rc_impersonate): a leader viewing one
+      // of their own members must see that member's editing workspace (owner,
+      // 2026-08-23). Cookie PRESENCE is all Edge can check (no Prisma here) and
+      // is all that is needed — it only declines to redirect. The real decision
+      // is `requireEditor()` server-side, which resolves the member's seats
+      // FENCED to the one bound org and 403s a member with no seat there. The
+      // non-GET wall above already keeps every such request read-only.
+      if (
+        !adminActingAs &&
+        !previewingEditorSeat &&
+        !req.cookies.has(IMPERSONATION_COOKIE)
+      ) {
         if (!token) {
           if (isEditorPage) {
             const loginUrl = new URL("/login", req.url);

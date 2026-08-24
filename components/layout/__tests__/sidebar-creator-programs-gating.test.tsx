@@ -19,9 +19,10 @@
  * (which renders MEMBER + OWNER and drops STAFF, and self-hides when empty), so
  * mounting for an org session is safe: an org with nothing to show renders
  * nothing. The two org-account tests below are rewritten to pin the NEW rule;
- * the coach-only and View-as tests are UNCHANGED and still pin the old one,
- * because those two exclusions are deliberate — a coaching account is "part of
- * the team", which the owner said must not clutter the sidebar.
+ * the coach-only test is UNCHANGED and still pins the old rule, because that
+ * exclusion is deliberate — a coaching account is "part of the team", which the
+ * owner said must not clutter the sidebar. The View-as test was INVERTED: see
+ * its own comment below.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
@@ -195,17 +196,26 @@ describe("Sidebar · CreatorProgramNav mount gating", () => {
     expect(programsCallCount()).toBe(0);
   });
 
-  // UNCHANGED — the read-only "View as" surface renders the plain creator nav,
-  // and /api/creator/programs independently fails closed to an empty list.
-  it("does NOT fetch /api/creator/programs while a read-only 'View as' impersonation is live", async () => {
+  // CONTRACT CHANGE — this used to assert the OPPOSITE, that a "View as"
+  // preview must never fetch. That exclusion WAS the reported bug: the member's
+  // community rows were the one thing missing from the preview, so a leader
+  // viewing their own member saw no Creator Catalyst surface at all (owner,
+  // 2026-08-23 — *"the impersonation should allow the org leader ... to see
+  // basically everything except for other organziations"*).
+  //
+  // The gate is now `!coachOnlyNav` alone. Safety moved to where it belongs and
+  // can be proven: /api/creator/programs runs the query for the PREVIEWED
+  // MEMBER and fences the result to the ONE bound org, so a member's second
+  // community can never appear here. That fence has its own cross-org negative
+  // controls in app/api/creator/programs/__tests__/route.test.ts.
+  it("DOES fetch /api/creator/programs while a read-only 'View as' impersonation is live (the server fences it to the bound org)", async () => {
     mockImpersonation.mockReturnValue({ impersonating: true, name: "Member", image: null });
     mockUseSession.mockReturnValue({
       data: { user: { id: "leader-1", role: "BRAND", orgType: "COMMUNITY", name: "Leader", email: "leader@example.com" } },
       status: "authenticated",
     });
     render(<SidebarContent />);
-    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    expect(programsCallCount()).toBe(0);
+    await waitFor(() => expect(programsCallCount()).toBeGreaterThanOrEqual(1));
   });
 
   it("DOES fetch for a hybrid creator+coach session (the 'Creator' section renders its own programs)", async () => {
