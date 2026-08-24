@@ -105,6 +105,16 @@ if [ -z "$UNCOMMITTED_CODE" ]; then
   # Also check if the most recent commit touched code (could be the session's work).
   RECENT_CODE=$(git log -1 --name-only --pretty=format: 2>/dev/null | \
     grep -E '\.(ts|tsx|js|jsx|prisma)$' | head -1)
+  # ⚠️ A MERGE COMMIT LISTS NO FILES. `git log -1 --name-only` prints nothing for
+  # one, so a clean tree whose HEAD is a merge made this gate exit 0 in silence —
+  # measured, not theorised. That is the worst possible moment to skip: the repo
+  # CLAUDE.md names forward-merging origin/main as the ONE thing that keeps the
+  # local gate as strong as the CI it replaced, because a stale branch can be
+  # green on its own while main has since added a test it breaks. Always run on
+  # a merge.
+  if [ -z "$RECENT_CODE" ] && git rev-parse -q --verify HEAD^2 >/dev/null 2>&1; then
+    RECENT_CODE="<merge commit>"
+  fi
   if [ -z "$RECENT_CODE" ]; then
     exit 0
   fi

@@ -88,6 +88,15 @@ describe("the Stop hook says WHICH tree and WHICH commit", () => {
     expect(hook).toMatch(/cd "\$TARGET_DIR"/);
   });
 
+  it("still runs when HEAD is a merge commit, which lists no files", () => {
+    // A clean tree whose HEAD is a forward-merge of origin/main made the gate
+    // exit 0 in silence. That is the worst moment to skip: forward-merging main
+    // is the ONE thing that keeps the local gate as strong as the CI it
+    // replaced, because a stale branch can be green while main has since added
+    // a test it breaks.
+    expect(hook).toMatch(/git rev-parse -q --verify HEAD\^2/);
+  });
+
   it("names the branch, the short SHA and whether the tree is dirty", () => {
     // Differing test counts between this hook and an agent's gate are two
     // different trees, not a regression — and a branch name alone cannot say so.
