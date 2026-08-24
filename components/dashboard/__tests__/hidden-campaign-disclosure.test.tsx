@@ -54,3 +54,53 @@ describe("HiddenCampaignDisclosure", () => {
     ).not.toBeInTheDocument();
   });
 });
+
+/**
+ * BRAND "View as" narrows every tile to that brand's own campaigns (owner,
+ * 2026-08-24: *"For BrandView they can only see the brand metrics of the
+ * creator but for a community they should be able to see everything"*). That
+ * scoping is legitimate; a tile labelled "Videos" that silently means "videos
+ * in your campaigns" is not. The campaignless posts a brand cannot see belong
+ * to NO campaign, so `count` never counts them — which is why the brand
+ * sentence must appear even at 0.
+ */
+describe("HiddenCampaignDisclosure — BRAND scope", () => {
+  it("states the narrowing even when no whole campaign was withheld", () => {
+    render(<HiddenCampaignDisclosure count={0} admitsPersonal={false} />);
+
+    const note = screen.getByTestId("hidden-campaign-disclosure");
+    expect(note).toHaveTextContent(
+      "only this creator's posts in your organisation's campaigns",
+    );
+    expect(note).toHaveTextContent("Their personal posts");
+    // At 0 it must not invent a cross-org count.
+    expect(note).not.toHaveTextContent("excluded too");
+  });
+
+  it("adds the cross-org count when there is one", () => {
+    render(<HiddenCampaignDisclosure count={2} admitsPersonal={false} />);
+
+    const note = screen.getByTestId("hidden-campaign-disclosure");
+    expect(note).toHaveTextContent(
+      "2 campaigns owned by another organisation are excluded too",
+    );
+  });
+
+  it("COMMUNITY scope keeps the everything-but-other-orgs wording", () => {
+    render(<HiddenCampaignDisclosure count={2} admitsPersonal={true} />);
+
+    const note = screen.getByTestId("hidden-campaign-disclosure");
+    expect(note).toHaveTextContent("2 campaigns owned by another organisation");
+    // A community sees the creator's personal posts, so it must never claim
+    // otherwise.
+    expect(note).not.toHaveTextContent("Their personal posts");
+  });
+
+  it("a COMMUNITY scope with nothing withheld still says nothing", () => {
+    render(<HiddenCampaignDisclosure count={0} admitsPersonal={true} />);
+
+    expect(
+      screen.queryByTestId("hidden-campaign-disclosure"),
+    ).not.toBeInTheDocument();
+  });
+});

@@ -80,9 +80,25 @@ async function resolveMasterOwningOrgIds(
 }
 
 /**
- * Community View-as must show the creator's personal Analytics (the same
- * posts/accounts the community roster cards already roll up). Brand View-as
- * stays fail-closed on personal rows so other-org pay/names cannot leak.
+ * ── THE BRAND-vs-COMMUNITY RULE, STATED ONCE ────────────────────────────────
+ * Owner, 2026-08-24, verbatim: *"For BrandView they can only see the brand
+ * metrics of the creator but for a community they should be able to see
+ * everything"*.
+ *
+ * So this predicate is the whole difference between the two scopes, and it is
+ * DELIBERATE, not a leftover:
+ *   COMMUNITY → true.  Show the creator's personal Analytics (the same
+ *     posts/accounts the community roster cards already roll up).
+ *   BRAND     → false. A brand sees ONLY that creator's rows for THAT brand.
+ *     Campaignless/personal rows stay hidden; another org's campaigns are
+ *     refused by the tenant check in `campaignOwnedByScopeOrg`, for BOTH types.
+ *
+ * ⛔ Do not widen the brand answer. It would leak a creator's activity for one
+ * brand to another — the one exclusion the owner has held to throughout.
+ * Pinned in both directions by lib/community/__tests__/scope-row-admission.test.ts.
+ * The brand narrowing is DISCLOSED to the viewer, never silently subtracted:
+ * see components/dashboard/HiddenCampaignDisclosure.tsx.
+ *
  * Missing `prisma.user` (incomplete test mocks) is fail-closed → brand rules.
  */
 export async function scopeAdmitsPersonalCampaigns(
@@ -319,7 +335,8 @@ export async function connectedAccountScopeWhere(
  * The BRAND-scope answer is unchanged and still fail-closed on campaignless
  * rows: `scopeAdmitsPersonalCampaigns` is COMMUNITY-only, and a brand View-as
  * must not surface a member's unrelated personal posting. That asymmetry is
- * deliberate and predates this — it is not the bug being fixed here.
+ * deliberate — the owner ruled on it explicitly (2026-08-24); the rule itself
+ * is stated in ONE place, on `scopeAdmitsPersonalCampaigns` above.
  */
 export interface ScopeRowAdmission {
   /** True iff a row carrying this campaign id is visible to the bound org. */
