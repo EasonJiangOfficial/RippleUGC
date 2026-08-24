@@ -11,8 +11,8 @@
  * real platform credential, so our `tokenExpiresAt` is null and meaningless
  * for those rows. `needsReauthAt` is the honest signal instead — stamped by
  * the publish path on a HARD credential failure (lib/posts/needs-reauth.ts)
- * and by the Outstand `account.token_expired` webhook
- * (lib/providers/outstand-reconcile.ts).
+ * (the Outstand `account.token_expired` webhook used to stamp it too, until
+ * the provider was retired and its code deleted on 2026-08-24).
  * Direct providers: a real `tokenExpiresAt` expiry, with a 24h grace window
  * for TikTok (one refresh cycle) so a transient gap doesn't alarm.
  *

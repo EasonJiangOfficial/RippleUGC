@@ -29,7 +29,6 @@ import {
   findExistingPfmPostByExternalId,
 } from "@/lib/providers/post-for-me";
 import { shouldLeavePublishing } from "@/lib/posts/publish-error";
-import { reconcileOutstandPosts } from "@/lib/providers/outstand-reconcile";
 import {
   buildFinalCaption,
   buildYouTubePublishDescription,
@@ -1693,43 +1692,6 @@ if (publishActive) {
     });
   });
   console.log("[publish-recovery] stuck-PUBLISHING recovery cron registered (every 60s)");
-}
-
-// ─── Outstand reconciliation cron ────────────────────────────────────────────
-//
-// The Outstand webhook (app/api/webhooks/outstand/route.ts) is the fast path
-// for a publish outcome, but Outstand's docs allow an event to be dropped, and
-// a dropped post.published leaves a creator's target PUBLISHING forever. This
-// is the same safety net recoverStuckPublishingTargets() is for Post for Me:
-// poll GET /posts/{id} for anything still PUBLISHING and quiet, then settle it
-// through the SAME applier the webhook uses, whose atomic conditional claims
-// make the two paths safe to race.
-//
-// Registered unconditionally with the other publish crons rather than behind a
-// provider check: the scan is filtered on connectedAccount.provider = OUTSTAND,
-// so while POST_FOR_ME is still the active provider this is one cheap indexed
-// query per minute that matches nothing. That also means the safety net is
-// already running the moment the owner flips NON_ADMIN_PROVIDER, with no
-// second deploy.
-if (publishActive) {
-  // Boot sweep — settle anything already stuck from before this deploy.
-  void reconcileOutstandPosts().catch((e) =>
-    console.error(
-      "[outstand-reconcile] boot sweep failed:",
-      e instanceof Error ? e.message : e,
-    ),
-  );
-  cron.schedule("* * * * *", () => {
-    void safeWithCronLock("outstand-reconcile", 5 * 60 * 1000, async () => {
-      const { scanned, applied, abandoned } = await reconcileOutstandPosts();
-      if (scanned > 0) {
-        console.log(
-          `[outstand-reconcile] scanned=${scanned} applied=${applied} abandoned=${abandoned}`,
-        );
-      }
-    });
-  });
-  console.log("[outstand-reconcile] Outstand reconciliation cron registered (every 60s)");
 }
 
 // ─── Overdue-SCHEDULED recovery cron ─────────────────────────────────────────
