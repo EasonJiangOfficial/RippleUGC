@@ -15,6 +15,7 @@ import {
   buildChannelName,
   buildPrivateChannelOverwrites,
   buildChannelCreatePayload,
+  staffRoleIdsForKind,
   buildWelcomeMessage,
   memberDisplayName,
   MEMBER_ALLOW,
@@ -285,6 +286,84 @@ describe("buildChannelCreatePayload", () => {
     const e = buildChannelCreatePayload({ ...base, kind: "editing" });
     expect(s.name).not.toBe(e.name);
     expect(s.permission_overwrites).toEqual(e.permission_overwrites);
+  });
+});
+
+/**
+ * Owner, 2026-08-24: "for the editor chats add a role that can access all of
+ * them which is the editor role". The leak shape to guard is the SUPPORT
+ * channel — an editor reading every creator's billing and payout thread is the
+ * side effect nobody asked for — so both halves are asserted, not just the one
+ * that was asked for.
+ */
+describe("the editor role reads every EDITING channel, and no support channel", () => {
+  const EDITOR_ROLE = "777777777777777777";
+
+  it("adds the editor role to the editing kind", () => {
+    expect(staffRoleIdsForKind("editing", [STAFF_A], EDITOR_ROLE)).toEqual([STAFF_A, EDITOR_ROLE]);
+  });
+
+  it("NEVER adds it to the support kind", () => {
+    expect(staffRoleIdsForKind("support", [STAFF_A], EDITOR_ROLE)).toEqual([STAFF_A]);
+  });
+
+  it("is a no-op when no editor role is configured — it never guesses a snowflake", () => {
+    expect(staffRoleIdsForKind("editing", [STAFF_A], null)).toEqual([STAFF_A]);
+    expect(staffRoleIdsForKind("editing", [STAFF_A], undefined)).toEqual([STAFF_A]);
+    expect(staffRoleIdsForKind("editing", [STAFF_A], "")).toEqual([STAFF_A]);
+  });
+
+  it("does not duplicate a role already in the staff list", () => {
+    expect(staffRoleIdsForKind("editing", [STAFF_A, EDITOR_ROLE], EDITOR_ROLE)).toEqual([
+      STAFF_A,
+      EDITOR_ROLE,
+    ]);
+  });
+
+  it("cannot undo the @everyone deny, even if the editor role IS the guild id", () => {
+    // The operator's clipboard hazard again: DISCORD_EDITOR_ROLE_ID set to the
+    // server id would be an ALLOW-view overwrite for @everyone and make every
+    // editing channel public. The de-dup in buildPrivateChannelOverwrites is
+    // what stops it, and it must keep stopping it now that a second source
+    // feeds that list.
+    const payload = buildChannelCreatePayload({
+      kind: "editing",
+      guildId: GUILD,
+      discordUserId: MEMBER,
+      displayName: "Alex",
+      staffRoleIds: [STAFF_A],
+      editorRoleId: GUILD,
+    });
+    const everyone = payload.permission_overwrites.filter((o) => o.id === GUILD);
+    expect(everyone).toHaveLength(1);
+    expect(everyone[0].deny).toBe(EVERYONE_DENY.toString());
+    expect(everyone[0].allow).toBe("0");
+  });
+
+  it("puts the editor role on the editing payload and NOT on the support payload", () => {
+    const base = {
+      guildId: GUILD,
+      discordUserId: MEMBER,
+      displayName: "Alex Rivera",
+      staffRoleIds: [STAFF_A],
+      botUserId: BOT,
+      editorRoleId: EDITOR_ROLE,
+    };
+    const editing = buildChannelCreatePayload({ ...base, kind: "editing" });
+    const support = buildChannelCreatePayload({ ...base, kind: "support" });
+
+    const editorOverwrite = editing.permission_overwrites.find((o) => o.id === EDITOR_ROLE);
+    expect(editorOverwrite).toBeDefined();
+    expect(editorOverwrite!.type).toBe(0); // a ROLE, not a member
+    expect(editorOverwrite!.allow).toBe(STAFF_ALLOW.toString());
+
+    expect(support.permission_overwrites.map((o) => o.id)).not.toContain(EDITOR_ROLE);
+    // And the deny that makes both private is untouched on either.
+    for (const p of [editing, support]) {
+      expect(p.permission_overwrites.find((o) => o.id === GUILD)!.deny).toBe(
+        EVERYONE_DENY.toString(),
+      );
+    }
   });
 });
 
