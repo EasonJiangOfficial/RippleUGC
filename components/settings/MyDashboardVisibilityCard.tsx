@@ -1,12 +1,24 @@
 "use client";
 
 /**
- * My-dashboard visibility card (2026-07-17) — the REVERSIBLE creator
- * self-service control for the two /dashboard blocks the org toggles also
- * govern (Roadmap, and the combined To-dos + Weekly goals).
+ * My-planner visibility card (2026-07-17) — the REVERSIBLE creator
+ * self-service control for the two CreatorWorkspaceHub blocks the org toggles
+ * also govern (Roadmap, and the combined To-dos + Weekly goals).
+ *
+ * ⚠️ WHERE THOSE BLOCKS ACTUALLY RENDER: the Planner tab of Auto Poster
+ * (`app/posts/create/page.tsx`), NOT `/dashboard`. The hub moved there (owner
+ * directive: Analytics is pure analytics — see the note at
+ * `app/dashboard/page.tsx`), and this card's copy did not follow, so every
+ * string here named a page that no longer held anything it toggles. The copy
+ * says "planner" now.
+ *
+ * ⚠️ THE STORED KEYS STAY `hideDashboardRoadmap` / `hideDashboardTodos`, and
+ * so do the `data-testid`s. They are persisted preference names, not copy:
+ * renaming a key would read as unset and silently UN-hide the block for every
+ * creator who had hidden it.
  *
  * WHY THIS EXISTS: the initial build shipped creator self-hide as a ONE-WAY
- * "Hide from my dashboard" affordance on CreatorWorkspaceHub with no way back
+ * "Hide from my planner" affordance on CreatorWorkspaceHub with no way back
  * — once hidden, a creator could not un-hide without a DB edit. These two
  * toggles make it reversible from the creator's OWN settings surface (the same
  * place every other /api/user/profile field is edited), reflecting and writing
@@ -26,7 +38,7 @@ import { useEffect, useState } from "react";
 import { Card } from "@/components/shadcn/card";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
-import { LayoutDashboard } from "lucide-react";
+import { ListVideo } from "lucide-react";
 import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 
 type HideField = "hideDashboardRoadmap" | "hideDashboardTodos";
@@ -86,12 +98,12 @@ export function MyDashboardVisibilityCard({
         toast.error(
           typeof (data as { error?: unknown })?.error === "string"
             ? (data as { error: string }).error
-            : "Couldn't update your dashboard preference. Please try again.",
+            : "Couldn't update your planner preference. Please try again.",
         );
         setHidden((h) => ({ ...h, [field]: prevHide }));
       }
     } catch {
-      toast.error("Couldn't update your dashboard preference. Please try again.");
+      toast.error("Couldn't update your planner preference. Please try again.");
       setHidden((h) => ({ ...h, [field]: prevHide }));
     } finally {
       // Remove only THIS field's marker — never clear the other field's.
@@ -105,7 +117,7 @@ export function MyDashboardVisibilityCard({
 
   return (
     <Card className="p-4">
-      <SettingsCardHeader icon={LayoutDashboard} title="My dashboard" />
+      <SettingsCardHeader icon={ListVideo} title="My planner" />
 
       <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
         <Toggle
@@ -116,8 +128,8 @@ export function MyDashboardVisibilityCard({
           className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
           disabled={savingFields.has("hideDashboardRoadmap")}
           testId="show-my-dashboard-roadmap-toggle"
-          label="Show the roadmap on my dashboard"
-          description="The Roadmap tab and its community/brand next-up card. Turning this off only hides the block from your own dashboard. Nothing is deleted. If your community/brand has hidden it, it stays hidden regardless of this setting."
+          label="Show the roadmap on my planner"
+          description="The Roadmap tab and its community/brand next-up card, on the Planner tab in Auto Poster. Turning this off only hides the block from your own planner. Nothing is deleted. If your community/brand has hidden it, it stays hidden regardless of this setting."
         />
         <Toggle
           checked={!hidden.hideDashboardTodos}
@@ -127,8 +139,8 @@ export function MyDashboardVisibilityCard({
           className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
           disabled={savingFields.has("hideDashboardTodos")}
           testId="show-my-dashboard-todos-toggle"
-          label="Show to-dos & weekly goals on my dashboard"
-          description="The To-dos and Weekly goals tabs on your own dashboard. Turning this off only hides the tabs from your dashboard. You can still manage them from the community page, and your community/brand's setting still applies."
+          label="Show to-dos & weekly goals on my planner"
+          description="The To-dos and Weekly goals tabs on the Planner tab in Auto Poster. Turning this off only hides the tabs from your planner. You can still manage them from the community page, and your community/brand's setting still applies."
         />
       </div>
     </Card>

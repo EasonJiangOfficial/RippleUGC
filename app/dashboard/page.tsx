@@ -121,6 +121,7 @@ import {
   earningsSpanLabel,
   encodeDashboardRangeParams,
   parseDashboardRangeParams,
+  rangeIsAllTime,
   resolveDashboardWindow,
   viaRippleLabel,
 } from "@/lib/dashboard/range";
@@ -1083,6 +1084,7 @@ export default function DashboardPage() {
             range={win}
             rangePending={customPending}
             earningsSpan={earningsSpanLabel(rangeKey)}
+            allTime={rangeIsAllTime(rangeKey)}
           />
         </div>
       </div>
@@ -1106,6 +1108,7 @@ export default function DashboardPage() {
         range={win}
         rangePending={customPending}
         span={earningsSpanLabel(rangeKey)}
+        allTime={rangeIsAllTime(rangeKey)}
       />
 
       {/* ── Top Videos + Latest Posts (owner correction 2026-07-20) ──

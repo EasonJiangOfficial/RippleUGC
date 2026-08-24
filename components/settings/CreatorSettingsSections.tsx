@@ -646,7 +646,7 @@ export function CreatorSettingsSections() {
 
       </SettingsColumns>
 
-      {/* ── My dashboard — rule 1, full width. Two toggle ROWS, i.e.
+      {/* ── My planner — rule 1, full width. Two toggle ROWS, i.e.
           list-shaped, and by far the tallest preference card; beside a
           one-row card it is what left the column short. Its own inner grid
           is already two-up, so the extra width makes it shorter. ── */}
