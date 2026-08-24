@@ -189,9 +189,19 @@ export async function waitForToast(page: Page, text?: string): Promise<void> {
 }
 
 // ─── Navigate helper ────────────────────────────────────────────────────────
+// waitUntil: 'domcontentloaded', NEVER 'networkidle'. Playwright's default
+// test timeout is 30s, and the FIRST navigation after a nuked `.next` spends
+// that budget in Next's compile before the network ever goes idle — observed
+// as `page.goto: Test timeout of 30000ms exceeded ... waiting until
+// "networkidle"` on whichever spec happens to touch a heavy route first
+// (e2e/finances.spec.ts:23 while gating PR #1494). Readiness is the caller's
+// existing `expect(...).toBeVisible({ timeout })`. Callers that intercept a
+// request already wait themselves (several `waitForLoadState('networkidle')`
+// after this helper). `__tests__/e2e-navigateTo-waituntil.guard.test.ts`
+// fails the unit suite if this drifts back.
 
 export async function navigateTo(page: Page, path: string): Promise<void> {
-  await page.goto(path, { waitUntil: 'networkidle' });
+  await page.goto(path, { waitUntil: 'domcontentloaded' });
 }
 
 // ─── Wait for app to load (spinner gone) ────────────────────────────────────
