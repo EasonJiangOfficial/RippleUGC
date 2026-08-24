@@ -1,5 +1,6 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect } from "@playwright/test";
 import { loginAsCreator, CREATOR_EMAILS } from "../helpers/auth";
+import { openBrandCampaign } from "../helpers/brand-campaign";
 
 // ───────────────────────────────────────────────────────────────────────────
 // Creator-side read-only view of brand-controlled campaign fields.
@@ -18,24 +19,13 @@ import { loginAsCreator, CREATOR_EMAILS } from "../helpers/auth";
 // routing is exposed to the creator.
 // ───────────────────────────────────────────────────────────────────────────
 
-async function openFirstCampaign(page: Page): Promise<boolean> {
-  await page.goto("/campaigns");
-  const link = page.locator('a[href*="/campaigns/"]').first();
-  const count = await link.count();
-  if (count === 0) return false;
-  await link.click();
-  await page.waitForURL(/\/campaigns\/[^/]+$/, { timeout: 10_000 });
-  return true;
-}
-
 test.describe("Creator: brand campaign is read-only", () => {
   test.beforeEach(async ({ page }) => {
     await loginAsCreator(page, CREATOR_EMAILS[0]); // Sarah
-    const opened = await openFirstCampaign(page);
-    test.skip(
-      !opened,
-      "No brand campaign visible for Sarah — brand membership may not be seeded",
-    );
+    // Was `test.skip` on an anchor that never existed — the brand campaign
+    // renders as a Partnered Brands BUTTON, so every test in this file
+    // skipped itself while blaming the seed. See helpers/brand-campaign.ts.
+    await openBrandCampaign(page);
   });
 
   test("Revenue Tracking shows non-zero base pay with 'Set by brand' badge", async ({
@@ -51,7 +41,10 @@ test.describe("Creator: brand campaign is read-only", () => {
     });
 
     // Base pay label present
-    await expect(page.getByText(/Base pay per video/i).first()).toBeVisible();
+    // The Revenue Tracking card renders the term as "Base pay" (the "/ video"
+    // half is part of the VALUE: "$25.00 / video"). Matching the whole
+    // sentence found nothing.
+    await expect(page.getByText("Base pay", { exact: true }).first()).toBeVisible();
 
     // The displayed value must not be "$0" or "$0.00". Grab the dollar-
     // prefixed value rendered as a big number and confirm it's non-zero.
@@ -92,7 +85,7 @@ test.describe("Creator: brand campaign is read-only", () => {
   });
 
   test("Payout Info card is present for brand campaign", async ({ page }) => {
-    await expect(page.getByText(/Payment Info for/i).first()).toBeVisible({
+    await expect(page.getByText(/How you get paid/i).first()).toBeVisible({
       timeout: 15_000,
     });
   });

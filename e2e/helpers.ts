@@ -14,6 +14,22 @@ export const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
  */
 export const STORAGE_STATE = 'e2e/.auth/user.json';
 
+/**
+ * The brand and brand-linked-creator equivalents.
+ *
+ * ⚠️ ONE STATE PER IDENTITY, FOR THE SAME REASON THERE IS ONE FOR THE CREATOR.
+ * `lib/auth/credentials.ts` rate-limits `login:<email>` to 10 attempts per 15
+ * minutes, and it counts PER EMAIL — so the single creator state above did
+ * nothing for `e2e/brand/**`, whose ~30 specs each signed in again as
+ * `testbrand@rippleugc.com` in their own `beforeEach`. The eleventh onwards
+ * were served "Too many attempts. Please try again later." on the login page,
+ * which from inside a spec reads as a missing heading, not as a rate limit.
+ * That is why the whole brand block looked like a seeding gap after the users
+ * were seeded and still failed.
+ */
+export const BRAND_STORAGE_STATE = 'e2e/.auth/brand.json';
+export const CREATOR_STORAGE_STATE = 'e2e/.auth/creator.json';
+
 // ─── Unique email generator for registration tests ─────────────────────────
 
 export function uniqueEmail(): string {

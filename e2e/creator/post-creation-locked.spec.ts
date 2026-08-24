@@ -1,5 +1,6 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect } from "@playwright/test";
 import { loginAsCreator, CREATOR_EMAILS } from "../helpers/auth";
+import { openBrandCampaign } from "../helpers/brand-campaign";
 
 // ───────────────────────────────────────────────────────────────────────────
 // Creator post-creation slideout — fields controlled by the brand should be
@@ -12,24 +13,12 @@ import { loginAsCreator, CREATOR_EMAILS } from "../helpers/auth";
 // brand-approval system (Discord/Slack + required-feedback + on-site approval).
 // ───────────────────────────────────────────────────────────────────────────
 
-async function openFirstBrandCampaign(page: Page): Promise<boolean> {
-  await page.goto("/campaigns");
-  const link = page.locator('a[href*="/campaigns/"]').first();
-  const count = await link.count();
-  if (count === 0) return false;
-  await link.click();
-  await page.waitForURL(/\/campaigns\/[^/]+$/, { timeout: 10_000 });
-  return true;
-}
-
 test.describe("Creator: post slideout locks brand-controlled fields", () => {
   test.beforeEach(async ({ page }) => {
     await loginAsCreator(page, CREATOR_EMAILS[0]); // Sarah
-    const opened = await openFirstBrandCampaign(page);
-    test.skip(
-      !opened,
-      "No brand campaign visible for Sarah — brand membership may not be seeded",
-    );
+    // See helpers/brand-campaign.ts — the old anchor locator matched nothing
+    // and this file skipped itself every run.
+    await openBrandCampaign(page);
   });
 
   test("hashtags area reflects brand defaults (best-effort)", async ({
