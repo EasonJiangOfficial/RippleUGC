@@ -457,10 +457,16 @@ function AddToPlannerBody({
               </div>
             )}
 
-            <div className="flex flex-col items-start gap-1">
+            {/* No `items-start`: that shrank the button to its own text while
+                the UGC-deal select above is `w-full`, so the two controls in
+                this column disagreed on width. Owner, 2026-08-23: "shuoldnt
+                the button be the same size as the selector". Stretch is the
+                default, so the column just needs to not opt out of it. */}
+            <div className="flex flex-col gap-1">
               <Button
                 type="button"
                 variant="primary"
+                className="w-full justify-center"
                 onClick={() => void handleAdd()}
                 disabled={submitting || campaignsLoading || !selectedCampaign}
               >
