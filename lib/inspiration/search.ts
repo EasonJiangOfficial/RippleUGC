@@ -68,6 +68,38 @@ export interface TrendVideoSearchResult {
 
 export interface SearchFilters {
   nicheId?: string;
+  /**
+   * Multi-niche scope — `nicheId IN (...)`. Ignored when the single `nicheId`
+   * is set (an explicitly chosen niche always wins).
+   *
+   * Added for the Ask fallback ladder (./ask-fallback.ts): a UGC deal has no
+   * niche column of its own, so its niche scope is the DISTINCT set of niches
+   * its attached creators sit in (./ask.ts#deriveCampaignNicheScope), which is
+   * routinely more than one. Collapsing that set to its first element would
+   * pick a niche arbitrarily and call it the deal's.
+   */
+  nicheIds?: readonly string[];
+  /**
+   * Niches to EXCLUDE — `nicheId NOT IN (...)`. The `cross-niche` rung of the
+   * Ask fallback ladder, which is defined as popular videos from niches other
+   * than the creator's: without the exclusion that rung would re-return the
+   * niche rung's own rows and the "adapted from a different niche" label would
+   * be false.
+   */
+  excludeNicheIds?: readonly string[];
+  /**
+   * A pre-computed query embedding, so a caller running the SAME query many
+   * times pays for ONE embedding.
+   *
+   * The Ask fallback ladder probes up to {@link
+   * import("./ask-fallback").ASK_MAX_LADDER_PROBES} scopes for one question;
+   * re-embedding identical text per probe was the cost objection to having a
+   * ladder at all (the `ponytail:` note on ./ask.ts#retrieveVideosWithRelaxations
+   * predicted exactly this). Must be {@link EMBEDDING_DIMENSIONS} long; a
+   * wrong-length array is ignored and the query is embedded normally rather
+   * than silently searched against a malformed vector.
+   */
+  embedding?: readonly number[];
   platform?: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
   /** Only videos posted within the last N days. */
   recencyDays?: number;
@@ -174,7 +206,13 @@ export async function searchTrendVideos(
   const trimmed = query.trim();
   if (!trimmed) return [];
 
-  const embedding = await embedText(trimmed);
+  // A caller-supplied vector of the right length is used as-is; anything else
+  // (absent, or the wrong length) falls through to a real embed call.
+  const reused =
+    filters.embedding && filters.embedding.length === EMBEDDING_DIMENSIONS
+      ? [...filters.embedding]
+      : null;
+  const embedding = reused ?? (await embedText(trimmed));
   if (!embedding || embedding.length !== EMBEDDING_DIMENSIONS) {
     throw new Error("Failed to embed the search query.");
   }
@@ -191,6 +229,17 @@ export async function searchTrendVideos(
   ];
   if (filters.nicheId) {
     conditions.push(Prisma.sql`"nicheId" = ${filters.nicheId}`);
+  } else if (filters.nicheIds && filters.nicheIds.length > 0) {
+    conditions.push(
+      Prisma.sql`"nicheId" IN (${Prisma.join([...filters.nicheIds])})`,
+    );
+  }
+  // The cross-niche rung — see SearchFilters#excludeNicheIds. `TrendVideo.nicheId`
+  // is NOT NULL, so a plain NOT IN is safe here (no three-valued-logic hole).
+  if (filters.excludeNicheIds && filters.excludeNicheIds.length > 0) {
+    conditions.push(
+      Prisma.sql`"nicheId" NOT IN (${Prisma.join([...filters.excludeNicheIds])})`,
+    );
   }
   if (filters.platform) {
     conditions.push(
