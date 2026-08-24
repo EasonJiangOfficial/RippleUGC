@@ -1,324 +1,232 @@
-# RippleUGC — Claude Code Handoff
+# HANDOFF — 2026-08-24, ~03:20 local (10:20 UTC)
 
-> **Last updated:** 2026-07-07  
-> **Repo:** `/Users/easonjiang/Downloads/Dev Projects Local/RippleUGC`  
-> **Remote:** `github.com/EasonJiangOfficial/RippleUGC`  
-> **Current `main`:** `e13e7247` (merged PR #686)
+Everything below is verified, not assumed.
+Previous handoff: `HANDOFF-2026-08-17-superseded.md`.
 
-This file is the **single source of truth** for Claude Code picking up development. Replace/update this file when major state changes.
+## 🆕 TWO OWNER DECISIONS, 2026-08-24 ~03:15 — both dispatched, both in flight
 
----
+**"I canceld outstand and am using postforme, for postforme view freeze apply it"**
 
-## 1. Required agent behaviors (read first)
-
-The owner wants Claude Code to operate as an **autonomous shipping fleet**, not a single-threaded coder.
-
-### 1.1 Auto-merge and push (non-negotiable)
-
-After a feature batch is complete and verified:
-
-1. **Push** the branch: `git push -u origin HEAD`
-2. **Open PR** via `gh pr create` with Summary + Test plan
-3. **Poll CI** until the canonical Vercel check passes:
-   - Project: **`ripple-ugc`** only (not `rugc-main`)
-   - Command: `gh pr checks <number>`
-4. **Squash-merge immediately** when green — **do not ask the user for approval**
-   - `gh pr merge --squash --delete-branch`
-   - Or `gh pr merge --auto --squash` if checks still pending
-5. Ignore non-blocking third-party check failures unless GitHub branch protection blocks merge
-
-This policy is also in `CLAUDE.md` under "PR merge policy (agents)".
-
-### 1.2 Multi-agent development pipeline (every feature)
-
-For **every** non-trivial change, run a **team of sub-agents** in this order:
-
+Measured on production, read-only, at the moment of the decision:
 ```
-Implement → Test Author (edge cases) → Test Runner → Stress Tester
-    → Debug agent (fix failures) → Codex agent (review) → fix → re-test → merge
+ConnectedAccount:  POST_FOR_ME 537 (531 live) · OUTSTAND 4 (1 LIVE) · META_DIRECT 3 (3 live)
+PlatformPost total                          25,704
+posted more than 14 days ago                22,000
+ALREADY view-synced past their own day 14   18,550
+currently carrying viewsFrozen = true            0
 ```
 
-**Test Author agent** responsibilities:
-- Write **extensive** unit, API integration, and component tests
-- Enumerate **every edge case**: null inputs, race conditions, concurrent requests, auth boundaries, plan-gate bypass attempts, expired tokens, partial DB failures, idempotency, retry storms, timezone/DST, cap limits, duplicate webhooks, stale job IDs, etc.
-- Add tests **before or alongside** implementation (TDD when possible)
-- Target: `__tests__/`, `lib/**/__tests__/`, `app/api/**/__tests__/`
+**DECISION 1 — apply the Post-for-Me view freeze.** Ticket `f69a48e3` (P1), agent live.
+⚠️ **The ruling splits in two and the split must not be collapsed:**
+  1. FORWARD-LOOKING — stop `lib/providers/post-for-me.ts` destructuring the window into a discard,
+     so new syncs honour it. Unambiguously authorised. Ships as a merged PR.
+  2. RETROACTIVE — setting `viewsFrozen` on the **18,550** posts already synced past day 14. This
+     **retroactively stops counting views on posts brands were ALREADY INVOICED FOR.**
+     The owner has NOT been shown that figure and has NOT been told invoiced posts are in scope, so
+     this half is being delivered as a **dry-run-only script with a measured earnings delta** for
+     them to decide on. **Do not run it without an explicit yes.**
+⚠️ **38 live campaigns set their own freeze override** (34 at 14, one at 30, one at 36, two at 60)
+and every one is inert today. They become real the instant part 1 lands.
 
-**Test Runner agent:** `npm test`, `npm run build`, `npm run lint`, relevant E2E
+**DECISION 2 — Outstand is cancelled; retire it.** Ticket `ff20c2b0` (P1), agent live.
+⚠️ **One account is still `disconnectedAt IS NULL` on the cancelled provider.** Outstand answers
+402 `subscription_inactive` on every route, so it can never sync or post, and the system thinks it
+is live. Rescue or disconnect it — that is the urgent half.
+**Five open tickets are now moot and are being closed explicitly** rather than left to rot:
+`3d7cf7d1`, `8d251064`, `b3ab27b0`, `f04c2a55`, `ebe482c8`.
+⚠️ Do NOT delete the `OUTSTAND` enum value or any column while those 4 rows reference it.
 
-**Stress Tester agent:** `stress/concurrent-scheduling.ts`, `stress/rate-limit-test.ts`, `stress/*.yml` — thresholds in `stress/README.md`
+## What this session was
 
-**Debug agent:** Fix all failures; root-cause; re-run until green
+The owner's earlier session died on context overload. This session picked up its in-flight
+work and ran a `/loop` draining the RippleUGC Sift Q queue, dispatching executor subagents.
 
-**Codex agent:** Second-pass review via `codex-rescue` or Codex CLI; **do not merge** until Codex-critical issues resolved
+**Sift Q is the system of record. Not this file.** Project `RippleUGC`
+(`919128e0-2629-4bb9-bbbe-a6d35d4cff54`), Objective `423acfa7-9e4a-424f-a1ef-4f51e51bf4b5`.
+Project NAMES work wherever a `projectId` is wanted. Start with `q_list_structure`, then
+`q_list_my_claims`. **Do not plan from this file alone** — several tickets on the board still
+carry premises that were disproved tonight (see "Tickets whose premises are wrong").
 
-**Loop until green:** Implement → test → stress → debug → Codex → fix → re-test → merge.
+## 🔵 LIVE NOW — two agents
 
-### 1.3 Planning before large work
+| ticket | what |
+|---|---|
+| `f69a48e3` | apply the Post-for-Me view freeze (forward-looking ships; retroactive is dry-run only) |
+| `ff20c2b0` | retire Outstand; rescue the one account still live on the cancelled provider |
 
-- Multi-plan skill: `~/.codex/skills/claude-command-multi-plan/SKILL.md`
-- Save plans under `.claude/plan/<feature>.md`
-- Use **code-review-graph MCP** before Grep/Read for exploration
+## ⏸ PAUSED — three agents were stopped mid-flight, earlier
 
----
+Stopped by the owner's "pause everything". Their tickets are **still claimed** by our shared
+identity and their worktrees still exist. Resume by re-dispatching with the same briefs.
 
-## 2. Project snapshot (where Cursor left off)
+| tickets | what | worktree |
+|---|---|---|
+| `9775a574`, `db043820` | staff walled out of /editor and /va by an ORG-onboarding gate; one account rendering as two cards | `/private/tmp/wt-staffdup` |
+| `145e15fe`, `aeefaa88` | e2e cold-compile timeout; audit the 63 skipped specs | `/private/tmp/wt-e2ehealth` |
+| `ce90a1c1`, `ac171e57` | zero-post account invisible to roster freshness; phantom promotion never retries | `/private/tmp/wt-rosterblind` |
 
-### 2.1 Recently merged (on `main`)
+⚠️ The first agent's last words were: *"d9a92b03 says production is untouched — contradicts my
+brief."* It was right that the TICKET was stale. The owner HAS since run that script; I verified
+production directly (247 Outstand rows → 0). Anyone resuming should trust the measurement, not
+the ticket text.
 
-| PR | What shipped |
-|----|--------------|
-| **#685** | Creator onboarding gating: `focusMode` hub, locked nav hidden, Inspiration above Post Planner, Ultra promos paid-only |
-| **#686** | Community/brand roadmaps during onboarding; manual planner always unlocked; Supabase RLS v4 for 13 tables |
+## ✅ Shipped tonight: 27 PRs, 62 commits on `main` (#1479–#1506)
 
-### 2.2 Uncommitted local work
+All verified merged on `origin/main`, all real squash-merges (`autoMergeRequest: null`).
 
-| Path | Status |
-|------|--------|
-| `scripts/scrape-viral-reel-playbook.ts` | New scraper |
-| `docs/inspo/viral-reel-playbook.md` | 34/34 IG transcripts + structure analysis |
-| `docs/inspo/viral-reel-playbook.json` | Raw data |
-| `.gitignore` | Modified |
+| PR | what |
+|----|------|
+| #1479 | payments roster stops inventing a views-sync time before a payout |
+| #1480 | landing page's dead `/calendar` link; calendar arrows named |
+| #1481 | batch-composer leftovers (the six owner corrections were already shipped) |
+| #1483 | a never-measured view count renders as an em dash, never `0` |
+| #1484 | **impersonation P0** — six routes hand-wrote a tenant filter that denied every campaignless row |
+| #1485 | three sync functions wrote a view count and stamped no timestamp |
+| #1486 | settings column gaps (the owner's FOURTH report) |
+| #1487 | four write doors accepted campaigns the picker never offers |
+| #1488 | the hidden-campaign disclosure was FALSE under a brand scope |
+| #1489 | editing job cards: stepper replaces "4/4 done", cards open, editor row actions |
+| #1490 | profile pictures: dual-format `User.image`, plus a shared avatar fallback |
+| #1491 | no query actually asked the "no reading" question; a false docstring corrected |
+| #1492 | clips hand-off proven reachable-but-unused; the write route had zero tests |
+| #1493 | view-as toast no longer covers Exit; "Community community" fixed at the composition |
+| #1494 | **e2e: 39 failed → 0**, 22.1 min → 4.1 min |
+| #1495 | 30 dead Tailwind classes; found a dark-mode header at **1.6:1 contrast** |
+| #1496 | duplicate provider rows inflating counts; dedupe wired into the PFM webhook |
+| #1497 | V2 branch forward-merged (0 conflicts, 42 radius escapes → 0); dead sapient deleted |
+| #1498 | native date/time pickers retired; the helper had FOUR copies, not three |
+| #1499 | toast provider "landmine" was not reachable; the toast was deleted instead |
+| #1500 | **post-merge canary** + a load-safe Stop hook |
+| #1501 | dashboard empty states; settings copy now says "My planner" |
+| #1502 | five P3 cleanups; three orphaned refresh functions proven genuinely dead |
+| #1503 | view-freeze window: three modules shadowed the shared 14 with a local 30 |
+| #1504 | Facebook/TikTok phantom ids; `scripts/reconcile-phantom-duplicate-posts.ts` |
+| #1505 | Discord bot filter; `classifyDiscordError` stopped swallowing Discord's own message |
+| #1506 | focus ring instant; sticky bars opaque; disclosure says "UGC Deal" |
 
-### 2.3 Known test debt
+## ✅ Production changes the owner ran, and I verified
 
-- ~109 pre-existing Vitest failures in pay-cycle roster tests
-- Run targeted tests for touched areas; don't block on unrelated failures if CI passes
+1. **`viewsSyncedAt` backfill.** 6,526 rows held a real reading with no timestamp because the
+   column shipped 2026-07-11 with no backfill. Verified after: `should_be_zero: 0`,
+   `genuinely_unread: 2598`, `stamped: 23350`.
+2. **Outstand fill-then-remove.** 247 rows filled from their Post-for-Me twins and retired in ONE
+   transaction. Verified after: **provider OUTSTAND no longer appears** — 25,701 rows, all
+   POST_FOR_ME. Filling without deleting would have created **$8,085 of duplicate base pay**.
+   Backups: `~/ripple-backups/outstand-rows-*.json` (moved out of the repo root, where they were
+   untracked and would have been lost).
 
-### 2.4 Production infra
+## 🔴 WAITING ON THE OWNER
 
-- **Vercel:** Next.js (`ripple-ugc`)
-- **Railway:** BullMQ worker — never import worker into Next.js
-- **DB:** Supabase PostgreSQL + Prisma; RLS on all public tables (`docs/SECURITY.md`)
-- **Migrations:** `prisma migrate deploy` on Vercel prod build + Railway release
-
----
-
-## 3. Ultra managed tier — meeting workflow (July 11 pilot)
-
-### 3.1 Meeting context (2026-07-06)
-
-**Launch:** Saturday **July 11, 2026** — pilot (**Yaz + 2 students**).
-
-| Topic | Decision |
-|-------|----------|
-| Editor dashboard | Live; tracks videos edited + time for bonuses |
-| VA dashboard | Built; notify VAs of approved videos + post times |
-| Scheduling | Auto post-approval; creator out of loop |
-| Warm-up | Human VA ~5 min scroll before each post via VPN |
-| Calendar | **Google Calendar invites** for warmup (meeting expectation) |
-| Efficiency | Separate Chrome profiles per brand (SOP, not code) |
-| VA capacity | 2–3 clients per 8hr shift |
-
-### 3.2 End-to-end workflow
-
-```mermaid
-flowchart TD
-  A[Creator applies] --> B[Admin approves plan=ULTRA]
-  B --> C[Script-drop cron: ultraScriptDroppedAt rows]
-  C --> D[Creator films from script + reference]
-  D --> E[Editor edits → Drive READY folder]
-  E --> F[Drive watch → VA-timezone schedule]
-  F --> G{Brand approval?}
-  G -->|yes| H[handleApprovalDecision → SCHEDULED]
-  G -->|no| I[Direct SCHEDULED]
-  H --> J[BullMQ publish-post]
-  I --> J
-  J --> K[VA pre-warmup reminder]
-  K --> L[VA scrolls ~5min via VPN]
-  L --> M[Post live]
-  M --> N[VA post-warmup reminder]
+**1. Run the phantom-duplicate reconcile. Command verified working just now:**
 ```
+node --env-file=.env.local --import tsx scripts/reconcile-phantom-duplicate-posts.ts
+```
+Dry run output: `plan: retire 519 (TIKTOK 121, FACEBOOK 398), skip 19` · `money: $0.00`.
+Add `--apply` to execute the 519. Add `--include-paying` as well for the 19 skipped TikTok pairs
+worth **$430** — those carry `basePayMinViewsSnapshot = 0`, so both twins pay the same rate at
+zero views. It is duplicate pay, but **it may already have been paid out**, so that half is a
+conversation not a script.
+⚠️ `scripts/reconcile-phantom-duplicate-posts.ts` is UNTRACKED in the working tree — I copied it
+from `origin/main` because this checkout is on `design/v2-visual-language`, which predates it.
+⚠️ `npx dotenv -e .env.local` does NOT work — `dotenv-cli` is not installed. Use the command above.
 
-1. Creator applies → admin approves → `plan=ULTRA`
-2. Daily script-drop cron → planner rows with `ultraScriptDroppedAt`
-3. Creator films → editor edits → drops in Drive **ready** folder
-4. Drive watch → VA-timezone schedule → BullMQ publish
-5. VA gets pre-warmup reminder → scrolls ~5 min → post live → post-warmup reminder
+**2. ~~Outstand's subscription is lapsed.~~ DECIDED 2026-08-24: the owner cancelled Outstand and is
+staying on Post-for-Me.** Retirement is in flight under `ff20c2b0`. The five P1s that collapsed into
+this billing question are being closed as part of it. See the decisions block at the top.
 
-### 3.2b Ultra key file paths
+**3. Discord categories are full.** Three guild members have no channels — Discord's
+50-channels-per-category cap, not a bug. One is on a 403 (bot role likely below theirs). **No code
+fixes this**; someone with guild admin must add categories. Ticket `b25704e9`.
 
-| Area | Paths |
-|------|-------|
-| Apply | `app/api/ultra/apply/route.ts`, `app/dashboard/ultra/page.tsx`, `components/ultra/*` |
-| Admin | `app/api/admin/ultra/applications/*`, `app/api/admin/ultra/va-assignments/route.ts`, `app/admin/components/AdminUltraTab.tsx` |
-| VA workspace | `app/va/layout.tsx`, `app/va/dashboard/page.tsx`, `lib/va/auth.ts`, `lib/va/session.ts` |
-| VA invites | `app/api/va/invites/route.ts`, `app/api/va/invites/[token]/accept/route.ts` |
-| Script drop | `lib/ultra/script-drop.ts`, `worker/ultra-script-drop.ts` |
-| Scheduling | `lib/drive/schedule-time.ts`, `lib/drive/va-working-hours.ts` |
-| Warmup | `lib/va/warmup-reminder.ts`, `lib/va/warmup-queue.ts`, `lib/warmup/entitlement.ts` |
-| Approval | `lib/approval/gate.ts`, `lib/messaging/index.ts`, `app/api/posts/[id]/approve/route.ts` |
-| Editor | `app/editor/*`, `lib/editor/analytics.ts`, `lib/editor/leader-overview.ts` |
-| Workers | `worker/index.ts` (crons: `ultra-script-drop`, `va-warmup-queue`, `drive-watch`) |
-| Schema | `prisma/schema.prisma` — `UltraApplication`, `VaAssignment`, `VaInvite`, `WarmupTask`, `WarmupEntitlement`, `ultraScriptDroppedAt` |
+**4. Post-for-Me never applies the view-freeze window** (`f69a48e3`, P1). It destructures it into a
+discard. `viewsFrozen` is true on **0 of 25,701** rows; **18,550** posts synced past day 14, 2,115
+past day 30; 38 campaigns set overrides that are all inert. **Views count toward pay forever.**
+Deliberately not fixed: switching it on freezes many currently-counting posts at once, and a
+backfill would retroactively stop counting on posts brands were **already invoiced for**.
 
-### 3.2c BullMQ queues relevant to Ultra
+**5. Landing page redesign** (`54abc2aa`) — the owner does this one WITH us. It shipped alone once
+and had to be reverted (#1446). One-line href fixes are fine; anything else is not.
 
-| Queue | Purpose |
-|-------|---------|
-| `publish-post` | Scheduled publishing |
-| `va-warmup-reminder` | Per-post VA pre/post notifications |
-| `post-reminder` | Creator email ~7min before go-live |
-| `drive-watch` | Google Drive ready-folder polling (2min) |
-| ~~`warmup-session`~~ | REMOVED 2026-07-12 — automated warmup bot deleted (owner decision: VAs do warmups). worker/warmup.ts + Dockerfile.warmup gone. |
+**6. Supavisor pool spend** (`d4807230`) and **logo round two** (`07fb01bf`).
 
-### 3.3 Built vs gaps
+## Tickets whose premises are wrong — read before acting on any of them
 
-**Ready:** apply/approve, VA assignment (3-cap), invites, script-drop, Drive raw/ready, VA scheduling (PT default), bot warmup disabled for Ultra, editor/VA dashboards, trend alerts, admin Ultra tab.
+Tonight, **six** tickets turned out to assert something false. Agents checked instead of building
+on the claim, which is the only reason this went well. Expect more.
 
-**P0 code gaps:**
+- `53968f84` / `31ab689c` — "Facebook has no refresh path." **False.**
+  `worker/refresh-orchestrator-tick.ts:324` has no platform filter. Titles corrected in place.
+- `4a420b7f` — "the 553-vs-679-day window is an identity bug." **False.** `displayDays` read
+  `fittedWeeks * 7`, a ResizeObserver measurement of PIXEL WIDTH. Two viewports, not two windows.
+- `72a3e946` — "the no-reading predicate over-counts across the codebase." **No query anywhere
+  asks that question**; every site is a write or a freshness read.
+- `14b5dffe` — "the editor route group has no toast provider, so a date field crashes it."
+  **False.** `app/layout.tsx` is the only root layout and both `AppLayout` branches return inside
+  the provider. A stale comment said otherwise; it was corrected.
+- `962e3f81` — "2,591 rows are unrecoverable, no code change can recover them." **Mostly false.**
+- `ce054a52` — "`components/sapient` is dead." **Half false.** `ScanResults` is LIVE
+  (`VideoFeedback` imports it, mounted on two pages). Only `BrainViz`/`TimelineChart` were dead.
 
-| # | Gap | Fix |
-|---|-----|-----|
-| 1 | Brand-approve skips VA warmup reminders | Wire `scheduleVaWarmupRemindersForUltraPost` into `handleApprovalDecision()` (`lib/messaging/index.ts`) |
-| 2 | No Google Calendar integration | Build ICS email or Calendar API for VA warmup events |
-| 3 | `WarmupEntitlement` gates daily queue | Admin-grant for pilot or ULTRA bypass in `lib/va/warmup-queue.ts` |
-| 4 | VA timezone not in DB | Add fields to `VaAssignment` + `/api/va/settings` |
+## The readability finding — the most valuable measurement of the night
 
-**P1 ops (SOP, not code):** Chrome profiles per brand, VPN guidance, editor hiring rubric, pilot runbook.
+Post for Me answered **200 on every request, all four platforms, with live view counts.** Of the
+~2,273 genuinely stuck rows, four different causes:
 
-Full spec: `docs/plans/ultra-managed-tier.md`
+| platform | stuck | cause |
+|---|---|---|
+| Facebook | 602 | publish stores a bare Reel id; the feed returns a Page-post composite. **426 have a twin holding real views.** |
+| TikTok | 358 | **315** store a PFM publish handle (`v_pub_file~…`) not a video id. All 7,897 numeric-id rows are fine. |
+| Instagram | 397 | genuine provider limit — metrics stop at Dec 2025; **365 predate their account connecting**. |
+| YouTube | 689 | the provider answers honestly with **0**. True zeros on low-view channels. |
 
-### 3.4 Pre-launch checklist (July 11)
+## Machine gotchas that cost real time
 
-1. Admin-approve 3 creators → ULTRA
-2. Assign brands + inspiration sources + `dailyVideos`
-3. Assign Yaz ↔ creators (`VaAssignment`)
-4. Provision VA team seat + `WarmupEntitlement`
-5. Connect socials + Drive (raw + ready)
-6. Disable brand approval OR fix P0 #1
-7. Smoke: script-drop → drive import → schedule → VA notify → publish
+- **One full vitest suite at a time.** Mutex `mkdir /private/tmp/ripple-fullsuite.lock`. Wait on it
+  with the `Monitor` tool, never a foreground `sleep`; always `rmdir`. Load hit **181** once tonight.
+  When an agent keeps losing the race, the orchestrator can take the lock and hand it over —
+  that worked twice.
+- **Foreground `sleep` is blocked.** Five agents ended their task by "waiting". Stopping a turn does
+  not wait, it ENDS the task. Use `Monitor` with an until-condition or `Bash run_in_background`.
+- **Orphan dev servers are a recurring load source.** Two had been running 10h43m in
+  `/private/tmp/wt-redesign` serving stale code on port 3477 — killed. Always start your own server
+  on a free port and check `lsof -ti :<port>` first.
+- **The main checkout sits on `design/v2-visual-language`, not `main`.** Branch worktrees off
+  `origin/main` and run a FULL `npm ci` — a partial install resolves to the parent repo's
+  `node_modules` and turns `tsc` green while hiding real errors.
+- **A stale Prisma client looks like 21 TypeScript errors.** After the V2 forward-merge, `npx prisma
+  generate` cleared them all. Verified `tsc --noEmit` exit 0 afterwards.
+- **Dark mode must be set BEFORE page boot**, or the "dark" screenshot is really light.
+- **There is no local Postgres.** Every UI agent tonight verified via `app/review/harness/*` against
+  fixtures and said so. **Signed-in pages, brand-org editor/VA workspaces and HEAD_EDITOR seats are
+  still unphotographed.** A seeded local database is the unlock.
+- **Production is READ-ONLY for agents.** Reads work fine (proven repeatedly). Writes are refused by
+  the Claude Code permission classifier, not by the database.
 
-### 3.5 Don't conflate Ultra vs org staff
+## Delivery policy (do not ask permission)
 
-- **Ultra** = managed service for creators
-- **Editor/VA team seats** = org roles via `BrandTeamMember` — never gate `/api/editor/*` or `/api/va/*` by creator plan
+Commit, push, PR base `main`, `gh pr checks <n> --watch --fail-fast`, `git worktree remove` FIRST,
+then `gh pr merge <n> --squash --delete-branch`.
+⛔ **Never `gh pr merge --auto`** — this repo has no auto-merge, so `--auto` merges IMMEDIATELY.
+GitHub Actions `test` does NOT run on PRs. Do NOT wait for it. **Do** wait for `Vercel`/`ripple-ugc`.
+Forward-merge `origin/main` BEFORE gating — a stale branch can be green while `main` added a guard
+it breaks. That rule caught a real failure on the V2 merge tonight.
 
----
+## The queue
 
-## 4. Viral reel playbook (content inspo)
+46 open: **P0 1 · P1 13 · P2 16 · P3 16**. Six held (the paused agents above). Seven need the owner,
+and five of those thirteen P1s are the single Outstand billing decision.
 
-| File | Contents |
-|------|----------|
-| `docs/inspo/viral-reel-playbook.md` | 34 reels, master format, why-funny |
-| `docs/inspo/viral-reel-playbook.json` | Structured data |
-| `scripts/scrape-viral-reel-playbook.ts` | Scraper (`--regen` rebuilds MD) |
+The board is 4 top-level batches: *Product defects*, *Platform health/debt/blocked decisions*,
+*Ask retrieval scope*, *Analytics empty states*. It was 38 loose items at the start of the session.
 
-**Formula:** "Would you rather date [ARCHETYPE]…" → secretly freaky academic baddie + product plug + absurd punchline.
+⚠️ The count has stayed near 46 all night because agents file what they find. That is deliberate —
+it caught the $8,085 trap, the $430 duplicate pay, and the 1.6:1 contrast bug, none of which anyone
+asked about. The owner has noticed the number not falling and was offered a choice on raising the
+filing bar; **that choice is still unanswered.**
 
----
+## Uncommitted in the working tree
 
-## 5. Architecture quick reference
-
-| Path | Purpose |
-|------|---------|
-| `app/api/` | REST handlers |
-| `app/editor/`, `app/va/` | Staff workspaces |
-| `app/dashboard/ultra/` | Ultra creator hub |
-| `lib/` | Business logic |
-| `worker/` | BullMQ (Railway only) |
-| `prisma/` | Schema + migrations |
-| `__tests__/`, `e2e/`, `stress/` | Tests |
-| `docs/plans/` | Feature plans |
-| `docs/hardening/FIX_TASKS.md` | Known bugs |
-
-**Commands:** `npm run dev|build|lint|test|test:e2e|worker`
-
-**Critical recent files:**
-- `lib/creator/onboarding-roadmap-shared.ts` — `focusMode` gating
-- `components/creator/CreatorWorkspaceHub.tsx`
-- `components/layout/Sidebar.tsx`
-- `lib/ultra/script-drop.ts`, `lib/va/warmup-reminder.ts`
-- `lib/messaging/index.ts` — approval → schedule
-
-### 5.1 Env vars (never commit `.env.local`)
-
-| Var | Used by |
-|-----|---------|
-| `DATABASE_URL` / `DIRECT_URL` | Prisma (use DIRECT for migrations) |
-| `REDIS_URL` | BullMQ |
-| `NEXTAUTH_SECRET` / `NEXTAUTH_URL` | Auth |
-| `STRIPE_*` / `STRIPE_ULTRA_PRICE_ID` / `STRIPE_WARMUP_PRICE_ID` | Billing |
-| `GROQ_API_KEY` | Whisper transcription |
-| `RAPIDAPI_KEY` | Instagram scrape |
-| `REFERRAL_PROGRAM_ENABLED` | Referral (set in Vercel prod) |
-| `WARMUP_FEATURE_ENABLED` | Bot warmup (default off) |
-
-### 5.2 Reference docs
-
-| Doc | When to read |
-|-----|--------------|
-| `docs/plans/ultra-managed-tier.md` | Ultra/VA work |
-| `docs/plans/warmup-va-economics.md` | Warmup pricing/ops |
-| `docs/SECURITY.md` | RLS, new tables |
-| `docs/TESTING.md` | Test tiers |
-| `docs/RUNBOOK.md` | Deploys, migrations |
-| `docs/hardening/FIX_TASKS.md` | Known prod bugs (HIGH: drive-batch, driveFileId dedup) |
-| `docs/maps/plan-gating.md` | Tier gates |
-| `docs/inspo/viral-reel-playbook.md` | UGC scripts |
-
----
-
-## 6. Outstanding backlog
-
-### Already shipped (don't rebuild)
-
-Editor/VA WorkspaceShell (#184), notifications (#178), admin impersonation, staff org parity (#179), refresh Phase 2–3, footage workflow, editor/VA trend alerts (#680), master campaign inspiration sync, join campaign search, partial publish guard, Instagram reconnect banner, onboarding gating (#685–#686).
-
-### Likely still open
-
-| Item | Where |
-|------|-------|
-| Ultra P0 gaps (§3.3) | This file |
-| Google Calendar for VA warmup | New feature |
-| Editor/VA analytics parity + planner rows in app | PlannerViewerBoard unmounted |
-| Hardening fixes | `docs/hardening/FIX_TASKS.md` |
-| Community phases | `docs/plans/community-feature.md` |
-| Referral polish | `docs/plans/referral-system.md` |
-| Stripe Connect | `docs/plans/stripe-connect-payouts.md` |
-
-**Owner-blocked:** Rewardful, some product decisions.
-
----
-
-## 7. Testing standards
-
-See `docs/TESTING.md`. Before merge: new tests with edge cases, `npm run build` green, stress tests if API/scheduling changed.
-
-Always test: auth roles, plan gates, concurrency, timezones, caps, ULTRA-specific paths.
-
-**Edge case checklist (Test Author must cover):**
-- Unauthenticated / wrong role / impersonation
-- FREE / PRO / MAX / ULTRA / ADMIN / in-trial / expired trial
-- Double-submit, parallel PATCH, stale `publishJobId` (see FIX_TASKS.md)
-- VA 3-creator cap, plan post limits, `WarmupEntitlement` inactive
-- Stripe webhook replay, Drive token expiry, cron idempotency
-- ULTRA: bot warmup blocked, script-drop deficit, raw vs ready folder
-- Brand-approve vs direct-schedule VA notify divergence (P0 #1)
-- Timezone/DST in `getNextScheduleTimeForVA`
-
----
-
-## 8. Watch-outs
-
-1. Never import worker into Next.js
-2. Encrypt OAuth via `lib/encrypt.ts`
-3. New tables → RLS migration (v4 pattern)
-4. Editor/VA = MONEY-FREE dashboards
-5. Webhook must preserve `plan=ULTRA`
-6. GateGuard: `ECC_GATEGUARD=off` for repair scripts
-
----
-
-## 9. Next session start
-
-1. `git pull origin main`
-2. Read this file + `CLAUDE.md`
-3. Check uncommitted playbook files
-4. Ask owner priority: Ultra P0 vs commit playbook vs other
-5. Run multi-agent pipeline on every change
-6. Auto-merge when CI green
-
----
-
-*End of handoff.*
+- `components/inspiration/AddToPlannerSlideout.tsx` — the owner's button-width fix. Survived the V2
+  forward-merge intact, still uncommitted, exists ONLY here. **Commit it.**
+- `scripts/reconcile-phantom-duplicate-posts.ts` — untracked copy from `origin/main` (see above).
+- `HANDOFF.md`, plus scratch files (`connchk-tmp.mjs`, `tmp/`, `.agents/`, `skills-lock.json`).
