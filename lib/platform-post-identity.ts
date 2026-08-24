@@ -104,3 +104,26 @@ export function dedupePlatformPosts<T extends IdentifiablePlatformPost>(
   }
   return out;
 }
+
+/**
+ * True when `platformPostId` is a PROVIDER PUBLISH HANDLE rather than a
+ * platform-issued media id.
+ *
+ * Post for Me's publish confirmation (`platform_data.id`) does not always
+ * hand back the native id. For some upload routes it returns its OWN publish
+ * ref — `v_pub_url~v2-1.765…` for a url-sourced upload and
+ * `v_pub_file~v2-1.767…` for a file-sourced one. Both get stored verbatim by
+ * {@link trackPublishedPost}, and neither will ever appear in the account
+ * feed, so a row holding one can never be joined to its metrics.
+ *
+ * The codebase only ever knew the `v_pub_url` half. Production on 2026-08-24
+ * carried 315 TikTok rows holding a handle — 211 `v_pub_file`, 104
+ * `v_pub_url` — and every single one was stuck at 0 views with a null
+ * `viewsSyncedAt`, against 7,897 healthy numeric-id rows. Match the FAMILY,
+ * not one member of it, so a third route PFM adds tomorrow is covered.
+ */
+export function isProviderPublishHandle(
+  platformPostId: string | null | undefined,
+): boolean {
+  return /^v_pub_[a-z]+~/.test(platformPostId ?? "");
+}

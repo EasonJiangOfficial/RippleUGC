@@ -1,0 +1,262 @@
+/**
+ * The publish-time id is not always a joinable platform id, and the two
+ * shapes that are not were invisible to the phantom-promotion path.
+ *
+ * Measured on production 2026-08-24: 583 duplicate pairs — 426 Facebook, 157
+ * TikTok — each one a publish-minted row stuck at 0 views beside a feed-made
+ * twin holding the real counts, created seconds later by this same sync.
+ *
+ *   v_pub_url~…       PFM url-upload publish handle    104 TikTok rows
+ *   v_pub_file~…      PFM file-upload publish handle   211 TikTok rows
+ *   1052343770488747  a BARE Facebook Reel id          602 Facebook rows
+ *
+ * Promotion only ever recognised the first. These tests fail if any of the
+ * three stops being promotable — and the last one fails if promotion is ever
+ * widened far enough to steal the identity of a row the feed DOES know.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import type { ConnectedAccount } from "@prisma/client";
+
+const ORIGINAL_ENV = process.env;
+const mockAxiosGet = vi.fn();
+const mockPlatformPostUpsert = vi.fn();
+const mockPlatformPostFindMany = vi.fn();
+const mockPlatformPostFindUnique = vi.fn();
+const mockPlatformPostUpdateMany = vi.fn();
+
+vi.mock("axios", async () => {
+  const actual = await vi.importActual<typeof import("axios")>("axios");
+  return {
+    ...actual,
+    default: {
+      ...actual.default,
+      get: (...args: unknown[]) => mockAxiosGet(...args),
+    },
+    isAxiosError: actual.isAxiosError,
+  };
+});
+
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    postViewSnapshot: {
+      findFirst: vi.fn().mockResolvedValue(null),
+      create: vi.fn().mockResolvedValue({ id: "snap-mock" }),
+    },
+    platformPost: {
+      upsert: (...args: unknown[]) => mockPlatformPostUpsert(...args),
+      findMany: (...args: unknown[]) => mockPlatformPostFindMany(...args),
+      findUnique: (...args: unknown[]) => mockPlatformPostFindUnique(...args),
+      updateMany: (...args: unknown[]) => mockPlatformPostUpdateMany(...args),
+    },
+    connectedAccount: {
+      findUnique: async () => ({ campaign: null }),
+    },
+  },
+}));
+
+interface PhantomRow {
+  id: string;
+  caption: string;
+  postedAt: Date;
+  platformPostId: string;
+}
+
+function makeAccount(
+  overrides: Partial<ConnectedAccount> = {},
+): ConnectedAccount {
+  return {
+    id: "acc-001",
+    userId: "user-001",
+    campaignId: null,
+    platform: "TIKTOK",
+    platformUserId: "tt-user-123",
+    username: "alice",
+    accessToken: "encrypted-placeholder",
+    refreshToken: null,
+    tokenExpiresAt: null,
+    provider: "POST_FOR_ME",
+    providerAccountId: "sa_abc123",
+    disconnectedAt: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    ...overrides,
+  } as unknown as ConnectedAccount;
+}
+
+function feedResponse(items: Array<Record<string, unknown>>) {
+  return { data: { data: items, meta: { cursor: null, has_more: false } } };
+}
+
+/** Serve `rows` to the phantom read; every other findMany reads empty. */
+function servePhantoms(rows: PhantomRow[]) {
+  mockPlatformPostFindMany.mockImplementation(async (args: unknown) => {
+    const where = (args as { where?: { scheduledPostTargetId?: unknown } })
+      .where;
+    return where && where.scheduledPostTargetId ? rows : [];
+  });
+}
+
+/** The promotion claim, if one was made: the updateMany that rewrites an id. */
+function promotionClaim(): {
+  where: Record<string, unknown>;
+  data: Record<string, unknown>;
+} | null {
+  for (const call of mockPlatformPostUpdateMany.mock.calls) {
+    const arg = call[0] as {
+      where: Record<string, unknown>;
+      data: Record<string, unknown>;
+    };
+    if (typeof arg.where.id === "string" && "platformPostId" in arg.data) {
+      return arg;
+    }
+  }
+  return null;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.resetModules();
+  process.env = { ...ORIGINAL_ENV };
+  process.env.POST_FOR_ME_API_KEY = "pfm_test_key";
+  mockPlatformPostUpsert.mockResolvedValue({});
+  mockPlatformPostFindMany.mockResolvedValue([]);
+  mockPlatformPostFindUnique.mockResolvedValue(null);
+  mockPlatformPostUpdateMany.mockResolvedValue({ count: 1 });
+});
+
+afterEach(() => {
+  process.env = ORIGINAL_ENV;
+});
+
+describe("phantom promotion covers every publish-time id shape", () => {
+  it("promotes a v_pub_file~ handle instead of creating a second TikTok row", async () => {
+    const handle = "v_pub_file~v2-1.7674891042742618120";
+    servePhantoms([
+      {
+        id: "phantom-tt",
+        caption: "gym day",
+        postedAt: new Date("2026-06-01T10:00:00Z"),
+        platformPostId: handle,
+      },
+    ]);
+    mockAxiosGet.mockResolvedValueOnce(
+      feedResponse([
+        {
+          platform: "tiktok",
+          platform_post_id: "7677475666245340424",
+          posted_at: "2026-06-01T10:00:30Z",
+          caption: "gym day",
+          metrics: { view_count: 1451 },
+        },
+      ]),
+    );
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+
+    const claim = promotionClaim();
+    expect(claim).not.toBeNull();
+    expect(claim!.where.id).toBe("phantom-tt");
+    // Compare-and-swap on the id we read, not a prefix test.
+    expect(claim!.where.platformPostId).toBe(handle);
+    expect(claim!.data.platformPostId).toBe("7677475666245340424");
+    expect(claim!.data.viewCount).toBe(1451);
+    expect(mockPlatformPostUpsert).not.toHaveBeenCalled();
+  });
+
+  it("promotes a BARE Facebook Reel id onto the feed's Page-post id", async () => {
+    // The two ids are unrelated numbers in different id spaces — this is the
+    // case no string test can spot, and the one worth 602 production rows.
+    const bareReelId = "1052343770488747";
+    servePhantoms([
+      {
+        id: "phantom-fb",
+        caption: "leg day",
+        postedAt: new Date("2026-06-01T10:00:00Z"),
+        platformPostId: bareReelId,
+      },
+    ]);
+    mockAxiosGet.mockResolvedValueOnce(
+      feedResponse([
+        {
+          platform: "facebook",
+          platform_post_id: "1096966313507620_122114550081321076",
+          posted_at: "2026-06-01T10:01:00Z",
+          caption: "leg day",
+          metrics: { video_views: 1451 },
+        },
+      ]),
+    );
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(
+      makeAccount({
+        platform: "FACEBOOK",
+        platformUserId: "1096966313507620",
+      } as Partial<ConnectedAccount>),
+    );
+
+    const claim = promotionClaim();
+    expect(claim).not.toBeNull();
+    expect(claim!.where.id).toBe("phantom-fb");
+    expect(claim!.where.platformPostId).toBe(bareReelId);
+    expect(claim!.data.platformPostId).toBe("122114550081321076");
+    expect(claim!.data.viewCount).toBe(1451);
+    expect(mockPlatformPostUpsert).not.toHaveBeenCalled();
+  });
+
+  it("never promotes a row whose id the feed DOES return, even on an identical caption", async () => {
+    // Two posts, same caption, minutes apart. `known` is a healthy row the
+    // feed still serves; `stuck` holds a publish handle. Only `stuck` may be
+    // promoted — promoting `known` would hand its identity to another post.
+    servePhantoms([
+      {
+        id: "known",
+        caption: "same caption",
+        postedAt: new Date("2026-06-01T10:00:10Z"),
+        platformPostId: "7677475666245340424",
+      },
+      {
+        id: "stuck",
+        caption: "same caption",
+        postedAt: new Date("2026-06-01T09:00:00Z"),
+        platformPostId: "v_pub_file~v2-1.7674891042742618120",
+      },
+    ]);
+    mockAxiosGet.mockResolvedValueOnce(
+      feedResponse([
+        {
+          platform: "tiktok",
+          platform_post_id: "7677475666245340424",
+          posted_at: "2026-06-01T10:00:10Z",
+          caption: "same caption",
+          metrics: { view_count: 900 },
+        },
+        {
+          platform: "tiktok",
+          platform_post_id: "7688888888888888888",
+          posted_at: "2026-06-01T10:00:00Z",
+          caption: "same caption",
+          metrics: { view_count: 1200 },
+        },
+      ]),
+    );
+    // The healthy row really does exist under its native id, so the feed
+    // item for it takes the existing-row path and never reaches promotion.
+    mockPlatformPostFindUnique.mockImplementation(async (args: unknown) => {
+      const w = (args as {
+        where: { connectedAccountId_platformPostId: { platformPostId: string } };
+      }).where.connectedAccountId_platformPostId;
+      return w.platformPostId === "7677475666245340424" ? { id: "known" } : null;
+    });
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+
+    const claim = promotionClaim();
+    expect(claim).not.toBeNull();
+    // `known` was nearer in time, but it is not a candidate at all.
+    expect(claim!.where.id).toBe("stuck");
+    expect(claim!.data.platformPostId).toBe("7688888888888888888");
+  });
+});
