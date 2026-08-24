@@ -91,9 +91,19 @@ describe("DEFAULT_VIEW_FREEZE_DAYS is declared in exactly one place", () => {
     expect(src).toMatch(/DEFAULT_VIEW_FREEZE_DAYS\s*=\s*14\s*;/);
   });
 
-  it("the three sync modules terminate the chain at the shared constant", () => {
-    for (const m of ["instagram-sync.ts", "tiktok-sync.ts", "youtube-sync.ts"]) {
-      const src = readFileSync(join(ROOT, "lib", "sync", m), "utf8");
+  it("every sync module terminates the chain at the shared constant", () => {
+    // post-for-me.ts joined this list when the freeze was switched on there
+    // (owner ruling 2026-08-24). It is the module that matters MOST: PFM
+    // carries 100% of production PlatformPost rows, so a hand-written window
+    // here would shadow the owner-ruled default on every real post.
+    const MODULES = [
+      join("lib", "sync", "instagram-sync.ts"),
+      join("lib", "sync", "tiktok-sync.ts"),
+      join("lib", "sync", "youtube-sync.ts"),
+      join("lib", "providers", "post-for-me.ts"),
+    ];
+    for (const m of MODULES) {
+      const src = readFileSync(join(ROOT, m), "utf8");
       expect(
         src,
         `${m} must not fall back to a hand-written window; resolveViewFreezeDays ` +
