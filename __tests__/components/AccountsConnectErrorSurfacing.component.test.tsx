@@ -2,9 +2,10 @@
 /**
  * Connect FAILURES must reach the creator. Both transports.
  *
- * The Outstand callback (app/api/oauth/outstand/callback/route.ts) writes a
- * real sentence onto its failure redirect as `?error=<code>&message=<sentence>`.
- * Nothing read it:
+ * HISTORICAL — the Outstand OAuth callback was DELETED with the rest of the
+ * provider in PR #1509; there is no `app/api/oauth/outstand/*` route to open.
+ * It wrote a real sentence onto its failure redirect as
+ * `?error=<code>&message=<sentence>`. Nothing read it:
  *
  *   - FULL-PAGE (mobile, popup blocked, in-app webview): the mount effect's
  *     if/else chain ended at `post_for_me_failed` with NO `else`, so an

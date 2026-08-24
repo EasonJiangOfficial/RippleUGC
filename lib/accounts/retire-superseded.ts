@@ -3,7 +3,7 @@
  *
  * WHY THIS EXISTS (2026-08-20, production defect)
  * ───────────────────────────────────────────────
- * `app/api/oauth/outstand/callback/route.ts` upserts on
+ * The Outstand OAuth callback (since deleted in PR #1509) upserted on
  * `@@unique([userId, platform, platformUserId])`. That key is only stable
  * WITHIN one provider: `platformUserId` comes from the provider's callback,
  * and Post for Me and Outstand hand back DIFFERENT ids for the same social

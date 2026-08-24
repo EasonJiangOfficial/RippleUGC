@@ -160,8 +160,11 @@ describe("direct TikTok — a 24h grace window, one refresh cycle", () => {
  * read `provider === "POST_FOR_ME"` an Outstand row fell through to the
  * expiry branch, found nothing, and reported HEALTHY — green badge, still
  * selectable in the composer, failing only at publish time. Nine live accounts
- * were in that state. lib/providers/outstand-reconcile.ts genuinely stamps
- * `needsReauthAt` from the `account.token_expired` webhook; nothing read it.
+ * were in that state. The Outstand reconciler genuinely stamped
+ * `needsReauthAt` from the `account.token_expired` webhook and nothing read
+ * it. That whole provider — client, OAuth routes, webhook, cron — was deleted
+ * in PR #1509; only its ConnectedAccount rows survive, and this file locks
+ * down the rule that keeps them reading as dead.
  */
 describe("OUTSTAND — retired, so every row is dead", () => {
   const outstand = (overrides: Partial<Account> = {}) =>

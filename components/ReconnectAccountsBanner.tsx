@@ -25,9 +25,10 @@
  * It reads the creator's OWN accounts from `/api/accounts` and counts the rows
  * the server marked `tokenExpired` — the ONE credential-health predicate
  * (lib/accounts/token-expired.ts). For an aggregator row that means
- * `needsReauthAt` was stamped by an OBSERVED hard credential failure (the
- * Outstand `account.token_expired` webhook, or the publish path via
- * lib/posts/needs-reauth.ts); for a direct row it means a real token expiry.
+ * `needsReauthAt` was stamped by an OBSERVED hard credential failure — today
+ * that is the publish path via lib/posts/needs-reauth.ts (the Outstand
+ * `account.token_expired` webhook also stamped it until PR #1509 deleted that
+ * provider). For a direct row it means a real token expiry.
  *
  * ⚠️ IT USED TO FIRE ON PROVIDER MISMATCH, WHICH WAS WRONG (2026-08-20)
  * ────────────────────────────────────────────────────────────────────

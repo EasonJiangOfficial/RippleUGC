@@ -5,9 +5,10 @@
  * with postforme to outsand so now it's back to postforme but the connect
  * again tag is still there."
  *
- * The seam is asymmetric. `app/api/oauth/outstand/callback/route.ts` calls
- * `retireSupersededAccounts` on every connect, so PFM → Outstand retires the
- * old Post-for-Me row. The return leg does not: `reconcilePfmAccounts` — the
+ * The seam is asymmetric. The Outstand callback (deleted with the provider in
+ * PR #1509) called `retireSupersededAccounts` on every connect, so
+ * PFM → Outstand retired the old Post-for-Me row. The return leg does not:
+ * `reconcilePfmAccounts` — the
  * ONE path every Post-for-Me connect and sync goes through — retired nothing
  * across providers. Its only sweep is scoped `provider: "POST_FOR_ME"`.
  *

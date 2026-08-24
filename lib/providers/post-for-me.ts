@@ -1024,7 +1024,7 @@ export const postForMeProvider: PostingProvider = {
             // (IG/YouTube) created a row reading `viewCount = 0` AND
             // `viewsSyncedAt = now` — a fabricated zero wearing a
             // freshly-synced badge. That is the exact shape the no-overwrite
-            // guard in lib/metrics/metrics-update.ts exists to prevent, and it
+            // guard in `buildPfmMetricsUpdate` below exists to prevent, and it
             // bites hardest on Facebook, whose only remaining metrics source is
             // this feed sync (the Apify job that used to second-source it was
             // deleted in #1381).

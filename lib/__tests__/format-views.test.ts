@@ -1,7 +1,8 @@
 /**
  * The read-side half of the fabricated-zero guard.
  *
- * lib/metrics/metrics-update.ts guarantees `PlatformPost.viewCount` is only
+ * The metric write guards (`buildPfmMetricsUpdate` in
+ * lib/providers/post-for-me.ts) guarantee `PlatformPost.viewCount` is only
  * ever written from a POSITIVE provider reading, so a stored 0 always means
  * "no reading has ever landed" and never "measured, and it was zero". These
  * are money-path assertions: 269 live campaigns price on views, and 2591
