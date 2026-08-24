@@ -22,7 +22,6 @@ import {
 } from "date-fns";
 import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
-import { useToast } from "@/lib/toast-context";
 import {
   buildCalendarGrid,
   isAfterDay,
@@ -172,8 +171,27 @@ export function DateTimePicker({
   triggerVariant = "input",
 }: DateTimePickerProps) {
   const minLeadMs = Math.max(0, minLeadMinutes) * 60 * 1000;
-  const toast = useToast();
   const [isOpen, setIsOpen] = useState(false);
+  // The min-lead refusal is said INLINE, on the popover, rather than through
+  // the toast context. Two reasons, and the second is the one that mattered:
+  //
+  //  1. It is a validation message about the control you are looking at, and
+  //     the popover is where you are looking. `components/editing/
+  //     EditorJobsView.tsx` already chose this pattern for the same reason.
+  //  2. `useToast()` THROWS without a `ToastProvider` above it, and
+  //     `__tests__/no-native-date-inputs.guard.test.ts` now makes this picker
+  //     the ONLY legal date or time control in `app/`, `components/` and
+  //     `lib/`. A mandated control that hard-throws on a missing provider taxes
+  //     every consumer: converting one meeting-time input took ten of
+  //     CreatorInfoCard's tests down with "useToast must be used within a
+  //     ToastProvider" until a mock was added. Dropping the dependency ends
+  //     that class WITHOUT adding a toast export — 145 test files replace
+  //     `@/lib/toast-context` wholesale with `vi.mock`, so any new export is
+  //     `undefined` in all of them (tried and reverted once already).
+  //
+  // Nothing is lost: both call sites REFUSE the value independently, so the
+  // notification never carried information the refusal did not.
+  const [leadError, setLeadError] = useState<string | null>(null);
   const [view, setView] = useState<View>(timeOnly ? "time" : "calendar");
   const [viewMonth, setViewMonth] = useState(() => {
     const parsed = parseDatetimeLocal(value);
@@ -225,6 +243,7 @@ export function DateTimePicker({
   const closePicker = useCallback(() => {
     clearHoverTimer();
     pinnedRef.current = false;
+    setLeadError(null);
     setIsOpen(false);
   }, [clearHoverTimer]);
 
@@ -553,17 +572,18 @@ export function DateTimePicker({
         m,
       );
       if (minLeadMs > 0 && candidate.getTime() < Date.now() + minLeadMs) {
-        toast.error(
+        setLeadError(
           `Posts must be scheduled at least ${minLeadMinutes} minutes from now.`,
         );
         return;
       }
     }
+    setLeadError(null);
     setEditHour(h);
     setEditMinute(m);
     applyTime(h, m, editPeriod);
     closePicker();
-  }, [rawHour, rawMinute, editHour, editMinute, editPeriod, applyTime, allowPast, timeOnly, selectedDate, toast, closePicker, minLeadMs, minLeadMinutes]);
+  }, [rawHour, rawMinute, editHour, editMinute, editPeriod, applyTime, allowPast, timeOnly, selectedDate, closePicker, minLeadMs, minLeadMinutes]);
 
   /* ── Quick picks ──────────────────────────────────────────────────────────── */
 
@@ -586,15 +606,16 @@ export function DateTimePicker({
   const handleQuickPick = useCallback(
     (date: Date) => {
       if (!allowPast && minLeadMs > 0 && date.getTime() < Date.now() + minLeadMs) {
-        toast.error(
+        setLeadError(
           `Posts must be scheduled at least ${minLeadMinutes} minutes from now.`,
         );
         return;
       }
+      setLeadError(null);
       emitValue(date);
       closePicker();
     },
-    [emitValue, allowPast, toast, minLeadMs, minLeadMinutes, closePicker]
+    [emitValue, allowPast, minLeadMs, minLeadMinutes, closePicker]
   );
 
   /* ── Calendar grid ────────────────────────────────────────────────────────── */
@@ -961,6 +982,24 @@ export function DateTimePicker({
                     })}
                   </div>
                 </div>
+                )}
+
+                {/* The min-lead refusal, said where the refusal happened.
+                    `role="alert"` so it is announced, not just drawn — this is
+                    the only feedback for a rejected time. */}
+                {leadError && (
+                  <p
+                    role="alert"
+                    data-testid="datetime-lead-error"
+                    className={cn(
+                      "mt-3 rounded-lg px-2.5 py-2 text-xs",
+                      "bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)]",
+                      "text-[var(--color-danger)]",
+                      "border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)]",
+                    )}
+                  >
+                    {leadError}
+                  </p>
                 )}
               </div>
             </div>
