@@ -761,6 +761,12 @@ export async function GET(_req: NextRequest) {
     // Number of the creator's campaigns withheld from every figure above
     // because another organisation owns them. 0 for a normal self-session.
     hiddenCampaignCount,
+    // The bound org's campaignless answer, so the client can state the RIGHT
+    // shortfall. A BRAND View-as also withholds the creator's campaignless
+    // posts, which `hiddenCampaignCount` cannot count (they belong to no
+    // campaign), so a brand session must disclose even at 0. Undefined off
+    // impersonation — no scope, nothing withheld, nothing claimed.
+    scopeAdmitsPersonalRows: impersonating ? admitPersonal : undefined,
     // Video pay is `totalEarnings`; this is the retainer owed PER PAY CYCLE,
     // summed across the creator's retainer campaigns. 0 = no retainer lane.
     retainerPerCycle,
