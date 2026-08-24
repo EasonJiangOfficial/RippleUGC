@@ -224,6 +224,27 @@ export interface AskAddProposal extends AskProposalCommon {
    */
   batchRunId: string;
   items: AskProposalItem[];
+  /**
+   * TRUE when the retrieval that produced these rows PADDED — the question's
+   * keywords matched nothing and retrieval re-ran without them, the pgvector
+   * set fell entirely below the similarity floor, or the set hung on one
+   * low-signal caption word. See `AskRetrievalContext.widened`
+   * (lib/inspiration/ask.ts), which is the single value this copies; the two
+   * cannot drift because there is only one.
+   *
+   * ⛳ THE CARD IS WHERE THIS HAS TO LAND. The widening was already declared
+   * to the MODEL in the scope note, and the model was told to open with it —
+   * but the confirm card is what the creator PRESSES, and it showed seven
+   * ordinary rows with no hint that none of them matched what was asked for.
+   * Owner report 2026-08-24: *"Add 7 videos to Phrasly from the top trending
+   * Ai tool videos this week"* returned two 177k-view name-list videos with
+   * nothing to do with the deal, ready to schedule. A disclosed wider set is
+   * fine; an undisclosed one is the bug.
+   *
+   * Absent on a blob written before this shipped — falsy, i.e. "not widened",
+   * which is the pre-change rendering.
+   */
+  widened?: boolean;
 }
 
 /**
@@ -324,6 +345,8 @@ export async function createAskProposal(input: {
   /** Rows per day. Clamped by {@link proposalSchedule}; 1 when absent. */
   perDay?: number;
   items: Array<Omit<AskProposalItem, "ref" | "scheduledAt">>;
+  /** See {@link AskAddProposal.widened}. Defaults to false. */
+  widened?: boolean;
   /** Injected only by tests to pin the schedule. */
   now?: Date;
 }): Promise<AskProposalCreate> {
@@ -345,6 +368,7 @@ export async function createAskProposal(input: {
     createdAt: (input.now ?? new Date()).toISOString(),
     campaignId: input.campaignId ?? null,
     batchRunId: newBatchRunId(),
+    widened: input.widened === true,
     items: input.items.map((it, i) => ({
       ...it,
       ref: `${proposalId}:${i}`,

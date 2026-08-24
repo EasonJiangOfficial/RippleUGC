@@ -148,6 +148,14 @@ export async function GET(
     // foreign owner already read as "expired"), so repeating it back would add
     // an identifier and no information.
     items: proposal.items,
+    /**
+     * Retrieval PADDED rather than matched — see
+     * lib/inspiration/ask-proposal.ts#AskAddProposal.widened. Served so the
+     * card can say so above the Confirm button, which is the surface the
+     * creator actually acts on. `=== true` normalises a blob written before
+     * this shipped (no key) to `false`.
+     */
+    widened: proposal.widened === true,
     // ONE sentence, or null. Rendered verbatim; never re-worded, never split.
     blocked: offer.offered ? (offer.blocked?.detail ?? null) : offer.detail,
   });

@@ -116,6 +116,14 @@ interface AddResponse {
   campaignId: string | null;
   batchRunId: string;
   items: ProposalItem[];
+  /**
+   * Retrieval PADDED rather than matched — the question's keywords hit
+   * nothing and retrieval re-ran without them, the vector set fell below the
+   * similarity floor, or the set hung on one low-signal caption word. See
+   * lib/inspiration/ask-proposal.ts#AskAddProposal.widened. Absent on a blob
+   * written before this shipped, which reads as `false`.
+   */
+  widened?: boolean;
   /** ONE sentence from `evaluateBatchPlan`, or null. Rendered verbatim. */
   blocked: string | null;
 }
@@ -641,6 +649,31 @@ export function AskProposalCard({ proposalId }: { proposalId: string }) {
           );
         })}
       </ul>
+
+      {/* ⛳ THE WIDENING IS DISCLOSED ON THE CARD, NOT ONLY IN THE ANSWER.
+          Retrieval never returns empty: when nothing matches it re-runs
+          without the keyword predicates and hands back the top of whatever is
+          in scope. The model is told to open with that, but the model writes
+          the prose and the CARD is what gets pressed — and pressing schedules
+          these rows for posting. Owner report 2026-08-24: seven rows arrived
+          looking like ordinary picks when not one of them matched the
+          question. A disclosed wider set is fine; an undisclosed one is the
+          bug. Not a refusal — the button stays live, because "here is the
+          closest thing we have" is a legitimate answer once it is labelled. */}
+      {!isRemoval(data) && data.widened && (
+        <p
+          role="status"
+          className="mt-3 rounded-lg border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] px-3 py-2 text-sm text-themed"
+          style={{
+            backgroundColor:
+              "color-mix(in srgb, var(--color-warning) 12%, transparent)",
+          }}
+        >
+          Nothing in your library matched what you asked for, so these are the
+          top videos in scope rather than matches. Check them before you add
+          them.
+        </p>
+      )}
 
       {/* ⛳ THE REFUSAL IS SHOWN BEFORE THE BUTTON, NOT AFTER IT, and it is the
           write door's OWN sentence — computed by `evaluateBatchPlan` on the

@@ -1887,7 +1887,19 @@ async function retrieveVideosWithRelaxations(
     // rungs are derived from the deal's niches, which is why the lookup is
     // deferred to here: the common ask never reaches them.
     let rungFilters: AskRetrievalFilters = filters;
-    if (subject === "niche" || subject === "cross-niche") {
+    if (subject === "deal-any-niche") {
+      // ⛳ THE DEAL SURVIVES, THE NICHE DOES NOT. Rung 0 was
+      // `campaign AND niche`; this is the SAME campaign with the niche
+      // narrowing dropped, tried before the campaign itself is given up.
+      //
+      // The niche lives on `PublicCreator.popularNicheId` — the CREATOR — and
+      // never on the video, so `campaign AND niche` is not "this deal's videos
+      // about X", it is "the subset of this deal's creators we happened to tag
+      // X". Measured on production 2026-08-24: that intersection was 1 of
+      // Phrasly's 15 creators, and it hid 117 videos posted that week whose top
+      // row had 659,100 views. See ./ask-fallback.ts#AskSubjectRung.
+      rungFilters = { ...filters, nicheId: undefined, nicheIds: undefined };
+    } else if (subject === "niche" || subject === "cross-niche") {
       nicheScope ??= await plan.nicheScope();
       const scopedNicheIds = filters.nicheId
         ? [filters.nicheId]
@@ -2190,6 +2202,11 @@ export async function retrieveAskContext(
     hasDeal: (filters.campaignIds?.length ?? 0) > 0,
     hasNiche:
       Boolean(filters.nicheId) || (filters.campaignIds?.length ?? 0) > 0,
+    // A niche narrows the DEAL rung only when one was actually resolved — from
+    // the prose (`matchAskNiche`) or the inspiration page's filter UI. Without
+    // it rung 0 is already the bare campaign and there is nothing to relax, so
+    // the extra rung is not built and the probe count is unchanged.
+    nicheNarrowsDeal: Boolean(filters.nicheId),
   });
   // TIME rungs are only plural when the question NAMED a window; an untimed
   // ask has a one-rung `[null]` ladder. Multiplied out, this is how many probes
