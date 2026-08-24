@@ -76,6 +76,10 @@ import {
   normalizeFacebookPlatformPostId,
 } from "./normalize-facebook-post-id";
 import {
+  phantomMergeSkipReason,
+  phantomPayoutDollars,
+} from "./phantom-duplicate";
+import {
   buildBatchPublishBody,
   demuxBatchResults,
   type BatchPublishTarget,
@@ -716,6 +720,10 @@ export const postForMeProvider: PostingProvider = {
           caption: true,
           postedAt: true,
           platformPostId: true,
+          scheduledPostTargetId: true,
+          paymentPerVideoSnapshot: true,
+          basePayMinViewsSnapshot: true,
+          manualEarningsOverride: true,
         },
       })
     ).filter((p) => !seenPostIds.has(p.platformPostId));
@@ -870,6 +878,11 @@ export const postForMeProvider: PostingProvider = {
         // snapshot. This is what makes "syncing recognises Ripple posts and
         // never duplicates them" true — one row per video, grouped
         // deterministically by linkFromScheduledPosts.
+        //
+        // If a native-id row ALREADY exists, promotion is skipped here (the
+        // unique key is taken). Remaining phantoms are merged onto their
+        // twins AFTER the loop — see the post-loop pass below — so a split
+        // pair heals on the next sync instead of staying stranded forever.
         const existingNative = await prisma.platformPost.findUnique({
           where: {
             connectedAccountId_platformPostId: {
@@ -1084,6 +1097,131 @@ export const postForMeProvider: PostingProvider = {
           err instanceof Error ? err.message : err,
         );
         errors++;
+      }
+    }
+
+    // ── Merge stranded phantoms onto native-id twins ──────────────────
+    // Promotion above only runs when the native id has NO row yet. Once a
+    // duplicate exists, every later sync took the upsert branch and left
+    // the phantom at 0 views forever. Remaining unconsumed phantoms are
+    // those duplicates: the twin (real id) survives, scheduledPostTargetId
+    // moves onto it, the phantom is deleted. Same rule as
+    // scripts/reconcile-phantom-duplicate-posts.ts, including the money
+    // guard — a phantom with ungated base pay pays real money at 0 views
+    // and a background sync must never remove that silently.
+    const remainingPhantoms = ripplePhantoms.filter(
+      (p) => !consumedPhantomIds.has(p.id),
+    );
+    if (remainingPhantoms.length > 0) {
+      type MergeCandidate = {
+        phantom: (typeof ripplePhantoms)[number];
+        twinId: string;
+        twinTargetId: string | null;
+      };
+      const mergeCandidates: MergeCandidate[] = [];
+      for (const phantom of remainingPhantoms) {
+        const phantomCap = normCaption(phantom.caption);
+        if (!phantomCap) continue;
+        let bestId: string | null = null;
+        let bestDiff = Infinity;
+        for (const item of feed) {
+          const canonical = pfmCanonicalPostId(
+            item,
+            account.platform,
+            account.platformUserId,
+          );
+          if (!canonical) continue;
+          if (normCaption(item.caption) !== phantomCap) continue;
+          const itemPostedAt = item.posted_at
+            ? new Date(item.posted_at)
+            : new Date();
+          const diff = Math.abs(
+            (phantom.postedAt?.getTime() ?? 0) - itemPostedAt.getTime(),
+          );
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            bestId = canonical;
+          }
+        }
+        if (!bestId || bestDiff > PROMOTE_WINDOW_MS) continue;
+        consumedPhantomIds.add(phantom.id);
+        const twin = await prisma.platformPost.findUnique({
+          where: {
+            connectedAccountId_platformPostId: {
+              connectedAccountId: account.id,
+              platformPostId: bestId,
+            },
+          },
+          select: { id: true, scheduledPostTargetId: true },
+        });
+        if (!twin || twin.id === phantom.id) continue;
+        mergeCandidates.push({
+          phantom,
+          twinId: twin.id,
+          twinTargetId: twin.scheduledPostTargetId,
+        });
+      }
+
+      const twinClaimCount = new Map<string, number>();
+      for (const c of mergeCandidates) {
+        twinClaimCount.set(c.twinId, (twinClaimCount.get(c.twinId) ?? 0) + 1);
+      }
+
+      for (const c of mergeCandidates) {
+        if ((twinClaimCount.get(c.twinId) ?? 0) > 1) continue;
+        const pay = {
+          stuckPayPerVideo:
+            c.phantom.paymentPerVideoSnapshot == null
+              ? null
+              : Number(c.phantom.paymentPerVideoSnapshot),
+          stuckBasePayMinViews: c.phantom.basePayMinViewsSnapshot ?? 0,
+          stuckManualOverride:
+            c.phantom.manualEarningsOverride == null
+              ? null
+              : Number(c.phantom.manualEarningsOverride),
+          stuckTargetId: c.phantom.scheduledPostTargetId ?? null,
+          twinTargetId: c.twinTargetId ?? null,
+        };
+        const skip = phantomMergeSkipReason(pay);
+        if (skip) {
+          if (skip === "phantom-is-paying") {
+            console.warn(
+              `[POST_FOR_ME sync] account=${account.id} skip phantom merge ` +
+                `phantom=${c.phantom.id} twin=${c.twinId} ` +
+                `reason=phantom-is-paying pays=$${phantomPayoutDollars(pay)}`,
+            );
+          }
+          continue;
+        }
+        try {
+          // Delete first so UNIQUE scheduledPostTargetId is free for the twin.
+          await prisma.$transaction(async (tx) => {
+            await tx.platformPost.delete({ where: { id: c.phantom.id } });
+            if (c.phantom.scheduledPostTargetId) {
+              await tx.platformPost.update({
+                where: { id: c.twinId },
+                data: {
+                  scheduledPostTargetId: c.phantom.scheduledPostTargetId,
+                },
+              });
+            }
+          });
+        } catch (err) {
+          // P2025 = phantom already gone; P2002 = twin already linked.
+          // Either way the native row was upserted above — do not fail the sync.
+          if (
+            !(
+              err instanceof Prisma.PrismaClientKnownRequestError &&
+              (err.code === "P2025" || err.code === "P2002")
+            )
+          ) {
+            console.error(
+              `[POST_FOR_ME sync] account=${account.id} phantom merge failed ` +
+                `phantom=${c.phantom.id} twin=${c.twinId}:`,
+              err instanceof Error ? err.message : err,
+            );
+          }
+        }
       }
     }
 
@@ -1517,12 +1655,17 @@ async function fetchSocialAccountFeed(
       // Record BEFORE the cutoff filter — see PfmFeedDrain.
       const canonical = pfmCanonicalPostId(item, platform, platformUserId);
       if (canonical) seenPostIds.add(canonical);
-      if (cutoffBoundary && item.platform_post_id && item.posted_at) {
+      // Compare the CANONICAL id to knownPlatformPostIds. Stored Facebook
+      // rows are bare (normalizeFacebookPlatformPostId strips the page-id
+      // prefix); the feed item's platform_post_id is the raw composite
+      // `pageId_postId`. Using the raw value here meant no Facebook item
+      // ever matched the cutoff, so every FB row was upserted every sync.
+      if (cutoffBoundary && canonical && item.posted_at) {
         const postedAt = new Date(item.posted_at);
         if (
           shouldStopAtPost(
             postedAt,
-            item.platform_post_id,
+            canonical,
             knownIds,
             cutoffBoundary,
           )

@@ -44,6 +44,8 @@ vi.mock("@/lib/prisma", () => ({
       // Phantom-promotion existing-native lookup (stale mock fix: syncPosts
       // calls findUnique per feed item). null = no native row → plain upsert.
       findUnique: async () => null,
+      // Facebook legacy-composite self-heal. Count 0 = no legacy row.
+      updateMany: async () => ({ count: 0 }),
     },
     connectedAccount: {
       findUnique: async () => ({ campaign: null }),
@@ -258,7 +260,7 @@ describe("POST_FOR_ME syncPosts — incremental cutoff", () => {
       // Discriminate on the SELECT shape — it is unique per query and does not
       // change when another WHERE-similar query is added:
       //   known-ids           → { platformPostId }        (this one)
-      //   phantom promotion   → { id, caption, postedAt }
+      //   phantom promotion   → { id, caption, postedAt, platformPostId, ... }
       //   durable-thumbnails  → { platformPostId, mediaUrl }
       const select = arg?.select ?? {};
       return (
@@ -316,6 +318,54 @@ describe("POST_FOR_ME syncPosts — incremental cutoff", () => {
         (c[0] as { create: { platformPostId: string } }).create.platformPostId,
     );
     expect(upsertedIds).toEqual(["known-recent", "after"]);
+  });
+
+  it("canonicalizes Facebook composite ids before the cutoff comparison", async () => {
+    // Stored Facebook ids are bare (page prefix stripped). The feed returns
+    // the raw composite `pageId_postId`. Comparing those two strings never
+    // matches, so every Facebook item was upserted every sync.
+    const pageId = "1096966313507620";
+    const bareId = "122114550081321076";
+    mockPlatformPostFindMany.mockResolvedValueOnce([
+      { platformPostId: bareId },
+    ]);
+    mockAxiosGet.mockResolvedValueOnce({
+      data: {
+        data: [
+          {
+            platform: "facebook",
+            platform_post_id: `${pageId}_${bareId}`,
+            posted_at: isoDaysAgo(60),
+            caption: "known-old-fb",
+            metrics: { video_views: 100 },
+          },
+          {
+            platform: "facebook",
+            platform_post_id: `${pageId}_999999999999999999`,
+            posted_at: isoDaysAgo(70),
+            caption: "gap-old-fb",
+            metrics: { video_views: 50 },
+          },
+        ],
+        meta: { cursor: null, has_more: false },
+      },
+    });
+    mockPlatformPostUpsert.mockResolvedValue({});
+    const { postForMeProvider } = await import("../post-for-me");
+
+    const result = await postForMeProvider.syncPosts(
+      makeAccount({
+        platform: "FACEBOOK",
+        platformUserId: pageId,
+      }),
+    );
+
+    expect(result.synced).toBe(1);
+    const upsertedIds = mockPlatformPostUpsert.mock.calls.map(
+      (c) =>
+        (c[0] as { create: { platformPostId: string } }).create.platformPostId,
+    );
+    expect(upsertedIds).toEqual(["999999999999999999"]);
   });
 
   it("logs a cutoff-filter diagnostic line when a known + old item is dropped", async () => {
