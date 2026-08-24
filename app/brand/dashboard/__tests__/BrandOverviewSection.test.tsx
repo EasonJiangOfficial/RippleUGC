@@ -572,7 +572,10 @@ describe("BrandOverviewSection · tile count == skeleton count == grid columns",
       await waitFor(() =>
         expect(settled.getByText("Videos")).toBeInTheDocument(),
       );
-      const tiles = settled.getAllByTestId("overview-tile");
+      // "stat-tile", not "overview-tile": the tile markup moved into the shared
+      // components/org/StatTile.tsx so the member view could stop hand-rolling
+      // its own copy of it. This band's appearance is unchanged.
+      const tiles = settled.getAllByTestId("stat-tile");
       const tileColumns = xlColumnCount(gridOf(tiles[0]));
 
       expect(skeletonCount).toBe(tiles.length);
@@ -587,7 +590,7 @@ describe("BrandOverviewSection · tile count == skeleton count == grid columns",
     mockFetchOk(overview());
     const brand = render(<BrandOverviewSection />);
     await waitFor(() => expect(brand.getByText("Videos")).toBeInTheDocument());
-    const brandTiles = brand.getAllByTestId("overview-tile").length;
+    const brandTiles = brand.getAllByTestId("stat-tile").length;
     brand.unmount();
 
     vi.stubGlobal(
@@ -598,7 +601,7 @@ describe("BrandOverviewSection · tile count == skeleton count == grid columns",
     await waitFor(() =>
       expect(community.getByText("Videos")).toBeInTheDocument(),
     );
-    expect(community.getAllByTestId("overview-tile").length).toBe(
+    expect(community.getAllByTestId("stat-tile").length).toBe(
       brandTiles + 1,
     );
   });

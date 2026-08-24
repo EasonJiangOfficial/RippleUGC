@@ -86,6 +86,7 @@ import type { DashboardWindow } from "@/lib/community/dashboard-types";
 // (lib/org/member-blocks.ts). Client-safe: pure data + pure functions.
 import { ANALYTICS_MASTER_BLOCK_KEYS } from "@/lib/org/member-blocks";
 import { MemberHeroKpiRow } from "./charts/MemberHeroKpiRow";
+import { StatTile, statTileGridClass } from "@/components/org/StatTile";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 
 /**
@@ -150,28 +151,70 @@ function Avatar({
   );
 }
 
-function StatCard({
-  label,
-  value,
-  icon: Icon,
-  color,
+/**
+ * The defensive empty-community fallback for the hero band, for when the
+ * money-free dashboard bundle carries no `hero` block. It shows the SAME three
+ * metrics as `MemberHeroKpiRow`, so it renders the SAME shared `StatTile` — it
+ * used to be a local hand-rolled `StatCard` (a flat `surface-secondary` row
+ * with a 20px number and per-metric Tailwind text colours), which meant this
+ * one page shipped two different "Members" cards depending on which branch it
+ * took. It differs from `MemberHeroKpiRow` in exactly one way, deliberately:
+ * no delta, because this path has no windowed data to compute one from.
+ */
+function FallbackHeroRow({
+  hiddenBlocks,
+  totalMembers,
+  totalVideos,
+  totalViews,
 }: {
-  label: string;
-  value: number;
-  icon: typeof Users;
-  color: string;
+  hiddenBlocks: ReadonlySet<string>;
+  totalMembers: number;
+  totalVideos: number;
+  totalViews: number;
 }) {
+  const tiles = [
+    {
+      key: "heroMembers",
+      label: "Members",
+      value: fmtNum(totalMembers),
+      icon: Users,
+      meaning: "people" as const,
+      caption: "current roster",
+    },
+    {
+      key: "heroVideos",
+      label: "Videos",
+      value: fmtNum(totalVideos),
+      icon: Video,
+      meaning: "content" as const,
+      caption: "all time",
+    },
+    {
+      key: "heroViews",
+      label: "Views",
+      value: fmtNum(totalViews),
+      icon: Eye,
+      meaning: "performance" as const,
+      caption: "all time",
+    },
+  ].filter((t) => !hiddenBlocks.has(t.key));
+
+  if (tiles.length === 0) return null;
+
   return (
-    <div className="surface-secondary rounded-lg p-4 flex items-center gap-3">
-      <div className={`shrink-0 ${color}`}>
-        <Icon className="w-4 h-4" />
-      </div>
-      <div>
-        <p className="text-xs text-themed-dim">{label}</p>
-        <p className="text-xl font-semibold text-themed tabular-nums">
-          {fmtNum(value)}
-        </p>
-      </div>
+    <div className={statTileGridClass(tiles.length)}>
+      {tiles.map((t, i) => (
+        <StatTile
+          key={t.key}
+          cardKey={t.key}
+          index={i}
+          label={t.label}
+          value={t.value}
+          icon={t.icon}
+          meaning={t.meaning}
+          caption={t.caption}
+        />
+      ))}
     </div>
   );
 }
@@ -560,38 +603,12 @@ export function MemberLeaderboardClient({
         (dashboard?.hero ? (
           <MemberHeroKpiRow hero={dashboard.hero} hiddenCards={hiddenBlocks} />
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            {!hiddenBlocks.has("heroMembers") && (
-            <div data-dashboard-card="heroMembers">
-            <StatCard
-              label="Members"
-              value={data.totalMembers}
-              icon={Users}
-              color="text-blue-700 dark:text-blue-300"
-            />
-            </div>
-            )}
-            {!hiddenBlocks.has("heroVideos") && (
-            <div data-dashboard-card="heroVideos">
-            <StatCard
-              label="Videos"
-              value={data.totalVideos}
-              icon={Video}
-              color="text-blue-500"
-            />
-            </div>
-            )}
-            {!hiddenBlocks.has("heroViews") && (
-            <div data-dashboard-card="heroViews">
-            <StatCard
-              label="Total Views"
-              value={data.totalViews}
-              icon={Eye}
-              color="text-emerald-500"
-            />
-            </div>
-            )}
-          </div>
+          <FallbackHeroRow
+            hiddenBlocks={hiddenBlocks}
+            totalMembers={data.totalMembers}
+            totalVideos={data.totalVideos}
+            totalViews={data.totalViews}
+          />
         ))}
 
       {/* Inline window-toggle error. When a 30d/90d refetch FAILS but we already
