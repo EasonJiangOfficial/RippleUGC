@@ -24,10 +24,12 @@ vi.mock("@/lib/discord/provisioning", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/discord/provisioning")>()),
   runDiscordMemberProvisioning: runMock,
 }));
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: recordAlertMock,
-  resolveAlert: resolveAlertMock,
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: recordAlertMock,
+    resolveAlert: resolveAlertMock,
+  }),
+);
 
 import { runDiscordMemberProvisioningSweep } from "@/worker/discord-member-provision";
 

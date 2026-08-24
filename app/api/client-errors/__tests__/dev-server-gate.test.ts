@@ -19,9 +19,11 @@ const mockRecordAlert = vi.hoisted(() =>
   vi.fn(async (_input: unknown) => {}),
 );
 
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: (input: unknown) => mockRecordAlert(input),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (input: unknown) => mockRecordAlert(input),
+  }),
+);
 vi.mock("next-auth", () => ({ getServerSession: vi.fn(async () => null) }));
 vi.mock("@/lib/auth", () => ({ authOptions: {} }));
 

@@ -135,7 +135,11 @@ vi.mock("@/lib/portfolio/entitlement", () => ({
   isPortfolioFreeForEmail: vi.fn(),
 }));
 vi.mock("@/lib/portfolio/queue", () => ({ enqueuePortfolioJob: vi.fn() }));
-vi.mock("@/lib/alerts/record", () => ({ recordAlert: vi.fn() }));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: vi.fn(),
+  }),
+);
 const mockGetStripeConnectEnabled = vi.hoisted(() =>
   vi.fn(async () => true),
 );

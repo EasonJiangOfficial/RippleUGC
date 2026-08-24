@@ -18,7 +18,11 @@ vi.mock("@/lib/session", () => ({ requireSession: (...a: unknown[]) => mocks.req
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: (...a: unknown[]) => mocks.checkRateLimit(...a) }));
 vi.mock("@/lib/help/system-prompt", () => ({ HELP_SYSTEM_PROMPT: "You are a help bot." }));
 vi.mock("@/lib/usage/meter", () => ({ meterUsage: (...a: unknown[]) => mocks.meterUsage(...a) }));
-vi.mock("@/lib/alerts/record", () => ({ recordAlert: (...a: unknown[]) => mocks.recordAlert(...a) }));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...a: unknown[]) => mocks.recordAlert(...a),
+  }),
+);
 
 import { POST } from "@/app/api/help/chat/route";
 import { GROQ_CHAT_MODEL } from "@/lib/groq-models";

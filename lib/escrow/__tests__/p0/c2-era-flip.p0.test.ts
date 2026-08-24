@@ -149,10 +149,12 @@ const mockPrisma = vi.hoisted(() => {
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
 const mockRecordAlert = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
-  resolveAlert: vi.fn(async () => 0),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
+    resolveAlert: vi.fn(async () => 0),
+  }),
+);
 
 vi.mock("@/lib/site-settings", () => ({
   getStripeConnectEnabled: vi.fn(async () => false),

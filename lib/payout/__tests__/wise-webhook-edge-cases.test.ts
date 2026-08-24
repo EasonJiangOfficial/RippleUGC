@@ -86,7 +86,11 @@ const mockCreateVerify = vi.hoisted(() =>
 
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 vi.mock("@/lib/notification-service", () => ({ createNotification: mockCreateNotification }));
-vi.mock("@/lib/alerts/record", () => ({ recordAlert: (...a: unknown[]) => mockRecordAlert(...a) }));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
+  }),
+);
 vi.mock("node:crypto", async () => {
   const actual = await vi.importActual<typeof import("node:crypto")>("node:crypto");
   return { ...actual, default: { ...actual, createVerify: mockCreateVerify }, createVerify: mockCreateVerify };

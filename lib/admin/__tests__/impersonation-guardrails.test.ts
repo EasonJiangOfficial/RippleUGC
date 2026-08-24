@@ -70,9 +70,11 @@ vi.mock("@/lib/stripe", () => ({
   PLANS: {},
   planForPriceId: vi.fn(),
 }));
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: (...args: unknown[]) => mocks.recordAlert(...args),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...args: unknown[]) => mocks.recordAlert(...args),
+  }),
+);
 vi.mock("@/lib/community", () => ({
   requireCommunityLeader: () => mocks.requireCommunityLeader(),
   startImpersonation: (...args: unknown[]) => mocks.startImpersonation(...args),

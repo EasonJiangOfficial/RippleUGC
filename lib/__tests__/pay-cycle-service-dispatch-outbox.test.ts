@@ -75,10 +75,12 @@ const mockRecordAlert = vi.hoisted(() => vi.fn());
 // dispatch FAILED. Returns a promise because the call site is
 // `await resolveAlert({...}).catch(...)`.
 const mockResolveAlert = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => 0));
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
-  resolveAlert: (...args: unknown[]) => mockResolveAlert(...args),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
+    resolveAlert: (...args: unknown[]) => mockResolveAlert(...args),
+  }),
+);
 
 const mockPrisma = vi.hoisted(() => ({
   $transaction: vi.fn(),

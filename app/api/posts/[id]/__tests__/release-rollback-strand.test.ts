@@ -141,10 +141,12 @@ vi.mock("@/lib/notification-service", () => ({
   // `.catch()` onto the result — so this must resolve, not return undefined.
   createNotification: vi.fn(async () => undefined),
 }));
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: vi.fn(),
-  resolveAlert: vi.fn(),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: vi.fn(),
+    resolveAlert: vi.fn(),
+  }),
+);
 vi.mock("@/lib/alerts/unchanged-set-suppression", () => ({
   shouldSuppressUnchangedSetAlert: vi.fn(async () => ({
     suppress: false,

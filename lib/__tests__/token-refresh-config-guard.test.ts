@@ -53,10 +53,12 @@ vi.mock("@/lib/notifications", () => ({
 
 // recordAlert reaches Redis (lib/alerts/throttle.ts) and Postgres; stub it so
 // this stays a pure unit test and we can assert on the alert payload.
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: vi.fn().mockResolvedValue(undefined),
-  resolveAlert: vi.fn().mockResolvedValue(1),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: vi.fn().mockResolvedValue(undefined),
+    resolveAlert: vi.fn().mockResolvedValue(1),
+  }),
+);
 
 import axios from "axios";
 import { prisma } from "@/lib/prisma";

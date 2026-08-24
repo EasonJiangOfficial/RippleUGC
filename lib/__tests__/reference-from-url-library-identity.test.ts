@@ -54,7 +54,11 @@ vi.mock("@/lib/queue", () => ({
 }));
 
 const { recordAlertMock } = vi.hoisted(() => ({ recordAlertMock: vi.fn() }));
-vi.mock("@/lib/alerts/record", () => ({ recordAlert: recordAlertMock }));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: recordAlertMock,
+  }),
+);
 
 // parseVideoUrl, mediaKeyFromUrl and InstagramMetadataUnavailableError all keep
 // their real implementations — the id extraction and the anti-false-match

@@ -70,10 +70,12 @@ vi.mock("@/lib/posts/recover-scheduled", () => ({
     post.creativePhase !== "NOT_STARTED",
   reEnqueueScheduledPublish: (...a: unknown[]) => h.reEnqueue(...a),
 }));
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: (...a: unknown[]) => h.recordAlert(...a),
-  resolveAlert: vi.fn(),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...a: unknown[]) => h.recordAlert(...a),
+    resolveAlert: vi.fn(),
+  }),
+);
 
 import {
   recoverDriveTargetlessShells,

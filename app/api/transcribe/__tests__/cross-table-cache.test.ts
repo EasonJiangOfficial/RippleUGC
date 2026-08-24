@@ -100,11 +100,13 @@ vi.mock("@/lib/redis-pubsub", () => ({
 // path calls it — which is how #1444's `resolveAlert` turned this suite red
 // without touching it. `resolveAlert` is `.catch()`-ed at the call site, so it
 // must return a promise, not bare undefined.
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: vi.fn(),
-  resolveAlert: vi.fn(async () => 0),
-  resolveAlertClass: vi.fn(async () => 0),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: vi.fn(),
+    resolveAlert: vi.fn(async () => 0),
+    resolveAlertClass: vi.fn(async () => 0),
+  }),
+);
 
 import { POST } from "@/app/api/transcribe/route";
 

@@ -353,10 +353,12 @@ const mockRecordAlert = vi.hoisted(() => vi.fn());
 // never auto-cleared). Spied, not stubbed away, so the success-path tests can
 // assert the EXACT fingerprint tuple it closes.
 const mockResolveAlert = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
-  resolveAlert: (...args: unknown[]) => mockResolveAlert(...args),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
+    resolveAlert: (...args: unknown[]) => mockResolveAlert(...args),
+  }),
+);
 
 vi.mock("@/lib/site-settings", () => ({
   getStripeConnectEnabled: vi.fn(async () => false),

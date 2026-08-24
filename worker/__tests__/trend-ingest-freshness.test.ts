@@ -28,10 +28,12 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
-  resolveAlert: (...a: unknown[]) => mockResolveAlert(...a),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
+    resolveAlert: (...a: unknown[]) => mockResolveAlert(...a),
+  }),
+);
 
 // The module constructs a BullMQ Worker and registers a repeatable job at
 // import time; neither is under test here, so both are stubbed to no-ops.
