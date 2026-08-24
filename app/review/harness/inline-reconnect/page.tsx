@@ -16,13 +16,18 @@ import { InlineReconnectHarness } from "@/e2e/visual/harness-components/InlineRe
 export default async function InlineReconnectHarnessPage({
   searchParams,
 }: {
-  searchParams: Promise<{ accountId?: string }>;
+  searchParams: Promise<{ accountId?: string; theme?: string }>;
 }) {
   if (process.env.NODE_ENV === "production") notFound();
-  const { accountId } = await searchParams;
+  const { accountId, theme } = await searchParams;
 
   return (
-    <div className="min-h-screen bg-[var(--background)] px-4 py-6 sm:px-6 lg:px-8">
+    /* `?theme=dark` applies `.dark` SERVER-SIDE. A post-load
+       `classList.add("dark")` is reverted by the theme provider on boot, so a
+       "dark" screenshot taken that way is really a light one. */
+    <div
+      className={`min-h-screen bg-[var(--background)] px-4 py-6 sm:px-6 lg:px-8 ${theme === "dark" ? "dark" : ""}`}
+    >
       <div className="mx-auto max-w-3xl space-y-6">
         <div>
           <h1 className="text-lg font-semibold text-themed">

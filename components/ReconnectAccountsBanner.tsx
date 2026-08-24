@@ -167,12 +167,21 @@ export function ReconnectAccountsBanner() {
 
          It rides the `action` slot, NOT the message: `collapsible` clamps the
          message to two lines below `sm`, which would clip the button out of
-         reach on exactly the phone screens that need it most. */
+         reach.
+
+         `hidden sm:flex` because BannerRow's row does NOT wrap: at 390px the
+         button (166px) plus the More toggle plus the dismiss X starved the
+         message down to "Rec y...". Below `sm` the "Reconnect now" link in the
+         message is the affordance, which is what shipped before this and reads
+         fine. The two surfaces where a creator would LOSE work by navigating
+         away — the composer panel and the post-detail notice — keep their
+         button at every width, because both sit in normal block flow. */
       action={
         stale.length === 1 ? (
           <InlineReconnectButton
             platform={stale[0].platform}
             campaignId={stale[0].campaignId}
+            className="hidden min-h-11 shrink-0 px-3 sm:inline-flex sm:min-h-8"
           />
         ) : undefined
       }

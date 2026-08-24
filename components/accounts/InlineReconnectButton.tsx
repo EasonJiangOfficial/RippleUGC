@@ -110,7 +110,11 @@ export function InlineReconnectButton({
       <Button
         type="button"
         size={size}
-        className={className ?? "h-8 px-3 shrink-0"}
+        /* 44px minimum on mobile, the house touch-target floor (BannerRow's
+           own dismiss control is h-11 below sm, h-6 above it). It used to be a
+           flat h-8 = 32px, under the floor on exactly the phones that hit this
+           control most. */
+        className={className ?? "min-h-11 px-3 shrink-0 sm:min-h-8"}
         data-testid="inline-reconnect-button"
         /* The resolved target, readable from the DOM. The click opens a real
            OAuth popup, so this is what a test can assert without launching
