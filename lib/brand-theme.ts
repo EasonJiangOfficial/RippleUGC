@@ -178,10 +178,26 @@ export const ACTION_CONTRAST_FLOOR = 3;
  */
 export const PRIMARY_TEXT_CONTRAST_FLOOR = 4.5;
 
-/** The app's own ladder (app/globals.css), used as the clamp surface when an
- *  org sets a primary colour but no custom background. */
-const DEFAULT_RUNGS: Record<ThemeMode, readonly [string, string, string]> = {
-  light: ["#f4f2ef", "#faf9f7", "#ffffff"],
+/**
+ * The app's own ladder — `--background` / `--surface` / `--surface-secondary`
+ * from app/globals.css — used as the clamp surface when an org sets a primary
+ * colour but no custom background.
+ *
+ * ⚠️ MIRRORED, NOT IMPORTED, AND PINNED BY A TEST. This module runs on the
+ * server to emit a <style> block; it cannot read app/globals.css at run time
+ * (Tailwind owns that file and the bundler does not hand it over as data), so
+ * the values are restated here. Restating is exactly how the light rungs drifted
+ * once already: they still said the retired tan `#f4f2ef → #faf9f7` long after
+ * the owner rejected it, so every org primary-colour contrast ratio was measured
+ * against a canvas the app does not have — invisible, because nothing paints
+ * these, but wrong in the one place whose job is to be right about contrast.
+ *
+ * `__tests__/design/default-rungs-match-globals.test.ts` re-derives both ladders
+ * from app/globals.css at run time and fails if they disagree, so a third drift
+ * is a red test rather than a silent one.
+ */
+export const DEFAULT_RUNGS: Record<ThemeMode, readonly [string, string, string]> = {
+  light: ["#f7f7f5", "#fbfbfa", "#ffffff"],
   dark: ["#08090a", "#0f1011", "#161718"],
 };
 
