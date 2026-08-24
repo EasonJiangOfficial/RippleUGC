@@ -818,6 +818,7 @@ export async function executeProposeTool(
       handle: string | null;
       thumbnailUrl: string | null;
       postUrl: string | null;
+      rungLabel: string | null;
     }
   >();
   for (const c of ctx.citations) {
@@ -831,6 +832,11 @@ export async function executeProposeTool(
       handle: c.creatorHandle,
       thumbnailUrl: c.thumbnailUrl,
       postUrl: c.postUrl,
+      // Provenance, carried straight through from retrieval — see
+      // lib/inspiration/ask-proposal.ts#AskProposalItem.rungLabel. Undefined on
+      // every citation when retrieval never had to fall back, which is the
+      // common case and renders no chip.
+      rungLabel: c.rungLabel ?? null,
     });
   }
 
@@ -928,6 +934,9 @@ export async function executeProposeTool(
         handle: link.creatorHandle,
         thumbnailUrl: link.thumbUrl,
         postUrl: link.postUrl,
+        // A pasted link came from the creator, not from a fallback rung. There
+        // is no scope it fell back FROM, so it carries no provenance chip.
+        rungLabel: null,
       };
     }),
   ];
@@ -945,6 +954,7 @@ export async function executeProposeTool(
       postUrl: p.postUrl,
       postedAt: hydrated.get(p.referenceId)?.postedAt ?? null,
       hasScript: hydrated.get(p.referenceId)?.hasScript ?? false,
+      rungLabel: p.rungLabel,
     })),
   });
   if (!created.ok) {

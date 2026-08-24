@@ -122,6 +122,50 @@ describe("nothing is written until Confirm", () => {
   });
 });
 
+/**
+ * ⛳ THE CARD IS WHAT THEY ACT ON, so it has to show what they are acting on.
+ *
+ * When retrieval fell back (lib/inspiration/ask-fallback.ts), some rows are
+ * from the creator's own deal and some are from a wider scope — sometimes from
+ * a different niche entirely, as material to ADAPT. The chat answer says so;
+ * without this chip the confirm card showed seven identical rows and the
+ * distinction vanished at exactly the moment the creator commits to it.
+ */
+describe("per-row provenance when retrieval fell back", () => {
+  it("renders each row's rung, and nothing when the row has none", async () => {
+    fetchMock.mockResolvedValue(
+      json(200, {
+        ...PROPOSAL,
+        items: [
+          { ...PROPOSAL.items[0], rungLabel: "Phrasly deal · this week" },
+          {
+            ...PROPOSAL.items[1],
+            rungLabel: "adapted from other niches · the last 30 days",
+          },
+        ],
+      }),
+    );
+    render(<AskProposalCard proposalId="p1" />);
+
+    expect(
+      await screen.findByText("Phrasly deal · this week"),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("adapted from other niches · the last 30 days"),
+    ).toBeTruthy();
+  });
+
+  it("shows NO chip at all when the tightest scope answered on its own", async () => {
+    // The common case. A chip on every row would be noise that teaches people
+    // to ignore the chip on the rows where it means something.
+    fetchMock.mockResolvedValue(json(200, PROPOSAL));
+    const { container } = render(<AskProposalCard proposalId="p1" />);
+
+    await screen.findByRole("button", { name: /add 2 to planner/i });
+    expect(container.textContent ?? "").not.toMatch(/ · /);
+  });
+});
+
 describe("confirming", () => {
   function mockConfirmFlow() {
     fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {

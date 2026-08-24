@@ -45,6 +45,10 @@ import {
   parseCountToken,
   type AskTimeWindow,
 } from "./ask-time";
+import {
+  describeAskFallback,
+  type AskFallbackReport,
+} from "./ask-fallback";
 
 /**
  * The most items ONE ask may retrieve, whatever number it names.
@@ -510,6 +514,19 @@ export function describeAskScope(
      * not apply is the same dishonesty as hiding one that did.
      */
     requestedCount?: AskRequestedCount | null;
+    /**
+     * The account of a FALLBACK CLIMB — retrieval could not fill the stated
+     * count from the tightest scope, so it walked the deal → niche →
+     * other-niches and day → week → 2 weeks ladders and the returned set is
+     * MIXED (./ask-fallback.ts).
+     *
+     * Null in the common case, where the tightest scope answered on its own. A
+     * report that names only one rung and met its count is never passed here —
+     * see `isReportableAskFallback` — because a ladder that never moved is not
+     * news, and announcing a fallback that did not happen is the same
+     * dishonesty as hiding one that did.
+     */
+    fallback?: AskFallbackReport | null;
   } = {},
 ): string {
   const parts: string[] = [];
@@ -606,6 +623,17 @@ export function describeAskScope(
         `where the list stops. Never present these as all ` +
         `${scope.requestedCount.requested}.`,
     );
+  }
+  // The DATA is attached to every laddered retrieval (see
+  // ./ask-fallback.ts#isReportableAskFallback), but the extra PROSE is only
+  // worth prompt budget when the existing notes do not already cover the case:
+  // a single-rung total widening past the creator's window is already stated,
+  // verbatim and more forcefully, by the `widenedTimeWindow` note above.
+  if (
+    scope.fallback &&
+    (scope.fallback.rungs.length > 1 || scope.fallback.short)
+  ) {
+    parts.push(describeAskFallback(scope.fallback));
   }
   if (scope.widenedTokens && scope.widenedTokens.length > 0) {
     parts.push(
