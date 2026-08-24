@@ -16,6 +16,7 @@ import { useCallback, useEffect, useState } from "react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Link2, Copy, Check, Trash2 } from "lucide-react";
+import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
 
 interface InviteLink {
   id: string;
@@ -41,6 +42,7 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const armTimeout = useUnmountSafeTimeout();
 
   const load = useCallback(async () => {
     try {
@@ -106,7 +108,7 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
     try {
       await navigator.clipboard.writeText(link.url);
       setCopiedId(link.id);
-      setTimeout(() => setCopiedId((c) => (c === link.id ? null : c)), 2000);
+      armTimeout(() => setCopiedId((c) => (c === link.id ? null : c)), 2000);
     } catch {
       setError("Could not copy — select and copy the link manually.");
     }

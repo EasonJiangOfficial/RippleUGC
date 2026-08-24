@@ -25,6 +25,7 @@ import { useToast } from "@/lib/toast-context";
 import { format } from "date-fns";
 import { timeAgo } from "@/lib/relative-time";
 import { formatCompactCount } from "@/lib/format-views";
+import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
 
 
 interface InspirationCardProps {
@@ -86,6 +87,7 @@ export function InspirationCard({
   // source link" affordance so the user doesn't have to open the thumbnail,
   // land on the platform, and copy the URL by hand.
   const [linkCopied, setLinkCopied] = useState(false);
+  const armTimeout = useUnmountSafeTimeout();
 
   const handleCopyLink = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -94,7 +96,7 @@ export function InspirationCard({
       await navigator.clipboard.writeText(postUrl);
       setLinkCopied(true);
       toast.success("Link copied");
-      setTimeout(() => setLinkCopied(false), 2000);
+      armTimeout(() => setLinkCopied(false), 2000);
     } catch {
       toast.error("Couldn't copy link");
     }
@@ -153,7 +155,7 @@ export function InspirationCard({
       await navigator.clipboard.writeText(transcript);
       setCopied(true);
       toast.success("Transcript copied to clipboard");
-      setTimeout(() => setCopied(false), 2000);
+      armTimeout(() => setCopied(false), 2000);
     } catch {
       toast.error("Failed to copy transcript");
     }

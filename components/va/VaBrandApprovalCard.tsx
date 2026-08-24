@@ -43,6 +43,7 @@ import {
 } from "@/components/ui/PlatformIcon";
 import type { VaApprovalQueueRow } from "@/lib/va/approval-queue";
 import { formatHandle } from "@/lib/platform-display";
+import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
 
 interface VaBrandApprovalCardProps {
   readonly post: VaApprovalQueueRow;
@@ -94,6 +95,7 @@ export function VaBrandApprovalCard({
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState<"approve" | "changes" | "send" | null>(null);
   const [copied, setCopied] = useState(false);
+  const armTimeout = useUnmountSafeTimeout();
 
   const brandLabel = post.campaign?.brandName || post.campaign?.name || "the brand";
   const videoUrl = post.video?.videoUrl ?? null;
@@ -125,7 +127,7 @@ export function VaBrandApprovalCard({
         try {
           await navigator.clipboard.writeText(text);
           setCopied(true);
-          window.setTimeout(() => setCopied(false), 2500);
+          armTimeout(() => setCopied(false), 2500);
         } catch {
           // Clipboard denied — the stamp below is what matters.
         }

@@ -1292,6 +1292,11 @@ export function PlannerSlideout({
       return;
 
     const eventSource = new EventSource(`/api/posts/${existingPost.id}/events`);
+    // The onerror fallback below arms a 5s refetch that calls setExistingPost.
+    // It is effect-scoped, so it must be cancelled alongside the stream —
+    // otherwise a slideout closed inside that window is written into after it
+    // is gone.
+    let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
 
     eventSource.onmessage = (event) => {
       try {
@@ -1316,7 +1321,7 @@ export function PlannerSlideout({
     eventSource.onerror = () => {
       // SSE connection lost — fall back to a single refetch after 5s
       eventSource.close();
-      setTimeout(() => {
+      fallbackTimer = setTimeout(() => {
         fetch(`/api/posts/${existingPost.id}`)
           .then((res) => (res.ok ? res.json() : null))
           .then((post) => {
@@ -1326,7 +1331,10 @@ export function PlannerSlideout({
       }, 5000);
     };
 
-    return () => eventSource.close();
+    return () => {
+      eventSource.close();
+      if (fallbackTimer !== undefined) clearTimeout(fallbackTimer);
+    };
   }, [existingPost?.id, existingPost?.status]);
 
   // Post-mutation refetch used by every save/reschedule/retry/replace handler

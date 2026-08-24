@@ -48,6 +48,7 @@ import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
 import { CitationCard } from "./CitationCard";
 import type { AskCitation } from "@/lib/inspiration/ask";
+import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
 
 // Exported so AskPanelFullPage (the ChatGPT/Claude-style takeover rendered
 // when the console expands) can share these shapes and constants verbatim
@@ -678,6 +679,7 @@ export function AnswerWithCitations({
   citations: AskCitation[];
 }) {
   const [flashIndex, setFlashIndex] = useState<number | null>(null);
+  const armTimeout = useUnmountSafeTimeout();
 
   // Map index → exists, used to decide which [N] markers are clickable.
   const indexSet = new Set(citations.map((c) => c.index));
@@ -688,8 +690,8 @@ export function AnswerWithCitations({
     el.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
     setFlashIndex(index);
     // Clear the flash after the highlight animation completes.
-    window.setTimeout(() => setFlashIndex(null), 900);
-  }, []);
+    armTimeout(() => setFlashIndex(null), 900);
+  }, [armTimeout]);
 
   return (
     <>
