@@ -37,7 +37,13 @@
  */
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
-import { Scissors, Trash2, UploadCloud } from "lucide-react";
+import {
+  Clapperboard,
+  Layers,
+  Scissors,
+  Trash2,
+  UploadCloud,
+} from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import {
   isUploadCancelled,
@@ -48,6 +54,7 @@ import { EditorDeliveryCard } from "@/components/posts/EditorDeliveryCard";
 import { RawClipsArea } from "@/components/posts/RawClipsArea";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
 import { SendClipsAccessProvider } from "@/components/posts/SendClipsAccess";
+import { BatchSendToEditorPanel } from "@/components/posts/composer/BatchSendToEditorPanel";
 import { useToast } from "@/lib/toast-context";
 import type { EditingQueueRow } from "@/app/api/creator/editing-queue/route";
 import {
@@ -351,6 +358,47 @@ function AskForEditorCard({ orgs }: { orgs: QueuePayload["orgs"] }) {
  * the same `POST /api/posts/draft` the planner's "+ Add" uses, and the send is
  * the same `SendClipsToEditorButton` every other surface mounts.
  */
+/**
+ * One answer on the "what are you sending?" screen.
+ *
+ * A local twin of the composer's own `PathCard`, which is not exported and is
+ * welded to `NewVideoComposer`'s 4,400-line module. Six lines of markup are a
+ * smaller price than a shared component and a prop contract between two files
+ * that will never diverge.
+ */
+function SendPathCard({
+  icon,
+  title,
+  subtitle,
+  testId,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  subtitle: string;
+  testId: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      data-testid={testId}
+      className="flex min-h-11 w-full items-center gap-3 rounded-xl border border-themed bg-[var(--surface)] px-3 py-3 text-left transition-colors duration-state ease-state hover:border-[var(--color-primary)] hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+    >
+      <span className="shrink-0 text-themed-dim" aria-hidden="true">
+        {icon}
+      </span>
+      <span className="min-w-0">
+        <span className="block text-body-sm font-medium text-themed">
+          {title}
+        </span>
+        <span className="block text-caption text-themed-muted">{subtitle}</span>
+      </span>
+    </button>
+  );
+}
+
 function SubmitPanel({
   editorName,
   onSent,
@@ -360,7 +408,21 @@ function SubmitPanel({
 }) {
   const toast = useToast();
   const inputId = useId();
-  const [open, setOpen] = useState(false);
+  /**
+   * ⛳ THE TWO OPTIONS THE OWNER ASKED FOR, 2026-08-20: *"on the editing page
+   * sending a new video should have 2 options, single video, or batch"*.
+   *
+   * `"choose"` is a SCREEN, not a toggle, for the same reason the composer's
+   * "What are you making?" is one: the two answers run different flows end to
+   * end — one video and its clip tray, versus a board that sorts one pile into
+   * N videos — and a toggle over two flows is how a creator ends up half in
+   * each. It is also the same two card NAMES the composer uses ("Just one" /
+   * "Many at once"), because these are the same two answers to the same
+   * question and a creator should not have to learn them twice.
+   */
+  const [mode, setMode] = useState<
+    "closed" | "choose" | "single" | "batch"
+  >("closed");
   const [postId, setPostId] = useState<string | null>(null);
   const [videoId, setVideoId] = useState<string | null>(null);
   const [videoName, setVideoName] = useState("");
@@ -417,14 +479,14 @@ function SubmitPanel({
     setPostId(null);
     setVideoId(null);
     setVideoName("");
-    setOpen(false);
+    setMode("closed");
   };
 
-  if (!open) {
+  if (mode === "closed") {
     return (
       <button
         type="button"
-        onClick={() => setOpen(true)}
+        onClick={() => setMode("choose")}
         data-testid="editing-submit-open"
         className="mt-6 flex min-h-11 w-full items-center gap-2 rounded-xl border border-dashed border-themed-strong bg-[var(--surface)] px-4 text-body-sm text-themed-muted transition-colors duration-state ease-state hover:border-[var(--color-primary)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
       >
@@ -433,6 +495,58 @@ function SubmitPanel({
           ? `Send a new video to ${editorName}`
           : "Send a new video to your editor"}
       </button>
+    );
+  }
+
+  if (mode === "choose") {
+    return (
+      <section
+        className="mt-6 rounded-xl border border-themed bg-[var(--surface)] p-4"
+        data-testid="editing-submit-choose"
+      >
+        <h3 className="text-body-sm font-medium text-themed">
+          {editorName
+            ? `What are you sending ${editorName}?`
+            : "What are you sending your editor?"}
+        </h3>
+        <p className="mt-0.5 text-caption text-themed-muted">
+          Pick one. Everything ends up on the same board either way.
+        </p>
+        <div className="mt-3 grid gap-2">
+          <SendPathCard
+            icon={<Clapperboard className="h-4 w-4" />}
+            title="Just one"
+            subtitle="One video and its clips, step by step"
+            testId="editing-submit-single"
+            onClick={() => setMode("single")}
+          />
+          <SendPathCard
+            icon={<Layers className="h-4 w-4" />}
+            title="Many at once"
+            subtitle="Drop every clip in and sort them into videos"
+            testId="editing-submit-batch"
+            onClick={() => setMode("batch")}
+          />
+        </div>
+        <button
+          type="button"
+          onClick={() => setMode("closed")}
+          className="relative mt-3 min-h-11 text-label font-medium text-themed-dim transition-colors duration-state ease-state hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] sm:min-h-0"
+        >
+          Cancel
+        </button>
+      </section>
+    );
+  }
+
+  if (mode === "batch") {
+    return (
+      <BatchSendToEditorPanel
+        onSent={onSent}
+        // Back to the CHOOSER, not to the collapsed button: a creator who just
+        // sent a batch is the likeliest person to send another one.
+        onCancel={() => setMode("choose")}
+      />
     );
   }
 
@@ -519,7 +633,7 @@ function SubmitPanel({
 
       <button
         type="button"
-        onClick={() => setOpen(false)}
+        onClick={() => setMode("choose")}
         className="relative mt-2 text-label font-medium text-themed-dim transition-colors duration-state ease-state hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] after:content-[\'\'] max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-3"
       >
         Cancel

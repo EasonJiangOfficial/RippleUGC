@@ -59,6 +59,7 @@ import {
 } from "@/lib/planner/drive-fill";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
 import { RawClipsArea } from "@/components/posts/RawClipsArea";
+import { BatchSendToEditorEntry } from "@/components/posts/composer/BatchSendToEditorPanel";
 import {
   PostingPausedNote,
   usePostingPaused,
@@ -4168,6 +4169,19 @@ export function PlannerSlideout({
             size="panel"
           />
         </RawClipsArea>
+
+        {/* ── "Many at once", the third surface of the batch send ───────────
+            Owner, 2026-08-20: the single-vs-batch choice must reach the
+            planner slide-out too, not only the editing page. This form fills
+            in ONE row, so the batch is offered as a way OUT of it rather than
+            a mode inside it: the panel mints its own rows and hands each one
+            over, and this row is left exactly as the creator left it.
+            It renders nothing for a creator with no assigned editor — the
+            guard lives inside the entry, beside every other one. */}
+        <BatchSendToEditorEntry
+          brandId={existingPost?.campaign?.brandId ?? null}
+          onSent={onPostCreated}
+        />
 
         {/* Video upload */}
         <div>
