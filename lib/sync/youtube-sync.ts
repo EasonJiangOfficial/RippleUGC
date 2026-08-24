@@ -26,7 +26,6 @@ import { differenceInDays } from "date-fns";
 const YT_SEARCH_URL = "https://www.googleapis.com/youtube/v3/search";
 const YT_VIDEOS_URL = "https://www.googleapis.com/youtube/v3/videos";
 const YT_CHANNELS_URL = "https://www.googleapis.com/youtube/v3/channels";
-const DEFAULT_VIEW_FREEZE_DAYS = 30;
 const MAX_RESULTS_PER_PAGE = 50;
 const VIDEOS_BATCH_SIZE = 50; // YouTube allows up to 50 ids per videos.list call
 
@@ -224,7 +223,7 @@ export async function syncYouTubePosts(
   connectedAccountId: string,
   channelId: string,
   accessToken: string,
-  viewFreezeDays: number = DEFAULT_VIEW_FREEZE_DAYS,
+  viewFreezeDays?: number,
 ): Promise<{ synced: number; errors: number }> {
   console.log(`[YT Sync] Starting for account ${connectedAccountId}, channel ${channelId}`);
 
@@ -272,7 +271,10 @@ export async function syncYouTubePosts(
   const { campaignViewFreezeDays, ...paySnapshot } =
     (await loadCampaignPaySnapshot(connectedAccountId)) ?? {};
   // Effective counting window (stack 2): campaign override → caller's site
-  // value → 30-day default. `?? null` guards mocked/legacy snapshot shapes.
+  // value → the shared DEFAULT_VIEW_FREEZE_DAYS. `?? null` guards
+  // mocked/legacy snapshot shapes. There is deliberately NO local fallback
+  // here: resolveViewFreezeDays already ends at lib/view-freeze-defaults.ts,
+  // and a module-local one would shadow it with a second, wrong number.
   const effectiveFreezeDays = resolveViewFreezeDays(
     campaignViewFreezeDays ?? null,
     viewFreezeDays,

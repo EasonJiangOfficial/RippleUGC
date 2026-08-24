@@ -251,6 +251,9 @@ export function InspirationCard({
             </div>
 
             <div className="flex items-center gap-3 text-xs text-themed-muted">
+              {/* NOT formatViewCount: the `> 0` guard already hides a
+                  never-measured count entirely, so this never renders a
+                  misleading "0". See lib/format-views.ts. */}
               {viewCount > 0 && (
                 <span className="flex items-center gap-1">
                   <Eye className="w-3 h-3" />
@@ -384,6 +387,8 @@ export function InspirationCard({
 
                 {/* Metrics */}
                 <div className="grid grid-cols-3 gap-3">
+                  {/* NOT formatViewCount: the `> 0` guard already hides a
+                      never-measured count entirely. See lib/format-views.ts. */}
                   {viewCount > 0 && (
                     <div className="flex flex-col items-center gap-1 surface-secondary rounded-xl p-3">
                       <Eye className="w-4 h-4 text-themed-dim" />
