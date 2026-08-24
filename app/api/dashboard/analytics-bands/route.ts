@@ -16,8 +16,13 @@
  *                 that data via /api/dashboard/top-videos.
  *
  * Query params:
- *   - `window`     : "30d" (default) | "90d" — trend-series span. Ignored
- *                    when `from`/`to` are both present.
+ *   - `window`     : "30d" (default) | "90d" — trend-series span — or
+ *                    "all", the page's "All time" selection, which is NOT a
+ *                    span: it means no lower bound, resolved server-side to
+ *                    the creator's OWN earliest post (never a sentinel
+ *                    far-past date). Ignored when `from`/`to` are both
+ *                    present. `content` is already unbounded without
+ *                    `from`/`to`, so "all" leaves that half untouched.
  *   - `from`, `to` : optional ISO instants — the CREATOR dashboard's
  *                    page-level range selector (1d/1w/2w/1m/custom start+
  *                    end; `lib/dashboard/range.ts`'s `resolveDashboardWindow`
@@ -52,8 +57,14 @@ import { aggregateTrends } from "@/lib/community/dashboard/trends";
 import { aggregateContent } from "@/lib/community/dashboard/content";
 import type { ContentData, TrendsData } from "@/lib/community/dashboard-types";
 
-/** Trend window; unknown values fall back to the 30d default (no 500). */
-const windowSchema = z.enum(["30d", "90d"]).catch("30d");
+/**
+ * Trend window; unknown values fall back to the 30d default (no 500).
+ *
+ * `"all"` is the creator page's "All time" selection. It is NOT a span: it
+ * means NO LOWER BOUND, resolved below to the creator's OWN earliest post —
+ * a real floor from the data, never a sentinel far-past date.
+ */
+const windowSchema = z.enum(["30d", "90d", "all"]).catch("30d");
 
 /** Parse an ISO `from`/`to` query param; null on missing/unparseable input
  *  (no 500 — the caller falls back to the `window` default). */
@@ -78,9 +89,13 @@ export async function GET(req: NextRequest) {
   } = await resolveActingUserId();
   if (error) return error;
 
-  const window = windowSchema.parse(
+  const windowParam = windowSchema.parse(
     req.nextUrl.searchParams.get("window") ?? "30d",
   );
+  // `aggregateTrends` only speaks "30d"/"90d"; for "all" the trailing window
+  // is overridden by the resolved all-time `dateRange` below, so the echoed
+  // key is irrelevant to every series.
+  const window = windowParam === "all" ? "30d" : windowParam;
 
   // Page-level range selector (from/to) — REPLACES the window-derived
   // trailing bounds when both parse and form a valid [from, to] pair.
@@ -108,6 +123,33 @@ export async function GET(req: NextRequest) {
   });
   const identity = [{ creatorId: userId!, name: user?.name ?? null }];
 
+  // "All time" means NO LOWER BOUND. `aggregateTrends` needs a real start to
+  // zero-seed its day axis, so the bound comes from the data itself: the
+  // creator's OWN earliest post, under the SAME scope the trend lanes read
+  // (mirrors `trends.ts`'s `fetchLifetimeContext` — one indexed findFirst).
+  // No posts at all → leave it undefined and fall through to the 30d default,
+  // which renders the identical "nothing has ever been published" empty state.
+  // A far-past sentinel date is deliberately NOT used: it would fabricate
+  // thousands of empty day buckets and read as real history to the next
+  // person who looks at the axis.
+  let trendsAllTimeRange: { start: Date; end: Date } | undefined;
+  if (!dateRange && windowParam === "all") {
+    const earliest = await prisma.platformPost.findFirst({
+      where: {
+        connectedAccount: {
+          userId: userId!,
+          disconnectedAt: null,
+          ...(accountWhere ?? {}),
+        },
+      },
+      orderBy: { postedAt: "asc" },
+      select: { postedAt: true },
+    });
+    if (earliest) {
+      trendsAllTimeRange = { start: earliest.postedAt, end: new Date() };
+    }
+  }
+
   const [trends, content] = await Promise.all([
     // communityId = the creator id: `newMembers` reads BrandMembership rows
     // where brandId === that id — none exist for a creator, so the series is
@@ -118,7 +160,9 @@ export async function GET(req: NextRequest) {
       userId!,
       undefined,
       accountWhere,
-      dateRange,
+      // "All time" → the resolved no-lower-bound range; explicit from/to wins
+      // over it; neither → the `window` trailing default, untouched.
+      dateRange ?? trendsAllTimeRange,
     ),
     aggregateContent(
       [userId!],

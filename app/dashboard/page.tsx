@@ -1030,13 +1030,18 @@ export default function DashboardPage() {
               Views/Earnings; Likes/Comments degrade to value-only, no
               per-day series exists for either — see EngagementCard.tsx's
               header). Self-contained (owns its own motion.div/Card/delay),
-              matching EarningsOverTimeCard's pattern below. */}
+              matching EarningsOverTimeCard's pattern below. `range`/
+              `rangePending` are the SAME `win`/`customPending` the tile
+              VALUES already follow — the sparklines used to hardcode 30 days
+              underneath an all-time number. */}
           <EngagementCard
             totalViews={data.totalViews}
             totalLikes={data.totalLikes}
             totalComments={data.totalComments}
             totalEarnings={data.totalEarnings}
             delay={0.05}
+            range={win}
+            rangePending={customPending}
           />
 
           {/* Earnings over time — self-fetching, lazy-loaded; keyed by
