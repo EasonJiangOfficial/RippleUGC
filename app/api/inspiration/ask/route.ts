@@ -62,12 +62,15 @@ import { MissingOpenAIKeyError } from "@/lib/inspiration/search";
 import { INSPIRATION_ASK_DISABLED } from "@/lib/feature-flags";
 
 /**
- * The context a LINK-ONLY ask carries: nothing. Its own named constant rather
- * than an inline literal so the two array fields stay the SAME array, exactly
- * as `retrieveAskContext` builds them (`contextBlocks` is documented as an
- * alias of `videoBlocks`, not a copy).
+ * The context a LINK-ONLY ask carries: no retrieval, and the deal the question
+ * named. Its own named builder rather than an inline literal so the two array
+ * fields stay the SAME array, exactly as `retrieveAskContext` builds them
+ * (`contextBlocks` is documented as an alias of `videoBlocks`, not a copy).
+ *
+ * It takes the campaign name because a pasted link changes what is RETRIEVED,
+ * never which deal the creator asked for — see the field's own note below.
  */
-const EMPTY_ASK_CONTEXT: AskRetrievalContext = (() => {
+function emptyAskContext(campaignName: string | null): AskRetrievalContext {
   const blocks: string[] = [];
   return {
     citations: [],
@@ -77,8 +80,20 @@ const EMPTY_ASK_CONTEXT: AskRetrievalContext = (() => {
     // honest value: the worker reads this to decide whether the corpus really
     // answered, and a link-only ask has no corpus claim to weaken.
     widened: false,
+    /**
+     * ⛳ THE DEAL SURVIVES A PASTED LINK. Retrieval is what this branch skips;
+     * the deal the creator named is not part of retrieval and never was. This
+     * used to be a frozen constant with no `campaignName` at all, so *"add
+     * these to Phrasly"* with a link in it reached the worker's propose tool
+     * with `ctx.campaignName === undefined` — and #1449's fallback, which is
+     * the whole defence against a model that writes its own wording, had
+     * nothing to fall back TO. The rows landed with no deal under an answer
+     * that had just named one, which is the exact symptom #1442 and #1449 were
+     * each filed for on the retrieval branch.
+     */
+    campaignName,
   };
-})();
+}
 
 const askSchema = z.object({
   question: z.string().trim().min(3, "Question is too short").max(1000),
@@ -265,7 +280,9 @@ export async function POST(req: NextRequest) {
 
     // 1b. REFERENCED-VIDEO SCOPE: the question references specific videos, so
     //     those videos are the ONLY sources. Skip retrieval entirely — no
-    //     embedding, no pgvector query, no campaign resolution, no citations.
+    //     embedding, no pgvector query, no citations. The DEAL is still
+    //     resolved (step 1c) — a pasted link changes what is retrieved, not
+    //     which deal the creator named.
     //     The worker fills the Sources strip with the referenced videos once
     //     it has resolved them.
     //
@@ -289,14 +306,22 @@ export async function POST(req: NextRequest) {
     // 1c. Resolve campaign + niche scope, then retrieve grounding context.
     //     Retrieval is popular-creator-gated in SQL regardless; the campaign
     //     and niche narrow it further when the question names them.
+    //
+    //     ⛳ THE CAMPAIGN IS RESOLVED ON BOTH BRANCHES, AND THAT IS THE POINT.
+    //     It is hoisted out of the retrieval branch because it answers a
+    //     different question — "which deal did the creator name?" — from the
+    //     one the link-only branch is skipping ("what should we retrieve?").
+    //     Its `ids` still only ever reach `retrieveAskContext`, so a link-only
+    //     ask retrieves exactly as little as it did before.
+    const campaign = await resolveAskCampaign(
+      userId!,
+      parsed.data.question,
+      parsed.data.campaignId,
+    );
+
     const context = linkOnly
-      ? EMPTY_ASK_CONTEXT
+      ? emptyAskContext(campaign?.name ?? null)
       : await (async () => {
-          const campaign = await resolveAskCampaign(
-            userId!,
-            parsed.data.question,
-            parsed.data.campaignId,
-          );
           // An explicit `nicheId` comes from the inspiration page's own filter
           // UI and always wins. The agent panel posts free text with no ids at
           // all, so *"pull 5 trending hooks from my finance niche"* used to

@@ -78,7 +78,10 @@ import {
   formatPlannerRowsNote,
   type RemovablePlannerRow,
 } from "@/lib/inspiration/ask-planner-rows";
-import { formatAskProposalMarker } from "@/lib/inspiration/ask-intent";
+import {
+  formatAskProposalMarker,
+  matchAskCampaign,
+} from "@/lib/inspiration/ask-intent";
 import {
   resolveUserVideoLinks,
   formatUserVideoBlock,
@@ -901,16 +904,36 @@ export async function executeProposeTool(
   let requestedCampaign: string | null = candidates[0] ?? null;
   let campaignId: string | null = null;
   if (candidates.length > 0) {
-    const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
     const owned = await prisma.campaign.findMany({
       where: { userId: ctx.userId, archivedAt: null },
       select: { id: true, name: true },
     });
     for (const candidate of candidates) {
-      const hit = owned.find((c) => norm(c.name) === norm(candidate));
+      // ⛳ ONE MATCHER FOR "FREE TEXT → DEAL", AND THIS IS THE THIRD REPORT
+      // THAT SAYS SO. This used to be its own exact-equality test
+      // (`norm(c.name) === norm(candidate)`) while the ROUTE resolved the very
+      // same kind of free text — a sentence a human or a model wrote — with
+      // `matchAskCampaign`'s whole-token containment. Two matchers for one
+      // question is why "Phrasly campaign" resolved in the route and resolved
+      // to NOTHING here: #1442 gave the tool a default and #1449 gave it a
+      // fallback, but both still ran through a matcher that only ever
+      // recognised the deal name typed bare and alone.
+      //
+      // `owned` is the caller's own, un-archived deals and nothing else, so
+      // this can only ever resolve to a deal they hold. `matchNamedRow`'s
+      // rules come with it unchanged: longest name first, whole tokens only,
+      // and names under ASK_NAME_TOKEN_MIN_LENGTH skipped — so a two-letter
+      // deal still cannot be matched out of ordinary prose, and a candidate
+      // naming no deal of theirs still attaches none.
+      //
+      // `ids` holds only ids from `owned` (these rows carry no
+      // `masterCampaignId`, so the master leg contributes nothing), which
+      // matters: `POST /api/posts/batch-plan` re-checks ownership and refuses
+      // the WHOLE batch on an id the caller does not own.
+      const hit = matchAskCampaign(candidate, owned);
       if (hit) {
-        campaignId = hit.id;
-        requestedCampaign = candidate;
+        campaignId = hit.ids[0]!;
+        requestedCampaign = hit.name;
         break;
       }
     }

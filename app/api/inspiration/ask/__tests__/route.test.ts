@@ -553,9 +553,21 @@ describe("POST /api/inspiration/ask — a reference skips retrieval", () => {
 
     expect(res.status).toBe(200);
     expect(retrieveAskContextMock).not.toHaveBeenCalled();
-    // No campaign lookup either — that is a database round-trip whose only
-    // purpose is to narrow a retrieval that is not happening.
-    expect(campaignFindManyMock).not.toHaveBeenCalled();
+    /**
+     * ⚠️ THE CAMPAIGN LOOKUP IS NOT RETRIEVAL, AND THIS ASSERTION USED TO SAY
+     * IT WAS. It read `expect(campaignFindManyMock).not.toHaveBeenCalled()`,
+     * on the reasoning that the lookup's "only purpose is to narrow a
+     * retrieval that is not happening". Its other purpose is the one that
+     * matters to the creator: it is how the route learns WHICH DEAL they
+     * named, and the worker's propose tool reads that value off the context.
+     * Skipping it here meant *"add these to Phrasly <link>"* planned rows with
+     * no deal — the third report of an uncategorized planner.
+     *
+     * What this block guards is that RETRIEVAL does not happen, and the line
+     * above still says exactly that. A campaign lookup is one indexed query on
+     * the caller's own rows; it narrows nothing here and cites nothing.
+     */
+    expect(campaignFindManyMock).toHaveBeenCalled();
 
     // Nothing unrelated is persisted or returned, so the Sources strip cannot
     // show a stranger's video. The worker fills it in once the pasted link
@@ -602,7 +614,9 @@ describe("POST /api/inspiration/ask — a reference skips retrieval", () => {
 
     expect(res.status).toBe(200);
     expect(retrieveAskContextMock).not.toHaveBeenCalled();
-    expect(campaignFindManyMock).not.toHaveBeenCalled();
+    // The deal lookup still runs and still narrows nothing — see the note in
+    // the first test of this block.
+    expect(campaignFindManyMock).toHaveBeenCalled();
     expect(askQueueAddMock.mock.calls[0][1].linkOnly).toBe(true);
     expect((await res.json()).citations).toEqual([]);
   });
