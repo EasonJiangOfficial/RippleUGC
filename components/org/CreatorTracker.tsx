@@ -43,6 +43,7 @@ import {
   type MemberStatusOption,
 } from "@/components/org/MemberStatusPicker";
 import { DateField } from "@/components/ui/DateField";
+import { toDateInputValue } from "@/lib/date-only";
 import { ProgressLogFreshnessChip } from "@/components/org/ProgressLogFreshnessChip";
 import type { LatestProgressLogEntryPayload } from "@/lib/org/progress-log";
 import type {
@@ -88,11 +89,6 @@ const LIGHT_META: Record<TrackerLight, { label: string; color: string }> = {
 };
 
 const LIGHT_ORDER: TrackerLight[] = ["GREEN", "YELLOW", "RED"];
-
-/** ISO datetime → the "YYYY-MM-DD" a native date input expects (or ""). */
-function toDateInputValue(iso: string | null): string {
-  return iso ? iso.slice(0, 10) : "";
-}
 
 /**
  * Whole days between the membership join date and now — DERIVED on every

@@ -1064,24 +1064,6 @@
     border-color: color-mix(in srgb, var(--color-primary) 24%, transparent);
   }
 
-  /* ── Datetime picker styling ─────────────────────────── */
-  .glass-input[type="datetime-local"]::-webkit-calendar-picker-indicator {
-    filter: invert(0.5) sepia(1) saturate(3) hue-rotate(190deg);
-    cursor: pointer;
-    opacity: 0.7;
-    transition: opacity 0.2s;
-  }
-  .glass-input[type="datetime-local"]::-webkit-calendar-picker-indicator:hover {
-    opacity: 1;
-  }
-  .light .glass-input[type="datetime-local"]::-webkit-calendar-picker-indicator {
-    filter: none;
-    opacity: 0.6;
-  }
-  .light .glass-input[type="datetime-local"]::-webkit-calendar-picker-indicator:hover {
-    opacity: 1;
-  }
-
   /* ── Logo bar auto-scroll ──────────────────────────── */
   @keyframes scroll {
     0% { transform: translateX(0); }

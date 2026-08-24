@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { X, Plus, Trash2 } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import { DateField } from "@/components/ui/DateField";
+import { toDateInputValue } from "@/lib/date-only";
 import {
   ALL_PAYMENT_METHODS,
   PAYMENT_METHOD_LABEL,
@@ -20,11 +21,6 @@ interface InvoiceFormModalProps {
   initial: InvoiceUI | null;
   onClose: () => void;
   onSaved: (invoice: InvoiceUI) => void;
-}
-
-function toDateInputValue(iso: string | null): string {
-  if (!iso) return "";
-  return iso.slice(0, 10);
 }
 
 function blankLineItem(): InvoiceLineItemUI {
