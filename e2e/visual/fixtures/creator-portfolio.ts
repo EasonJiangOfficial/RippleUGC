@@ -71,6 +71,15 @@ export const HARNESS_PUBLIC_PORTFOLIO: CreatorPublicProfile = {
     { key: "b1", name: "GlowCo", logoUrl: null, websiteUrl: "https://glow.co" },
     { key: "Acme", name: "Acme", logoUrl: null, websiteUrl: null },
   ],
+  communities: [
+    { key: "c1", name: "Creator Catalyst", logoUrl: null, websiteUrl: null },
+  ],
+  niches: ["beauty", "skincare"],
+  viewsSeries: [
+    { date: "2026-08-23", views: 1200 },
+    { date: "2026-08-24", views: 1800 },
+  ],
+  publicEmail: "jane@public.example",
   generatedSiteUrl: "https://jane.rippleugc.com",
   acceptsInquiries: true,
 };
@@ -88,6 +97,7 @@ export const HARNESS_EDITOR_DATA: CreatorProfileEditorData = {
     bio: "I make scroll-stopping skincare content for DTC brands.",
     tagline: "Convert with UGC",
     niches: ["beauty", "skincare"],
+    publicEmail: "jane@public.example",
     curation: {
       featuredPostIds: ["p1"],
       featuredAccountIds: [],
@@ -96,4 +106,5 @@ export const HARNESS_EDITOR_DATA: CreatorProfileEditorData = {
   },
   preview: HARNESS_PUBLIC_PORTFOLIO,
   pool: { videos: [], accounts: [], brands: [] },
+  suggestedNiches: ["Study apps", "Tech", "Fitness"],
 };

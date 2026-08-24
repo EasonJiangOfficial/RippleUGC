@@ -34,6 +34,9 @@ import { buildProfileUrlMap } from "@/lib/account-profile-url";
 import { getPublicUrl } from "@/lib/storage";
 import { revalidatePath } from "next/cache";
 import { getOrCreateMarketplaceSlug } from "./slug";
+import { visibleText } from "./visible-text";
+import { buildPublicViewsSeries } from "./views-series";
+import { listNiches } from "@/lib/inspiration/niches";
 import type {
   CreatorProfileEditorData,
   CreatorProfileSettings,
@@ -141,6 +144,7 @@ interface StatsRow {
   /** Campaign membership lives on ConnectedAccount, not PlatformPost. */
   connectedAccount: { campaignId: string | null } | null;
   unifiedVideoLink: { unifiedVideoId: string } | null;
+  postedAt: Date;
 }
 
 // ─── Queries ─────────────────────────────────────────────────────────────────
@@ -196,6 +200,7 @@ function loadStatsRows(creatorId: string): Promise<StatsRow[]> {
       commentCount: true,
       connectedAccount: { select: { campaignId: true } },
       unifiedVideoLink: { select: { unifiedVideoId: true } },
+      postedAt: true,
     },
   }) as unknown as Promise<StatsRow[]>;
 }
@@ -248,6 +253,7 @@ interface BrandRow {
   id: string;
   brandName: string | null;
   brandLogo: string | null;
+  orgType: "BRAND" | "COMMUNITY" | string | null;
 }
 
 /**
@@ -261,9 +267,12 @@ interface BrandRow {
  * or its internal id beyond the opaque dedupe key. Mirrors
  * `lib/portfolio/detected-brands.ts` (the editor's brand-detection source).
  */
-async function loadCampaignBrands(creatorId: string): Promise<MarketplaceBrand[]> {
+async function loadCampaignAffiliations(creatorId: string): Promise<{
+  brands: MarketplaceBrand[];
+  communities: MarketplaceBrand[];
+}> {
   const brandSelect = {
-    select: { id: true, brandName: true, brandLogo: true },
+    select: { id: true, brandName: true, brandLogo: true, orgType: true },
   } as const;
 
   const [memberships, accounts] = await Promise.all([
@@ -281,25 +290,44 @@ async function loadCampaignBrands(creatorId: string): Promise<MarketplaceBrand[]
     }) as unknown as Promise<{ campaign: { brand: BrandRow | null } | null }[]>,
   ]);
 
-  const seen = new Map<string, MarketplaceBrand>();
+  const brandSeen = new Map<string, MarketplaceBrand>();
+  const communitySeen = new Map<string, MarketplaceBrand>();
   const candidates: (BrandRow | null)[] = [
     ...memberships.map((m) => m.brand),
     ...accounts.map((a) => a.campaign?.brand ?? null),
   ];
   for (const brand of candidates) {
-    if (!brand || seen.has(brand.id)) continue;
+    if (!brand) continue;
     const name = brand.brandName?.trim();
     if (!name) continue;
-    seen.set(brand.id, {
-      // Use the brand account id as the curation/dedupe key so a campaign brand
-      // merges cleanly with a portfolio brand that carries the same `brandId`.
+    const item: MarketplaceBrand = {
       key: brand.id,
       name,
       logoUrl: resolveBrandLogoUrl(brand.brandLogo),
       websiteUrl: null,
-    });
+    };
+    if (brand.orgType === "COMMUNITY") {
+      if (!communitySeen.has(brand.id)) communitySeen.set(brand.id, item);
+    } else if (!brandSeen.has(brand.id)) {
+      brandSeen.set(brand.id, item);
+    }
   }
-  return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
+  const byName = (a: MarketplaceBrand, b: MarketplaceBrand) =>
+    a.name.localeCompare(b.name);
+  return {
+    brands: [...brandSeen.values()].sort(byName),
+    communities: [...communitySeen.values()].sort(byName),
+  };
+}
+
+function selectPublicBrands(
+  allBrands: readonly MarketplaceBrand[],
+  featuredBrandIds: readonly string[],
+): MarketplaceBrand[] {
+  if (featuredBrandIds.length === 0) return [...allBrands];
+  return featuredBrandIds
+    .map((id) => allBrands.find((b) => b.key === id))
+    .filter((b): b is MarketplaceBrand => Boolean(b));
 }
 
 /**
@@ -483,22 +511,27 @@ interface LiveProfileData {
   displayVideos: MarketplaceVideo[];
   /** Recently-trending videos (window-bounded, views-desc, deduped, capped). */
   trendingVideos: MarketplaceVideo[];
-  /** Brands derived from the creator's campaign memberships. */
+  /** Real brands from open campaigns / memberships (orgType BRAND). */
   campaignBrands: MarketplaceBrand[];
+  /** Community orgs (orgType COMMUNITY). */
+  campaignCommunities: MarketplaceBrand[];
+  viewsSeries: { date: string; views: number }[];
 }
 
 async function buildLiveProfileData(
   creatorId: string,
   now: Date,
 ): Promise<LiveProfileData> {
-  const [accounts, statsRows, displayPosts, trendingPosts, campaignBrands] =
+  const [accounts, statsRows, displayPosts, trendingPosts, affiliations] =
     await Promise.all([
       loadAccounts(creatorId),
       loadStatsRows(creatorId),
       loadDisplayPosts(creatorId),
       loadTrendingPosts(creatorId, now),
-      loadCampaignBrands(creatorId),
+      loadCampaignAffiliations(creatorId),
     ]);
+  const campaignBrands = affiliations.brands;
+  const campaignCommunities = affiliations.communities;
 
   // ── Stats (exact — computed over the uncapped light pass, never the display
   //    cap, so totalViews + campaignViews + engagementRate + deduped
@@ -564,6 +597,8 @@ async function buildLiveProfileData(
     displayVideos: displayPosts.map(toVideo),
     trendingVideos,
     campaignBrands,
+    campaignCommunities,
+    viewsSeries: buildPublicViewsSeries(statsRows, now),
   };
 }
 
@@ -614,19 +649,32 @@ async function assemble(
     (b) => b.key,
     curation?.featuredBrandIds ?? [],
   );
-  const brands = mergeBrands(curatedBrands, live.campaignBrands);
+  const communityKeys = new Set(live.campaignCommunities.map((c) => c.key));
+  const communityNames = new Set(
+    live.campaignCommunities.map((c) => c.name.trim().toLowerCase()),
+  );
+  const mergedBrands = mergeBrands(curatedBrands, live.campaignBrands).filter(
+    (b) =>
+      !communityKeys.has(b.key) &&
+      !communityNames.has(b.name.trim().toLowerCase()),
+  );
+  const featuredBrandIds = curation?.featuredBrandIds ?? [];
+  const brands = selectPublicBrands(mergedBrands, featuredBrandIds);
+  const niches = (portfolio.form.niches ?? [])
+    .map((n) => n.trim())
+    .filter(Boolean);
 
   const profile: CreatorPublicProfile = {
     slug: portfolio.slug,
     displayName: portfolio.form.displayName || creatorName || portfolio.slug,
-    headline: portfolio.headline ?? portfolio.form.tagline ?? null,
-    bio: portfolio.form.bio ?? null,
-    location: portfolio.form.location ?? null,
+    headline: visibleText(portfolio.headline ?? portfolio.form.tagline ?? null),
+    bio: visibleText(portfolio.form.bio ?? null),
+    location: visibleText(portfolio.form.location ?? null),
     avatarUrl: resolveAvatarUrl(creatorImage),
     tags:
       portfolio.marketplaceTags.length > 0
         ? portfolio.marketplaceTags
-        : portfolio.form.niches,
+        : niches,
     totalViews: live.totalViews,
     campaignViews: live.campaignViews,
     engagementRate: live.engagementRate,
@@ -637,6 +685,10 @@ async function assemble(
     trendingVideos: live.trendingVideos,
     topAccounts: topAccounts.slice(0, TOP_VIDEOS),
     brands,
+    communities: live.campaignCommunities,
+    niches,
+    viewsSeries: live.viewsSeries,
+    publicEmail: visibleText(portfolio.form.contactEmail ?? null),
     generatedSiteUrl: generatedSiteUrl(portfolio),
     acceptsInquiries: true,
   };
@@ -644,7 +696,7 @@ async function assemble(
   const pool: CreatorProfileEditorData["pool"] = {
     videos: live.displayVideos,
     accounts: live.allAccounts,
-    brands: allBrands,
+    brands: live.campaignBrands,
   };
 
   return { profile, pool };
@@ -671,8 +723,8 @@ async function assembleDefault(
   return {
     slug,
     displayName: creatorName?.trim() || slug,
-    headline: about.headline?.trim() || null,
-    bio: about.bio?.trim() || null,
+    headline: visibleText(about.headline),
+    bio: visibleText(about.bio),
     location: null,
     avatarUrl: resolveAvatarUrl(creatorImage),
     tags: [],
@@ -688,6 +740,10 @@ async function assembleDefault(
     trendingVideos: live.trendingVideos,
     topAccounts: live.allAccounts.slice(0, TOP_VIDEOS),
     brands: live.campaignBrands,
+    communities: live.campaignCommunities,
+    niches: [],
+    viewsSeries: live.viewsSeries,
+    publicEmail: null,
     generatedSiteUrl: null,
     acceptsInquiries: false,
   };
@@ -907,6 +963,7 @@ function toSettings(
     bio: p.form.bio ?? null,
     tagline: p.form.tagline ?? null,
     niches: p.form.niches,
+    publicEmail: p.form.contactEmail ?? null,
     curation: {
       featuredPostIds: c?.featuredPostIds ?? [],
       featuredAccountIds: c?.featuredAccountIds ?? [],
@@ -992,10 +1049,12 @@ export async function getCreatorProfileEditorData(
         bio: user?.creatorBio ?? null,
         tagline: null,
         niches: [],
+        publicEmail: null,
         curation: { featuredPostIds: [], featuredAccountIds: [], featuredBrandIds: [] },
       },
       preview,
-      pool: { videos: [], accounts: [], brands: [] },
+      pool: { videos: [], accounts: [], brands: preview.brands },
+      suggestedNiches: await loadSuggestedNicheNames(),
     };
   }
 
@@ -1007,7 +1066,17 @@ export async function getCreatorProfileEditorData(
     settings: toSettings(assembled, hidden),
     preview: profile,
     pool,
+    suggestedNiches: await loadSuggestedNicheNames(),
   };
+}
+
+async function loadSuggestedNicheNames(): Promise<string[]> {
+  try {
+    const rows = await listNiches();
+    return rows.map((n) => n.name).filter(Boolean);
+  } catch {
+    return [];
+  }
 }
 
 // ─── Save ────────────────────────────────────────────────────────────────────
@@ -1026,7 +1095,18 @@ export const savePortfolioProfileSchema = z.object({
   displayName: z.string().trim().min(1, "Name is required").max(80),
   bio: z.string().trim().max(1200).nullable().default(null),
   tagline: z.string().trim().max(160).nullable().default(null),
-  niches: z.array(z.string().trim().min(1).max(48)).min(1).max(8),
+  niches: z.array(z.string().trim().min(1).max(48)).max(8).default([]),
+  publicEmail: z
+    .string()
+    .trim()
+    .max(254)
+    .nullable()
+    .optional()
+    .transform((v) => {
+      if (!v) return null;
+      return v;
+    })
+    .pipe(z.string().email().max(254).nullable()),
   curation: z
     .object({
       featuredPostIds: z.array(z.string().min(1).max(64)).max(12).default([]),
@@ -1108,6 +1188,7 @@ export async function savePortfolioProfile(
       bio: input.bio ?? undefined,
       tagline: input.tagline ?? undefined,
       niches: input.niches,
+      contactEmail: input.publicEmail ?? undefined,
       profileCuration: {
         featuredPostIds: input.curation.featuredPostIds,
         featuredAccountIds: input.curation.featuredAccountIds,

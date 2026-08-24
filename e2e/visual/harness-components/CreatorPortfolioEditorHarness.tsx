@@ -36,12 +36,6 @@ export function CreatorPortfolioEditorHarness() {
   return (
     <div className="min-h-screen bg-[var(--background)] px-4 py-8 sm:px-6">
       <div className="mx-auto w-full max-w-3xl">
-        <header className="mb-6">
-          <h1 className="text-heading-3 text-themed">Portfolio</h1>
-          <p className="mt-1.5 text-body-sm text-themed-muted">
-            Edit how brands see you, and copy your share link.
-          </p>
-        </header>
         <ProfileEditor />
       </div>
     </div>
