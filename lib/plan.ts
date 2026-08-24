@@ -5,7 +5,7 @@
  *
  * ORG-STAFF PARITY (#179): Editor/VA team seats are authorized by
  * `BrandTeamMember` rows (see lib/editor/session.ts, lib/va/session.ts) —
- * never by `User.plan === ULTRA`. Coaching accounts provisioned for staff
+ * never by creator plan tier. Coaching accounts provisioned for staff
  * (`User.isCoachingAccount`) stay on FREE with no trial gate; their org role
  * grants workspace access independently of creator plan tiers.
  */
@@ -24,9 +24,16 @@ import {
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { planForPriceId, stripe } from "@/lib/stripe";
-import { needsTrialDecision } from "@/lib/trial-gate";
+import {
+  countTrialPostsPublished,
+  isTrialFunded,
+  needsTrialDecision,
+  TRIAL_FREE_POSTS,
+  TRIAL_POSTS_SELECT,
+  type TrialCountedPost,
+} from "@/lib/trial-gate";
 
-export type Plan = "FREE" | "PRO" | "MAX" | "ULTRA" | "ADMIN";
+export type Plan = "FREE" | "PRO" | "MAX" | "ADMIN";
 
 /**
  * Sentinel `stripeSubscriptionId` written by the admin PATCH route when an
@@ -42,7 +49,7 @@ export const ADMIN_OVERRIDE_SUBSCRIPTION_ID = "admin-override";
  * Sentinel `stripeSubscriptionId` written when a dual-account creator opt-in
  * (POST /api/user/enable-creator) places a qualifying manager/owner staff or
  * org-owner row on the PERMANENT MAX plan (owner directive: staff who create a
- * creator account start on Max, forever — not a lapsing 7-day trial).
+ * creator account start on Max, forever — not a spendable free trial).
  *
  * It is handled EXACTLY like {@link ADMIN_OVERRIDE_SUBSCRIPTION_ID}: non-null so
  * `needsTrialDecision` (lib/trial-gate.ts) and `effectivePlan` treat the user as
@@ -80,28 +87,66 @@ export const PLAN_LIMITS = {
   FREE: MARKETED_PLAN_LIMITS.free,
   PRO: MARKETED_PLAN_LIMITS.pro,
   MAX: MARKETED_PLAN_LIMITS.max,
-  ULTRA: MARKETED_PLAN_LIMITS.ultra,
   ADMIN: ADMIN_LIMIT,
 } as const satisfies Record<Plan, PlanLimit>;
 
-/** Check whether a user's trial is still active. */
-function isTrialActive(trialEndsAt: Date | null): boolean {
-  if (!trialEndsAt) return false;
-  return trialEndsAt.getTime() > Date.now();
+/**
+ * Is this account's trial still running?
+ *
+ * ⚠️ NO CLOCK. This used to be `trialEndsAt.getTime() > Date.now()` — a pure
+ * date comparison, and the last place in `lib/plan.ts` where a DAY ended a
+ * trial. Owner ruling 2026-08-15: the trial is FIVE POSTED VIDEOS. So the two
+ * inputs are the MARKER (`trialEndsAt` set at all — see lib/trial-gate.ts) and
+ * the BUDGET (fewer than `TRIAL_FREE_POSTS` settled posts). See
+ * `TRIAL_COUNTED_POST_STATUSES` for what "posted" means; a FAILED publish is
+ * deliberately not one.
+ */
+function isTrialActive(user: EffectivePlanUser): boolean {
+  // ⚠️ A MADE DECISION ENDS THE TRIAL, AND THIS CHECK IS LOAD-BEARING NOW IN A
+  // WAY IT WAS NOT BEFORE. Under the old clock a decided user's trial also
+  // stopped on its own when the date passed. `trialEndsAt` is now a marker that
+  // never passes, so without this a creator who picked Free (or Pro) would be
+  // handed MAX forever — `POST /api/pricing/decision/free` leaves `trialEndsAt`
+  // set on purpose. Once the decision is made, the STORED plan is the truth.
+  if (user.trialDecisionMade) return false;
+  // Otherwise: marker set, no subscription, not ADMIN, budget left. That is
+  // exactly `isTrialFunded` — the same predicate, so the tier a trial grants
+  // and the money Ripple is spending on it can never disagree.
+  return isTrialFunded(user);
 }
 
 /**
  * The fields `effectivePlan` needs to resolve a user's REAL access tier. The
- * subscription + decision fields are required so a lapsed trial can't keep MAX
+ * subscription + decision fields are required so a spent trial can't keep MAX
  * (see effectivePlan). Always `select: EFFECTIVE_PLAN_SELECT` so no call site
  * silently omits one — an omitted `stripeSubscriptionId` would read as "no sub"
  * and could wrongly downgrade a PAYING user.
  */
 export interface EffectivePlanUser {
   plan: Plan;
+  /** MARKER that a trial exists. NEVER compared to `now`. See lib/trial-gate.ts. */
   trialEndsAt: Date | null;
   stripeSubscriptionId: string | null;
   trialDecisionMade: boolean;
+  /**
+   * The trial window's start. Optional so hand-built shapes (tests, the worker's
+   * inline plan re-check) stay valid; absent means "count the whole lifetime",
+   * which is what a fresh signup — the only cohort with a null marker — wants.
+   */
+  creatorTrialGrantedAt?: Date | null;
+  /**
+   * The at-most-five settled posts from {@link TRIAL_POSTS_SELECT}. Named for
+   * the Prisma relation so a row selected with `EFFECTIVE_PLAN_SELECT` is
+   * accepted verbatim — the ~30 call sites cast with `as EffectivePlanUser`,
+   * and a renamed field would have silently read as absent at every one.
+   *
+   * Optional so hand-built shapes stay valid; absent reads as "no posts yet",
+   * i.e. the trial has budget. That is the permissive direction on purpose —
+   * see the note on `TrialGateUser.trialPostsPublished`. `canCreatePost`
+   * re-reads the budget at the one place a sixth post is attempted, so a caller
+   * that omits this cannot hand out a free sixth video.
+   */
+  scheduledPosts?: readonly TrialCountedPost[] | null;
 }
 
 export const EFFECTIVE_PLAN_SELECT = {
@@ -109,30 +154,35 @@ export const EFFECTIVE_PLAN_SELECT = {
   trialEndsAt: true,
   stripeSubscriptionId: true,
   trialDecisionMade: true,
+  // The trial budget rides along INSIDE the plan select, because `effectivePlan`
+  // is pure + synchronous and is called from ~30 places; making the budget a
+  // second `await` would have been ~30 extra round trips. Bounded to 5 rows —
+  // see TRIAL_POSTS_SELECT for why five is exact and not an approximation.
+  creatorTrialGrantedAt: true,
+  scheduledPosts: TRIAL_POSTS_SELECT,
 } as const;
 
 export function effectivePlan(user: EffectivePlanUser): Plan {
-  // ADMIN + ULTRA are operator-granted tiers, never trial-downgraded — pass them
-  // through as-is (ULTRA is apply-approved, not a Stripe self-serve plan).
-  if (user.plan === "ADMIN" || user.plan === "ULTRA") return user.plan;
+  // ADMIN is an operator-granted tier, never trial-downgraded — pass it through.
+  if (user.plan === "ADMIN") return user.plan;
   // Registration sets plan="MAX" and it is NEVER auto-downgraded, so without
   // this an expired trial would fall through to `user.plan` (= "MAX") and keep
   // free MAX access everywhere (every gate keys off effectivePlan). A user who
-  // owes a trial decision (trial expired, not decided, no real paid sub) is
+  // owes a trial decision (five posts spent, not decided, no real paid sub) is
   // defaulted to FREE; paying restores MAX (Stripe `activatePro` writes the
-  // plan + sets trialDecisionMade). Active trials still resolve to MAX below.
+  // plan + sets trialDecisionMade). Trials with budget left resolve to MAX below.
   if (needsTrialDecision(user)) return "FREE";
-  return isTrialActive(user.trialEndsAt) ? "MAX" : user.plan;
+  return isTrialActive(user) ? "MAX" : user.plan;
 }
 
 /**
  * The tiers that unlock a marketed MAX-level feature. ADMIN counts as allowed
- * (unlimited operator tier); ULTRA is above MAX. Single source of truth for the
+ * (unlimited operator tier). Single source of truth for the
  * "MAX or better" membership test used by session-based (requireMaxUser) and
  * sessionless (e.g. the shared-feedback poster) gates alike, so the set can
  * never drift between call sites.
  */
-export const MAX_TIER_PLANS: readonly Plan[] = ["MAX", "ULTRA", "ADMIN"];
+export const MAX_TIER_PLANS: readonly Plan[] = ["MAX", "ADMIN"];
 
 /** True when an already-resolved effective plan may use a MAX-tier feature. */
 export function isMaxTierPlan(plan: Plan): boolean {
@@ -146,7 +196,7 @@ export function isMaxTierPlan(plan: Plan): boolean {
  * every tick) tests membership against the same list the creation-time route
  * guard uses, and the two can never drift out of sync.
  */
-export const PRO_TIER_PLANS: readonly Plan[] = ["PRO", "MAX", "ULTRA", "ADMIN"];
+export const PRO_TIER_PLANS: readonly Plan[] = ["PRO", "MAX", "ADMIN"];
 
 /** True when an already-resolved effective plan may use a Pro-tier feature. */
 export function isProTierPlan(plan: Plan): boolean {
@@ -216,6 +266,49 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
 }
 
 /**
+ * How many more posts this creator may create today, or `null` when the plan is
+ * uncapped (MAX-tier `postsPerDay` is `Infinity`).
+ *
+ * ⛳ THE SAME ARITHMETIC AS `canCreatePost`, EXPOSED AS A NUMBER RATHER THAN A
+ * VERDICT — never a second rule. `canCreatePost` answers "may I create ONE
+ * more?" and is enforced one row at a time; a BATCH has to be quoted against the
+ * remaining allowance BEFORE the first row is minted, or a creator with three
+ * left who submits ten succeeds three times and is refused seven, having already
+ * committed three posts they cannot undo in one press. See
+ * lib/planner/batch-handoff.ts.
+ *
+ * ⚠️ IT COUNTS WHAT `canCreatePost` COUNTS, WHICH IS ROWS WITH A VIDEO.
+ * `countPostsCreatedToday` filters `videoId: { not: null }`, so a clips-only
+ * planner row (a draft, or a batch group headed for an editor) costs ZERO here.
+ * That is the existing, documented rule — see `POST /api/posts/draft` — and this
+ * function deliberately does not invent a different one.
+ *
+ * An unknown user reads as 0 remaining, matching `canCreatePost`'s refusal.
+ */
+export async function remainingPostsToday(
+  userId: string,
+): Promise<number | null> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: EFFECTIVE_PLAN_SELECT,
+  });
+  if (!user) return 0;
+
+  // `?.` and the `Infinity` fallback are not paranoia about the Prisma enum;
+  // they are about WHAT THIS FUNCTION IS. It quotes a number, it does not
+  // enforce one: `canCreatePost` is still the gate every row passes through,
+  // and it is untouched. So an unreadable plan must read as "no quote to make"
+  // (null, i.e. uncapped) rather than throw inside a GET that is otherwise
+  // about an editor roster, or invent a refusal the real gate would not make.
+  const limit =
+    PLAN_LIMITS[effectivePlan(user as EffectivePlanUser)]?.postsPerDay ??
+    Infinity;
+  if (limit === Infinity) return null;
+
+  return Math.max(0, limit - (await countPostsCreatedToday(userId)));
+}
+
+/**
  * The minimal Prisma surface `canCreateCampaign` reads. Defaults to the shared
  * singleton; the open-campaign finish-commit passes the interactive-transaction
  * client (`tx`) so the cap count runs INSIDE the advisory-locked transaction —
@@ -250,7 +343,7 @@ export async function canCreateCampaign(
   if (campaignCount >= limit) {
     return {
       allowed: false,
-      reason: `Campaign limit reached (${formatLimit(limit)} max). Delete a campaign to create a new one.`,
+      reason: `UGC Deal limit reached (${formatLimit(limit)} max). Delete a UGC deal to create a new one.`,
     };
   }
 
@@ -398,10 +491,6 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
   const expectedPlan = user.plan;
 
   if (user.plan === "ADMIN") return { success: true };
-  // ULTRA mirrors the webhook policy: operator-granted, Stripe state never
-  // drives it. An Ultra creator holding a legacy real PRO/MAX sub must not be
-  // clobbered back by this sync (agent-flagged residual of the webhook fix).
-  if (user.plan === "ULTRA") return { success: true };
   // A FREE user with NO Stripe customer record has genuinely nothing to sync.
   // But a FREE user WITH a stripeCustomerId may have a real active subscription
   // we missed (dropped/delayed checkout webhook) — fall through to the active-sub
@@ -670,7 +759,7 @@ export async function requireMaxUser(): Promise<{
   userId: string | null;
   error: NextResponse | null;
 }> {
-  return requirePlanAccess(["MAX", "ULTRA", "ADMIN"], "Max");
+  return requirePlanAccess(["MAX", "ADMIN"], "Max");
 }
 
 async function redirectIfMissingAccess(allowedPlans: readonly Plan[]): Promise<void> {
@@ -702,11 +791,11 @@ async function redirectIfMissingAccess(allowedPlans: readonly Plan[]): Promise<v
 }
 
 export async function redirectIfNotPro(): Promise<void> {
-  await redirectIfMissingAccess(["PRO", "MAX", "ULTRA", "ADMIN"]);
+  await redirectIfMissingAccess(["PRO", "MAX", "ADMIN"]);
 }
 
 export async function redirectIfNotMax(): Promise<void> {
-  await redirectIfMissingAccess(["MAX", "ULTRA", "ADMIN"]);
+  await redirectIfMissingAccess(["MAX", "ADMIN"]);
 }
 
 /** Returns the user's current plan status — used by the frontend. */
@@ -714,37 +803,31 @@ export async function getPlanStatus(userId: string) {
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: {
-      plan: true,
+      ...EFFECTIVE_PLAN_SELECT,
       planExpiresAt: true,
-      trialEndsAt: true,
-      trialPostsUsed: true,
       trialCampaignsUsed: true,
-      trialDecisionMade: true,
-      stripeSubscriptionId: true,
     },
   });
   if (!user) return null;
 
   const now = Date.now();
-  const trialEndsAt = user.trialEndsAt ? user.trialEndsAt.getTime() : null;
-  const isTrialing = trialEndsAt !== null && trialEndsAt > now;
-  const trialExpired = trialEndsAt !== null && trialEndsAt <= now;
-  const daysLeft = isTrialing
-    ? Math.max(0, Math.ceil((trialEndsAt! - now) / (1000 * 60 * 60 * 24)))
-    : 0;
+  // ⚠️ NO CLOCK — owner ruling 2026-08-15. `trialEndsAt` is only the MARKER
+  // that this account HAS a trial; the trial ENDS on the post budget. What used
+  // to be "days remaining until trialEndsAt" is now "videos remaining out of
+  // TRIAL_FREE_POSTS", and `daysLeft` is GONE from this payload rather than
+  // shipped as a permanent zero for a surface to render.
+  const trialPostsUsed = countTrialPostsPublished(user);
+  const hasTrialMarker = user.trialEndsAt !== null;
+  // `isTrialFunded`, not a bare marker test: a PAYING subscriber with a stale
+  // marker must never light up the trial rail in the sidebar.
+  const isTrialing = isTrialFunded(user);
+  const trialExpired = hasTrialMarker && trialPostsUsed >= TRIAL_FREE_POSTS;
 
   const dbPlan = user.plan as Plan;
-  const plan = effectivePlan({
-    plan: dbPlan,
-    trialEndsAt: user.trialEndsAt,
-    stripeSubscriptionId: user.stripeSubscriptionId,
-    trialDecisionMade: user.trialDecisionMade,
-  });
+  const plan = effectivePlan(user as EffectivePlanUser);
   const isAdmin = plan === "ADMIN";
-  const isUltra = plan === "ULTRA";
-  // ULTRA sits above MAX, so it unlocks every Pro + Max gate.
-  const isPro = plan === "PRO" || plan === "MAX" || isUltra || isAdmin;
-  const isMax = plan === "MAX" || isUltra || isAdmin;
+  const isPro = plan === "PRO" || plan === "MAX" || isAdmin;
+  const isMax = plan === "MAX" || isAdmin;
   const trialUser = isTrialing && !user.stripeSubscriptionId;
   const limits = PLAN_LIMITS[plan];
   const postsToday = await countPostsCreatedToday(userId);
@@ -775,15 +858,10 @@ export async function getPlanStatus(userId: string) {
   const needsReconcile =
     campaignLimit !== Infinity && campaignCount > campaignLimit;
 
-  const needsDecision = needsTrialDecision(
-    {
-      plan: user.plan,
-      stripeSubscriptionId: user.stripeSubscriptionId,
-      trialEndsAt: user.trialEndsAt,
-      trialDecisionMade: user.trialDecisionMade,
-    },
-    new Date(now),
-  );
+  // Pass the whole row: it was selected with EFFECTIVE_PLAN_SELECT, so it
+  // carries the post budget and the gate derives it. Rebuilding a literal here
+  // is what would silently drop it.
+  const needsDecision = needsTrialDecision(user, new Date(now));
 
   return {
     plan,
@@ -791,7 +869,6 @@ export async function getPlanStatus(userId: string) {
     planExpiresAt: user.planExpiresAt,
     isPro,
     isMax,
-    isUltra,
     isAdmin,
     trialUser,
     trialDecisionMade: user.trialDecisionMade,
@@ -803,9 +880,12 @@ export async function getPlanStatus(userId: string) {
     trial: {
       isTrialing,
       trialExpired: !isPro && trialExpired,
-      daysLeft,
       trialEndsAt: user.trialEndsAt,
-      postsUsed: user.trialPostsUsed,
+      // The trial's own budget — settled posts out of TRIAL_FREE_POSTS. NOT the
+      // daily post cap below, and NOT the dead `User.trialPostsUsed` column.
+      trialPostsUsed,
+      trialPostsLimit: TRIAL_FREE_POSTS,
+      postsUsed: trialPostsUsed,
       postsLimit: limits.postsPerDay,
       campaignsUsed: user.trialCampaignsUsed,
       campaignsLimit: limits.campaigns,
@@ -854,16 +934,6 @@ export function impersonationViewPlanStatus() {
     planExpiresAt: null,
     isPro: true,
     isMax: true,
-    // A leader "viewing as" a creator is never an Ultra creator themselves —
-    // the view is read-only (middleware blocks non-GET), so failing closed to
-    // the non-Ultra rendering path (e.g. hiding the Drive READY-folder field)
-    // is correct. Explicit `false` rather than omitted: an absent field here
-    // reads as `undefined`, which happens to coerce the same way today, but a
-    // future strict consumer (`data.isUltra === true` instead of truthy-check)
-    // would silently misbehave on an omitted key. See isUltraCreator()
-    // (lib/drive/va-working-hours.ts) for the source-of-truth comparison this
-    // mirrors (`plan === "ULTRA"`).
-    isUltra: false,
     isAdmin: false,
     // Not a real trial — a leader viewing-as is not on a creator trial. Leaving
     // these false avoids the Sidebar rendering trial countdown CTAs over the
@@ -881,8 +951,9 @@ export function impersonationViewPlanStatus() {
     trial: {
       isTrialing: false,
       trialExpired: false,
-      daysLeft: 0,
       trialEndsAt: null,
+      trialPostsUsed: 0,
+      trialPostsLimit: TRIAL_FREE_POSTS,
       postsUsed: 0,
       postsLimit: limits.postsPerDay,
       campaignsUsed: 0,

@@ -146,7 +146,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error:
-          "Posts without a campaign can't be grouped. Assign the account to a campaign first.",
+          "Posts without a UGC deal can't be grouped. Assign the account to a UGC deal first.",
       },
       { status: 409 }
     );
@@ -155,7 +155,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error:
-          "All posts must belong to the same campaign: a unified video can only hold posts from one campaign.",
+          "All posts must belong to the same UGC deal: a unified video can only hold posts from one UGC deal.",
       },
       { status: 409 }
     );

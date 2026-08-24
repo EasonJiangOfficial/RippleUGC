@@ -162,6 +162,20 @@ beforeEach(() => {
   mocks.prisma.unifiedVideo.count.mockResolvedValue(0);
 });
 
+
+/**
+ * The earnings lane is no longer the only `platformPost.findMany`: the
+ * ungrouped unique-video lane became one too, because a `count()` reads one
+ * post synced under two providers as two videos
+ * (lib/platform-post-identity.ts). Select by SELECT shape, never by position.
+ */
+function earningsLaneCall() {
+  return mocks.prisma.platformPost.findMany.mock.calls.find(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (c: any) => c[0]?.select?.excludeFromEarnings,
+  )![0];
+}
+
 describe("GET /api/dashboard — snapshot earnings survive campaign config changes", () => {
   it("keeps a snapshot-bearing post's earnings when the campaign deal was zeroed out AND archived", async () => {
     mocks.prisma.platformPost.findMany.mockResolvedValue([snapshotPost()]);
@@ -258,7 +272,7 @@ describe("GET /api/dashboard — earnings exclusion is composed, never pre-filte
   it("does NOT filter excludeFromEarnings / markedIrrelevantAt in the earnings query", async () => {
     await GET(req());
 
-    const where = mocks.prisma.platformPost.findMany.mock.calls[0][0].where;
+    const where = earningsLaneCall().where;
     // Filtering here is what forked the two surfaces. Composition happens in
     // lib/dashboard-earnings.ts, over the whole group.
     expect(where).not.toHaveProperty("excludeFromEarnings");
@@ -268,7 +282,7 @@ describe("GET /api/dashboard — earnings exclusion is composed, never pre-filte
   it("SELECTS markedIrrelevantAt, so the composition can see it", async () => {
     await GET(req());
 
-    const select = mocks.prisma.platformPost.findMany.mock.calls[0][0].select;
+    const select = earningsLaneCall().select;
     expect(select.markedIrrelevantAt).toBe(true);
     expect(select.excludeFromEarnings).toBe(true);
   });

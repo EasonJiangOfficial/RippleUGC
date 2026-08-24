@@ -24,6 +24,8 @@ import {
   selfHealingThumbUrl,
   loadedTerminalThumbPixel,
 } from "@/lib/inspiration/thumbnail-proxy";
+import { formatHandle } from "@/lib/platform-display";
+import { formatViewCount } from "@/lib/format-views";
 
 const TikTokIcon = ({ className }: { className?: string }) => (
   <svg className={className} viewBox="0 0 448 512" fill="currentColor">
@@ -229,7 +231,7 @@ export default function VideoDetailPage() {
           <div className="grid grid-cols-3 gap-3">
             <Card className="p-4 text-center">
               <Eye className="w-5 h-5 mx-auto mb-1.5 text-blue-500" />
-              <p className="text-2xl font-bold text-themed">{fmtCount(video.totalViews)}</p>
+              <p className="text-2xl font-bold text-themed">{formatViewCount(video.totalViews)}</p>
               <p className="text-xs text-themed-dim mt-0.5">Views</p>
             </Card>
             <Card className="p-4 text-center">
@@ -309,7 +311,7 @@ export default function VideoDetailPage() {
                     />
                   </div>
                   <div>
-                    <p className="text-sm font-medium text-themed">@{post.username}</p>
+                    <p className="text-sm font-medium text-themed">{formatHandle(post.username)}</p>
                     <p className="text-[10px] text-themed-dim capitalize">
                       {post.platform.toLowerCase()}
                     </p>
@@ -320,7 +322,7 @@ export default function VideoDetailPage() {
                 <div className="flex items-center gap-5 ml-auto">
                   <div className="flex items-center gap-1 text-sm text-themed-muted">
                     <Eye className="w-3.5 h-3.5 text-blue-500" />
-                    <span>{fmtCount(post.viewCount)}</span>
+                    <span>{formatViewCount(post.viewCount)}</span>
                   </div>
                   <div className="flex items-center gap-1 text-sm text-themed-muted">
                     <Heart className="w-3.5 h-3.5 text-blue-400" />

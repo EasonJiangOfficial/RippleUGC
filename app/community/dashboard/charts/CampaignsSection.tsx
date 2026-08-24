@@ -103,12 +103,12 @@ export function CampaignsSection({
 
   return (
     <section className="space-y-5">
-      <SectionHeading eyebrow="Campaigns" title="Program performance" />
+      <SectionHeading eyebrow="UGC Deals" title="Program performance" />
 
       {/* (9) Per-campaign performance — lead chart, horizontal bars by views. */}
       <ChartCard
-        title="Campaign performance"
-        subtitle="Views per campaign across all members (top 8)"
+        title="UGC Deal performance"
+        subtitle="Views per UGC deal across all members (top 8)"
         icon={Megaphone}
         accent="var(--chart-1)"
         height={Math.max(220, perfData.length * 44 + 24)}
@@ -117,8 +117,8 @@ export function CampaignsSection({
         {perfData.length === 0 ? (
           <ChartEmpty
             icon={Megaphone}
-            message="No campaign activity yet"
-            hint="Posts published into a campaign roll up here."
+            message="No UGC deal activity yet"
+            hint="Posts published into a UGC deal roll up here."
           />
         ) : (
           <ResponsiveContainer width="100%" height="100%">
@@ -181,7 +181,7 @@ export function CampaignsSection({
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* (10) Creators per campaign. */}
         <ChartCard
-          title="Creators per campaign"
+          title="Creators per UGC deal"
           subtitle="Distinct creators placed in each"
           icon={Users}
           accent="var(--chart-views)"
@@ -189,7 +189,11 @@ export function CampaignsSection({
           delay={0.1}
         >
           {creatorItems.length === 0 ? (
-            <ChartEmpty icon={Users} message="No campaigns yet" />
+            <ChartEmpty
+              icon={Users}
+              message="No UGC deals yet"
+              hint="Create a UGC deal and place creators in it, and the headcount per UGC deal shows up here."
+            />
           ) : (
             <RankedBarList items={creatorItems} limit={7} />
           )}
@@ -197,7 +201,7 @@ export function CampaignsSection({
 
         {/* (12) Campaign leaderboard. */}
         <ChartCard
-          title="Campaign leaderboard"
+          title="UGC Deal leaderboard"
           subtitle="Ranked, re-sortable"
           icon={Trophy}
           accent="var(--chart-5)"
@@ -205,7 +209,11 @@ export function CampaignsSection({
           delay={0.15}
         >
           {leaderboard.length === 0 ? (
-            <ChartEmpty icon={Trophy} message="No ranked campaigns yet" />
+            <ChartEmpty
+              icon={Trophy}
+              message="No ranked UGC deals yet"
+              hint="A UGC deal joins this ranking once its creators have published and those posts have views."
+            />
           ) : (
             <CampaignLeaderboard entries={leaderboard} />
           )}
@@ -261,7 +269,7 @@ function CampaignLeaderboard({ entries }: CampaignLeaderboardProps) {
               <span
                 className={`nums inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-xs font-bold ${
                   isPodium
-                    ? "bg-[color-mix(in_srgb,var(--chart-5)_16%,transparent)] text-amber-600 dark:text-amber-400"
+                    ? "bg-[color-mix(in_srgb,var(--chart-5)_16%,transparent)] text-[var(--color-warning)]"
                     : "bg-[var(--surface-secondary)] text-themed-dim"
                 }`}
               >
@@ -353,11 +361,11 @@ function BrandCampaignSection({ data }: BrandCampaignSectionProps) {
 
   return (
     <section className="space-y-5">
-      <SectionHeading eyebrow="Campaign" title="Your campaign" />
+      <SectionHeading eyebrow="UGC Deal" title="Your UGC deal" />
 
       {/* Reframed (9): THIS campaign's views by creator — lead chart. */}
       <ChartCard
-        title="Campaign performance"
+        title="UGC Deal performance"
         subtitle={perfSubtitle}
         icon={Megaphone}
         accent="var(--chart-1)"
@@ -367,7 +375,7 @@ function BrandCampaignSection({ data }: BrandCampaignSectionProps) {
         {perfData.length === 0 ? (
           <ChartEmpty
             icon={Megaphone}
-            message="No campaign activity yet"
+            message="No UGC deal activity yet"
             hint="Your creators' posts roll up here as their content syncs."
           />
         ) : (
@@ -428,14 +436,18 @@ function BrandCampaignSection({ data }: BrandCampaignSectionProps) {
         {/* Reframed (10): "Your creators" — ranked by views. */}
         <ChartCard
           title="Your creators"
-          subtitle="Creators on this campaign, by views"
+          subtitle="Creators on this UGC deal, by views"
           icon={Users}
           accent="var(--chart-views)"
           height={260}
           delay={0.1}
         >
           {creatorItems.length === 0 ? (
-            <ChartEmpty icon={Users} message="No creators yet" />
+            <ChartEmpty
+              icon={Users}
+              message="No creators yet"
+              hint="Place a creator on the UGC deal and their views roll up here."
+            />
           ) : (
             <RankedBarList items={creatorItems} limit={7} />
           )}
@@ -445,14 +457,18 @@ function BrandCampaignSection({ data }: BrandCampaignSectionProps) {
             cell that used to render as an empty gap (owner report). */}
         <ChartCard
           title="Top earners"
-          subtitle="Creators on this campaign, by accrued earnings"
+          subtitle="Creators on this UGC deal, by accrued earnings"
           icon={DollarSign}
           accent="var(--chart-earnings)"
           height={260}
           delay={0.15}
         >
           {earnerItems.length === 0 ? (
-            <ChartEmpty icon={DollarSign} message="No earnings accrued yet" />
+            <ChartEmpty
+              icon={DollarSign}
+              message="No earnings accrued yet"
+              hint="Nobody on this UGC deal has earned yet. This fills in once creators publish and the UGC deal has a pay rate set."
+            />
           ) : (
             <RankedBarList items={earnerItems} limit={7} />
           )}

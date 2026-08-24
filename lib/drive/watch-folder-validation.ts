@@ -74,7 +74,7 @@ export function isRecordNotFoundError(err: unknown): boolean {
 }
 
 /**
- * Save-time verification for the ULTRA rawFolderId/readyFolderId ids (#712 LOW).
+ * Save-time verification for the rawFolderId/readyFolderId ids (#712 LOW).
  *
  * A typo'd id used to persist silently and only fail much later at poll time in
  * the worker. Here we resolve each provided id against Drive metadata and reject
@@ -107,7 +107,7 @@ export async function verifyDriveFolders(
     return {
       ok: true,
       warning:
-        "Drive folder ids were saved WITHOUT verification: Google Drive is not connected for this campaign yet.",
+        "Drive folder ids were saved WITHOUT verification: Google Drive is not connected for this UGC deal yet.",
       verified: false,
     };
   }

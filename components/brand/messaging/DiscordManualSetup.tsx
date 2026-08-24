@@ -234,7 +234,7 @@ export function DiscordManualSetup({
                 data-testid="discord-disconnect-confirm"
                 onClick={() => void handleDisconnect()}
                 disabled={disconnecting}
-                className="font-medium text-red-500 dark:text-red-400 hover:underline disabled:opacity-50"
+                className="font-medium text-[var(--color-danger)] hover:underline disabled:opacity-50"
               >
                 {disconnecting ? "Disconnecting…" : "Yes, disconnect"}
               </button>
@@ -259,7 +259,7 @@ export function DiscordManualSetup({
                 setConfirmingDisconnect(true);
                 setDisconnectError(null);
               }}
-              className="inline-flex items-center gap-1 text-xs font-medium text-red-500 dark:text-red-400 hover:underline transition-colors"
+              className="inline-flex items-center gap-1 text-xs font-medium text-[var(--color-danger)] hover:underline transition-colors"
             >
               Disconnect
             </button>
@@ -269,7 +269,7 @@ export function DiscordManualSetup({
       {disconnectError && (
         <p
           data-testid="discord-disconnect-error"
-          className="mt-1.5 text-xs text-red-500 dark:text-red-400"
+          className="mt-1.5 text-xs text-[var(--color-danger)]"
         >
           {disconnectError}
         </p>
@@ -362,7 +362,7 @@ export function DiscordManualSetup({
           {inlineError && (
             <p
               data-testid="discord-manual-error"
-              className="text-xs text-red-500 dark:text-red-400"
+              className="text-xs text-[var(--color-danger)]"
             >
               {inlineError.message}{" "}
               {inlineError.inviteUrl && (

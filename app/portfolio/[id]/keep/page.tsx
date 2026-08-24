@@ -12,16 +12,19 @@
  *      proceed (mirrors the resend-link enumeration-safe pattern: the
  *      backend always responds the same way for unknown emails).
  *   3. The form POSTs to `/api/portfolio/[id]/keep`, which verifies the
- *      email matches the portfolio, creates a fresh MANAGE magic-link,
- *      starts a Stripe Checkout session, and returns the Stripe URL.
- *   4. The client redirects to Stripe.
+ *      email matches the portfolio, makes the portfolio permanent for free,
+ *      and returns a fresh MANAGE status URL.
+ *   4. The client lands on its own status page.
+ *
+ * The portfolio is included free on every plan since 2026-08-08, so there is
+ * no payment step here at all.
  *
  * Status branches:
  *   - DELETED / missing  → friendly 404-style "not available" copy.
- *   - PAID               → "already paid" copy, links to a fresh
+ *   - PAID               → "already yours" copy, links to a fresh
  *                          status-link request via /portfolio-maker/check-email.
  *   - LIVE_TRIAL /        → the email confirmation form.
- *     TAKEN_DOWN /         (TAKEN_DOWN also restores the site on payment.)
+ *     TAKEN_DOWN /         (TAKEN_DOWN also restores the site.)
  *     GENERATING /
  *     PENDING /
  *     GENERATION_FAILED
@@ -60,7 +63,7 @@ export default async function KeepLivePage({ params }: PageProps) {
     return <AlreadyPaidShell slug={portfolio.slug} />;
   }
 
-  // LIVE_TRIAL and TAKEN_DOWN are the payable statuses. PENDING,
+  // LIVE_TRIAL and TAKEN_DOWN are the keepable statuses. PENDING,
   // GENERATING, and GENERATION_FAILED still render the same form because
   // the creator may have followed an emailed link before the status
   // settled — the form's POST returns a 409 with friendly copy when the
@@ -69,13 +72,13 @@ export default async function KeepLivePage({ params }: PageProps) {
   // dead-end here while their portfolio finishes building.
   return (
     <Shell>
-      <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--color-primary)]/10 text-[var(--color-primary)]">
+      <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]">
         <Mail className="h-7 w-7" />
       </div>
       <h1 className="mt-6 text-2xl font-bold">Keep your portfolio live</h1>
       <p className="mt-2 text-sm text-[var(--glass-text-muted)]">
-        Confirm the email this portfolio was created with to continue to
-        secure Stripe checkout. A single $50 payment, no subscription.
+        Confirm the email this portfolio was created with and it is yours to
+        keep. Your portfolio is included on your plan, so it costs nothing.
       </p>
       <div className="mt-8 w-full">
         <Suspense fallback={null}>
@@ -130,12 +133,12 @@ function NotFoundShell() {
 function AlreadyPaidShell({ slug }: { slug: string }) {
   return (
     <Shell>
-      <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--color-success)]/10 text-[var(--color-success)]">
+      <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] text-[var(--color-success)]">
         <CheckCircle2 className="h-7 w-7" />
       </div>
-      <h1 className="mt-6 text-2xl font-bold">You&apos;re already paid up</h1>
+      <h1 className="mt-6 text-2xl font-bold">This one is already yours</h1>
       <p className="mt-2 text-sm text-[var(--glass-text-muted)]">
-        Your portfolio is permanently online, no further payment needed.
+        Your portfolio is permanently online, at no cost.
       </p>
       <Link
         href={`https://${slug}.rippleugc.com`}

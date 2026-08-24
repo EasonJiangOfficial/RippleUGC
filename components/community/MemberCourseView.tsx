@@ -152,7 +152,7 @@ export function MemberCourseView({
       <div className="flex min-h-[30vh] items-center justify-center">
         <Loader2
           className="h-6 w-6 animate-spin text-themed-dim"
-          aria-label={isRecordedCalls ? "Loading recorded calls" : "Loading course"}
+          aria-label={isRecordedCalls ? "Loading group calls" : "Loading course"}
         />
       </div>
     );
@@ -160,7 +160,7 @@ export function MemberCourseView({
   if (courses.length === 0 || allLessons.length === 0) {
     return (
       <p className="text-sm text-themed-muted">
-        {isRecordedCalls ? "No recorded calls yet." : "No course content yet."}
+        {isRecordedCalls ? "No group calls yet." : "No course content yet."}
       </p>
     );
   }
@@ -240,7 +240,7 @@ function LessonRow({
       onClick={onSelect}
       className={`flex w-full items-start gap-3 rounded-xl p-2 text-left transition ${
         active
-          ? "surface-secondary ring-1 ring-[var(--color-primary)]/50"
+          ? "surface-secondary ring-1 ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
           : "hover:surface-secondary"
       }`}
     >

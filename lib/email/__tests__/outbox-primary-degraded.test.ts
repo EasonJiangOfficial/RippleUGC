@@ -49,18 +49,20 @@ const { recordAlertMock } = vi.hoisted(() => ({
   recordAlertMock: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: recordAlertMock,
-  computeFingerprint: (
-    source: string,
-    code: string,
-    entityType?: string | null,
-    entityId?: string | null,
-  ) =>
-    entityType && entityId
-      ? `${source}:${code}:${entityType}:${entityId}`
-      : `${source}:${code}`,
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: recordAlertMock,
+    computeFingerprint: (
+      source: string,
+      code: string,
+      entityType?: string | null,
+      entityId?: string | null,
+    ) =>
+      entityType && entityId
+        ? `${source}:${code}:${entityType}:${entityId}`
+        : `${source}:${code}`,
+  }),
+);
 
 function makeStubProvider(
   name: "resend" | "ses",

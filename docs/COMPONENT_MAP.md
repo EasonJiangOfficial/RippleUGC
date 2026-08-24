@@ -34,7 +34,7 @@ Sides covered: **Creator, Brand, Editor, VA, Community, Admin, Auth/Onboarding, 
 
 | Route (file) | Renders (path — classification) |
 |---|---|
-| `/dashboard` (`app/dashboard/page.tsx`) | GlassCard/Button/Spinner/Confetti/PlatformIcon `components/ui/*` `[shared]`; ConsistencyHeatmap, ExpiredTokenBanner, CampaignViewsChart (dynamic ssr:false) `components/dashboard/*` `[creator-only]`; PostCard `components/posts/PostCard.tsx` `[shared]` (also campaigns/[id], ManualMatchPanel); CreatorWorkspaceHub `components/creator/CreatorWorkspaceHub.tsx` `[creator-only]`; hook `useCreatorOnboardingRoadmap` → CreatorOnboardingRoadmapCard |
+| `/dashboard` (`app/dashboard/page.tsx`) | GlassCard/Button/Spinner/Confetti/PlatformIcon `components/ui/*` `[shared]`; ConsistencyHeatmap, CampaignViewsChart (dynamic ssr:false) `components/dashboard/*` `[creator-only]`; PostCard `components/posts/PostCard.tsx` `[shared]` (also campaigns/[id], ManualMatchPanel); CreatorWorkspaceHub `components/creator/CreatorWorkspaceHub.tsx` `[creator-only]`; hook `useCreatorOnboardingRoadmap` → CreatorOnboardingRoadmapCard |
 | `/dashboard/inbox` | InboxClient `components/marketplace/InboxClient.tsx` `[creator-only]` |
 | `/dashboard/portfolio` | **NO design-system components** — raw lucide + hand-rolled markup. See §3E. |
 | `/dashboard/profile` | ProfileEditor `components/marketplace/ProfileEditor.tsx` `[creator-only]` |
@@ -376,7 +376,7 @@ inline `WorkTile` grid at `CreatorTopVideosGrid` too.
 | consistency/streak heatmap | `ConsistencyHeatmap` (creator-only) | – (brand-detail has `CreatorCadenceSection`) | – | – | – | **reverse gap** (creator-only) |
 | Instagram per-account insights | `InstagramInsightsWidget` (creator-only) | – | – | – | – | **reverse gap** (creator-only) |
 | views-by-platform split | inline IG/TikTok/YT bars (page.tsx:757) | inside DashboardCharts | inside DashboardCharts | – | – | creator has it |
-| alerts / notification strip | `ExpiredTokenBanner` (token only) | `AlertNotificationStrip` (trend alerts) | `AlertNotificationStrip` (shared) | – | – | N/A (trend alerts are an org product) |
+| alerts / notification strip | `ReconnectAccountsBanner` (shell-wide, dead connections) | `AlertNotificationStrip` (trend alerts) | `AlertNotificationStrip` (shared) | – | – | N/A (trend alerts are an org product) |
 | roadmap / course progress | `CreatorWorkspaceHub` + `CreatorOnboardingRoadmapCard` | – | `CommunityRoadmapOverview` (leader aggregate) | – | – | creator well-covered (self-view); community view is aggregate |
 | goals / todos | `CreatorWorkspaceHub` (uses shared community/* cards) | – | (on /community/creators/[id]) | – | – | creator well-covered |
 | profile completeness / onboarding | `useCreatorOnboardingRoadmap` focus-mode | – | – | – | – | creator-only |

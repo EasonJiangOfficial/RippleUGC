@@ -71,10 +71,12 @@ vi.mock("@/lib/queue", () => ({
   enqueueRetryTarget: vi.fn(async () => {}),
 }));
 
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: vi.fn(async () => {}),
-  resolveAlert: vi.fn(async () => {}),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: vi.fn(async () => {}),
+    resolveAlert: vi.fn(async () => {}),
+  }),
+);
 vi.mock("@/lib/storage", () => ({ getPublicUrl: (p: string) => `https://cdn/${p}` }));
 vi.mock("@/lib/publish-guard", () => ({
   verifyTargetCampaignIntact: async () => ({ intact: true }),
@@ -360,8 +362,12 @@ describe("API refusals (source pins)", () => {
 
 describe("banner wiring (source pin)", () => {
   it("is mounted from the app shell with a server-read value", () => {
-    expect(src("app", "layout.tsx")).toContain(
-      "<AppLayout postingPaused={isPostingPaused()}>",
+    // Whitespace-collapsed so the pin survives Prettier/multi-line
+    // formatting of the <AppLayout> tag. The FACT being pinned is unchanged:
+    // the shell is mounted with postingPaused threaded straight from the
+    // server-read isPostingPaused().
+    expect(src("app", "layout.tsx").replace(/\s+/g, " ")).toContain(
+      "postingPaused={isPostingPaused()}",
     );
     const layout = src("components", "layout", "AppLayout.tsx");
     expect(layout).toContain("<PostingPausedBanner paused={postingPaused} />");

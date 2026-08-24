@@ -8,8 +8,7 @@
  * hours" toggle. Any advanced fields an admin set (breaks, pre/post scroll) are
  * PRESERVED verbatim on save — this editor never silently drops them.
  *
- * The heavy shift math + capacity report live on the admin surface
- * (AdminVaShiftCard); a brand manager only sets their VA's working window.
+ * A brand manager only sets their VA's working window here.
  */
 import { useCallback, useEffect, useState } from "react";
 import { Clock, ChevronDown, ChevronUp } from "lucide-react";
@@ -173,7 +172,7 @@ export function VaShiftEditor({
   const tzOptions = timezoneOptions();
 
   return (
-    <div className="rounded-lg border border-[var(--glass-border)] bg-[var(--surface-secondary)]/40">
+    <div className="rounded-lg border border-[var(--glass-border)] bg-[var(--surface-secondary)]">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
@@ -202,13 +201,13 @@ export function VaShiftEditor({
               {err && (
                 <p
                   role="alert"
-                  className="rounded-lg border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/5 px-2.5 py-1.5 text-xs text-[var(--color-danger)]"
+                  className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-2.5 py-1.5 text-xs text-[var(--color-danger)]"
                 >
                   {err}
                 </p>
               )}
               {msg && (
-                <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs text-emerald-600 dark:text-emerald-300">
+                <p className="rounded-lg border border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] px-2.5 py-1.5 text-xs text-[var(--color-success)]">
                   {msg}
                 </p>
               )}
@@ -277,7 +276,7 @@ export function VaShiftEditor({
                 type="button"
                 disabled={saving}
                 onClick={() => void save()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition-opacity hover:opacity-90 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-md bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition-opacity hover:bg-[var(--color-primary-hover)] disabled:opacity-50"
               >
                 <Clock className="h-3.5 w-3.5" />
                 {saving ? "Saving…" : "Save shift"}

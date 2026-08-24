@@ -16,7 +16,7 @@ import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 export async function GET(req: NextRequest) {
-  const { orgId, userId, error } = await requireOrgLeader();
+  const { orgId, userId, error } = await requireOrgLeader({ allowStaff: true });
   if (error) return error;
   const kind = parseCourseKind(new URL(req.url).searchParams.get("kind"));
   // The nav key FOLLOWS THE KIND. Recorded calls is a Course twin with its own
@@ -35,7 +35,7 @@ const createSchema = z.object({
 });
 
 async function postHandler(req: NextRequest) {
-  const { orgId, userId, error } = await requireOrgLeader();
+  const { orgId, userId, error } = await requireOrgLeader({ allowStaff: true });
   if (error) return error;
   const body = await req.json().catch(() => null);
   const parsed = createSchema.safeParse(body);

@@ -208,7 +208,7 @@ export async function PATCH(
     select: { id: true, name: true, userId: true, brandId: true },
   });
   if (!campaign) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
   // Dual-account F1 (task #75 D5): repointing the watch folders on an org-root
@@ -216,7 +216,7 @@ export async function PATCH(
   // (self-payment) into it. An editor/admin must never do that either — return
   // the SAME uniform 404 as the ownership miss (no cross-creator oracle).
   if (isOrgRootBrandCampaign(campaign)) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
   const existing = await prisma.driveWatchFolder.findUnique({
@@ -224,7 +224,7 @@ export async function PATCH(
   });
   if (!existing) {
     return NextResponse.json(
-      { error: "No Drive watch folder configured for this campaign" },
+      { error: "No Drive watch folder configured for this UGC deal" },
       { status: 404 },
     );
   }

@@ -270,11 +270,14 @@ describe("scope (iii): reconcile removes over-synced rows, preserves manual rows
 
     const result = await reconcileGroupInspiration("master-1");
 
-    expect(result.syncsRun).toBe(2);
+    // The master is part of its own group now, so admin-1 is a third member
+    // creator and master-1 is a link RECIPIENT: it gets uma_ig too.
+    expect(result.syncsRun).toBe(3);
     expect(result.sourcesRemoved).toBe(1);
-    expect(result.sourcesAdded).toBe(1); // uma_ig → g2
+    expect(result.sourcesAdded).toBe(2); // uma_ig → g2 and → master-1
     expect(linkUsernames(store, "g1")).toEqual([]);
     expect(linkUsernames(store, "g2")).toEqual(["uma_ig"]);
+    expect(linkUsernames(store, "master-1")).toEqual(["uma_ig"]);
   });
 });
 

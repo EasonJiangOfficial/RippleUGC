@@ -207,10 +207,14 @@ describe.each(BRANCHES)("denied post — %s", (_label, withTargets) => {
     render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
 
     const panel = await screen.findByTestId("review-outcome-feedback");
-    // The owner asked for "yellow or something"; amber-500 is this app's
-    // existing warning tone (the self-held banner uses the same border).
-    expect(panel.className).toContain("amber-500");
-    expect(panel.className).not.toContain("red-500");
+    // The owner asked for "yellow or something". That tone is now
+    // --color-warning rather than Tailwind's amber-500 (Ripple x Linear
+    // redesign, docs/design/RIPPLE-LINEAR-SPEC.md) — same tone, one value per
+    // theme instead of a hue the theme cannot reach. The negative assertion is
+    // the load-bearing half and is unchanged in meaning: a denial's feedback
+    // must never be painted in the DANGER tone.
+    expect(panel.className).toContain("var(--color-warning)");
+    expect(panel.className).not.toContain("var(--color-danger)");
   });
 
   it("says so explicitly when a denial carried NO feedback", async () => {

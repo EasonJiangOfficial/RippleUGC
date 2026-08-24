@@ -48,6 +48,9 @@ import {
   RefreshCw,
 } from "lucide-react";
 import type { ComponentType } from "react";
+import { MeaningIcon } from "@/components/ui/MeaningIcon";
+import { CustomRangePicker } from "@/components/dashboard/RangeControls";
+import type { IconMeaning } from "@/lib/design/icon-meaning";
 import {
   TikTokIcon,
   InstagramIcon,
@@ -55,7 +58,6 @@ import {
   FacebookIcon,
 } from "@/components/ui/PlatformIcon";
 import {
-  ACCENT,
   DeltaPill,
   fmtCompact,
   fmtCurrency,
@@ -185,7 +187,7 @@ function RangeSelector({
   }, [menuOpen]);
 
   const tabCls = (active: boolean) =>
-    `rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+    `rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] ${
       active
         ? "bg-[var(--surface)] text-themed shadow-sm"
         : "text-themed-muted hover:text-themed"
@@ -263,7 +265,7 @@ function RangeSelector({
                     )}
                   </span>
                   {c.status === "OPEN" && (
-                    <span className="shrink-0 rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                    <span className="shrink-0 rounded-full bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--color-success)]">
                       Current
                     </span>
                   )}
@@ -283,54 +285,6 @@ function RangeSelector({
       >
         Custom
       </button>
-    </div>
-  );
-}
-
-interface CustomRangePickerProps {
-  start: string;
-  end: string;
-  onStart: (v: string) => void;
-  onEnd: (v: string) => void;
-  disabled?: boolean;
-}
-
-/** Native start–end date inputs shown only when the `custom` tab is active. */
-function CustomRangePicker({
-  start,
-  end,
-  onStart,
-  onEnd,
-  disabled,
-}: CustomRangePickerProps) {
-  const inputCls =
-    "rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed focus:outline-none focus:ring-1 focus:ring-[var(--ring)] disabled:opacity-60";
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <label className="flex items-center gap-1.5 text-xs text-themed-dim">
-        <span>From</span>
-        <input
-          type="date"
-          aria-label="Overview custom range start"
-          value={start}
-          max={end || undefined}
-          disabled={disabled}
-          onChange={(e) => onStart(e.target.value)}
-          className={inputCls}
-        />
-      </label>
-      <label className="flex items-center gap-1.5 text-xs text-themed-dim">
-        <span>To</span>
-        <input
-          type="date"
-          aria-label="Overview custom range end"
-          value={end}
-          min={start || undefined}
-          disabled={disabled}
-          onChange={(e) => onEnd(e.target.value)}
-          className={inputCls}
-        />
-      </label>
     </div>
   );
 }
@@ -364,7 +318,7 @@ function PlatformChips({
         {format(split.TIKTOK)}
       </span>
       <span className={chipCls} aria-label={`YouTube ${format(split.YOUTUBE)}`}>
-        <YouTubeIcon className={`${iconCls} text-red-600 dark:text-red-400`} />
+        <YouTubeIcon className={`${iconCls} text-[var(--color-danger)]`} />
         {format(split.YOUTUBE)}
       </span>
       {facebook > 0 && (
@@ -383,7 +337,9 @@ interface OverviewTileProps {
   label: string;
   value: string;
   icon: ComponentType<{ className?: string }>;
-  accent: string;
+  /** What this tile is ABOUT. Decides the icon colour — see
+   *  docs/design/NOTION-LAYER.md, "Icon colour is identity". */
+  meaning: IconMeaning;
   /** Mount-stagger index. */
   index: number;
   /** ▲/▼ delta (trailing ranges) — null renders the static caption instead. */
@@ -395,13 +351,32 @@ interface OverviewTileProps {
   cardKey?: string;
 }
 
-/** One Overview tile — styled after the HeroKpiRow cards (accent hairline,
- *  icon chip, big tabular number) so the dashboard hierarchy is unchanged. */
+/**
+ * One Overview tile.
+ *
+ * RIPPLE x LINEAR redesign: this carried THREE decorative devices per tile —
+ * a 3px coloured bar across the top, a blurred coloured glow blob behind the
+ * corner, and a tinted icon chip — and each tile picked a DIFFERENT hue, so
+ * the community band opened on four blues and a green. Spec §5 has no glows,
+ * §6 keeps chromatic fill for the one action on the view, and §8 removes
+ * ornament that carries nothing. A KPI's identity is its label and its number.
+ *
+ * `accent` named the series each tile belonged to but stopped painting
+ * anything, because the hues were picked per-tile and the community band
+ * opened on four blues and a green — variety, carrying nothing.
+ *
+ * It is now `meaning`, and colour comes back in the one place it earns its
+ * keep: the corner glyph, at the same 3.5 size, from the shared map. No bar,
+ * no glow, no chip. Members and Audience are BOTH `people` and therefore the
+ * same colour — under the old prop they were deliberately given different
+ * hues so the roster tile would not "spend" the members hue twice, which is
+ * exactly the rotation the map exists to stop.
+ */
 function OverviewTile({
   label,
   value,
   icon: Icon,
-  accent,
+  meaning,
   index,
   delta,
   caption,
@@ -419,53 +394,27 @@ function OverviewTile({
       }}
       data-testid="overview-tile"
       data-dashboard-card={cardKey}
-      className="chart-card relative flex flex-col overflow-hidden p-5 sm:p-6"
+      className="chart-card relative flex flex-col overflow-hidden p-4 sm:p-5"
     >
-      <span
-        aria-hidden
-        className="absolute inset-x-0 top-0 h-[3px]"
-        style={{ background: accent }}
-      />
-      <span
-        aria-hidden
-        className="pointer-events-none absolute -right-10 -top-10 h-28 w-28 rounded-full opacity-[0.10] blur-2xl"
-        style={{ background: accent }}
-      />
-
-      <div className="flex items-start justify-between">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
-          {label}
-        </p>
-        <span
-          aria-hidden
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
-          style={{
-            background: `color-mix(in srgb, ${accent} 14%, transparent)`,
-            color: accent,
-          }}
-        >
-          <Icon className="h-[18px] w-[18px]" />
-        </span>
+      <div className="flex items-start justify-between gap-2">
+        <p className="text-micro uppercase text-themed-muted">{label}</p>
+        <MeaningIcon meaning={meaning} icon={Icon} className="h-3.5 w-3.5" />
       </div>
 
-      <p className="nums mt-3 text-[34px] font-bold leading-none tracking-tight text-themed">
-        {value}
-      </p>
+      <p className="nums text-heading-2 mt-2.5 text-themed">{value}</p>
 
       {children}
 
-      <div className="mt-3 flex items-center gap-2">
+      <div className="mt-2.5 flex items-center gap-2">
         {delta ? (
           <>
             <DeltaPill direction={delta.direction} deltaPct={delta.deltaPct} />
-            <span className="text-[11px] font-medium text-themed-dim">
+            <span className="text-label text-themed-dim">
               {delta.deltaPct === null ? "new this period" : caption}
             </span>
           </>
         ) : (
-          <span className="text-[11px] font-medium text-themed-dim">
-            {caption}
-          </span>
+          <span className="text-label text-themed-dim">{caption}</span>
         )}
       </div>
     </motion.div>
@@ -627,18 +576,23 @@ export function BrandOverviewSection({
     <section className="space-y-4">
       {/* Heading + range selector (reference: "Overview" row with the
           All Time · Current Cycle ▾ · Custom control on the right). */}
+      {/* The rule and the eyebrow were BOTH painted in the accent, which made
+          a decorative section header louder than the page's real button.
+          Neutral hairline + muted mono caps — byte-identical to the Trends
+          band's heading below it (charts/TrendsSection), so the two bands
+          read as one system. */}
       <div className="flex flex-wrap items-center gap-3">
         <span
           aria-hidden
           className="h-8 w-1 rounded-full"
-          style={{ background: "var(--color-primary)" }}
+          style={{ background: "var(--border-strong)" }}
         />
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-600 dark:text-blue-400">
+          <p className="font-mono text-[11px] font-medium uppercase tracking-[0.16em] text-themed-dim">
             Overview
           </p>
-          <h2 className="text-xl font-bold leading-tight tracking-tight text-themed">
-            {isCommunity ? "Community at a glance" : "Campaign at a glance"}
+          <h2 className="text-body-sm text-themed">
+            {isCommunity ? "Community at a glance" : "UGC Deal at a glance"}
           </h2>
         </div>
         <div className="ml-auto shrink-0">{selector}</div>
@@ -647,6 +601,8 @@ export function BrandOverviewSection({
       {range === "custom" && (
         <div>
           <CustomRangePicker
+            startAriaLabel="Overview custom range start"
+            endAriaLabel="Overview custom range end"
             start={customStart}
             end={customEnd}
             onStart={setCustomStart}
@@ -663,7 +619,7 @@ export function BrandOverviewSection({
 
       {error ? (
         <div className="chart-card flex flex-col items-center justify-center p-8 text-center">
-          <AlertOctagon className="mb-2 h-6 w-6 text-red-400" />
+          <AlertOctagon className="mb-2 h-6 w-6 text-[var(--color-danger)]" />
           <p className="text-sm text-themed-muted">{error}</p>
           <button
             type="button"
@@ -686,7 +642,7 @@ export function BrandOverviewSection({
             <div
               key={i}
               data-testid="overview-skeleton"
-              className="chart-card skeleton-shimmer h-[172px]"
+              className="chart-card skeleton-shimmer h-[150px]"
             />
           ))}
         </div>
@@ -706,7 +662,7 @@ export function BrandOverviewSection({
               label="Members"
               value={fmtCompact(data.members?.total ?? 0)}
               icon={Users}
-              accent={ACCENT.members}
+              meaning="people"
               index={0}
               delta={null}
               caption="current roster"
@@ -719,7 +675,7 @@ export function BrandOverviewSection({
             label="Videos"
             value={fmtCompact(data.videos.total)}
             icon={Video}
-            accent={ACCENT.videos}
+            meaning="content"
             index={isCommunity ? 1 : 0}
             delta={data.deltas?.videos ?? null}
             caption={data.deltas ? deltaCaption : "posted in range"}
@@ -734,7 +690,7 @@ export function BrandOverviewSection({
             label="Views"
             value={fmtCompact(data.views.total)}
             icon={Eye}
-            accent={ACCENT.views}
+            meaning="performance"
             index={isCommunity ? 2 : 1}
             delta={data.deltas?.views ?? null}
             caption={data.deltas ? deltaCaption : "total reach in range"}
@@ -751,9 +707,10 @@ export function BrandOverviewSection({
             label="Audience"
             value={fmtCompact(data.audience.total)}
             icon={isCommunity ? UsersRound : Users}
-            // Community already spends the members hue on its roster tile, so
-            // its Audience tile takes the positive hue instead.
-            accent={isCommunity ? ACCENT.positive : ACCENT.members}
+            // Members and Audience are both PEOPLE, so they wear the same
+            // colour in both lenses. The old prop split them purely to avoid
+            // repeating a hue, which is the rotation the map forbids.
+            meaning="people"
             index={isCommunity ? 3 : 2}
             delta={null}
             caption="current followers"
@@ -777,7 +734,7 @@ export function BrandOverviewSection({
             label="Payouts"
             value={fmtCurrency(data.payouts?.total ?? 0)}
             icon={Wallet}
-            accent={ACCENT.earnings}
+            meaning="money"
             index={isCommunity ? 4 : 3}
             delta={null}
             caption={
@@ -788,10 +745,10 @@ export function BrandOverviewSection({
             {/* Payments are per-creator, not per-platform — the split here is
                 settlement state instead of platform chips. */}
             <div className="mt-3 flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 nums dark:text-emerald-400">
+              <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-success)] nums">
                 Paid {fmtCurrency(data.payouts?.paid ?? 0)}
               </span>
-              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-600 nums dark:text-amber-400">
+              <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-warning)] nums">
                 Pending {fmtCurrency(data.payouts?.pending ?? 0)}
               </span>
             </div>

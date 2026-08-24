@@ -15,6 +15,7 @@ import {
   syncGroupInspirationForCreator,
 } from "@/lib/brand-inspiration";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { campaignPlatformTakenMessage } from "@/lib/accounts/campaign-slot-conflict";
 
 const schema = z.object({
   accountId: z.string().min(1),
@@ -33,7 +34,7 @@ async function postHandler(req: NextRequest, { params }: Params) {
     where: { id: campaignId, userId: userId! },
   });
   if (!campaign) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
   const body = await parseJsonBody(req);
@@ -67,7 +68,12 @@ async function postHandler(req: NextRequest, { params }: Params) {
   });
   if (existingSamePlatform) {
     return NextResponse.json(
-      { error: `This campaign already has a ${account.platform.toLowerCase()} account (@${existingSamePlatform.username}). Remove it first.` },
+      {
+        error: campaignPlatformTakenMessage(
+          account.platform,
+          existingSamePlatform.username,
+        ),
+      },
       { status: 409 }
     );
   }
@@ -110,14 +116,14 @@ async function postHandler(req: NextRequest, { params }: Params) {
       const result = await reconcileBrandInspiration(previousCampaign.brandId);
       if (!result.ok) {
         warnings.push(
-          "Inspiration cleanup for the previous campaign failed — stale Same-Campaign Creators may remain until the daily reconcile.",
+          "Inspiration cleanup for the previous UGC deal failed — stale Same-Campaign Creators may remain until the daily reconcile.",
         );
       }
     } else if (previousCampaign?.masterCampaignId) {
       const result = await reconcileGroupInspiration(previousCampaign.masterCampaignId);
       if (!result.ok) {
         warnings.push(
-          "Inspiration cleanup for the previous campaign group failed — stale Same-Campaign Creators may remain until the daily reconcile.",
+          "Inspiration cleanup for the previous UGC deal group failed — stale Same-Campaign Creators may remain until the daily reconcile.",
         );
       }
     }

@@ -214,9 +214,11 @@ vi.mock("@/lib/prisma", () => ({ prisma: H.prisma }));
 vi.mock("@/lib/payout/wise-payouts", () => ({
   getWiseTransferStatus: (...a: unknown[]) => H.getStatus(...a),
 }));
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: (...a: unknown[]) => H.recordAlert(...a),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...a: unknown[]) => H.recordAlert(...a),
+  }),
+);
 vi.mock("@/lib/payout/wise-spend-reservation", () => ({
   releaseReservation: (...a: unknown[]) => H.release(...a),
 }));

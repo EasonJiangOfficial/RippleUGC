@@ -21,7 +21,16 @@ export const stripe = new Proxy({} as Stripe, {
   },
 });
 
-/** Trial duration in milliseconds (7 days). */
+/**
+ * How far ahead registration stamps `trialEndsAt`.
+ *
+ * ⚠️ THIS IS NO LONGER A DEADLINE. Owner ruling 2026-08-15: the trial is
+ * `TRIAL_FREE_POSTS` posted videos and has no clock. `trialEndsAt` survives as
+ * the MARKER that an account HAS a trial (a team-provisioned seat never gets
+ * one, and the Stripe webhook NULLs it on cancellation), and nothing compares
+ * it to `now` any more. The value is kept only so the marker keeps getting a
+ * non-null date; changing the number changes nothing a user can see.
+ */
 export const TRIAL_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
@@ -29,8 +38,6 @@ export const TRIAL_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
  * runtime that runs checkout / the webhook / Stripe reconcile:
  *   STRIPE_PRICE_MONTHLY, STRIPE_PRICE_YEARLY            (Pro)
  *   STRIPE_PRICE_MAX_MONTHLY, STRIPE_PRICE_MAX_YEARLY    (Max)
- *   STRIPE_ULTRA_PRICE_ID, STRIPE_ULTRA_YEARLY_PRICE_ID  (Ultra — operator-
- *   granted, never sold via self-serve checkout; optional in most runtimes)
  * Empty-string fallback keeps types as string and avoids an import-time
  * crash; checkout/webhook surface a clear error if a price id is missing.
  */
@@ -49,16 +56,9 @@ export const PLANS = {
     monthlyPriceId: process.env.STRIPE_PRICE_MAX_MONTHLY ?? "",
     yearlyPriceId: process.env.STRIPE_PRICE_MAX_YEARLY ?? "",
   },
-  ULTRA: {
-    name: "Ultra",
-    maxPosts: Infinity,
-    maxCampaigns: Infinity,
-    monthlyPriceId: process.env.STRIPE_ULTRA_PRICE_ID ?? "",
-    yearlyPriceId: process.env.STRIPE_ULTRA_YEARLY_PRICE_ID ?? "",
-  },
 } as const;
 
-export type Plan = "FREE" | "PRO" | "MAX" | "ULTRA" | "ADMIN";
+export type Plan = "FREE" | "PRO" | "MAX" | "ADMIN";
 
 /**
  * LEGACY price ids — when prices rotate (e.g. the 2026-07 raise), existing
@@ -110,16 +110,10 @@ export function isWarmupPriceId(priceId: string | null | undefined): boolean {
 /**
  * Explicit allowlist: is this Stripe price id a self-serve PRO or MAX PLAN
  * price — current OR retired (see LEGACY_PRO_IDS / LEGACY_MAX_IDS)? This is the
- * "legacy tier" an Ultra approvee is leaving behind. It resolves through
  * `planForPriceId`, so it returns:
  *   - true  for any live/legacy PRO or MAX price id;
- *   - false for the ULTRA price ids, the VA-warmup ADD-ON price ids, any
- *            unmapped id, and an empty/unset env id.
- *
- * Used by the Ultra-approve legacy-sub cancel to build an EXPLICIT price
- * allowlist instead of defining "legacy" as "anything that isn't warmup" — so
- * it can never cancel the new Ultra subscription, the warmup add-on, or an
- * unrelated subscription that happens to sit on the customer.
+ *   - false for the VA-warmup ADD-ON price ids, any unmapped id, and an
+ *            empty/unset env id.
  */
 export function isLegacyPlanPriceId(
   priceId: string | null | undefined,
@@ -129,7 +123,7 @@ export function isLegacyPlanPriceId(
   return plan === "PRO" || plan === "MAX";
 }
 
-export function planForPriceId(priceId: string): "PRO" | "MAX" | "ULTRA" | null {
+export function planForPriceId(priceId: string): "PRO" | "MAX" | null {
   // Empty env → empty id; never match a real Stripe price against "".
   if (!priceId) return null;
   if (
@@ -145,15 +139,6 @@ export function planForPriceId(priceId: string): "PRO" | "MAX" | "ULTRA" | null 
     LEGACY_MAX_IDS.includes(priceId)
   ) {
     return "MAX";
-  }
-  // Ultra is operator-granted; the env ids are usually unset. The `!priceId`
-  // guard above plus these equality checks mean an EMPTY env id can never
-  // match (a real Stripe price is never ""), so unset envs never map.
-  if (
-    priceId === PLANS.ULTRA.monthlyPriceId ||
-    priceId === PLANS.ULTRA.yearlyPriceId
-  ) {
-    return "ULTRA";
   }
   return null;
 }

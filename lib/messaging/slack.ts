@@ -243,7 +243,7 @@ export async function sendFeedbackMessage(
       type: "section",
       fields: [
         { type: "mrkdwn", text: clamp(`*Creator:*\n${info.creatorName}`, 1000) },
-        { type: "mrkdwn", text: clamp(`*Campaign:*\n${info.campaignName}`, 1000) },
+        { type: "mrkdwn", text: clamp(`*UGC Deal:*\n${info.campaignName}`, 1000) },
       ],
     },
     ...(info.caption
@@ -270,7 +270,7 @@ export async function sendFeedbackMessage(
       elements: [
         {
           type: "mrkdwn",
-          text: "Shared with everyone on this campaign so the whole team can learn from it",
+          text: "Shared with everyone on this UGC deal so the whole team can learn from it",
         },
       ],
     },

@@ -16,6 +16,8 @@
  * mocks; fetch stubbed per-endpoint).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+
+import { statusDotColors } from "@/lib/org/member-statuses";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 vi.mock("framer-motion", () => {
@@ -201,8 +203,16 @@ describe("CommunityCreatorsPage · member status in the Tracker's Notes dropdown
     // Pill: label + colored dot driven by the org-defined hex.
     const pill = screen.getByTitle("Onboarding");
     expect(pill.textContent).toContain("Onboarding");
-    const dot = pill.querySelector('[aria-hidden]') as HTMLElement;
-    expect(dot.style.backgroundColor).toBe("rgb(17, 34, 51)");
+    // The dot's colour now rides two custom properties on the pill (light and
+    // dark), each CLAMPED to the 3:1 non-text contrast floor — see
+    // `statusDotColors`. It is still the org-defined hex that drives it.
+    expect(pill.style.getPropertyValue("--status-dot")).toBe(
+      statusDotColors(ONBOARDING.color).light,
+    );
+    expect(pill.style.getPropertyValue("--status-dot-dark")).toBe(
+      statusDotColors(ONBOARDING.color).dark,
+    );
+    expect(pill.querySelector("[aria-hidden]")).not.toBeNull();
   });
 
   it("fires PATCH /api/org/members/[creatorId]/status and swaps the pill optimistically", async () => {

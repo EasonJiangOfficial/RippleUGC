@@ -22,9 +22,13 @@ interface BrandSectionHeadingProps {
 }
 
 /**
- * Section band header: a small uppercase kicker stacked above a confident
- * title with a short accent rule — mirrors the community dashboard bands so the
- * brand pages break into the same scannable, editorial sections.
+ * Section band header: a small uppercase kicker stacked above the title.
+ *
+ * RIPPLE x LINEAR redesign: the rule and the kicker were both painted in the
+ * accent (the kicker in a raw Tailwind blue that never flipped with the
+ * theme), which made a decorative section label louder than the page's real
+ * button. Byte-identical to the Trends and Overview band headings now, so
+ * every band on every org page reads as one system.
  */
 export function BrandSectionHeading({
   eyebrow,
@@ -36,15 +40,13 @@ export function BrandSectionHeading({
       <span
         aria-hidden
         className="h-8 w-1 rounded-full"
-        style={{ background: "var(--color-primary)" }}
+        style={{ background: "var(--border-strong)" }}
       />
       <div className="min-w-0">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-600 dark:text-blue-400">
+        <p className="font-mono text-[11px] font-medium uppercase tracking-[0.16em] text-themed-dim">
           {eyebrow}
         </p>
-        <h2 className="truncate text-xl font-bold leading-tight tracking-tight text-themed">
-          {title}
-        </h2>
+        <h2 className="text-body-sm truncate text-themed">{title}</h2>
       </div>
       {action && <div className="ml-auto shrink-0">{action}</div>}
     </div>
@@ -71,9 +73,9 @@ interface BrandKpiRowProps {
 }
 
 /**
- * Hero KPI grid — large, visually dominant cards (accent hairline + soft corner
- * glow, eyebrow label, big tabular number). Same construction as the community
- * HeroKpiRow so both apps share the metric-card vocabulary.
+ * Hero KPI grid — a micro caps label, a neutral glyph and the number at the
+ * 32px subheading role, on the shared `.chart-card` surface. Same construction
+ * as the community HeroKpiRow so both apps share the metric-card vocabulary.
  */
 export function BrandKpiRow({
   kpis,
@@ -93,38 +95,27 @@ export function BrandKpiRow({
               ease: [0.16, 1, 0.3, 1],
               delay: i * 0.07,
             }}
-            className="chart-card relative flex flex-col overflow-hidden p-5 sm:p-6"
+            className="chart-card relative flex flex-col overflow-hidden p-4 sm:p-5"
           >
-            {/* Accent hairline + soft corner glow for hierarchy. */}
-            <span
-              aria-hidden
-              className="absolute inset-x-0 top-0 h-[3px]"
-              style={{ background: kpi.accent }}
-            />
-            <div className="flex items-start justify-between">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
+            {/* RIPPLE x LINEAR redesign: the 3px accent bar across the top and
+                the 32px tinted plate behind the glyph are the same two devices
+                the Overview band shed (app/brand/dashboard/BrandOverviewSection).
+                A KPI's identity is its label and its number, so this row now
+                matches that one exactly. `kpi.accent` still names the series
+                for callers; it no longer paints chrome. */}
+            <div className="flex items-start justify-between gap-2">
+              <p className="text-micro uppercase text-themed-muted">
                 {kpi.label}
               </p>
-              <span
-                aria-hidden
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
-                style={{
-                  background: `color-mix(in srgb, ${kpi.accent} 14%, transparent)`,
-                  color: kpi.accent,
-                }}
-              >
-                <Icon className="h-[18px] w-[18px]" />
-              </span>
+              <Icon className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
             </div>
 
-            <p className="nums mt-3 text-[34px] font-bold leading-none tracking-tight text-themed sm:text-[40px]">
+            <p className="nums text-heading-2 mt-2.5 text-themed">
               {kpi.value}
             </p>
 
             {kpi.caption && (
-              <p className="mt-3 text-[11px] font-medium text-themed-dim">
-                {kpi.caption}
-              </p>
+              <p className="text-label mt-2.5 text-themed-dim">{kpi.caption}</p>
             )}
           </motion.div>
         );

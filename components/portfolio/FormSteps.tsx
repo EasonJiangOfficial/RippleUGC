@@ -805,7 +805,7 @@ export function BrandsStep({ draft, update }: StepProps) {
                     type="button"
                     onClick={() => addLibraryBrand(brand)}
                     disabled={atCap}
-                    className="group flex items-center gap-2 rounded-lg border border-[var(--input-border)] bg-[var(--surface)] p-2 text-left transition hover:border-[var(--color-primary)] hover:bg-[var(--color-primary)]/5 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="group flex items-center gap-2 rounded-lg border border-[var(--input-border)] bg-[var(--surface)] p-2 text-left transition hover:border-[var(--color-primary)] hover:bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] disabled:cursor-not-allowed disabled:opacity-40"
                     title={brand.name}
                   >
                     <BrandLogo
@@ -1103,7 +1103,7 @@ export function AestheticStep({ draft, update }: StepProps) {
               onClick={() => update({ aesthetic: { ...aesthetic, vibe: v } })}
               className={`rounded-lg border px-3 py-2.5 text-sm transition ${
                 aesthetic.vibe === v
-                  ? "border-[var(--color-primary)] bg-[var(--color-primary)]/10 font-medium text-[var(--color-primary)]"
+                  ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] font-medium text-[var(--color-primary)]"
                   : "border-[var(--input-border)] bg-[var(--surface)]"
               }`}
             >

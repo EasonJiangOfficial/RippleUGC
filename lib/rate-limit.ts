@@ -17,6 +17,25 @@ function getRedis(): IORedis {
   return redis;
 }
 
+/**
+ * The SAME lazily-created client the limiter uses, for the handful of modules
+ * that need short-lived server-held state rather than a counter (today:
+ * lib/inspiration/ask-proposal.ts).
+ *
+ * Exported as an alias rather than by widening `getRedis` so the name at the
+ * call site says what it is — one shared connection, not a private handle
+ * belonging to the limiter. A second `new IORedis` per feature would open a
+ * second connection per serverless instance for no reason.
+ *
+ * ⚠️ IT DOES NOT INHERIT THE LIMITER'S FAIL-OPEN POSTURE. `checkRateLimit`
+ * treats an unreachable Redis as `allowed: true` on purpose; a caller holding
+ * this client owns its own failure policy and must state it. The proposal store
+ * fails CLOSED — see its docblock.
+ */
+export function sharedRedis(): IORedis {
+  return getRedis();
+}
+
 interface RateLimitOptions {
   /** Maximum number of requests allowed in the window */
   maxRequests: number;

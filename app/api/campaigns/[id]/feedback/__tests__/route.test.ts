@@ -411,7 +411,7 @@ describe("campaign feedback feed · impersonation (View as)", () => {
 
     const res = await GET(new Request("http://t/"), ctx());
     expect(res.status).toBe(404);
-    expect((await res.json()).error).toBe("Campaign not found or not a brand campaign");
+    expect((await res.json()).error).toBe("UGC Deal not found or not a brand UGC deal");
     // The membership query never ran — the guard short-circuits it, so a
     // non-member foreign campaign is indistinguishable from a missing id.
     expect(mockPrisma.brandMembership.findUnique).not.toHaveBeenCalled();

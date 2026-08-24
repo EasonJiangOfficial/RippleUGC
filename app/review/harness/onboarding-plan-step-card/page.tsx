@@ -19,7 +19,7 @@ export default function OnboardingPlanStepCardHarness() {
             Harness: onboarding roadmap card — reworded &quot;plan&quot; step
           </h1>
           <p className="text-xs text-themed/50 mt-1">
-            The &quot;plan&quot; step is the current/next step here (campaign +
+            The &quot;plan&quot; step is the current/next step here (UGC deal +
             accounts done, nothing planned yet) so its new title and
             description both render. Judge wrapping/truncation at both
             viewports.

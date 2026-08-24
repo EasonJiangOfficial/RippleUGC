@@ -71,7 +71,6 @@ vi.mock("@/lib/queue", () => ({
   enqueuePostReminder: vi.fn(),
 }));
 vi.mock("@/lib/va/warmup-reminder", () => ({
-  cancelVaWarmupReminderJobs: vi.fn(),
   scheduleVaWarmupRemindersForUltraPost: vi.fn(),
 }));
 vi.mock("@/lib/redis-pubsub", () => ({ publishPostEvent: vi.fn() }));
@@ -101,7 +100,11 @@ vi.mock("@/lib/notification-service", () => ({
   notifyEditorsVideoHandedOff: vi.fn(),
   notifyVaVideoScheduled: vi.fn(),
 }));
-vi.mock("@/lib/alerts/record", () => ({ recordAlert: vi.fn() }));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: vi.fn(),
+  }),
+);
 // NOTE: `@/lib/approval/gate` is deliberately NOT mocked.
 
 import { PATCH } from "@/app/api/posts/[id]/route";

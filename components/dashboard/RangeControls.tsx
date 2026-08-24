@@ -1,5 +1,7 @@
 "use client";
 
+import { DateField } from "@/components/ui/DateField";
+
 /**
  * Shared segmented pill tabs + the two-date custom range picker, EXTRACTED
  * from app/brand/dashboard/BrandTopVideosSection.tsx (its RangeTabs / SortTabs
@@ -33,6 +35,20 @@ export interface SegmentedTabsProps<T extends string> {
    * the default matches RangeTabs (container-level pointer-events disable).
    */
   disableButtons?: boolean;
+  /**
+   * Equal-width segments filling the container, instead of shrink-to-label.
+   *
+   * `justify-between` on labels of different widths sets each gap from the
+   * LABEL lengths, so no two gaps match and changing the selection reflows the
+   * row (owner 2026-08-24: *"this is weird spacing"* on the Earnings tile).
+   * `flex-1 basis-0` makes every segment the same width, which makes every gap
+   * the `gap-*` value and nothing else.
+   */
+  fill?: boolean;
+  /** `"xs"` is the stat-tile scale (10px labels) — see the Earnings tile. */
+  size?: "default" | "xs";
+  /** Extra classes on the group container (spacing only). */
+  className?: string;
 }
 
 /** Segmented pill control, styled like the Top-videos range tabs. */
@@ -43,15 +59,27 @@ export function SegmentedTabs<T extends string>({
   ariaLabel,
   disabled,
   disableButtons = false,
+  fill = false,
+  size = "default",
+  className = "",
 }: SegmentedTabsProps<T>) {
+  const xs = size === "xs";
+  const container = [
+    "flex items-center p-0.5 surface-secondary transition-opacity",
+    fill ? "w-full gap-0.5" : "flex-wrap gap-1",
+    xs ? "rounded-md border border-themed" : "rounded-lg",
+    disabled ? "pointer-events-none opacity-60" : "",
+    className,
+  ].join(" ");
+  const segment = [
+    "font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
+    // Equal widths, and `min-w-0`/`truncate` so a long label shrinks its own
+    // segment instead of stealing width from its neighbours.
+    fill ? "flex-1 basis-0 min-w-0 truncate text-center" : "",
+    xs ? "rounded-sm px-1.5 py-0.5 text-[10px]" : "rounded-md px-2.5 py-1 text-xs",
+  ].join(" ");
   return (
-    <div
-      role="group"
-      aria-label={ariaLabel}
-      className={`flex flex-wrap items-center gap-1 rounded-lg surface-secondary p-0.5 transition-opacity ${
-        disabled ? "pointer-events-none opacity-60" : ""
-      }`}
-    >
+    <div role="group" aria-label={ariaLabel} className={container}>
       {options.map((t) => (
         <button
           key={t.value}
@@ -59,7 +87,7 @@ export function SegmentedTabs<T extends string>({
           aria-pressed={value === t.value}
           disabled={disableButtons ? disabled : undefined}
           onClick={() => onChange(t.value)}
-          className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+          className={`${segment} ${
             value === t.value
               ? "bg-[var(--surface)] text-themed shadow-sm"
               : "text-themed-muted hover:text-themed"
@@ -78,42 +106,55 @@ export interface CustomRangePickerProps {
   onStart: (v: string) => void;
   onEnd: (v: string) => void;
   disabled?: boolean;
+  /** Accessible names; overridden where two pickers share one page. */
+  startAriaLabel?: string;
+  endAriaLabel?: string;
 }
 
-/** Native start–end date inputs shown only when a `custom` range is active. */
+/**
+ * Start–end date picker shown only when a `custom` range is active.
+ *
+ * Uses the app's OWN calendar popover (DateField → DateTimePicker), never the
+ * browser's native `<input type="date">` — owner 2026-08-24: *"for custom time
+ * on dashboard use calendar component"*. The cross-constraints are unchanged:
+ * `start` caps the From field, `end` floors the To field, both inclusive at
+ * day granularity exactly as the native `min`/`max` attributes were.
+ */
 export function CustomRangePicker({
   start,
   end,
   onStart,
   onEnd,
   disabled,
+  startAriaLabel = "Custom range start",
+  endAriaLabel = "Custom range end",
 }: CustomRangePickerProps) {
-  const inputCls =
-    "rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed focus:outline-none focus:ring-1 focus:ring-[var(--ring)] disabled:opacity-60";
   return (
     <div className="flex flex-wrap items-center gap-2">
       <label className="flex items-center gap-1.5 text-xs text-themed-dim">
         <span>From</span>
-        <input
-          type="date"
-          aria-label="Custom range start"
+        <DateField
+          ariaLabel={startAriaLabel}
           value={start}
           max={end || undefined}
           disabled={disabled}
-          onChange={(e) => onStart(e.target.value)}
-          className={inputCls}
+          onChange={onStart}
+          size="sm"
+          placeholder="Start date"
+          className="min-w-[9.5rem]"
         />
       </label>
       <label className="flex items-center gap-1.5 text-xs text-themed-dim">
         <span>To</span>
-        <input
-          type="date"
-          aria-label="Custom range end"
+        <DateField
+          ariaLabel={endAriaLabel}
           value={end}
           min={start || undefined}
           disabled={disabled}
-          onChange={(e) => onEnd(e.target.value)}
-          className={inputCls}
+          onChange={onEnd}
+          size="sm"
+          placeholder="End date"
+          className="min-w-[9.5rem]"
         />
       </label>
     </div>
@@ -145,7 +186,7 @@ export function CampaignFilterSelect({
   value,
   onChange,
   disabled,
-  ariaLabel = "Filter by campaign",
+  ariaLabel = "Filter by UGC deal",
 }: CampaignFilterSelectProps) {
   if (options.length === 0) return null;
   return (
@@ -158,7 +199,7 @@ export function CampaignFilterSelect({
         onChange={(e) => onChange(e.target.value)}
         className="max-w-[11rem] truncate rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed focus:outline-none focus:ring-1 focus:ring-[var(--ring)] disabled:opacity-60"
       >
-        <option value="">All campaigns</option>
+        <option value="">All UGC deals</option>
         {options.map((c) => (
           <option key={c.id} value={c.id}>
             {c.name}

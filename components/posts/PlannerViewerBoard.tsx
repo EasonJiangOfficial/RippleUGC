@@ -101,15 +101,15 @@ const EDITOR_STATE_BADGE: Record<
 > = {
   NOT_STARTED: {
     label: "Not started editing",
-    className: "bg-slate-500/15 text-slate-600 dark:text-slate-300",
+    className: "bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] text-[var(--text-muted)]",
   },
   IN_PROGRESS: {
     label: "Editing",
-    className: "bg-blue-500/15 text-blue-600 dark:text-blue-300",
+    className: "bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--link)]",
   },
   DONE: {
     label: "Done",
-    className: "bg-green-500/15 text-green-600 dark:text-green-300",
+    className: "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]",
   },
 };
 
@@ -140,7 +140,7 @@ function ReferenceChip({ post }: { post: ViewerPlannerPost }) {
 
   const body = (
     <>
-      <span className="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded bg-black/10 dark:bg-white/10">
+      <span className="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded bg-[var(--surface-secondary)]">
         {thumb ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
@@ -165,7 +165,7 @@ function ReferenceChip({ post }: { post: ViewerPlannerPost }) {
         rel="noopener noreferrer"
         aria-label={viewOnLabel(snapshot?.platform ?? null)}
         data-testid="viewer-reference"
-        className="inline-flex max-w-[200px] items-center gap-1.5 rounded-md bg-black/5 px-1.5 py-0.5 transition-colors hover:bg-black/10 dark:bg-white/5 dark:hover:bg-white/10"
+        className="inline-flex max-w-[200px] items-center gap-1.5 rounded-md bg-[var(--surface-secondary)] px-1.5 py-0.5 transition-colors hover:bg-[var(--surface-hover)]"
       >
         {body}
       </a>
@@ -174,7 +174,7 @@ function ReferenceChip({ post }: { post: ViewerPlannerPost }) {
   return (
     <span
       data-testid="viewer-reference"
-      className="inline-flex max-w-[200px] items-center gap-1.5 rounded-md bg-black/5 px-1.5 py-0.5 dark:bg-white/5"
+      className="inline-flex max-w-[200px] items-center gap-1.5 rounded-md bg-[var(--surface-secondary)] px-1.5 py-0.5"
     >
       {body}
     </span>
@@ -233,11 +233,11 @@ function ViewerRow({
           onOpen(post);
         }
       }}
-      className="flex cursor-pointer flex-col gap-3 rounded-xl border border-themed bg-white p-3 text-left transition-colors hover:border-[var(--color-primary)]/40 hover:bg-black/[0.02] dark:bg-white/[0.04] dark:hover:bg-white/[0.06] sm:flex-row sm:items-start"
+      className="flex cursor-pointer flex-col gap-2.5 rounded-md border border-themed bg-[var(--surface)] p-2.5 text-left transition-colors hover:border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] hover:bg-[var(--surface-hover)] sm:flex-row sm:items-start"
       style={{ borderLeft: `3px solid ${brandColor}` }}
     >
       {/* Thumbnail — the creator's own uploaded video. */}
-      <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-black/5 dark:bg-white/10">
+      <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[var(--surface-secondary)]">
         {post.video?.id ? (
           <VideoThumbnail
             videoId={post.video.id}
@@ -319,7 +319,7 @@ function ViewerRow({
               <>
                 {isPaused && (
                   <span
-                    className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-300"
+                    className="inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-warning)]"
                     data-testid="viewer-paused-chip"
                   >
                     Paused
@@ -334,7 +334,7 @@ function ViewerRow({
                     }}
                     disabled={pending}
                     data-testid="viewer-resume-editing"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed transition hover:bg-black/[0.04] disabled:opacity-60 dark:hover:bg-white/[0.06]"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed transition hover:bg-[var(--surface-hover)] disabled:opacity-60"
                   >
                     <Play className="h-3.5 w-3.5" />
                     {pending ? "Resuming…" : "Resume editing"}
@@ -348,7 +348,7 @@ function ViewerRow({
                     }}
                     disabled={pending}
                     data-testid="viewer-pause-editing"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed transition hover:bg-black/[0.04] disabled:opacity-60 dark:hover:bg-white/[0.06]"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed transition hover:bg-[var(--surface-hover)] disabled:opacity-60"
                   >
                     <Pause className="h-3.5 w-3.5" />
                     {pending ? "Pausing…" : "Pause editing"}
@@ -367,7 +367,7 @@ function ViewerRow({
                   }}
                   disabled={pending}
                   data-testid="viewer-deliver-edit"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-medium text-white transition hover:opacity-90 disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-success)] px-2.5 py-1.5 text-xs font-medium text-white transition hover:opacity-90 disabled:opacity-60"
                 >
                   <UploadCloud className="h-3.5 w-3.5" />
                   {pending ? "Sending…" : "Send finished video"}
@@ -409,7 +409,7 @@ function ViewerRow({
         {viewerRole === "EDITOR" && post.latestRevisionNote && (
           <div
             data-testid="viewer-revision-note"
-            className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-300"
+            className="mt-2 rounded-lg border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-3 py-2 text-xs text-[var(--color-warning)]"
           >
             <span className="font-semibold">Changes requested:</span>{" "}
             {post.latestRevisionNote}
@@ -457,7 +457,7 @@ function PhaseSection({
         onClick={() => setExpanded((v) => !v)}
         aria-expanded={expanded}
         id={`viewer-phase-${group.phase}`}
-        className="group -mx-1 flex w-full items-center gap-2 rounded-lg px-1 py-2 transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"
+        className="group -mx-1 flex w-full items-center gap-2 rounded-lg px-1 py-2 transition-colors hover:bg-[var(--surface-hover)]"
       >
         <ChevronRight
           className={`h-4 w-4 text-themed-muted transition-transform ${expanded ? "rotate-90" : ""}`}
@@ -470,7 +470,7 @@ function PhaseSection({
         <span className="text-xs text-themed-dim">
           {group.totalPosts} {group.totalPosts === 1 ? "post" : "posts"}
         </span>
-        <div className="ml-2 h-px flex-1 bg-black/5 dark:bg-white/5" />
+        <div className="ml-2 h-px flex-1 bg-[var(--surface-secondary)]" />
       </button>
 
       {expanded && (
@@ -793,6 +793,14 @@ export function PlannerViewerBoard({
         post={selected}
         open={selected !== null}
         onClose={() => setSelected(null)}
+        // EDITORS only. The endpoint fences on `requireEditor().creatorUserIds`
+        // and is the authority; this just avoids asking for a 403 on the leader
+        // surfaces, which are not editors of anybody.
+        assetsEndpoint={
+          viewerRole === "EDITOR"
+            ? (postId) => `/api/editor/posts/${encodeURIComponent(postId)}/edit-assets`
+            : undefined
+        }
       />
     </div>
   );

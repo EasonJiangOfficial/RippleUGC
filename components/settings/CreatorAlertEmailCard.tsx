@@ -18,6 +18,7 @@ import { useSession } from "next-auth/react";
 import { Card } from "@/components/shadcn/card";
 import { useToast } from "@/lib/toast-context";
 import { Bell } from "lucide-react";
+import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 
 export function CreatorAlertEmailCard() {
   const { data: session } = useSession();
@@ -80,13 +81,8 @@ export function CreatorAlertEmailCard() {
   };
 
   return (
-    <Card className="p-5">
-      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-        <Bell className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-        <h2 className="text-base font-semibold text-themed">
-          Email notifications
-        </h2>
-      </div>
+    <Card className="p-4">
+      <SettingsCardHeader icon={Bell} title="Email notifications" />
 
       <div className="flex items-center justify-between gap-4">
         <div>
@@ -104,7 +100,7 @@ export function CreatorAlertEmailCard() {
           disabled={saving || enabled === null}
           onChange={(e) => handleToggle(e.target.checked)}
           aria-label="Creator alert emails"
-          className="h-5 w-5 shrink-0 cursor-pointer accent-blue-500 disabled:opacity-50"
+          className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--color-primary)] disabled:opacity-50"
         />
       </div>
     </Card>

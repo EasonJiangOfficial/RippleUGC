@@ -21,6 +21,10 @@ import { WorkspaceActivityFeed } from "./WorkspaceActivityFeed";
 import { WorkspaceQueueBars } from "./WorkspaceQueueBars";
 import { VaShiftCard } from "./VaShiftCard";
 import type { VaDashboardResponse } from "./types";
+import {
+  greetingNameForPreview,
+  usePreviewRoleStatus,
+} from "@/lib/org/use-preview-role-status";
 
 const WorkspaceTrendChart = dynamic(
   () =>
@@ -127,12 +131,15 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
             count: c.accounts.length,
             href: `/va/${c.id}`,
           })),
+          // Progress, not status: what is done takes the accent and what is
+          // left takes the neutral rung. Green/amber read as pass/warn on a
+          // queue where "remaining" is simply the rest of the day.
           todayQueue: [
-            { label: "Done", count: todayDone, colorClass: "bg-emerald-500" },
+            { label: "Done", count: todayDone, colorClass: "bg-[var(--color-primary)]" },
             {
               label: "Remaining",
               count: Math.max(0, todayTotal - todayDone),
-              colorClass: "bg-amber-500",
+              colorClass: "bg-[var(--surface-hover)]",
             },
           ],
           activity: [],
@@ -162,13 +169,11 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
         label: "Warmups done",
         value: o?.warmupCompleted ?? 0,
         icon: Flame,
-        colorClass: "text-[var(--color-warning)]",
       },
       {
         label: "Today",
         value: todayTotal > 0 ? `${todayDone}/${todayTotal}` : "—",
         icon: Flame,
-        colorClass: "text-[var(--color-warning)]",
       },
       { label: "Assigned", value: o?.assignedCreators ?? 0, icon: Users },
       {
@@ -180,7 +185,7 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
         label: "Completion rate",
         value: formatRate(o?.completionRate ?? null),
         icon: Percent,
-        colorClass: "text-emerald-500",
+        colorClass: "text-[var(--color-success)]",
       },
     ];
   }, [dashboard]);
@@ -196,7 +201,6 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
           email: c.email,
           image: c.image,
           href: `/va/${c.id}`,
-          accentColor: "#f59e0b",
           stats: [
             { label: "connected accounts", value: c.accounts.length, icon: Link2 },
             { label: "upcoming posts", value: c.upcomingCount, icon: CalendarClock },
@@ -216,7 +220,11 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
     [creators],
   );
 
-  const displayName = session?.user?.name ?? "VA";
+  // Same rule as the editor workspace: while an owner previews this seat the
+  // greeting must name the PREVIEWED VA, not the org. See
+  // lib/org/use-preview-role-status.ts.
+  const preview = usePreviewRoleStatus();
+  const displayName = greetingNameForPreview(preview, session?.user?.name, "VA");
 
   if (error) {
     return (
@@ -238,7 +246,7 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-themed">
+          <h1 className="text-heading-3 text-themed">
             {greeting()}, {displayName.split(" ")[0]}
           </h1>
           <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
@@ -256,7 +264,7 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
         <WorkspaceTrendChart
           data={dashboard?.trend ?? []}
           label="Warmups completed"
-          color="#f59e0b"
+          color="var(--chart-1)"
           loading={loading}
         />
         <WorkspacePersonBreakdown
@@ -279,7 +287,7 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
       </div>
 
       <div>
-        <h2 className="mb-4 text-lg font-semibold text-themed">Your creators</h2>
+        <h2 className="text-body-sm mb-4 text-themed">Your creators</h2>
         <AssignedPersonGrid
           people={people}
           emptyIcon={<Users className="h-8 w-8 text-[var(--glass-text-dim)]" />}

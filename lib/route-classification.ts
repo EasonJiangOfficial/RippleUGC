@@ -88,6 +88,13 @@ export function classifyRoute(pathname: string): RouteClassification {
     // and redirects unauthenticated visitors to /login (making it unreachable).
     pathname === "/community/login" ||
     pathname.startsWith("/register") ||
+    // /verify-email — the standalone recovery page for someone who closed the
+    // register tab before entering their emailed code. It is by definition
+    // reached while signed OUT, so without this entry AppLayout's client guard
+    // bounces it to /login?callbackUrl=/verify-email and the page can never be
+    // seen (confirmed by rendering it: the first version showed the LOGIN
+    // FORM, exactly as the /auth/* note above describes).
+    pathname === "/verify-email" ||
     pathname === "/forgot-password";
   const isPreviewPage = pathname.startsWith("/preview");
   const isLegalPage = pathname === "/privacy" || pathname === "/terms";
@@ -140,6 +147,17 @@ export function classifyRoute(pathname: string): RouteClassification {
   //      redirected to /login BY THE PAGE ITSELF (with a callbackUrl back here),
   //      so skipping AppLayout's bare-/login redirect loses nothing.
   const isEnableCreatorBridge = pathname === "/enable-creator";
+  // The self-serve EDITOR application step. Public + shell-less for the same
+  // two reasons as the bridge above: an applicant is not an editor yet (they
+  // hold no seat, so they must not wear a workspace), and AppLayout's
+  // authenticated onboarding bounce would otherwise yank a freshly-registered
+  // applicant straight off the form to CREATOR_HOME before they could fill it
+  // in — `/api/auth/register` does not set `onboardingCompleted`, so EVERY new
+  // signup arriving from /register?callbackUrl=/become-editor hits that bounce.
+  // The page itself redirects an unauthenticated visitor to /register with a
+  // callbackUrl back here, so skipping AppLayout's bare-/login push loses
+  // nothing.
+  const isBecomeEditor = pathname === "/become-editor";
   // The /fable design showcase (parallel landing rebuild by Claude Fable 5)
   // and its /fable/guide making-of page: public marketing surfaces, always
   // shell-less (they carry their own nav + footer).
@@ -180,7 +198,8 @@ export function classifyRoute(pathname: string): RouteClassification {
     isRetryResult ||
     isFableShowcase ||
     isPublicReview ||
-    isEnableCreatorBridge;
+    isEnableCreatorBridge ||
+    isBecomeEditor;
 
   return {
     isPublicPage,

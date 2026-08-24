@@ -37,7 +37,12 @@ import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { PLANNER_OPTIMISTIC_DRAFTS } from "@/lib/feature-flags";
-import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
+import {
+  isCreatorScopedCampaign,
+  plannableCampaignWhere,
+} from "@/lib/campaigns/creator-scope";
+import { EDITOR_HOLD_PHASE } from "@/lib/posts/editor-hold";
 
 // ─── Schema ────────────────────────────────────────────────────────────────
 
@@ -122,7 +127,7 @@ export async function POST(req: NextRequest) {
     // soft-archived (downgrade-dropped) campaign.
     if (campaignId) {
       const campaign = await prisma.campaign.findFirst({
-        where: { id: campaignId, userId: userId!, archivedAt: null },
+        where: { id: campaignId, ...plannableCampaignWhere(userId!) },
         select: { id: true, userId: true, brandId: true },
       });
       // Dual-account F1: an `isCreatorEnabled` brand owner's session userId IS the
@@ -130,9 +135,9 @@ export async function POST(req: NextRequest) {
       // campaign (userId === brandId) — a creator draft must never be parked in
       // it (it is the create-path for a schedulable post). Reject with the SAME
       // 404 as not-found/archived (no enumeration signal). Mirrors POST /api/posts.
-      if (!campaign || isOrgRootBrandCampaign(campaign)) {
+      if (!campaign || !isCreatorScopedCampaign(campaign)) {
         return NextResponse.json(
-          { error: "Campaign not found or is archived" },
+          { error: "UGC Deal not found or is archived" },
           { status: 404 },
         );
       }
@@ -152,7 +157,25 @@ export async function POST(req: NextRequest) {
         // creativePhase is the canonical planner-section column on
         // ScheduledPost (see prisma/schema.prisma CreativePhase enum).
         // NOT_STARTED is the spec'd default for fresh drafts.
-        creativePhase: creativePhase ?? "NOT_STARTED",
+        // A BRAND NEW row cannot already be at an editor, so "EDITING" here
+        // would mint a post the publish worker holds forever and `/editing`
+        // lists as sent to somebody (lib/posts/editor-hold.ts). Coerced rather
+        // than refused: creating a planner row must never fail on a stale
+        // localStorage stage. The hand-off is what sets that phase.
+        creativePhase:
+          creativePhase === EDITOR_HOLD_PHASE
+            ? "FILMING"
+            : (creativePhase ?? "NOT_STARTED"),
+        // ─── Approval defaults ON for a brand-new row (owner directive) ──
+        // THE reason the planner slide-out's toggle used to render OFF: with
+        // PLANNER_OPTIMISTIC_DRAFTS on (it is, by default) this endpoint mints
+        // the row FIRST and the slide-out then opens on an EXISTING post, so it
+        // reads the persisted column — which was NULL, i.e. "off". Writing the
+        // value here is what makes the control and the data agree.
+        //
+        // Written EXPLICITLY, never via a column `@default` — see
+        // NEW_POST_REQUIRE_APPROVAL. Existing NULL rows are untouched.
+        creatorRequireApproval: NEW_POST_REQUIRE_APPROVAL,
         // Explicit sortOrder so drafts never inherit the 0 sentinel from
         // the column default — see lib/planner/sort-order.ts.
         //

@@ -9,7 +9,11 @@ vi.mock("@/lib/escrow/wise-reconcile", () => ({
 }));
 
 const mockRecordAlert = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/alerts/record", () => ({ recordAlert: (...a: unknown[]) => mockRecordAlert(...a) }));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
+  }),
+);
 
 import { runEscrowWiseReconcileTick } from "@/worker/escrow-wise-reconcile";
 

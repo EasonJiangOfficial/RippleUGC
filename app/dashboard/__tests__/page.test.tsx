@@ -19,7 +19,7 @@
  *  - The stat strip's Earnings tile still carries NO amber/yellow classes
  *    (redesign §5.2 kill, unchanged).
  *
- * Every heavy/self-fetching child (ConsistencyHeatmap, ExpiredTokenBanner,
+ * Every heavy/self-fetching child (ConsistencyHeatmap,
  * the lazy CampaignViewsChart, and the two shared sections) is stubbed — this
  * suite covers the PAGE's own composition, not those components' own logic.
  * The shared-section stubs capture their props exactly like the community
@@ -186,10 +186,6 @@ vi.mock("@/components/dashboard/ConsistencyHeatmap", () => ({
     React.createElement("div", { "data-testid": "heatmap" }),
 }));
 
-vi.mock("@/components/dashboard/ExpiredTokenBanner", () => ({
-  ExpiredTokenBanner: () => null,
-}));
-
 vi.mock("next/dynamic", () => ({
   default: () => () =>
     React.createElement("div", { "data-testid": "campaign-views-chart" }),
@@ -218,6 +214,38 @@ vi.mock("@/app/brand/dashboard/LatestPostsSection", () => ({
 }));
 
 import DashboardPage from "@/app/dashboard/page";
+
+/**
+ * The custom range's From/To fields are this repo's own calendar popover
+ * (DateField → DateTimePicker) since owner 2026-08-24: *"for custom time on
+ * dashboard use calendar component"*. Stubbed to a plain labelled input — the
+ * same discipline CreatorRemindersCard's and MyTodosCard's suites use — so
+ * these tests keep targeting the RANGE WIRING (which fetch fires, with what
+ * bounds) rather than the picker's portal/animation internals. That the real
+ * control is no longer a native `<input type="date">` is pinned separately, by
+ * __tests__/components/RangeControls.custom-picker.component.test.tsx.
+ */
+vi.mock("@/components/ui/DateField", () => ({
+  DateField: ({
+    value,
+    onChange,
+    ariaLabel,
+    disabled,
+  }: {
+    value: string;
+    onChange: (v: string) => void;
+    ariaLabel?: string;
+    disabled?: boolean;
+  }) => (
+    <input
+      aria-label={ariaLabel}
+      value={value}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  ),
+}));
+
 
 function payload(overrides: Record<string, unknown> = {}) {
   return {
@@ -486,7 +514,7 @@ describe("DashboardPage — page-level analytics range selector", () => {
   it("the Views-by-Campaign card's own 7d/30d/90d selector is GONE; All time fetches its widest range=90 grid", async () => {
     render(<DashboardPage />);
     await waitFor(() =>
-      expect(screen.getByText("Views by Campaign")).toBeTruthy(),
+      expect(screen.getByText("Views by UGC Deal")).toBeTruthy(),
     );
     expect(screen.queryByText("7d")).toBeNull();
     expect(screen.queryByText("30d")).toBeNull();
@@ -775,7 +803,7 @@ describe("DashboardPage — layout restructure (owner: 'there are still these we
   it("gives Views by Campaign and Posting consistency their own full-width rows — the old 5-col Charts Row grid and its col-span stacks are gone", async () => {
     const { container } = render(<DashboardPage />);
     await waitFor(() =>
-      expect(screen.getByText("Views by Campaign")).toBeTruthy(),
+      expect(screen.getByText("Views by UGC Deal")).toBeTruthy(),
     );
 
     expect(container.querySelector(".lg\\:grid-cols-5")).toBeNull();

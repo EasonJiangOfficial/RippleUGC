@@ -34,14 +34,14 @@ export async function POST(
 
   if (!campaign) {
     return NextResponse.json(
-      { error: "Campaign not found" },
+      { error: "UGC Deal not found" },
       { status: 404 }
     );
   }
 
   if (campaign.brandId !== brand.brandId) {
     return NextResponse.json(
-      { error: "You do not own this campaign" },
+      { error: "You do not own this UGC deal" },
       { status: 403 }
     );
   }

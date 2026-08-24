@@ -50,7 +50,7 @@ import type {
 import { timeAgo } from "@/lib/relative-time";
 import { ChartCard, fmtCompact } from "@/app/community/dashboard/charts/chart-kit";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
-import { getPlatformVideoUrl } from "@/lib/platform-display";
+import { getPlatformVideoUrl, formatHandle } from "@/lib/platform-display";
 
 /**
  * Fetch one page of latest posts. Injectable so tests (and future callers)
@@ -116,7 +116,7 @@ interface LatestPostsSectionProps {
 
 export function LatestPostsSection({
   fetchLatestPosts = defaultFetchLatestPosts,
-  subtitle = "Newest posts on your campaigns · cross-platform copies listed separately",
+  subtitle = "Newest posts on your UGC deals · cross-platform copies listed separately",
   thumbnailHealUrl,
   campaignOptions = [],
 }: LatestPostsSectionProps) {
@@ -212,7 +212,7 @@ export function LatestPostsSection({
           value={campaignId}
           onChange={setCampaignId}
           disabled={isLoading}
-          ariaLabel="Latest posts campaign filter"
+          ariaLabel="Latest posts UGC deal filter"
         />
       }
     >
@@ -331,7 +331,7 @@ function PlatformHandle({
 }) {
   const cls = "h-3 w-3 shrink-0";
   const text = username
-    ? `@${username}`
+    ? `${formatHandle(username)}`
     : platform === "TIKTOK"
       ? "TikTok"
       : platform === "INSTAGRAM"
@@ -364,7 +364,7 @@ function PlatformHandle({
     );
   }
   return (
-    <span className="inline-flex min-w-0 items-center gap-1 font-medium text-red-600 dark:text-red-400">
+    <span className="inline-flex min-w-0 items-center gap-1 font-medium text-[var(--color-danger)]">
       <YouTubeIcon className={cls} />
       <span className="truncate">{text}</span>
     </span>

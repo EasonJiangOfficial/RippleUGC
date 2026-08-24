@@ -10,7 +10,6 @@
  * file still has that logic — which is exactly how F18 shipped: the F15 fix
  * added a lock whose NAME differed from the other call site's, so the two
  * excluded nothing. These regex guards pin the shipped file itself. Same
- * pattern as app/api/admin/ultra/*\/__tests__/lock-order.source.test.ts.
  */
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";

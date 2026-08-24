@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { Card } from "@/components/shadcn/card";
+import { MeaningIcon } from "@/components/ui/MeaningIcon";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -16,12 +17,13 @@ import { PostCommentThread } from "@/components/posts/PostCommentThread";
 import { PostTranscriptCard } from "@/components/posts/PostTranscriptCard";
 import { ReviewOutcomePanel } from "@/components/posts/ReviewOutcomePanel";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
+import { EditorDeliveryCard } from "@/components/posts/EditorDeliveryCard";
 import { AccountReconnectBanner } from "@/components/posts/AccountReconnectBanner";
 import { isReconnectNoticeMootForPostStatus } from "@/lib/posts/session-invalidated";
 import { ViewsOverTimeChart, type ViewHistorySeriesInput } from "@/components/posts/ViewsOverTimeChart";
 import { format } from "date-fns";
 import { timeAgo } from "@/lib/relative-time";
-import { getPlatformPostUrl } from "@/lib/platform-display";
+import { getPlatformPostUrl, formatHandle } from "@/lib/platform-display";
 import {
   isTargetlessIncomplete,
   targetlessIncompleteReason,
@@ -199,6 +201,14 @@ interface PostData {
     readonly total: number;
   } | null;
   readonly videoUrl: string | null;
+  /**
+   * The editor's DELIVERED cut (`ScheduledPost.editedVideoId`) and its URL.
+   * GET /api/posts/[id] already returns both; this page just never read them,
+   * which is why `lib/posts/editor-hold.ts` told creators to "Open the post and
+   * press 'Use this video'" on a page that had no such button.
+   */
+  readonly editedVideo?: { readonly id: string; readonly filename: string } | null;
+  readonly editedVideoUrl?: string | null;
   // ASR transcript of the post's own video (POST /api/posts/[id]/
   // transcribe). Optional so synced-fallback payloads (which omit the
   // ScheduledPost columns) still typecheck.
@@ -304,9 +314,9 @@ function getStatusBadgeVariant(status: string) {
 
 function getLogIcon(level: string) {
   switch (level) {
-    case "ERROR": return <XCircle className="w-4 h-4 text-red-400 shrink-0" />;
-    case "WARN": return <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />;
-    default: return <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />;
+    case "ERROR": return <XCircle className="w-4 h-4 text-[var(--color-danger)] shrink-0" />;
+    case "WARN": return <AlertTriangle className="w-4 h-4 text-[var(--color-warning)] shrink-0" />;
+    default: return <CheckCircle2 className="w-4 h-4 text-[var(--color-success)] shrink-0" />;
   }
 }
 
@@ -371,7 +381,7 @@ function InstagramInsightsSection({ postId, hasReel }: InstagramInsightsSectionP
   return (
     <Card className="p-5">
       <div className="flex items-center gap-2 mb-4">
-        <Instagram className="w-4 h-4 text-blue-400" />
+        <Instagram className="w-4 h-4 text-[var(--link)]" />
         <h3 className="text-sm font-semibold text-themed">Instagram Insights</h3>
       </div>
 
@@ -381,7 +391,7 @@ function InstagramInsightsSection({ postId, hasReel }: InstagramInsightsSectionP
         </div>
       ) : errorMessage ? (
         <div className="py-6 text-center">
-          <AlertTriangle className="w-5 h-5 text-amber-400 mx-auto mb-2" />
+          <AlertTriangle className="w-5 h-5 text-[var(--color-warning)] mx-auto mb-2" />
           <p className="text-sm text-themed-muted">{errorMessage}</p>
         </div>
       ) : insights === null ? (
@@ -938,7 +948,7 @@ export default function PostDetailPage() {
                 setIsDeleting(false);
               }
             }}
-            className="flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-red-400 hover:text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 rounded-lg transition-all"
+            className="flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] rounded-lg transition-all"
           >
             <Trash2 className="w-3 h-3" />
             {isDeleting ? "Deleting..." : "Delete"}
@@ -974,7 +984,7 @@ export default function PostDetailPage() {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* Video preview */}
         <Card className="p-0 overflow-hidden md:col-span-1">
-          <div className="aspect-[9/16] bg-black/20 dark:bg-white/5 relative">
+          <div className="aspect-[9/16] bg-[var(--surface-secondary)] relative">
             {post.videoUrl ? (
               <video
                 src={post.videoUrl}
@@ -1025,7 +1035,7 @@ export default function PostDetailPage() {
             <div className="p-3 border-t border-themed">
               <button
                 onClick={() => setShowReplace(!showReplace)}
-                className="w-full flex items-center justify-center gap-2 text-xs text-blue-500 hover:text-blue-400 transition-colors py-1.5"
+                className="w-full flex items-center justify-center gap-2 text-xs text-[var(--link)] hover:underline transition-colors py-1.5"
               >
                 <Upload className="w-3.5 h-3.5" />
                 Replace Video
@@ -1039,25 +1049,54 @@ export default function PostDetailPage() {
               Lite creator WITH an assigned editor is allowed here exactly as
               they are everywhere else. No provider is needed — the hook
               fetches for itself when there is none (see SendClipsAccess). */}
-          {post.video && (
-            <div className="px-3 pb-3">
-              <SendClipsToEditorButton
-                postId={post.id}
-                creativePhase={post.creativePhase}
-                hasVideo
-                size="panel"
-                onUpdated={(patch) =>
-                  setPost((prev) =>
-                    prev ? { ...prev, creativePhase: patch.creativePhase } : prev,
-                  )
-                }
-              />
-            </div>
-          )}
+          {/* NOT gated on `post.video` any more. A row created by the Plan path
+              has no video by design, so that gate blanked this page for exactly
+              the posts the Plan flow makes. The shared control renders disabled
+              with a visible reason instead. */}
+          <div className="px-3 pb-3">
+            <SendClipsToEditorButton
+              postId={post.id}
+              status={post.status}
+              creativePhase={post.creativePhase}
+              hasVideo={Boolean(post.video)}
+              brandId={post.campaign?.brandId ?? null}
+              size="panel"
+              onUpdated={(patch) =>
+                setPost((prev) =>
+                  prev ? { ...prev, creativePhase: patch.creativePhase } : prev,
+                )
+              }
+            />
+          </div>
         </Card>
+
 
         {/* Post info */}
         <div className="md:col-span-2 space-y-4">
+        {/* What the editor sent back. `lib/posts/editor-hold.ts` names THIS
+            page in the held-post sentence ("Open the post and press 'Use this
+            video'"), and until now the card lived only in the planner
+            slide-out, so the instruction pointed at a control that was not
+            here. Same component, same copy, so the sentence is true on both. */}
+          <EditorDeliveryCard
+            postId={post.id}
+            editedVideo={post.editedVideo}
+            editedVideoUrl={post.editedVideoUrl}
+            currentVideoId={post.video?.id ?? post.videoId ?? null}
+            onUsed={(videoId) =>
+              setPost((prev) => (prev ? { ...prev, videoId } : prev))
+            }
+            onDismissed={() =>
+              setPost((prev) =>
+                prev ? { ...prev, editedVideo: null, editedVideoUrl: null } : prev,
+              )
+            }
+            onRevisionRequested={() =>
+              setPost((prev) =>
+                prev ? { ...prev, creativePhase: "EDITING" } : prev,
+              )
+            }
+          />
           {/* Caption & Script */}
           <Card className="p-5">
             <div className="space-y-3">
@@ -1072,7 +1111,7 @@ export default function PostDetailPage() {
                           setEditHashtags(post.hashtags ?? "");
                           setIsEditingCaption(true);
                         }}
-                        className="flex items-center gap-1 text-xs text-themed-dim hover:text-blue-500 transition-colors"
+                        className="flex items-center gap-1 text-xs text-themed-dim hover:text-[var(--link)] transition-colors"
                       >
                         <Pencil className="w-3 h-3" />
                         Edit
@@ -1085,14 +1124,14 @@ export default function PostDetailPage() {
                         value={editCaption}
                         onChange={(e) => setEditCaption(e.target.value)}
                         rows={3}
-                        className="w-full bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 resize-none"
+                        className="w-full bg-[var(--surface-secondary)] border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)] resize-none"
                         placeholder="Write your caption..."
                       />
                       <input
                         type="text"
                         value={editHashtags}
                         onChange={(e) => setEditHashtags(e.target.value)}
-                        className="w-full bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-sm text-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        className="w-full bg-[var(--surface-secondary)] border border-themed rounded-xl px-4 py-2.5 text-sm text-[var(--link)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
                         placeholder="#hashtags #here"
                       />
                       <div className="flex items-center gap-2">
@@ -1112,7 +1151,7 @@ export default function PostDetailPage() {
                         {post.description || <span className="text-themed-dim italic">No caption</span>}
                       </p>
                       {post.hashtags && (
-                        <p className="mt-2 text-sm text-blue-500">{post.hashtags}</p>
+                        <p className="mt-2 text-sm text-[var(--link)]">{post.hashtags}</p>
                       )}
                     </>
                   )}
@@ -1134,7 +1173,7 @@ export default function PostDetailPage() {
               {/* Time info */}
               <div className="flex flex-wrap items-center gap-4 pt-3 border-t border-themed">
                 <div className="flex items-center gap-2 text-sm text-themed-muted">
-                  <CalendarDays className="w-4 h-4 text-blue-500" />
+                  <MeaningIcon meaning="schedule" icon={CalendarDays} className="w-4 h-4" />
                   <span>Scheduled: {format(new Date(post.scheduledAt), "MMM d, yyyy · h:mm a")}</span>
                 </div>
                 <div className="flex items-center gap-2 text-sm text-themed-muted">
@@ -1147,7 +1186,7 @@ export default function PostDetailPage() {
                       setRescheduleDate(format(new Date(post.scheduledAt), "yyyy-MM-dd'T'HH:mm"));
                       setShowReschedule(!showReschedule);
                     }}
-                    className="flex items-center gap-1.5 text-xs text-blue-500 hover:text-blue-400 transition-colors ml-auto"
+                    className="flex items-center gap-1.5 text-xs text-[var(--link)] hover:underline transition-colors ml-auto"
                   >
                     <CalendarDays className="w-3.5 h-3.5" />
                     {post.status === "FAILED" ? "Reschedule" : "Change Time"}
@@ -1203,17 +1242,17 @@ export default function PostDetailPage() {
           {/* Stats overview */}
           <div className="grid grid-cols-3 gap-3">
             <Card className="p-4 text-center">
-              <Eye className="w-5 h-5 mx-auto mb-1.5 text-blue-500" />
+              <Eye className="w-5 h-5 mx-auto mb-1.5 text-[var(--link)]" />
               <p className="text-2xl font-bold text-themed">{fmtNumber(post.totalViews)}</p>
               <p className="text-xs text-themed-dim mt-0.5">Views</p>
             </Card>
             <Card className="p-4 text-center">
-              <Heart className="w-5 h-5 mx-auto mb-1.5 text-blue-400" />
+              <Heart className="w-5 h-5 mx-auto mb-1.5 text-[var(--link)]" />
               <p className="text-2xl font-bold text-themed">{fmtNumber(totalLikes)}</p>
               <p className="text-xs text-themed-dim mt-0.5">Likes</p>
             </Card>
             <Card className="p-4 text-center">
-              <MessageCircle className="w-5 h-5 mx-auto mb-1.5 text-blue-400" />
+              <MessageCircle className="w-5 h-5 mx-auto mb-1.5 text-[var(--link)]" />
               <p className="text-2xl font-bold text-themed">{fmtNumber(totalComments)}</p>
               <p className="text-xs text-themed-dim mt-0.5">Comments</p>
             </Card>
@@ -1251,7 +1290,7 @@ export default function PostDetailPage() {
                 onClick={() => setReplaceMode("upload")}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
                   replaceMode === "upload"
-                    ? "bg-blue-600/20 text-blue-500 border border-blue-600/30"
+                    ? "bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] text-[var(--link)] border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]"
                     : "text-themed-muted hover:text-themed"
                 }`}
               >
@@ -1262,7 +1301,7 @@ export default function PostDetailPage() {
                 onClick={() => setReplaceMode("drive")}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
                   replaceMode === "drive"
-                    ? "bg-blue-600/20 text-blue-500 border border-blue-600/30"
+                    ? "bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] text-[var(--link)] border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]"
                     : "text-themed-muted hover:text-themed"
                 }`}
               >
@@ -1273,7 +1312,7 @@ export default function PostDetailPage() {
 
             {replaceMode === "upload" ? (
               <div>
-                <label className="flex flex-col items-center justify-center w-full h-32 border-2 border-dashed border-themed rounded-xl cursor-pointer hover:border-blue-600/50 transition-colors">
+                <label className="flex flex-col items-center justify-center w-full h-32 border-2 border-dashed border-themed rounded-xl cursor-pointer hover:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] transition-colors">
                   <Upload className="w-8 h-8 text-themed-dim mb-2" />
                   <span className="text-sm text-themed-muted">Click to select video</span>
                   <span className="text-xs text-themed-dim mt-1">MP4, MOV, AVI, WebM (max 500 MB)</span>
@@ -1307,7 +1346,7 @@ export default function PostDetailPage() {
                         </button>
                       </div>
                     </div>
-                    <div className="w-full h-2 bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
+                    <div className="w-full h-2 bg-[var(--surface-secondary)] rounded-full overflow-hidden">
                       <div
                         className="h-full bg-[var(--color-primary)] transition-all duration-300"
                         style={{ width: `${uploadProgress}%` }}
@@ -1323,7 +1362,7 @@ export default function PostDetailPage() {
                   value={driveUrl}
                   onChange={(e) => setDriveUrl(e.target.value)}
                   placeholder="https://drive.google.com/file/d/..."
-                  className="flex-1 px-3 py-2 rounded-lg bg-black/5 dark:bg-white/5 border border-themed text-themed text-sm placeholder:text-themed-dim focus:outline-none focus:border-blue-600/50"
+                  className="flex-1 px-3 py-2 rounded-lg bg-[var(--surface-secondary)] border border-themed text-themed text-sm placeholder:text-themed-dim focus:outline-none focus:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
                   disabled={isReplacing}
                 />
                 <Button
@@ -1344,7 +1383,7 @@ export default function PostDetailPage() {
       {post.revenue && post.revenue.total > 0 && (
         <Card className="p-5">
           <div className="flex items-center gap-2 mb-4">
-            <DollarSign className="w-5 h-5 text-emerald-400" />
+            <MeaningIcon meaning="money" icon={DollarSign} className="w-5 h-5" />
             <h3 className="text-sm font-semibold text-themed">Estimated Revenue</h3>
           </div>
           {/* CPM column renders only when the deal has a CPM component, so
@@ -1360,19 +1399,19 @@ export default function PostDetailPage() {
             </div>
             <div>
               <p className="text-xs text-themed-dim">View Bonus</p>
-              <p className="text-lg font-bold text-emerald-400">{fmtMoney(post.revenue.bonus)}</p>
+              <p className="text-lg font-bold text-[var(--color-success)]">{fmtMoney(post.revenue.bonus)}</p>
             </div>
             {(post.revenue.cpm ?? 0) > 0 && (
               <div>
                 <p className="text-xs text-themed-dim">CPM</p>
-                <p className="text-lg font-bold text-emerald-400">
+                <p className="text-lg font-bold text-[var(--color-success)]">
                   {fmtMoney(post.revenue.cpm ?? 0)}
                 </p>
               </div>
             )}
             <div>
               <p className="text-xs text-themed-dim">Total</p>
-              <p className="text-2xl font-bold text-emerald-500 dark:text-emerald-400">
+              <p className="text-2xl font-bold text-[var(--color-success)]">
                 {fmtMoney(post.revenue.total)}
               </p>
             </div>
@@ -1384,7 +1423,7 @@ export default function PostDetailPage() {
       {post.status === "PUBLISHING" && (
         <Card className="p-5">
           <div className="flex items-center gap-3 mb-3">
-            <div className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+            <div className="w-2 h-2 rounded-full bg-[var(--color-warning)] animate-pulse" />
             <h3 className="text-sm font-semibold text-themed">Publishing in progress...</h3>
           </div>
           {(() => {
@@ -1399,7 +1438,7 @@ export default function PostDetailPage() {
                   <span>{done} of {total} targets complete</span>
                   <span>{pct}%</span>
                 </div>
-                <div className="w-full h-2.5 bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
+                <div className="w-full h-2.5 bg-[var(--surface-secondary)] rounded-full overflow-hidden">
                   <motion.div
                     className="h-full bg-[var(--color-primary)] rounded-full"
                     initial={false}
@@ -1455,17 +1494,17 @@ export default function PostDetailPage() {
                     const platform = target.connectedAccount.platform.toUpperCase();
                     const containerClass =
                       platform === "INSTAGRAM"
-                        ? "bg-blue-500/10 border border-blue-500/20"
+                        ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_20%,transparent)]"
                         : platform === "YOUTUBE"
-                          ? "bg-red-500/10 border border-red-500/20"
+                          ? "bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)]"
                           : platform === "FACEBOOK"
-                            ? "bg-[var(--chart-facebook)]/10 border border-[var(--chart-facebook)]/20"
+                            ? "bg-[color-mix(in_srgb,var(--chart-facebook)_10%,transparent)] border border-[color-mix(in_srgb,var(--chart-facebook)_20%,transparent)]"
                             : "bg-white/10 border border-white/20";
                     const iconClass =
                       platform === "INSTAGRAM"
-                        ? "text-blue-400"
+                        ? "text-[var(--link)]"
                         : platform === "YOUTUBE"
-                          ? "text-red-500"
+                          ? "text-[var(--color-danger)]"
                           : platform === "FACEBOOK"
                             ? "text-[var(--chart-facebook)]"
                             : "text-themed-muted";
@@ -1498,14 +1537,14 @@ export default function PostDetailPage() {
                               href={postUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="text-sm font-medium text-themed hover:text-blue-500 transition-colors inline-flex items-center gap-1 min-w-0 max-w-full"
+                              className="text-sm font-medium text-themed hover:text-[var(--link)] transition-colors inline-flex items-center gap-1 min-w-0 max-w-full"
                             >
-                              <span className="truncate">@{target.connectedAccount.username}</span>
+                              <span className="truncate">{formatHandle(target.connectedAccount.username)}</span>
                               <ExternalLink className="w-3 h-3 opacity-70 shrink-0" />
                             </a>
                           ) : (
                             <p className="text-sm font-medium text-themed truncate">
-                              @{target.connectedAccount.username}
+                              {formatHandle(target.connectedAccount.username)}
                             </p>
                           )}
                           <p className="text-[10px] text-themed-dim capitalize truncate">
@@ -1532,7 +1571,7 @@ export default function PostDetailPage() {
                   (target.autoRetryAt &&
                   new Date(target.autoRetryAt).getTime() > Date.now() ? (
                     <span
-                      className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-600 dark:text-amber-400 shrink-0"
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--color-warning)] shrink-0"
                       title="TikTok hit its daily posting limit — we'll retry automatically when it resets. No action needed."
                     >
                       <Clock className="w-3.5 h-3.5" />
@@ -1560,15 +1599,15 @@ export default function PostDetailPage() {
                     (desktop only) keeps them flush right exactly as before. */}
                 <div className="flex items-center flex-wrap gap-3 sm:gap-5 sm:ml-auto">
                   <div className="flex items-center gap-1 text-sm text-themed-muted">
-                    <Eye className="w-3.5 h-3.5 text-blue-500" />
+                    <Eye className="w-3.5 h-3.5 text-[var(--link)]" />
                     <span>{fmtNumber(views)}</span>
                   </div>
                   <div className="flex items-center gap-1 text-sm text-themed-muted">
-                    <Heart className="w-3.5 h-3.5 text-blue-400" />
+                    <Heart className="w-3.5 h-3.5 text-[var(--link)]" />
                     <span>{fmtNumber(likes)}</span>
                   </div>
                   <div className="flex items-center gap-1 text-sm text-themed-muted">
-                    <MessageCircle className="w-3.5 h-3.5 text-blue-400" />
+                    <MessageCircle className="w-3.5 h-3.5 text-[var(--link)]" />
                     <span>{fmtNumber(comments)}</span>
                   </div>
                 </div>
@@ -1617,9 +1656,9 @@ export default function PostDetailPage() {
           <div className="space-y-3">
             {post.engagementSessions.map((session) => (
               <div key={session.id} className="rounded-lg border border-themed overflow-hidden">
-                <div className="flex items-center gap-2 px-3 py-2 bg-black/5 dark:bg-white/5">
+                <div className="flex items-center gap-2 px-3 py-2 bg-[var(--surface-secondary)]">
                   <span className="text-xs text-themed-muted">
-                    @{session.connectedAccount.username}
+                    {formatHandle(session.connectedAccount.username)}
                   </span>
                   <Badge variant="default" className="text-[10px]">
                     {session.sessionType === "pre-post" ? "Pre-post" : "Post-post"}
@@ -1654,7 +1693,7 @@ export default function PostDetailPage() {
             {post.logs.map((log) => (
               <div
                 key={log.id}
-                className="flex items-start gap-3 text-sm p-2.5 rounded-lg bg-black/3 dark:bg-white/3"
+                className="flex items-start gap-3 text-sm p-2.5 rounded-lg bg-[var(--surface-secondary)]"
               >
                 {getLogIcon(log.level)}
                 <div className="flex-1 min-w-0">

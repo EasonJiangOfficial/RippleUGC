@@ -101,7 +101,7 @@ export function VaApprovalQueue() {
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6">
       <header className="mb-5">
-        <h1 className="text-xl font-semibold text-themed">Approvals</h1>
+        <h1 className="text-body-sm text-themed">Approvals</h1>
         <p className="mt-1 text-sm text-themed-muted">
           Review each day&apos;s cut from your creators. Approving schedules the
           post; needs-changes sends it back to the editor. For brand-sponsored
@@ -112,7 +112,7 @@ export function VaApprovalQueue() {
       {actionError && (
         <div
           role="alert"
-          className="mb-4 flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-600 dark:text-red-300"
+          className="mb-4 flex items-start gap-2 rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-sm text-[var(--color-danger)]"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{actionError}</span>
@@ -132,7 +132,7 @@ export function VaApprovalQueue() {
           <button
             type="button"
             onClick={() => void load()}
-            className="text-sm font-medium text-blue-600 hover:underline dark:text-blue-400"
+            className="text-sm font-medium text-[var(--color-primary)] hover:underline"
           >
             Try again
           </button>

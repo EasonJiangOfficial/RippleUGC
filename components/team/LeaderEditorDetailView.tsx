@@ -62,7 +62,10 @@ function firstLine(text: string): string {
 export interface LeaderEditorDetailViewProps {
   editorId: string;
   detailEndpoint: string;
-  overviewHref: "/brand/team/editors" | "/community/team/editors";
+  /** The Editors tab of the org's Team page. Was the retired
+   *  /{org}/team/editors overview page, which is now a redirect — pointing at
+   *  it would cost the reader an extra hop on every "back" click. */
+  overviewHref: "/brand/team?tab=editors" | "/community/team?tab=editors";
 }
 
 export function LeaderEditorDetailView({
@@ -145,9 +148,9 @@ export function LeaderEditorDetailView({
             className="inline-flex items-center gap-1 text-xs text-[var(--glass-text-muted)] hover:underline"
           >
             <ChevronLeft className="h-3.5 w-3.5" />
-            Editor overview
+            Team / Editors
           </Link>
-          <h1 className="mt-1 text-2xl font-bold text-themed">{label}</h1>
+          <h1 className="mt-1 text-heading-3 text-themed">{label}</h1>
           {editor?.name && (
             <p className="text-xs text-[var(--glass-text-muted)]">{editor.email}</p>
           )}
@@ -158,7 +161,7 @@ export function LeaderEditorDetailView({
       <WorkspaceOverviewTiles tiles={tiles} loading={loading} columns={4} />
 
       <div className="space-y-4">
-        <h2 className="text-lg font-semibold text-themed">Assigned students</h2>
+        <h2 className="text-body-sm text-themed">Assigned students</h2>
         {students.length === 0 ? (
           <GlassCard className="py-10 text-center text-sm text-[var(--glass-text-muted)]">
             No students assigned to this editor yet.
@@ -192,7 +195,7 @@ export function LeaderEditorDetailView({
                       key={video.id}
                       className="flex items-start gap-3 rounded-lg bg-[var(--surface-secondary)] p-3"
                     >
-                      <div className="h-12 w-12 shrink-0 overflow-hidden rounded-md bg-black/5">
+                      <div className="h-12 w-12 shrink-0 overflow-hidden rounded-md bg-[var(--surface-hover)]">
                         {video.video?.id ? (
                           <VideoThumbnail
                             videoId={video.video.id}
@@ -209,7 +212,7 @@ export function LeaderEditorDetailView({
                           {firstLine(video.description)}
                         </p>
                         <p className="mt-0.5 text-xs text-[var(--glass-text-muted)]">
-                          {video.campaign?.name ?? "No campaign"} ·{" "}
+                          {video.campaign?.name ?? "No UGC deal"} ·{" "}
                           {format(parseISO(video.scheduledAt), "MMM d")} ·{" "}
                           {STATE_LABEL[video.editorState] ?? video.editorState}
                         </p>

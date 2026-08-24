@@ -15,7 +15,7 @@
  *     one-line "here's today's video for {brand}" message and stamps
  *     vaSentToBrandAt (shows the per-campaign brand-contact note + a
  *     "Sent ✓ / Waiting Nh" chip).
- * For an ULTRA creator's OWN / community post (no brand) those affordances are
+ * For a creator's OWN / community post (no brand) those affordances are
  * hidden — the Ultra tier is Ripple's own creator offer, so the VA simply
  * approves or requests changes without any brand hand-off.
  *
@@ -34,6 +34,7 @@ import {
   Send,
   Clock,
 } from "lucide-react";
+import { PostingPausedNote } from "@/components/PostingPausedGate";
 import { Button } from "@/components/ui/Button";
 import {
   TikTokIcon,
@@ -41,6 +42,7 @@ import {
   YouTubeIcon,
 } from "@/components/ui/PlatformIcon";
 import type { VaApprovalQueueRow } from "@/lib/va/approval-queue";
+import { formatHandle } from "@/lib/platform-display";
 
 interface VaBrandApprovalCardProps {
   readonly post: VaApprovalQueueRow;
@@ -168,7 +170,7 @@ export function VaBrandApprovalCard({
             {post.student.name?.trim() || "Creator"}
           </span>
           {post.isBrandSponsored && post.campaign && (
-            <span className="inline-flex items-center rounded-md bg-blue-500/15 text-blue-700 dark:text-blue-300 px-2 py-0.5 text-xs font-medium">
+            <span className="inline-flex items-center rounded-md bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)] px-2 py-0.5 text-xs font-medium">
               {post.campaign.brandName?.trim() || post.campaign.name}
             </span>
           )}
@@ -187,7 +189,7 @@ export function VaBrandApprovalCard({
                 className="inline-flex items-center gap-1 text-xs text-themed-muted"
               >
                 <PlatformGlyph platform={p.platform} />
-                {p.username ? `@${p.username}` : null}
+                {p.username ? `${formatHandle(p.username)}` : null}
               </span>
             ))}
           </div>
@@ -200,7 +202,7 @@ export function VaBrandApprovalCard({
           )}
         </p>
 
-        {/* Send-to-brand affordance — brand-sponsored posts only. An ULTRA
+        {/* Send-to-brand affordance — brand-sponsored posts only. A
             creator's own / community post has no brand to hand off to, so the
             VA simply approves or requests changes below. */}
         {post.isBrandSponsored && (
@@ -217,7 +219,7 @@ export function VaBrandApprovalCard({
                 {copied ? "Copied link!" : "Send to brand"}
               </Button>
               {post.vaSentToBrandAt ? (
-                <span className="inline-flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400">
+                <span className="inline-flex items-center gap-1 text-xs text-[var(--color-success)]">
                   <Check className="w-3.5 h-3.5" />
                   Sent
                   {waitingHours !== null && waitingHours > 0 && (
@@ -243,13 +245,18 @@ export function VaBrandApprovalCard({
 
         {/* Decision controls */}
         {!needsChanges ? (
-          <div className="flex items-center gap-2 mt-auto pt-1">
+          <div className="flex flex-col gap-2 mt-auto pt-1">
+          <div className="flex items-center gap-2">
+            {/* Approve routes through handleApprovalDecision, which mints the
+                publish job and refuses while POSTING_PAUSED is on. "Needs
+                changes" is an editing action and stays enabled. */}
             <Button
               variant="primary"
               size="sm"
               onClick={handleApprove}
               isLoading={busy === "approve"}
               disabled={busy !== null}
+              requiresPosting
             >
               <Check className="w-4 h-4 mr-1.5" />
               Approve
@@ -263,6 +270,8 @@ export function VaBrandApprovalCard({
               <RefreshCw className="w-4 h-4 mr-1.5" />
               Needs changes
             </Button>
+          </div>
+          <PostingPausedNote className="justify-start text-left" />
           </div>
         ) : (
           <div className="mt-auto pt-1 flex flex-col gap-2">

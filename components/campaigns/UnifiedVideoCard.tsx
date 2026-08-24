@@ -7,6 +7,8 @@ import {
   YouTubeIcon,
 } from "@/components/ui/PlatformIcon";
 import { timeAgo } from "@/lib/relative-time";
+import { formatHandle } from "@/lib/platform-display";
+import { formatViewCount } from "@/lib/format-views";
 
 function formatCount(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -29,11 +31,11 @@ function PlatformBadgeIcon({
   className: string;
 }) {
   if (platform === "INSTAGRAM")
-    return <Instagram className={`${className} text-blue-400`} />;
+    return <Instagram className={`${className} text-[var(--color-instagram)]`} />;
   if (platform === "YOUTUBE")
-    return <YouTubeIcon className={`${className} text-red-500`} />;
+    return <YouTubeIcon className={`${className} text-[var(--chart-youtube)]`} />;
   if (platform === "FACEBOOK")
-    return <FacebookIcon className={`${className} text-[#1877F2]`} />;
+    return <FacebookIcon className={`${className} text-[var(--chart-facebook)]`} />;
   return <TikTokIcon className={className} />;
 }
 
@@ -78,9 +80,9 @@ export function UnifiedVideoCard({
   );
 
   return (
-    <div className="group rounded-xl overflow-hidden surface-secondary border border-themed hover:border-blue-600/30 transition-all duration-200">
+    <div className="group rounded-xl overflow-hidden surface-secondary border border-themed hover:border-[color-mix(in_srgb,var(--color-primary)_52%,transparent)] transition-all duration-200">
       {/* Thumbnail */}
-      <div className="relative aspect-[9/16] bg-black/10 dark:bg-white/5 overflow-hidden">
+      <div className="relative aspect-[9/16] bg-[var(--surface-hover)] overflow-hidden">
         {thumbnail ? (
           <img
             src={thumbnail}
@@ -99,7 +101,7 @@ export function UnifiedVideoCard({
             <div
               key={p.linkId}
               className="bg-black/60 backdrop-blur-sm rounded-full p-1.5"
-              title={`@${p.username} on ${p.platform}`}
+              title={`${formatHandle(p.username)} on ${p.platform}`}
             >
               <PlatformBadgeIcon platform={p.platform} className="w-3.5 h-3.5" />
             </div>
@@ -108,7 +110,7 @@ export function UnifiedVideoCard({
 
         {/* Linked badge */}
         {aggregated.postCount > 1 && (
-          <div className="absolute top-2 left-2 bg-blue-600/80 backdrop-blur-sm rounded-full px-2 py-0.5 flex items-center gap-1">
+          <div className="absolute top-2 left-2 bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] backdrop-blur-sm rounded-full px-2 py-0.5 flex items-center gap-1">
             <Link2 className="w-3 h-3 text-white" />
             <span className="text-[10px] text-white font-medium">
               {aggregated.postCount} linked
@@ -151,9 +153,9 @@ export function UnifiedVideoCard({
                 className="flex items-center gap-2 text-[11px] text-themed/50"
               >
                 <PlatformBadgeIcon platform={p.platform} className="w-3 h-3 shrink-0" />
-                <span className="truncate">@{p.username}</span>
+                <span className="truncate">{formatHandle(p.username)}</span>
                 <span className="ml-auto shrink-0">
-                  {formatCount(p.viewCount)} views
+                  {formatViewCount(p.viewCount)} views
                 </span>
               </div>
             ))}

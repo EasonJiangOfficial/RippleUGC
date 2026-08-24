@@ -26,7 +26,11 @@ const mockPrisma = vi.hoisted(() => ({
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
 const mockRecordAlert = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
-vi.mock("@/lib/alerts/record", () => ({ recordAlert: mockRecordAlert }));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: mockRecordAlert,
+  }),
+);
 
 import { evaluateAllEditorTrends } from "@/worker/editor-trend-alerts";
 

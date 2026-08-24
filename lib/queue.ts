@@ -237,52 +237,6 @@ export async function enqueuePostReminder(
 }
 
 
-// ─── VA warmup reminder queue (ULTRA managed tier) ────────────────────────
-// Delayed jobs notify the assigned VA to warm a creator's accounts before/after
-// each scheduled post. DISTINCT from the creator-facing post-reminder queue.
-
-export const vaWarmupReminderQueue = new Queue("va-warmup-reminder", {
-  connection: getRedisConnection(),
-  defaultJobOptions: {
-    attempts: 2,
-    backoff: { type: "fixed", delay: 30_000 },
-    removeOnComplete: { count: 500 },
-    removeOnFail: { count: 500 },
-  },
-});
-
-export type VaWarmupReminderKind = "pre" | "post";
-
-export interface VaWarmupReminderJobData {
-  scheduledPostId: string;
-  kind: VaWarmupReminderKind;
-}
-
-/**
- * Deterministic jobId — one pre + one post reminder per post.
- *
- * SEPARATOR IS `-`, NOT `:`, AND THAT IS LOAD-BEARING. BullMQ 5.58.7 added
- * custom-jobId validation (`classes/job.js`): an id may contain ZERO colons,
- * or EXACTLY TWO (a carve-out for legacy repeatable ids). Anything else
- * throws `Custom Id cannot contain :`. This helper used to return
- * `ultra-va-warmup-<kind>:<postId>` — one colon — so every enqueue in
- * lib/va/warmup-reminder.ts threw from the moment the 5.34 → 5.81 bump
- * landed, and VA warmup reminders silently stopped scheduling. The unit
- * suite mocks bullmq wholesale, so nothing caught it; a real-Redis test did
- * (integration/bullmq-jobid-validation.redis.test.ts).
- *
- * `cancelVaWarmupReminders` looks jobs up through this SAME helper, so both
- * sides move together. No migration was needed: the enqueue had been
- * throwing, so no jobs exist under the old id.
- *
- * Do not reintroduce a colon here.
- */
-export function vaWarmupReminderJobId(
-  postId: string,
-  kind: VaWarmupReminderKind,
-): string {
-  return `ultra-va-warmup-${kind}-${postId}`;
-}
 // ─── Stripe Connect payout queue ────────────────────────────────────────────
 
 export type StripeConnectPayoutJobData =
@@ -660,6 +614,44 @@ export interface InspirationAskJobData {
    * Undefined/false in the normal (non-empty-corpus) case.
    */
   corpusEmpty?: boolean;
+  /**
+   * True when the route DELIBERATELY SKIPPED retrieval because the question is
+   * about the pasted links and nothing else — see `referencesSpecificVideos`
+   * (lib/agent/ripple-agent-route.ts).
+   *
+   * ⚠️ NOT the same as `corpusEmpty`, and the two can never both be true.
+   * `corpusEmpty` means retrieval RAN and found nothing, so the worker should
+   * reach for the web. `linkOnly` means retrieval was never asked for, because
+   * the transcripts behind `videoUrls` are the complete evidence — reaching for
+   * the web there would re-introduce exactly the unrelated grounding this flag
+   * exists to remove. It tells the worker two things: thread
+   * `ASK_LINK_ONLY_NOTE` (lib/inspiration/ask.ts) into the prompt instead, and
+   * WRITE CITATIONS for the resolved links back onto the row — the one case
+   * where the worker owns that column, because a pasted video is not resolved
+   * to a row until the worker has run.
+   *
+   * Undefined on every job enqueued before this shipped, which reads as the
+   * previous always-retrieve behaviour.
+   */
+  linkOnly?: boolean;
+  /**
+   * ⛳ MAY THE AGENT OFFER TO ADD PLANNER ROWS FOR THIS ASK?
+   *
+   * Set by `POST /api/inspiration/ask`, which is guarded by `requireMaxUser()`
+   * — so this carries the SERVER'S OWN research gate onto the queue rather than
+   * asking the worker to re-decide entitlement from a userId. `isMax` is
+   * derived from `effectivePlan`, so an ACTIVE TRIAL collapses to MAX and gets
+   * this exactly as it gets every other MAX-tier feature. It is the same
+   * predicate `rippleAgentAccess` (lib/agent/ripple-agent-route.ts) mirrors on
+   * the client, and it is deliberately NOT wider: there is no PRO/LITE tiering
+   * on main and `lib/plan-entitlement.ts` does not exist here.
+   *
+   * Undefined on every job enqueued before this shipped, which is falsy and
+   * reads as "no propose tool" — the safe direction. The worker additionally
+   * requires something proposable to exist; see `propose` in
+   * worker/inspiration-ask.ts.
+   */
+  canPropose?: boolean;
 }
 
 // ─── Media-URL backfill queue (post-mortem #2) ──────────────────────────────
@@ -959,6 +951,63 @@ async function confirmEnqueue(
 }
 
 /**
+ * `queue.add()` — but never a silent no-op onto a DEAD job key.
+ *
+ * ═══ THE BUG THIS EXISTS TO KILL ═══════════════════════════════════════════
+ * BullMQ's "an existing jobId is a no-op" is the single-flight guarantee the
+ * mirror jobIds are built on (see {@link videoMirrorJobId}). It is only a
+ * *guarantee* while the retained job is still WORK — waiting, delayed or
+ * active. Once the job reaches `completed` or `failed` its key is RETAINED
+ * (`removeOnComplete` / `removeOnFail`), and re-adding that id does nothing at
+ * all: `add()` resolves, the caller sees success, and no worker will ever run
+ * anything. Verified against bullmq 5.81.2.
+ *
+ * That is survivable when a terminal job also stamped the row's
+ * `videoMirrorAttemptedAt`, because the play route then reports
+ * `tiktok-mirror-failed` — an honest dead end — instead of `preparing`. But a
+ * job can reach a retained terminal state WITHOUT ever stamping the row:
+ *
+ *   - BullMQ's stalled checker fails the job itself once `maxStalledCount` is
+ *     exceeded. The processor NEVER RUNS, so `runVideoMirrorJob`'s bookkeeping
+ *     never happens. This is not hypothetical — `SystemAlert`
+ *     (source `worker/video-mirror`, code `WORKER_STALLED`) has recorded it
+ *     repeatedly, e.g. three jobs on 2026-08-22.
+ *   - the outcome write itself fails, which `recordVideoMirrorOutcome`
+ *     swallows on purpose.
+ *
+ * The row is then left with no `mirroredVideoKey` AND no
+ * `videoMirrorAttemptedAt`, so `shouldEnqueueVideoMirror` says "yes, mirror
+ * this" on every single play — and every one of those enqueues lands on the
+ * dead key. The player is told `preparing`, polls its ~58 s ceiling against a
+ * job that does not exist, fails, and does the same on the next click for the
+ * rest of the 24 h id bucket. The Retry button cannot save it either: the
+ * route's `retry=1` force path is gated on `!shouldEnqueueVideoMirror(row)`,
+ * which is false here, so Retry re-enters this same dead id.
+ *
+ * The fix is to treat a terminal job as what it is — a corpse, not work —
+ * and replace it. The real retry governor was never this key: it is the row's
+ * `videoMirrorAttemptedAt` cooldown (see `videoMirrorQueue`'s `attempts`
+ * comment), which is unaffected by this and still stops a doomed post from
+ * being re-downloaded on every play.
+ */
+async function addWithoutCorpse(
+  queue: Queue<VideoMirrorJobData>,
+  name: string,
+  data: VideoMirrorJobData,
+  opts: { jobId: string; priority?: number },
+): Promise<boolean> {
+  const job = await queue.add(name, data, opts);
+  // Defensive: a job handle without `getState` (an older bullmq, a test
+  // double) simply keeps the pre-existing behaviour.
+  if (typeof job?.getState !== "function") return true;
+  const state = await job.getState();
+  if (state !== "completed" && state !== "failed") return true;
+  await job.remove();
+  await queue.add(name, data, opts);
+  return true;
+}
+
+/**
  * Fire-and-forget enqueue of a background mirror. NEVER throws and never blocks
  * playback for more than {@link VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS}: a Redis outage
  * must not turn a working playback response into an error OR into a slow one —
@@ -982,13 +1031,11 @@ export async function enqueueVideoMirror(
     // can never reject, and consumes a late rejection so a Redis error arriving
     // after the timeout can't surface as an unhandled rejection — which in this
     // repo means a green suite that still exits 1 (the `Errors N error` class).
-    const accepted = videoMirrorQueue
-      .add("inspiration-video-mirror", data, {
+    const accepted = addWithoutCorpse(videoMirrorQueue, "inspiration-video-mirror", data, {
         jobId: videoMirrorJobId(data.videoId, data.source, Date.now(), {
           force: opts.force,
         }),
       })
-      .then(() => true)
       .catch((err: unknown) => {
         console.warn(
           `[video-mirror] enqueue failed for ${data.source}/${data.videoId}:`,
@@ -1123,12 +1170,10 @@ export async function enqueueVideoMirrorWarm(
 ): Promise<boolean> {
   const payload: VideoMirrorJobData = { ...data, warm: true, tier: "warm" };
   try {
-    const accepted = videoMirrorWarmQueue
-      .add(VIDEO_MIRROR_WARM_QUEUE_NAME, payload, {
+    const accepted = addWithoutCorpse(videoMirrorWarmQueue, VIDEO_MIRROR_WARM_QUEUE_NAME, payload, {
         jobId: videoMirrorJobId(data.videoId, data.source, Date.now()),
         priority: VIDEO_MIRROR_WARM_PRIORITY,
       })
-      .then(() => true)
       .catch((err: unknown) => {
         console.warn(
           `[video-mirror-warm] enqueue failed for ${data.source}/${data.videoId}:`,

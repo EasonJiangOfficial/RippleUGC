@@ -129,7 +129,6 @@ const BRAND_AUTHORITY_DENIED: readonly { path: string; method: string }[] = [
 const DENIED_API_SAMPLE = [
   "/api/brand/team",
   "/api/admin/impersonate/status",
-  "/api/ultra/va-invites", // VA management — explicitly out of scope
   "/api/community/member/todos", // excluded whole tree (mixed self/org scoping)
   "/api/stripe/portal", // money surface stays behind the staff wall
   "/api/user", // no bare /api/user route — fail closed

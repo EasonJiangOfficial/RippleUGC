@@ -8,7 +8,7 @@ import { Prisma } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
 import {
-  scopeControlledCampaignIds,
+  scopeRowAdmission,
   connectedAccountScopeWhere,
 } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
@@ -20,8 +20,6 @@ import {
 } from "@/lib/posting/maintenance";
 import type { PublishJobData } from "@/lib/queue";
 import { canCreatePost, incrementPostUsage, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
-import { createManagedUltraPost, isVaGridManaged } from "@/lib/ultra/snap-schedule";
-import { mintWarmupTasks } from "@/lib/ultra/dispatch-effects";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getPublicUrlSafe } from "@/lib/media/safe-url";
 import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
@@ -31,15 +29,19 @@ import { TERMINAL_PHASES } from "@/lib/planner/creative-phase";
 import { comparePlannerWireOrder } from "@/lib/planner/wire-order";
 import { PLANNER_ROW_CAP, PLANNER_HIDDEN_HEADER } from "@/lib/planner/window";
 import { shouldScheduleWarmupAtCreation } from "@/lib/posts/warmup-gate";
-import { scheduleVaWarmupRemindersForUltraPost } from "@/lib/va/warmup-reminder";
 import { postNeedsApproval } from "@/lib/approval/gate";
+import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
 import { notifyApprovalRequest } from "@/lib/messaging";
-import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import {
+  isCreatorScopedCampaign,
+  plannableCampaignWhere,
+} from "@/lib/campaigns/creator-scope";
 import { syncReviewLinkForPostSafe } from "@/lib/review-link/auto-mint";
 import {
   buildReviewLinkSurface,
   REVIEW_LINK_RAW_COLUMNS,
 } from "@/lib/review-link/surface";
+import { formatHandle } from "@/lib/platform-display";
 
 const createSchema = z.object({
   videoId: z.string().min(1),
@@ -78,7 +80,19 @@ const createSchema = z.object({
    * batch import, AddToPlannerSlideout, and every script — none of which has a
    * user standing by to release them.
    */
-  creatorRequireApproval: z.boolean().optional(),
+  /**
+   * Per-post creator self-hold. **DEFAULTS TO `true`** (owner directive,
+   * repeated): a client that says nothing gets the hold. `.default()` rather
+   * than `.optional()` is the entire fix for this route — the parsed value then
+   * flows unchanged into BOTH the `postNeedsApproval` call and the `create`
+   * below, so the status the row is born at and the column it stores can never
+   * disagree.
+   *
+   * ⚠️ This defaults the REQUEST, not the COLUMN. See NEW_POST_REQUIRE_APPROVAL
+   * (lib/approval/gate.ts) for why a `@default` on the column would be an
+   * outage. A client that genuinely wants no hold sends `false` explicitly.
+   */
+  creatorRequireApproval: z.boolean().default(NEW_POST_REQUIRE_APPROVAL),
   // Per-account TikTok settings keyed by connectedAccountId. Required for
   // every TIKTOK accountId in `accountIds` — validated below. No default
   // values per TikTok's content sharing guidelines; the user must select
@@ -236,7 +250,7 @@ export async function POST(req: NextRequest) {
   } | null = null;
   if (campaignId) {
     postCampaign = await prisma.campaign.findFirst({
-      where: { id: campaignId, userId: userId!, archivedAt: null },
+      where: { id: campaignId, ...plannableCampaignWhere(userId!) },
       select: {
         id: true,
         // userId is loaded so the org-root guard below can compare it to
@@ -256,9 +270,9 @@ export async function POST(req: NextRequest) {
     // brandId (the org paying its own owner). Reject with the SAME 404 the
     // not-found/archived branch returns, so the org-root row is indistinguishable
     // from a non-existent one (no enumeration signal).
-    if (!postCampaign || isOrgRootBrandCampaign(postCampaign)) {
+    if (!postCampaign || !isCreatorScopedCampaign(postCampaign)) {
       return NextResponse.json(
-        { error: "Campaign not found or is archived" },
+        { error: "UGC Deal not found or is archived" },
         { status: 404 },
       );
     }
@@ -279,13 +293,6 @@ export async function POST(req: NextRequest) {
   // R2: held posts start at PENDING_APPROVAL; everything else starts SCHEDULED.
   const initialStatus = needsApproval ? "PENDING_APPROVAL" : "SCHEDULED";
 
-  // Inc 5b/9 — an ULTRA creator's post into a VA-managed brand campaign is
-  // SNAPPED to the VA grid (its time is not client-chosen). The snap + the row
-  // create run as ONE advisory-locked transaction below so two concurrent
-  // creates can't pick the same slot. Strictly gated: FREE/PRO/MAX (and ULTRA
-  // own/community) rows keep the raw client time, byte-for-byte.
-  const isManaged = isVaGridManaged(planUser as EffectivePlanUser | null, postCampaign);
-
   // Buffer logic — needs 5 min only when something has to happen BEFORE the
   // scheduled time:
   //   - Pre-post warmup (any selected account with autoWarmup + cookies on a
@@ -293,7 +300,7 @@ export async function POST(req: NextRequest) {
   //   - Approval: a held post that's later approved publishes via a 5-min
   //     buffer, so reserve the lead time up front and ignore postNow.
   // Otherwise 30 sec is enough for BullMQ to pick up the publish job.
-  const willRunWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts, planUser ?? undefined);
+  const willRunWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts);
   const needsLeadTime = willRunWarmup || needsApproval;
   // postNow opts into the absolute minimum buffer (10 sec) — barely
   // enough for BullMQ to pick up the job. Only honored when there's
@@ -321,12 +328,7 @@ export async function POST(req: NextRequest) {
     scheduledDate = new Date(Date.now() + minBufferMs);
   }
 
-  // Buffer check applies to the NON-managed (client-time) path only. A managed
-  // row's time is assigned by the VA-grid snap inside the locked create tx below
-  // (`onBrandApproval` already guarantees slot − now ≥ 5-min buffer + warmup
-  // lead), so a soon client time must NOT be rejected here — the snap pushes it
-  // to the next qualifying grid slot.
-  if (!isManaged && scheduledDate.getTime() - Date.now() < minBufferMs) {
+  if (scheduledDate.getTime() - Date.now() < minBufferMs) {
     return NextResponse.json(
       { error: `Posts must be scheduled at least ${minBufferLabel} in the future` },
       { status: 400 }
@@ -344,7 +346,7 @@ export async function POST(req: NextRequest) {
     if (!s) {
       return NextResponse.json(
         {
-          error: `TikTok account @${a.username} requires privacy + interaction settings. Please review the TikTok section in the planner.`,
+          error: `TikTok account ${formatHandle(a.username)} requires privacy + interaction settings. Please review the TikTok section in the planner.`,
         },
         { status: 400 },
       );
@@ -352,7 +354,7 @@ export async function POST(req: NextRequest) {
     if (s.isBrandedContent && s.privacyLevel === "SELF_ONLY") {
       return NextResponse.json(
         {
-          error: `TikTok @${a.username}: branded content cannot use the private (Only Me) privacy level. Choose a public privacy level or turn off branded content.`,
+          error: `TikTok ${formatHandle(a.username)}: branded content cannot use the private (Only Me) privacy level. Choose a public privacy level or turn off branded content.`,
         },
         { status: 400 },
       );
@@ -363,7 +365,7 @@ export async function POST(req: NextRequest) {
     if (s.disclosureEnabled && !s.isBrandOrganic && !s.isBrandedContent) {
       return NextResponse.json(
         {
-          error: `TikTok @${a.username}: indicate whether your content promotes yourself ("Your brand"), a third party ("Branded content"), or both before posting.`,
+          error: `TikTok ${formatHandle(a.username)}: indicate whether your content promotes yourself ("Your brand"), a third party ("Branded content"), or both before posting.`,
         },
         { status: 400 },
       );
@@ -418,15 +420,13 @@ export async function POST(req: NextRequest) {
       ...(campaignId ? { campaignId } : {}),
       // Per-post creator self-hold. Persisted so a later re-queue (a rejected
       // post sent back to SCHEDULED, a campaign move) re-derives the SAME hold
-      // decision from the row instead of silently un-holding it. Omitted when
-      // the client did not send the field, so the column stays NULL rather than
-      // being written false — NULL and false behave identically to the gate,
-      // but NULL records "this composer never asked".
-      ...(creatorRequireApproval !== undefined ? { creatorRequireApproval } : {}),
-      // Inc 9: only a VA-grid-managed row occupies a VA slot, so ONLY it is
-      // constrained by the (narrowed) partial slot-unique index. Non-managed
-      // rows stay unflagged (default false) → free to share an instant.
-      ...(isManaged ? { vaGridManaged: true } : {}),
+      // decision from the row instead of silently un-holding it.
+      //
+      // ALWAYS written now — the schema above defaults an absent field to
+      // `NEW_POST_REQUIRE_APPROVAL`, so there is no longer an "omitted" case to
+      // guard and a new row never lands on NULL. Pre-existing NULL rows are not
+      // touched by this route and keep behaving exactly as they do today.
+      creatorRequireApproval,
       targets: {
         create: accounts.map((a) => {
           const tiktok =
@@ -479,50 +479,7 @@ export async function POST(req: NextRequest) {
     scheduledAt: Date,
   ) => db.scheduledPost.create({ data: buildCreateData(scheduledAt), include: createInclude });
 
-  // VA-managed rows: snap + create as ONE advisory-locked unit (Inc 9). The
-  // returned vaUserId/warmup mins feed the non-approval warmup-task mint below.
-  let post: Awaited<ReturnType<typeof createScheduledPost>>;
-  let warmupMintVaUserId: string | null = null;
-  let warmupPreMin: number | null = null;
-  let warmupPostMin: number | null = null;
-  if (isManaged) {
-    const managed = await createManagedUltraPost({
-      campaignId: postCampaign!.id,
-      creatorUserId: userId!,
-      requestedAt: scheduledDate,
-      createPost: (tx, slot) => createScheduledPost(tx, slot),
-    });
-    if ("conflict" in managed) {
-      return NextResponse.json(
-        {
-          error: "No available VA posting slot for this campaign — capacity/backlog.",
-          reason: "no-slot",
-        },
-        { status: 409 },
-      );
-    }
-    if ("paused" in managed) {
-      // Campaign paused (dailyVideos = 0) — no VA grid to snap onto (E3). Hold the
-      // post with an actionable 409; nothing was persisted or enqueued (the snap
-      // returned before the row create), and no admin capacity alert is raised.
-      return NextResponse.json(
-        {
-          error: "Campaign is paused — resume it to schedule this post.",
-          reason: "campaign-paused",
-        },
-        { status: 409 },
-      );
-    }
-    post = managed.post;
-    // Side effects below (enqueue delay, reminders, warmup mint) use the SNAPPED
-    // slot, not the raw client time.
-    scheduledDate = managed.slot;
-    warmupMintVaUserId = managed.vaUserId;
-    warmupPreMin = managed.warmupPreMin;
-    warmupPostMin = managed.warmupPostMin;
-  } else {
-    post = await createScheduledPost(prisma, scheduledDate);
-  }
+  const post = await createScheduledPost(prisma, scheduledDate);
 
   await incrementPostUsage(userId!);
 
@@ -581,21 +538,7 @@ export async function POST(req: NextRequest) {
       // Warm-up reminder ~5 min before go-live (no-ops if the post is sooner
       // than that). Tells the user to warm up the accounts this post targets.
       await enqueuePostReminder(post.id, scheduledDate);
-      await scheduleVaWarmupRemindersForUltraPost(post.id, scheduledDate, userId!);
 
-      // Inc 9 (S.gap0): a VA-grid-managed NON-approval post occupies a VA grid
-      // slot but — unlike a brand-APPROVED post (minted later by
-      // dispatchUltraPost) — produced NO VaWarmupTask rows, so it was invisible
-      // to the VA runsheet AND the MISSED sweep. Mint the PRE/POST rows here
-      // (idempotent upsert on [scheduledPostId, kind]) so the structured warmup
-      // accountability covers it too. `warmupMintVaUserId` is set only for a
-      // managed row whose snap resolved a real VA context.
-      if (warmupMintVaUserId && warmupPreMin != null && warmupPostMin != null) {
-        await mintWarmupTasks(post.id, warmupMintVaUserId, scheduledDate, {
-          warmupPreMin,
-          warmupPostMin,
-        });
-      }
     }
 
     // Warmup is enqueued by the publish worker (the SINGLE authoritative
@@ -611,7 +554,7 @@ export async function POST(req: NextRequest) {
     // false (no warmup anywhere), and the "Cancel warmup" button / cancel
     // paths clear it (so the worker skips warmup too). It also drives the
     // "Cancel warmup" button visibility in the planner slideout.
-    const willScheduleWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts, planUser ?? undefined);
+    const willScheduleWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts);
 
     if (willScheduleWarmup) {
       await prisma.scheduledPost.update({
@@ -820,21 +763,18 @@ export async function GET(req: NextRequest) {
 
   // Impersonation scope (TENANT-BOUND): under "View as" only posts whose
   // CAMPAIGN is owned by the bound org (`scopeOrgId`) are visible — a leader
-  // viewing member M must never see M's other-brand posts. Posts with NO campaign
-  // linkage are denied under impersonation (fail-closed). No-op / byte-identical
-  // when not impersonating (a normal creator sees all their own posts).
-  const scopedCampaignIds = impersonating
-    ? await scopeControlledCampaignIds(
-        scopeOrgId!,
-        posts
-          .map((p) => p.campaignId)
-          .filter((c): c is string => c !== null),
-      )
+  // viewing member M must never see M's other-brand posts.
+  //
+  // Campaignless posts follow the SHARED rule (lib/community/session-scope.ts,
+  // `scopeRowAdmission`): admitted under a COMMUNITY scope, still denied under a
+  // BRAND one. This used to deny them unconditionally, which is what made an
+  // impersonated Analytics page read 164 posts where the creator's own read 367.
+  // No-op / byte-identical when not impersonating.
+  const admission = impersonating
+    ? await scopeRowAdmission(scopeOrgId!, posts.map((p) => p.campaignId))
     : null;
-  const scopedPosts = scopedCampaignIds
-    ? posts.filter(
-        (p) => p.campaignId !== null && scopedCampaignIds.has(p.campaignId),
-      )
+  const scopedPosts = admission
+    ? posts.filter((p) => admission.admits(p.campaignId))
     : posts;
 
   // Ultra viral-script P3 (creator surface) — join TrendingFormat name +
@@ -929,6 +869,8 @@ export async function GET(req: NextRequest) {
             videoId: post.videoId,
             autoFeedbackOverride: post.autoFeedbackOverride,
             ownerLinksDisabled,
+            creativePhase: post.creativePhase,
+            editedVideoId: post.editedVideoId,
             reviewPublicId: post.reviewPublicId,
             reviewLinkExpiresAt: post.reviewLinkExpiresAt,
             reviewLinkRevokedAt: post.reviewLinkRevokedAt,

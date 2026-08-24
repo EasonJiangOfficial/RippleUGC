@@ -203,8 +203,11 @@ async function renderPageAndEdit() {
       <CampaignDetailPage />
     </ToastProvider>,
   );
-  await screen.findByLabelText("Base pay per video");
+  // Wait on the CARD, not on a pay input: the read-only state is a summary
+  // now, so the inputs only exist once Edit has been clicked.
+  await screen.findByRole("heading", { name: "Revenue Tracking" });
   fireEvent.click(editButton());
+  await screen.findByLabelText("Base pay per video");
 }
 
 beforeEach(() => {
@@ -297,5 +300,78 @@ describe("CampaignDetailPage — clearing a Stack 2 field survives the save (M1)
     // lib/brand-campaign.ts already stamps on new brand campaigns; it diverges
     // only if an admin moves the site-wide value afterwards.
     expect(patchBodies[1].viewFreezeDays).toBe(14);
+  });
+});
+
+/**
+ * Owner, 2026-08-24: "deactivating campaigns shouldnt be on the revenue
+ * section on the campaign page it should be a button near the top right of
+ * the campaign page across from the campaign name".
+ *
+ * Deactivating stops new daily planner rows and hides the deal from active
+ * surfaces — a PAGE-level action that had nothing to do with the pay
+ * structure it was sitting inside. These assert the placement, not the
+ * styling, so a future refactor is free to restyle it but not to put it back.
+ */
+describe("CampaignDetailPage — the deal status control is page-level", () => {
+  it("renders Deactivate in the header beside the deal name, not inside Revenue Tracking", async () => {
+    render(
+      <ToastProvider>
+        <CampaignDetailPage />
+      </ToastProvider>,
+    );
+    await screen.findByRole("heading", { name: "Revenue Tracking" });
+
+    const status = screen.getByTestId("deal-status-control");
+    const card = screen.getByTestId("revenue-tracking-card");
+    expect(card.contains(status)).toBe(false);
+
+    // Across from the deal name: they share the header's justify-between row.
+    const name = screen.getByRole("heading", { name: "My campaign" });
+    const headerRow = status.parentElement as HTMLElement;
+    expect(headerRow.className).toContain("justify-between");
+    expect(headerRow.contains(name)).toBe(true);
+
+    expect(within(status).getByRole("button", { name: "Deactivate" })).toBeTruthy();
+  });
+
+  it("keeps the sentence that says deactivating is reversible", async () => {
+    render(
+      <ToastProvider>
+        <CampaignDetailPage />
+      </ToastProvider>,
+    );
+    await screen.findByRole("heading", { name: "Revenue Tracking" });
+
+    expect(
+      within(screen.getByTestId("deal-status-control")).getByText(
+        /Deactivating stops new daily planner rows and hides this UGC deal from active surfaces\. Earnings and past posts stay intact, and it is reversible\./,
+      ),
+    ).toBeTruthy();
+  });
+
+  it("still asks for a confirm before deactivating, and never on the way back", async () => {
+    const confirmSpy = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirmSpy);
+
+    render(
+      <ToastProvider>
+        <CampaignDetailPage />
+      </ToastProvider>,
+    );
+    await screen.findByRole("heading", { name: "Revenue Tracking" });
+
+    fireEvent.click(
+      within(screen.getByTestId("deal-status-control")).getByRole("button", {
+        name: "Deactivate",
+      }),
+    );
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    // Declined — nothing was archived.
+    expect(
+      within(screen.getByTestId("deal-status-control")).getByRole("button", {
+        name: "Deactivate",
+      }),
+    ).toBeTruthy();
   });
 });

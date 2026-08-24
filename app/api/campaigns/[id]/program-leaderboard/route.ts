@@ -106,7 +106,7 @@ export async function GET(
 
   if (!campaign || !campaign.brandId) {
     return NextResponse.json(
-      { error: "Campaign not found or not a brand campaign" },
+      { error: "UGC Deal not found or not a brand UGC deal" },
       { status: 404 },
     );
   }
@@ -128,7 +128,7 @@ export async function GET(
     !(await sessionControlsCampaign(acting.scopeOrgId!, campaign))
   ) {
     return NextResponse.json(
-      { error: "Campaign not found or not a brand campaign" },
+      { error: "UGC Deal not found or not a brand UGC deal" },
       { status: 404 },
     );
   }
@@ -215,8 +215,16 @@ export async function GET(
               // reassigned out of the program leaves the set. Applied for EVERY
               // viewer (owner/brand/member/View-as), so no cross-org handle leaks
               // on any path.
+              // `disconnectedAt: null` (2026-08-20): a cross-provider
+              // reconnect soft-retires the superseded row but now KEEPS its
+              // `campaignId` (the pay cycle needs that link — see
+              // lib/accounts/retire-superseded.ts). These are LIVE handle
+              // chips, so without this the same handle renders twice.
               connectedAccounts: {
-                where: { campaignId: { in: programCampaignIds } },
+                where: {
+                  campaignId: { in: programCampaignIds },
+                  disconnectedAt: null,
+                },
                 select: { platform: true, username: true },
               },
             },

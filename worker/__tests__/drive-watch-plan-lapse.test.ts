@@ -87,22 +87,21 @@ const paidMax: DriveWatchPlanOwner = {
   trialDecisionMade: true,
 };
 const lapsedTrial: DriveWatchPlanOwner = {
-  // The defect shape: plan stays MAX, but the trial expired undecided with no
+  // The defect shape: plan stays MAX, but the trial is SPENT undecided with no
   // real sub → effective plan is FREE.
+  // ⚠️ The five posts, not the past date, are what end it (owner ruling
+  // 2026-08-15) — `trialEndsAt` is only the marker that a trial exists.
   plan: "MAX",
   trialEndsAt: past(),
+  scheduledPosts: Array.from({ length: 5 }, (_, i) => ({
+    createdAt: new Date(2026, 0, i + 1),
+  })),
   stripeSubscriptionId: null,
   trialDecisionMade: false,
 };
 const activeTrial: DriveWatchPlanOwner = {
   plan: "MAX",
   trialEndsAt: future(),
-  stripeSubscriptionId: null,
-  trialDecisionMade: false,
-};
-const ultra: DriveWatchPlanOwner = {
-  plan: "ULTRA",
-  trialEndsAt: null,
   stripeSubscriptionId: null,
   trialDecisionMade: false,
 };
@@ -145,7 +144,7 @@ describe("drive-watch poller — survives plan lapse (#78 seam)", () => {
     expect(logged).toContain("[reason: plan-lapsed]");
   });
 
-  it("imports for an ACTIVE-trial owner and an ULTRA owner (both effective PRO+)", () => {
+  it("imports for an ACTIVE-trial owner (effective PRO+)", () => {
     const folders: FolderRow[] = [
       {
         id: "f-trial",
@@ -154,19 +153,12 @@ describe("drive-watch poller — survives plan lapse (#78 seam)", () => {
         folderId: "drive-trial",
         user: activeTrial,
       },
-      {
-        id: "f-ultra",
-        userId: "u-ultra",
-        folderName: "Ultra Managed",
-        folderId: "drive-ultra",
-        user: ultra,
-      },
     ];
     const warn = vi.fn();
     const onImport = vi.fn();
     const result = runPollTick(folders, warn, onImport);
 
-    expect(result.imported).toEqual(["f-trial", "f-ultra"]);
+    expect(result.imported).toEqual(["f-trial"]);
     expect(result.skipped).toEqual([]);
     expect(warn).not.toHaveBeenCalled();
   });

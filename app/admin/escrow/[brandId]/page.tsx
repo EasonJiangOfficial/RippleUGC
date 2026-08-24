@@ -102,7 +102,7 @@ export default function AdminEscrowBrandDetailPage() {
   if (error && !data) {
     return (
       <div className="mx-auto max-w-3xl px-4 py-8">
-        <div className="rounded-lg border border-red-500/40 bg-red-500/5 p-4 text-sm text-red-600">
+        <div className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] p-4 text-sm text-[var(--color-danger)]">
           {error}
         </div>
       </div>
@@ -127,7 +127,7 @@ export default function AdminEscrowBrandDetailPage() {
 
       <div className="mb-6 flex items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-themed">{brand.brandName}</h1>
+          <h1 className="text-heading-3 text-themed">{brand.brandName}</h1>
           <p className="mt-1 text-sm text-themed-muted">{brand.email}</p>
         </div>
         <div className="flex items-start gap-4">
@@ -153,7 +153,7 @@ export default function AdminEscrowBrandDetailPage() {
       </div>
 
       {error && (
-        <div className="mb-4 rounded-lg border border-red-500/40 bg-red-500/5 p-3 text-sm text-red-600">
+        <div className="mb-4 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] p-3 text-sm text-[var(--color-danger)]">
           {error}
         </div>
       )}
@@ -198,7 +198,7 @@ export default function AdminEscrowBrandDetailPage() {
 
       {/* ── Manual adjustment (break-glass) ───────────────────────────── */}
       <section className="mb-8">
-        <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-themed-dim">
+        <h2 className="mb-2 text-caption uppercase tracking-wide text-themed-dim">
           Manual adjustment
         </h2>
         <AdjustmentPanel
@@ -214,7 +214,7 @@ export default function AdminEscrowBrandDetailPage() {
       {/* ── Pending proposals for this brand (H12) ──────────────────── */}
       {data.proposals.length > 0 && (
         <section className="mb-8">
-          <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-themed-dim">
+          <h2 className="mb-2 text-caption uppercase tracking-wide text-themed-dim">
             Pending proposals ({data.proposals.length})
           </h2>
           <ProposalQueue
@@ -230,7 +230,7 @@ export default function AdminEscrowBrandDetailPage() {
 
       {/* ── Ledger ─────────────────────────────────────────────────────── */}
       <section>
-        <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-themed-dim">
+        <h2 className="mb-2 text-caption uppercase tracking-wide text-themed-dim">
           Ledger ({ledger.total})
         </h2>
         <div className="overflow-x-auto rounded-xl border border-themed">

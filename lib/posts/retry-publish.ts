@@ -387,14 +387,14 @@ export async function retryPublishTarget(params: {
       data: {
         scheduledPostId: postId,
         level: "WARN",
-        message: `Retry cancelled for ${account.platform} @${account.username}: campaign was deleted mid-flight (${outcome.reason})`,
+        message: `Retry cancelled for ${account.platform} @${account.username}: UGC deal was deleted mid-flight (${outcome.reason})`,
       },
     });
     return {
       ok: false,
       status: 409,
       error:
-        "This post's campaign was deleted. Its account is no longer attached. Retrying would publish to a disconnected campaign.",
+        "This post's UGC deal was deleted. Its account is no longer attached. Retrying would publish to a disconnected UGC deal.",
     };
   }
 

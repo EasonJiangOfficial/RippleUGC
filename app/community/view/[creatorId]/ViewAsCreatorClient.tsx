@@ -97,11 +97,11 @@ export function ViewAsCreatorClient({ creatorId }: { creatorId: string }) {
   if (error || !data) {
     return (
       <div className="max-w-2xl mx-auto py-16 text-center space-y-4">
-        <AlertCircle className="w-10 h-10 mx-auto text-amber-500" />
+        <AlertCircle className="w-10 h-10 mx-auto text-[var(--color-warning)]" />
         <p className="text-themed-muted">{error || "Nothing to show."}</p>
         <Link
           href="/community/creators"
-          className="inline-flex items-center gap-2 text-blue-500 hover:text-blue-400"
+          className="inline-flex items-center gap-2 text-[var(--color-primary)] hover:text-[color-mix(in_srgb,var(--color-primary)_78%,var(--foreground))]"
         >
           <ArrowLeft className="w-4 h-4" /> Back to Members
         </Link>
@@ -110,11 +110,11 @@ export function ViewAsCreatorClient({ creatorId }: { creatorId: string }) {
   }
 
   const stats: { label: string; value: string; icon: typeof Eye; color: string }[] = [
-    { label: "Total Views", value: fmt(data.totalViews), icon: Eye, color: "text-blue-500" },
-    { label: "Videos Posted", value: fmt(data.totalPosted), icon: Video, color: "text-blue-500" },
-    { label: "Earnings", value: money(data.totalEarnings), icon: DollarSign, color: "text-emerald-500" },
-    { label: "Likes", value: fmt(data.totalLikes), icon: Heart, color: "text-rose-500" },
-    { label: "Comments", value: fmt(data.totalComments), icon: MessageCircle, color: "text-amber-500" },
+    { label: "Total Views", value: fmt(data.totalViews), icon: Eye, color: "text-[var(--color-primary)]" },
+    { label: "Videos Posted", value: fmt(data.totalPosted), icon: Video, color: "text-[var(--color-primary)]" },
+    { label: "Earnings", value: money(data.totalEarnings), icon: DollarSign, color: "text-[var(--color-success)]" },
+    { label: "Likes", value: fmt(data.totalLikes), icon: Heart, color: "text-[var(--color-danger)]" },
+    { label: "Comments", value: fmt(data.totalComments), icon: MessageCircle, color: "text-[var(--color-warning)]" },
   ];
 
   return (
@@ -128,7 +128,7 @@ export function ViewAsCreatorClient({ creatorId }: { creatorId: string }) {
           >
             <ArrowLeft className="w-4 h-4" /> Members
           </Link>
-          <h1 className="text-2xl font-bold text-themed">
+          <h1 className="text-heading-3 text-themed">
             Viewing as {status?.name ?? "creator"}
           </h1>
           <p className="mt-1 text-sm text-themed-muted">
@@ -151,7 +151,7 @@ export function ViewAsCreatorClient({ creatorId }: { creatorId: string }) {
       {/* Active campaigns */}
       {data.campaigns.length > 0 && (
         <GlassCard className="p-6">
-          <h2 className="text-lg font-semibold text-themed mb-4">Campaigns</h2>
+          <h2 className="text-body-sm text-themed mb-4">UGC Deals</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {data.campaigns.map((c) => (
               <div
@@ -174,7 +174,7 @@ export function ViewAsCreatorClient({ creatorId }: { creatorId: string }) {
 
       {/* Recent posts */}
       <GlassCard className="p-6">
-        <h2 className="text-lg font-semibold text-themed mb-4">Recent posts</h2>
+        <h2 className="text-body-sm text-themed mb-4">Recent posts</h2>
         {data.recentPosts.length === 0 ? (
           <p className="text-sm text-themed-muted">No posts yet.</p>
         ) : (

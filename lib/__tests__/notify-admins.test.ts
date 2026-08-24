@@ -30,7 +30,7 @@ beforeEach(() => {
 describe("notifyAdminsInApp — per-recipient dedupe fan-out", () => {
   it("notifies EVERY admin, scoping the dedupeKey to each admin id", async () => {
     await notifyAdminsInApp({
-      type: "ULTRA_LEGACY_SUB_CANCEL_FAILED",
+      type: "STRIPE_WEBHOOK_HANDLER_FAILED",
       title: "cancel failed",
       body: "manual cleanup needed",
       dedupeKey: "ultra-legacy-cancel-u-creator",
@@ -61,13 +61,13 @@ describe("notifyAdminsInApp — per-recipient dedupe fan-out", () => {
     findManyMock.mockResolvedValue([{ id: "admin-1" }]);
 
     await notifyAdminsInApp({
-      type: "ULTRA_LEGACY_SUB_CANCEL_FAILED",
+      type: "STRIPE_WEBHOOK_HANDLER_FAILED",
       title: "t",
       body: "b",
       dedupeKey: "ultra-legacy-cancel-userA",
     });
     await notifyAdminsInApp({
-      type: "ULTRA_LEGACY_SUB_CANCEL_FAILED",
+      type: "STRIPE_WEBHOOK_HANDLER_FAILED",
       title: "t",
       body: "b",
       dedupeKey: "ultra-legacy-cancel-userB",

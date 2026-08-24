@@ -476,7 +476,7 @@ export async function PATCH(
           "This maturity payment cannot be re-armed — the escrow funds reserved for it were " +
           "released back when it failed and have since been drawn down by a later settlement " +
           "wave, so this settlement's escrow reservation no longer covers it. No money can be " +
-          "sent against it. Add escrow funds for this campaign and a later settlement wave " +
+          "sent against it. Add escrow funds for this UGC deal and a later settlement wave " +
           "will re-cover this amount.",
         reason: "ESCROW_UNFUNDED",
         reservationRemainingCents: outcome.remainingCents,

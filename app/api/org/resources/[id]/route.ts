@@ -21,7 +21,7 @@ import {
 type Params = { params: Promise<{ id: string }> };
 
 async function patchHandler(req: NextRequest, { params }: Params) {
-  const { orgId, userId, error } = await requireOrgLeader();
+  const { orgId, userId, error } = await requireOrgLeader({ allowStaff: true });
   if (error) return error;
   const disabled = await refuseHiddenNavFeature(orgId!, userId!, "resources");
   if (disabled) return disabled;
@@ -44,7 +44,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
 }
 
 async function deleteHandler(req: NextRequest, { params }: Params) {
-  const { orgId, userId, error } = await requireOrgLeader();
+  const { orgId, userId, error } = await requireOrgLeader({ allowStaff: true });
   if (error) return error;
   const disabled = await refuseHiddenNavFeature(orgId!, userId!, "resources");
   if (disabled) return disabled;

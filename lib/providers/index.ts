@@ -7,28 +7,23 @@
  */
 import type { ConnectedAccount } from "@prisma/client";
 import { getProvider } from "./registry";
-import type {
-  PostingProvider,
-  ProviderName,
-  PublishOptions,
-  PublishResult,
-  SyncOptions,
-  SyncResult,
+import {
+  isProviderName,
+  type PostingProvider,
+  type ProviderName,
+  type PublishOptions,
+  type PublishResult,
+  type SyncOptions,
+  type SyncResult,
 } from "./types";
 
 export type { PostingProvider, ProviderName, PublishOptions, PublishResult, SyncOptions, SyncResult };
 export { getProvider, resolveProviderForNewConnection } from "./registry";
 
 function castProviderName(account: ConnectedAccount): ProviderName {
-  const p = account.provider as ProviderName;
-  if (
-    p === "META_DIRECT" ||
-    p === "TIKTOK_DIRECT" ||
-    p === "YOUTUBE_DIRECT" ||
-    p === "POST_FOR_ME"
-  ) {
-    return p;
-  }
+  // isProviderName lives in ./types next to the ProviderName union so a new
+  // provider can never be accepted by the registry but rejected here.
+  if (isProviderName(account.provider)) return account.provider;
   // Fail CLOSED (architecture/cross-feature P1-1). An unknown/corrupt
   // provider value used to default to META_DIRECT — but this drives real
   // posting: for a non-reviewer that means publishing through an unapproved
@@ -54,10 +49,36 @@ export async function publishForAccount(
   return provider.publish(account, options);
 }
 
+/**
+ * Sync one account's feed.
+ *
+ * RETIRED ACCOUNTS ARE NEVER SWEPT (2026-08-20). Every scheduled sweep already
+ * filtered `disconnectedAt: null` in its own query, but two INTERACTIVE entry
+ * points did not — `app/api/accounts/[id]/sync/route.ts` (findFirst on id +
+ * userId) and `app/api/campaigns/[id]/refresh-views/route.ts` (an unfiltered
+ * `include: { connectedAccounts: true }`). That is how a creator who had just
+ * reconnected watched a card that read "Needs Reconnect" fill a "Syncing
+ * posts… 191 so far" progress bar underneath it.
+ *
+ * The guard lives HERE, at the one seam every sync call routes through, rather
+ * than in each caller's `where` clause — a caller added later cannot forget it.
+ * `publishForAccount` is deliberately left alone: its two callers
+ * (worker/index.ts, lib/posting/batch-publish.ts) already check
+ * `account.disconnectedAt` and CANCEL the target, which is a better outcome
+ * than a thrown error, and moving that decision here would lose it.
+ *
+ * `needsReauthAt` is deliberately NOT a skip condition. A flagged account
+ * cannot PUBLISH, but its already-live posts are still on the platform and
+ * their views still drive earnings and pay cycles — freezing view sync the
+ * moment a credential goes stale would quietly under-pay creators for posts
+ * that are performing fine. Only an account that has actually been retired or
+ * disconnected stops being read.
+ */
 export async function syncPostsForAccount(
   account: ConnectedAccount,
   options: SyncOptions = {},
 ): Promise<SyncResult> {
+  if (account.disconnectedAt) return { synced: 0, errors: 0 };
   const provider = await getProviderForAccount(account);
   return provider.syncPosts(account, options);
 }

@@ -24,6 +24,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { aggregateMemberViewStats } from "@/lib/brand-view-stats";
+import { dedupePlatformPosts } from "@/lib/platform-post-identity";
 import type {
   ActivitySplit,
   EngagementRow,
@@ -147,6 +148,9 @@ export async function aggregateCreatorsHealth(
         likeCount: true,
         commentCount: true,
         postedAt: true,
+        // Cross-provider identity (lib/platform-post-identity.ts).
+        platform: true,
+        platformPostId: true,
         connectedAccount: { select: { userId: true } },
       },
     }),
@@ -156,7 +160,10 @@ export async function aggregateCreatorsHealth(
   // Single scan → per-member accumulators (last post, lifetime views/engagement,
   // and the two momentum windows).
   const accByMember = new Map<string, HealthAccumulator>();
-  for (const p of posts) {
+  // Collapse the same real-world post fetched under two providers before the
+  // scan: lifetime views, engagement and both momentum windows all read one
+  // row as one post.
+  for (const p of dedupePlatformPosts(posts)) {
     const creatorId = p.connectedAccount.userId;
     const acc = accByMember.get(creatorId) ?? emptyAccumulator();
     const views = p.viewCount ?? 0;

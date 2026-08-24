@@ -192,7 +192,7 @@ const fetchMock = vi.fn((url: RequestInfo | URL) => {
   if (u.includes("/api/user/plan")) {
     return Promise.resolve({
       ok: true,
-      json: () => Promise.resolve({ uploads: null, isPro: true, isUltra: false }),
+      json: () => Promise.resolve({ uploads: null, isPro: true }),
     });
   }
   if (u.includes("/api/campaigns")) {
@@ -230,7 +230,7 @@ describe("Auto Poster · tab switcher", () => {
     expect(tabs.map((t) => t.textContent?.trim())).toEqual([
       "New video",
       "Planner",
-      "Campaigns",
+      "UGC Deals",
     ]);
     expect(
       screen.getByRole("tab", { name: "New video" }).getAttribute("aria-selected"),
@@ -240,7 +240,7 @@ describe("Auto Poster · tab switcher", () => {
   it("still does NOT offer Accounts or Calendar as tabs — only Campaigns came back", async () => {
     await renderPage();
     const tabLabels = screen.getAllByRole("tab").map((t) => t.textContent?.trim());
-    expect(tabLabels).toContain("Campaigns");
+    expect(tabLabels).toContain("UGC Deals");
     // D5/D6: Accounts is a modal. D9: Calendar is a view inside Planner.
     expect(tabLabels).not.toContain("Accounts");
     expect(tabLabels).not.toContain("Calendar");
@@ -279,7 +279,7 @@ describe("Auto Poster · Campaigns tab (§4-rev D10 — owner reversal)", () => 
     await renderPage();
     expect(screen.queryByTestId("campaigns-content")).toBeNull();
 
-    fireEvent.click(screen.getByRole("tab", { name: "Campaigns" }));
+    fireEvent.click(screen.getByRole("tab", { name: "UGC Deals" }));
     expect(replaceSpy).toHaveBeenCalledWith("/posts/create?tab=campaigns", {
       scroll: false,
     });
@@ -289,7 +289,7 @@ describe("Auto Poster · Campaigns tab (§4-rev D10 — owner reversal)", () => 
     mockSearch = "tab=campaigns";
     await renderPage();
     expect(
-      screen.getByRole("tab", { name: "Campaigns" }).getAttribute("aria-selected"),
+      screen.getByRole("tab", { name: "UGC Deals" }).getAttribute("aria-selected"),
     ).toBe("true");
     expect(screen.getByTestId("campaigns-content")).toBeTruthy();
     // The other two tab bodies are not also on screen.
@@ -588,7 +588,7 @@ describe("Auto Poster · situational empty states", () => {
     // read. Instead: an honest error with a way out.
     expect(screen.queryByTestId("first-run-checklist")).toBeNull();
     expect(screen.getByRole("alert").textContent).toContain(
-      "couldn't load your campaigns and accounts",
+      "couldn't load your UGC deals and accounts",
     );
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
   });

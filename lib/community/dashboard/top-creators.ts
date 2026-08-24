@@ -21,6 +21,7 @@
  */
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { dedupePlatformPosts } from "@/lib/platform-post-identity";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { resolveRangeWindow } from "@/lib/community/dashboard/content";
 import { buildProfileUrlMap } from "@/lib/account-profile-url";
@@ -40,6 +41,11 @@ export const TOP_CREATORS_DEFAULT_LIMIT = 12;
 const TOP_CREATORS_SELECT = {
   viewCount: true,
   postedAt: true,
+  // Cross-provider identity (lib/platform-post-identity.ts) — one social
+  // account connected through both Outstand and Post for Me syncs the SAME
+  // media twice, and nothing here filters on provider.
+  platform: true,
+  platformPostId: true,
   connectedAccount: { select: { userId: true } },
   unifiedVideoLink: { select: { unifiedVideoId: true } },
 } satisfies Prisma.PlatformPostSelect;
@@ -53,6 +59,8 @@ interface PostRow {
   viewCount: number;
   creatorId: string;
   unifiedVideoId: string | null;
+  platform: string;
+  platformPostId: string;
 }
 
 function toPostRow(p: RawRow): PostRow {
@@ -60,6 +68,8 @@ function toPostRow(p: RawRow): PostRow {
     viewCount: p.viewCount ?? 0,
     creatorId: p.connectedAccount.userId,
     unifiedVideoId: p.unifiedVideoLink?.unifiedVideoId ?? null,
+    platform: p.platform,
+    platformPostId: p.platformPostId,
   };
 }
 
@@ -214,7 +224,10 @@ export async function aggregateTopCreators(
     })
   ).map(toPostRow);
 
-  const ranked = rankCreators(rollupByCreator(rows));
+  // Collapse the same real-world post fetched under two providers BEFORE the
+  // rollup: an un-unified duplicate would otherwise add a whole video AND its
+  // views to the creator's ranking.
+  const ranked = rankCreators(rollupByCreator(dedupePlatformPosts(rows)));
   const total = ranked.length;
   const slice = ranked.slice(offset, offset + limit);
   const nextOffset =

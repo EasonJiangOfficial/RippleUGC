@@ -5,7 +5,8 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { addHours, differenceInDays, isBefore } from "date-fns";
+import { differenceInDays, isBefore } from "date-fns";
+import { isAccountTokenExpired } from "@/lib/accounts/token-expired";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
 import {
@@ -368,6 +369,8 @@ export async function GET(_req: NextRequest, { params }: Params) {
         videoId: post.videoId,
         autoFeedbackOverride: post.autoFeedbackOverride,
         ownerLinksDisabled: post.user?.reviewLinksDisabled ?? false,
+        creativePhase: post.creativePhase,
+        editedVideoId: post.editedVideoId,
         reviewPublicId: post.reviewPublicId,
         reviewLinkExpiresAt: post.reviewLinkExpiresAt,
         reviewLinkRevokedAt: post.reviewLinkRevokedAt,
@@ -493,14 +496,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
         // classifies a HARD provider-credential failure PFM's refresh can't
         // recover from (dead refresh token, revoked permission, invalidated
         // session — health-sweep #40).
-        tokenExpired:
-          a.provider === "POST_FOR_ME"
-            ? needsReauthAt != null
-            : a.tokenExpiresAt
-              ? a.platform.toUpperCase() === "TIKTOK"
-                ? isBefore(addHours(a.tokenExpiresAt, 24), new Date())
-                : isBefore(a.tokenExpiresAt, new Date())
-              : false,
+        tokenExpired: isAccountTokenExpired({ ...a, needsReauthAt }),
         tokenExpiresInDays:
           a.provider === "POST_FOR_ME"
             ? null
@@ -750,7 +746,7 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
     return NextResponse.json(
       {
         error:
-          "Brand campaigns can only be removed by the brand. Ask the brand to remove you from their creators list.",
+          "Brand UGC deals can only be removed by the brand. Ask the brand to remove you from their creators list.",
       },
       { status: 403 },
     );
@@ -784,7 +780,7 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   if (activePosts > 0 || inFlightTargets > 0) {
     const total = activePosts + inFlightTargets;
     return NextResponse.json(
-      { error: `Cannot delete campaign with ${total} active post(s) or in-flight retry. Cancel or wait for them to finish first.` },
+      { error: `Cannot delete UGC deal with ${total} active post(s) or in-flight retry. Cancel or wait for them to finish first.` },
       { status: 409 }
     );
   }
@@ -806,13 +802,13 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
       return NextResponse.json(
         {
           error:
-            "Cannot delete campaign: a post is being published right now. Wait for it to finish, then try again.",
+            "Cannot delete UGC deal: a post is being published right now. Wait for it to finish, then try again.",
         },
         { status: 409 },
       );
     }
     const msg = err instanceof Error ? err.message : "Delete failed";
     console.error("[Campaign DELETE] Dissolution failed:", msg);
-    return NextResponse.json({ error: "Failed to delete campaign" }, { status: 500 });
+    return NextResponse.json({ error: "Failed to delete UGC deal" }, { status: 500 });
   }
 }

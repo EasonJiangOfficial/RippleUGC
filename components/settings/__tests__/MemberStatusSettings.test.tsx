@@ -161,7 +161,7 @@ describe("MemberStatusSettings", () => {
     const post = calls.find((c) => c.method === "POST");
     expect(post).toBeTruthy();
     expect(post!.url).toBe("/api/org/member-statuses?orgKind=brand");
-    expect(post!.body).toEqual({ label: "Paused", color: "#3B82F6" });
+    expect(post!.body).toEqual({ label: "Paused", color: "#0a66ed" });
     expect(toastSuccess).toHaveBeenCalledWith("Status added");
     // The add input clears for the next entry.
     expect(
@@ -237,21 +237,31 @@ describe("MemberStatusSettings", () => {
     expect(patch.body).toEqual({ label: "Ramp-up", color: "#112233" });
   });
 
-  describe("hex color input", () => {
-    it("typing a valid hex (no leading #) live-previews the swatch and saves it normalized", async () => {
+  describe("colour picker", () => {
+    /**
+     * The colour control is now the shared ColorPicker popover (drag, type a
+     * hex, or pick from the default palette) instead of an inline hex field
+     * beside a dead preview square. The swatch is the trigger; the hex field
+     * lives inside.
+     *
+     * ONE BEHAVIOUR CHANGED and it is deliberate: the picker never emits an
+     * invalid value, so a status colour can no longer BE invalid from the UI.
+     * The `parseStatusColor` guard on Save and Add is kept as a defence, but it
+     * is no longer reachable by typing, and the two tests that drove it through
+     * the old inline field are replaced by the tests below.
+     */
+    const openPicker = async (name: RegExp | string) => {
+      fireEvent.click(screen.getByRole("button", { name }));
+      return screen.findByLabelText("Hex colour code");
+    };
+
+    it("typing a valid hex (no leading #) saves it normalized", async () => {
       const calls = mockFetch();
       render(<MemberStatusSettings orgKind="brand" />);
       await screen.findByDisplayValue("Onboarding");
 
-      const colorInput = screen.getByLabelText("Color for Onboarding");
-      fireEvent.change(colorInput, { target: { value: "4f7df0" } });
-
-      // Live preview: the non-interactive swatch reflects the entered hex
-      // immediately, before blur/save normalizes the visible text.
-      const swatch = screen.getByTestId("color-swatch-s1");
-      expect(swatch.style.backgroundColor).toBe("rgb(79, 125, 240)");
-      // No error state for a valid (if un-prefixed) entry.
-      expect(screen.queryByText(/invalid hex/i)).toBeNull();
+      const hex = await openPicker("Color for Onboarding");
+      fireEvent.change(hex, { target: { value: "4f7df0" } });
 
       fireEvent.click(screen.getByRole("button", { name: /save onboarding/i }));
       await waitFor(() =>
@@ -261,57 +271,38 @@ describe("MemberStatusSettings", () => {
       expect(patch.body).toEqual({ label: "Onboarding", color: "#4f7df0" });
     });
 
-    it("normalizes a missing leading # on blur", async () => {
-      mockFetch();
-      render(<MemberStatusSettings orgKind="brand" />);
-      await screen.findByDisplayValue("Onboarding");
-
-      const colorInput = screen.getByLabelText(
-        "New status color",
-      ) as HTMLInputElement;
-      fireEvent.change(colorInput, { target: { value: "10B981" } });
-      expect(colorInput.value).toBe("10B981");
-
-      fireEvent.blur(colorInput);
-      expect(colorInput.value).toBe("#10B981");
-    });
-
-    it("invalid hex shows an error state and does not save (existing row)", async () => {
+    // NB "#4f7" is NOT partial: normalizeHex expands 3-digit shorthand, so it
+    // commits as #44ff77. The genuinely incomplete cases are below.
+    it("a partial hex is ignored until it is a colour", async () => {
       const calls = mockFetch();
       render(<MemberStatusSettings orgKind="brand" />);
       await screen.findByDisplayValue("Onboarding");
 
-      const colorInput = screen.getByLabelText("Color for Onboarding");
-      fireEvent.change(colorInput, { target: { value: "not-a-color" } });
+      const hex = await openPicker("Color for Onboarding");
+      fireEvent.change(hex, { target: { value: "#4f7d" } });
+      fireEvent.change(hex, { target: { value: "#zzzzzz" } });
 
-      expect(screen.getByText(/invalid hex/i)).toBeTruthy();
-      const saveButton = screen.getByRole("button", {
-        name: /save onboarding/i,
-      });
-      expect(saveButton).toBeDisabled();
-
-      fireEvent.click(saveButton);
-      await new Promise((r) => setTimeout(r, 0));
+      // Nothing committed, so the row is not dirty and offers no Save.
+      expect(screen.queryByRole("button", { name: /save onboarding/i })).toBeNull();
       expect(calls.some((c) => c.method === "PATCH")).toBe(false);
     });
 
-    it("invalid hex on the new-status row blocks Add with a toast, no POST", async () => {
+    it("a palette swatch sets the colour", async () => {
       const calls = mockFetch();
       render(<MemberStatusSettings orgKind="brand" />);
       await screen.findByDisplayValue("Onboarding");
 
-      fireEvent.change(screen.getByLabelText("New status name"), {
-        target: { value: "Paused" },
-      });
-      fireEvent.change(screen.getByLabelText("New status color"), {
-        target: { value: "#zzzzzz" },
-      });
-      fireEvent.click(screen.getByRole("button", { name: /add/i }));
+      await openPicker("Color for Onboarding");
+      fireEvent.click(screen.getByRole("button", { name: "Set colour #10b981" }));
 
-      expect(toastError).toHaveBeenCalledWith(
-        "Enter a valid hex color like #4F7DF0",
+      fireEvent.click(screen.getByRole("button", { name: /save onboarding/i }));
+      await waitFor(() =>
+        expect(calls.some((c) => c.method === "PATCH")).toBe(true),
       );
-      expect(calls.find((c) => c.method === "POST")).toBeUndefined();
+      expect(calls.find((c) => c.method === "PATCH")!.body).toEqual({
+        label: "Onboarding",
+        color: "#10b981",
+      });
     });
   });
 });

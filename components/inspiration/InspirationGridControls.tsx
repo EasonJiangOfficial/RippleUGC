@@ -4,6 +4,7 @@ import {
   INSPIRATION_VIDEO_SORTS,
   type InspirationVideoSort,
 } from "@/lib/inspiration/video-sort";
+import { formatHandle } from "@/lib/platform-display";
 
 export interface InspirationGridSourceOption {
   readonly id: string;
@@ -38,14 +39,14 @@ export function InspirationGridControls({
         value={filterCreator}
         onChange={(e) => onFilterCreator(e.target.value)}
         aria-label="Filter by creator"
-        className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50 min-w-0 max-w-full"
+        className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)] min-w-0 max-w-full"
       >
         <option value="all">All tracked creators</option>
-        <option value="campaign">Same campaign</option>
+        <option value="campaign">Same UGC deal</option>
         {campaignNicheId ? <option value="niche">Same niche</option> : null}
         {sources.map((s) => (
           <option key={s.id} value={s.username}>
-            @{s.username} ({s.videoCount})
+            {formatHandle(s.username)} ({s.videoCount})
           </option>
         ))}
       </select>
@@ -62,7 +63,7 @@ export function InspirationGridControls({
             aria-pressed={sortBy === opt.value}
             className={`px-2.5 py-1.5 text-xs font-medium transition-colors ${
               sortBy === opt.value
-                ? "bg-blue-600 text-white"
+                ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
                 : "text-themed/60 hover:text-themed"
             }`}
           >

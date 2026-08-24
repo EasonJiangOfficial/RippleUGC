@@ -68,7 +68,7 @@ export async function PATCH(req: NextRequest) {
     if (
       message === "Creator not found" ||
       message === "Niche not found" ||
-      message === "Campaign not found"
+      message === "UGC Deal not found"
     ) {
       return NextResponse.json({ error: message }, { status: 404 });
     }

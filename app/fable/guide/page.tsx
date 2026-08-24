@@ -103,7 +103,7 @@ export default function FableGuidePage() {
           </p>
         </section>
 
-        <section className="mt-10 rounded-[20px] border border-white/10 bg-[#0A0E1A] p-6">
+        <section className="mt-10 rounded-xl border border-white/10 bg-[#0A0E1A] p-6">
           <p className="leading-relaxed text-[#8A94A8]">
             Built end to end by{" "}
             <span className="text-[#EEF2F7]">Claude Fable 5</span> (Anthropic):

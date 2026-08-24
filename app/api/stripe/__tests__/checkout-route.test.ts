@@ -62,9 +62,11 @@ vi.mock("@/lib/plan", () => ({
 }));
 
 const mockRecordAlert = vi.fn();
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
+  }),
+);
 
 import { POST } from "../checkout/route";
 import { ALERT_CODES } from "@/lib/alerts/registry";
@@ -405,25 +407,6 @@ describe("POST /api/stripe/checkout", () => {
     expect(mockCheckoutCreate).not.toHaveBeenCalled();
   });
 
-  it("blocks an ULTRA user with 400 (managed plan) and never touches Stripe (B1)", async () => {
-    mockUserFindUnique.mockResolvedValue({
-      id: "u1",
-      email: "ultra@example.com",
-      name: "Ultra User",
-      plan: "ULTRA",
-      stripeCustomerId: "cus_ultra",
-      stripeSubscriptionId: null,
-    });
-
-    const res = await POST(req({ tier: "PRO", interval: "monthly" }));
-    const body = await res.json();
-
-    expect(res.status).toBe(400);
-    expect(body.error).toMatch(/managed plan|contact support/i);
-    expect(mockSubscriptionRetrieve).not.toHaveBeenCalled();
-    expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
-    expect(mockCheckoutCreate).not.toHaveBeenCalled();
-  });
 
   it("returns 400 (not 500) on a malformed JSON body", async () => {
     const badReq = new NextRequest("http://localhost/api/stripe/checkout", {

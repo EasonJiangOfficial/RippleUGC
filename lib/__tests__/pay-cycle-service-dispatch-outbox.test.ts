@@ -70,9 +70,17 @@ vi.mock("@/lib/payout/payout-dispatch", async (importActual) => {
 });
 
 const mockRecordAlert = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
-}));
+// A real spy, not a throwaway stub: the ESCROW_CYCLE_HELD resolve is gated on
+// `!dispatchPending`, and this is the only suite that can reach a close where
+// dispatch FAILED. Returns a promise because the call site is
+// `await resolveAlert({...}).catch(...)`.
+const mockResolveAlert = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => 0));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
+    resolveAlert: (...args: unknown[]) => mockResolveAlert(...args),
+  }),
+);
 
 const mockPrisma = vi.hoisted(() => ({
   $transaction: vi.fn(),
@@ -339,5 +347,40 @@ describe("closePayCycle — CONNECT plan digest drift → 409 with ZERO side eff
       { payCycleId: "cycle-1", route: "CONNECT", state: "PENDING" },
     ]);
     expect(result.dispatchPending).toBe(false);
+  });
+});
+
+// ─── ESCROW_CYCLE_HELD is resolved only when the money actually LEFT ─────────
+//
+// The resolve sits behind `!dispatchPending`. A close whose post-commit
+// dispatch failed is CLOSED but the payments never went out — that lane is
+// separately alerted as WISE_BATCH_ENQUEUE_FAILED / STRIPE_CONNECT_PREP_FAILED,
+// and money still owed must never be reported as cleared.
+describe("closePayCycle — the ESCROW_CYCLE_HELD resolve follows dispatch, not the close", () => {
+  const escrowHeldResolve = {
+    source: "escrow/cycle-close",
+    code: "ESCROW_CYCLE_HELD",
+    entityType: "payCycle",
+    entityId: "cycle-1",
+  };
+
+  it("a close that DID dispatch resolves this cycle's row exactly once", async () => {
+    const result = await closePayCycle("cycle-1", { route: "WISE_BATCH" });
+
+    expect(result.dispatchPending).toBe(false);
+    expect(mockResolveAlert).toHaveBeenCalledExactlyOnceWith(escrowHeldResolve);
+  });
+
+  it("a close whose dispatch FAILED does NOT resolve — the payments never left", async () => {
+    mockDispatchPayoutIntent.mockRejectedValueOnce(new Error("redis unavailable"));
+
+    const result = await closePayCycle("cycle-1", { route: "WISE_BATCH" });
+
+    // Precondition: this is the dispatchPending branch, and the lane alert fired.
+    expect(result.dispatchPending).toBe(true);
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "WISE_BATCH_ENQUEUE_FAILED" }),
+    );
+    expect(mockResolveAlert).not.toHaveBeenCalled();
   });
 });

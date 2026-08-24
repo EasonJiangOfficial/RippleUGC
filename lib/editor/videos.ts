@@ -8,6 +8,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { getPublicUrl } from "@/lib/storage";
+import { resolveDisplayImage } from "@/lib/resolve-image";
 
 export interface EditorVideoRow {
   id: string;
@@ -117,13 +118,21 @@ export async function getEditorStudents(
     rowsByStudent.set(p.userId, list);
   }
 
-  return students.map((s) => ({
-    id: s.id,
-    name: s.name,
-    email: s.email,
-    image: s.image,
-    videos: rowsByStudent.get(s.id) ?? [],
-  }));
+  // `image` is resolved before it leaves the server. `User.image` is
+  // dual-format: a full https URL (Google OAuth) or the BARE storage key
+  // `avatars/<id>/profile.jpg` that POST /api/user/avatar writes. A bare key in
+  // an <img src> resolves against the CURRENT ROUTE, 404s, and paints a
+  // broken-image glyph (owner report, 2026-08-24). These rows render as avatars
+  // in WorkspacePersonBreakdown and AssignedPersonCard.
+  return Promise.all(
+    students.map(async (s) => ({
+      id: s.id,
+      name: s.name,
+      email: s.email,
+      image: await resolveDisplayImage(s.image),
+      videos: rowsByStudent.get(s.id) ?? [],
+    })),
+  );
 }
 
 export interface EditorStudentHead {

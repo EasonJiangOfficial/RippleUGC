@@ -111,7 +111,11 @@ vi.mock("@/lib/payout/wise-spend-reservation", () => ({
   commitReservation: (...a: unknown[]) => mockCommitReservation(...a),
   releaseReservation: (...a: unknown[]) => mockReleaseReservation(...a),
 }));
-vi.mock("@/lib/alerts/record", () => ({ recordAlert: (...a: unknown[]) => mockRecordAlert(...a) }));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
+  }),
+);
 vi.mock("@/lib/site-settings", () => ({
   getWiseAllSendsEnabled: (...a: unknown[]) => mockGetWiseAllSendsEnabled(...a),
 }));

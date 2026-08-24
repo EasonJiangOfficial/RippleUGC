@@ -113,38 +113,7 @@ describe("assignEditorToStudent — platform auto-attach", () => {
     expect(userFindUnique).not.toHaveBeenCalled();
   });
 
-  it("(16) platform + ULTRA student with NO membership → AUTO-ATTACH (membership + brandId) and link, in ONE tx", async () => {
-    bmFindFirst.mockResolvedValue(null);
-    wire({ actingIsPlatform: true, student: { plan: "ULTRA", brandId: null } });
-
-    const result = await assignEditorToStudent("platform-1", "ed-1", "creator-1");
-    expect(result).toEqual({ status: "ok", id: "assign-1" });
-    expect(txMembershipUpsert).toHaveBeenCalledWith({
-      where: { brandId_creatorId: { brandId: "platform-1", creatorId: "creator-1" } },
-      create: { brandId: "platform-1", creatorId: "creator-1" },
-      update: {},
-    });
-    expect(txUserUpdate).toHaveBeenCalledWith({
-      where: { id: "creator-1" },
-      data: { brandId: "platform-1" },
-    });
-    expect(txEditorUpsert).toHaveBeenCalledTimes(1);
-    // The normal (non-tx) path was NOT used.
-    expect(editorAssignmentUpsert).not.toHaveBeenCalled();
-  });
-
-  it("(16b) platform + ULTRA student already on platform but NO membership (drift) → membership HEALED, brandId UNTOUCHED", async () => {
-    bmFindFirst.mockResolvedValue(null);
-    wire({ actingIsPlatform: true, student: { plan: "ULTRA", brandId: "platform-1" } });
-
-    const result = await assignEditorToStudent("platform-1", "ed-1", "creator-1");
-    expect(result).toEqual({ status: "ok", id: "assign-1" });
-    expect(txMembershipUpsert).toHaveBeenCalledTimes(1);
-    expect(txUserUpdate).not.toHaveBeenCalled(); // already platform → never overwrite
-    expect(txEditorUpsert).toHaveBeenCalledTimes(1);
-  });
-
-  it("(17) platform + NON-ULTRA student with no membership → invalid-student, NO writes", async () => {
+  it("(17) platform + student with no membership → invalid-student, NO writes", async () => {
     bmFindFirst.mockResolvedValue(null);
     wire({ actingIsPlatform: true, student: { plan: "MAX", brandId: null } });
 
@@ -154,16 +123,6 @@ describe("assignEditorToStudent — platform auto-attach", () => {
     expect(txMembershipUpsert).not.toHaveBeenCalled();
     expect(txUserUpdate).not.toHaveBeenCalled();
     expect(editorAssignmentUpsert).not.toHaveBeenCalled();
-  });
-
-  it("(17b) platform + ULTRA student committed to a DIFFERENT org → invalid-student (never steal), NO writes", async () => {
-    bmFindFirst.mockResolvedValue(null);
-    wire({ actingIsPlatform: true, student: { plan: "ULTRA", brandId: "other-org" } });
-
-    const result = await assignEditorToStudent("platform-1", "ed-1", "creator-1");
-    expect(result).toEqual({ status: "invalid-student" });
-    expect(transactionMock).not.toHaveBeenCalled();
-    expect(txMembershipUpsert).not.toHaveBeenCalled();
   });
 
   it("(17c) platform + student row MISSING entirely → invalid-student, NO writes", async () => {
@@ -177,7 +136,7 @@ describe("assignEditorToStudent — platform auto-attach", () => {
 
   it("(18) NON-platform (brand-org) head-editor + student with no membership → invalid-student unchanged, NO writes", async () => {
     bmFindFirst.mockResolvedValue(null);
-    wire({ actingIsPlatform: false, student: { plan: "ULTRA", brandId: null } });
+    wire({ actingIsPlatform: false, student: { plan: "MAX", brandId: null } });
 
     const result = await assignEditorToStudent("brand-x", "ed-1", "creator-1");
     expect(result).toEqual({ status: "invalid-student" });

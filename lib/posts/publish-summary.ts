@@ -130,7 +130,7 @@ export function summarizePublishOutcome(
   if (finalStatus === "CANCELLED") {
     return {
       level,
-      message: `No targets published — ${cancelled}/${total} target(s) cancelled (disconnected accounts or campaign deleted mid-flight)`,
+      message: `No targets published — ${cancelled}/${total} target(s) cancelled (disconnected accounts or UGC deal deleted mid-flight)`,
     };
   }
 

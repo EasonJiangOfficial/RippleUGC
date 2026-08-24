@@ -30,25 +30,36 @@ import {
 import type { ViewerPlannerPost } from "@/lib/planner/viewer-post";
 import type { ViewerEditorState } from "@/lib/planner/viewer-post";
 import { formatEditTimeLabel, readTiming } from "@/components/posts/viewerPostTiming";
+import { EditorClipAssets } from "@/components/editor/EditorClipAssets";
 
 export interface ReadOnlyPostDetailProps {
   readonly post: ViewerPlannerPost | null;
   readonly open: boolean;
   readonly onClose: () => void;
+  /**
+   * When set, the detail also lists EVERY file the creator handed over for this
+   * post, each with a download. Built as `/api/editor/posts/{id}/edit-assets`.
+   *
+   * A FUNCTION of the post id, not a flag, because this component is also used
+   * by leader surfaces that are not editors and would get a 403 from that
+   * endpoint. Passing it is an explicit statement that the viewer is an editor
+   * with an assignment; the endpoint re-checks that anyway and is the authority.
+   */
+  readonly assetsEndpoint?: (postId: string) => string;
 }
 
 const STATE_LABEL: Record<ViewerEditorState, { label: string; className: string }> = {
   NOT_STARTED: {
     label: "Not started editing",
-    className: "bg-slate-500/15 text-slate-600 dark:text-slate-300",
+    className: "bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] text-[var(--text-muted)]",
   },
   IN_PROGRESS: {
     label: "Editing",
-    className: "bg-blue-500/15 text-blue-600 dark:text-blue-300",
+    className: "bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--link)]",
   },
   DONE: {
     label: "Done",
-    className: "bg-green-500/15 text-green-600 dark:text-green-300",
+    className: "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]",
   },
 };
 
@@ -68,7 +79,12 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function ReadOnlyPostDetail({ post, open, onClose }: ReadOnlyPostDetailProps) {
+export function ReadOnlyPostDetail({
+  post,
+  open,
+  onClose,
+  assetsEndpoint,
+}: ReadOnlyPostDetailProps) {
   const snapshot = useMemo(
     () => (post ? decodeSnapshot(post.referenceVideoSnapshot) : null),
     [post],
@@ -117,6 +133,17 @@ export function ReadOnlyPostDetail({ post, open, onClose }: ReadOnlyPostDetailPr
           </div>
         </div>
 
+        {/* ── Everything else the creator handed over ────────────────────
+            The post's ONE video above is no longer the whole job: a brief is
+            several clips plus stills and a sound bed. Without this list an
+            editor opens a multi-file hand-off and sees one file. */}
+        {assetsEndpoint ? (
+          <div>
+            <SectionLabel>Clips, photos and sounds from the creator</SectionLabel>
+            <EditorClipAssets endpoint={assetsEndpoint(post.id)} />
+          </div>
+        ) : null}
+
         {/* Status + schedule + edit time. */}
         <div className="flex flex-wrap items-center gap-2">
           <span
@@ -139,7 +166,7 @@ export function ReadOnlyPostDetail({ post, open, onClose }: ReadOnlyPostDetailPr
         {/* Caption (read-only). */}
         <div>
           <SectionLabel>Caption</SectionLabel>
-          <p className="whitespace-pre-wrap rounded-lg border border-themed bg-black/5 p-3 text-sm text-themed dark:bg-white/5">
+          <p className="whitespace-pre-wrap rounded-lg border border-themed bg-[var(--surface-secondary)] p-3 text-sm text-themed">
             {post.description?.trim() || "No caption."}
           </p>
         </div>
@@ -152,7 +179,7 @@ export function ReadOnlyPostDetail({ post, open, onClose }: ReadOnlyPostDetailPr
               Script
             </span>
           </SectionLabel>
-          <p className="whitespace-pre-wrap rounded-lg border border-themed bg-black/5 p-3 text-sm text-themed-muted dark:bg-white/5">
+          <p className="whitespace-pre-wrap rounded-lg border border-themed bg-[var(--surface-secondary)] p-3 text-sm text-themed-muted">
             {post.script?.trim() || "No script yet."}
           </p>
         </div>
@@ -174,7 +201,7 @@ export function ReadOnlyPostDetail({ post, open, onClose }: ReadOnlyPostDetailPr
               )}
             </div>
           ) : (
-            <p className="rounded-lg border border-themed bg-black/5 p-3 text-xs text-themed-dim dark:bg-white/5">
+            <p className="rounded-lg border border-themed bg-[var(--surface-secondary)] p-3 text-xs text-themed-dim">
               No reference video linked.
             </p>
           )}

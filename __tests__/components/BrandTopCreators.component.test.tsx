@@ -64,6 +64,38 @@ import type {
   TopCreatorsPage,
 } from "@/lib/community/dashboard-types";
 
+/**
+ * The custom range's From/To fields are this repo's own calendar popover
+ * (DateField → DateTimePicker) since owner 2026-08-24: *"for custom time on
+ * dashboard use calendar component"*. Stubbed to a plain labelled input — the
+ * same discipline CreatorRemindersCard's and MyTodosCard's suites use — so
+ * these tests keep targeting the RANGE WIRING (which fetch fires, with what
+ * bounds) rather than the picker's portal/animation internals. That the real
+ * control is no longer a native `<input type="date">` is pinned separately, by
+ * __tests__/components/RangeControls.custom-picker.component.test.tsx.
+ */
+vi.mock("@/components/ui/DateField", () => ({
+  DateField: ({
+    value,
+    onChange,
+    ariaLabel,
+    disabled,
+  }: {
+    value: string;
+    onChange: (v: string) => void;
+    ariaLabel?: string;
+    disabled?: boolean;
+  }) => (
+    <input
+      aria-label={ariaLabel}
+      value={value}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  ),
+}));
+
+
 function creator(
   id: string,
   overrides: Partial<TopCreator> = {},
@@ -244,25 +276,27 @@ describe("BrandTopCreators · handle chip tints — re-homed from the leaderboar
       platform: "FACEBOOK",
       username: "alice_fb",
       expected: "chart-facebook",
-      forbidden: ["text-red", "color-tiktok-accent", "text-instagram"],
+      forbidden: ["chart-youtube", "color-tiktok-accent", "text-instagram"],
     },
     {
       platform: "YOUTUBE",
       username: "alice_yt",
-      expected: "text-red",
+      // RIPPLE x LINEAR redesign: YouTube's brand red is --chart-youtube now,
+      // not a raw Tailwind red that never flipped with the theme.
+      expected: "chart-youtube",
       forbidden: ["chart-facebook", "color-tiktok-accent", "text-instagram"],
     },
     {
       platform: "TIKTOK",
       username: "alice_tt",
       expected: "color-tiktok-accent",
-      forbidden: ["chart-facebook", "text-red", "text-instagram"],
+      forbidden: ["chart-facebook", "chart-youtube", "text-instagram"],
     },
     {
       platform: "INSTAGRAM",
       username: "alice_ig",
       expected: "text-instagram",
-      forbidden: ["chart-facebook", "text-red", "color-tiktok-accent"],
+      forbidden: ["chart-facebook", "chart-youtube", "color-tiktok-accent"],
     },
   ];
 

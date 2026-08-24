@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import {
   DriveReadyFolderField,
   READY_FIELD_LABEL_COPY,
-  READY_ULTRA_PAUSED_COPY,
+  READY_PAUSED_COPY,
   READY_SET_REVEAL_COPY,
   READY_CLEAR_COPY,
   READY_LEGACY_SUMMARY_PREFIX,
@@ -15,25 +15,25 @@ const READY_ID = "1AbCdEfGhIjKlMnOpQrStUvWxYz012345";
 
 /**
  * Spec (owner: "dont show ready folder to non ultra users"):
- *   1. NON-Ultra + no READY  ⇒ the field is not rendered at all.
- *   2. NON-Ultra + READY set ⇒ read-only summary + Clear, NO text input.
- *   3. Ultra + no READY      ⇒ input forced visible + paused warning (LOAD-BEARING).
- *   4. Ultra + READY set     ⇒ collapsed summary; Change reveals the input.
+ *   1. NON-RAW-inbox + no READY  ⇒ the field is not rendered at all.
+ *   2. NON-RAW-inbox + READY set ⇒ read-only summary + Clear, NO text input.
+ *   3. RAW-inbox + no READY      ⇒ input forced visible + paused warning (LOAD-BEARING).
+ *   4. RAW-inbox + READY set     ⇒ collapsed summary; Change reveals the input.
  *   5. Not connected         ⇒ caller-gated (the page mounts this component
  *      only in the connected branch; the not-connected branch shows the Connect
- *      button, unchanged). Represented here by the Ultra-unset render, which is
+ *      button, unchanged). Represented here by the RAW-inbox-unset render, which is
  *      the "input shown" state the caller mounts.
  */
 
 const noop = () => {};
 
 describe("DriveReadyFolderField", () => {
-  // ── State 1: non-Ultra + no READY → absent ────────────────────────────────
-  describe("non-Ultra, no READY (state 1)", () => {
+  // ── State 1: non-RAW-inbox + no READY → absent ────────────────────────────────
+  describe("non-RAW-inbox, no READY (state 1)", () => {
     it("renders NOTHING — no field, no input, no reveal, no summary", () => {
       const { container } = render(
         <DriveReadyFolderField
-          isUltra={false}
+          hasRawInbox={false}
           readyFolderId={null}
           readyFolderName={null}
           value=""
@@ -50,11 +50,11 @@ describe("DriveReadyFolderField", () => {
     });
 
     it("still renders nothing when the buffer value is non-empty but nothing is persisted", () => {
-      // The editable buffer is Ultra-only; a non-Ultra user with no saved READY
+      // The editable buffer is RAW-inbox-only; a non-RAW-inbox user with no saved READY
       // must never surface the field regardless of transient buffer state.
       const { container } = render(
         <DriveReadyFolderField
-          isUltra={false}
+          hasRawInbox={false}
           readyFolderId={null}
           readyFolderName={null}
           value="https://drive.google.com/drive/folders/xyz"
@@ -66,12 +66,12 @@ describe("DriveReadyFolderField", () => {
     });
   });
 
-  // ── State 2: non-Ultra + READY set → read-only + Clear ─────────────────────
-  describe("non-Ultra, legacy READY set (state 2)", () => {
+  // ── State 2: non-RAW-inbox + READY set → read-only + Clear ─────────────────────
+  describe("non-RAW-inbox, legacy READY set (state 2)", () => {
     it("shows a read-only summary + Clear and NO text input", () => {
       render(
         <DriveReadyFolderField
-          isUltra={false}
+          hasRawInbox={false}
           readyFolderId={READY_ID}
           readyFolderName={null}
           value={READY_ID}
@@ -102,7 +102,7 @@ describe("DriveReadyFolderField", () => {
       const onClear = vi.fn();
       const { rerender } = render(
         <DriveReadyFolderField
-          isUltra={false}
+          hasRawInbox={false}
           readyFolderId={READY_ID}
           readyFolderName={null}
           value={READY_ID}
@@ -115,7 +115,7 @@ describe("DriveReadyFolderField", () => {
 
       rerender(
         <DriveReadyFolderField
-          isUltra={false}
+          hasRawInbox={false}
           readyFolderId={READY_ID}
           readyFolderName={null}
           value={READY_ID}
@@ -130,7 +130,7 @@ describe("DriveReadyFolderField", () => {
     it("prefers the saved folder NAME over the id in the summary", () => {
       render(
         <DriveReadyFolderField
-          isUltra={false}
+          hasRawInbox={false}
           readyFolderId={READY_ID}
           readyFolderName="Ready to post"
           value={READY_ID}
@@ -142,10 +142,10 @@ describe("DriveReadyFolderField", () => {
       expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     });
 
-    it("never names the Ultra plan in the non-Ultra copy", () => {
+    it("never names the RAW-inbox plan in the non-RAW-inbox copy", () => {
       const { container } = render(
         <DriveReadyFolderField
-          isUltra={false}
+          hasRawInbox={false}
           readyFolderId={READY_ID}
           readyFolderName={null}
           value={READY_ID}
@@ -157,12 +157,12 @@ describe("DriveReadyFolderField", () => {
     });
   });
 
-  // ── State 3: Ultra + no READY → forced input + warning (LOAD-BEARING) ──────
-  describe("Ultra, no READY — fail closed (state 3, LOAD-BEARING)", () => {
+  // ── State 3: RAW-inbox + no READY → forced input + warning (LOAD-BEARING) ──────
+  describe("RAW-inbox, no READY — fail closed (state 3, LOAD-BEARING)", () => {
     it("forces the input visible AND renders the paused-imports warning", () => {
       render(
         <DriveReadyFolderField
-          isUltra={true}
+          hasRawInbox={true}
           readyFolderId={null}
           readyFolderName={null}
           value=""
@@ -176,7 +176,7 @@ describe("DriveReadyFolderField", () => {
       // Paused-imports warning renders.
       const alert = screen.getByRole("alert");
       expect(alert).toBeInTheDocument();
-      expect(alert).toHaveTextContent(READY_ULTRA_PAUSED_COPY);
+      expect(alert).toHaveTextContent(READY_PAUSED_COPY);
       expect(alert.textContent?.toLowerCase()).toContain("paused");
       // Cannot be collapsed: no reveal control, no Clear.
       expect(
@@ -191,7 +191,7 @@ describe("DriveReadyFolderField", () => {
       const onChange = vi.fn();
       render(
         <DriveReadyFolderField
-          isUltra={true}
+          hasRawInbox={true}
           readyFolderId={null}
           readyFolderName={null}
           value=""
@@ -204,12 +204,12 @@ describe("DriveReadyFolderField", () => {
     });
   });
 
-  // ── State 4: Ultra + READY set → collapsed summary + Change ────────────────
-  describe("Ultra, READY set (state 4)", () => {
+  // ── State 4: RAW-inbox + READY set → collapsed summary + Change ────────────────
+  describe("RAW-inbox, READY set (state 4)", () => {
     it("shows a collapsed summary and NO input until Change is clicked", async () => {
       render(
         <DriveReadyFolderField
-          isUltra={true}
+          hasRawInbox={true}
           readyFolderId={READY_ID}
           readyFolderName={null}
           value={READY_ID}
@@ -221,7 +221,7 @@ describe("DriveReadyFolderField", () => {
       expect(screen.getByText(/READY subfolder:/i)).toBeInTheDocument();
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
-      // No Clear for Ultra (Change edits instead).
+      // No Clear for RAW-inbox (Change edits instead).
       expect(
         screen.queryByRole("button", { name: READY_CLEAR_COPY }),
       ).not.toBeInTheDocument();
@@ -237,12 +237,12 @@ describe("DriveReadyFolderField", () => {
     });
   });
 
-  // ── State 5: caller-gated "input shown" (Ultra-unset is what the caller mounts) ──
+  // ── State 5: caller-gated "input shown" (RAW-inbox-unset is what the caller mounts) ──
   describe("caller-gated input-shown state (state 5)", () => {
-    it("shows the input in the Ultra-unset state the connected caller mounts", () => {
+    it("shows the input in the RAW-inbox-unset state the connected caller mounts", () => {
       render(
         <DriveReadyFolderField
-          isUltra={true}
+          hasRawInbox={true}
           readyFolderId={null}
           readyFolderName={null}
           value=""

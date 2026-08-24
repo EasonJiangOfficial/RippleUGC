@@ -93,7 +93,7 @@ export async function GET(
   });
   if (!campaign || !campaign.brandId) {
     return NextResponse.json(
-      { error: "Campaign not found or not a brand campaign" },
+      { error: "UGC Deal not found or not a brand UGC deal" },
       { status: 404 },
     );
   }
@@ -116,7 +116,7 @@ export async function GET(
     !(await sessionControlsCampaign(acting.scopeOrgId!, campaign))
   ) {
     return NextResponse.json(
-      { error: "Campaign not found or not a brand campaign" },
+      { error: "UGC Deal not found or not a brand UGC deal" },
       { status: 404 },
     );
   }
@@ -136,7 +136,7 @@ export async function GET(
   }
   if (!isMember) {
     return NextResponse.json(
-      { error: "You are not a member of this campaign" },
+      { error: "You are not a member of this UGC deal" },
       { status: 403 },
     );
   }

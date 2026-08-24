@@ -316,3 +316,72 @@ describe("GET /api/campaigns/[id]/refresh-views — impersonation tenant scope (
     expect(mocks.prisma.campaign.findUnique).not.toHaveBeenCalled();
   });
 });
+
+// ── Retired accounts are never swept by "Refresh Views" (2026-08-20) ────────
+//
+// This `include` was the ONE campaign account read that still had no
+// `disconnectedAt: null` filter, so a row a cross-provider reconnect retired
+// (lib/accounts/retire-superseded.ts) kept getting refreshed here: paid view
+// and follower calls spent on a dead credential, and a "Syncing posts…" bar
+// under a card that says "Needs Reconnect".
+//
+// The mock honours the include's `where` rather than returning a fixed list,
+// so what is asserted is the query the route actually sends.
+describe("POST /api/campaigns/[id]/refresh-views — retired accounts", () => {
+  function campaignWith(accounts: Record<string, unknown>[]) {
+    mocks.prisma.campaign.findFirst.mockImplementation(async (args: unknown) => {
+      const include = (args as { include?: { connectedAccounts?: unknown } })
+        .include?.connectedAccounts;
+      const where =
+        include && typeof include === "object"
+          ? (include as { where?: Record<string, unknown> }).where
+          : undefined;
+      return {
+        id: CAMPAIGN_ID,
+        connectedAccounts: where
+          ? accounts.filter((a) =>
+              Object.entries(where).every(([k, v]) =>
+                v === null ? a[k] == null : a[k] === v,
+              ),
+            )
+          : accounts,
+      };
+    });
+  }
+
+  it("skips a retired account and still refreshes the live one", async () => {
+    campaignWith([
+      account("INSTAGRAM", {
+        id: "acc-retired",
+        provider: "POST_FOR_ME",
+        disconnectedAt: new Date("2026-08-20"),
+      }),
+      account("INSTAGRAM", { id: "acc-live", provider: "OUTSTAND" }),
+    ]);
+
+    const res = await invoke();
+
+    expect(res.status).toBe(200);
+    expect(mocks.syncPostsForAccount).toHaveBeenCalledTimes(1);
+    expect(
+      (mocks.syncPostsForAccount.mock.calls[0][0] as { id: string }).id,
+    ).toBe("acc-live");
+    // No paid follower call on the dead row either.
+    expect(mocks.syncFollowerCount).toHaveBeenCalledTimes(1);
+    expect(await res.json()).toMatchObject({ synced: 1, syncErrors: [] });
+  });
+
+  it("reports a clean zero when every account in the campaign is retired", async () => {
+    campaignWith([
+      account("INSTAGRAM", { disconnectedAt: new Date("2026-08-20") }),
+      account("TIKTOK", { disconnectedAt: new Date("2026-08-20") }),
+    ]);
+
+    const res = await invoke();
+
+    // Nothing to sync is a 200 with zero — not an error, and not a sweep.
+    expect(res.status).toBe(200);
+    expect(mocks.syncPostsForAccount).not.toHaveBeenCalled();
+    expect(await res.json()).toMatchObject({ synced: 0, syncErrors: [] });
+  });
+});

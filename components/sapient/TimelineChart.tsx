@@ -111,7 +111,7 @@ export function TimelineChart({ timeline, moments = [] }: TimelineChartProps) {
               contentStyle={{
                 background: "rgba(20,20,28,0.95)",
                 border: "1px solid rgba(255,255,255,0.1)",
-                borderRadius: 10,
+                borderRadius: "var(--radius-card)",
                 fontSize: 12,
               }}
               labelFormatter={(s) => `at ${fmt(Number(s))}`}

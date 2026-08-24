@@ -52,7 +52,11 @@ vi.mock("@/lib/escrow/deposits", () => ({
 
 vi.mock("@/lib/portfolio/lifecycle", () => ({ markPaid: vi.fn(), markPortfolioPaidFree: vi.fn() }));
 vi.mock("@/lib/portfolio/queue", () => ({ enqueuePortfolioJob: vi.fn() }));
-vi.mock("@/lib/alerts/record", () => ({ recordAlert: vi.fn(async () => {}) }));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: vi.fn(async () => {}),
+  }),
+);
 
 import { POST } from "@/app/api/stripe/webhook/route";
 

@@ -42,7 +42,7 @@ import {
   resolvedDailyLimitMinutes,
   currentAsrMinutesSpent,
 } from "@/lib/inspiration/asr-budget";
-import { recordAlert } from "@/lib/alerts/record";
+import { recordAlert, resolveAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { getPublisher } from "@/lib/redis-pubsub";
 
@@ -156,6 +156,20 @@ export async function reserveTranscriptionBudget(
     void alertAsrBudgetExhausted(retryAt).catch(() => {});
     throw new AsrBudgetExhaustedError(retryAt);
   }
+
+  // The paired CLOSE. An ALLOWED reservation is a direct re-evaluation of the
+  // exact condition the alert names: today's cap is not spent. The budget
+  // resets every UTC day, so without this the CRITICAL row outlives the
+  // exhaustion by however long it takes a human to notice — the row from
+  // 2026-07-28 was still open weeks later. Closing a CRITICAL is legitimate
+  // here (unlike lib/alerts/recovery.ts's inferred success signal) because the
+  // condition itself was measured, the same justification
+  // `checkHeartbeatStaleness` uses. Fire-and-forget: alert hygiene must never
+  // delay or break the gate.
+  void resolveAlert({
+    source: ALERT_SOURCES.API_TRANSCRIBE,
+    code: ALERT_CODES.ASR_BUDGET_EXHAUSTED,
+  }).catch(() => {});
 
   return {
     release: reservation.release,

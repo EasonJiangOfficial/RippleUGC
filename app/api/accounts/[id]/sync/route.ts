@@ -31,8 +31,14 @@ export async function POST(
 
   const { id } = await params;
 
+  // `disconnectedAt: null` — a retired account (disconnected, or superseded by
+  // a reconnect through another provider: lib/accounts/retire-superseded.ts)
+  // has no card on any surface, so nothing can legitimately ask to re-sync it.
+  // Without this filter a stale client, or a poll left running across a
+  // reconnect, kept draining the dead row's feed: exactly the "Needs
+  // Reconnect" card with a "Syncing posts…" bar under it (2026-08-20).
   const account = await prisma.connectedAccount.findFirst({
-    where: { id, userId: userId! },
+    where: { id, userId: userId!, disconnectedAt: null },
   });
 
   if (!account) {

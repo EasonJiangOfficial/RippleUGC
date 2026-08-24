@@ -35,9 +35,11 @@ vi.mock("@/lib/stripe", () => ({
 }));
 
 const mockRecordAlert = vi.fn();
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
+  }),
+);
 
 // restoreCampaignsOnUpgrade is dynamically imported inside syncPlanFromStripe.
 // Mock it so we can assert WHEN re-upgrade auto-restore is (and isn't) invoked.
@@ -196,24 +198,6 @@ describe("syncPlanFromStripe — return shape", () => {
     expect(mockUserUpdateMany).not.toHaveBeenCalled();
   });
 
-  it("ULTRA early return: never touches Stripe or the row, even with a legacy real sub (Inc 9 guard #3)", async () => {
-    // An Ultra creator whose legacy PRO/MAX sub id is still stamped (e.g. the
-    // approve-time cancel failed and cleanup is pending manual action) must
-    // never be reconciled back to a Stripe-derived tier by this sync.
-    mockUserFindUnique.mockResolvedValue({
-      plan: "ULTRA",
-      stripeCustomerId: "cus_1",
-      stripeSubscriptionId: "sub_legacy",
-      trialEndsAt: null,
-    });
-
-    const result = await syncPlanFromStripe("u1");
-
-    expect(result).toEqual({ success: true });
-    expect(mockSubscriptionsList).not.toHaveBeenCalled();
-    expect(mockUserUpdateMany).not.toHaveBeenCalled();
-    expect(mockConnectedAccountUpdateMany).not.toHaveBeenCalled();
-  });
 });
 
 describe("syncPlanFromStripe — FREE user heal (dropped checkout webhook)", () => {

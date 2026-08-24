@@ -1,3 +1,4 @@
+import { formatHandle } from "@/lib/platform-display";
 /**
  * The New-video composer's step machine — pure, so the ORDER and the
  * can-I-advance rules are unit-testable without a DOM.
@@ -8,9 +9,15 @@
  *
  * Two paths, forked by one question — "do you already have the video?" (D2):
  *
- *   Post → ① campaign  ② video      ③ caption + hashtags  ④ platforms  ⑤ schedule
- *   Plan → ① campaign  ② reference  ③ clips  ④ caption + hashtags  ⑤ platforms
- *          ⑥ schedule   (③ only when this creator can hand clips to an editor)
+ *   Post → ① videos  ② reference  ③ video  ④ caption + hashtags
+ *          ⑤ platforms  ⑥ schedule
+ *   Plan → ① videos  ② reference  ③ clips  ④ caption + hashtags  ⑤ platforms
+ *          ⑥ schedule
+ *
+ * ① `videos` is BATCH ONLY; a single flow gets the `campaign` step in its place
+ *   (and only when there is more than one campaign to choose between).
+ * ② `reference` is on BOTH paths as of 2026-08-23 — see `POST_TAIL`.
+ * ③ `clips` is PLAN ONLY, and only when this creator has an editor.
  *
  * ── Why the campaign comes FIRST (owner, 2026-08-02) ───────────────────────
  * *"since the flow is different when you plan a video or make it, the first
@@ -53,6 +60,27 @@ export type ComposerPath = "post" | "plan";
 
 export type ComposerStepId =
   | "campaign"
+  /**
+   * ⛳ THE LIST OF VIDEOS THIS BATCH IS FOR — its own step, batch only.
+   *
+   * Owner, 2026-08-23: *"adding videos should be a different step entirely
+   * along with the editing and finsihed video step"*.
+   *
+   * It owns how many there are, adding one, removing one, and each video's own
+   * UGC deal. Everything downstream — clips, reference, schedule — renders one
+   * block per entry in THIS list, so there is exactly one place a video is
+   * created or destroyed and nothing downstream can be orphaned.
+   *
+   * ⚠️ IT ALSO FIXED A HOLE THE OTHER TWO CORRECTIONS OPENED. "+ New video"
+   * used to live on the finished-video step (Plan) and inside the queue (Post).
+   * Removing the finished step from Plan would have left a Plan batch with no
+   * way to grow its list at all. A step that owns the list cannot be removed by
+   * a decision about material.
+   *
+   * ⚠️ NOT ON A SINGLE FLOW. A list of exactly one, with the count fixed at
+   * one, is a screen that asks nothing.
+   */
+  | "videos"
   | "video"
   | "reference"
   | "clips"
@@ -60,8 +88,35 @@ export type ComposerStepId =
   | "platforms"
   | "schedule";
 
-/** Everything after the campaign — the part that differs between the paths. */
+/**
+ * Everything after the head step — the part that differs between the paths.
+ *
+ * ── ⛳ POST GETS THE REFERENCE STEP TOO (owner, 2026-08-23) ────────────────
+ *
+ * *"the posting flow needs the assign refernce video step before the caption
+ * and hashtags step, probably right after add videos in teh batch video posting
+ * flwo"*, *"and smae for the single psoting flow it should be after the
+ * campaign selector step"*, and, settling it: *"the rerfernce video attachment
+ * should be in both posting flows"*.
+ *
+ * So `reference` is the FIRST entry of the tail on BOTH paths, which puts it
+ * directly after whichever head step that flow has — `videos` on a batch,
+ * `campaign` on a single, and first of all when there is no head step at all.
+ *
+ * ⚠️ IT MUST COME BEFORE `caption`, and that is the reason for the position
+ * rather than screen order. Attaching a reference auto-fills an empty script
+ * and caption from it server-side, so a reference chosen AFTER the caption step
+ * would either overwrite what was typed or be silently dropped. Per-video
+ * captions default from that video's reference too, so before the step existed
+ * on Post that default had no source and every Post caption opened blank.
+ *
+ * ⚠️ NO GATE COMES WITH IT. The "a video going to an editor must carry a
+ * reference" rule blocks on `clips`, which is Plan-only, so it cannot start
+ * firing here. On Post the reference is shown, optional, and never blocks —
+ * exactly as it is on the single Plan flow.
+ */
 const POST_TAIL: ReadonlyArray<ComposerStepId> = [
+  "reference",
   "video",
   "caption",
   "platforms",
@@ -69,28 +124,84 @@ const POST_TAIL: ReadonlyArray<ComposerStepId> = [
 ];
 
 /**
- * ── Why the Plan path now has a `clips` step ──────────────────────────────
+ * ── ONE RULE DECIDES WHICH PATH A STEP BELONGS TO ─────────────────────────
  *
- * Owner, 2026-08-18: *"for the plan flow I still dont see the page for
- * uploading clips for auto editing, copy the same flow on v2"*.
+ * **Post is for work that is finished. Plan is for work that does not exist
+ * yet.** Every step sits on exactly one side of that, or on both:
  *
- * The Plan path deliberately has no `video` step — you are planning something
- * you have not shot. But that is not the same as having nothing to hand an
- * editor: raw footage is exactly what a planned row produces. Without a step
- * for it, a creator walked the whole Plan flow and never saw the words "upload
- * clips" (the report that produced the disabled-with-a-reason fix in #1340 —
- * this is the other half of it).
+ *   only meaningful UNFINISHED → Plan.  Clips for an editor.
+ *   only meaningful FINISHED   → Post.  The final video file.
+ *   meaningful either way      → both.  The list of videos, the REFERENCE, the
+ *                                       caption, the accounts, the schedule.
  *
- * V2 solved it with its own `assets` step between `reference` and `caption`,
- * over an EditRequest/EditRequestAsset multi-file substrate that does not
- * exist on this branch. The SHAPE is ported; the substrate is not. This step
- * uses the one footage slot main already has, plus the hand-off PATCH that
- * already exists.
+ * ⚠️ `reference` USED TO BE LISTED AS PLAN-ONLY HERE, on the reading that a
+ * reference is something you cut TOWARD and so only means anything while the
+ * video is unfinished. The owner settled it the other way on 2026-08-23
+ * (*"the rerfernce video attachment should be in both posting flows"*), and the
+ * rule above still explains why: a finished video can perfectly well be modelled
+ * on a trend, so "what is this one like?" is meaningful on both sides. What is
+ * Plan-only is the REQUIREMENT, not the step — see the gate note below.
  *
- * It is the second data-dependent step (see `campaignCount` above): present
- * only when the creator can actually hand off, i.e. `autoEditingAvailable`.
- * A creator with no assigned editor, or with their own auto-editing switch
- * off, gets the flow exactly as it is today.
+ * Three owner corrections on 2026-08-23 are all this one rule, and each was a
+ * step sitting on the wrong side:
+ *
+ *   1. *"this shouldnt be on planning flow otherwise the creator would just
+ *      choose posting flow"* — a `finished` step existed here, built on the
+ *      owner's own earlier instruction to have both. The later reasoning wins,
+ *      because it is about what the PATHS mean: a Plan flow that accepts a
+ *      finished cut leaves Post with nothing to be, and makes "how many are
+ *      you planning?" a question about videos you already have.
+ *   2. *"posting flow shouldnt have the editor step"* — the Post path's video
+ *      step carried a raw-clips hand-off area. Offering an editor a finished
+ *      cut can only mean "throw away what you made".
+ *   3. *"it shouldnt make me select a campaign for the first step becuase each
+ *      video can be a different ugc deal"* — the campaign step is per BATCH
+ *      and the deal is per video, so on a batch it front-loads a decision that
+ *      does not apply and is then overridden anyway.
+ *
+ * The same collapse in both directions: each path was taking the other's job.
+ *
+ * `clips` STAYS on Plan, and the line is the owner's own: raw footage you have
+ * not cut yet IS planning. You are planning a video you will film and have
+ * edited. The finished cut is the thing that belongs to Post.
+ *
+ * IT NEVER BLOCKS. On the Plan path the footage usually does not exist yet —
+ * that is what planning means. The videos come from the `videos` step, not from
+ * what happened to be uploaded, so `clips` can be walked past with nothing on
+ * it and the creator still gets every video on the list.
+ *
+ * ⚠️ `clips` is data-dependent, and that is the standing rule, not an
+ * optimisation: a creator with no editor assigned must see no clips hand-off on
+ * any surface. For them the step is ABSENT rather than present-and-empty, and
+ * with correction 2 it is now absent from Post for EVERYONE regardless of
+ * editors.
+ */
+/**
+ * ── ⛳ REFERENCE BEFORE CLIPS (owner, 2026-08-23) ──────────────────────────
+ *
+ * *"the editing step should be after the set reference vdieo step in the plan
+ * flow"*. This order was the other way round until that correction, and the
+ * reason it flipped is about what the two steps MEAN, not about screen order.
+ *
+ * The reference is what the video is being modelled ON. The clips step is where
+ * that video's raw footage goes to an editor who will cut it TOWARD that
+ * reference. Choosing your material and dispatching it before deciding what you
+ * are copying is backwards: the editor receives footage with no target. So the
+ * target is chosen first, and the material is gathered and handed off second.
+ *
+ * ⚠️ THIS MOVED THE REFERENCE GATE. "A video going to an editor must carry a
+ * reference" used to block on `reference`, which worked only while `clips` ran
+ * first — the toggle and the per-video clips were already settled by then. They
+ * are not any more. The rule now blocks on `clips`, the step where the last of
+ * its inputs is decided, and `blockedReason` names the videos. That keeps the
+ * standing rule intact: the gate fires on the step that owns the control which
+ * fixes it — here, the clips you would take back off that video — and nothing
+ * is ever discovered as missing at submit.
+ *
+ * ⚠️ `reference` MUST STILL COME BEFORE `caption`. Attaching a reference
+ * auto-fills an empty script and caption from it server-side, so a reference
+ * chosen after the caption step would either overwrite what was typed or be
+ * silently dropped. The swap is with `clips` only; `caption` still follows both.
  */
 const PLAN_TAIL: ReadonlyArray<ComposerStepId> = [
   "reference",
@@ -103,8 +214,42 @@ const PLAN_TAIL: ReadonlyArray<ComposerStepId> = [
 /** The FULL Post flow — what a creator with more than one campaign walks. */
 export const POST_STEPS: ReadonlyArray<ComposerStepId> = ["campaign", ...POST_TAIL];
 
-/** The FULL Plan flow — same, with the reference step in the video's place. */
+/** The FULL Plan flow — same, with `clips` where Post has its finished video. */
 export const PLAN_STEPS: ReadonlyArray<ComposerStepId> = ["campaign", ...PLAN_TAIL];
+
+/**
+ * ── The reference requirement, and where it is allowed to fire ─────────────
+ *
+ * *"for plannign mutlipel videos each video should get a refernce video,
+ * attaching a refernce video is optional unless theyre sending it to an editor,
+ * then it's required, you might have to rearange some steps"*.
+ *
+ * "Required because it is going to an editor" is a fact about ONE video, and it
+ * is only knowable once two answers exist:
+ *
+ *   1. is auto editing on, and who is the editor  -> the `clips` step's toggle
+ *   2. does THIS video have clips on it           -> the `clips` organiser
+ *
+ * Both live on `clips`, so `clips` is the earliest step that can enforce it —
+ * which is why the gate sits there and not on `reference`. That was true when
+ * `clips` ran first and it is still true now that it runs second; only the
+ * screen the creator is looking at when it fires has changed. See `PLAN_TAIL`
+ * for why the two swapped.
+ *
+ * ⚠️ BOTH MUST STILL COME BEFORE `caption`. Attaching a reference auto-fills an
+ * empty script and caption from it server-side, so a reference chosen AFTER the
+ * caption step would either overwrite what was typed or be silently dropped.
+ *
+ * The single-video Plan flow rides the same order and loses nothing: the
+ * reference is still shown, still optional, and Inspiration is still on the
+ * walked path, which is the whole reason it is a step rather than a field.
+ *
+ * ⚠️ AND IT IS WHY POST COULD TAKE THE REFERENCE STEP WITHOUT TAKING THE GATE.
+ * `clips` is Plan-only and editor-only, so a rule that blocks on `clips` can
+ * never fire on a path that has no `clips` step. Post shows the reference,
+ * optional, blocking nothing — the same deal the single Plan flow gets. Moving
+ * this gate onto `reference` would arm it on Post as a side effect; do not.
+ */
 
 /**
  * What the flow's shape depends on. Only the campaign count, today — but it is
@@ -123,6 +268,25 @@ export interface ComposerFlowOptions {
    * shows today's flow rather than a step that leads nowhere.
    */
   readonly autoEditingAvailable?: boolean;
+  /**
+   * Is this a BATCH?
+   *
+   * ⛳ IT SWAPS ONE STEP FOR ANOTHER, and both halves are the owner's.
+   *
+   *   batch  → `videos` (the list: how many, add, remove, each one's UGC deal)
+   *   single → `campaign` (one video, one deal, asked once — and only when
+   *            there is more than one to choose between)
+   *
+   * *"for the planning multiple videos and posting multiple videos it shouldnt
+   * make me select a campaign for the first step becuase each video can be a
+   * different ugc deal"*. On a batch the campaign step front-loads a decision
+   * that does not apply to the batch and is then overridden per video anyway;
+   * each video's own picker on the `videos` step is the real control.
+   *
+   * On a SINGLE video one deal is the whole answer, so the step earns its
+   * place — and a list step would be a screen showing one fixed row.
+   */
+  readonly batch?: boolean;
 }
 
 /**
@@ -136,17 +300,29 @@ export function stepsForPath(
   path: ComposerPath,
   options: ComposerFlowOptions,
 ): ReadonlyArray<ComposerStepId> {
-  const full = path === "post" ? POST_STEPS : PLAN_STEPS;
-  const withCampaign = options.campaignCount > 1 ? full : full.slice(1);
-  if (options.autoEditingAvailable) return withCampaign;
-  return withCampaign.filter((step) => step !== "clips");
+  const tail = path === "post" ? POST_TAIL : PLAN_TAIL;
+  // The first step is the batch's list, or the single video's deal — never
+  // both, and the deal step only when choosing one is a real decision.
+  const head: ReadonlyArray<ComposerStepId> = options.batch
+    ? ["videos"]
+    : options.campaignCount > 1
+      ? ["campaign"]
+      : [];
+  const steps = [...head, ...tail];
+  // ⚠️ `clips` IS PLAN-ONLY AND EDITOR-ONLY. It is not in POST_TAIL at all, so
+  // the filter only ever bites on Plan; the redundancy is deliberate, because
+  // "no editor, no clips surface" is a standing rule and belongs in the one
+  // place that decides what a creator walks.
+  if (options.autoEditingAvailable && path === "plan") return steps;
+  return steps.filter((step) => step !== "clips");
 }
 
 export const COMPOSER_STEP_TITLES: Record<ComposerStepId, string> = {
-  campaign: "Which campaign is this for?",
+  campaign: "Which UGC deal is this for?",
   video: "Add your video",
   reference: "Start from a reference",
-  clips: "Hand your editor the clips",
+  videos: "Which videos are you making?",
+  clips: "Clips for your editor",
   caption: "What does this post say?",
   platforms: "Where should it post?",
   schedule: "When should it go out?",
@@ -156,9 +332,11 @@ export const COMPOSER_STEP_HINTS: Record<ComposerStepId, string> = {
   campaign:
     "It decides which accounts you can post to, and fills in your default hashtags.",
   video: "Upload the file you want Ripple to post for you.",
-  reference: "Optional — pick a video to model this one on, or skip it.",
+  reference: "Optional. Pick a video to model this one on, or skip it.",
+  videos:
+    "Add one for each video in this batch. Each gets its own UGC deal, and its own time.",
   clips:
-    "Optional. Upload the raw footage now, or come back to this row once you have filmed it.",
+    "Optional, so you can skip this. Add the raw footage your editor will cut, now or once you have filmed it.",
   caption: "The caption, and the hashtags that go under it. Both are editable later.",
   platforms: "Pick the accounts this video publishes to.",
   schedule: "Pick a time in the future. Ripple posts it for you.",
@@ -200,13 +378,13 @@ export interface PlatformSettingsGap {
 export function platformGapMessage(gap: PlatformSettingsGap): string {
   switch (gap.reason) {
     case "tiktok-privacy":
-      return `TikTok @${gap.username}: pick who can view this post under Advanced settings.`;
+      return `TikTok ${formatHandle(gap.username)}: pick who can view this post under Advanced settings.`;
     case "tiktok-capabilities":
-      return `TikTok @${gap.username}: still loading this account's TikTok options — open Advanced settings, or deselect the account.`;
+      return `TikTok ${formatHandle(gap.username)}: still loading this account's TikTok options — open Advanced settings, or deselect the account.`;
     case "youtube-title":
-      return `YouTube @${gap.username}: add a title under Advanced settings.`;
+      return `YouTube ${formatHandle(gap.username)}: add a title under Advanced settings.`;
     case "youtube-kids":
-      return `YouTube @${gap.username}: pick "Made for kids?" under Advanced settings. Required by COPPA.`;
+      return `YouTube ${formatHandle(gap.username)}: pick "Made for kids?" under Advanced settings. Required by COPPA.`;
   }
 }
 
@@ -226,6 +404,44 @@ export interface ComposerState {
    * second copy to drift. What this module owns is WHERE the block happens.
    */
   readonly settingsGaps: ReadonlyArray<PlatformSettingsGap>;
+  /**
+   * Is this a BATCH rather than one post?
+   *
+   * ⛳ IT RELAXES EXACTLY ONE RULE: "pick at least one account" on the
+   * platforms step. Optional and defaulting FALSE so every existing caller
+   * keeps today's single-post behaviour.
+   *
+   * Owner, 2026-08-23, merging the Plan path's two batch answers into one:
+   * the answer that is going away ("Videos I already have") never rode this
+   * step machine at all, so it never met the platforms gate — it created
+   * planner rows with no caption and no accounts and the creator finished them
+   * on the row later. Folding it in here means the batch has to allow the same
+   * thing, or the merge silently deletes a shipped feature.
+   *
+   * ⚠️ NOT relaxed for one post, where the gate is still exactly right: a
+   * single post with no target can never publish, and the creator is standing
+   * on the screen that fixes it. And NOT relaxed for `settingsGaps` even in a
+   * batch — an account that IS selected must still carry what its platform
+   * demands, because that control is on this step too.
+   */
+  readonly batch?: boolean;
+  /**
+   * The planned videos that are going to an editor and carry no reference yet,
+   * named as the creator sees them ("Video 2").
+   *
+   * ⛳ PER VIDEO, NEVER PER BATCH. Owner, 2026-08-23: *"attaching a refernce
+   * video is optional unless theyre sending it to an editor, then it's
+   * required"*. A mixed batch is legitimate — two videos going to an editor and
+   * one already cut — so only the ones actually being handed over are counted.
+   * A video with no clips on it, and every video belonging to a creator with no
+   * editor, never appears here and never sees the requirement.
+   *
+   * Computed by the composer rather than here, for the same reason
+   * `settingsGaps` is: the facts it needs (which videos carry clips, whether
+   * auto editing is on, whether an editor is assigned) belong to the clips
+   * step. What this module owns is WHERE the block happens.
+   */
+  readonly referenceGaps?: ReadonlyArray<string>;
 }
 
 /**
@@ -241,6 +457,8 @@ export interface ComposerState {
  *                   the "targetless draft presenting as SCHEDULED" class the
  *                   planner already has to warn about) — AND every target it
  *                   does have must carry the settings its platform demands.
+ *                   ⚠️ The "at least one" half does NOT apply to a BATCH; see
+ *                   `ComposerState.batch`.
  *   - `schedule`  — a time is required to schedule.
  *
  * ── Why the platform settings are gated HERE and not at submit ─────────────
@@ -275,14 +493,45 @@ export function canAdvance(step: ComposerStepId, state: ComposerState): boolean 
     case "video":
       return Boolean(state.videoId);
     case "platforms":
-      return state.accountIds.length > 0 && state.settingsGaps.length === 0;
+      // A batch may be planned before its accounts are chosen — see
+      // `ComposerState.batch`. The settings-gap half of the rule holds either
+      // way: it is about an account already selected.
+      return (
+        (state.batch === true || state.accountIds.length > 0) &&
+        state.settingsGaps.length === 0
+      );
     case "schedule":
       return state.scheduledAt.trim().length > 0;
-    // `clips` NEVER blocks, for the same reason `reference` does not: on the
-    // Plan path the footage usually does not exist yet — that is what planning
-    // means. A required upload here would make the flow unfinishable for the
-    // exact creator it was added for.
+    // NEITHER MATERIAL STEP EVER BLOCKS, for the same reason `reference` does
+    // not: on the Plan path the footage usually does not exist yet, which is
+    // what planning means. The videos come from the count screen, so both of
+    // these can be walked past with nothing added and the creator still gets
+    // every video they asked for. A required upload here would make the flow
+    // unfinishable for the exact creator it exists for.
+    /**
+     * ⛳ REQUIRED ONLY FOR A VIDEO GOING TO AN EDITOR.
+     *
+     * An editor handed raw clips with no reference has nothing to cut TOWARD,
+     * which is why the requirement exists here and nowhere else. Everything
+     * else on this step stays optional, and the gaps are per video, so one
+     * unreferenced hand-off never stops a video that is already cut from being
+     * planned.
+     *
+     * ⚠️ IT BLOCKS ON `clips`, NOT ON `reference` — moved 2026-08-23 with the
+     * swap above. All three of its inputs (is there an editor, is the toggle
+     * on, does THIS video carry clips) are only settled once the clips step has
+     * been answered, and `clips` is now the LAST of the two. Left on
+     * `reference` the gate would read an empty gap list every time and silently
+     * never fire.
+     */
     case "clips":
+      return (state.referenceGaps?.length ?? 0) === 0;
+    /**
+     * ⛳ THE LIST IS NEVER EMPTY, so there is nothing here to block on. It is
+     * seeded with one video and the remove control is hidden at one — a
+     * control you cannot press beats a gate you can walk into.
+     */
+    case "videos":
     case "reference":
     case "caption":
       return true;
@@ -297,18 +546,31 @@ export function blockedReason(
   if (canAdvance(step, state)) return null;
   switch (step) {
     case "campaign":
-      return "Pick a campaign to continue.";
+      return "Pick a UGC deal to continue.";
     case "video":
       return "Upload a video to continue.";
     case "platforms":
       // Order matters: with nothing selected there are no gaps to report, and
       // "pick an account" is the first thing to do anyway.
-      if (state.accountIds.length === 0) return "Pick at least one account.";
+      if (state.batch !== true && state.accountIds.length === 0)
+        return "Pick at least one account.";
       return state.settingsGaps[0]
         ? platformGapMessage(state.settingsGaps[0])
         : null;
     case "schedule":
       return "Pick a date and time.";
+    // ⚠️ ON `clips`, NOT `reference` — see the note above `PLAN_TAIL`. The
+    // reference step now runs FIRST, so it is the step BEFORE this one that
+    // holds the picker; the sentence says so, because a refusal that does not
+    // name the control that clears it is a dead end.
+    case "clips": {
+      const gaps = state.referenceGaps ?? [];
+      if (gaps.length === 0) return null;
+      // Names the videos, so the fix is a specific one rather than a hunt.
+      const which = gaps.length <= 3 ? gaps.join(", ") : `${gaps.length} videos`;
+      const one = gaps.length === 1;
+      return `${which} ${one ? "is" : "are"} going to your editor, so ${one ? "it needs" : "they need"} a reference. Go back a step to pick one, or take ${one ? "its" : "their"} clips off.`;
+    }
     default:
       return null;
   }

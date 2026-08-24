@@ -20,6 +20,10 @@ import { ToastProvider } from "@/lib/toast-context";
 import { ToastWrapper } from "@/components/ui/ToastWrapper";
 import { AddPaymentModal } from "@/components/brand/AddPaymentModal";
 
+vi.mock("@/components/ui/DateField", async () =>
+  await import("@/__tests__/helpers/date-field-mock"),
+);
+
 // framer-motion passthrough (cached per tag so re-renders never remount the
 // subtree and wipe controlled input state — see the custom-cycle test).
 vi.mock("framer-motion", () => {
@@ -226,7 +230,7 @@ describe("AddPaymentModal", () => {
     ]);
 
     const campaignSelect = (await screen.findByLabelText(
-      "Campaign",
+      "UGC Deal",
     )) as HTMLSelectElement;
     await waitFor(() => expect(campaignSelect.value).toBe("camp-program"));
 
@@ -242,7 +246,7 @@ describe("AddPaymentModal", () => {
     ]);
 
     const campaignSelect = (await screen.findByLabelText(
-      "Campaign",
+      "UGC Deal",
     )) as HTMLSelectElement;
     await waitFor(() => expect(campaignSelect.value).toBe("camp-a"));
   });

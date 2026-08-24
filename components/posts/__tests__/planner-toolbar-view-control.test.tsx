@@ -17,7 +17,10 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { PostPlannerTable } from "@/components/posts/PostPlannerTable";
 import { PLANNER_GROUP_LABELS } from "@/lib/planner/group-mode";
-import { PLANNER_SORT_LABELS } from "@/lib/planner/post-sort";
+import {
+  DEFAULT_PLANNER_SORT_MODE,
+  PLANNER_SORT_LABELS,
+} from "@/lib/planner/post-sort";
 import { plannerControlLabel, summarizePlannerView } from "@/lib/planner/view-control";
 
 const { toastMock } = vi.hoisted(() => ({
@@ -193,7 +196,9 @@ describe("the menu offers every mode of both axes", () => {
       screen.getByRole("menuitemradio", { name: PLANNER_GROUP_LABELS.none }),
     ).toHaveAttribute("aria-checked", "true");
     expect(
-      screen.getByRole("menuitemradio", { name: PLANNER_SORT_LABELS.recent }),
+      screen.getByRole("menuitemradio", {
+        name: PLANNER_SORT_LABELS[DEFAULT_PLANNER_SORT_MODE],
+      }),
     ).toHaveAttribute("aria-checked", "true");
   });
 });
@@ -342,7 +347,7 @@ describe("the View section is folded into the SAME menu (D13)", () => {
     await renderTable();
     expect(screen.getByTestId("planner-view-control")).toHaveAttribute(
       "aria-label",
-      plannerControlLabel("none", "recent", "list"),
+      plannerControlLabel("none", DEFAULT_PLANNER_SORT_MODE, "list"),
     );
   });
 

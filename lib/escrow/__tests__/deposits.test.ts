@@ -42,9 +42,11 @@ vi.mock("@/lib/stripe", () => ({
   ),
 }));
 
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: recordAlertMock,
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: recordAlertMock,
+  }),
+);
 
 import {
   achHoldBusinessDays,

@@ -9,6 +9,23 @@ vi.mock("next-auth/react", () => ({
   }),
 }));
 
+// No seat preview in these cases. Stubbed rather than left to a real fetch:
+// the hook resolves asynchronously, and the guard deliberately WAITS on an
+// unresolved answer (bouncing on "we don't know yet" is the blank/bounce bug),
+// so an unstubbed hook would hold every one of these at the wait screen.
+vi.mock("@/lib/org/use-preview-role", async (orig) => {
+  const actual = (await orig()) as Record<string, unknown>;
+  return {
+    ...actual,
+    usePreviewRoleStatus: () => ({
+      previewing: false,
+      role: null,
+      status: "not-previewing" as const,
+      retry: vi.fn(),
+    }),
+  };
+});
+
 vi.mock("@/lib/admin/use-admin-impersonation", () => ({
   useAdminImpersonationStatus: () => ({
     impersonating: false,
@@ -21,11 +38,17 @@ vi.mock("@/lib/admin/use-admin-impersonation", () => ({
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn() }),
+  // The layout reads the pathname so its onboarding nudge never redirects an
+  // editor who is ALREADY on /editor/onboarding.
+  usePathname: () => "/editor/dashboard",
 }));
 
 vi.mock("@/lib/editor/session", () => ({
   sessionIsEditor: () => true,
   sessionIsHeadEditor: () => false,
+  // The layout gates the seat-preview admission on the canonical staff-role
+  // list; a mock that omits it makes the guard crash rather than fail a check.
+  EDITOR_STAFF_ROLES: ["EDITOR", "HEAD_EDITOR"],
 }));
 
 vi.mock("@/components/layout/WorkspaceShell", () => ({
@@ -57,7 +80,7 @@ vi.mock("@/components/layout/WorkspaceShell", () => ({
 import EditorLayout from "../layout";
 
 describe("EditorLayout", () => {
-  it("renders WorkspaceShell with clients section, Dashboard, and Queue", () => {
+  it("renders WorkspaceShell with clients section and Dashboard, no Queue", () => {
     render(
       <EditorLayout>
         <div>child</div>
@@ -73,10 +96,8 @@ describe("EditorLayout", () => {
       "href",
       "/editor/dashboard",
     );
-    expect(screen.getByRole("link", { name: "Queue" })).toHaveAttribute(
-      "href",
-      "/editor/queue",
-    );
+    // The pool Queue nav row was removed with the Ultra editor pool.
+    expect(screen.queryByRole("link", { name: "Queue" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Overall" })).toBeNull();
     expect(screen.getByText("child")).toBeInTheDocument();
   });

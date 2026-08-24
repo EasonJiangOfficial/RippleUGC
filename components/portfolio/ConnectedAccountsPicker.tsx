@@ -7,6 +7,7 @@ import {
   PORTFOLIO_VIDEO_CATEGORIES,
   type PortfolioVideoCategory,
 } from "@/lib/portfolio/schema";
+import { formatHandle } from "@/lib/platform-display";
 
 /**
  * "Use my connected accounts" — the live Example-UGC affordance.
@@ -213,7 +214,7 @@ export function ConnectedAccountsPicker({
               aria-pressed={selected}
               className={`flex items-center gap-2.5 rounded-lg border p-2.5 text-left transition ${
                 selected
-                  ? "border-[var(--color-primary)] bg-[var(--color-primary)]/10"
+                  ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]"
                   : "border-[var(--input-border)] bg-[var(--surface)] hover:border-[var(--color-primary)]"
               }`}
             >
@@ -224,7 +225,7 @@ export function ConnectedAccountsPicker({
               )}
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-medium">
-                  @{account.username}
+                  {formatHandle(account.username)}
                 </span>
                 <span className="block truncate text-xs text-[var(--glass-text-muted)]">
                   {account.postCount} posts

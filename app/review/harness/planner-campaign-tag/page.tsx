@@ -19,15 +19,15 @@ export default function PlannerCampaignTagHarness() {
       <div className="mx-auto max-w-7xl space-y-4">
         <div>
           <h1 className="text-lg font-semibold text-themed">
-            Harness: campaign name tag on planner rows
+            Harness: UGC deal name tag on planner rows
           </h1>
           <p className="mt-1 text-xs text-themed/50">
             The real <code>PostPlannerTable</code>, default (flat, date-grouped)
-            view. Three rows each belong to a different campaign — the
-            campaign name now renders under the title, next to a dot in the
+            view. Three rows each belong to a different UGC deal — the
+            UGC deal name now renders under the title, next to a dot in the
             same colour as the row&apos;s left border. One row (Q4 Holiday
-            Gift Guide) has a long campaign name to check truncation at
-            390px. The last row has no campaign attached and renders no tag
+            Gift Guide) has a long UGC deal name to check truncation at
+            390px. The last row has no UGC deal attached and renders no tag
             at all.
           </p>
         </div>

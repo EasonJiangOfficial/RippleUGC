@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { getVaSelfPerformance } from "@/lib/va/analytics";
 import { getVaCreatorStats } from "@/lib/va/creator-stats";
 import { VA_ROLE } from "@/lib/va/auth";
+import { resolveDisplayImage } from "@/lib/resolve-image";
 
 export interface LeaderVaOverviewRow {
   userId: string;
@@ -63,7 +64,11 @@ export async function getOrgVasOverview(
         userId: member.userId,
         name: member.user.name,
         email: member.user.email,
-        image: member.user.image,
+        // Resolved here: a bare `avatars/<id>/profile.jpg` storage key in an
+        // <img src> resolves against the current route and 404s to a
+        // broken-image glyph. These rows render as avatars in
+        // LeaderVaOverviewView -> AssignedPersonCard.
+        image: await resolveDisplayImage(member.user.image),
         warmupCompleted: perf.warmupCompleted,
         warmupTodayDone: perf.warmupTodayDone,
         warmupTodayTotal: perf.warmupTodayTotal,

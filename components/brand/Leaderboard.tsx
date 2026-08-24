@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { Trophy, Eye, Video, Users } from "lucide-react";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 interface LeaderboardEntry {
   rank: number;
@@ -58,10 +59,10 @@ export function Leaderboard({ campaignId, apiPath }: LeaderboardProps) {
         <div className="space-y-3">
           {Array.from({ length: 5 }).map((_, i) => (
             <div key={i} className="flex items-center gap-3 animate-pulse">
-              <div className="w-7 h-7 rounded-full bg-black/10 dark:bg-white/10" />
-              <div className="w-8 h-8 rounded-full bg-black/10 dark:bg-white/10" />
-              <div className="flex-1 h-4 rounded bg-black/10 dark:bg-white/10" />
-              <div className="w-16 h-4 rounded bg-black/10 dark:bg-white/10" />
+              <div className="w-7 h-7 rounded-full bg-[var(--surface-hover)]" />
+              <div className="w-8 h-8 rounded-full bg-[var(--surface-hover)]" />
+              <div className="flex-1 h-4 rounded bg-[var(--surface-hover)]" />
+              <div className="w-16 h-4 rounded bg-[var(--surface-hover)]" />
             </div>
           ))}
         </div>
@@ -88,7 +89,7 @@ export function Leaderboard({ campaignId, apiPath }: LeaderboardProps) {
       <div className="px-5 py-4 border-b border-themed flex items-center gap-3">
         <span
           aria-hidden
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/12 text-amber-500"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]"
         >
           <Trophy className="w-[18px] h-[18px]" />
         </span>
@@ -103,20 +104,15 @@ export function Leaderboard({ campaignId, apiPath }: LeaderboardProps) {
             initial={{ opacity: 0, x: -8 }}
             animate={{ opacity: 1, x: 0 }}
             transition={{ delay: i * 0.04 }}
-            className="flex items-center gap-3 px-5 py-3 hover:bg-black/3 dark:hover:bg-white/3 transition-colors"
+            className="flex items-center gap-3 px-5 py-3 hover:bg-[var(--surface-hover)] transition-colors"
           >
             <RankBadge rank={entry.rank} />
-            {entry.image ? (
-              <img
-                src={entry.image}
-                alt={entry.name ?? "Creator"}
-                className="w-8 h-8 rounded-full object-cover"
-              />
-            ) : (
-              <div className="w-8 h-8 rounded-full surface-secondary flex items-center justify-center text-xs font-bold text-themed-muted">
-                {(entry.name ?? "?")[0]?.toUpperCase()}
-              </div>
-            )}
+            <UserAvatar
+              image={entry.image}
+              name={entry.name}
+              alt={entry.name ?? "Creator"}
+              className="h-8 w-8 shrink-0 rounded-full"
+            />
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium text-themed truncate">
                 {entry.name ?? "Unknown Creator"}

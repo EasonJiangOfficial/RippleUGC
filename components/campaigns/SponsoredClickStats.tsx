@@ -33,11 +33,11 @@ export function SponsoredClickStats({ campaignId }: Props) {
 
   return (
     <Card className="p-4 flex items-center gap-3">
-      <MousePointerClick className="w-5 h-5 text-blue-500 shrink-0" />
+      <MousePointerClick className="w-4 h-4 text-themed-dim shrink-0" />
       <div>
         <p className="text-sm font-medium text-themed">Sponsored click-through</p>
         <p className="text-xs text-themed-muted">
-          You opened this campaign {stats.yourClicks} time
+          You opened this UGC deal {stats.yourClicks} time
           {stats.yourClicks === 1 ? "" : "s"} · {stats.totalClicks} total opens
           across creators
         </p>

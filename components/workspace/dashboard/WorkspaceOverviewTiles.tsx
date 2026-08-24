@@ -53,17 +53,25 @@ export function WorkspaceOverviewTiles({
         {tiles.map((tile) => {
           const Icon = tile.icon;
           return (
-            <div key={tile.label} className="flex items-center gap-3 p-4 2xl:p-5">
-              <Icon className={`h-4 w-4 shrink-0 ${tile.colorClass ?? "text-themed"}`} />
+            /* A status tint on a ZERO is a false signal: "Completed this
+               week 0" rendered a green glyph on a week with nothing done.
+               Colour is earned by a non-zero value (RIPPLE x LINEAR §6). */
+            <div key={tile.label} className="flex items-center gap-3 p-3.5 2xl:p-4">
+              <Icon
+                className={`h-3.5 w-3.5 shrink-0 ${
+                  tile.colorClass && Number(tile.value) > 0
+                    ? tile.colorClass
+                    : "text-themed-dim"
+                }`}
+                aria-hidden
+              />
               <div className="min-w-0">
                 {/* Wrap (never truncate) so a long label like "Completed this
                     week" stays fully legible at every width. */}
-                <p className="text-xs leading-tight text-[var(--glass-text-dim)]">
+                <p className="text-label leading-tight text-themed-dim">
                   {tile.label}
                 </p>
-                <p className="text-lg font-semibold tabular-nums text-themed 2xl:text-xl">
-                  {tile.value}
-                </p>
+                <p className="nums text-body-sm text-themed">{tile.value}</p>
               </div>
             </div>
           );

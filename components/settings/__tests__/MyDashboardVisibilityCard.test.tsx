@@ -167,7 +167,7 @@ describe("MyDashboardVisibilityCard", () => {
 
     await waitFor(() => {
       expect(toastError).toHaveBeenCalledWith(
-        "Couldn't update your dashboard preference — please try again.",
+        "Couldn't update your dashboard preference. Please try again.",
       );
     });
     await waitFor(() => {

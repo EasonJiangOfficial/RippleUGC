@@ -15,6 +15,7 @@
 // the formatter from a non-client boundary or calling it throws at runtime.
 import { fmtCompact } from "@/components/leaderboard/format";
 import { PlatformGlyph } from "./PlatformGlyph";
+import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { InquiryForm } from "./InquiryForm";
 // Client island: self-heals the (public) marketplace thumbnail and swaps to the
 // glyph fallback on terminal failure instead of a broken-image icon.
@@ -24,6 +25,7 @@ import type {
   MarketplaceAccount,
   MarketplaceVideo,
 } from "@/lib/marketplace/types";
+import { formatHandle } from "@/lib/platform-display";
 
 function initials(name: string): string {
   return name
@@ -83,7 +85,7 @@ function WorkTile({ video }: { video: MarketplaceVideo }) {
       href={video.permalinkUrl}
       target="_blank"
       rel="noopener noreferrer nofollow"
-      className="block rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+      className="block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
     >
       {inner}
     </a>
@@ -92,25 +94,22 @@ function WorkTile({ video }: { video: MarketplaceVideo }) {
 
 function AccountCard({ account }: { account: MarketplaceAccount }) {
   const body = (
-    <div className="flex items-center gap-3 rounded-xl surface-card p-4 transition hover:border-[var(--color-primary)]/40">
+    <div className="flex items-center gap-3 rounded-xl surface-card p-4 transition hover:border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]">
       <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full surface-secondary text-themed-muted">
-        {account.profilePictureUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={account.profilePictureUrl}
-            alt={account.username}
-            loading="lazy"
-            className="h-full w-full object-cover"
-          />
-        ) : (
-          <PlatformGlyph platform={account.platform} className="h-5 w-5" />
-        )}
+        {/* Platform CDN avatar URLs are signed and expire; a broken img
+            paints its alt text, which ignores the round frame. */}
+        <ImageWithFallback
+          src={account.profilePictureUrl}
+          alt={account.username}
+          className="h-full w-full object-cover"
+          fallback={<PlatformGlyph platform={account.platform} className="h-5 w-5" />}
+        />
       </div>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
           <PlatformGlyph platform={account.platform} className="h-3.5 w-3.5 text-themed-muted" />
           <span className="truncate text-sm font-semibold text-themed">
-            @{account.username}
+            {formatHandle(account.username)}
           </span>
         </div>
         <span className="text-xs font-medium tabular-nums text-themed-muted">
@@ -125,7 +124,7 @@ function AccountCard({ account }: { account: MarketplaceAccount }) {
       href={account.profileUrl}
       target="_blank"
       rel="noopener noreferrer nofollow"
-      className="block rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+      className="block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
     >
       {body}
     </a>
@@ -188,7 +187,7 @@ export function CreatorProfileView({
               {profile.tags.map((tag) => (
                 <li
                   key={tag}
-                  className="rounded-full bg-[var(--color-primary)]/10 px-3 py-1 text-xs font-medium text-[var(--color-primary)]"
+                  className="rounded-full bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] px-3 py-1 text-xs font-medium text-[var(--color-primary)]"
                 >
                   {tag}
                 </li>

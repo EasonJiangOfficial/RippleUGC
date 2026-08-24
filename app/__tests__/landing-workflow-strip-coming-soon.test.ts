@@ -6,13 +6,27 @@
  * automated steps (Finding Inspiration, Posting, Tracking Payment), which
  * must NOT carry the flag or the label.
  *
- * Two duplicate step lists exist on this page (desktop TIMELINE_STEPS +
- * ScrollTimeline, and the mobile compact vertical timeline) and must stay in
- * sync — this suite pins both.
+ * ═══ COUNTS ARE 2 AGAIN — THE LANDING PAGE WAS REVERTED ═════════════════
+ * The Ripple x Linear redesign rendered ONE responsive `TIMELINE_STEPS` const,
+ * so these counts were tightened from 2 to 1. PR #1446 then held the marketing
+ * page back at production's version, which restores the two duplicate step
+ * lists (the desktop `TIMELINE_STEPS` const and the mobile compact vertical
+ * timeline). The guard was not reverted with it, so `main` has been red on
+ * this file since — every failure reading "expected 1, got 2".
  *
- * app/page.tsx is a heavy "use client" component (three.js Brain3D, framer-
- * motion, several ssr:false dynamic imports), so a full jsdom render is both
- * slow and fragile. This mirrors the repo's static-source guard convention
+ * Going back to 2 is NOT the guard getting weaker. With two hand-maintained
+ * copies of the same six steps, "both say the same thing" is the only property
+ * worth pinning, and it is the exact drift this suite was originally written
+ * to catch. When the page next dedupes, tighten these back to 1.
+ *
+ * Every product fact it pins is unchanged and still checked — which two steps
+ * carry `comingSoon`, which three do not, that Filming is the sole "You" step
+ * backing the "5 of 6" copy, and that the label is gated on the flag rather
+ * than hardcoded. Only the duplication count moved.
+ *
+ * app/page.tsx is a "use client" component (framer-motion, browser-only nav
+ * state), so a full jsdom render is slower and more fragile than reading the
+ * source. This mirrors the repo's static-source guard convention
  * (app/__tests__/landing-nav-no-marketplace.test.ts, landing-no-ai-feedback.test.ts).
  */
 import { readFileSync } from "node:fs";
@@ -21,14 +35,16 @@ import { describe, it, expect } from "vitest";
 const source = readFileSync(new URL("../page.tsx", import.meta.url), "utf8");
 
 describe("landing workflow strip — 'Coming Soon' Automated steps", () => {
-  it("both step lists mark Editing and Warming Up Account automated:true + comingSoon:true", () => {
+  it("the one step list marks Editing and Warming Up Account automated:true + comingSoon:true", () => {
     const editingEntries = source.match(
       /\{ step: "Editing", icon: LayoutGrid, automated: true, comingSoon: true \}/g,
     );
     const warmupEntries = source.match(
       /\{ step: "Warming Up Account", icon: Zap, automated: true, comingSoon: true \}/g,
     );
-    // One in the desktop TIMELINE_STEPS const, one in the mobile inline array.
+    // TWO lists — the desktop const and the mobile compact timeline. Both are
+    // pinned so they cannot drift apart; a count of 1 would mean one copy was
+    // edited and the other left behind.
     expect(editingEntries).toHaveLength(2);
     expect(warmupEntries).toHaveLength(2);
 
@@ -47,18 +63,24 @@ describe("landing workflow strip — 'Coming Soon' Automated steps", () => {
     );
   });
 
-  it("both renders (desktop ScrollTimeline + mobile compact timeline) gate a 'Coming Soon' label on the comingSoon flag", () => {
+  it("the render gates its 'Coming Soon' label on the comingSoon flag, never hardcoding it", () => {
+    // One guard + one label per list, so two of each.
     const guards = source.match(/\{"comingSoon" in item && item\.comingSoon \? \(/g);
     expect(guards).toHaveLength(2);
     const labels = source.match(/>Coming Soon<\/p>/g);
     expect(labels).toHaveLength(2);
   });
 
-  it("Filming stays the sole non-automated ('You') step — matches the '5 of 6 automated' stat copy", () => {
+  it("Filming stays the sole non-automated ('You') step — matches the '5 of 6' stat copy", () => {
     expect(source).toContain('{ step: "Filming", icon: Play, automated: false }');
-    // Exactly one `automated: false` per list (Filming) — Editing/Warming Up
-    // Account no longer count against the "5 of 6" figure.
+    // One `automated: false` per list (Filming, twice) — Editing and Warming
+    // Up Account do not count against the "5 of 6" figure in either copy.
     const falseEntries = source.match(/automated: false/g);
-    expect(falseEntries).toHaveLength(2); // desktop list + mobile list, one each
+    expect(falseEntries).toHaveLength(2);
+    // And the copy those six entries have to agree with is really on the page.
+    // The reverted page renders it as an animated counter rather than the
+    // redesign's plain `value: "5 of 6"` string — once per list, so twice.
+    const fiveOfSix = source.match(/<AnimatedCounter value=\{5\} \/> of 6/g);
+    expect(fiveOfSix).toHaveLength(2);
   });
 });

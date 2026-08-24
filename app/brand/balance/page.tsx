@@ -281,9 +281,9 @@ export default function BrandBalancePage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-themed">
+          <h1 className="text-heading-3 text-themed">
             Your{" "}
-            <span className="font-display italic text-blue-600 dark:text-blue-400">
+            <span className="text-themed-muted">
               balance
             </span>
           </h1>

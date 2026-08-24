@@ -45,11 +45,11 @@ function formatBytes(bytes: number): string {
 
 function getCategoryColor(cat: string): string {
   switch (cat) {
-    case "BRAND_GUIDELINES": return "bg-purple-500/20 text-purple-300";
-    case "VIDEO_GUIDELINES": return "bg-blue-500/20 text-blue-300";
-    case "WARMUP": return "bg-amber-500/20 text-amber-300";
-    case "CONTACT": return "bg-green-500/20 text-green-300";
-    default: return "bg-gray-500/20 text-gray-300";
+    case "BRAND_GUIDELINES": return "bg-[var(--surface-hover)] text-themed-muted";
+    case "VIDEO_GUIDELINES": return "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]";
+    case "WARMUP": return "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]";
+    case "CONTACT": return "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]";
+    default: return "bg-[var(--surface-hover)] text-themed";
   }
 }
 
@@ -176,7 +176,7 @@ export function DocumentUpload({ campaignId }: DocumentUploadProps) {
         <select
           value={category}
           onChange={(e) => setCategory(e.target.value)}
-          className="bg-black/10 dark:bg-white/5 border border-themed rounded-lg px-3 py-1.5 text-sm text-themed focus:outline-none focus:border-blue-500/50"
+          className="bg-[var(--surface-hover)] border border-themed rounded-lg px-3 py-1.5 text-sm text-themed focus:outline-none focus:border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]"
         >
           {CATEGORIES.map((c) => (
             <option key={c.value} value={c.value}>
@@ -197,8 +197,8 @@ export function DocumentUpload({ campaignId }: DocumentUploadProps) {
         onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") fileInputRef.current?.click(); }}
         className={`border-2 border-dashed rounded-xl p-8 text-center transition-colors cursor-pointer ${
           dragOver
-            ? "border-blue-500 bg-blue-500/10"
-            : "border-themed hover:border-blue-500/50"
+            ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)]"
+            : "border-themed hover:border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]"
         }`}
       >
         <Upload className="w-8 h-8 mx-auto mb-3 text-themed-dim" />
@@ -220,9 +220,9 @@ export function DocumentUpload({ campaignId }: DocumentUploadProps) {
       {/* Upload progress */}
       {uploading && (
         <div className="space-y-1">
-          <div className="h-2 bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
+          <div className="h-2 bg-[var(--surface-hover)] rounded-full overflow-hidden">
             <motion.div
-              className="h-full bg-blue-500 rounded-full"
+              className="h-full bg-[var(--color-primary)] rounded-full"
               initial={{ width: 0 }}
               animate={{ width: `${uploadProgress}%` }}
               transition={{ duration: 0.3 }}
@@ -249,7 +249,7 @@ export function DocumentUpload({ campaignId }: DocumentUploadProps) {
                   initial={{ opacity: 0, y: -10 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, x: -20 }}
-                  className="flex items-center gap-3 p-3 rounded-lg bg-black/5 dark:bg-white/5"
+                  className="flex items-center gap-3 p-3 rounded-lg bg-[var(--surface-hover)]"
                 >
                   <Icon className="w-5 h-5 text-themed-dim shrink-0" />
                   <div className="flex-1 min-w-0">
@@ -267,7 +267,7 @@ export function DocumentUpload({ campaignId }: DocumentUploadProps) {
                     href={doc.downloadUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="p-1.5 rounded-lg hover:bg-white/10 transition-colors"
+                    className="p-1.5 rounded-lg hover:bg-[var(--surface-hover)] transition-colors"
                     onClick={(e) => e.stopPropagation()}
                   >
                     <Download className="w-4 h-4 text-themed-dim" />
@@ -275,12 +275,12 @@ export function DocumentUpload({ campaignId }: DocumentUploadProps) {
                   <button
                     onClick={() => handleDelete(doc.id)}
                     disabled={deletingId === doc.id}
-                    className="p-1.5 rounded-lg hover:bg-red-500/20 transition-colors disabled:opacity-50"
+                    className="p-1.5 rounded-lg hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] transition-colors disabled:opacity-50"
                   >
                     {deletingId === doc.id ? (
                       <RippleLoader variant="inline" hideLabel label="Deleting" size={16} />
                     ) : (
-                      <Trash2 className="w-4 h-4 text-red-400" />
+                      <Trash2 className="w-4 h-4 text-[var(--color-danger)]" />
                     )}
                   </button>
                 </motion.div>

@@ -248,7 +248,7 @@ export function CampaignAnalyticsSection({
       value: fmtCompact(hero.totalCreators),
       icon: Users,
       accent: ACCENT.members,
-      note: "on this campaign",
+      note: "on this UGC deal",
     },
     {
       label: "Videos",
@@ -288,16 +288,16 @@ export function CampaignAnalyticsSection({
       >
         <span
           aria-hidden
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/12 text-blue-500"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] text-[var(--link)]"
         >
           <BarChart3 className="w-[18px] h-[18px]" />
         </span>
         <div className="flex-1 text-left min-w-0">
           <h3 className="text-[15px] font-semibold tracking-tight text-themed">
-            Campaign analytics
+            UGC Deal analytics
           </h3>
           <p className="text-xs text-themed-dim mt-0.5">
-            How this campaign is performing across its{" "}
+            How this UGC deal is performing across its{" "}
             {data.totalCreators === 1
               ? "creator"
               : `${data.totalCreators} creators`}
@@ -321,8 +321,8 @@ export function CampaignAnalyticsSection({
 
           {/* Solo cohort: analytics still render — flag that peers are absent. */}
           {data.totalCreators <= 1 && (
-            <p className="text-xs text-themed-dim italic">
-              It&rsquo;s just you on this campaign so far. Peer comparisons
+            <p className="text-xs text-themed-dim">
+              It&rsquo;s just you on this UGC deal so far. Peer comparisons
               appear as more creators join.
             </p>
           )}
@@ -332,7 +332,7 @@ export function CampaignAnalyticsSection({
           {refetchError && (
             <div
               role="alert"
-              className="flex items-center gap-2 rounded-lg border border-red-400/40 bg-red-500/10 px-4 py-2.5 text-sm text-red-600 dark:text-red-300"
+              className="flex items-center gap-2 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_14%,transparent)] px-4 py-2.5 text-sm text-[var(--color-danger)]"
             >
               <AlertCircle className="h-4 w-4 shrink-0" />
               <span>

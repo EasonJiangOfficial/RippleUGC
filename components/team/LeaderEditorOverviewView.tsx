@@ -26,12 +26,21 @@ export interface LeaderEditorOverviewViewProps {
   overviewEndpoint: string;
   pageBase: "/brand/team/editors" | "/community/team/editors";
   teamHref: "/brand/team" | "/community/team";
+  /**
+   * True on the unified Team page's Editors tab, which already names the subject.
+   * Drops ONLY the breadcrumb + <h1> + subtitle: the breadcrumb's "Team" crumb
+   * would link to the page it is already on, and the <h1> would be the second
+   * one on that page. Period tabs, tiles and the person grid are unaffected.
+   * Defaults to false so standalone callers are unchanged.
+   */
+  hideHeader?: boolean;
 }
 
 export function LeaderEditorOverviewView({
   overviewEndpoint,
   pageBase,
   teamHref,
+  hideHeader = false,
 }: LeaderEditorOverviewViewProps) {
   const [period, setPeriod] = useState<WorkspacePeriod>("30d");
   const [editors, setEditors] = useState<EditorRow[] | null>(null);
@@ -85,7 +94,6 @@ export function LeaderEditorOverviewView({
         email: e.email,
         image: e.image,
         href: `${pageBase}/${e.userId}`,
-        accentColor: "#6366f1",
         stats: [
           { label: "in editing", value: e.inEditingNow, icon: Film },
           { label: "edited", value: e.videosEdited, icon: Video },
@@ -109,20 +117,29 @@ export function LeaderEditorOverviewView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p className="text-xs text-[var(--glass-text-muted)]">
-            <Link href={teamHref} className="hover:underline">
-              Team
-            </Link>
-            {" / "}
-            <span className="text-themed">Editor overview</span>
-          </p>
-          <h1 className="mt-1 text-2xl font-bold text-themed">Editor overview</h1>
-          <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
-            See what each editor is working on across your students.
-          </p>
-        </div>
+      <div
+        className="flex flex-wrap items-center justify-between gap-4"
+      >
+        {hideHeader && (
+          <h2 className="text-caption text-themed">Editor activity</h2>
+        )}
+        {!hideHeader && (
+          <div>
+            <p className="text-xs text-[var(--glass-text-muted)]">
+              <Link href={teamHref} className="hover:underline">
+                Team
+              </Link>
+              {" / "}
+              <span className="text-themed">Editor overview</span>
+            </p>
+            <h1 className="mt-1 text-heading-3 text-themed">
+              Editor overview
+            </h1>
+            <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
+              See what each editor is working on across your students.
+            </p>
+          </div>
+        )}
         <WorkspacePeriodTabs value={period} onChange={setPeriod} />
       </div>
 
@@ -137,7 +154,7 @@ export function LeaderEditorOverviewView({
           people={people}
           emptyIcon={<Users className="h-8 w-8 text-[var(--glass-text-dim)]" />}
           emptyTitle="No editors yet"
-          emptyDescription="Invite editors on the Team page and assign students to them."
+          emptyDescription="Invite editors on the Roster tab, then assign students to them below."
         />
       )}
     </div>

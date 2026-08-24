@@ -19,6 +19,7 @@
  */
 import { useEffect, useState, useCallback } from "react";
 import { Card } from "@/components/shadcn/card";
+import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -42,6 +43,11 @@ import {
   Save,
   User,
 } from "lucide-react";
+import {
+  SettingsColumns,
+  SettingsStack,
+} from "@/components/settings/SettingsLayout";
+import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -102,7 +108,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
     name: "",
     brandWebsite: "",
     brandLogo: "",
-    brandColors: { primary: "#3B82F6", secondary: "#06B6D4" },
+    brandColors: { primary: "#0a66ed", secondary: "#06B6D4" },
   });
 
   // Color editing (separate from profile to allow independent save)
@@ -110,7 +116,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
     primary: string;
     secondary: string;
     background: string | null;
-  }>({ primary: "#3B82F6", secondary: "#06B6D4", background: null });
+  }>({ primary: "#0a66ed", secondary: "#06B6D4", background: null });
 
   // Logo upload
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
@@ -130,7 +136,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
         brandWebsite: raw.brandWebsite ?? "",
         brandLogo: raw.brandLogo ?? "",
         brandColors: raw.brandColors ?? {
-          primary: "#3B82F6",
+          primary: "#0a66ed",
           secondary: "#06B6D4",
         },
       };
@@ -307,16 +313,27 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
   // ── Render ────────────────────────────────────────────────────────────
 
   return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+    <SettingsStack>
+      {/* Rule 2 — packed, not paired. Only TWO cards, so today this lays out
+          exactly like the old pair did: with two cards, "balanced columns" and
+          "one card per column" are the same split. It is a packing group
+          anyway so that a third card, or a Community Profile that grows,
+          rebalances instead of stretching or ending early.
+
+          MEASURED, so nobody repeats the experiment: the creator-alert card
+          (133.9px) was folded into this group to give column 2 something to
+          continue with, and it made things WORSE — column 2 became 616.7 to
+          column 1's 530.7, an 86px seam, where the two cards alone leave 63.9.
+          Folding a short card in only helps when the tall card DOMINATES, as
+          on the Brand facet (867 vs 467). Here it overshoots. */}
+      <SettingsColumns>
       {/* ── Community Profile ──────────────────────────────────────── */}
       <Card className="p-4">
-        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Building2 className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-          <h2 className="text-base font-semibold text-themed">
-            Community Profile
-          </h2>
-        </div>
+        <SettingsCardHeader
+          icon={Building2}
+          meaning="brand"
+          title="Community Profile"
+        />
 
         <div className="space-y-4">
           {/* Community Name */}
@@ -383,16 +400,16 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
                   className="hidden"
                 />
                 <div className="h-20 w-20 rounded-xl overflow-hidden surface-card border border-themed flex items-center justify-center">
-                  {logoPreview ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={logoPreview}
-                      alt="Community logo"
-                      className="h-full w-full object-contain"
-                    />
-                  ) : (
-                    <ImageIcon className="h-8 w-8 text-themed-dim" />
-                  )}
+                  {/* /api/brand/logo 404s once a logo is removed, and a
+                      broken img paints its alt text — which ignores the
+                      frame's radius and clip. Fall back to the same glyph the
+                      no-logo branch renders. */}
+                  <ImageWithFallback
+                    src={logoPreview}
+                    alt="Community logo"
+                    className="h-full w-full object-contain"
+                    fallback={<ImageIcon className="h-8 w-8 text-themed-dim" />}
+                  />
                 </div>
                 <div className="absolute inset-0 rounded-xl bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                   <Upload className="h-5 w-5 text-white" />
@@ -416,7 +433,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
                     onClick={handleLogoDelete}
                     disabled={disabled}
                     title={disabled ? OWNER_ONLY_TITLE : undefined}
-                    className="mt-2 text-xs text-red-500 hover:text-red-400 disabled:opacity-50 disabled:hover:text-red-500 disabled:cursor-not-allowed"
+                    className="mt-2 text-xs text-[var(--color-danger)] hover:text-[color-mix(in_srgb,var(--color-danger)_80%,var(--foreground))] disabled:opacity-50 disabled:hover:text-[var(--color-danger)] disabled:cursor-not-allowed"
                   >
                     Remove logo
                   </button>
@@ -443,10 +460,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
 
       {/* ── Brand Colors ───────────────────────────────────────────── */}
       <Card className="p-4">
-        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Palette className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-          <h2 className="text-base font-semibold text-themed">Brand Colors</h2>
-        </div>
+        <SettingsCardHeader icon={Palette} meaning="brand" title="Brand Colors" />
 
         <div className="space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -471,7 +485,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
                   onChange={(e) =>
                     setColors({ ...colors, primary: e.target.value })
                   }
-                  placeholder="#3B82F6"
+                  placeholder="#0a66ed"
                   className="font-mono text-sm"
                 />
               </div>
@@ -541,7 +555,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
               <button
                 type="button"
                 onClick={() => setColors({ ...colors, background: "#0B1020" })}
-                className="w-full rounded-xl border border-dashed border-themed px-4 py-3 text-sm text-themed-muted hover:text-themed hover:border-blue-500/50 transition-colors"
+                className="w-full rounded-xl border border-dashed border-themed px-4 py-3 text-sm text-themed-muted hover:text-themed hover:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] transition-colors"
               >
                 + Use a custom background
               </button>
@@ -569,15 +583,15 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
                 className={`flex items-center gap-4 ${colors.background ? "" : "p-0"}`}
               >
                 <div
-                  className="h-10 w-10 rounded-lg shadow-md border border-white/20"
+                  className="h-10 w-10 rounded-lg shadow-md border border-themed-strong"
                   style={{ backgroundColor: colors.primary }}
                 />
                 <div
-                  className="h-10 w-10 rounded-lg shadow-md border border-white/20"
+                  className="h-10 w-10 rounded-lg shadow-md border border-themed-strong"
                   style={{ backgroundColor: colors.secondary }}
                 />
                 <div
-                  className="h-10 flex-1 rounded-lg shadow-md border border-white/20"
+                  className="h-10 flex-1 rounded-lg shadow-md border border-themed-strong"
                   style={{
                     background: `linear-gradient(135deg, ${colors.primary}, ${colors.secondary})`,
                   }}
@@ -607,12 +621,10 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
           </div>
         </div>
       </Card>
-      </div>
 
-      <div
-        data-testid="settings-copy-card-stack"
-        className="grid grid-cols-1 gap-4"
-      >
+      </SettingsColumns>
+
+      <SettingsStack data-testid="settings-copy-card-stack">
       {/* Discord (daily digest + alert routing) moved to the Alerts page,
           where alert routing now lives. */}
 
@@ -626,7 +638,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
           NOT in the community route's owner-only field allowlist (leader-wide),
           unlike the BRAND mount — no `disabled` passed. */}
       <VisibilitySettingsCard endpoint="/api/community/settings" />
-      </div>
+      </SettingsStack>
 
       {/* ── What people see (Creators | Members) ─────────────────────── */}
       {/* One card, inner tabs. Owner-only: hiddenNavItems, member-dashboard
@@ -637,7 +649,10 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
         disabled={disabled}
       />
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      {/* Rule 1 — BOTH FULL WIDTH. Two list editors are never peers: their
+          heights come from ROW COUNT, i.e. the org's data. Paired, this org
+          (8 statuses, 0 phases) left a 363.7px dead column at 1440. See
+          components/settings/SettingsLayout.tsx for the rule. */}
       {/* ── Creator status (custom card statuses) ─────────────────── */}
       {/* Manager-OK: /api/org/member-statuses uses requireOrgSession (owner OR
           manager) with no owner-only field gate. */}
@@ -645,7 +660,6 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
 
       {/* ── Tracker phases (creator progress-tracker phases) ───────── */}
       <TrackerPhaseSettings orgKind="community" />
-      </div>
-    </div>
+    </SettingsStack>
   );
 }

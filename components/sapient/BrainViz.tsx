@@ -81,7 +81,7 @@ export function BrainViz({ activations, size = "panel" }: BrainVizProps) {
         style={{
           width: h * 1.3,
           height: h * 1.3,
-          borderRadius: "9999px",
+          borderRadius: "var(--radius-pill)",
           background:
             "radial-gradient(circle, rgba(129,140,248,0.30) 0%, rgba(129,140,248,0) 65%)",
           filter: "blur(8px)",
@@ -150,7 +150,7 @@ export function BrainViz({ activations, size = "panel" }: BrainVizProps) {
                   height: base * 2,
                   marginLeft: -base,
                   marginTop: -base,
-                  borderRadius: "9999px",
+                  borderRadius: "var(--radius-pill)",
                   background: `radial-gradient(circle, ${color} 0%, ${color}00 70%)`,
                   boxShadow: `0 0 ${base}px ${color}`,
                   transform: "translateZ(30px)",

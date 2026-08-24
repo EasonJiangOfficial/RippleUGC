@@ -73,7 +73,11 @@ vi.mock("@/lib/community", () => ({
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 vi.mock("@/lib/encrypt", () => ({ decrypt: mockDecrypt, encrypt: vi.fn((v: string) => v) }));
 vi.mock("@/lib/notification-service", () => ({ createNotification: mockCreateNotification }));
-vi.mock("@/lib/alerts/record", () => ({ recordAlert: (...a: unknown[]) => mockRecordAlert(...a) }));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
+  }),
+);
 vi.mock("@/lib/payout/paypal-payouts", () => ({
   sendPayPalPayout: (...a: unknown[]) => mockSendPayPalPayout(...a),
   sendPayPalPayoutWithCredentials: (...a: unknown[]) => mockSendWithCredentials(...a),

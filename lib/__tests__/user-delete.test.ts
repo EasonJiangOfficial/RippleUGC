@@ -88,9 +88,11 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 const mockRecordAlert = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
+  }),
+);
 
 const USER_ID = "user-1";
 const OTHER_ID = "user-2"; // cross-tenant guard: must never be touched

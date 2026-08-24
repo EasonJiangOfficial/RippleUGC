@@ -1,5 +1,5 @@
 /**
- * POST /api/help/chat — AI help bot powered by Groq (Llama 3.3 70B)
+ * POST /api/help/chat — AI help bot powered by Groq (see GROQ_CHAT_MODEL)
  *
  * Accepts { message: string, history: Array<{role, content}> }
  * Returns a streaming text response (SSE).
@@ -11,8 +11,9 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { HELP_SYSTEM_PROMPT } from "@/lib/help/system-prompt";
 import { meterUsage } from "@/lib/usage/meter";
 import { userAttributionKey, systemAttributionKey } from "@/lib/usage/attribution";
-
-const GROQ_CHAT_MODEL = "llama-3.3-70b-versatile";
+import { GROQ_CHAT_MODEL, classifyGroqFailure } from "@/lib/groq-models";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
 /** ~4 chars/token rough estimate — used only when Groq omits a usage payload. */
 function estimateTokens(chars: number): number {
@@ -140,10 +141,41 @@ export async function POST(req: NextRequest) {
 
     if (!groqResponse.ok) {
       const errText = await groqResponse.text();
-      console.error(`[help-chat] Groq error: ${groqResponse.status} ${errText}`);
+      const kind = classifyGroqFailure(groqResponse.status, errText);
+      console.error(
+        `[help-chat] Groq ${kind} error: ${groqResponse.status} ${errText}`,
+      );
+      // A PERMANENT rejection (the model was retired, the key is rejected) can
+      // never clear on its own: help chat is dead for every user until someone
+      // deploys a fix. That has to be loud, and the user has to be told the
+      // truth rather than "try again later" forever. A transient one (429,
+      // 5xx) stays quiet — alerting on those is how a channel becomes noise.
+      if (kind === "permanent") {
+        await recordAlert({
+          severity: "CRITICAL",
+          source: ALERT_SOURCES.PROVIDER_GROQ,
+          code: ALERT_CODES.PROVIDER_MODEL_UNAVAILABLE,
+          message:
+            `Groq permanently rejected help-chat model "${GROQ_CHAT_MODEL}" ` +
+            `(HTTP ${groqResponse.status}). Help chat is DOWN for every user ` +
+            `until the model string is updated and deployed.`,
+          context: {
+            model: GROQ_CHAT_MODEL,
+            status: groqResponse.status,
+            providerBody: errText.slice(0, 500),
+          },
+          entityType: "groq-model",
+          entityId: GROQ_CHAT_MODEL,
+        });
+      }
       // Provider failed → nothing billable, book nothing (no meterUsage call).
       return NextResponse.json(
-        { error: "Help chat is temporarily unavailable" },
+        {
+          error:
+            kind === "permanent"
+              ? "Help chat is offline. Our team has been alerted. Please use the Feedback tab to reach us in the meantime."
+              : "Help chat is busy right now. Please try again in a moment.",
+        },
         { status: 502 },
       );
     }

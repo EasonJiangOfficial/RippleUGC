@@ -8,7 +8,7 @@ import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 import { createFolder, createFolderSchema } from "@/lib/org/resources";
 
 async function postHandler(req: NextRequest) {
-  const { orgId, userId, error } = await requireOrgLeader();
+  const { orgId, userId, error } = await requireOrgLeader({ allowStaff: true });
   if (error) return error;
   const disabled = await refuseHiddenNavFeature(orgId!, userId!, "resources");
   if (disabled) return disabled;

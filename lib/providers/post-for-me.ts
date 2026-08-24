@@ -868,8 +868,10 @@ export const postForMeProvider: PostingProvider = {
                   // half-empty refresh can't clobber a stored positive with a
                   // zero, and viewsSyncedAt stamps only on a positive-view
                   // write. viewsFrozen un-freezing stays FB-gated to that same
-                  // positive-view condition (Apify facebook-metrics-refresh
-                  // dual writer); non-FB keeps the unconditional un-freeze.
+                  // positive-view condition (a legacy of the now-deleted Apify
+                  // facebook-metrics-refresh dual writer, kept as a safe no-op
+                  // — see buildPfmMetricsUpdate's docstring); non-FB keeps the
+                  // unconditional un-freeze.
                   ...buildPfmMetricsUpdate(account.platform, metrics, new Date()),
                 },
               });
@@ -929,9 +931,32 @@ export const postForMeProvider: PostingProvider = {
             shareCount: metrics.shareCount,
             savedCount: metrics.savedCount,
             postedAt,
-            // viewCount above came from this feed fetch's metrics — stamp the
-            // freshness watermark (CREATE always ingests provider view data).
-            viewsSyncedAt: new Date(),
+            // Freshness watermark — stamped ONLY when a POSITIVE view count
+            // actually arrived, matching the update branch's rule exactly.
+            //
+            // This used to stamp unconditionally, on the claim that "CREATE
+            // always ingests provider view data". It does not:
+            // `normalizeMetrics` ZERO-FILLS an absent counter, so a feed item
+            // carrying no `video_views`/`media_views` (Facebook) or no `views`
+            // (IG/YouTube) created a row reading `viewCount = 0` AND
+            // `viewsSyncedAt = now` — a fabricated zero wearing a
+            // freshly-synced badge. That is the exact shape the no-overwrite
+            // guard in lib/metrics/metrics-update.ts exists to prevent, and it
+            // bites hardest on Facebook, whose only remaining metrics source is
+            // this feed sync (the Apify job that used to second-source it was
+            // deleted in #1381).
+            //
+            // `viewCount` still lands as 0 — the column is `Int @default(0)`
+            // with no null state, so there is nowhere else for it to go. But
+            // leaving the watermark NULL is what makes the absence VISIBLE:
+            // `viewCount = 0 AND viewsSyncedAt IS NULL` reads as "never had a
+            // real reading", distinguishable from a measured zero. Two live
+            // consumers were being told a lie by the old stamp — the brand
+            // payments roster shows this watermark as "views synced N ago"
+            // right before a human approves a payout, and
+            // lib/scrape/pfm-preferred.ts treats a stamped row as fresh and
+            // skips re-reading it.
+            ...(metrics.viewCount > 0 ? { viewsSyncedAt: new Date() } : {}),
             // A post FIRST SEEN at high views is history, not a fresh
             // milestone crossing — seed the marker at its current tier (null
             // below 5k) so the congrats cron only emails FUTURE growth.
@@ -953,10 +978,11 @@ export const postForMeProvider: PostingProvider = {
             // zero-guard: a sparse feed item (any platform) omits zero/absent
             // metrics and does NOT stamp viewsSyncedAt, so it can't clobber a
             // stored positive value nor look "freshly synced". viewsFrozen
-            // un-freezing stays FB-gated to a positive-view write (dual writer
-            // with the Apify facebook-metrics-refresh job — un-freezing on a
-            // sparse write would hide the row from its stale cohort); non-FB
-            // has no such dual writer and keeps the unconditional un-freeze.
+            // un-freezing stays FB-gated to a positive-view write (a legacy of
+            // the now-deleted Apify facebook-metrics-refresh dual writer, kept
+            // as a safe no-op — see buildPfmMetricsUpdate's docstring); non-FB
+            // never had such a dual writer and keeps the unconditional
+            // un-freeze.
             ...buildPfmMetricsUpdate(account.platform, metrics, new Date()),
           },
         });
@@ -1521,11 +1547,16 @@ function normalizeMetrics(
  * including legitimate zeros, exactly as it always has.
  *
  * `viewsFrozen` un-freezing (reset to `false`) stays FACEBOOK-ONLY, gated to
- * the same positive-view-write condition as `viewsSyncedAt`. That gate exists
- * because Facebook has a real DUAL WRITER: the Apify `facebook-metrics-
- * refresh` worker (worker/facebook-metrics-refresh.ts) writes these SAME
- * columns from a different source, and un-freezing on a sparse write would
- * hide the row from that worker's stale cohort. IG/TikTok/YouTube have NO
+ * the same positive-view-write condition as `viewsSyncedAt`. That gate was
+ * introduced because Facebook had a real DUAL WRITER: the Apify
+ * `facebook-metrics-refresh` worker wrote these SAME columns from a different
+ * source, and un-freezing on a sparse write would hide the row from that
+ * worker's stale cohort. THAT WORKER IS GONE — the whole Apify integration was
+ * deleted, so this feed sync is now the ONLY writer of Facebook view metrics.
+ * The gate is KEPT anyway and deliberately: it is a strictly-safer no-op in the
+ * single-writer world (it only declines to un-freeze on a sparse write, which
+ * can never fabricate a number), and dropping it would be an unrequested
+ * behavior change on the money rail. IG/TikTok/YouTube have NO
  * second writer of these columns for a POST_FOR_ME-routed row — direct-
  * provider syncs (lib/sync/instagram-sync.ts, tiktok-sync.ts, youtube-sync.ts)
  * run only for META_DIRECT/TIKTOK_DIRECT/YOUTUBE_DIRECT-routed accounts,

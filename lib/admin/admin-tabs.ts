@@ -32,7 +32,7 @@ export const ADMIN_TABS = [
   "inspiration-content",
   "portfolio-builder",
   "system-health",
-  "ultra-managed",
+  "edit-jobs",
 ] as const;
 
 export type AdminTab = (typeof ADMIN_TABS)[number];

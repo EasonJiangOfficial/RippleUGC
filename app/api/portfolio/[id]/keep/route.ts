@@ -5,8 +5,13 @@
  * cannot carry a magic-link token safely (every visitor would see it), so the
  * relay form on `/portfolio/[id]/keep` instead asks the creator to confirm
  * the email the portfolio was registered with. This endpoint verifies the
- * email matches server-side, then creates a Stripe one-time Checkout
- * session for the $50 "keep my portfolio" payment.
+ * email matches server-side, then makes the portfolio permanent for free.
+ *
+ * The portfolio is included free on every plan since 2026-08-08, so there is no
+ * payment here and no Stripe env to read. The email check stays: it is the only
+ * ownership proof this public relay has, and without it any visitor to the
+ * static site could act on someone else's portfolio (including triggering the
+ * taken-down restore redeploy).
  *
  * Security:
  *   - Enumeration-safe: WRONG-EMAIL and MISSING-PORTFOLIO return the SAME
@@ -20,17 +25,14 @@
  *     the race where the webhook lands between page render and submit).
  *
  * On success we ALSO mint a fresh MANAGE magic-link tied to the verified
- * email and use its raw token for the Stripe success/cancel URLs, so the
- * creator lands back on a usable status page after paying / cancelling.
- *
- * Required env: STRIPE_SECRET_KEY, STRIPE_PORTFOLIO_PRICE_ID.
+ * email and return its status URL, so the creator lands on a usable status
+ * page for the portfolio they just made permanent.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { timingSafeEqual } from "crypto";
 import { prisma } from "@/lib/prisma";
-import { isPortfolioFreeForEmail } from "@/lib/portfolio/entitlement";
-import { getStripe } from "@/lib/stripe";
+import { grantFreePortfolio } from "@/lib/portfolio/grant-free";
 import { getClientIp } from "@/lib/rate-limit";
 import {
   limitKeepLiveByIp,
@@ -86,18 +88,6 @@ export async function POST(
   }
   const submittedEmail = parsed.data.email.toLowerCase().trim();
 
-  // Pre-check the env BEFORE doing any portfolio work — a misconfigured
-  // worker should never burn a verified-email + create a magic-link for a
-  // checkout that can never start.
-  const priceId = process.env.STRIPE_PORTFOLIO_PRICE_ID;
-  if (!priceId) {
-    console.error("[portfolio/keep] STRIPE_PORTFOLIO_PRICE_ID not set");
-    return NextResponse.json(
-      { error: "Checkout is temporarily unavailable" },
-      { status: 503 },
-    );
-  }
-
   const portfolio = await prisma.portfolio.findUnique({
     where: { id },
     select: { id: true, email: true, status: true },
@@ -108,41 +98,29 @@ export async function POST(
     return NextResponse.json(GENERIC_UNAUTHORIZED, { status: 401 });
   }
 
-  // Already paid: distinct 409 so the UI can show a friendly "already paid"
-  // message. The page-level branch already covers the common case; this
-  // handles the race where the webhook lands between page render + submit.
+  // Already permanent: distinct 409 so the UI can show a friendly message.
+  // The page-level branch already covers the common case; this handles the
+  // race where the lifecycle sweep lands between page render and submit.
   if (portfolio.status === "PAID") {
     return NextResponse.json(
-      { error: "This portfolio is already paid for." },
+      { error: "This portfolio is already yours to keep." },
       { status: 409 },
     );
   }
 
-  // Plan entitlement: MAX/ADMIN owners get the portfolio free — never charge
-  // them. Promote to PAID so the status page reflects it immediately.
-  if (await isPortfolioFreeForEmail(portfolio.email)) {
-    await prisma.portfolio.update({
-      where: { id: portfolio.id },
-      data: { status: "PAID", takenDownAt: null, purgeAfter: null },
-    });
-    return NextResponse.json(
-      { error: "Your plan includes a portfolio for free, no payment needed.", entitled: true },
-      { status: 409 },
-    );
-  }
-
-  // Status allowlist — never let a user pay for a portfolio that is not in a
-  // payable state. The page-level guard rejects DELETED + PAID up front, but
-  // PENDING / GENERATING / GENERATION_FAILED reach this route through both
-  // the page form AND direct API calls; charging them would let a user pay
-  // for a site that may never publish (refund mess). LIVE_TRIAL is the
-  // happy path; TAKEN_DOWN intentionally also goes through here so a
-  // creator can restore a lapsed site within the 30-day purge window.
+  // Status allowlist — a portfolio that has not successfully built must not be
+  // marked permanent, or the status page claims a live site that does not
+  // exist. The page-level guard rejects DELETED + PAID up front, but PENDING /
+  // GENERATING / GENERATION_FAILED reach this route through both the page form
+  // AND direct API calls. Nothing is lost by refusing them: the worker grants
+  // the portfolio for free itself the moment the build succeeds. LIVE_TRIAL is
+  // the happy path; TAKEN_DOWN goes through here so a creator can restore a
+  // site taken down during the paid era, within the 30-day purge window.
   if (portfolio.status !== "LIVE_TRIAL" && portfolio.status !== "TAKEN_DOWN") {
     return NextResponse.json(
       {
         error:
-          "Your portfolio isn't ready for checkout yet. Please try again once it is live.",
+          "Your portfolio isn't ready yet. It becomes permanent on its own as soon as the build finishes.",
       },
       { status: 409 },
     );
@@ -157,47 +135,41 @@ export async function POST(
   }
 
   try {
-    // Mint a FRESH MANAGE link so success_url / cancel_url drop the creator
-    // back into a working status page. We rely on the magic-link 30-day TTL
-    // for both — sufficient for any reasonable Stripe round-trip + late
-    // post-payment return.
+    const outcome = await grantFreePortfolio(portfolio.id);
+    if (!outcome.granted) {
+      // Lost a race with the lifecycle sweep or a delete between the read
+      // above and the write. Enumeration-safe generic 401 for "not-found";
+      // "not-ready" cannot happen here (the allowlist above already ran) but
+      // is handled rather than assumed away.
+      if (outcome.reason === "not-found") {
+        return NextResponse.json(GENERIC_UNAUTHORIZED, { status: 401 });
+      }
+      return NextResponse.json(
+        {
+          error:
+            "Your portfolio isn't ready yet. It becomes permanent on its own as soon as the build finishes.",
+        },
+        { status: 409 },
+      );
+    }
+
+    // Mint a FRESH MANAGE link so the creator lands on a working status page
+    // for the portfolio they just kept. The magic-link 30-day TTL applies.
     const link = await createMagicLink({
       portfolioId: portfolio.id,
       email: stored,
       purpose: "MANAGE",
     });
 
-    // B1: the ULTRA self-serve-plan-checkout guard (assertSelfServePlanCheckoutAllowed)
-    // is deliberately NOT applied here — this is a one-time $50 Portfolio Maker
-    // charge, a different product/buyer that an Ultra creator is allowed to buy.
-    const session = await getStripe().checkout.sessions.create({
-      mode: "payment",
-      allow_promotion_codes: true,
-      customer_email: stored,
-      line_items: [{ price: priceId, quantity: 1 }],
-      client_reference_id: portfolio.id,
-      metadata: { portfolioId: portfolio.id, kind: "portfolio" },
-      payment_intent_data: {
-        metadata: { portfolioId: portfolio.id, kind: "portfolio" },
-      },
-      success_url: buildStatusUrl(link.rawToken),
-      cancel_url: buildStatusUrl(link.rawToken),
+    return NextResponse.json({
+      granted: true,
+      restored: outcome.restored,
+      statusUrl: buildStatusUrl(link.rawToken),
     });
-
-    if (!session.url) {
-      throw new Error("Stripe returned no checkout URL");
-    }
-
-    await prisma.portfolio.update({
-      where: { id: portfolio.id },
-      data: { stripeCheckoutSessionId: session.id },
-    });
-
-    return NextResponse.json({ checkoutUrl: session.url });
   } catch (err) {
     console.error("[portfolio/keep] failed:", err);
     return NextResponse.json(
-      { error: "Could not start checkout. Please try again." },
+      { error: "Something went wrong. Please try again." },
       { status: 500 },
     );
   }

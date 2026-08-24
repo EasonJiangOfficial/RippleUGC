@@ -12,7 +12,7 @@ test.describe('Finances', () => {
 
     // Page heading
     await expect(page.getByRole('heading', { name: 'Finances' })).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByText('Track your earnings across campaigns.')).toBeVisible();
+    await expect(page.getByText('Track your earnings across UGC deals.')).toBeVisible();
 
     // Summary stat cards
     await expect(page.getByText('Total Earned')).toBeVisible();
@@ -40,7 +40,7 @@ test.describe('Finances', () => {
     await page.waitForLoadState('networkidle');
 
     // The campaign filter button shows "All Campaigns" by default
-    const filterBtn = page.getByRole('button', { name: /All Campaigns/ });
+    const filterBtn = page.getByRole('button', { name: /All UGC Deals/ });
     await expect(filterBtn).toBeVisible({ timeout: 10_000 });
 
     // Click to open dropdown
@@ -48,7 +48,7 @@ test.describe('Finances', () => {
 
     // Dropdown should show "All Campaigns" as an option
     await expect(
-      page.locator('button').filter({ hasText: 'All Campaigns' }).last(),
+      page.locator('button').filter({ hasText: 'All UGC Deals' }).last(),
     ).toBeVisible();
   });
 });

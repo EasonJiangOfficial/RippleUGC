@@ -50,6 +50,7 @@ import { toggleCreatorAccount } from "@/lib/creator/toggle-account";
 import { useToast } from "@/lib/toast-context";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import { useTheme } from "@/lib/theme-context";
+import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import {
   WorkspaceAssigneeNav,
   type WorkspaceAssigneeNavConfig,
@@ -217,7 +218,7 @@ export const WorkspaceSidebarContent = ({
 
   return (
     <TooltipProvider delayDuration={0}>
-      <div className={cn("flex h-16 shrink-0 items-center gap-2", collapsed ? "justify-center px-2" : "px-5")}>
+      <div className={cn("flex h-14 shrink-0 items-center gap-2 border-b border-themed", collapsed ? "justify-center px-2" : "px-4")}>
         {!collapsed && (
           <Link href={homeHref} className="flex items-center min-w-0">
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -225,14 +226,14 @@ export const WorkspaceSidebarContent = ({
               src="/logo-black.webp"
               alt="RippleUGC logo"
               data-logo-variant="dark"
-              className="h-8 dark:hidden"
+              className="h-7 dark:hidden"
             />
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/logo-white.webp"
               alt="RippleUGC logo"
               data-logo-variant="light"
-              className="h-8 hidden dark:block"
+              className="h-7 hidden dark:block"
             />
           </Link>
         )}
@@ -240,7 +241,7 @@ export const WorkspaceSidebarContent = ({
         {!collapsed && (
           <span
             data-testid="workspace-role-badge"
-            className="rounded-md bg-[var(--surface-secondary)] px-2 py-0.5 text-[11px] font-medium text-themed-muted"
+            className="rounded-sm border border-themed px-1.5 py-0.5 text-micro uppercase text-themed-muted"
           >
             {roleLabel}
           </span>
@@ -251,7 +252,7 @@ export const WorkspaceSidebarContent = ({
             onClick={onToggleCollapse}
             aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
             className={cn(
-              "hidden lg:inline-flex shrink-0 p-1.5 rounded-lg text-themed-dim hover:bg-[var(--surface-hover)] hover:text-themed transition-colors",
+              "hidden lg:inline-flex shrink-0 rounded-md p-1.5 text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
               !collapsed && "ml-auto",
             )}
           >
@@ -266,7 +267,7 @@ export const WorkspaceSidebarContent = ({
 
       <nav
         data-tutorial="workspace-nav"
-        className={cn("relative flex min-h-0 flex-1 flex-col space-y-1 overflow-y-auto pt-4 pb-4", collapsed ? "px-2" : "px-4")}
+        className={cn("relative flex min-h-0 flex-1 flex-col space-y-px overflow-y-auto py-3", collapsed ? "px-2" : "px-3")}
       >
         <LayoutGroup>
           {/* Nested assignee (students/creators) list — hidden in the icon rail
@@ -294,40 +295,34 @@ export const WorkspaceSidebarContent = ({
                 onClick={onNavigate}
                 aria-current={isActive ? "page" : undefined}
                 aria-label={collapsed ? item.name : undefined}
+                /* Mirrors Sidebar.tsx exactly: 13px/400, 8/12px padding, no
+                   fill on the active row, 44px touch target below `lg`. */
                 className={cn(
-                  "group relative flex items-center rounded-lg text-sm font-medium transition-colors duration-150",
+                  "group relative flex items-center rounded-md text-control transition-colors duration-state ease-state",
+                  "min-h-11 lg:min-h-0",
                   collapsed
                     ? "justify-center px-2 py-2"
-                    : "gap-x-2.5 px-2.5 py-1.5",
+                    : "gap-x-2.5 px-3 py-2",
                   isActive
-                    ? "text-blue-700 dark:text-blue-300"
+                    ? "text-[var(--color-primary)]"
                     : "text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed",
                 )}
               >
-                {isActive && (
-                  <>
-                    {/* Soft blue-tinted pill — mirrors Sidebar.tsx's redesigned
-                        active-item treatment (blue scale, item 3/4). */}
-                    <motion.div
-                      layoutId="workspace-active"
-                      className="absolute inset-0 rounded-lg bg-blue-500/10"
-                      transition={{ type: "spring", stiffness: 350, damping: 30 }}
-                    />
-                    {!collapsed && (
-                      <motion.div
-                        layoutId="workspace-active-bar"
-                        className="absolute -left-4 inset-y-1.5 w-[3px] rounded-r-full bg-blue-600 dark:bg-blue-400"
-                        transition={{ type: "spring", stiffness: 350, damping: 30 }}
-                      />
-                    )}
-                  </>
+                {/* The accent left-edge indicator is the ONE active signal —
+                    same treatment as Sidebar.tsx, tinted pill dropped. */}
+                {isActive && !collapsed && (
+                  <motion.div
+                    layoutId="workspace-active-bar"
+                    className="absolute -left-3 inset-y-1.5 w-[2px] rounded-r-full bg-[var(--color-primary)]"
+                    transition={{ type: "spring", stiffness: 350, damping: 30 }}
+                  />
                 )}
                 <item.icon
                   strokeWidth={1.75}
                   className={cn(
-                    "relative z-10 h-[18px] w-[18px] shrink-0 transition-colors",
+                    "relative z-10 h-4 w-4 shrink-0 transition-colors duration-state ease-state",
                     isActive
-                      ? "text-blue-600 dark:text-blue-400"
+                      ? "text-[var(--color-primary)]"
                       : "text-themed-dim group-hover:text-themed-muted",
                   )}
                   aria-hidden="true"
@@ -353,7 +348,7 @@ export const WorkspaceSidebarContent = ({
         </LayoutGroup>
 
         {!collapsed && (canEnableCreator || canSwitchToCreator || canDisableCreator) && (
-          <div className="mt-2 border-t border-themed/60 pt-2">
+          <div className="mt-2 border-t border-themed pt-2">
             {/* NOT yet a creator: the opt-in action (GAP A). */}
             {canEnableCreator && (
               <button
@@ -361,13 +356,13 @@ export const WorkspaceSidebarContent = ({
                 onClick={handleEnableCreator}
                 disabled={creatorSaving}
                 data-testid="workspace-creator-enable"
-                className="group relative flex w-full items-center gap-x-2.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed"
+                className="group relative flex min-h-11 w-full items-center gap-x-2.5 rounded-md px-3 py-2 text-control text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-0"
               >
                 {creatorSaving ? (
                   <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={18} className="relative z-10 shrink-0 text-themed-dim" />
                 ) : (
                   <Clapperboard
-                    className="relative z-10 h-[18px] w-[18px] shrink-0 text-themed-dim group-hover:text-themed-muted transition-colors"
+                    className="relative z-10 h-4 w-4 shrink-0 text-themed-dim transition-colors duration-state ease-state group-hover:text-themed-muted"
                     aria-hidden="true"
                   />
                 )}
@@ -383,10 +378,10 @@ export const WorkspaceSidebarContent = ({
                 href={CREATOR_WORKSPACE_HOME}
                 onClick={onNavigate}
                 data-testid="workspace-creator-switch"
-                className="group relative flex items-center gap-x-2.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed transition-colors duration-150"
+                className="group relative flex min-h-11 items-center gap-x-2.5 rounded-md px-3 py-2 text-control text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed lg:min-h-0"
               >
                 <Clapperboard
-                  className="relative z-10 h-[18px] w-[18px] shrink-0 text-themed-dim group-hover:text-themed-muted transition-colors"
+                  className="relative z-10 h-4 w-4 shrink-0 text-themed-dim transition-colors duration-state ease-state group-hover:text-themed-muted"
                   aria-hidden="true"
                 />
                 <span className="relative z-10">Creator</span>
@@ -401,7 +396,7 @@ export const WorkspaceSidebarContent = ({
                 onClick={handleDisableCreator}
                 disabled={creatorSaving}
                 data-testid="workspace-creator-disable"
-                className="group relative flex w-full items-center gap-x-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-themed-dim hover:bg-[var(--surface-hover)] hover:text-themed-muted transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed"
+                className="group relative flex min-h-11 w-full items-center gap-x-2.5 rounded-md px-3 py-2 text-label text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed-muted disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-0"
               >
                 {creatorSaving && (
                   <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} className="relative z-10 shrink-0" />
@@ -417,7 +412,7 @@ export const WorkspaceSidebarContent = ({
 
       {/* Profile menu — theme toggle + sign out ONLY. No plan / billing /
           settings entries (org-staff accounts have none). */}
-      <div className="relative z-10 shrink-0 border-t border-themed/60 bg-[var(--surface)] p-3" ref={menuRef}>
+      <div className="relative z-10 shrink-0 border-t border-themed bg-[var(--surface)] p-3" ref={menuRef}>
         <AnimatePresence>
           {menuOpen && (
             <motion.div
@@ -429,13 +424,13 @@ export const WorkspaceSidebarContent = ({
               // (a glass token meant to sit over a blurred backdrop), so this
               // floating menu needs a solid surface in both themes.
               className={cn(
-                "absolute bottom-full mb-2 z-50 bg-[var(--surface-solid)] border border-themed p-2 shadow-xl rounded-lg",
-                collapsed ? "left-2 min-w-[190px]" : "left-4 right-4",
+                "overlay-shadow absolute bottom-full z-50 mb-2 rounded-md border border-themed bg-[var(--glass-bg)] p-1",
+                collapsed ? "left-2 min-w-[190px]" : "left-3 right-3",
               )}
             >
               <button
                 onClick={toggle}
-                className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-themed-muted hover:bg-themed-hover hover:text-themed transition-colors"
+                className="flex min-h-11 w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-control text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed lg:min-h-0"
               >
                 {theme === "dark" ? (
                   <Sun className="h-4 w-4" />
@@ -447,7 +442,7 @@ export const WorkspaceSidebarContent = ({
               <div className="my-1 border-t border-themed" />
               <button
                 onClick={() => signOut({ callbackUrl: "/login" })}
-                className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-red-500 dark:text-red-300/80 hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-300 transition-colors"
+                className="flex min-h-11 w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-control text-[var(--color-danger)] transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] lg:min-h-0"
               >
                 <LogOut className="h-4 w-4" />
                 Sign out
@@ -463,28 +458,29 @@ export const WorkspaceSidebarContent = ({
               aria-label="User menu"
               aria-expanded={menuOpen}
               className={cn(
-                "group flex w-full items-center rounded-lg text-sm font-medium text-themed-muted hover:bg-themed-hover hover:text-themed transition-colors duration-150",
+                "group flex w-full items-center rounded-md text-control text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed",
+                "min-h-11 lg:min-h-0",
                 collapsed ? "justify-center px-2 py-2" : "gap-2.5 px-2.5 py-1.5",
               )}
             >
-              {userImage ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={userImage}
-                  alt="User profile picture"
-                  className="h-6 w-6 shrink-0 rounded-md object-cover border border-themed"
-                />
-              ) : (
-                <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-blue-600/15 border border-themed text-[10px] font-bold text-themed">
-                  {initials}
-                </div>
-              )}
+              {/* An expired OAuth picture URL used to paint the alt text
+                  "User profile picture" across the nav row. */}
+              <ImageWithFallback
+                src={userImage}
+                alt="User profile picture"
+                className="h-6 w-6 shrink-0 overflow-hidden rounded-md border border-themed object-cover"
+                fallback={
+                  <div className="bg-primary-tint flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-themed text-micro text-themed">
+                    {initials}
+                  </div>
+                }
+              />
               {!collapsed && (
                 <>
                   <div className="min-w-0 flex-1 text-left leading-tight">
-                    <p className="truncate text-sm font-medium text-themed">{userName}</p>
+                    <p className="truncate text-control font-medium text-themed">{userName}</p>
                     {userEmail ? (
-                      <p className="truncate text-[11px] text-themed-dim">{userEmail}</p>
+                      <p className="truncate text-label text-themed-dim">{userEmail}</p>
                     ) : null}
                   </div>
                   <ChevronUp

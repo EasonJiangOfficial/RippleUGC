@@ -8,9 +8,9 @@
  * survives in the page source. If someone restores a nav link (the mutation-
  * smoke target), this suite goes RED.
  *
- * app/page.tsx is a heavy "use client" component (three.js Brain3D, framer-
- * motion, several ssr:false dynamic imports), so a full jsdom render is both
- * slow and fragile. This mirrors the repo's static-source guard convention
+ * app/page.tsx is a "use client" component (framer-motion, browser-only nav
+ * state), so a full jsdom render is slower and more fragile than reading the
+ * source. This mirrors the repo's static-source guard convention
  * (see app/__tests__/auth-surface-noindex.test.ts) and is a STRONGER guard: it
  * catches any of the three links being un-commented, not just one code path.
  */
@@ -35,6 +35,10 @@ describe("landing page renders no Marketplace link (route disabled)", () => {
   it("the raw source still contains the commented-out links (preserved for restore)", () => {
     // Sanity: prove the links weren't deleted — they must remain, commented, so
     // this test is meaningful and the removal is restorable.
+    //
+    // RIPPLE x LINEAR redesign: the three commented <Link> tags became one
+    // line in the RESTORE NOTE block at the top of app/page.tsx, which names
+    // the route, the label and all three sites that carried it.
     expect(source).toContain('href="/marketplace"');
   });
 

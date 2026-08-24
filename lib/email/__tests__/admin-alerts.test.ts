@@ -19,6 +19,7 @@ import {
   buildCriticalEmail,
   buildCapacityEmail,
   buildAnomalyEmail,
+  buildPersistentWarnEmail,
   sendHealthAlertDigest,
   sendCriticalAlert,
   sendCapacityWarning,
@@ -368,5 +369,70 @@ describe("sendAnomalyAlert", () => {
     expect(enqueueMock.mock.calls[0][0].messageKey).toBe(
       "anomaly:ANOMALY_INFLUX:all sources:2026-07-02-14:a@x.com",
     );
+  });
+});
+
+describe("buildPersistentWarnEmail", () => {
+  const NOW = new Date("2026-08-21T12:00:00Z");
+
+  it("names the age in the row and stays out of CRITICAL language", () => {
+    const { subject, html } = buildPersistentWarnEmail(
+      [
+        {
+          id: "w1",
+          severity: "WARN",
+          source: "worker/scrape",
+          code: "YT_DLP_PIN_STALE",
+          message: "yt-dlp pin 2026.07.04 is 48 days old (threshold 30d)",
+          occurrenceCount: 18,
+          firstSeenAt: new Date("2026-08-03T12:00:00Z"),
+          lastSeenAt: new Date("2026-08-21T11:55:00Z"),
+        },
+      ],
+      1,
+      NOW,
+    );
+    expect(subject).toContain("1 warning(s) still open and not clearing");
+    expect(subject).not.toContain("CRITICAL");
+    expect(html).toContain("YT_DLP_PIN_STALE");
+    expect(html).toContain("open 18 days");
+    expect(html).toContain("×18");
+  });
+
+  it("counts the true total when the displayed list is capped", () => {
+    const rows = Array.from({ length: 25 }, (_, i) => ({
+      id: `w${i}`,
+      severity: "WARN",
+      source: "worker/scrape",
+      code: "SCRAPE_PROVIDER_PAYMENT_REQUIRED",
+      message: "402 Payment Required",
+      occurrenceCount: 422,
+      firstSeenAt: new Date("2026-08-21T06:00:00Z"),
+      lastSeenAt: NOW,
+    }));
+    const { subject, html } = buildPersistentWarnEmail(rows, 40, NOW);
+    expect(subject).toContain("40 warning(s)");
+    expect(html).toContain("and 15 more");
+  });
+
+  it("escapes untrusted message text", () => {
+    const { html } = buildPersistentWarnEmail(
+      [
+        {
+          id: "w1",
+          severity: "WARN",
+          source: "worker/scrape",
+          code: "X",
+          message: "<script>alert(1)</script>",
+          occurrenceCount: 99,
+          firstSeenAt: NOW,
+          lastSeenAt: NOW,
+        },
+      ],
+      1,
+      NOW,
+    );
+    expect(html).not.toContain("<script>");
+    expect(html).toContain("&lt;script&gt;");
   });
 });

@@ -103,7 +103,7 @@ export async function POST(req: NextRequest, { params }: Params) {
 
   if (targetMasterId === id) {
     return NextResponse.json(
-      { error: "Source and target must be different campaigns." },
+      { error: "Source and target must be different UGC deals." },
       { status: 400 },
     );
   }
@@ -124,13 +124,13 @@ export async function POST(req: NextRequest, { params }: Params) {
   });
   if (!source || source.archivedAt !== null) {
     return NextResponse.json(
-      { error: "Source campaign not found (or already archived)." },
+      { error: "Source UGC deal not found (or already archived)." },
       { status: 404 },
     );
   }
   if (!source.isMaster) {
     return NextResponse.json(
-      { error: "Source is not a master campaign." },
+      { error: "Source is not a master UGC deal." },
       { status: 400 },
     );
   }
@@ -168,7 +168,7 @@ export async function POST(req: NextRequest, { params }: Params) {
   const isStandaloneTarget = target.isMaster && target.brandId === null;
   if (!isBrandLinkedTarget && !isStandaloneTarget) {
     return NextResponse.json(
-      { error: "Target must be an active master campaign." },
+      { error: "Target must be an active master UGC deal." },
       { status: 400 },
     );
   }
@@ -270,7 +270,7 @@ export async function POST(req: NextRequest, { params }: Params) {
           skipped.push({
             campaignId: replica.id,
             ownerName,
-            reason: `Owner already has a campaign under "${target.name}"; this duplicate has ${accountCount} account(s) and ${postCount} post(s) — move manually (accounts are limited to one per platform).`,
+            reason: `Owner already has a UGC deal under "${target.name}"; this duplicate has ${accountCount} account(s) and ${postCount} post(s) — move manually (accounts are limited to one per platform).`,
           });
         }
         continue;

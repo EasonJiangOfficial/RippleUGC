@@ -62,6 +62,10 @@ vi.mock("framer-motion", () => ({
 
 import { CreatorCadenceSection } from "@/components/charts/CreatorCadenceSection";
 
+vi.mock("@/components/ui/DateField", async () =>
+  await import("@/__tests__/helpers/date-field-mock"),
+);
+
 const CREATOR_ID = "creator-1";
 
 function cadenceBody(over: Partial<Record<string, unknown>> = {}) {
@@ -236,8 +240,14 @@ describe("CreatorCadenceSection — platform glyphs", () => {
     );
     // YouTube: the fixed brand-red play mark.
     expect(container.querySelector('path[fill="#FF0000"]')).not.toBeNull();
-    // Facebook: the brand-blue tinted glyph.
-    expect(container.querySelector('svg[class*="1877F2"]')).not.toBeNull();
+    // Facebook: the brand-blue tinted glyph. Retargeted 2026-08-23 from the
+    // raw `#1877F2` literal onto `--chart-facebook`, which is the same blue
+    // in light and a lifted `#5e9bf7` in dark — the literal held 3.1:1 on
+    // the near-black substrate and could not flip. Equally strict: the class
+    // must still name the Facebook colour, just via its token.
+    expect(
+      container.querySelector('svg[class*="--chart-facebook"]'),
+    ).not.toBeNull();
     // The old binary IG-else-TikTok branch rendered BOTH of these as the
     // TikTok icon — no TikTok mark may appear for this payload.
     expect(container.querySelector('svg[viewBox="0 0 448 512"]')).toBeNull();

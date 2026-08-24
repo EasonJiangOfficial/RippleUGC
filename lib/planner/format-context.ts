@@ -1,16 +1,11 @@
 /**
- * Pure helpers for the planner's Ultra viral-script "format context" —
- * P3 (creator surface) of the plan. When the daily script-drop engine's
- * pick matched a currently-published `TrendingFormat`, the row carries
- * `ScheduledPost.trendingFormatId` (see lib/ultra/script-drop.ts P1). This
- * module derives the small "format name + why this works" pairing the
- * planner row and slideout surface for that row — never touching drop
- * logic, ranking, dedupe, or LLM generation (those stay exactly as they
- * were before P3).
+ * Pure helpers for the planner's "format context". When a row carries
+ * `ScheduledPost.trendingFormatId` (a currently-published `TrendingFormat`),
+ * this module derives the small "format name + why this works" pairing the
+ * planner row and slideout surface for that row.
  *
  * Kept out of PostPlannerTable/PlannerSlideout so production code and tests
- * call the SAME logic — the established lib/planner pattern (drive-fill.ts,
- * ultra-script.ts).
+ * call the SAME logic — the established lib/planner pattern (drive-fill.ts).
  *
  * CLIENT-SAFE: this module is imported by PlannerSlideout/PostPlannerTable,
  * which render in the browser bundle. It must import ONLY dependency-free
