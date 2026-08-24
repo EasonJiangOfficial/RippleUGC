@@ -102,6 +102,7 @@ import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { Toggle } from "@/components/ui/Toggle";
 import { ClipsHandoffPanel } from "@/components/posts/ClipsHandoffPanel";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
+import { SendToEditorFlow } from "@/components/posts/SendToEditorFlow";
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
 import {
   canSeeAutoEditingUi,
@@ -921,15 +922,28 @@ export function NewVideoComposer({
                   send to editor"*. The single-video attach prop went with
                   it: the assets ARE the hand-off now, so there is no one video
                   id to pin onto the post first. */}
-              <ClipsHandoffPanel postId={postId} ensurePostId={ensureDraft}>
-                <SendClipsToEditorButton
-                  postId={postId}
-                  ensurePostId={ensureDraft}
-                  creativePhase="NOT_STARTED"
-                  hasVideo={false}
-                  size="panel"
-                />
-              </ClipsHandoffPanel>
+              {/* ── ONE video, or SEVERAL at once ─────────────────────
+                  The Plan path starts from nothing, so it is one of the two
+                  surfaces where a batch is meaningful: each group the creator
+                  makes becomes its own draft row and its own hand-off. With
+                  "One video" picked this renders EXACTLY the tree below and
+                  nothing else changes. See SendToEditorFlow.tsx. */}
+              <SendToEditorFlow
+                allowBatch
+                campaignId={campaignId || null}
+                creativePhase="NOT_STARTED"
+                onBatchSent={() => toast.success("Your videos are with your editor.")}
+              >
+                <ClipsHandoffPanel postId={postId} ensurePostId={ensureDraft}>
+                  <SendClipsToEditorButton
+                    postId={postId}
+                    ensurePostId={ensureDraft}
+                    creativePhase="NOT_STARTED"
+                    hasVideo={false}
+                    size="panel"
+                  />
+                </ClipsHandoffPanel>
+              </SendToEditorFlow>
             </UploadArea>
           )}
 

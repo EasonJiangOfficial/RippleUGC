@@ -58,6 +58,7 @@ import {
 } from "@/lib/planner/drive-fill";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
 import { RawClipsArea } from "@/components/posts/RawClipsArea";
+import { SendToEditorFlow } from "@/components/posts/SendToEditorFlow";
 import {
   PostingPausedNote,
   usePostingPaused,
@@ -4156,15 +4157,28 @@ export function PlannerSlideout({
             be above the final vid section"*. It also stops being NESTED inside
             the final-video box, which is what made two different things read
             as one upload in the first place. */}
-        <RawClipsArea postId={existingPost?.id ?? existingPostId ?? null}>
-          <SendClipsToEditorButton
-            postId={existingPost?.id ?? existingPostId ?? null}
-            creativePhase={existingPost?.creativePhase ?? "NOT_STARTED"}
-            hasVideo={Boolean(persistedVideoId)}
-            brandId={existingPost?.campaign?.brandId ?? null}
-            size="panel"
-          />
-        </RawClipsArea>
+        {/* ── ONE video, or SEVERAL at once ─────────────────────────────
+            The blank-draft create form starts from nothing, so it is one of
+            the two surfaces where a batch is meaningful: each group becomes
+            its own draft row and its own hand-off. The EXISTING-post branch
+            above deliberately has no fork — there is nothing to batch onto a
+            row that already exists. See SendToEditorFlow.tsx. */}
+        <SendToEditorFlow
+          allowBatch
+          brandId={existingPost?.campaign?.brandId ?? null}
+          campaignId={campaignId || null}
+          creativePhase={existingPost?.creativePhase ?? "NOT_STARTED"}
+        >
+          <RawClipsArea postId={existingPost?.id ?? existingPostId ?? null}>
+            <SendClipsToEditorButton
+              postId={existingPost?.id ?? existingPostId ?? null}
+              creativePhase={existingPost?.creativePhase ?? "NOT_STARTED"}
+              hasVideo={Boolean(persistedVideoId)}
+              brandId={existingPost?.campaign?.brandId ?? null}
+              size="panel"
+            />
+          </RawClipsArea>
+        </SendToEditorFlow>
 
         {/* Video upload */}
         <div>
