@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { DateField } from "@/components/ui/DateField";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/lib/toast-context";
 
@@ -257,11 +258,11 @@ export function AddPaymentModal({
           <label className="block text-xs font-medium text-themed-muted mb-1.5">
             Payment date (optional)
           </label>
-          <Input
-            type="date"
+          <DateField
             value={date}
-            aria-label="Payment date"
-            onChange={(e) => setDate(e.target.value)}
+            onChange={setDate}
+            ariaLabel="Payment date"
+            placeholder="Today"
           />
           <p className="mt-1 text-[11px] text-themed-dim">
             Use this to backdate a payment you already made. Leave empty for

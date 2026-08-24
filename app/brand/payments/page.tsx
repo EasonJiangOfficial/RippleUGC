@@ -7,6 +7,7 @@ import { MeaningIcon } from "@/components/ui/MeaningIcon";
 import { Badge, type BadgeProps } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { DateField } from "@/components/ui/DateField";
 import { Modal } from "@/components/ui/Modal";
 import { Spinner } from "@/components/ui/Spinner";
 import { motion, AnimatePresence } from "framer-motion";
@@ -2821,20 +2822,22 @@ export default function BrandCreatorPaymentsPage() {
               <label className="block text-xs font-medium text-themed-muted mb-1.5">
                 Start Date
               </label>
-              <Input
-                type="date"
+              <DateField
                 value={newStart}
-                onChange={(e) => handleNewStartChange(e.target.value)}
+                onChange={handleNewStartChange}
+                ariaLabel="Start Date"
+                placeholder="Pick a date"
               />
             </div>
             <div>
               <label className="block text-xs font-medium text-themed-muted mb-1.5">
                 End Date
               </label>
-              <Input
-                type="date"
+              <DateField
                 value={newEnd}
-                onChange={(e) => setNewEnd(e.target.value)}
+                onChange={setNewEnd}
+                ariaLabel="End Date"
+                placeholder="Pick a date"
               />
             </div>
           </div>

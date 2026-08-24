@@ -428,8 +428,15 @@ describe("the shape of both flows", () => {
     await enter(user, "Post", "Many at once");
     expect(heading()).toBe("Which videos are you making?");
     await user.click(advance());
+    // ⛳ THE REFERENCE STEP IS ON POST TOO SINCE 2026-08-23 — owner: *"the
+    // posting flow needs the assign refernce video step … right after add
+    // videos in teh batch video posting flwo"*. Six screens now, not five, and
+    // the counter is pinned because a stale counter is the defect.
+    expect(heading()).toBe("Set up each video");
+    expect(screen.getByText("2/6")).toBeTruthy();
+    await user.click(advance());
     expect(heading()).toBe("Add each video's file");
-    expect(screen.getByText("2/5")).toBeTruthy();
+    expect(screen.getByText("3/6")).toBeTruthy();
   });
 
   /**
@@ -1283,7 +1290,8 @@ describe("the Post batch still publishes", () => {
   it("drops several files at once, fills the list, and posts one per video", async () => {
     const user = userEvent.setup();
     await enter(user, "Post", "Many at once");
-    await user.click(advance()); // videos -> the file step
+    await user.click(advance()); // videos -> reference
+    await user.click(advance()); // reference -> the file step
     fireEvent.change(screen.getByTestId("batch-video-input"), {
       target: { files: [videoFile("a.mp4"), videoFile("b.mp4")] },
     });
@@ -1335,7 +1343,8 @@ describe("the Post batch still publishes", () => {
   it("binds a file to the video the creator picks, not the one it landed in", async () => {
     const user = userEvent.setup();
     await enter(user, "Post", "Many at once", 2);
-    await user.click(advance()); // videos -> the file step
+    await user.click(advance()); // videos -> reference
+    await user.click(advance()); // reference -> the file step
     fireEvent.change(screen.getByTestId("batch-video-input"), {
       target: { files: [videoFile("a.mp4"), videoFile("b.mp4")] },
     });
@@ -1395,6 +1404,7 @@ describe("the Post batch still publishes", () => {
     ).toBe("Video 1");
     expect(advance()).not.toBeDisabled();
 
+    await user.click(advance()); // -> reference
     await user.click(advance()); // -> the file step
     fireEvent.change(screen.getByTestId("batch-video-input"), {
       target: { files: [videoFile("a.mp4"), videoFile("b.mp4")] },
@@ -1409,13 +1419,16 @@ describe("the Post batch still publishes", () => {
       screen.getByTestId("batch-queue-assign-video-1").textContent,
     ).toContain("Hook v2");
 
+    // Two steps back to the list — the reference step sits between them now.
+    await user.click(screen.getByRole("button", { name: /^Back/ }));
     await user.click(screen.getByRole("button", { name: /^Back/ }));
     expect(
       (screen.getByTestId("composer-videos-name-video-2") as HTMLInputElement)
         .value,
     ).toBe("Hook v2");
 
-    await user.click(advance());
+    await user.click(advance()); // -> reference
+    await user.click(advance()); // -> the file step
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms
     await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
@@ -1435,20 +1448,71 @@ describe("the Post batch still publishes", () => {
     expect(bodies.map((b) => b.description)).toEqual(["Video 1", "Hook v2"]);
   });
 
+  /**
+   * ⛳ THE CAPTION DEFAULT NOW HAS A SOURCE ON POST — measured, not assumed.
+   *
+   * Per-video captions default from that video's reference. Post batch had no
+   * reference step, so on this path the default had nothing to read and every
+   * caption opened blank. This is the assertion that the step the owner asked
+   * for (2026-08-23) actually reconnects it — and that the ORDER delivers it:
+   * `reference` runs BEFORE `caption`, so the prefill is already there when the
+   * caption screen opens rather than arriving too late to be used.
+   */
+  it("seeds each caption from that video's reference on the POST path too", async () => {
+    const user = userEvent.setup();
+    await enter(user, "Post", "Many at once", 2);
+    await user.click(advance()); // videos -> reference
+    expect(heading()).toBe("Set up each video");
+    await pickReferenceFor(user, "video-1");
+
+    await user.click(advance()); // -> the file step
+    // Post cannot walk past its file step empty — every video must carry one.
+    fireEvent.change(screen.getByTestId("batch-video-input"), {
+      target: { files: [videoFile("a.mp4"), videoFile("b.mp4")] },
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("batch-queue-when-video-2")).toBeTruthy(),
+    );
+    await user.click(advance()); // -> caption
+    expect(heading()).toBe("What does this post say?");
+
+    // Video 1 has a reference, so its caption arrives prefilled from it.
+    expect(
+      (screen.getByTestId("composer-caption-video-1") as HTMLTextAreaElement)
+        .value,
+    ).toBe("Ref camp-glow");
+    // …and the block says where that came from, so it does not read as
+    // something Ripple decided on its own.
+    expect(
+      screen.getByTestId("composer-copy-video-1").textContent,
+    ).toContain("Caption started from this video's reference");
+
+    // Video 2 was left without one — a mixed batch is legitimate, and a video
+    // with no reference gets nothing rather than a borrowed caption.
+    expect(
+      (screen.getByTestId("composer-caption-video-2") as HTMLTextAreaElement)
+        .value,
+    ).toBe("");
+  });
+
   /** Taking a video off the list takes its file with it — never an orphan. */
   it("removing a video removes the file bound to it", async () => {
     const user = userEvent.setup();
     await enter(user, "Post", "Many at once", 2);
-    await user.click(advance());
+    await user.click(advance()); // -> reference
+    await user.click(advance()); // -> the file step
     fireEvent.change(screen.getByTestId("batch-video-input"), {
       target: { files: [videoFile("a.mp4"), videoFile("b.mp4")] },
     });
     await waitFor(() =>
       expect(screen.getByTestId("batch-queue-video-2")).toBeTruthy(),
     );
+    // Two steps back to the list now — the reference step sits between them.
+    await user.click(screen.getByRole("button", { name: /^Back/ }));
     await user.click(screen.getByRole("button", { name: /^Back/ }));
     await user.click(screen.getByTestId("composer-videos-remove-video-1"));
-    await user.click(advance());
+    await user.click(advance()); // -> reference
+    await user.click(advance()); // -> the file step
     expect(screen.queryByTestId("batch-queue-video-1")).toBeNull();
     expect(screen.getByTestId("batch-queue-video-2")).toBeTruthy();
     // One video, one file — nothing is being held for a slot that is gone.
@@ -1473,6 +1537,7 @@ describe("the Post batch still publishes", () => {
   it("names a listed video that still has no file, and holds the batch", async () => {
     const user = userEvent.setup();
     await enter(user, "Post", "Many at once", 2);
+    await user.click(advance()); // -> reference
     await user.click(advance()); // -> the file step
     fireEvent.change(screen.getByTestId("batch-video-input"), {
       target: { files: [videoFile("a.mp4")] },

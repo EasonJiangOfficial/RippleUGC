@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { X, Plus, Trash2 } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
+import { DateField } from "@/components/ui/DateField";
 import {
   ALL_PAYMENT_METHODS,
   PAYMENT_METHOD_LABEL,
@@ -289,20 +290,22 @@ export default function InvoiceFormModal({ brands, initial, onClose, onSaved }: 
           <div className="grid grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-medium text-themed-muted mb-1">Invoice date</label>
-              <input
-                type="date"
+              <DateField
                 value={invoiceDate}
-                onChange={(e) => setInvoiceDate(e.target.value)}
-                className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] h-9 px-2 text-sm text-themed"
+                onChange={setInvoiceDate}
+                size="sm"
+                ariaLabel="Invoice date"
+                placeholder="Pick a date"
               />
             </div>
             <div>
               <label className="block text-xs font-medium text-themed-muted mb-1">Due date</label>
-              <input
-                type="date"
+              <DateField
                 value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
-                className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] h-9 px-2 text-sm text-themed"
+                onChange={setDueDate}
+                size="sm"
+                ariaLabel="Due date"
+                placeholder="Pick a date"
               />
             </div>
             <div>

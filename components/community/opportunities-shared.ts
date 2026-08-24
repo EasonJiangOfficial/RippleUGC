@@ -150,7 +150,7 @@ export interface OpportunityFormValues {
   videoType: string;
   payRange: string;
   bonuses: string;
-  /** YYYY-MM-DD or "" (from <input type="date">). */
+  /** YYYY-MM-DD or "" (from the shared DateField picker). */
   deadline: string;
   /** kept as a string for the number input; parsed on submit. */
   slots: string;
@@ -188,7 +188,7 @@ export function fmtDeadline(iso: string | null | undefined): string | null {
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 }
 
-/** The <input type="date"> value for a deadline (ISO or YYYY-MM-DD → YYYY-MM-DD). */
+/** The DateField value for a deadline (ISO or YYYY-MM-DD → YYYY-MM-DD). */
 export function toDateInputValue(iso: string | null | undefined): string {
   if (!iso) return "";
   // Both "2026-07-20" and "2026-07-20T00:00:00.000Z" slice to the same day.

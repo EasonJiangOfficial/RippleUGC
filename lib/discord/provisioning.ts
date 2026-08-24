@@ -110,15 +110,43 @@ export const MAX_PROVISION_ATTEMPTS = 5;
  * So guild-wide kinds are recorded but NOT counted, and a row already parked on
  * one is un-parked on sight — which self-heals the rows the old behaviour
  * stranded, with no migration and no manual data fix.
+ *
+ * ⚠️ `unavailable` IS ON THIS LIST FOR THE SAME REASON, ADDED 2026-08-24 AFTER
+ * IT REPEATED THE TRAP IN A NEW COAT. `classifyDiscordError` folds THREE things
+ * into that one kind: a network throw whose fate is unknown, any 5xx, and any
+ * definite non-4xx status — which includes a guild that has hit a Discord
+ * channel ceiling. NONE of those is the member's own problem, and the ceiling
+ * case in particular fails EVERY member identically, exactly like a 403.
+ * Observed the same day the 403 was fixed: the last two members of the last
+ * tick, and only those two, parked at 5 attempts on `unavailable` while all 50
+ * before them succeeded — the signature of a guild-level limit, not a poison
+ * row. The poison-row guard that `failedAttempts` exists for is still real and
+ * still armed: `not_found` (a member Discord no longer has) still parks.
+ *
+ * The cost of NOT parking these is bounded and deliberate: one retry per member
+ * per tick, inside `MAX_PROVISIONS_PER_TICK`. The cost of parking them is a
+ * member who never gets channels and no way to notice — which is strictly
+ * worse, and is why `runDiscordMemberProvisioningSweep` now also refuses to
+ * resolve its alert while `failed > 0`.
  */
 export function isGuildWideFailureKind(kind: string | null | undefined): boolean {
-  return kind === "unauthorized" || kind === "forbidden";
+  return kind === "unauthorized" || kind === "forbidden" || kind === "unavailable";
+}
+
+/**
+ * The single writer of `lastError`: `"<kind>: [HTTP <status>] <message>"`, with
+ * the bracket omitted when the failure carries no status (a network throw,
+ * whose fate is genuinely unknown). Kept as one function so the format
+ * `failureKindOf` parses has exactly one place it can drift from.
+ */
+export function formatLastError(failure: DiscordFailure): string {
+  const status = "status" in failure && typeof failure.status === "number" ? `[HTTP ${failure.status}] ` : "";
+  return `${failure.kind}: ${status}${failure.message}`.slice(0, 500);
 }
 
 /**
  * The `kind` prefix `recordFailure` writes into `lastError` (`"<kind>: <msg>"`),
- * or null when the column is empty or shaped unexpectedly. Parsing our own
- * format rather than adding a column keeps this a pure behaviour fix.
+ * or null when the column is empty or shaped unexpectedly.
  */
 export function failureKindOf(lastError: string | null | undefined): string | null {
   if (typeof lastError !== "string") return null;
@@ -686,7 +714,14 @@ async function recordFailure(rowId: string, failure: DiscordFailure): Promise<vo
         ...(isGuildWideFailureKind(failure.kind)
           ? {}
           : { failedAttempts: { increment: 1 } }),
-        lastError: `${failure.kind}: ${failure.message}`.slice(0, 500),
+        // ⚠️ THE STATUS IS PART OF THE RECORD, NOT DECORATION. `unavailable`
+        // is three different problems wearing one name (see
+        // `isGuildWideFailureKind`), and without the HTTP status nobody can
+        // tell a transient 502 from a definite 400 "you have hit a limit"
+        // without calling Discord — which is exactly the position two parked
+        // production rows left us in on 2026-08-24. The status goes AFTER the
+        // colon so `failureKindOf` still reads the kind unchanged.
+        lastError: formatLastError(failure),
       },
     });
   } catch {
