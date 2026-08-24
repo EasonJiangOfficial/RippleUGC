@@ -127,9 +127,10 @@ const creatorCoreNavigation: CreatorNavItem[] = [
   // "Analytics" once before and was changed to "Dashboard" because /analytics
   // 404'd; that half is now fixed too — app/analytics/page.tsx redirects here,
   // so the word and the destination finally agree. The route stays /dashboard
-  // because it owns three children (inbox, portfolio, profile), the middleware
-  // auth prefix and every bookmark/email link.
+  // because it owns children (inbox, portfolio), the middleware auth prefix
+  // and every bookmark/email link.
   { name: "Analytics", href: "/dashboard", icon: LayoutDashboard },
+  { name: "Portfolio", href: "/dashboard/portfolio", icon: Globe },
   { name: "Finances", href: "/finances", icon: DollarSign },
 ];
 

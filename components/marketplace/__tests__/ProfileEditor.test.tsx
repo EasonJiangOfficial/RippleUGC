@@ -38,6 +38,8 @@ function editorData(over: Partial<CreatorProfileEditorData> = {}): CreatorProfil
       avatarUrl: null,
       tags: ["beauty"],
       totalViews: 1_000_000,
+      campaignViews: 400_000,
+      engagementRate: 0.05,
       videoCount: 20,
       followers: 50_000,
       followersByPlatform: { INSTAGRAM: 50_000, TIKTOK: 0, YOUTUBE: 0, FACEBOOK: 0 },
@@ -78,6 +80,8 @@ describe("ProfileEditor", () => {
     expect(screen.getByText(/Live preview/)).toBeTruthy();
     expect(screen.getByText("Total views")).toBeTruthy();
     expect(screen.getByText("Followers")).toBeTruthy();
+    expect(screen.getByText("/portfolio/jane")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Copy$/ })).toBeTruthy();
     // The opt-out toggle renders (shown-by-default copy + the Hide toggle).
     expect(screen.getByText("Hide me from the marketplace")).toBeTruthy();
     expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("false");
@@ -111,8 +115,10 @@ describe("ProfileEditor", () => {
     await waitFor(() =>
       expect(screen.getByText("Hide me from the marketplace")).toBeTruthy(),
     );
-    // No portfolio → the basics inputs are not shown, but the preview is.
-    expect(screen.queryByPlaceholderText("Your name")).toBeNull();
+    // Name/headline/bio always show; niches/tags stay portfolio-only.
+    expect(screen.getByPlaceholderText("Your name")).toBeTruthy();
+    expect(screen.queryByPlaceholderText("beauty, skincare, lifestyle")).toBeNull();
+    expect(screen.getByText("/portfolio/jane")).toBeTruthy();
     expect(screen.getByText(/Live preview/)).toBeTruthy();
   });
 
@@ -126,8 +132,8 @@ describe("ProfileEditor", () => {
       expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("true"),
     );
     expect(screen.getByText(/You're hidden/)).toBeTruthy();
-    // The "View your public profile" link is hidden while opted out.
-    expect(screen.queryByText(/View your public profile/)).toBeNull();
+    // The "View your public portfolio" link is hidden while opted out.
+    expect(screen.queryByText(/View your public portfolio/)).toBeNull();
   });
 
   it("PUTs the edited payload, splitting comma lists, preserving curation, sending hidden", async () => {
@@ -141,7 +147,7 @@ describe("ProfileEditor", () => {
     fireEvent.change(screen.getByPlaceholderText("beauty, skincare, lifestyle"), {
       target: { value: "beauty, fitness" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Save profile/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Save portfolio/ }));
 
     await waitFor(() => {
       const putCall = fetchMock.mock.calls.find((c) => c[1]?.method === "PUT");
@@ -153,7 +159,7 @@ describe("ProfileEditor", () => {
     expect(body.displayName).toBe("Jane Doe");
     expect(body.hidden).toBe(false);
     expect(body.curation).toEqual({ featuredPostIds: ["p1"], featuredAccountIds: [], featuredBrandIds: [] });
-    await waitFor(() => expect(screen.getByText("Profile saved.")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Portfolio saved.")).toBeTruthy());
   });
 
   it("toggling Hide on PUTs hidden:true", async () => {
@@ -165,7 +171,7 @@ describe("ProfileEditor", () => {
     );
     // Flip the hide toggle, then save.
     fireEvent.click(screen.getByRole("switch"));
-    fireEvent.click(screen.getByRole("button", { name: /Save profile/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Save portfolio/ }));
 
     await waitFor(() => {
       const putCall = fetchMock.mock.calls.find((c) => c[1]?.method === "PUT");
@@ -192,7 +198,7 @@ describe("ProfileEditor", () => {
     await waitFor(() =>
       expect((screen.getByPlaceholderText("Your name") as HTMLInputElement).value).toBe("Jane Doe"),
     );
-    fireEvent.click(screen.getByRole("button", { name: /Save profile/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Save portfolio/ }));
     await waitFor(() => expect(screen.getByText("Portfolio data is invalid.")).toBeTruthy());
   });
 });

@@ -114,7 +114,11 @@ function portfolioRow(over: Record<string, unknown> = {}) {
     vercelDeploymentUrl: "https://katie.vercel.app",
     formData: baseForm(),
     userId: "creator-1",
-    user: { name: "Katie Real Name", image: "https://lh3.googleusercontent.com/a/pic" },
+    user: {
+      name: "Katie Real Name",
+      image: "https://lh3.googleusercontent.com/a/pic",
+      marketplaceSlug: "katie",
+    },
     ...over,
   };
 }
@@ -173,11 +177,17 @@ function displayPost(over: Partial<{
 function statsRow(over: Partial<{
   platform: string;
   viewCount: number;
+  likeCount: number;
+  commentCount: number;
+  connectedAccount: { campaignId: string | null } | null;
   unifiedVideoLink: { unifiedVideoId: string } | null;
 }> = {}) {
   return {
     platform: "INSTAGRAM",
     viewCount: 0,
+    likeCount: 0,
+    commentCount: 0,
+    connectedAccount: { campaignId: null },
     unifiedVideoLink: null,
     ...over,
   };
@@ -247,6 +257,7 @@ beforeEach(() => {
   // Default to a non-hidden creator; tests override per-case.
   mockPrisma.user.findUnique.mockResolvedValue({
     name: "Katie Real Name",
+    email: "katie@example.com",
     image: "https://lh3.googleusercontent.com/a/pic",
     marketplaceHidden: false,
     marketplaceSlug: "katie",
@@ -327,6 +338,7 @@ function creatorUser(over: Record<string, unknown> = {}) {
     id: "creator-1",
     name: "Katie From User",
     image: "https://lh3.googleusercontent.com/a/pic",
+    marketplaceSlug: "katie",
     ...over,
   };
 }
@@ -394,6 +406,8 @@ describe("getPublicCreatorProfile · default (portfolio-less) profile", () => {
     expect(profile!.generatedSiteUrl).toBeNull();
     expect(profile!.followers).toBe(42);
     expect(profile!.totalViews).toBe(500);
+    expect(profile!.campaignViews).toBe(0);
+    expect(profile!.engagementRate).toBe(0);
     // Avatar comes from the User image (proxied https).
     expect(profile!.avatarUrl).toBe(
       "proxied::https://lh3.googleusercontent.com/a/pic",
@@ -553,7 +567,7 @@ describe("getPublicCreatorProfile · happy path", () => {
     mockPrisma.portfolio.findFirst.mockResolvedValue(
       portfolioRow({
         formData: baseForm({ displayName: "Form Name" }),
-        user: { name: "Account Name", image: null },
+        user: { name: "Account Name", image: null, marketplaceSlug: "katie" },
       }),
     );
     wireReads({ accounts: [account()], stats: [], display: [] });
@@ -668,7 +682,9 @@ describe("getPublicCreatorProfile · SECURITY (no PII / tokens / raw paths)", ()
   it("avatarUrl is NEVER the raw stored User.image storage path", async () => {
     const rawPath = "avatars/u1/p.jpg"; // a Supabase storage path, not a URL
     mockPrisma.portfolio.findFirst.mockResolvedValue(
-      portfolioRow({ user: { name: "Katie", image: rawPath } }),
+      portfolioRow({
+        user: { name: "Katie", image: rawPath, marketplaceSlug: "katie" },
+      }),
     );
     wireReads({ accounts: [], stats: [], display: [] });
     const profile = await getPublicCreatorProfile("katie");
@@ -680,7 +696,9 @@ describe("getPublicCreatorProfile · SECURITY (no PII / tokens / raw paths)", ()
   it("a full https User.image goes through the thumbnail proxy, not raw", async () => {
     const httpsImage = "https://lh3.googleusercontent.com/a/pic";
     mockPrisma.portfolio.findFirst.mockResolvedValue(
-      portfolioRow({ user: { name: "Katie", image: httpsImage } }),
+      portfolioRow({
+        user: { name: "Katie", image: httpsImage, marketplaceSlug: "katie" },
+      }),
     );
     wireReads({ accounts: [], stats: [], display: [] });
     const profile = await getPublicCreatorProfile("katie");
@@ -689,7 +707,9 @@ describe("getPublicCreatorProfile · SECURITY (no PII / tokens / raw paths)", ()
 
   it("a null User.image yields a null avatarUrl (no crash, no leak)", async () => {
     mockPrisma.portfolio.findFirst.mockResolvedValue(
-      portfolioRow({ user: { name: "Katie", image: null } }),
+      portfolioRow({
+        user: { name: "Katie", image: null, marketplaceSlug: "katie" },
+      }),
     );
     wireReads({ accounts: [], stats: [], display: [] });
     const profile = await getPublicCreatorProfile("katie");
@@ -736,6 +756,60 @@ describe("getPublicCreatorProfile · stats accuracy", () => {
     });
     const profile = await getPublicCreatorProfile("katie");
     expect(profile!.totalViews).toBe(1500);
+    expect(profile!.campaignViews).toBe(0);
+    expect(profile!.engagementRate).toBe(0);
+  });
+
+  it("campaignViews sums views on posts whose connected account has a campaignId", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    wireReads({
+      accounts: [],
+      stats: [
+        statsRow({
+          viewCount: 100,
+          connectedAccount: { campaignId: "camp-1" },
+        }),
+        statsRow({
+          viewCount: 50,
+          connectedAccount: { campaignId: "camp-1" },
+        }),
+        statsRow({
+          viewCount: 999,
+          connectedAccount: { campaignId: null },
+        }),
+      ],
+      display: [],
+    });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.totalViews).toBe(1149);
+    expect(profile!.campaignViews).toBe(150);
+  });
+
+  it("engagementRate is (likes+comments)/views, and 0 when views are 0", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    wireReads({
+      accounts: [],
+      stats: [
+        statsRow({ viewCount: 100, likeCount: 3, commentCount: 1 }),
+        statsRow({ viewCount: 100, likeCount: 4, commentCount: 0 }),
+      ],
+      display: [],
+    });
+    const profile = await getPublicCreatorProfile("katie");
+    // (3+1 + 4+0) / 200 = 0.04
+    expect(profile!.engagementRate).toBeCloseTo(0.04, 8);
+  });
+
+  it("engagementRate is 0 (not NaN) when views are 0", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    wireReads({
+      accounts: [],
+      stats: [statsRow({ viewCount: 0, likeCount: 10, commentCount: 2 })],
+      display: [],
+    });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.engagementRate).toBe(0);
+    expect(Number.isNaN(profile!.engagementRate)).toBe(false);
   });
 
   it("videoCount de-dupes cross-posts that share one unifiedVideoId", async () => {
@@ -1080,6 +1154,32 @@ describe("getCreatorProfileEditorData", () => {
     expect(data).not.toHaveProperty("eligibility");
     expect(data.hasPortfolio).toBe(true);
   });
+
+  it("mints a marketplaceSlug on editor load when the creator has none", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(null);
+    mockPrisma.user.findUnique.mockImplementation(
+      (arg: { where?: { id?: string; marketplaceSlug?: string } }) => {
+        if (arg?.where?.id) {
+          return Promise.resolve({
+            name: "Solo Katie",
+            email: "solo@example.com",
+            image: null,
+            marketplaceHidden: false,
+            marketplaceSlug: null,
+          });
+        }
+        // isSlugTaken lookup — free.
+        return Promise.resolve(null);
+      },
+    );
+    wireReads({ accounts: [], stats: [], display: [], trending: [] });
+    const data = await getCreatorProfileEditorData("creator-1");
+    expect(data.slug).toBe("solo-katie");
+    expect(mockPrisma.user.update).toHaveBeenCalledWith({
+      where: { id: "creator-1" },
+      data: { marketplaceSlug: "solo-katie" },
+    });
+  });
 });
 
 // ─── savePortfolioProfileSchema (input validation) ───────────────────────────
@@ -1199,7 +1299,10 @@ describe("savePortfolioProfile · hidden opt-out (no portfolio required, no IDOR
     const updateArg = mockPrisma.user.update.mock.calls[0][0];
     // Scoped to the SESSION creator id (never a client-supplied id) → no IDOR.
     expect(updateArg.where).toEqual({ id: "creator-1" });
-    expect(updateArg.data).toEqual({ marketplaceHidden: true });
+    expect(updateArg.data).toEqual({
+      marketplaceHidden: true,
+      name: "Katie Updated",
+    });
   });
 
   it("writes the opt-out even when the creator has NO portfolio (still ok:true)", async () => {
@@ -1219,7 +1322,7 @@ describe("savePortfolioProfile · hidden opt-out (no portfolio required, no IDOR
     expect(res.ok).toBe(true);
     expect(mockPrisma.user.update).toHaveBeenCalledWith({
       where: { id: "creator-1" },
-      data: { marketplaceHidden: true },
+      data: { marketplaceHidden: true, name: "Katie Updated" },
     });
     // No portfolio → no portfolio write at all.
     expect(mockPrisma.$transaction).not.toHaveBeenCalled();
@@ -1301,7 +1404,7 @@ describe("savePortfolioProfile · happy save (write shape)", () => {
     });
     expect(mockPrisma.user.update).toHaveBeenCalledWith({
       where: { id: "creator-1" },
-      data: { marketplaceHidden: true },
+      data: { marketplaceHidden: true, name: "Katie Updated" },
     });
     expect(mockPrisma.portfolio.update).toHaveBeenCalled();
   });

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 /**
- * Render coverage for the public CreatorProfileView — the /creators/[slug] body.
+ * Render coverage for the public CreatorProfileView — the /portfolio/[slug] body.
  * Verifies the public DTO renders (hero, stats, work, accounts, brands, about),
- * empty sections are omitted, external links carry safe rel attrs, and the
- * generated-site CTA appears only when present.
+ * empty work shows a quiet line, and the generated-site CTA is gone (this page
+ * IS the portfolio).
  */
 import { describe, it, expect, afterEach } from "vitest";
 import { render, screen, cleanup, within } from "@testing-library/react";
@@ -24,6 +24,8 @@ function makeProfile(
     avatarUrl: "https://cdn.example.com/avatars/jane.jpg",
     tags: ["beauty", "skincare"],
     totalViews: 12_400_000,
+    campaignViews: 3_200_000,
+    engagementRate: 0.042,
     videoCount: 87,
     followers: 240_000,
     followersByPlatform: { INSTAGRAM: 200_000, TIKTOK: 40_000, YOUTUBE: 0, FACEBOOK: 0 },
@@ -86,10 +88,13 @@ describe("CreatorProfileView", () => {
   it("renders compact stat numerals", () => {
     render(<CreatorProfileView profile={makeProfile()} />);
     expect(screen.getByText("Total views")).toBeTruthy();
+    expect(screen.getByText("Campaign views")).toBeTruthy();
     expect(screen.getByText("Videos")).toBeTruthy();
     expect(screen.getByText("Followers")).toBeTruthy();
+    expect(screen.getByText("Engagement")).toBeTruthy();
     // fmtCompact(12.4M) -> "12.4M"; assert a compacted form is present.
     expect(screen.getByText(/12\.4M/)).toBeTruthy();
+    expect(screen.getByText("4.2%")).toBeTruthy();
   });
 
   it("renders work tiles linking to the permalink with safe rel", () => {
@@ -160,23 +165,9 @@ describe("CreatorProfileView", () => {
     expect(screen.getByText("I make scroll-stopping skincare content.")).toBeTruthy();
   });
 
-  it("shows the generated-site CTA only when present", () => {
-    const { rerender } = render(
-      <CreatorProfileView profile={makeProfile()} />,
-    );
-    expect(screen.getByText(/View full portfolio/)).toBeTruthy();
-    rerender(<CreatorProfileView profile={makeProfile({ generatedSiteUrl: null })} />);
-    expect(screen.queryByText(/View full portfolio/)).toBeNull();
-  });
-
-  it("the generated-site CTA carries nofollow alongside the existing safe rel values", () => {
-    // generatedSiteUrl is creator-controlled (user-provided outbound URL) — it
-    // must not be a followable/indexable link on the public profile.
+  it("does not render a View full portfolio generated-site CTA", () => {
     render(<CreatorProfileView profile={makeProfile()} />);
-    const cta = screen.getByRole("link", { name: /View full portfolio/ }) as HTMLAnchorElement;
-    expect(cta.getAttribute("href")).toBe("https://jane.rippleugc.com");
-    // Assert the FULL rel value — nofollow must be ADDED, not replace noopener/noreferrer.
-    expect(cta.getAttribute("rel")).toBe("nofollow noopener noreferrer");
+    expect(screen.queryByText(/View full portfolio/)).toBeNull();
   });
 
   it("does NOT add nofollow to internal navigation links (in-page anchor)", () => {
@@ -219,6 +210,7 @@ describe("CreatorProfileView", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Jane Doe" })).toBeTruthy();
     expect(screen.queryByText("Trending now")).toBeNull();
     expect(screen.queryByText("Top performing")).toBeNull();
+    expect(screen.getByText("Videos appear here as they sync.")).toBeTruthy();
     expect(screen.queryByText("Where to find me")).toBeNull();
     expect(screen.queryByText("About")).toBeNull();
     // Directory back-link DISABLED (owner directive 2026-07-17 — /marketplace

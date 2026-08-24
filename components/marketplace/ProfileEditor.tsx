@@ -1,19 +1,12 @@
 "use client";
 
 /**
- * In-app creator marketplace profile editor (/dashboard/profile).
+ * In-app creator portfolio editor (/dashboard/portfolio).
  *
  * Fetches the creator's editor payload (GET /api/portfolio/profile), lets them
- * edit the public basics (name, headline, bio, tagline, niches, tags) and the
- * "Hide me from the marketplace" opt-OUT, then saves via PUT. Under the
- * all-creators marketplace every creator is shown by default; the only
- * visibility control is the hide toggle (User.marketplaceHidden) — there is no
- * opt-in / eligibility gate. The Hide toggle + live preview work even for a
- * creator WITHOUT a portfolio (the portfolio-only basics are then absent). The
- * live preview mirrors how the public profile resolves.
- *
- * Renders inside the authed dashboard shell, so it uses the app component kit
- * (GlassCard/Input/Toggle/Button) and theme-aware text.
+ * edit the public basics (name, headline, bio) and the "Hide me from the
+ * marketplace" opt-OUT, then saves via PUT. Name + hide always persist on
+ * User; headline/bio/tags persist only when a Portfolio row exists.
  */
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -38,11 +31,16 @@ function splitList(s: string): string[] {
     .filter(Boolean);
 }
 
+function sharePath(slug: string): string {
+  return `/portfolio/${slug}`;
+}
+
 export function ProfileEditor() {
   const [status, setStatus] = useState<Status>("loading");
   const [data, setData] = useState<CreatorProfileEditorData | null>(null);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<SaveMsg>(null);
+  const [copied, setCopied] = useState(false);
 
   // Form fields.
   const [displayName, setDisplayName] = useState("");
@@ -84,6 +82,17 @@ export function ProfileEditor() {
     };
   }, []);
 
+  async function copyShareLink(slug: string) {
+    const url = `${window.location.origin}${sharePath(slug)}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  }
+
   async function save() {
     if (!data) return;
     setSaving(true);
@@ -100,8 +109,7 @@ export function ProfileEditor() {
           tags: splitList(tags),
           headline: headline.trim() || null,
           // displayName has a min(1) schema rule; fall back to the existing
-          // value so a portfolio-less creator (whose name may be blank) can
-          // still save the hide flag.
+          // value so a creator whose name may be blank can still save hide.
           displayName: displayName.trim() || data.settings.displayName || "Creator",
           bio: bio.trim() || null,
           tagline: tagline.trim() || null,
@@ -121,9 +129,9 @@ export function ProfileEditor() {
         return;
       }
       hydrate(json as CreatorProfileEditorData);
-      setMsg({ type: "success", text: "Profile saved." });
+      setMsg({ type: "success", text: "Portfolio saved." });
     } catch {
-      setMsg({ type: "error", text: "Network error — please try again." });
+      setMsg({ type: "error", text: "Network error. Please try again." });
     } finally {
       setSaving(false);
     }
@@ -139,7 +147,7 @@ export function ProfileEditor() {
   if (status === "error" || !data) {
     return (
       <GlassCard className="p-6">
-        <p className="text-themed">Couldn&apos;t load your profile. Please refresh.</p>
+        <p className="text-themed">Couldn&apos;t load your portfolio. Please refresh.</p>
       </GlassCard>
     );
   }
@@ -147,36 +155,35 @@ export function ProfileEditor() {
 
   return (
     <div className="space-y-6">
-      {/* Basics — only meaningful when the creator has a portfolio to enrich. */}
-      {data.hasPortfolio ? (
-        <GlassCard className="space-y-4 p-6">
-          <h2 className="text-lg font-semibold text-themed">Profile basics</h2>
-          <Field label="Display name">
-            <Input
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              maxLength={80}
-              placeholder="Your name"
-            />
-          </Field>
-          <Field label="Headline" hint="One line shown on your card + profile hero.">
-            <Input
-              value={headline}
-              onChange={(e) => setHeadline(e.target.value)}
-              maxLength={160}
-              placeholder="e.g. Beauty & lifestyle UGC that converts"
-            />
-          </Field>
-          <Field label="Bio">
-            <textarea
-              value={bio}
-              onChange={(e) => setBio(e.target.value)}
-              maxLength={1200}
-              rows={4}
-              placeholder="Tell brands what you make and who you make it for."
-              className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-themed placeholder:text-themed/40 focus:border-white/20 focus:outline-none"
-            />
-          </Field>
+      <GlassCard className="space-y-4 p-6">
+        <h2 className="text-lg font-semibold text-themed">Basics</h2>
+        <Field label="Display name">
+          <Input
+            value={displayName}
+            onChange={(e) => setDisplayName(e.target.value)}
+            maxLength={80}
+            placeholder="Your name"
+          />
+        </Field>
+        <Field label="Headline" hint="One line shown on your card and portfolio hero.">
+          <Input
+            value={headline}
+            onChange={(e) => setHeadline(e.target.value)}
+            maxLength={160}
+            placeholder="e.g. Beauty & lifestyle UGC that converts"
+          />
+        </Field>
+        <Field label="Bio">
+          <textarea
+            value={bio}
+            onChange={(e) => setBio(e.target.value)}
+            maxLength={1200}
+            rows={4}
+            placeholder="Tell brands what you make and who you make it for."
+            className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-themed placeholder:text-themed/40 focus:border-white/20 focus:outline-none"
+          />
+        </Field>
+        {data.hasPortfolio && (
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Niches" hint="Comma-separated. At least one.">
               <Input
@@ -193,62 +200,69 @@ export function ProfileEditor() {
               />
             </Field>
           </div>
-        </GlassCard>
-      ) : (
-        <GlassCard className="space-y-2 p-6">
-          <h2 className="text-lg font-semibold text-themed">Profile basics</h2>
-          <p className="text-sm text-themed/70">
-            You don&apos;t have a portfolio yet — your marketplace profile is
-            built automatically from your connected accounts (stats + top work
-            below). Create a portfolio to add a custom headline, bio, and curated
-            picks.
+        )}
+      </GlassCard>
+
+      {data.slug && (
+        <GlassCard className="space-y-3 p-6">
+          <h2 className="text-lg font-semibold text-themed">Share link</h2>
+          <p className="text-sm text-themed/60">
+            Copy this link to share your portfolio with brands.
           </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <code className="rounded-xl surface-secondary px-3 py-2 text-sm text-themed">
+              {sharePath(data.slug)}
+            </code>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => copyShareLink(data.slug!)}
+            >
+              {copied ? "Copied" : "Copy"}
+            </Button>
+          </div>
         </GlassCard>
       )}
 
-      {/* Visibility — the opt-OUT. Every creator is shown by default. */}
       <GlassCard className="space-y-4 p-6">
-        <h2 className="text-lg font-semibold text-themed">
-          Marketplace visibility
-        </h2>
+        <h2 className="text-lg font-semibold text-themed">Visibility</h2>
         <p className="text-sm text-themed/60">
-          Your profile is shown in the public creator marketplace by default, so
+          Your portfolio is shown in the public creator marketplace by default, so
           brands can discover you. Turn this on to hide yourself.
         </p>
         <Toggle
           checked={hidden}
           onChange={setHidden}
           label="Hide me from the marketplace"
-          description="When on, you won't appear in the directory and your public profile page won't be visible."
+          description="When on, you won't appear in the directory and your public portfolio page won't be visible."
         />
         {hidden ? (
           <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4">
             <p className="text-sm text-amber-200/90">
-              You&apos;re hidden. Your public profile
-              {data.slug ? ` (/creators/${data.slug})` : ""} isn&apos;t visible
+              You&apos;re hidden. Your public portfolio
+              {data.slug ? ` (${sharePath(data.slug)})` : ""} isn&apos;t visible
               and you won&apos;t show up in the directory.
             </p>
           </div>
         ) : (
           data.slug && (
             <Link
-              href={`/creators/${data.slug}`}
+              href={sharePath(data.slug)}
               target="_blank"
               className="inline-block text-sm text-blue-400 hover:text-blue-300"
             >
-              View your public profile →
+              View your public portfolio
             </Link>
           )
         )}
       </GlassCard>
 
-      {/* Live preview */}
       {preview && (
         <GlassCard className="space-y-3 p-6">
           <h2 className="text-lg font-semibold text-themed">Live preview</h2>
           <p className="text-sm text-themed/60">
-            Your stats + work are pulled live from your connected accounts —
-            this is what brands see.
+            Your stats and work are pulled live from your connected accounts.
+            This is what brands see.
           </p>
           <div className="flex flex-wrap gap-6 pt-1">
             <PreviewStat label="Total views" value={preview.totalViews} />
@@ -259,10 +273,9 @@ export function ProfileEditor() {
         </GlassCard>
       )}
 
-      {/* Save bar */}
       <div className="flex items-center gap-4">
         <Button onClick={save} isLoading={saving} disabled={saving}>
-          Save profile
+          Save portfolio
         </Button>
         {msg?.type === "success" && (
           <span className="text-sm text-emerald-400">{msg.text}</span>

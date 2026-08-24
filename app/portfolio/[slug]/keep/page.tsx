@@ -36,11 +36,14 @@ import { prisma } from "@/lib/prisma";
 import { KeepLiveForm } from "@/components/portfolio/KeepLiveForm";
 
 interface PageProps {
-  params: Promise<{ id: string }>;
+  params: Promise<{ slug: string }>;
 }
 
 export default async function KeepLivePage({ params }: PageProps) {
-  const { id } = await params;
+  // Path param is the portfolio row id (cuid). The folder is [slug] so it can
+  // sit next to the public /portfolio/[slug] profile page without a second
+  // dynamic segment at this level.
+  const { slug: id } = await params;
 
   // Cheap input-shape check: portfolio ids are short alphanumeric strings.
   // Reject obvious junk before touching the DB so the public endpoint never
