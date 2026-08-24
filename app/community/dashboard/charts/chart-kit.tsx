@@ -178,7 +178,7 @@ export function axisInterval(len: number): number {
 export const chartTooltipStyle = {
   background: "var(--surface)",
   border: "1px solid var(--glass-border)",
-  borderRadius: 12,
+  borderRadius: "var(--radius-card)",
   padding: "8px 12px",
   fontSize: 12,
   color: "var(--glass-text)",
