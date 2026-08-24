@@ -21,10 +21,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
-import {
-  getProvider,
-  resolveNonAdminProvider,
-} from "@/lib/providers/registry";
+import { getProvider } from "@/lib/providers/registry";
 import {
   setPfmReturnCookie,
   safeWizardReturnUrl,

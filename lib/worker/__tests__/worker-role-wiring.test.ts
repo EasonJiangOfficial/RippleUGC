@@ -165,7 +165,7 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     if (/cron\.schedule\(/.test(l)) cronLineIdxs.push(idx);
   });
 
-  it("registers exactly 45 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
+  it("registers exactly 44 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
     // 41 -> 42: escrow epic U7 added the "escrow-reconcile" daily cron
     // (worker/index.ts, "0 3 * * *", gated on roles.has("housekeeping")).
     // 42 -> 43: U7 round 2 scope addition added the "escrow-deposit-release"
@@ -231,7 +231,17 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // roles.has("housekeeping")). It creates the private support + editing
     // channel pair for new guild members, reconciles the creator/editor role
     // (grants AND revokes), and stamps departures. Fail-closed on unset env.
+    // 45 -> 44: the Outstand reconciliation cron was REMOVED with the
+    // provider. The owner cancelled the Outstand subscription on 2026-08-24,
+    // the API answers HTTP 402 on every route, and the whole implementation
+    // is deleted — so the safety net had nothing left to reconcile.
     expect(cronLineIdxs.length).toBe(44);
+  });
+
+  it("does not register the retired Outstand reconcile cron", () => {
+    expect(src).not.toMatch(/reconcileOutstandPosts/);
+    expect(src).not.toMatch(/outstand-reconcile/);
+    expect(src).not.toMatch(/providers\/outstand/);
   });
 
   it("every cron.schedule( site is role-gated — either inline on the same line (`if (roles.has(\"role\")) cron.schedule(`) or wrapped by an `if (publishActive) {` / `if (roles.has(\"role\")) {` block opener within the preceding 15 lines", () => {
