@@ -29,6 +29,7 @@ const mockPrisma = vi.hoisted(() => ({
   connectedAccount: { findMany: vi.fn() },
   brandMembership: { findMany: vi.fn() },
   platformPost: { findMany: vi.fn() },
+  niche: { findMany: vi.fn() },
   $transaction: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
@@ -90,7 +91,7 @@ function baseForm(over: Partial<PortfolioFormValues> = {}): PortfolioFormValues 
     location: "Austin, TX",
     niches: ["beauty", "fitness"],
     handles: [{ platform: "INSTAGRAM", handle: "katie" }],
-    contactEmail: "contact-secret@private.example",
+    contactEmail: "katie@public.example",
     brands: [
       { brandId: "brand-1", name: "TurboAI", websiteUrl: "https://turbo.ai" },
       { name: "GlowCo", websiteUrl: "https://glow.co" },
@@ -199,8 +200,15 @@ function brand(over: Partial<{
   id: string;
   brandName: string | null;
   brandLogo: string | null;
+  orgType: string | null;
 }> = {}) {
-  return { id: "brand-acc-1", brandName: "CampaignCo", brandLogo: null, ...over };
+  return {
+    id: "brand-acc-1",
+    brandName: "CampaignCo",
+    brandLogo: null,
+    orgType: "BRAND",
+    ...over,
+  };
 }
 
 /**
@@ -265,6 +273,7 @@ beforeEach(() => {
   });
   mockPrisma.user.update.mockResolvedValue({});
   mockPrisma.brandMembership.findMany.mockResolvedValue([]);
+  mockPrisma.niche.findMany.mockResolvedValue([]);
   // Default $transaction runner: invokes the callback with a tx that proxies
   // to the same portfolio mock fns (updateMany + update).
   mockPrisma.$transaction.mockImplementation(async (fn: any) =>
@@ -680,7 +689,7 @@ describe("getPublicCreatorProfile · SECURITY (no PII / tokens / raw paths)", ()
         // Seed secrets in places the row carries them (these must be stripped).
         formData: baseForm({
           email: SECRET_EMAIL,
-          contactEmail: "contact-secret@private.example",
+          contactEmail: "katie@public.example",
         }),
         // A hostile/extra column that must never be echoed.
         oauthAccessToken: SECRET_TOKEN,
@@ -694,8 +703,8 @@ describe("getPublicCreatorProfile · SECURITY (no PII / tokens / raw paths)", ()
     const profile = await getPublicCreatorProfile("katie");
     const serialized = JSON.stringify(profile);
     expect(serialized).not.toContain(SECRET_EMAIL);
-    expect(serialized).not.toContain("contact-secret@private.example");
     expect(serialized).not.toContain(SECRET_TOKEN);
+    expect(profile!.publicEmail).toBe("katie@public.example");
     expect(serialized).not.toMatch(/contactEmail/i);
     expect(profile).not.toHaveProperty("email");
     expect(profile).not.toHaveProperty("contactEmail");
@@ -1037,7 +1046,7 @@ describe("getPublicCreatorProfile · curation ordering", () => {
     );
     wireReads({ accounts: [], stats: [], display: [] });
     const profile = await getPublicCreatorProfile("katie");
-    expect(profile!.brands.map((b) => b.key)).toEqual(["GlowCo", "brand-1"]);
+    expect(profile!.brands.map((b) => b.key)).toEqual(["GlowCo"]);
   });
 
   it("with no curation, topVideos keeps the default (display) order", async () => {
@@ -1168,6 +1177,8 @@ describe("getCreatorProfileEditorData", () => {
     expect(data.preview!.videoCount).toBe(3);
     // hidden comes from User.marketplaceHidden, not the portfolio.
     expect(data.settings.hidden).toBe(true);
+    expect(data.settings.publicEmail).toBe("katie@public.example");
+    expect(data.suggestedNiches).toEqual([]);
     expect(data.pool.accounts).toHaveLength(1);
   });
 
@@ -1256,10 +1267,10 @@ describe("savePortfolioProfileSchema", () => {
     ).toBe(false);
   });
 
-  it("rejects empty niches (min 1)", () => {
+  it("accepts empty niches", () => {
     expect(
       savePortfolioProfileSchema.safeParse({ ...valid, niches: [] }).success,
-    ).toBe(false);
+    ).toBe(true);
   });
 
   it("rejects more than 10 tags (over cap)", () => {
@@ -1290,6 +1301,7 @@ describe("savePortfolioProfileSchema", () => {
     expect(parsed.headline).toBeNull();
     expect(parsed.bio).toBeNull();
     expect(parsed.tagline).toBeNull();
+    expect(parsed.publicEmail).toBeNull();
     expect(parsed.curation).toEqual({
       featuredPostIds: [],
       featuredAccountIds: [],
@@ -1312,6 +1324,7 @@ const goodInput = savePortfolioProfileSchema.parse({
   bio: "new bio",
   tagline: "new tagline",
   niches: ["beauty", "fitness"],
+  publicEmail: "hi@public.example",
   curation: {
     featuredPostIds: ["post-1"],
     featuredAccountIds: ["acc-1"],
@@ -1477,6 +1490,7 @@ describe("savePortfolioProfile · happy save (write shape)", () => {
     expect(form.bio).toBe("new bio");
     expect(form.tagline).toBe("new tagline");
     expect(form.niches).toEqual(["beauty", "fitness"]);
+    expect(form.contactEmail).toBe("hi@public.example");
     expect(form.profileCuration).toEqual({
       featuredPostIds: ["post-1"],
       featuredAccountIds: ["acc-1"],

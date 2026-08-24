@@ -7,9 +7,11 @@
  * (server-only). Every value here is already serialized (numbers/strings/ISO
  * dates) — no Prisma.Decimal or Date ever reaches the client.
  *
- * SECURITY: a public profile DTO NEVER carries email, contactEmail, payout/
+ * SECURITY: a public profile DTO NEVER carries the login User.email, payout/
  * payment figures, OAuth tokens, storage paths, or the internal creator user id
- * — the public identifier is the portfolio `slug`. See `buildCreatorProfile`.
+ * — the public identifier is the portfolio `slug`. Opted-in publicEmail (from
+ * formData.contactEmail) is the only email that may appear. See
+ * `buildCreatorProfile`.
  */
 
 /** The four platforms the marketplace surfaces (mirrors OverviewPlatformSplit). */
@@ -118,6 +120,17 @@ export interface CreatorPublicProfile {
   trendingVideos: MarketplaceVideo[];
   topAccounts: MarketplaceAccount[];
   brands: MarketplaceBrand[];
+  /** Community orgs the creator is in (orgType COMMUNITY). Never mixed into brands. */
+  communities: MarketplaceBrand[];
+  /** Creator-entered niches (form.niches / marketplace tags). Hidden when empty. */
+  niches: string[];
+  /** Public-safe 30-day views series. No earnings. Empty-of-data when all zeros. */
+  viewsSeries: { date: string; views: number }[];
+  /**
+   * Opted-in public contact email (Portfolio formData.contactEmail). NEVER the
+   * login User.email. Null when the creator has not set one.
+   */
+  publicEmail: string | null;
 
   /** Link to the bespoke generated portfolio site — only when it is live. */
   generatedSiteUrl: string | null;
@@ -202,6 +215,8 @@ export interface CreatorProfileSettings {
   bio: string | null;
   tagline: string | null;
   niches: string[];
+  /** Opted-in public contact email. Empty string in the editor means unset. */
+  publicEmail: string | null;
   curation: {
     featuredPostIds: string[];
     featuredAccountIds: string[];
@@ -239,4 +254,6 @@ export interface CreatorProfileEditorData {
     accounts: MarketplaceAccount[];
     brands: MarketplaceBrand[];
   };
+  /** Names from the existing Niche taxonomy, for the settings picker. */
+  suggestedNiches: string[];
 }

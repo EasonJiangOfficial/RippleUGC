@@ -1,26 +1,24 @@
 /**
- * Public creator portfolio view (server component, presentational).
- *
- * Renders a CreatorPublicProfile — the public /portfolio/[slug] page. Pure +
- * static (no client hooks): an asymmetric hero (identity left, stats right),
- * horizontal 9:16 work rows, accounts, brands, about, and a contact form.
+ * Public creator portfolio. Callers: app/portfolio/[slug]/page.tsx and
+ * CreatorProfileView.test.tsx. DTO: CreatorPublicProfile (niches, communities,
+ * viewsSeries, publicEmail). Owner: Connect with me + all prior portfolio asks.
  */
-// import Link from "next/link"; // disabled with the /marketplace back-link (owner directive 2026-07-17); restore alongside the footer link below
-// Pure module (no "use client") — this is a SERVER component, so it must import
-// the formatter from a non-client boundary or calling it throws at runtime.
 import { fmtCompact } from "@/components/leaderboard/format";
 import { PlatformGlyph } from "./PlatformGlyph";
 import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { InquiryForm } from "./InquiryForm";
-// Client island: self-heals the (public) marketplace thumbnail and swaps to the
-// glyph fallback on terminal failure instead of a broken-image icon.
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
+import { PortfolioMarquee } from "./PortfolioMarquee";
+import { PortfolioAnalyticsCharts } from "./PortfolioAnalyticsCharts";
+import { hasVisibleBio, visibleText } from "@/lib/marketplace/visible-text";
 import type {
   CreatorPublicProfile,
   MarketplaceAccount,
+  MarketplaceBrand,
   MarketplaceVideo,
 } from "@/lib/marketplace/types";
 import { formatHandle } from "@/lib/platform-display";
+import "./portfolio-motion.css";
 
 function initials(name: string): string {
   return name
@@ -32,7 +30,6 @@ function initials(name: string): string {
     .toUpperCase();
 }
 
-/** Fraction 0–1 → "4.2%". 0 when views are 0. */
 export function formatEngagementRate(rate: number): string {
   if (!Number.isFinite(rate) || rate <= 0) return "0%";
   return `${(rate * 100).toFixed(1)}%`;
@@ -44,7 +41,7 @@ function Stat({ label, value }: { label: string; value: string }) {
       <div className="text-2xl font-semibold tabular-nums text-themed sm:text-3xl">
         {value}
       </div>
-      <div className="mt-0.5 text-xs font-medium uppercase tracking-wide text-themed-dim">
+      <div className="mt-0.5 text-xs font-medium uppercase tracking-[0.18em] text-themed-dim">
         {label}
       </div>
     </div>
@@ -52,7 +49,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 }
 
 function SectionHeading({ children }: { children: React.ReactNode }) {
-  return <h2 className="text-xl font-bold text-themed">{children}</h2>;
+  return <h2 className="portfolio-section-display text-themed">{children}</h2>;
 }
 
 function WorkTile({ video }: { video: MarketplaceVideo }) {
@@ -61,15 +58,14 @@ function WorkTile({ video }: { video: MarketplaceVideo }) {
       <PostThumbnail
         src={video.thumbnailUrl}
         alt={video.caption ?? "Creator work"}
-        imgClassName="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+        imgClassName="h-full w-full object-cover transition duration-300 group-hover:scale-105 motion-reduce:transition-none"
         fallback={
           <div className="flex h-full w-full items-center justify-center text-themed-dim">
             <PlatformGlyph platform={video.platform} className="h-8 w-8" />
           </div>
         }
       />
-      {/* Dark gradient sits over the photo for legibility — intentional. */}
-      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent p-3">
+      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[rgb(24_24_27/0.75)] to-transparent p-3">
         <div className="flex items-center gap-1.5 text-white">
           <PlatformGlyph platform={video.platform} className="h-3.5 w-3.5" />
           <span className="text-sm font-semibold tabular-nums">
@@ -113,10 +109,8 @@ function WorkRow({ videos }: { videos: MarketplaceVideo[] }) {
 
 function AccountCard({ account }: { account: MarketplaceAccount }) {
   const body = (
-    <div className="flex items-center gap-3 rounded-2xl surface-card p-4 transition hover:border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]">
+    <div className="flex items-center gap-3 rounded-2xl border border-themed surface-card p-4 transition hover:border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]">
       <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full surface-secondary text-themed-muted">
-        {/* Platform CDN avatar URLs are signed and expire; a broken img
-            paints its alt text, which ignores the round frame. */}
         <ImageWithFallback
           src={account.profilePictureUrl}
           alt={account.username}
@@ -150,20 +144,64 @@ function AccountCard({ account }: { account: MarketplaceAccount }) {
   );
 }
 
+function BrandChip({ brand }: { brand: MarketplaceBrand }) {
+  const inner = (
+    <span className="flex items-center gap-2">
+      {brand.logoUrl && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={brand.logoUrl}
+          alt={brand.name}
+          loading="lazy"
+          className="h-6 w-6 shrink-0 rounded object-cover"
+        />
+      )}
+      {brand.name}
+    </span>
+  );
+  return (
+    <div className="rounded-2xl border border-themed surface-card px-4 py-3 text-sm font-medium text-themed">
+      {brand.websiteUrl ? (
+        <a
+          href={brand.websiteUrl}
+          target="_blank"
+          rel="noopener noreferrer nofollow"
+          className="hover:text-[var(--color-primary)]"
+        >
+          {inner}
+        </a>
+      ) : (
+        inner
+      )}
+    </div>
+  );
+}
+
 export function CreatorProfileView({
   profile,
 }: {
   profile: CreatorPublicProfile;
 }) {
   const firstName = profile.displayName.split(" ")[0];
+  const bio = visibleText(profile.bio);
+  const headline = visibleText(profile.headline);
+  const showBioHole = hasVisibleBio(profile.bio);
   const hasWork =
     profile.trendingVideos.length > 0 || profile.topVideos.length > 0;
+  const publicEmail = visibleText(profile.publicEmail);
+  const ig = profile.topAccounts.find((a) => a.platform === "INSTAGRAM" && a.profileUrl);
+  const tt = profile.topAccounts.find((a) => a.platform === "TIKTOK" && a.profileUrl);
+  const niches = profile.niches.filter((n) => n.trim().length > 0);
 
   return (
-    <div className="mx-auto max-w-4xl px-5 py-8 sm:py-12">
-      <header className="flex flex-col gap-8 md:flex-row md:items-start md:justify-between">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-start gap-4">
+    <div className="mx-auto max-w-5xl px-5 py-8 sm:py-12">
+      <header
+        className={`portfolio-hero-in grid gap-6 md:grid-cols-[minmax(0,1.4fr)_minmax(16rem,0.9fr)] ${
+          showBioHole ? "md:items-start" : "md:items-center"
+        }`}
+      >
+        <div className="min-w-0">
+          <div className="flex items-end gap-4 sm:items-center">
             <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-2xl surface-secondary text-2xl font-bold text-themed-muted sm:h-24 sm:w-24">
               {profile.avatarUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -176,58 +214,86 @@ export function CreatorProfileView({
                 initials(profile.displayName)
               )}
             </div>
-            <div className="min-w-0 pb-1">
-              <h1 className="text-3xl font-bold leading-tight tracking-tight text-themed sm:text-4xl">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--color-primary)]">
+                Creator
+              </p>
+              <h1
+                className="portfolio-display portfolio-hero-blur text-themed"
+                data-blur-text={profile.displayName}
+              >
                 {profile.displayName}
               </h1>
-              {profile.headline && (
-                <p className="mt-2 max-w-xl text-base leading-relaxed text-themed-muted">
-                  {profile.headline}
-                </p>
-              )}
               {profile.location && (
-                <p className="mt-1 text-sm text-themed-muted">{profile.location}</p>
+                <p className="mt-2 text-sm text-themed-muted">{profile.location}</p>
               )}
             </div>
           </div>
 
-          {profile.tags.length > 0 && (
-            <ul className="mt-4 flex flex-wrap gap-2">
-              {profile.tags.map((tag) => (
-                <li
-                  key={tag}
-                  className="rounded-full bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] px-3 py-1 text-xs font-medium text-[var(--color-primary)]"
-                >
-                  {tag}
-                </li>
-              ))}
-            </ul>
+          {headline && (
+            <p className="mt-4 max-w-xl text-base leading-relaxed text-themed-muted">
+              {headline}
+            </p>
+          )}
+          {bio && (
+            <p
+              data-testid="portfolio-bio"
+              className="mt-3 max-w-xl whitespace-pre-line text-base leading-relaxed text-themed-muted"
+            >
+              {bio}
+            </p>
           )}
 
-          {profile.acceptsInquiries && (
+          {(publicEmail || profile.acceptsInquiries) && (
             <a
-              href="#contact"
-              className="mt-5 inline-flex shrink-0 items-center justify-center rounded-full bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-[var(--color-primary-foreground)] transition hover:opacity-90"
+              href={publicEmail ? "#connect" : "#contact"}
+              className="mt-5 inline-flex shrink-0 items-center justify-center rounded-full bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-[var(--color-primary-foreground)] transition hover:opacity-90 active:scale-[0.98]"
             >
               Work with {firstName}
             </a>
           )}
         </div>
 
-        <div className="grid w-full grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3 md:w-auto md:min-w-[280px] md:grid-cols-2">
-          <Stat label="Total views" value={fmtCompact(profile.totalViews)} />
-          <Stat
-            label="UGC Deal views"
-            value={fmtCompact(profile.campaignViews)}
-          />
-          <Stat label="Videos" value={fmtCompact(profile.videoCount)} />
-          <Stat label="Followers" value={fmtCompact(profile.followers)} />
-          <Stat
-            label="Engagement"
-            value={formatEngagementRate(profile.engagementRate)}
-          />
+        <div className="rounded-2xl border border-themed bg-[var(--surface)] p-5 sm:p-6">
+          <div className="grid grid-cols-2 gap-x-6 gap-y-4">
+            <Stat label="Total views" value={fmtCompact(profile.totalViews)} />
+            <Stat
+              label="UGC Deal views"
+              value={fmtCompact(profile.campaignViews)}
+            />
+            <Stat label="Videos" value={fmtCompact(profile.videoCount)} />
+            <Stat label="Followers" value={fmtCompact(profile.followers)} />
+            <Stat
+              label="Engagement"
+              value={formatEngagementRate(profile.engagementRate)}
+            />
+          </div>
         </div>
       </header>
+
+      <section className="mt-8 rounded-2xl border border-themed bg-[var(--surface)] p-4 sm:p-5">
+        <PortfolioAnalyticsCharts series={profile.viewsSeries} />
+      </section>
+
+      {niches.length > 0 && (
+        <section className="mt-12">
+          <div className="bg-[var(--color-primary)] px-4 py-3 sm:px-6">
+            <h2 className="portfolio-section-display text-[var(--color-primary-foreground)]">
+              Niches
+            </h2>
+          </div>
+          <ul className="mt-5 space-y-2">
+            {niches.map((niche) => (
+              <li
+                key={niche}
+                className="text-lg font-medium text-themed underline decoration-[var(--color-primary)] decoration-2 underline-offset-4"
+              >
+                {niche}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {profile.trendingVideos.length > 0 && (
         <section className="mt-12">
@@ -252,63 +318,95 @@ export function CreatorProfileView({
       {profile.topAccounts.length > 0 && (
         <section className="mt-12">
           <SectionHeading>Where to find me</SectionHeading>
-          <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <PortfolioMarquee label="Where to find me">
             {profile.topAccounts.map((a) => (
               <AccountCard key={a.id} account={a} />
             ))}
-          </div>
+          </PortfolioMarquee>
         </section>
       )}
 
       {profile.brands.length > 0 && (
         <section className="mt-12">
           <SectionHeading>Brands I&apos;ve worked with</SectionHeading>
+          <PortfolioMarquee label="Brands">
+            {profile.brands.map((b) => (
+              <BrandChip key={b.key} brand={b} />
+            ))}
+          </PortfolioMarquee>
+        </section>
+      )}
+
+      {profile.communities.length > 0 && (
+        <section className="mt-12">
+          <SectionHeading>Communities I&apos;m in</SectionHeading>
           <ul className="mt-5 flex flex-wrap gap-2.5">
-            {profile.brands.map((b) => {
-              const inner = (
-                <span className="flex items-center gap-2">
-                  {b.logoUrl && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={b.logoUrl}
-                      alt={b.name}
-                      loading="lazy"
-                      className="h-5 w-5 shrink-0 rounded object-cover"
-                    />
-                  )}
-                  {b.name}
-                </span>
-              );
-              return (
-                <li
-                  key={b.key}
-                  className="rounded-2xl surface-card px-4 py-2 text-sm font-medium text-themed-muted"
-                >
-                  {b.websiteUrl ? (
-                    <a
-                      href={b.websiteUrl}
-                      target="_blank"
-                      rel="noopener noreferrer nofollow"
-                      className="hover:text-themed"
-                    >
-                      {inner}
-                    </a>
-                  ) : (
-                    inner
-                  )}
-                </li>
-              );
-            })}
+            {profile.communities.map((c) => (
+              <li key={c.key}>
+                <BrandChip brand={c} />
+              </li>
+            ))}
           </ul>
         </section>
       )}
 
-      {profile.bio && (
-        <section className="mt-12 max-w-2xl">
-          <SectionHeading>About</SectionHeading>
-          <p className="mt-4 whitespace-pre-line leading-relaxed text-themed-muted">
-            {profile.bio}
-          </p>
+      {publicEmail && (
+        <section
+          id="connect"
+          className="mt-14 scroll-mt-8 rounded-2xl border border-themed surface-card p-6 sm:p-8"
+        >
+          <div className="flex flex-col gap-6 sm:flex-row sm:items-start">
+            {profile.avatarUrl && (
+              <div className="h-28 w-28 shrink-0 overflow-hidden rounded-2xl surface-secondary">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={profile.avatarUrl}
+                  alt={profile.displayName}
+                  className="h-full w-full object-cover"
+                />
+              </div>
+            )}
+            <div className="min-w-0 flex-1">
+              <SectionHeading>Connect with me</SectionHeading>
+              <ul className="mt-5 space-y-3 text-base text-themed">
+                <li>
+                  <span className="mr-2 text-themed-muted">Email</span>
+                  <a
+                    href={`mailto:${publicEmail}`}
+                    className="font-medium text-[var(--color-primary)] underline underline-offset-4"
+                  >
+                    {publicEmail}
+                  </a>
+                </li>
+                {ig?.profileUrl && (
+                  <li>
+                    <span className="mr-2 text-themed-muted">Instagram</span>
+                    <a
+                      href={ig.profileUrl}
+                      target="_blank"
+                      rel="noopener noreferrer nofollow"
+                      className="font-medium text-themed underline underline-offset-4"
+                    >
+                      {formatHandle(ig.username)}
+                    </a>
+                  </li>
+                )}
+                {tt?.profileUrl && (
+                  <li>
+                    <span className="mr-2 text-themed-muted">TikTok</span>
+                    <a
+                      href={tt.profileUrl}
+                      target="_blank"
+                      rel="noopener noreferrer nofollow"
+                      className="font-medium text-themed underline underline-offset-4"
+                    >
+                      {formatHandle(tt.username)}
+                    </a>
+                  </li>
+                )}
+              </ul>
+            </div>
+          </div>
         </section>
       )}
 
@@ -326,17 +424,6 @@ export function CreatorProfileView({
           </div>
         </section>
       )}
-
-      {/* Back to directory — disabled (owner directive 2026-07-17 — /marketplace route killed). Restore when re-enabled.
-      <footer className="mt-10 border-t border-themed pt-8">
-        <Link
-          href="/marketplace"
-          className="text-sm text-themed-muted transition hover:text-themed"
-        >
-          ← Browse all creators
-        </Link>
-      </footer>
-      */}
     </div>
   );
 }

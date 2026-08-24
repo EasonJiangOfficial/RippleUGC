@@ -5,12 +5,27 @@
  * empty work shows a quiet line, and the generated-site CTA is gone (this page
  * IS the portfolio).
  */
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, beforeEach } from "vitest";
 import { render, screen, cleanup, within } from "@testing-library/react";
 import { CreatorProfileView } from "@/components/marketplace/CreatorProfileView";
 import type { CreatorPublicProfile } from "@/lib/marketplace/types";
 
 afterEach(cleanup);
+
+beforeEach(() => {
+  Object.defineProperty(window, "matchMedia", {
+    writable: true,
+    value: (query: string) => ({
+      matches: query.includes("prefers-reduced-motion"),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    }),
+  });
+});
 
 function makeProfile(
   over: Partial<CreatorPublicProfile> = {},
@@ -18,7 +33,7 @@ function makeProfile(
   return {
     slug: "jane-doe",
     displayName: "Jane Doe",
-    headline: "Beauty & lifestyle UGC",
+    headline: "Beauty and lifestyle UGC",
     bio: "I make scroll-stopping skincare content.",
     location: "Los Angeles, CA",
     avatarUrl: "https://cdn.example.com/avatars/jane.jpg",
@@ -70,6 +85,10 @@ function makeProfile(
       { key: "b1", name: "GlowCo", logoUrl: null, websiteUrl: "https://glow.co" },
       { key: "Acme", name: "Acme", logoUrl: null, websiteUrl: null },
     ],
+    communities: [],
+    niches: ["beauty", "skincare"],
+    viewsSeries: [],
+    publicEmail: null,
     generatedSiteUrl: "https://jane.rippleugc.com",
     acceptsInquiries: true,
     ...over,
@@ -77,11 +96,12 @@ function makeProfile(
 }
 
 describe("CreatorProfileView", () => {
-  it("renders the hero identity + tags", () => {
+  it("renders the hero identity + niches", () => {
     render(<CreatorProfileView profile={makeProfile()} />);
     expect(screen.getByRole("heading", { level: 1, name: "Jane Doe" })).toBeTruthy();
-    expect(screen.getByText("Beauty & lifestyle UGC")).toBeTruthy();
+    expect(screen.getByText("Beauty and lifestyle UGC")).toBeTruthy();
     expect(screen.getByText("Los Angeles, CA")).toBeTruthy();
+    expect(screen.getByText("Niches")).toBeTruthy();
     expect(screen.getByText("beauty")).toBeTruthy();
     expect(screen.getByText("skincare")).toBeTruthy();
   });
@@ -96,6 +116,21 @@ describe("CreatorProfileView", () => {
     // fmtCompact(12.4M) -> "12.4M"; assert a compacted form is present.
     expect(screen.getByText(/12\.4M/)).toBeTruthy();
     expect(screen.getByText("4.2%")).toBeTruthy();
+  });
+
+  it("renders the analytics empty state when the views series has no data", () => {
+    render(<CreatorProfileView profile={makeProfile({ viewsSeries: [] })} />);
+    expect(screen.getByText("Views over time")).toBeTruthy();
+    expect(screen.getByText("Views show here once posts sync.")).toBeTruthy();
+  });
+
+  it("does not reserve a bio hole when bio is empty or whitespace", () => {
+    const { rerender } = render(
+      <CreatorProfileView profile={makeProfile({ bio: null })} />,
+    );
+    expect(screen.queryByTestId("portfolio-bio")).toBeNull();
+    rerender(<CreatorProfileView profile={makeProfile({ bio: "   \n  " })} />);
+    expect(screen.queryByTestId("portfolio-bio")).toBeNull();
   });
 
   it("renders work tiles linking to the permalink with safe rel", () => {
@@ -161,8 +196,30 @@ describe("CreatorProfileView", () => {
     expect(screen.queryByRole("link", { name: "Acme" })).toBeNull();
   });
 
+  it("renders communities in their own section, not as brands", () => {
+    render(
+      <CreatorProfileView
+        profile={makeProfile({
+          brands: [{ key: "b1", name: "GlowCo", logoUrl: null, websiteUrl: null }],
+          communities: [
+            { key: "c1", name: "Creator Catalyst", logoUrl: null, websiteUrl: null },
+          ],
+        })}
+      />,
+    );
+    expect(screen.getByText("Communities I'm in")).toBeTruthy();
+    expect(screen.getByText("Creator Catalyst")).toBeTruthy();
+    expect(screen.getByText("Brands I've worked with")).toBeTruthy();
+  });
+
+  it("hides niches when the list is empty", () => {
+    render(<CreatorProfileView profile={makeProfile({ niches: [] })} />);
+    expect(screen.queryByText("Niches")).toBeNull();
+  });
+
   it("renders the about bio", () => {
     render(<CreatorProfileView profile={makeProfile()} />);
+    expect(screen.getByTestId("portfolio-bio")).toBeTruthy();
     expect(screen.getByText("I make scroll-stopping skincare content.")).toBeTruthy();
   });
 
@@ -178,18 +235,58 @@ describe("CreatorProfileView", () => {
     render(<CreatorProfileView profile={makeProfile()} />);
     const heroCta = screen.getByRole("link", { name: /Work with Jane/ }) as HTMLAnchorElement;
     expect(heroCta.getAttribute("href")).toBe("#contact");
-    // getAttribute returns null when the attribute is absent — normalize to ""
-    // so `.not.toContain` asserts against a string rather than throwing on null.
     expect(heroCta.getAttribute("rel") ?? "").not.toContain("nofollow");
-
-    // DISABLED (owner directive 2026-07-17): the "Browse all creators" back-link
-    // to /marketplace was removed when the directory route was killed. New
-    // behavior: the back-link no longer renders. Restore the two assertions
-    // below alongside the CreatorProfileView footer link when re-enabling.
     expect(screen.queryByRole("link", { name: /Browse all creators/ })).toBeNull();
-    // const backLink = screen.getByRole("link", { name: /Browse all creators/ }) as HTMLAnchorElement;
-    // expect(backLink.getAttribute("href")).toBe("/marketplace");
-    // expect(backLink.getAttribute("rel") ?? "").not.toContain("nofollow");
+  });
+
+  it("points the hero CTA at Connect when a public email exists", () => {
+    render(
+      <CreatorProfileView
+        profile={makeProfile({ publicEmail: "jane@public.example" })}
+      />,
+    );
+    const heroCta = screen.getByRole("link", { name: /Work with Jane/ }) as HTMLAnchorElement;
+    expect(heroCta.getAttribute("href")).toBe("#connect");
+  });
+
+  it("renders Connect with me with a mailto when public email is set", () => {
+    render(
+      <CreatorProfileView
+        profile={makeProfile({
+          publicEmail: "jane@public.example",
+          topAccounts: [
+            {
+              id: "a1",
+              platform: "INSTAGRAM",
+              username: "janedoe",
+              displayName: "Jane",
+              profilePictureUrl: null,
+              followers: 200_000,
+              profileUrl: "https://instagram.com/janedoe",
+            },
+            {
+              id: "a2",
+              platform: "TIKTOK",
+              username: "janedoe",
+              displayName: "Jane",
+              profilePictureUrl: null,
+              followers: 40_000,
+              profileUrl: "https://tiktok.com/@janedoe",
+            },
+          ],
+        })}
+      />,
+    );
+    expect(screen.getByText("Connect with me")).toBeTruthy();
+    const mail = screen.getByRole("link", { name: "jane@public.example" }) as HTMLAnchorElement;
+    expect(mail.getAttribute("href")).toBe("mailto:jane@public.example");
+    expect(screen.getByText("Instagram")).toBeTruthy();
+    expect(screen.getByText("TikTok")).toBeTruthy();
+  });
+
+  it("hides the whole Connect with me section when there is no public email", () => {
+    render(<CreatorProfileView profile={makeProfile({ publicEmail: null })} />);
+    expect(screen.queryByText("Connect with me")).toBeNull();
   });
 
   it("omits empty sections without crashing", () => {
@@ -200,6 +297,9 @@ describe("CreatorProfileView", () => {
           bio: null,
           location: null,
           tags: [],
+          niches: [],
+          communities: [],
+          publicEmail: null,
           topVideos: [],
           trendingVideos: [],
           topAccounts: [],
@@ -209,16 +309,15 @@ describe("CreatorProfileView", () => {
       />,
     );
     expect(screen.getByRole("heading", { level: 1, name: "Jane Doe" })).toBeTruthy();
+    expect(screen.queryByTestId("portfolio-bio")).toBeNull();
     expect(screen.queryByText("Trending now")).toBeNull();
     expect(screen.queryByText("Top performing")).toBeNull();
     expect(screen.getByText("Videos appear here as they sync.")).toBeTruthy();
     expect(screen.queryByText("Where to find me")).toBeNull();
     expect(screen.queryByText("About")).toBeNull();
-    // Directory back-link DISABLED (owner directive 2026-07-17 — /marketplace
-    // route killed): the "Browse all creators" back-link no longer renders.
-    // Restore below when re-enabling.
+    expect(screen.queryByText("Niches")).toBeNull();
+    expect(screen.queryByText("Connect with me")).toBeNull();
     expect(screen.queryByRole("link", { name: /Browse all creators/ })).toBeNull();
-    // expect(screen.getByRole("link", { name: /Browse all creators/ })).toBeTruthy();
   });
 
   it("omits the inquiry form when the creator has no portfolio to write to", () => {

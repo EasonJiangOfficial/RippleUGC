@@ -27,6 +27,7 @@ function editorData(over: Partial<CreatorProfileEditorData> = {}): CreatorProfil
       bio: "I make skincare content.",
       tagline: "Convert with UGC",
       niches: ["beauty", "skincare"],
+      publicEmail: "jane@public.example",
       curation: { featuredPostIds: ["p1"], featuredAccountIds: [], featuredBrandIds: [] },
     },
     preview: {
@@ -47,10 +48,15 @@ function editorData(over: Partial<CreatorProfileEditorData> = {}): CreatorProfil
       trendingVideos: [],
       topAccounts: [],
       brands: [],
+      communities: [],
+      niches: ["beauty", "skincare"],
+      viewsSeries: [],
+      publicEmail: "jane@public.example",
       generatedSiteUrl: null,
       acceptsInquiries: true,
     },
     pool: { videos: [], accounts: [], brands: [] },
+    suggestedNiches: ["Study apps", "Tech"],
     ...over,
   };
 }
@@ -75,7 +81,7 @@ describe("ProfileEditor", () => {
     await waitFor(() =>
       expect((screen.getByPlaceholderText("Your name") as HTMLInputElement).value).toBe("Jane Doe"),
     );
-    expect((screen.getByPlaceholderText(/Beauty & lifestyle/) as HTMLInputElement).value).toBe(
+    expect((screen.getByPlaceholderText(/Beauty and lifestyle/) as HTMLInputElement).value).toBe(
       "Beauty UGC",
     );
     expect(screen.getByText(/Live preview/)).toBeTruthy();
@@ -83,9 +89,17 @@ describe("ProfileEditor", () => {
     expect(screen.getByText("UGC Deal views")).toBeTruthy();
     expect(screen.getByText("Followers")).toBeTruthy();
     expect(screen.getByText("Engagement")).toBeTruthy();
-    expect(screen.getByText("/portfolio/jane")).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.getByRole("link", { name: "View Portfolio" })).toBeTruthy(),
+    );
+    expect(screen.getByText(/\/portfolio\/jane/)).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Copy$/ })).toBeTruthy();
-    // The opt-out toggle renders (shown-by-default copy + the Hide toggle).
+    expect(screen.getByText("Niches")).toBeTruthy();
+    expect(screen.getByText("Public contact email")).toBeTruthy();
+    expect((screen.getByPlaceholderText("you@brandmail.com") as HTMLInputElement).value).toBe(
+      "jane@public.example",
+    );
+    expect(screen.queryByText(/View your public portfolio/)).toBeNull();
     expect(screen.getByText("Hide me from the marketplace")).toBeTruthy();
     expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("false");
   });
@@ -109,6 +123,7 @@ describe("ProfileEditor", () => {
             bio: null,
             tagline: null,
             niches: [],
+            publicEmail: null,
             curation: { featuredPostIds: [], featuredAccountIds: [], featuredBrandIds: [] },
           },
         }),
@@ -118,10 +133,13 @@ describe("ProfileEditor", () => {
     await waitFor(() =>
       expect(screen.getByText("Hide me from the marketplace")).toBeTruthy(),
     );
-    // Name/headline/bio always show; niches/tags stay portfolio-only.
     expect(screen.getByPlaceholderText("Your name")).toBeTruthy();
+    expect(screen.getByText("Niches")).toBeTruthy();
     expect(screen.queryByPlaceholderText("beauty, skincare, lifestyle")).toBeNull();
-    expect(screen.getByText("/portfolio/jane")).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.getByRole("link", { name: "View Portfolio" })).toBeTruthy(),
+    );
+    expect(screen.getByText(/\/portfolio\/jane/)).toBeTruthy();
     expect(screen.getByText(/Live preview/)).toBeTruthy();
   });
 
@@ -135,11 +153,10 @@ describe("ProfileEditor", () => {
       expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("true"),
     );
     expect(screen.getByText(/You're hidden/)).toBeTruthy();
-    // The "View your public portfolio" link is hidden while opted out.
     expect(screen.queryByText(/View your public portfolio/)).toBeNull();
   });
 
-  it("PUTs the edited payload, splitting comma lists, preserving curation, sending hidden", async () => {
+  it("PUTs the edited payload, niches chips, public email, preserving curation, sending hidden", async () => {
     const fetchMock = mockFetch(editorData());
     vi.stubGlobal("fetch", fetchMock);
     render(<ProfileEditor />);
@@ -147,8 +164,13 @@ describe("ProfileEditor", () => {
       expect((screen.getByPlaceholderText("Your name") as HTMLInputElement).value).toBe("Jane Doe"),
     );
 
-    fireEvent.change(screen.getByPlaceholderText("beauty, skincare, lifestyle"), {
-      target: { value: "beauty, fitness" },
+    fireEvent.click(screen.getByRole("button", { name: "Remove skincare" }));
+    fireEvent.change(screen.getByPlaceholderText("Type a niche and press Enter"), {
+      target: { value: "fitness" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Add$/ }));
+    fireEvent.change(screen.getByPlaceholderText("you@brandmail.com"), {
+      target: { value: "work@jane.example" },
     });
     fireEvent.click(screen.getByRole("button", { name: /Save portfolio/ }));
 
@@ -159,6 +181,7 @@ describe("ProfileEditor", () => {
     const putCall = fetchMock.mock.calls.find((c) => c[1]?.method === "PUT")!;
     const body = JSON.parse((putCall[1] as RequestInit).body as string);
     expect(body.niches).toEqual(["beauty", "fitness"]);
+    expect(body.publicEmail).toBe("work@jane.example");
     expect(body.displayName).toBe("Jane Doe");
     expect(body.hidden).toBe(false);
     expect(body.curation).toEqual({ featuredPostIds: ["p1"], featuredAccountIds: [], featuredBrandIds: [] });
