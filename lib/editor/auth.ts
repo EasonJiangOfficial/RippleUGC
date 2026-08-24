@@ -47,6 +47,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { resolveEffectiveSession } from "@/lib/admin/effective-user";
+import { resolveActingUserId } from "@/lib/community/acting-user";
 import {
   EDITOR_STAFF_ROLES,
   HEAD_EDITOR_TEAM_ROLE,
@@ -181,10 +182,35 @@ export async function requireEditor(
   const { session } = await resolveEffectiveSession(realSession);
 
   const user = session.user as { id?: string };
-  const userId = user.id;
-  if (!userId) {
+  const sessionUserId = user.id;
+  if (!sessionUserId) {
     return editorError(401, "Unauthorized");
   }
+
+  // ── Read-only "View as" (rc_impersonate): act as the PREVIEWED MEMBER ──────
+  // A leader previewing one of their own members sees that member's editing
+  // workspace — the gap Jomar reported ("cant see editor side for student",
+  // 2026-08-23). Resolved by swapping the acting id and FENCING every seat to
+  // the ONE org the preview is bound to (`acting.scopeOrgId`, === the org the
+  // live session proved it controls). The fence lands on the seat query below,
+  // so `brandIds`, `headEditorBrandIds` and the per-seat student union all
+  // inherit it — there is no second place to forget it.
+  //
+  // Strictly NARROWER than the member's own session, never wider: their seats
+  // in any OTHER org are dropped, a member with no editor seat in the bound org
+  // still 403s, and the middleware non-GET wall keeps the surface read-only.
+  // It never gives the LEADER an editor identity — `userId` becomes the
+  // member's, so every downstream `editorUserId` scope is the member's.
+  //
+  // Distinct from the rc_preview_role branch below: that previews one of the
+  // owner's own SEATS; this previews a member the leader is already viewing as.
+  const acting = await resolveActingUserId(sessionUserId);
+  const viewingAsMember =
+    acting.impersonating && acting.scopeOrgId !== null
+      ? { userId: acting.actingUserId as string, orgId: acting.scopeOrgId as string }
+      : null;
+  const userId = viewingAsMember?.userId ?? sessionUserId;
+  const seatOrgFence = viewingAsMember?.orgId ?? null;
 
   // ── "Preview as a team-member role": the owner sees THIS seat's workspace ──
   // An org owner who started a preview of an EDITOR/HEAD_EDITOR seat acts as
@@ -199,7 +225,11 @@ export async function requireEditor(
   // see only org A's work, so `brandIds` is exactly `[preview.orgId]` and the
   // assignment query keeps the same per-seat DOUBLE scope against that one org.
   // Widening this to the target's other seats is a cross-tenant leak.
-  const preview = await resolveLivePreviewRole(userId, EDITOR_STAFF_ROLES);
+  // Keyed on the SESSION user: rc_preview_role is the owner's own preview of
+  // one of their seats and is unrelated to whom they are viewing as.
+  const preview = viewingAsMember
+    ? null
+    : await resolveLivePreviewRole(sessionUserId, EDITOR_STAFF_ROLES);
   if (preview) {
     const previewSeatOrg = await prisma.user
       .findUnique({
@@ -239,7 +269,13 @@ export async function requireEditor(
   // primary-org pick and the multi-seat student union below.
   const seats = await prisma.brandTeamMember
     .findMany({
-      where: { userId, role: { in: [...EDITOR_STAFF_ROLES] } },
+      where: {
+        userId,
+        role: { in: [...EDITOR_STAFF_ROLES] },
+        // CROSS-ORG BOUNDARY for a "View as" preview. Null otherwise, so a
+        // real editor's own multi-seat resolution is byte-identical.
+        ...(seatOrgFence ? { brandId: seatOrgFence } : {}),
+      },
       orderBy: [{ invitedAt: "asc" }, { id: "asc" }],
       select: {
         brandId: true,

@@ -47,6 +47,7 @@ import {
   VerifyingAccessScreen,
 } from "@/components/access/ImpersonationGuardStates";
 import { useAdminImpersonationStatus } from "@/lib/admin/use-admin-impersonation";
+import { useImpersonationStatus } from "@/lib/community/use-impersonation";
 import {
   usePreviewRoleStatus,
   isPreviewingRole,
@@ -57,6 +58,7 @@ import {
   type WorkspaceAssigneeNavConfig,
 } from "@/components/layout/WorkspaceShell";
 import {
+  HEAD_EDITOR_TEAM_ROLE,
   sessionIsEditor,
   sessionIsHeadEditor,
   type EditorSessionUser,
@@ -84,7 +86,7 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
     useAdminImpersonationStatus();
   const user = session?.user as EditorSessionUser | undefined;
   const isEditor = sessionIsEditor(user);
-  const isHeadEditor = sessionIsHeadEditor(user);
+  const sessionHeadEditor = sessionIsHeadEditor(user);
   const confirmedImpersonating = adminActAs === "impersonating";
   // An org owner previewing one of their EDITOR/HEAD_EDITOR seats carries no
   // editor JWT claim and is not an admin acting-as, so without this they were
@@ -94,6 +96,23 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
   const previewRole = usePreviewRoleStatus();
   const previewingEditorSeat = isPreviewingRole(previewRole, EDITOR_STAFF_ROLES);
   const previewUndecided = previewRole.status === "loading";
+  // Read-only "View as": a leader viewing one of their own members who holds an
+  // editor seat IN THE BOUND ORG (owner, 2026-08-23 — "he cant see editor side
+  // for student"). Same three-valued discipline as the two checks above: admit
+  // only on a CONFIRMED seat, never bounce while the status fetch is loading.
+  // The server still decides — requireEditor() 403s a member with no seat in
+  // that org, and the non-GET wall keeps the whole workspace read-only.
+  const viewAs = useImpersonationStatus();
+  const viewingAsEditorMember =
+    viewAs.impersonating && viewAs.editorRole !== null;
+  const viewAsUndecided = viewAs.loading;
+  // The label + the Assignments row follow the identity actually being served.
+  // While viewing as a member, that is the MEMBER's seat role, not the leader's
+  // (the leader carries no editor claim at all), so a head editor's workspace
+  // shows as a head editor's. requireHeadEditor() re-checks it server-side.
+  const isHeadEditor =
+    sessionHeadEditor ||
+    (viewAs.impersonating && viewAs.editorRole === HEAD_EDITOR_TEAM_ROLE);
   const navItems = useMemo(
     () => [
       ...EDITOR_NAV,
@@ -161,6 +180,7 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
     // A confirmed seat preview is access. An undecided one is UNKNOWN — same
     // rule as the act-as check below: never bounce on an unresolved answer.
     if (previewingEditorSeat || previewUndecided) return;
+    if (viewingAsEditorMember || viewAsUndecided) return;
 
     // Redirect ONLY on a CONFIRMED not-impersonating result. "loading" and
     // terminal "error" leave the act-as state UNKNOWN — bouncing there is the
@@ -175,12 +195,17 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
     adminActAs,
     previewingEditorSeat,
     previewUndecided,
+    viewingAsEditorMember,
+    viewAsUndecided,
   ]);
 
   // Access confirmed — render the workspace.
   if (
     status === "authenticated" &&
-    (isEditor || confirmedImpersonating || previewingEditorSeat)
+    (isEditor ||
+      confirmedImpersonating ||
+      previewingEditorSeat ||
+      viewingAsEditorMember)
   ) {
     return (
       <WorkspaceShell
@@ -211,6 +236,8 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
     !isEditor &&
     !previewingEditorSeat &&
     !previewUndecided &&
+    !viewingAsEditorMember &&
+    !viewAsUndecided &&
     adminActAs === "error"
   ) {
     return <AccessCheckFailedCard onRetry={retryAdminActAs} />;

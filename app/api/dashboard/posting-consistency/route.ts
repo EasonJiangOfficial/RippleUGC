@@ -44,7 +44,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveActingUserId } from "@/lib/community";
-import { scopeControlledCampaignIds } from "@/lib/community/session-scope";
+import { scopeRowAdmission } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 
 const WINDOW_DAYS = 365;
@@ -207,23 +207,21 @@ export async function GET(
 
   // Impersonation scope (TENANT-BOUND): under "View as" the heatmap must count
   // ONLY posts whose CAMPAIGN is owned by the bound org (`scopeOrgId`) — a leader
-  // viewing member M must never see M's other-brand posting cadence. Posts on a
-  // campaignless account are dropped (fail-closed). No-op / byte-identical when
-  // not impersonating.
-  const scopedCampaignIds = impersonating
-    ? await scopeControlledCampaignIds(
+  // viewing member M must never see M's other-brand posting cadence.
+  //
+  // Posts on a campaignless account follow the SHARED rule
+  // (`scopeRowAdmission`): admitted under a COMMUNITY scope, denied under a
+  // BRAND one. Dropping them outright is why the impersonated heatmap counted
+  // 121 posts and a 17-day best streak where the creator's own showed 253 and 23
+  // (owner, 2026-08-24). No-op / byte-identical when not impersonating.
+  const admission = impersonating
+    ? await scopeRowAdmission(
         scopeOrgId!,
-        rows
-          .map((r) => r.connectedAccount.campaignId)
-          .filter((c): c is string => c !== null),
+        rows.map((r) => r.connectedAccount.campaignId),
       )
     : null;
-  const scopedRows = scopedCampaignIds
-    ? rows.filter(
-        (r) =>
-          r.connectedAccount.campaignId !== null &&
-          scopedCampaignIds.has(r.connectedAccount.campaignId),
-      )
+  const scopedRows = admission
+    ? rows.filter((r) => admission.admits(r.connectedAccount.campaignId))
     : rows;
 
   const response = buildConsistencyResponse(

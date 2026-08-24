@@ -208,6 +208,20 @@ export async function GET(_req: NextRequest) {
   // materialized account-id snapshot (a check/use race). Null off-impersonation.
   let accountCampaignWhere: Prisma.ConnectedAccountWhereInput | null = null;
   let admitPersonal = false;
+  /**
+   * How many of the acting user's campaigns this View-as session is NOT allowed
+   * to see — i.e. campaigns owned by ANOTHER organisation, the single exclusion
+   * the owner permits ("org when impersonating should see everything thats the
+   * same except for other communities for brand sponsored campaigns",
+   * 2026-08-24).
+   *
+   * DISCLOSED, never silently subtracted. An "Earnings $850" tile that quietly
+   * means "$850 of a real $7,805, the rest belongs to campaigns you may not
+   * see" is a lie by omission, and it is the number a human reads before
+   * approving a payout. The client renders this as "N campaigns hidden".
+   * Always 0 for a normal self-session, which sees all of its own campaigns.
+   */
+  let hiddenCampaignCount = 0;
   if (impersonating) {
     const allCampaigns = await prisma.campaign.findMany({
       where: { userId: userId! },
@@ -215,6 +229,8 @@ export async function GET(_req: NextRequest) {
     });
     const owned = await filterSessionControlledCampaigns(scopeOrgId!, allCampaigns);
     scopedCampaignIdSet = new Set(owned.map((c) => c.id));
+    // Both sets are already in hand — the disclosure costs no extra query.
+    hiddenCampaignCount = allCampaigns.length - owned.length;
     // Owned standalone-master ids the acting user references — derivable straight
     // from `owned` (a brandId-null owned campaign is admissible ONLY because its
     // master is owned by scopeOrgId), so no extra query. Feeds the relation
@@ -742,6 +758,9 @@ export async function GET(_req: NextRequest) {
     totalComments: platformPostStats._sum.commentCount ?? 0,
     platformPostCount: uniqueVideoCount, // unique videos, not per-platform duplicates
     totalEarnings,
+    // Number of the creator's campaigns withheld from every figure above
+    // because another organisation owns them. 0 for a normal self-session.
+    hiddenCampaignCount,
     // Video pay is `totalEarnings`; this is the retainer owed PER PAY CYCLE,
     // summed across the creator's retainer campaigns. 0 = no retainer lane.
     retainerPerCycle,
