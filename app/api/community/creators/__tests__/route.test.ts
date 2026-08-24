@@ -341,6 +341,40 @@ describe("GET /api/community/creators · card fields", () => {
     expect(caCall.where.disconnectedAt).toBeNull();
   });
 
+  it("collapses two live rows for the same platform + handle into one chip", async () => {
+    mockPrisma.connectedAccount.findMany.mockResolvedValue([
+      {
+        id: "outstand",
+        userId: "creator-a",
+        platform: "INSTAGRAM",
+        username: "quadtradewayz",
+        platformUserId: "out-1",
+        provider: "OUTSTAND",
+        tokenExpiresAt: null,
+        needsReauthAt: null,
+      },
+      {
+        id: "pfm",
+        userId: "creator-a",
+        platform: "INSTAGRAM",
+        username: "quadtradewayz",
+        platformUserId: "pfm-1",
+        provider: "POST_FOR_ME",
+        tokenExpiresAt: null,
+        needsReauthAt: null,
+      },
+    ]);
+    const res = await GET();
+    const body = await res.json();
+    const alice = body.creators.find((c: any) => c.creatorId === "creator-a");
+    expect(alice.accounts).toHaveLength(1);
+    expect(alice.connectedAccountCount).toBe(1);
+    expect(alice.accounts[0]).toMatchObject({
+      platform: "INSTAGRAM",
+      username: "quadtradewayz",
+    });
+  });
+
   it("threads the membership's org-assigned status into the card row", async () => {
     portfolioRows = [
       {

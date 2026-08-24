@@ -45,7 +45,7 @@ test.describe('Mobile Responsiveness', () => {
     // The standalone "Manual Upload" block is gone — the post form is the
     // planner slideout now. See e2e/helpers.ts#openPlannerSlideout.
     if (!(await openPlannerSlideout(page))) {
-      test.skip();
+      test.skip(true, "Planner has no rows for this user — not a selector bug");
       return;
     }
 

@@ -160,13 +160,22 @@ export const AppLayout = ({
       status === "authenticated" &&
       !isPublicPage &&
       !isOnboarding &&
-      !isCommunityMemberView
+      !isCommunityMemberView &&
+      !isEditor &&
+      !isVaWorkspace
     ) {
       // isCommunityMemberView (/community-view/[communityId]) is exempt: a
       // creator who joined a community via its invite link/code must be able
       // to browse it (leaderboard/courses/roadmap, no money/posting) even if
       // onboardingCompleted hasn't flipped yet — the invite is useless if it
       // just bounces them into a forced setup flow instead.
+      //
+      // isEditor / isVaWorkspace are exempt for the same class of reason: those
+      // are shell-less staff seats. The BRAND-role bounce below sends the
+      // viewer to /onboarding/brand, which is the ORG OWNER's driver.js tour.
+      // A seat holder cannot finish it, so ejecting them there walls them out
+      // of the only workspace they have. Classifiers already live in
+      // lib/route-classification.ts — do not invent a third predicate.
       //
       // Creator model (2026-07-28): do NOT force the first-campaign wizard.
       // New creators auto-complete the legacy `onboardingCompleted` flag and
@@ -253,6 +262,8 @@ export const AppLayout = ({
     isPublicPage,
     isOnboarding,
     isCommunityMemberView,
+    isEditor,
+    isVaWorkspace,
     router,
     pathname,
     session,

@@ -35,7 +35,7 @@ test.describe('Post Scheduling', () => {
     ).toBeVisible({ timeout: 10_000 });
 
     if (!(await openPlannerSlideout(page))) {
-      test.skip();
+      test.skip(true, "Planner has no rows for this user — not a selector bug");
       return;
     }
 
@@ -57,7 +57,7 @@ test.describe('Post Scheduling', () => {
 
   test('description character counter shows correct count', async ({ page }) => {
     if (!(await openPlannerSlideout(page))) {
-      test.skip();
+      test.skip(true, "Planner has no rows for this user — not a selector bug");
       return;
     }
 
@@ -70,7 +70,7 @@ test.describe('Post Scheduling', () => {
 
   test('hashtag counter tracks hashtag count', async ({ page }) => {
     if (!(await openPlannerSlideout(page))) {
-      test.skip();
+      test.skip(true, "Planner has no rows for this user — not a selector bug");
       return;
     }
 
@@ -83,7 +83,7 @@ test.describe('Post Scheduling', () => {
 
   test('quick schedule presets are visible', async ({ page }) => {
     if (!(await openPlannerSlideout(page))) {
-      test.skip();
+      test.skip(true, "Planner has no rows for this user — not a selector bug");
       return;
     }
 
@@ -138,7 +138,7 @@ test.describe('Post Scheduling', () => {
 
   test('upload mode toggles between File and Drive', async ({ page }) => {
     if (!(await openPlannerSlideout(page))) {
-      test.skip();
+      test.skip(true, "Planner has no rows for this user — not a selector bug");
       return;
     }
 

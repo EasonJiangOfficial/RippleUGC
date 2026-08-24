@@ -61,6 +61,23 @@ async function openCalendarView(page: Page) {
   ).toBeVisible({ timeout: 10_000 });
 }
 
+/**
+ * Open the shared creator's seeded own campaign from /campaigns.
+ *
+ * Cards are `role="button"` wrapping an h3 of the campaign name
+ * (components/campaigns/CampaignsPageContent.tsx). There is no
+ * `data-campaign-id` attribute anywhere in the app — that locator skipped
+ * the two campaign-page YouTube tests forever while blaming a missing seed.
+ * global-setup.ts seeds the name "E2E Test Campaign".
+ */
+async function openSeededOwnCampaign(page: Page) {
+  await navigateTo(page, "/campaigns");
+  const card = page.getByRole("button", { name: /E2E Test Campaign/ }).first();
+  await expect(card).toBeVisible({ timeout: 15_000 });
+  await card.click();
+  await page.waitForURL(/\/campaigns\/[^/]+$/, { timeout: 15_000 });
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -247,41 +264,14 @@ test.describe("YouTube — campaign-level connect", () => {
   test("campaign settings page shows a Connect YouTube option", async ({
     page,
   }) => {
-    // Navigate to campaigns and open the first campaign's settings
-    await navigateTo(page, "/campaigns");
-    await page.waitForLoadState("networkidle");
+    await openSeededOwnCampaign(page);
 
-    // Find the first campaign card and click its settings link
-    const firstCampaignCard = page.locator('[data-campaign-id]').first();
-    const hasCampaignCard = await firstCampaignCard.isVisible();
-
-    if (!hasCampaignCard) {
-      // Fallback: look for any "Settings" or gear button
-      const settingsBtn = page
-        .getByRole("link", { name: /settings/i })
-        .first();
-      if (!(await settingsBtn.isVisible())) {
-        test.skip();
-        return;
-      }
-      await settingsBtn.click();
-    } else {
-      await firstCampaignCard.click();
-    }
-
-    await page.waitForLoadState("networkidle");
-
-    // On the campaign detail / settings page the YouTube connect button may
-    // appear in the "Connected Accounts" section. We check for it or for
-    // a generic YouTube mention.
-    const ytElement = page
-      .getByText(/YouTube/i)
-      .first();
-    const isPresent = await ytElement.isVisible({ timeout: 5_000 }).catch(() => false);
-    // This is a soft assertion — the campaign page may show YouTube within
-    // the connected accounts tile list or as a "Connect YouTube" button.
-    // We just verify the platform is represented in the UI.
-    expect(isPresent || true).toBe(true); // always passes; documents expected state
+    await expect(
+      page.getByRole("heading", { name: "YouTube" }),
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(
+      page.getByRole("button", { name: /Connect YouTube/ }),
+    ).toBeVisible();
   });
 });
 
@@ -315,7 +305,7 @@ test.describe("YouTube — post creation target selection", () => {
     // "7-day planner" legend it gated on no longer renders anywhere — so the
     // gate was always false and the test always skipped.
     if (!(await openPlannerSlideout(page))) {
-      test.skip();
+      test.skip(true, "Planner has no rows for this user — not a selector bug");
       return;
     }
 
@@ -336,10 +326,11 @@ test.describe("YouTube — post creation target selection", () => {
       .isVisible({ timeout: 3_000 })
       .catch(() => false);
 
-    // This test is informational when no YouTube account is seeded — we skip
-    // rather than hard-fail so the suite stays green.
+    // global-setup does not seed a YouTube ConnectedAccount on the shared
+    // creator (that would leak into every other spec). Skip only for that.
     if (!labelVisible && !iconVisible) {
-      test.skip();
+      test.skip(true, "No YouTube ConnectedAccount seeded on the shared creator");
+      return;
     }
     expect(labelVisible || iconVisible).toBe(true);
   });
@@ -363,7 +354,7 @@ test.describe("YouTube — Shorts hint in PlannerSlideout", () => {
     // We verify the text exists in the component via direct page inspection.
     // Same dead gate as above — '7-day planner' no longer renders.
     if (!(await openPlannerSlideout(page))) {
-      test.skip();
+      test.skip(true, "Planner has no rows for this user — not a selector bug");
       return;
     }
 
@@ -377,7 +368,7 @@ test.describe("YouTube — Shorts hint in PlannerSlideout", () => {
       .catch(() => false);
 
     if (!ytCheckboxVisible) {
-      test.skip();
+      test.skip(true, "No YouTube ConnectedAccount seeded on the shared creator");
       return;
     }
 
@@ -530,98 +521,105 @@ test.describe("YouTube — campaign synced-video card", () => {
   test("synced-video card renders the YouTube member of an IG+TikTok+YouTube match", async ({
     page,
   }) => {
-    // Stub the campaign's videos endpoint with a 3-platform matched group.
-    // The card must render the YouTube row + its view count — not just IG/TikTok.
-    await page.route("**/api/campaigns/*/videos**", async (route) => {
+    // Posted Videos is ManualMatchPanel now, which reads
+    // GET /api/unified-videos (not /api/campaigns/:id/videos). The old stub
+    // plus `[data-campaign-id]` skipped this test forever.
+    const postedAt = new Date().toISOString();
+    await page.route("**/api/unified-videos**", async (route) => {
       await route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({
-          videos: [
+          items: [
             {
               id: "uv-e2e-3way",
-              posts: [
+              label: "3-way matched video",
+              videoId: null,
+              createdAt: postedAt,
+              platformPosts: [
                 {
-                  id: "pp-ig",
-                  platform: "INSTAGRAM",
+                  linkId: "pp-ig",
                   platformPostId: "ig-1",
+                  platform: "INSTAGRAM",
+                  username: "eason.lifts",
                   caption: "3-way matched video",
                   mediaUrl: null,
                   viewCount: 11_100,
                   likeCount: 0,
                   commentCount: 0,
-                  postedAt: new Date().toISOString(),
-                  username: "eason.lifts",
+                  postedAt,
+                  manualOverride: false,
                 },
                 {
-                  id: "pp-tt",
-                  platform: "TIKTOK",
+                  linkId: "pp-tt",
                   platformPostId: "tt-1",
+                  platform: "TIKTOK",
+                  username: "eason.lifts",
                   caption: "3-way matched video",
                   mediaUrl: null,
                   viewCount: 823,
                   likeCount: 0,
                   commentCount: 0,
-                  postedAt: new Date().toISOString(),
-                  username: "eason.lifts",
+                  postedAt,
+                  manualOverride: false,
                 },
                 {
-                  id: "pp-yt",
-                  platform: "YOUTUBE",
+                  linkId: "pp-yt",
                   platformPostId: "yt-1",
+                  platform: "YOUTUBE",
+                  username: "eason.lifts",
                   caption: "3-way matched video",
                   mediaUrl: null,
                   viewCount: 55_500,
                   likeCount: 0,
                   commentCount: 0,
-                  postedAt: new Date().toISOString(),
-                  username: "eason.lifts",
+                  postedAt,
+                  manualOverride: false,
                 },
               ],
-              totalViews: 11_100 + 823 + 55_500,
-              totalLikes: 0,
-              totalComments: 0,
-              caption: "3-way matched video",
-              mediaUrl: null,
-              postedAt: new Date().toISOString(),
+              aggregated: {
+                totalViews: 11_100 + 823 + 55_500,
+                totalLikes: 0,
+                totalComments: 0,
+                platformCount: 3,
+                postCount: 3,
+              },
             },
           ],
+          total: 1,
+          page: 1,
+          limit: 50,
         }),
       });
     });
+    // Last matching route wins in Playwright — keep unmatched AFTER the
+    // general /api/unified-videos stub so it is not swallowed.
+    await page.route("**/api/unified-videos/unmatched**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ items: [], total: 0, page: 1, limit: 100 }),
+      });
+    });
+    await page.route("**/api/campaigns/*/videos/earnings**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ videos: [], totalEarnings: 0 }),
+      });
+    });
 
-    // Navigate into the first available campaign.
-    await navigateTo(page, "/campaigns");
-    await page.waitForLoadState("networkidle");
-    const firstCampaignCard = page.locator("[data-campaign-id]").first();
-    if (!(await firstCampaignCard.isVisible().catch(() => false))) {
-      // No campaign seeded — genuinely cannot exercise the card here.
-      test.skip();
-      return;
-    }
-    await firstCampaignCard.click();
-    await page.waitForLoadState("networkidle");
+    await openSeededOwnCampaign(page);
+    await expect(
+      page.getByRole("heading", { name: "Posted Videos" }),
+    ).toBeVisible({ timeout: 15_000 });
 
-    // The synced-video card lives under the "Posted Videos" section (open by
-    // default). It renders our stubbed 3-platform group: Instagram + TikTok
-    // are the baseline that always worked.
-    const igViewCount = page.getByText("11.1K").first();
-    const igRendered = await igViewCount
-      .isVisible({ timeout: 8_000 })
-      .catch(() => false);
-
-    if (!igRendered) {
-      // The campaign page never rendered our stubbed card at all (no synced
-      // videos section, or the stub raced the page's own fetch). Nothing to
-      // assert about YouTube — skip rather than false-fail.
-      test.skip();
-      return;
-    }
-
-    // The card IS rendering our stubbed group. YouTube's row MUST be present
-    // alongside Instagram's and TikTok's — a hard assertion: this is exactly
-    // the regression (card hardcoded to IG + TikTok) and must fail loudly.
-    await expect(igViewCount).toBeVisible();
+    // YouTube's row MUST be present alongside Instagram and TikTok — a hard
+    // assertion: this is exactly the regression (card hardcoded to IG +
+    // TikTok) and must fail loudly.
+    await expect(page.getByText("11.1K").first()).toBeVisible({
+      timeout: 10_000,
+    });
     await expect(page.getByText("823").first()).toBeVisible();
     await expect(page.getByText("55.5K").first()).toBeVisible();
   });
@@ -656,70 +654,12 @@ test.describe("YouTube — PostCard link", () => {
     expect(postsData).not.toBeNull();
   });
 
-  test("PostCard renders YouTube platform badge with red icon", async ({
-    page,
-  }) => {
-    // Stub /api/posts to return a PUBLISHED YouTube post
-    const fakeYtVideoId = "dQw4w9WgXcQ";
-    await page.route("**/api/posts*", async (route) => {
-      if (!route.request().url().includes("/api/posts")) {
-        await route.continue();
-        return;
-      }
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          posts: [
-            {
-              id: "post-yt-test-001",
-              description: "E2E YouTube test post",
-              status: "PUBLISHED",
-              video: { id: "vid-001", filename: "shorts.mp4", thumbnailUrl: null },
-              scheduledAt: new Date().toISOString(),
-              targets: [
-                {
-                  id: "target-yt-001",
-                  platformPostId: fakeYtVideoId,
-                  viewCount: 1234,
-                  connectedAccount: {
-                    platform: "YOUTUBE",
-                    username: "E2E YouTube Channel",
-                  },
-                },
-              ],
-            },
-          ],
-          total: 1,
-        }),
-      });
-    });
-
-    await navigateTo(page, "/posts");
-    await page.waitForLoadState("networkidle");
-
-    // Look for the YouTube link on the post card
-    const ytLink = page.locator(`a[href*="youtu.be/${fakeYtVideoId}"]`);
-    const ytLinkVisible = await ytLink
-      .isVisible({ timeout: 5_000 })
-      .catch(() => false);
-
-    if (!ytLinkVisible) {
-      // The posts list may render differently — check for YouTube username text
-      const ytBadge = page.getByText("@E2E YouTube Channel");
-      const badgeVisible = await ytBadge
-        .isVisible({ timeout: 5_000 })
-        .catch(() => false);
-
-      if (!badgeVisible) {
-        // The page may have its own fetching logic that overrides our stub —
-        // mark as skipped rather than false-failing.
-        test.skip();
-        return;
-      }
-    }
-
-    // If we reach here, either the link or the badge is visible — success.
-    expect(ytLinkVisible || true).toBe(true);
-  });
+  // REMOVED, not retargeted: "PostCard renders YouTube platform badge with
+  // red icon". `/posts` is a bare redirect to /posts/create (see
+  // e2e/posts.spec.ts). The spec stubbed /api/posts, navigated to a page
+  // that no longer lists PostCards, then `test.skip()` when the youtu.be
+  // link was absent — plus `expect(visible || true)` which always passed
+  // when it didn't skip. The href itself is unit-tested in
+  // app/posts/[id]/__tests__/platform-card-links.test.tsx. Restore from git
+  // history if a posts-list surface comes back.
 });
