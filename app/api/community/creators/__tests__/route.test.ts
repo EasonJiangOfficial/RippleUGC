@@ -283,7 +283,7 @@ describe("GET /api/community/creators · card fields", () => {
     const alice = body.creators.find((c: any) => c.creatorId === "creator-a");
     const bob = body.creators.find((c: any) => c.creatorId === "creator-b");
     // Non-hidden creator with a slug → canonical relative URL.
-    expect(alice.portfolioUrl).toBe("/creators/alice");
+    expect(alice.portfolioUrl).toBe("/portfolio/alice");
     // Hidden creator (has a slug) → link gated to null.
     expect(bob.portfolioUrl).toBeNull();
   });
@@ -306,7 +306,7 @@ describe("GET /api/community/creators · card fields", () => {
     const body = await res.json();
     const alice = body.creators.find((c: any) => c.creatorId === "creator-a");
     // The javascript: URL is NEVER emitted; falls back to the safe canonical URL.
-    expect(alice.portfolioUrl).toBe("/creators/alice");
+    expect(alice.portfolioUrl).toBe("/portfolio/alice");
     expect(JSON.stringify(body)).not.toContain("javascript:");
   });
 

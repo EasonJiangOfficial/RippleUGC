@@ -79,7 +79,9 @@ describe("ProfileEditor", () => {
     );
     expect(screen.getByText(/Live preview/)).toBeTruthy();
     expect(screen.getByText("Total views")).toBeTruthy();
+    expect(screen.getByText("Campaign views")).toBeTruthy();
     expect(screen.getByText("Followers")).toBeTruthy();
+    expect(screen.getByText("Engagement")).toBeTruthy();
     expect(screen.getByText("/portfolio/jane")).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Copy$/ })).toBeTruthy();
     // The opt-out toggle renders (shown-by-default copy + the Hide toggle).

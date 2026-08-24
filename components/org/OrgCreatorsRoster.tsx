@@ -26,7 +26,7 @@
  *   - the identity subline (@handle, else the email the brand lens carries);
  *   - videos / views / avg-views-per-video;
  *   - Total Paid and CPM behind {@link OrgCreatorsRosterProps.showEarnings};
- *   - the "View profile" marketplace action, View as, and Remove;
+ *   - the "View portfolio" marketplace action, View as, and Remove;
  *   - sorting on every dimension the table's headers offered, through the
  *     shared sort contract (lib/org/creator-sort.ts) — the money dimensions
  *     included, and only when `showEarnings` is on.

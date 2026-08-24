@@ -265,10 +265,17 @@ export function ProfileEditor() {
             This is what brands see.
           </p>
           <div className="flex flex-wrap gap-6 pt-1">
-            <PreviewStat label="Total views" value={preview.totalViews} />
-            <PreviewStat label="Videos" value={preview.videoCount} />
-            <PreviewStat label="Followers" value={preview.followers} />
-            <PreviewStat label="Featured works" value={preview.topVideos.length} />
+            <PreviewStat label="Total views" value={fmtCompact(preview.totalViews)} />
+            <PreviewStat
+              label="Campaign views"
+              value={fmtCompact(preview.campaignViews)}
+            />
+            <PreviewStat label="Videos" value={fmtCompact(preview.videoCount)} />
+            <PreviewStat label="Followers" value={fmtCompact(preview.followers)} />
+            <PreviewStat
+              label="Engagement"
+              value={formatEngagementRate(preview.engagementRate)}
+            />
           </div>
         </GlassCard>
       )}
@@ -306,11 +313,16 @@ function Field({
   );
 }
 
-function PreviewStat({ label, value }: { label: string; value: number }) {
+function formatEngagementRate(rate: number): string {
+  if (!Number.isFinite(rate) || rate <= 0) return "0%";
+  return `${(rate * 100).toFixed(1)}%`;
+}
+
+function PreviewStat({ label, value }: { label: string; value: string }) {
   return (
     <div>
       <div className="font-mono text-2xl tabular-nums text-themed">
-        {fmtCompact(value)}
+        {value}
       </div>
       <div className="text-xs uppercase tracking-wide text-themed/50">{label}</div>
     </div>

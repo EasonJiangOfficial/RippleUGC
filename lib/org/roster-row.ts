@@ -128,7 +128,7 @@ export const BRAND_ONLY_MONEY_FIELDS = ["totalPaid"] as const;
  * rows may hold `javascript:`/`data:` values; those are dropped (returned as
  * null), never emitted as a live href. Accepts:
  *   - a same-origin relative path (single leading "/", not protocol-relative
- *     "//" or a "/\" backslash trick), e.g. the canonical `/creators/<slug>`;
+ *     "//" or a "/\" backslash trick), e.g. the canonical `/portfolio/<slug>`;
  *   - an absolute http(s) URL.
  * Everything else -> null.
  *
