@@ -32,7 +32,10 @@ import { shouldScheduleWarmupAtCreation } from "@/lib/posts/warmup-gate";
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
 import { notifyApprovalRequest } from "@/lib/messaging";
-import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import {
+  isCreatorScopedCampaign,
+  plannableCampaignWhere,
+} from "@/lib/campaigns/creator-scope";
 import { syncReviewLinkForPostSafe } from "@/lib/review-link/auto-mint";
 import {
   buildReviewLinkSurface,
@@ -247,7 +250,7 @@ export async function POST(req: NextRequest) {
   } | null = null;
   if (campaignId) {
     postCampaign = await prisma.campaign.findFirst({
-      where: { id: campaignId, userId: userId!, archivedAt: null },
+      where: { id: campaignId, ...plannableCampaignWhere(userId!) },
       select: {
         id: true,
         // userId is loaded so the org-root guard below can compare it to
@@ -267,7 +270,7 @@ export async function POST(req: NextRequest) {
     // brandId (the org paying its own owner). Reject with the SAME 404 the
     // not-found/archived branch returns, so the org-root row is indistinguishable
     // from a non-existent one (no enumeration signal).
-    if (!postCampaign || isOrgRootBrandCampaign(postCampaign)) {
+    if (!postCampaign || !isCreatorScopedCampaign(postCampaign)) {
       return NextResponse.json(
         { error: "UGC Deal not found or is archived" },
         { status: 404 },
