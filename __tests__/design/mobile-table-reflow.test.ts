@@ -42,6 +42,13 @@ const REFLOW_BREAKPOINT = /\bsm:table\b/;
  * it is the one page whose primary context IS a phone.
  */
 const KNOWN_UNREFLOWED = [
+  // The ONLY non-product entry, and the justification the list header asks for:
+  // this is the design-language reference harness, and its 6-column table is a
+  // SPECIMEN of the planner's density, captioned in the page itself with "on a
+  // phone this table scrolls sideways inside its own frame; the page never
+  // does". Reflowing it would delete the thing on display. No user reaches
+  // app/review/harness/*; it exists for screenshots and design review.
+  "app/review/harness/design-language/DesignLanguageClient.tsx",
   "app/(dashboard)/referrals/page.tsx",
   "app/admin/components/AdminEditJobQueue.tsx",
   "app/admin/components/AdminReferralsTab.tsx",
