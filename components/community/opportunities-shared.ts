@@ -188,13 +188,6 @@ export function fmtDeadline(iso: string | null | undefined): string | null {
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 }
 
-/** The DateField value for a deadline (ISO or YYYY-MM-DD → YYYY-MM-DD). */
-export function toDateInputValue(iso: string | null | undefined): string {
-  if (!iso) return "";
-  // Both "2026-07-20" and "2026-07-20T00:00:00.000Z" slice to the same day.
-  return iso.slice(0, 10);
-}
-
 /** Leader-side slots label: server sends slots + applicationCount, not `full`. */
 export function leaderSlotsLabel(slots: number | null, applicationCount: number): string | null {
   if (slots == null) return null;

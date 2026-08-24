@@ -94,6 +94,7 @@ import {
   type ApiFailure,
 } from "@/lib/api/failure-reason";
 import { formatHandle } from "@/lib/platform-display";
+import { TimeField } from "@/components/ui/TimeField";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -1388,11 +1389,12 @@ export function DriveAutoPostSettings({
                                 className="w-16 bg-[var(--surface-secondary)] border border-themed rounded-lg px-2 py-1 text-sm text-themed text-center focus:outline-none disabled:opacity-40"
                               />
                               <span className="text-sm text-themed">hours, starting at</span>
-                              <input
-                                type="time"
+                              <TimeField
                                 value={scheduleStartTime}
-                                onChange={(e) => setScheduleStartTime(e.target.value)}
+                                onChange={setScheduleStartTime}
                                 disabled={scheduleMode !== "interval"}
+                                ariaLabel="Interval start time"
+                                size="sm"
                                 className="bg-[var(--surface-secondary)] border border-themed rounded-lg px-2 py-1 text-sm text-themed focus:outline-none disabled:opacity-40"
                               />
                             </div>
@@ -1415,10 +1417,11 @@ export function DriveAutoPostSettings({
                                 {customTimes.map((time, i) => (
                                   <div key={i} className="flex items-center gap-2">
                                     <span className="text-xs text-themed-dim w-14">Post {i + 1}:</span>
-                                    <input
-                                      type="time"
+                                    <TimeField
                                       value={time}
-                                      onChange={(e) => handleUpdateCustomTime(i, e.target.value)}
+                                      onChange={(v) => handleUpdateCustomTime(i, v)}
+                                      ariaLabel={`Post ${i + 1} time`}
+                                      size="sm"
                                       className="bg-[var(--surface-secondary)] border border-themed rounded-lg px-3 py-1.5 text-sm text-themed focus:outline-none"
                                     />
                                   </div>
