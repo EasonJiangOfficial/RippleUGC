@@ -528,12 +528,39 @@ export function CreatorSettingsSections() {
         </div>
       </Card>
 
-      {/* Password sits HERE, not after About you, and the order is measured
-          rather than aesthetic — see the note on the group above. As
-          Profile/About/Password/Email the columns came out 871 and 746, a
-          125px ragged bottom; as Profile/Password/About/Email they are 840
-          and 777, a 63px one. It also reads better: the two account-security
-          basics first, then the two things you publish or receive. */}
+      <EmailNotificationsCard
+        prefs={{
+          emailOnPostSuccess: profile?.emailOnPostSuccess ?? true,
+          emailOnPostFailure: profile?.emailOnPostFailure ?? true,
+          emailOnPostReminder: profile?.emailOnPostReminder ?? true,
+          emailOnPerformance: profile?.emailOnPerformance ?? true,
+        }}
+        savingPref={savingPref}
+        onToggle={handleToggleEmailPref}
+      />
+
+      {/* THE ORDER OF THIS GROUP IS MEASURED, NOT AESTHETIC, and it changed
+          again in the owner’s FOURTH report. A CSS column flow breaks only
+          BETWEEN cards, so the order decides where the break lands and
+          therefore how far apart the two columns end. At 1440, all four cards
+          at 536px wide (Profile 439, Password 385, About you 416, Email
+          notifications 345):
+
+            Profile/About/Password/Email .....  871 vs 746, 125px ragged
+            Profile/Password/About/Email .....  840 vs 777,  63px ragged  <- was
+            Profile/Email/Password/About .....  800 vs 817,  17px ragged  <- is
+
+          63px under Email notifications is the second card in the owner’s
+          report-4 screenshots. Putting the SHORT card second is what lets the
+          break land near the half; every other order leaves a big block that
+          must go wholly in one column or the other.
+
+          Reading order at 390 is the single-column document order, so it is
+          now Profile, Email notifications, Password, About you. No card
+          depends on the one before it, and the two you are most likely to
+          have come here to change (identity, then alerts) are still first;
+          About you is the least urgent and goes last. Re-run
+          e2e/visual/tools/settingsgap.mjs before reordering again. */}
       <PasswordSection />
 
       {/* ── About you (creator-written, shown on the community roster) ───── */}
@@ -617,16 +644,6 @@ export function CreatorSettingsSections() {
           finding new gaps. Each group below names the rule it applies. */}
 
 
-      <EmailNotificationsCard
-        prefs={{
-          emailOnPostSuccess: profile?.emailOnPostSuccess ?? true,
-          emailOnPostFailure: profile?.emailOnPostFailure ?? true,
-          emailOnPostReminder: profile?.emailOnPostReminder ?? true,
-          emailOnPerformance: profile?.emailOnPerformance ?? true,
-        }}
-        savingPref={savingPref}
-        onToggle={handleToggleEmailPref}
-      />
       </SettingsColumns>
 
       {/* ── My dashboard — rule 1, full width. Two toggle ROWS, i.e.
@@ -694,12 +711,6 @@ export function CreatorSettingsSections() {
         </div>
       </Card>
 
-      {/* ── Auto editing (owner 2026-08-18) — default ON; off removes the
-          clips hand-off from every composer and planner surface. ── */}
-      <AutoEditingCard
-        autoEditingEnabled={profile?.autoEditingEnabled ?? true}
-      />
-
       {/* ── Setup guide ─────────────────────────────────────── */}
       <Card className="p-4" data-tutorial="replay-tutorial">
         <SettingsCardHeader icon={RotateCcw} title="Setup Guide" />
@@ -732,6 +743,12 @@ export function CreatorSettingsSections() {
           </Button>
         </div>
       </Card>
+
+      {/* ── Auto editing (owner 2026-08-18) — default ON; off removes the
+          clips hand-off from every composer and planner surface. ── */}
+      <AutoEditingCard
+        autoEditingEnabled={profile?.autoEditingEnabled ?? true}
+      />
       </SettingsShareRow>
 
       {/* ── Plan & Billing ──────────────────────────────────── */}
