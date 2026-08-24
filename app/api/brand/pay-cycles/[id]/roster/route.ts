@@ -49,6 +49,7 @@ import {
 } from "@/lib/payout/rail-resolution";
 import { parseWiseEmail } from "@/lib/payout/wise-eligibility";
 import { decrypt } from "@/lib/encrypt";
+import { collapseLiveAccountCards } from "@/lib/accounts/collapse-live-cards";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -260,7 +261,19 @@ export async function GET(_req: NextRequest, { params }: Params) {
             campaign: { brandId: brandId! },
             disconnectedAt: null,
           },
-          select: { id: true, userId: true, platform: true, username: true },
+          select: {
+            id: true,
+            userId: true,
+            platform: true,
+            username: true,
+            // Credential fields so collapseLiveAccountCards can keep the
+            // usable row when Outstand + Post for Me share a handle. The
+            // chip `id` drives Refresh views, so the retired credential
+            // must not win.
+            provider: true,
+            tokenExpiresAt: true,
+            needsReauthAt: true,
+          },
           orderBy: { platform: "asc" },
         }),
     prisma.payCycleEntry.findMany({
@@ -306,13 +319,18 @@ export async function GET(_req: NextRequest, { params }: Params) {
         }),
   ]);
 
+  // Collapse duplicate live rows (same platform + handle) to the usable
+  // credential before painting chips. The surviving `id` is what the
+  // payments-page refresh loop posts.
+  const uniqueAccounts = collapseLiveAccountCards(accounts);
+
   const accountsByCreator = new Map<
     string,
     { id: string; platform: string; username: string | null }[]
   >();
   // accountId → creatorId, for rolling the per-account freshness up to creators.
   const creatorByAccountId = new Map<string, string>();
-  for (const acc of accounts) {
+  for (const acc of uniqueAccounts) {
     creatorByAccountId.set(acc.id, acc.userId);
     const list = accountsByCreator.get(acc.userId) ?? [];
     accountsByCreator.set(acc.userId, [
