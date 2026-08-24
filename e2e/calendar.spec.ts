@@ -104,9 +104,12 @@ test.describe('Calendar', () => {
     const header = page.locator('h2').first();
     const initialText = await header.textContent();
 
-    // Click the forward arrow (ChevronRight button)
-    const nextBtn = page.locator('button').filter({ has: page.locator('svg.lucide-chevron-right') });
-    await nextBtn.click();
+    // Click the forward arrow BY ITS ACCESSIBLE NAME. This used to be
+    // `page.locator('button').filter({ has: page.locator('svg.lucide-chevron-right') })`
+    // — a selector that only worked because the control had no name a screen
+    // reader could read either. The arrows now carry `aria-label` (the label
+    // names the unit the view steps by, so it is "Next month" here).
+    await page.getByRole('button', { name: 'Next month', exact: true }).click();
 
     // Header should change to the next month
     await expect(header).not.toHaveText(initialText ?? '', { timeout: 3_000 });
