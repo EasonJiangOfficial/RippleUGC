@@ -159,6 +159,24 @@ export interface AskProposalItem {
   postedAt: string | null;
   /** Whether a transcript exists to build a script FROM. Never the text. */
   hasScript: boolean;
+  /**
+   * WHERE THIS VIDEO CAME FROM, when retrieval had to fall back to find it —
+   * `"Phrasly deal · this week"`, `"adapted from other niches · the last 30
+   * days"` (lib/inspiration/ask-fallback.ts#askRungLabel).
+   *
+   * ⛳ THE CARD IS WHAT THEY ACT ON. The chat answer already says which rung
+   * each item came from; without this the confirm card — the thing the creator
+   * actually presses — showed seven identical rows and no hint that four of
+   * them are from a different niche entirely. Copied VERBATIM from the
+   * citation the model was handed, so the sentence above the card and the chip
+   * on it come from one value and cannot drift.
+   *
+   * Absent (the common case) when the tightest scope answered on its own, and
+   * on any blob written before this shipped — the card simply renders no chip.
+   * It is a LABEL, never a claim the confirm door acts on: nothing here
+   * changes which deal a row is planned under.
+   */
+  rungLabel?: string | null;
 }
 
 /**

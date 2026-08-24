@@ -607,6 +607,36 @@ describe("POST /api/inspiration/ask — a reference skips retrieval", () => {
     expect((await res.json()).citations).toEqual([]);
   });
 
+  /**
+   * ⛔ THE FALLBACK LADDER MUST NEVER REACH A LINK-SCOPED ASK.
+   *
+   * lib/inspiration/ask-fallback.ts widens a retrieval that came up short:
+   * deal → niche → other niches, and day → week → 2 weeks. If a creator points
+   * at specific videos, widening the scope is precisely the defect #1439 fixed
+   * — the strip of eight strangers. The structural guarantee is that the ladder
+   * lives INSIDE `retrieveAskContext`, and a link-scoped ask never calls it; a
+   * question naming everything the ladder responds to (a count, a deal, a
+   * window) still performs zero retrieval and enqueues zero citations.
+   */
+  it("a link-scoped ask refuses to widen — no retrieval, so no ladder", async () => {
+    const res = await POST(
+      makeReq({
+        question: `add 7 videos to Phrasly from this week like this one ${IG}`,
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(retrieveAskContextMock).not.toHaveBeenCalled();
+    expect(campaignFindManyMock).not.toHaveBeenCalled();
+    const job = askQueueAddMock.mock.calls[0][1];
+    expect(job.linkOnly).toBe(true);
+    expect(job.context.citations).toEqual([]);
+    // Nothing was retrieved and nothing was widened — the two flags a
+    // downstream consumer reads to decide whether the corpus answered.
+    expect(job.context.widened).toBe(false);
+    expect(job.context.fallback).toBeUndefined();
+  });
+
   it("a question with NO link is completely unchanged", async () => {
     await POST(makeReq({ question: "give me the transcript of this video" }));
 

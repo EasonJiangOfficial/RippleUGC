@@ -67,6 +67,7 @@ import {
   ArrowUpRight,
   CalendarDays,
   Check,
+  Compass,
   FileText,
   Play,
   Sparkles,
@@ -88,6 +89,13 @@ interface ProposalItem {
   postUrl: string | null;
   postedAt: string | null;
   hasScript: boolean;
+  /**
+   * Where this video came from when retrieval had to fall back to find it —
+   * "Phrasly deal · this week", "adapted from other niches · the last 30 days".
+   * Absent when the tightest scope answered on its own; the chip is then not
+   * rendered at all. See lib/inspiration/ask-fallback.ts.
+   */
+  rungLabel?: string | null;
 }
 
 /** One row the agent offers to un-plan, exactly as the read door serves it. */
@@ -616,6 +624,15 @@ export function AskProposalCard({ proposalId }: { proposalId: string }) {
                     <span className="inline-flex items-center gap-1">
                       <FileText className="h-3 w-3" aria-hidden />
                       Script ready
+                    </span>
+                  )}
+                  {/* The creator must be able to SEE that four of these seven
+                      rows came from a different niche without reading the
+                      answer above the card. */}
+                  {item.rungLabel && (
+                    <span className="inline-flex items-center gap-1">
+                      <Compass className="h-3 w-3" aria-hidden />
+                      {item.rungLabel}
                     </span>
                   )}
                 </p>

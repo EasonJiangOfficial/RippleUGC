@@ -398,11 +398,25 @@ describe("an empty time window widens LOUDLY", () => {
       now: NOW,
     });
 
-    // Two attempts, in that order: narrowed first, relaxed only on empty. A
-    // single un-narrowed call would mean the filter never ran at all.
-    expect(searchTrendVideosMock).toHaveBeenCalledTimes(2);
-    expect(searchTrendVideosMock.mock.calls[0][1].postedAfter).toBeDefined();
-    expect(searchTrendVideosMock.mock.calls[1][1].postedAfter).toBeUndefined();
+    // The narrowed query runs FIRST — a single un-narrowed call would mean the
+    // filter never ran at all — and the window is then WIDENED one documented
+    // rung at a time (../ask-fallback.ts#ASK_TIME_LADDER_DAYS: 14 days, 30, 90,
+    // 365) before it is dropped entirely. It used to jump straight from "this
+    // week" to all of history, which is how a "this week" question came back
+    // with June.
+    const starts = searchTrendVideosMock.mock.calls.map(
+      (c: unknown[]) => (c[1] as { postedAfter?: Date }).postedAfter,
+    );
+    expect(starts[0]).toEqual(new Date("2026-08-17T00:00:00.000Z"));
+    // Each rung reaches strictly further back than the one before it.
+    const bounded = starts.filter((d): d is Date => d instanceof Date);
+    expect(bounded.length).toBeGreaterThan(1);
+    for (let i = 1; i < bounded.length; i++) {
+      expect(bounded[i]!.getTime()).toBeLessThan(bounded[i - 1]!.getTime());
+    }
+    // The LAST rung is no window at all — the pre-existing final fallback, kept
+    // as a last resort rather than replaced by the 365-day rung.
+    expect(starts[starts.length - 1]).toBeUndefined();
   });
 
   it("an EMPTY CORPUS overall claims no widening — nothing was retrieved to widen", async () => {

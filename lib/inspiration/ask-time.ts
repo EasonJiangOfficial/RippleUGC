@@ -354,6 +354,36 @@ function trailingDays(
   );
 }
 
+/**
+ * A trailing N-whole-day window ending with today, built WITHOUT a question to
+ * parse it out of.
+ *
+ * Exists for ./ask-fallback.ts's time ladder, which needs windows nobody
+ * typed: when "this week" holds nothing, the next rung is the last 14 days,
+ * and that window is our decision rather than the creator's. It reuses
+ * `trailingDays` — the same "today is included" convention every parsed
+ * relative span uses — so a laddered window and a typed one can never disagree
+ * about whether today counts.
+ *
+ * `vague` is FALSE: the boundary is exact and stated, even though the choice of
+ * boundary was ours. The honesty channel for "the creator did not ask for
+ * this" is the fallback report, not this flag.
+ */
+export function trailingAskTimeWindow(
+  days: number,
+  options: { now?: Date; tzOffsetMinutes?: number } = {},
+): AskTimeWindow {
+  const now = options.now ?? new Date();
+  const tzOffsetMinutes = normalizeTzOffset(options.tzOffsetMinutes);
+  const ctx = { today: localParts(now, tzOffsetMinutes), tzOffsetMinutes };
+  const n = Math.max(1, Math.min(Math.trunc(days), MAX_RELATIVE_UNITS));
+  return trailingDays(
+    `the last ${n} day${n === 1 ? "" : "s"}`,
+    ctx,
+    n,
+  );
+}
+
 const WINDOW_RULES: readonly WindowRule[] = [
   // ─── Explicit calendar spans ────────────────────────────────────────────
   {
