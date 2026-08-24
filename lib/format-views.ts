@@ -63,21 +63,40 @@
 export const NO_VIEW_READING = "—";
 
 /**
+ * Compact count formatting — "1.2M", "9.4K", "412". The plain one, with NO
+ * no-reading rule: a 0 renders as "0".
+ *
+ * USE THIS FOR LIKES, COMMENTS, SHARES AND SAVES, where a zero is a real
+ * measured value. Use `formatViewCount` for views, where a zero cannot be
+ * told apart from "never measured" and must render as an em dash. The two
+ * must stay distinct: routing likes through `formatViewCount` would put a
+ * dash on a legitimate zero-likes post.
+ *
+ * Four byte-identical private copies of this used to sit in
+ * InspirationCard, UnifiedVideoCard, ManualMatchPanel and the finances video
+ * page. `lib/portfolio/live-examples.ts` keeps its own `formatViewsDisplay`
+ * on purpose — it renders billions and strips a trailing ".0" ("1M", not
+ * "1.0M"), a different display contract, not a fifth copy of this one.
+ */
+export function formatCompactCount(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return String(n);
+}
+
+/**
  * Format ONE post's view count for display.
  *
  * Returns `NO_VIEW_READING` for anything that is not a positive count — 0, a
  * negative, NaN, or a null/undefined that slipped through a loose type. Every
  * one of those means the same thing at a display surface: no reading. Positive
- * counts format compactly ("1.2M", "9.4K", "412"), matching the local
- * formatters this replaces at the view-count call sites.
+ * counts go through `formatCompactCount`.
  */
 export function formatViewCount(viewCount: number | null | undefined): string {
   if (typeof viewCount !== "number" || !Number.isFinite(viewCount) || viewCount <= 0) {
     return NO_VIEW_READING;
   }
-  if (viewCount >= 1_000_000) return `${(viewCount / 1_000_000).toFixed(1)}M`;
-  if (viewCount >= 1_000) return `${(viewCount / 1_000).toFixed(1)}K`;
-  return String(viewCount);
+  return formatCompactCount(viewCount);
 }
 
 /**

@@ -8,13 +8,8 @@ import {
 } from "@/components/ui/PlatformIcon";
 import { timeAgo } from "@/lib/relative-time";
 import { formatHandle } from "@/lib/platform-display";
-import { formatViewCount } from "@/lib/format-views";
+import { formatViewCount, formatCompactCount } from "@/lib/format-views";
 
-function formatCount(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return String(n);
-}
 
 /** A unified video can span Instagram, TikTok, YouTube and Facebook — all 4. */
 type MatchPlatform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
@@ -131,16 +126,16 @@ export function UnifiedVideoCard({
           {aggregated.totalViews > 0 && (
             <span className="flex items-center gap-1">
               <Eye className="w-3 h-3" />
-              {formatCount(aggregated.totalViews)}
+              {formatCompactCount(aggregated.totalViews)}
             </span>
           )}
           <span className="flex items-center gap-1">
             <Heart className="w-3 h-3" />
-            {formatCount(aggregated.totalLikes)}
+            {formatCompactCount(aggregated.totalLikes)}
           </span>
           <span className="flex items-center gap-1">
             <MessageCircle className="w-3 h-3" />
-            {formatCount(aggregated.totalComments)}
+            {formatCompactCount(aggregated.totalComments)}
           </span>
         </div>
 

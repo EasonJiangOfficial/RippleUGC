@@ -34,7 +34,10 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireEditor } from "@/lib/editor/auth";
 import { requireAdmin } from "@/lib/admin-auth";
-import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import {
+  isOrgRootBrandCampaign,
+  plannableCampaignWhere,
+} from "@/lib/campaigns/creator-scope";
 import {
   verifyDriveFolders,
   checkReadyFolderDistinct,
@@ -201,8 +204,12 @@ export async function PATCH(
   // campaignId here resolves to null → uniform 404, and NOTHING is written. This
   // is identical whether the campaignId is bogus or belongs to another creator,
   // so there is no cross-creator existence oracle.
+  // Repointing the watch folders is an auto-import WRITE path, so it reads the
+  // SAME row set the creator's own pickers do (`plannableCampaignWhere`) rather
+  // than a hand-written userId filter — which is how it previously accepted an
+  // archived campaign and an admin-owned group TEMPLATE (`isMaster`).
   const campaign = await prisma.campaign.findFirst({
-    where: { id: campaignId, userId: creatorId },
+    where: { id: campaignId, ...plannableCampaignWhere(creatorId) },
     // userId + brandId feed the org-root guard below (dual-account F1). Neither
     // is exposed on the wire.
     select: { id: true, name: true, userId: true, brandId: true },

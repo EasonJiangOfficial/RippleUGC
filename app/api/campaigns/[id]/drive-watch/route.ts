@@ -13,7 +13,10 @@ import {
   connectedAccountScopeWhere,
 } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
-import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import {
+  isOrgRootBrandCampaign,
+  plannableCampaignWhere,
+} from "@/lib/campaigns/creator-scope";
 import {
   verifyDriveFolders,
   checkReadyFolderDistinct,
@@ -47,15 +50,20 @@ async function verifyCampaignOwnership(campaignId: string, userId: string) {
   return campaign;
 }
 
-// Ownership AND not-archived. POST (link a watch folder) must reject a
-// soft-archived campaign: linking a Drive folder configures automatic
-// scheduling, and an archived campaign is excluded from the plan count, so
-// auto-importing posts into it would bypass the plan limit. GET/PATCH/DELETE
-// keep using the plain ownership check so a downgraded user can still inspect
-// and tear down a watch folder on an archived campaign.
+// The POST door (link a watch folder) is an auto-import WRITE path, so it reads
+// the SAME row set the creator's UGC Deal pickers are built from —
+// `plannableCampaignWhere` (lib/campaigns/creator-scope.ts), paired with the
+// org-root guard at the call site. That gets two exclusions the hand-written
+// filter here used to miss:
+//   - archivedAt: null — an archived campaign is excluded from the plan count,
+//     so auto-importing into it would bypass the plan limit.
+//   - isMaster: false — an admin-owned group TEMPLATE is a row no creator
+//     surface ever offers, so no door may accept it either.
+// GET/PATCH/DELETE keep the plain ownership check so a downgraded user can
+// still inspect and tear down a watch folder on an archived campaign.
 async function verifyActiveCampaignOwnership(campaignId: string, userId: string) {
   const campaign = await prisma.campaign.findFirst({
-    where: { id: campaignId, userId, archivedAt: null },
+    where: { id: campaignId, ...plannableCampaignWhere(userId) },
   });
   return campaign;
 }
