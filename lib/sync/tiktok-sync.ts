@@ -21,7 +21,6 @@ import {
 import { differenceInDays } from "date-fns";
 
 const TIKTOK_API = "https://open.tiktokapis.com/v2";
-const DEFAULT_VIEW_FREEZE_DAYS = 30;
 
 interface TikTokVideo {
   id: string;
@@ -98,10 +97,13 @@ export async function syncTikTokPosts(
   const { campaignViewFreezeDays, ...paySnapshot } =
     (await loadCampaignPaySnapshot(connectedAccountId)) ?? {};
   // Effective counting window (stack 2): campaign override → caller's site
-  // value → 30-day default. `?? null` guards mocked/legacy snapshot shapes.
+  // value → the shared DEFAULT_VIEW_FREEZE_DAYS. `?? null` guards
+  // mocked/legacy snapshot shapes. There is deliberately NO local fallback
+  // here: resolveViewFreezeDays already ends at lib/view-freeze-defaults.ts,
+  // and a module-local one would shadow it with a second, wrong number.
   const viewFreezeDays = resolveViewFreezeDays(
     campaignViewFreezeDays ?? null,
-    options.viewFreezeDays ?? DEFAULT_VIEW_FREEZE_DAYS,
+    options.viewFreezeDays,
   );
 
   // Mirror each video's TikTok-hosted cover to durable storage BEFORE the
