@@ -229,6 +229,7 @@ function toJobRow(row: EditingQueueRow): EditingJobRow {
     editDeliveryDueAt: row.editDeliveryDueAt,
     paused: row.paused,
     href: `/posts/${row.id}`,
+    detail: row.detail,
   };
 }
 
@@ -615,6 +616,17 @@ export function EditingQueueView() {
               rows={jobs}
               emptyTitle="Nothing is with your editor right now"
               emptyBody="Send your clips above and every job shows up here."
+              /* ⚠️ NO `assetsEndpoint` ON THIS SIDE, AND THAT IS DELIBERATE.
+                 `ReadOnlyPostDetail` hands the endpoint to `EditorClipAssets`,
+                 which derives an OUTBOUND delivery tray from it, headed "Files
+                 you delivered" and carrying an upload control. That is the
+                 EDITOR's half of the hand-off, written in the editor's voice;
+                 on the creator's page it is the wrong sentence and a write path
+                 they do not own. The creator still gets the post, the caption,
+                 the script, their video and the REFERENCE VIDEO, and the cut
+                 their editor sent back is already on the row through
+                 `EditorDeliveryCard`. A read-only file list for this side is
+                 its own ticket. */
               renderRowActions={(job) => {
                 const row = rows.find((r) => r.id === job.id);
                 return row ? (
