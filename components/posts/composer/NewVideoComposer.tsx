@@ -788,10 +788,11 @@ export function NewVideoComposer({
    * The hashtags ONE planned video posts with.
    *
    * ⚠️ NEVER ONE CAMPAIGN'S DEFAULTS ON ANOTHER CAMPAIGN'S VIDEO. The caption
-   * step is one box for the whole batch; typed text is a deliberate override
-   * and applies to all of them. Left blank, each video falls back to its OWN
-   * campaign's defaults, resolved here at submit. The step says so, because an
-   * empty box that is not really empty is worse than no defaults at all.
+   * step carries ONE BOX PER VIDEO since the owner's 2026-08-23 correction
+   * (*"each video is a differnt caption and hashtags"*), so the text passed in
+   * is already that video's own. What stays here is the FALLBACK: a box the
+   * seed never wrote, or one the creator emptied on purpose, resolves at
+   * submit to that video's OWN campaign defaults and never to the batch's.
    */
   const hashtagsForRef = useCallback(
     (ref: string) =>
