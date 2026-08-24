@@ -134,9 +134,13 @@ function allZero(values: number[]): boolean {
 export function trendsEmptyInput(
   trends: TrendsData,
   span: string,
+  /** The span has no lower bound — see `ChartEmptyInput.allTime`. Optional so
+   *  the community caller, whose windows are always bounded, keeps its shape. */
+  allTime = false,
 ): ChartEmptyInput {
   return {
     span,
+    allTime,
     lastPostedAt: trends.lifetime?.lastPostedAt,
     postsInRange: trends.cadence.reduce((sum, p) => sum + (p.posts ?? 0), 0),
   };

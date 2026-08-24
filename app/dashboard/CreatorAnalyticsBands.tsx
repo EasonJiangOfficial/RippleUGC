@@ -253,6 +253,12 @@ export function EarningsOverTimeCard({
    *  the page from the SAME range key `range` resolves from. Defaults to the
    *  all-time label — matching the default `range` of null. */
   earningsSpan = "all-time range",
+  /** The selected range has no lower bound (`rangeIsAllTime(rangeKey)`).
+   *  Suppresses the empty states' "pick a longer range" advice, which is
+   *  false when the range is already as wide as it goes. NOT derivable from
+   *  `range === null` here: null also means a custom pick still missing a
+   *  bound. */
+  allTime = true,
 }: {
   delay?: number;
   /** The page-level range window (`app/dashboard/page.tsx`'s `win`,
@@ -262,6 +268,7 @@ export function EarningsOverTimeCard({
    *  skips the refetch and keeps the current data on screen. */
   rangePending?: boolean;
   earningsSpan?: string;
+  allTime?: boolean;
 }) {
   const { data, error, retry, isRefetching } = useAnalyticsBandsData(
     range,
@@ -292,7 +299,7 @@ export function EarningsOverTimeCard({
       <EarningsCard
         earnings={data.trends.earnings}
         span={earningsSpan}
-        empty={trendsEmptyInput(data.trends, earningsSpan)}
+        empty={trendsEmptyInput(data.trends, earningsSpan, allTime)}
         delay={delay}
       />
     </div>
@@ -317,6 +324,9 @@ export function CreatorAnalyticsBands({
   range = null,
   rangePending = false,
   span = "selected dates",
+  /** See `EarningsOverTimeCard`'s `allTime`. Defaults false: "selected dates"
+   *  is a bounded-sounding default, so the wider-range advice still applies. */
+  allTime = false,
 }: {
   /** The page-level range window (`app/dashboard/page.tsx`'s `win`,
    *  forwarded verbatim), or null for "All time" (`window=all`). */
@@ -327,6 +337,7 @@ export function CreatorAnalyticsBands({
   /** Human span for the empty states (e.g. "last 30 days") — the page's
    *  `earningsSpanLabel(rangeKey)`, the SAME text the earnings card shows. */
   span?: string;
+  allTime?: boolean;
 }) {
   const { data, error, retry, isRefetching } = useAnalyticsBandsData(
     range,
@@ -358,7 +369,7 @@ export function CreatorAnalyticsBands({
   // The same all-time + in-range facts the earnings card uses, so these three
   // cards say WHICH dates they cover and whether anything exists outside them
   // instead of a bare "yet".
-  const emptyInput = trendsEmptyInput(data.trends, span);
+  const emptyInput = trendsEmptyInput(data.trends, span, allTime);
   const totalPlatformViews = content.platformViews.reduce(
     (s, p) => s + p.views,
     0,
@@ -465,15 +476,15 @@ export function CreatorAnalyticsBands({
             <ChartEmpty
               icon={BarChart3}
               message="Nothing to group yet"
-              // Two different facts, and the span explains only ONE of them.
+              // Three facts, and a span explains only one of them.
               // `lastPostedAt === null` means nothing has ever been published,
               // so no date range would fill this card and naming one is a
-              // false lead. It also read wrong out loud: with All time
-              // selected, `earningsSpanLabel("all")` is "all-time range", so
-              // the old single sentence told a creator with no posts at all to
-              // widen a range that is already as wide as it goes.
+              // false lead. `allTime` means the range is already as wide as it
+              // goes, so "at least one post in the all-time range" told a
+              // creator to widen what cannot widen. Only a bounded range with
+              // posts outside it gets the dates said out loud.
               hint={
-                emptyInput.lastPostedAt === null
+                emptyInput.lastPostedAt === null || allTime
                   ? "This sorts your posts into view-count buckets. It needs at least one published post."
                   : `This sorts your posts into view-count buckets. It needs at least one post in the ${span}.`
               }
