@@ -7,7 +7,6 @@ Disallow: /campaigns
 Disallow: /posts
 Disallow: /calendar
 Disallow: /finances
-Disallow: /accounts
 Disallow: /settings
 Disallow: /onboarding
 Disallow: /login
