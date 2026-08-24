@@ -35,7 +35,65 @@ if [ "${SKIP_TEST_HOOK:-0}" = "1" ]; then
   exit 0
 fi
 
-cd "$CLAUDE_PROJECT_DIR" || exit 0
+# ── Which tree do we check? ─────────────────────────────────────────────────
+# `$CLAUDE_PROJECT_DIR` is the repo ROOT. When the session is working in a git
+# worktree (`.claude/worktrees/*`), the root is a DIFFERENT branch — and this
+# hook was type-checking that unrelated branch and reporting its errors as if
+# they were the session's work.
+#
+# That is not hypothetical: with the root on `design/v2-visual-language` and
+# `node_modules/.prisma/client` generated from the V2 worktree's schema (which
+# deleted `autoWarmup`/`vaWarmupTask`), the root cannot compile — ~21 errors,
+# every turn, in files nobody touched, while the worktree being worked in was
+# clean. A gate that always fails is not a gate; it trains you to ignore it.
+#
+# So: prefer the tree the SESSION is in, but only when it provably belongs to
+# THIS repository. Every worktree of a repo shares one git common dir, so
+# comparing that is an exact test — a cwd somewhere else on disk (or an absent
+# `.cwd`) falls back to `$CLAUDE_PROJECT_DIR`, i.e. the old behaviour.
+# ⚠️ ALWAYS the worktree TOPLEVEL, never the session's cwd verbatim. A session
+# sitting in a nested directory (say `<worktree>/components/posts`) would
+# otherwise make the gate run there — and `tsc --noEmit` in a directory with no
+# tsconfig.json exits 0 having compiled NOTHING. Measured, not assumed: it
+# prints nothing and returns 0. That is a silent green, which is strictly worse
+# than the false red this whole change set out to fix. `git status --porcelain`
+# would likewise only see that subtree, and vitest source guards resolve paths
+# from process.cwd(), so a nested run fabricates failures.
+git_common_dir() {
+  ( cd "$1" 2>/dev/null || exit 1
+    git rev-parse --path-format=absolute --git-common-dir 2>/dev/null ) || return 1
+}
+git_toplevel() {
+  ( cd "$1" 2>/dev/null || exit 1
+    git rev-parse --show-toplevel 2>/dev/null ) || return 1
+}
+
+SESSION_CWD=$(echo "$INPUT" | jq -r '.cwd // empty')
+TARGET_DIR="$CLAUDE_PROJECT_DIR"
+if [ -n "$SESSION_CWD" ] && [ -d "$SESSION_CWD" ]; then
+  SESSION_COMMON=$(git_common_dir "$SESSION_CWD")
+  PROJECT_COMMON=$(git_common_dir "$CLAUDE_PROJECT_DIR")
+  SESSION_TOP=$(git_toplevel "$SESSION_CWD")
+  if [ -n "$SESSION_COMMON" ] && [ "$SESSION_COMMON" = "$PROJECT_COMMON" ] &&
+     [ -n "$SESSION_TOP" ] && [ -f "$SESSION_TOP/tsconfig.json" ]; then
+    # The tsconfig check is belt-and-braces: if a tree somehow has no config,
+    # fall back rather than run a compile that can only pass vacuously.
+    TARGET_DIR="$SESSION_TOP"
+  fi
+fi
+
+cd "$TARGET_DIR" || exit 0
+
+# Name the tree in every message below. The failure this fixes was invisible
+# precisely because the output never said which branch it was talking about.
+CHECKED_TREE=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "?")
+CHECKED_SHA=$(git rev-parse --short HEAD 2>/dev/null || echo "?")
+CHECKED_DIRTY=""
+[ -n "$(git status --porcelain 2>/dev/null | head -1)" ] && CHECKED_DIRTY="+dirty"
+CHECKED_TREE="$CHECKED_TREE $CHECKED_SHA$CHECKED_DIRTY"
+if [ "$TARGET_DIR" != "$CLAUDE_PROJECT_DIR" ]; then
+  CHECKED_TREE="$CHECKED_TREE @ ${TARGET_DIR##*/}"
+fi
 
 # ── Detect code changes ─────────────────────────────────────────────────────
 # Look at uncommitted code first, then recently-pushed commits.
@@ -52,7 +110,7 @@ if [ -z "$UNCOMMITTED_CODE" ]; then
   fi
 fi
 
-echo "[hook] Code changed — running type-check + tests..." >&2
+echo "[hook] Code changed in [$CHECKED_TREE] — running type-check + tests..." >&2
 START=$(date +%s)
 
 # ── 1. Type check (fast, fail early) ─────────────────────────────────────────
@@ -71,7 +129,7 @@ RELEVANT_ERRORS=$(echo "$TYPECHECK_OUTPUT" | \
 
 if [ -n "$RELEVANT_ERRORS" ]; then
   echo "" >&2
-  echo "❌ TypeScript errors found:" >&2
+  echo "❌ TypeScript errors found in [$CHECKED_TREE]:" >&2
   echo "$RELEVANT_ERRORS" | head -20 >&2
   echo "" >&2
   echo "Fix the TypeScript errors before finishing. (Run: npx tsc --noEmit)" >&2
@@ -101,12 +159,12 @@ fi
 #
 # So it QUEUES rather than competes. Queuing beats skipping: skipping loses
 # coverage, and this hook is the only thing that runs the suite before work is
-# called done. Waiting is bounded so the gate cannot hang forever behind a
-# wedged lock; if the wait times out we still run, and say so in the verdict.
+# called done. The wait is bounded so the gate cannot hang forever behind a
+# wedged lock; if it times out we still run, and say so.
 FULLSUITE_LOCK_OWNER="stop-hook:$CHECKED_TREE"
 CONTENDED=0
 if fullsuite_lock_acquire "${FULLSUITE_LOCK_WAIT:-1500}"; then
-  [ "$FULLSUITE_LOCK_WAITED" -gt 0 ] && \
+  [ "$FULLSUITE_LOCK_WAITED" -gt 0 ] &&
     echo "[hook] waited ${FULLSUITE_LOCK_WAITED}s for the full-suite lock" >&2
 else
   CONTENDED=1
@@ -120,7 +178,7 @@ VERDICT=$(fullsuite_verdict)
 
 # A red under load is not evidence. Re-run only the named files, alone. If they
 # all pass alone it was CPU starvation, not a regression — that is the manual
-# step that has burned two full agent runs on this repo.
+# disproof that has burned two full agent runs on this repo.
 if [ "$VERDICT" = "fail" ]; then
   echo "[hook] red — re-running the failing files alone to rule out CPU starvation (load $(fullsuite_load_average))..." >&2
   VERDICT=$(fullsuite_recheck_failed_alone "$FULLSUITE_FAILED_FILES")

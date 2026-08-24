@@ -68,9 +68,19 @@ fullsuite_lock_acquire() {
 # ── Running and judging the suite ───────────────────────────────────────────
 # Sets: FULLSUITE_OUTPUT FULLSUITE_EXIT FULLSUITE_SUMMARY FULLSUITE_FAILED_COUNT
 #       FULLSUITE_FAILED_FILES FULLSUITE_ERRORS_LINE
+# ⚠️ STRIP ANSI BEFORE PARSING ANYTHING.
+# vitest colourises even with no TTY, so the summary line arrives as
+# `ESC[2m      Tests ESC[22m ESC[1mESC[32m29818 passed...`. A `^ *Tests` grep
+# misses it completely, the run looks like it produced no summary at all, and
+# the verdict comes back `crash` on a suite where 29818 tests passed and vitest
+# exited 0. That is exactly the silent-uselessness this gate exists to prevent,
+# and the canary's first real end-to-end run found it in itself.
+fullsuite_strip_ansi() { sed -E $'s/\033\[[0-9;]*[A-Za-z]//g'; }
+
 fullsuite_run() {
-  FULLSUITE_OUTPUT=$(NODE_OPTIONS="$FULLSUITE_NODE_OPTIONS" npx vitest run 2>&1)
+  FULLSUITE_OUTPUT=$(NO_COLOR=1 FORCE_COLOR=0 NODE_OPTIONS="$FULLSUITE_NODE_OPTIONS" npx vitest run 2>&1)
   FULLSUITE_EXIT=$?
+  FULLSUITE_OUTPUT=$(printf '%s\n' "$FULLSUITE_OUTPUT" | fullsuite_strip_ansi)
   FULLSUITE_SUMMARY=$(echo "$FULLSUITE_OUTPUT" | grep -E "^ *Tests +[0-9]" | tail -1)
   FULLSUITE_ERRORS_LINE=$(echo "$FULLSUITE_OUTPUT" | grep -E "^ *Errors +[0-9]" | tail -1)
   FULLSUITE_FAILED_COUNT=$(echo "$FULLSUITE_SUMMARY" | grep -oE "[0-9]+ failed" | grep -oE "^[0-9]+" | head -1)
@@ -89,13 +99,14 @@ fullsuite_run() {
 fullsuite_verdict() {
   # Derived from the summary line here rather than trusted from a caller-set
   # variable: the summary IS the signal, and one parser means one behaviour.
-  local failed
-  failed=$(echo "$FULLSUITE_SUMMARY" | grep -oE "[0-9]+ failed" | grep -oE "^[0-9]+" | head -1)
+  local failed summary
+  summary=$(printf '%s\n' "$FULLSUITE_SUMMARY" | fullsuite_strip_ansi)
+  failed=$(echo "$summary" | grep -oE "[0-9]+ failed" | grep -oE "^[0-9]+" | head -1)
   if [ -n "$failed" ] && [ "$failed" -gt 0 ] 2>/dev/null; then
     echo fail; return
   fi
   if [ -n "$FULLSUITE_FAILED_FILES" ]; then echo fail; return; fi
-  if [ -z "$FULLSUITE_SUMMARY" ]; then
+  if [ -z "$summary" ]; then
     [ "$FULLSUITE_EXIT" -ne 0 ] && { echo crash; return; }
     echo crash; return
   fi
@@ -117,8 +128,10 @@ fullsuite_recheck_failed_alone() {
   [ -z "$files" ] && { echo fail; return; }
   while IFS= read -r f; do
     [ -z "$f" ] && continue
-    out=$(NODE_OPTIONS="$FULLSUITE_NODE_OPTIONS" npx vitest run "$f" 2>&1)
-    if [ $? -ne 0 ] || echo "$out" | grep -qE "^ *Tests +.*[0-9]+ failed"; then
+    out=$(NO_COLOR=1 FORCE_COLOR=0 NODE_OPTIONS="$FULLSUITE_NODE_OPTIONS" npx vitest run "$f" 2>&1)
+    local rc=$?
+    out=$(printf '%s\n' "$out" | fullsuite_strip_ansi)
+    if [ "$rc" -ne 0 ] || echo "$out" | grep -qE "^ *Tests +.*[0-9]+ failed"; then
       echo fail; return
     fi
   done <<< "$files"

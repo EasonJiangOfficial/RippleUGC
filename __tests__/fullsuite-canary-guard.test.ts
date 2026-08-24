@@ -77,6 +77,26 @@ describe("full-suite mutex", () => {
   });
 });
 
+describe("the Stop hook says WHICH tree and WHICH commit", () => {
+  it("checks the session's worktree, not whatever branch the repo root sits on", () => {
+    // The repo root sits on design/v2-visual-language with uncommitted changes.
+    // Without this the hook type-checked that unrelated branch and reported its
+    // ~21 errors as the session's work, every turn, in files nobody touched.
+    // A gate that always fails is not a gate; it trains you to ignore it.
+    expect(hook).toMatch(/SESSION_CWD=\$\(echo "\$INPUT" \| jq -r '\.cwd/);
+    expect(hook).toMatch(/TARGET_DIR="\$SESSION_TOP"/);
+    expect(hook).toMatch(/cd "\$TARGET_DIR"/);
+  });
+
+  it("names the branch, the short SHA and whether the tree is dirty", () => {
+    // Differing test counts between this hook and an agent's gate are two
+    // different trees, not a regression — and a branch name alone cannot say so.
+    expect(hook).toMatch(/CHECKED_SHA=\$\(git rev-parse --short HEAD/);
+    expect(hook).toMatch(/CHECKED_DIRTY="\+dirty"/);
+    expect(hook).toMatch(/\[\$CHECKED_TREE\]/);
+  });
+});
+
 describe("the canary is self-contained", () => {
   it("works from its own clone under /private/tmp, never the developer checkout", () => {
     // macOS TCC refuses a LaunchAgent permission to ENUMERATE ~/Documents, so
@@ -163,6 +183,30 @@ describe("verdict: a teardown error is not a red suite", () => {
         FULLSUITE_EXIT: "1",
       }),
     ).toBe("fail");
+  });
+
+  it("reads a COLOURISED summary line — vitest colourises with no TTY", () => {
+    // The canary's first real launchd run reported `crash` on a suite where
+    // 29818 tests passed and vitest exited 0, because the summary arrived as
+    // `\x1b[2m      Tests \x1b[22m ...` and `^ *Tests` never matched it.
+    const esc = String.fromCharCode(27);
+    expect(
+      verdict({
+        FULLSUITE_SUMMARY: `${esc}[2m      Tests ${esc}[22m ${esc}[1m${esc}[32m29818 passed${esc}[39m${esc}[22m`,
+        FULLSUITE_EXIT: "0",
+      }),
+    ).toBe("pass");
+    expect(
+      verdict({
+        FULLSUITE_SUMMARY: `${esc}[2m      Tests ${esc}[22m ${esc}[1m${esc}[31m2 failed${esc}[39m | 29816 passed`,
+        FULLSUITE_EXIT: "1",
+      }),
+    ).toBe("fail");
+  });
+
+  it("strips ANSI before parsing, and asks vitest not to colourise at all", () => {
+    expect(lib).toMatch(/fullsuite_strip_ansi/);
+    expect(lib).toMatch(/NO_COLOR=1 FORCE_COLOR=0/);
   });
 
   it("no summary at all is a crash, never a pass", () => {

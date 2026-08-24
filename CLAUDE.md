@@ -79,6 +79,12 @@
   under the hook's 1800s registered timeout), and re-runs any failing file alone before
   calling it red. Shared logic lives in `scripts/fullsuite.sh`; guarded by
   `__tests__/fullsuite-canary-guard.test.ts`.
+- ⚠️ **A LaunchAgent cannot read `~/Documents`.** macOS TCC lets it `stat` a path in there
+  but refuses to ENUMERATE the directory, so every git call against the developer checkout
+  dies with `fatal: Unable to read current working directory: Operation not permitted` — an
+  error that names the cwd and not the real cause. That is why the canary clones the repo
+  itself under `/private/tmp` instead of reusing a worktree. Anything else scheduled with
+  launchd on this machine has the same constraint.
 - ⚠️ **Say which tree and which commit.** The main checkout sits on `design/v2-visual-language`
   with uncommitted changes, so its suite is neither `main`'s nor any agent's. Differing test
   counts between the Stop hook and an agent's gate are two different trees, not a regression.
