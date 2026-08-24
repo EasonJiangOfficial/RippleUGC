@@ -43,6 +43,7 @@ import {
 import type { TrendingFormatView } from "@/lib/inspiration/trending-formats";
 import { hasManuallySetNiche } from "@/lib/inspiration/niche-provenance";
 import { formatHandle } from "@/lib/platform-display";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -1678,21 +1679,16 @@ function PopularReviewQueueView({
               key={c.id}
               className="flex flex-wrap items-center gap-x-3 gap-y-2 surface-card rounded-lg px-3 py-2.5"
             >
-              {/* Avatar — the fastest recognition signal there is. Plain <img>
-                  on purpose: these are third-party CDN URLs that expire, and
-                  next/image would need every social CDN allow-listed. */}
-              {c.profilePicUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={c.profilePicUrl}
-                  alt=""
-                  className="h-10 w-10 shrink-0 rounded-full object-cover"
-                />
-              ) : (
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full surface-secondary text-[10px] font-semibold uppercase text-themed/40">
-                  {c.username.slice(0, 2)}
-                </div>
-              )}
+              {/* Avatar — the fastest recognition signal there is. UserAvatar,
+                  not next/image: these are third-party CDN URLs that expire (so
+                  the fallback is load-bearing, not decorative) and next/image
+                  would need every social CDN allow-listed. */}
+              <UserAvatar
+                image={c.profilePicUrl}
+                fallback={c.username.slice(0, 2)}
+                className="h-10 w-10 shrink-0 rounded-full"
+                fallbackClassName="text-[10px] font-semibold uppercase text-themed/40"
+              />
 
               <div className="min-w-0 flex-1 basis-full sm:basis-auto">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">

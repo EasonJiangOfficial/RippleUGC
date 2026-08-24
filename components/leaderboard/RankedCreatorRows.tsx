@@ -41,6 +41,7 @@ import {
   type CreatorLeaderboardEntry,
   type LeaderboardMetric,
 } from "./shared";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 /** Rows shown initially and added per "Show more" click. */
 export const RANKED_ROWS_PAGE_SIZE = 15;
@@ -108,18 +109,12 @@ function RowBody({
       <RankBadge rank={rank} />
 
       {/* Avatar — image, or an initial fallback. */}
-      {entry.image ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={entry.image}
-          alt={entry.name ?? "Creator"}
-          className="h-8 w-8 shrink-0 rounded-full object-cover"
-        />
-      ) : (
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full surface-secondary text-xs font-bold text-themed-muted">
-          {(entry.name ?? "?")[0]?.toUpperCase()}
-        </span>
-      )}
+      <UserAvatar
+        image={entry.image}
+        name={entry.name}
+        alt={entry.name ?? "Creator"}
+        className="h-8 w-8 shrink-0 rounded-full"
+      />
 
       {/* Identity: the NAME, and — when the viewer is on this board — the "You"
           tag. No @handle list — the owner asked for the username lines to go;
@@ -213,11 +208,25 @@ export function RankedCreatorRows({
   const visible = entries.slice(0, boundedVisibleCount);
   const remaining = entries.length - visible.length;
 
-  // `min-w-0` lets the row shrink beside the optional View-as sibling (a flex
-  // item's default min-width:auto would otherwise refuse to give up space and
-  // push the control off the card).
-  const rowClass =
-    "flex w-full min-w-0 items-center gap-3 rounded-xl px-2 py-2 transition-colors";
+  // THE CARD IS THE <li>, not the row button. The owner reported the "View as"
+  // control "after the row finishes and added to the end" — it was a sibling of
+  // the row button and therefore OUTSIDE the card's padding and tint, floating
+  // in the page gutter, which read as page furniture rather than as part of the
+  // row it acts on. Most visible on the viewer's own tinted row, where the
+  // control sat plainly outside the wash.
+  //
+  // It stays a SIBLING of the row button (a button inside a button is invalid
+  // HTML and browsers reparent it), and the metrics stay INSIDE the row button
+  // (CreatorLeaderboard.test.tsx asserts `$100 earned` is within `lb-row`), so
+  // the card chrome — radius, padding, tint, hover — moves up to the <li> and
+  // now encloses both. The control lands in a predictable column at the card's
+  // inner right edge instead of past its edge.
+  const cardClass =
+    "flex items-center gap-2 rounded-xl px-2 py-2 transition-colors";
+  // `min-w-0` + `flex-1` let the row give up space to the View-as sibling; a
+  // flex item's default min-width:auto would refuse to shrink and push the
+  // control back out of the card. A long creator name truncates instead.
+  const rowClass = "flex min-w-0 flex-1 items-center gap-3 text-left";
 
   return (
     <>
@@ -225,15 +234,31 @@ export function RankedCreatorRows({
         {visible.map((entry, i) => {
           const isViewer =
             viewerCreatorId != null && entry.creatorId === viewerCreatorId;
-          // The viewer's own row is TINTED, not outlined — the same
-          // `bg-[var(--primary)]/5` wash the creator-facing member list already
-          // used for "this row is you", kept so the affordance reads the same
-          // after the two surfaces merged onto this component.
-          const selClass = isViewer ? " bg-[var(--primary)]/5" : "";
+          // The viewer's own row is TINTED, not outlined — the "this row is
+          // you" wash the creator-facing member list already used, kept so the
+          // affordance reads the same after the two surfaces merged here.
+          //
+          // Spelled as an explicit `color-mix`, NOT `bg-[var(--primary)]/5`.
+          // Tailwind will not apply an opacity modifier to an arbitrary
+          // `var()` — it cannot know the value is a colour — so that class
+          // NAME appeared on the element while NO RULE was ever generated for
+          // it, and the tint had been silently transparent. Verified in the
+          // browser: `getComputedStyle(li).backgroundColor` was
+          // `rgba(0, 0, 0, 0)` on the viewer's own row, and no matching rule
+          // existed in any stylesheet. The color-mix form is what the rest of
+          // the codebase already emits and it resolves.
+          const selClass = isViewer
+            ? " bg-[color-mix(in_srgb,var(--primary)_5%,transparent)]"
+            : "";
           return (
             // The row button and the "View as" button are SIBLINGS (a button
             // inside a button is invalid HTML and swallows the inner click).
-            <li key={entry.creatorId} className="flex items-center gap-1">
+            <li
+              key={entry.creatorId}
+              className={`${cardClass}${selClass}${
+                onSelect ? " hover:bg-[var(--surface-hover)]" : ""
+              }`}
+            >
               {onSelect ? (
                 <button
                   type="button"
@@ -241,7 +266,7 @@ export function RankedCreatorRows({
                   data-rank={i + 1}
                   data-viewer={isViewer ? "true" : undefined}
                   onClick={() => onSelect(entry.creatorId)}
-                  className={`${rowClass}${selClass} cursor-pointer hover:bg-[var(--surface-hover)]`}
+                  className={`${rowClass} cursor-pointer`}
                 >
                   <RowBody
                     entry={entry}
@@ -255,7 +280,7 @@ export function RankedCreatorRows({
                   data-testid="lb-row"
                   data-rank={i + 1}
                   data-viewer={isViewer ? "true" : undefined}
-                  className={`${rowClass}${selClass}`}
+                  className={rowClass}
                 >
                   <RowBody
                     entry={entry}

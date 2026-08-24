@@ -15,6 +15,7 @@ import { Bookmark, BookmarkCheck } from "lucide-react";
 import { fmtCompact } from "@/components/leaderboard/format";
 import { PlatformGlyph } from "./PlatformGlyph";
 import type { MarketplaceDirectoryCard } from "@/lib/marketplace/types";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 function initials(name: string): string {
   return name
@@ -43,17 +44,13 @@ export function CreatorCard({ creator, saved, onToggleSave }: CreatorCardProps) 
       >
         <div className="flex items-center gap-3">
           <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl surface-secondary text-sm font-medium text-themed-muted ring-1 ring-[var(--glass-border)]">
-            {creator.avatarUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={creator.avatarUrl}
-                alt={creator.displayName}
-                loading="lazy"
-                className="h-full w-full object-cover"
-              />
-            ) : (
-              initials(creator.displayName)
-            )}
+            <UserAvatar
+              image={creator.avatarUrl}
+              fallback={initials(creator.displayName)}
+              alt={creator.displayName}
+              className="h-full w-full"
+              fallbackClassName="bg-transparent text-sm font-medium text-themed-muted"
+            />
           </div>
           <div className="min-w-0 flex-1">
             <h3 className="truncate text-lg font-bold text-themed">

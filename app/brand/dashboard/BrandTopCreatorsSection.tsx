@@ -53,6 +53,7 @@ import {
   fmtCompact,
   PLATFORM_LABELS,
 } from "@/app/community/dashboard/charts/chart-kit";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 /**
  * Fetch one page of top creators. The PARENT owns the network call (it knows
@@ -421,19 +422,12 @@ function TopCreatorRankedRow({
       </span>
 
       {/* Avatar. */}
-      {creator.image ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={creator.image}
-          alt={creator.name ?? "Creator"}
-          loading="lazy"
-          className="h-9 w-9 shrink-0 rounded-full object-cover"
-        />
-      ) : (
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full surface-secondary text-xs font-bold text-themed-muted">
-          {(creator.name ?? "?")[0]?.toUpperCase()}
-        </div>
-      )}
+      <UserAvatar
+        image={creator.image}
+        name={creator.name}
+        alt={creator.name ?? "Creator"}
+        className="h-9 w-9 shrink-0 rounded-full"
+      />
 
       {/* Identity: name · email · platform-handle chips. */}
       <div className="min-w-0 flex-1">

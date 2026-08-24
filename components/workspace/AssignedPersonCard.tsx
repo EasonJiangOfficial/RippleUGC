@@ -2,6 +2,7 @@
 import { useRouter } from "next/navigation";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { type LucideIcon } from "lucide-react";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 export interface AssignedPersonStat { label: string; value: string | number; icon: LucideIcon; }
 export interface AssignedPersonCardProps {
@@ -32,12 +33,12 @@ export function AssignedPersonCard({ name, email, image, href, stats }: Assigned
       onKeyDown={(e: React.KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } }}
       onClick={open}>
       <div className="mb-4 flex items-start gap-3">
-        {image ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={image} alt="" className="h-9 w-9 shrink-0 rounded-full object-cover ring-1 ring-[var(--glass-border)]" />
-        ) : (
-          <div className="text-caption flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-themed bg-[var(--surface-hover)] text-themed-muted">{initials(name, email)}</div>
-        )}
+        <UserAvatar
+          image={image}
+          fallback={initials(name, email)}
+          className="h-9 w-9 shrink-0 rounded-full ring-1 ring-[var(--glass-border)]"
+          fallbackClassName="text-caption border border-themed bg-[var(--surface-hover)] font-normal"
+        />
         <div className="min-w-0 flex-1">
           <h3 className="text-body-sm truncate text-themed">{displayName}</h3>
           {name && <p className="text-label truncate text-themed-muted">{email}</p>}

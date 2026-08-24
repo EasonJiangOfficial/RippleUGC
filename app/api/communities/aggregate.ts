@@ -21,6 +21,7 @@ import type {
   CommunityMemberRow,
   LeaderboardWindow,
 } from "@/lib/community";
+import { resolveDisplayImage } from "@/lib/resolve-image";
 
 /** Days back for a windowed leaderboard. `all` returns null (no time filter). */
 function windowStart(window: LeaderboardWindow): Date | null {
@@ -148,29 +149,40 @@ export async function aggregateMembers(
     if (campaign.name) entry.campaigns.add(campaign.name);
   }
 
-  return seeds.map((seed) => {
-    const entry = stats.get(seed.creatorId) ?? {
-      totalViews: 0,
-      videoCount: 0,
-      brands: new Set<string>(),
-      campaigns: new Set<string>(),
-    };
-    const brands = Array.from(entry.brands).sort((a, b) => a.localeCompare(b));
-    const campaignNames = Array.from(entry.campaigns).sort((a, b) =>
-      a.localeCompare(b),
-    );
-    return {
-      creatorId: seed.creatorId,
-      name: seed.name,
-      image: seed.image,
-      totalViews: entry.totalViews,
-      videoCount: entry.videoCount,
-      brandCount: brands.length,
-      brands,
-      campaigns: campaignNames,
-      campaignCount: campaignNames.length,
-    };
-  });
+  // `image` is resolved HERE, where seeds become rows, and NOT in the route.
+  // `buildLeaderboard` below maps over these same rows, so both the `members`
+  // table and the `leaderboard` in the response get the resolved value from one
+  // edit. `User.image` is dual-format — a full https URL (Google OAuth) or the
+  // BARE storage key `avatars/<id>/profile.jpg` that POST /api/user/avatar
+  // writes — and a bare key in an <img src> resolves against the CURRENT ROUTE,
+  // 404s, and paints a broken-image glyph (owner report, 2026-08-24).
+  return Promise.all(
+    seeds.map(async (seed) => {
+      const entry = stats.get(seed.creatorId) ?? {
+        totalViews: 0,
+        videoCount: 0,
+        brands: new Set<string>(),
+        campaigns: new Set<string>(),
+      };
+      const brands = Array.from(entry.brands).sort((a, b) =>
+        a.localeCompare(b),
+      );
+      const campaignNames = Array.from(entry.campaigns).sort((a, b) =>
+        a.localeCompare(b),
+      );
+      return {
+        creatorId: seed.creatorId,
+        name: seed.name,
+        image: await resolveDisplayImage(seed.image),
+        totalViews: entry.totalViews,
+        videoCount: entry.videoCount,
+        brandCount: brands.length,
+        brands,
+        campaigns: campaignNames,
+        campaignCount: campaignNames.length,
+      };
+    }),
+  );
 }
 
 /**

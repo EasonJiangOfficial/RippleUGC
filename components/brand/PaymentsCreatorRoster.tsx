@@ -48,6 +48,7 @@ import { useImpersonation } from "@/components/ImpersonationBanner";
 import { ManualMatchPanel } from "@/components/campaigns/ManualMatchPanel";
 import { brandMatchPanelEndpoints } from "@/components/brand/BrandVideoMatchingSection";
 import { formatHandle } from "@/lib/platform-display";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -756,18 +757,12 @@ export function PaymentsCreatorRoster({
                       >
                         <td className="px-4 py-2">
                           <div className="flex min-w-0 items-center gap-2.5">
-                            {creator.image ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
-                                src={creator.image}
-                                alt=""
-                                className="h-7 w-7 shrink-0 rounded-full object-cover"
-                              />
-                            ) : (
-                              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full surface-secondary text-[10px] font-bold text-themed-muted">
-                                {(creator.name ?? "?")[0]?.toUpperCase()}
-                              </div>
-                            )}
+                            <UserAvatar
+                              image={creator.image}
+                              name={creator.name}
+                              className="h-7 w-7 shrink-0 rounded-full"
+                              fallbackClassName="text-[10px]"
+                            />
                             <div className="min-w-0">
                               <p className="truncate text-sm font-medium text-themed">
                                 {creator.name ?? "Unknown creator"}

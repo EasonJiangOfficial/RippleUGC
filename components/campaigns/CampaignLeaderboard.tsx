@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { TikTokIcon, InstagramIcon } from "@/components/ui/PlatformIcon";
 import { formatHandle } from "@/lib/platform-display";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 type View = "creators" | "videos";
 
@@ -473,20 +474,13 @@ export function CampaignLeaderboard({
 // ─── Row renderers ───────────────────────────────────────────────────────
 
 function CreatorAvatar({ entry }: { entry: CreatorEntry }) {
-  if (entry.image) {
-    return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img
-        src={entry.image}
-        alt={entry.name ?? "Creator"}
-        className="w-9 h-9 rounded-full object-cover"
-      />
-    );
-  }
   return (
-    <div className="w-9 h-9 rounded-full surface-secondary flex items-center justify-center text-xs font-bold text-themed-muted">
-      {(entry.name ?? "?")[0]?.toUpperCase()}
-    </div>
+    <UserAvatar
+      image={entry.image}
+      name={entry.name}
+      alt={entry.name ?? "Creator"}
+      className="h-9 w-9 shrink-0 rounded-full"
+    />
   );
 }
 
