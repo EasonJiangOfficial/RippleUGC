@@ -2394,6 +2394,10 @@ function PostCard({
               <p className="text-[11px] text-themed/60 line-clamp-2 leading-snug mb-1">{truncate(post.caption, 80)}</p>
             )}
             <div className="flex items-center gap-2 text-[10px] text-themed/40">
+              {/* NOT formatViewCount (used at the two larger view readouts in
+                  this file): the `> 0` guard already hides a never-measured
+                  count in this compact chip, so no misleading "0" can render.
+                  See lib/format-views.ts. */}
               {post.viewCount > 0 && (
                 <span className="flex items-center gap-0.5">
                   <Eye className="w-2.5 h-2.5" /> {formatCompactCount(post.viewCount)}
