@@ -106,8 +106,18 @@ test.describe('Auto Poster (/posts/create)', () => {
       page.getByPlaceholder('Write an engaging caption...'),
     ).toBeVisible();
 
-    // datetime-local schedule input
-    await expect(page.locator('input[type="datetime-local"]')).toBeVisible();
+    // Schedule control. NOT `input[type="datetime-local"]` any more: every
+    // native date/time input in the app was retired (PR #1466) in favour of
+    // `components/ui/DateTimePicker`, which renders a button opening a
+    // calendar popover. `__tests__/no-native-date-inputs.guard.test.ts` keeps
+    // it that way, so asserting the native input would demand a control the
+    // codebase deliberately no longer has.
+    //
+    // `aria-haspopup="dialog"` is what the trigger IS, not what it says — the
+    // same selector rule as e2e/helpers.ts#login.
+    await expect(
+      page.locator('button[aria-haspopup="dialog"]').first(),
+    ).toBeVisible();
 
     // Submit button — "Schedule Post"
     await expect(
