@@ -8,6 +8,7 @@ import {
 } from "@/components/ui/PlatformIcon";
 import { timeAgo } from "@/lib/relative-time";
 import { formatHandle } from "@/lib/platform-display";
+import { formatViewCount } from "@/lib/format-views";
 
 function formatCount(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -154,7 +155,7 @@ export function UnifiedVideoCard({
                 <PlatformBadgeIcon platform={p.platform} className="w-3 h-3 shrink-0" />
                 <span className="truncate">{formatHandle(p.username)}</span>
                 <span className="ml-auto shrink-0">
-                  {formatCount(p.viewCount)} views
+                  {formatViewCount(p.viewCount)} views
                 </span>
               </div>
             ))}

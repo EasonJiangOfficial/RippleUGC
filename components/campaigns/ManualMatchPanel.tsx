@@ -26,6 +26,7 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import { ScheduledPostsPagination } from "@/components/posts/ScheduledPostsPagination";
 import { useToast } from "@/lib/toast-context";
+import { formatViewCount } from "@/lib/format-views";
 import {
   emptySelection,
   selectPost,
@@ -1443,11 +1444,15 @@ function MatchedTab({
               {posts.map((post) => (
                 <span
                   key={post.linkId}
-                  title={`${post.viewCount.toLocaleString("en-US")} views on ${post.platform}`}
+                  title={
+                    post.viewCount > 0
+                      ? `${post.viewCount.toLocaleString("en-US")} views on ${post.platform}`
+                      : `No view count has ever been reported for this ${post.platform} post`
+                  }
                   className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-secondary)] px-2 py-0.5 text-[10px] font-medium text-themed-muted tabular-nums"
                 >
                   <PlatformIcon platform={post.platform} className="w-2.5 h-2.5" />
-                  {fmtCount(post.viewCount)}
+                  {formatViewCount(post.viewCount)}
                 </span>
               ))}
               {groupIrrelevant && (
@@ -1601,7 +1606,7 @@ function MatchedPostCard({
           </p>
         )}
         <span className="flex items-center gap-0.5 text-[10px] text-themed/40 tabular-nums">
-          <Eye className="w-2.5 h-2.5" /> {fmtCount(post.viewCount)} views
+          <Eye className="w-2.5 h-2.5" /> {formatViewCount(post.viewCount)} views
         </span>
         {postedLabel && (
           <span className="text-[10px] text-themed/40">Posted {postedLabel}</span>
