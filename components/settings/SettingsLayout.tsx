@@ -24,6 +24,9 @@
  *     NO, and it is a card of labelled fields  rule 2, <SettingsColumns>
  *     NO, and it is a SHORT preference card .  rule 3, <SettingsShareRow>
  *
+ * Rule 3 pairs by HEIGHT: two per line, and a card that is taller than its
+ * would-be neighbour goes LAST so it takes a line alone. See rule 3.
+ *
  * Rule 2 changed in this pass (it PACKS now, it does not pair). Rule 3 did
  * not change, because it was measured and it is already the better shape for
  * short cards — see the numbers under it.
@@ -175,26 +178,45 @@ export function SettingsColumns({
 }
 
 /**
- * Rule 3. A row of short preference cards, sharing the width in equal parts.
+ * Rule 3. A row of short preference cards, TWO to a line, sharing the width.
  *
- * KEPT ON PURPOSE, and the numbers are why. This was deleted in this pass on
- * the assumption that rule 2 subsumed it, and the measurement said otherwise.
- * Creator's three preference cards (Appearance 118, Auto editing 185.5, Setup
- * Guide 133.9) at 1440:
+ * KEPT, but the basis changed in report 4 and that is the whole fix for the
+ * band the owner photographed under Appearance. A share row is still a ROW:
+ * whatever sits on a line together must end level or end ragged. At
+ * `basis-72` all three Creator preference cards fitted on ONE line, so the
+ * tallest set the height and the other two ended early — Appearance 118,
+ * Auto editing 185.5, Setup Guide 133.9, a 67.5px ragged bottom under two of
+ * the three.
  *
- *   as a share row .......  185.5px tall, 67.5px ragged, 41 923px² of air
- *   packed at 2 columns ..  251.1px tall, 82.4px spread, 45 485px² of air
+ * At `basis-[28rem]` (448px) only TWO fit on a 1088px line, so the row wraps
+ * and the fix becomes an ORDERING one, which is free: put the cards of
+ * SIMILAR height on the same line and let the odd tall one take a line of its
+ * own, where it is the only card and cannot be ragged against anything. It
+ * also gets the full width, so its description stops wrapping and the card
+ * gets SHORTER — Auto editing goes 185.5 to about 100.
  *
- * Packing lost on BOTH counts. Three short cards already get a column each in
- * a three-up row, so packing has nothing left to pack — it only takes the
- * third column away and makes the row taller. Do not "unify" this into rule 2
- * again without re-running e2e/visual/tools/settingsgap.mjs.
+ * Creator, measured at 1440 with e2e/visual/tools/settingsgap.mjs:
  *
- * `basis-72` is the width below which a card wraps to the next line and that
- * line's cards re-share the full width, so the row always ends flush — with
- * three cards, with two, with one, and with one of them rendering null. A
- * `columns-3` flow would leave the third column empty in that last case; this
- * does not, which is the other reason it stays.
+ *   three-up at basis-72 ......  67.5px ragged, largest hole 43 498px²
+ *   two-up, tall card last ....   0px ragged,   largest hole 18 106px²
+ *
+ * Total air on the facet fell from 216 888px² to 163 130px². The page is
+ * 60px taller, and that is the trade being made on purpose: 60px of honest
+ * height in exchange for the dead band, because a card that is 118px tall
+ * beside 60px of nothing reads as a hole and a card that is simply 118px
+ * tall does not.
+ *
+ * Packing these three as rule 2 is still WRONG and was re-measured in this
+ * pass. Folded into the Creator form group the CSS column balancer had no
+ * good break point and came apart completely: 388.9px of column spread and a
+ * 223 505px² hole, five times the defect it was meant to fix. A multi-column
+ * balancer can only break BETWEEN cards, so a group of large unbreakable
+ * blocks has no split near the half — see rule 2, and do not retry this
+ * without re-running the tool.
+ *
+ * Wrapping is also what keeps the row safe when a card renders null (Auto
+ * editing with no assigned editor): the remaining cards re-share the line and
+ * the row still ends flush. A `columns-3` flow would leave a column empty.
  */
 export function SettingsShareRow({
   children,
@@ -204,7 +226,7 @@ export function SettingsShareRow({
   return (
     <div
       className={cn(
-        "flex flex-wrap items-start gap-4 [&>*]:min-w-0 [&>*]:flex-1 [&>*]:basis-72",
+        "flex flex-wrap items-start gap-4 [&>*]:min-w-0 [&>*]:flex-1 [&>*]:basis-[28rem]",
         className,
       )}
       {...rest}
