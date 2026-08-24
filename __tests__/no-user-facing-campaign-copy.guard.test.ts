@@ -263,9 +263,7 @@ function templateQuasis(src: string): Array<{ start: number; text: string }> {
  * stopped violating, so fixing the copy forces the entry out rather than
  * leaving a dead exemption that quietly covers the next regression.
  */
-const KNOWN_TEMPLATE_COPY_GAPS: readonly string[] = [
-  "components/dashboard/HiddenCampaignDisclosure.tsx",
-];
+const KNOWN_TEMPLATE_COPY_GAPS: readonly string[] = [];
 
 function lineOf(src: string, index: number): number {
   return src.slice(0, index).split("\n").length;
