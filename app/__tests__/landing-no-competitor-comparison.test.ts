@@ -9,9 +9,9 @@
  * gone from the landing page, gone from the pricing page, component source
  * still intact.
  *
- * app/page.tsx is a heavy "use client" component (three.js Brain3D, framer-
- * motion, several ssr:false dynamic imports), so a full jsdom render is both
- * slow and fragile. This mirrors the repo's static-source guard convention
+ * app/page.tsx is a "use client" component (framer-motion, browser-only nav
+ * state), so a full jsdom render is slower and more fragile than reading the
+ * source. This mirrors the repo's static-source guard convention
  * (app/__tests__/landing-nav-no-marketplace.test.ts, landing-no-ai-feedback.test.ts).
  */
 import { readFileSync } from "node:fs";

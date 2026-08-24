@@ -48,9 +48,9 @@ import type {
   LatestPostsPage,
 } from "@/lib/community/dashboard-types";
 import { timeAgo } from "@/lib/relative-time";
-import { ChartCard, fmtCompact } from "@/app/community/dashboard/charts/chart-kit";
+import { ChartCard, ChartEmpty, fmtCompact } from "@/app/community/dashboard/charts/chart-kit";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
-import { getPlatformVideoUrl } from "@/lib/platform-display";
+import { getPlatformVideoUrl, formatHandle } from "@/lib/platform-display";
 
 /**
  * Fetch one page of latest posts. Injectable so tests (and future callers)
@@ -116,7 +116,7 @@ interface LatestPostsSectionProps {
 
 export function LatestPostsSection({
   fetchLatestPosts = defaultFetchLatestPosts,
-  subtitle = "Newest posts on your campaigns · cross-platform copies listed separately",
+  subtitle = "Newest posts on your UGC deals · cross-platform copies listed separately",
   thumbnailHealUrl,
   campaignOptions = [],
 }: LatestPostsSectionProps) {
@@ -212,7 +212,7 @@ export function LatestPostsSection({
           value={campaignId}
           onChange={setCampaignId}
           disabled={isLoading}
-          ariaLabel="Latest posts campaign filter"
+          ariaLabel="Latest posts UGC deal filter"
         />
       }
     >
@@ -227,20 +227,25 @@ export function LatestPostsSection({
               Retry
             </button>
           </div>
-        ) : posts.length === 0 ? (
+        ) : posts.length === 0 && isLoading ? (
           <div className="flex flex-col items-center justify-center py-12 text-center">
-            {isLoading ? (
-              <RippleLoader variant="inline" />
-            ) : (
-              <>
-                <History className="mb-3 h-10 w-10 text-themed-dim" />
-                <p className="text-sm text-themed-muted">
-                  No posts yet. Posts appear here as your creators&apos;
-                  content syncs.
-                </p>
-              </>
-            )}
+            <RippleLoader variant="inline" />
           </div>
+        ) : posts.length === 0 ? (
+          /* The shared `ChartEmpty` strip, NOT a centred poster — and it must
+             be the WHOLE body so `ChartCard` sees it as its only child and
+             collapses the shell (see `collapsed` in chart-kit). The
+             Top-Videos card beside this one already did; this one kept a
+             ~290px poster, so on a creator with nothing published the grid
+             row stayed tall and the collapse bought nothing.
+             Copy is scope-neutral on purpose: the old sentence said "as your
+             creators' content syncs", which is false on the CREATOR
+             dashboard, where these are the viewer's own posts. */
+          <ChartEmpty
+            icon={History}
+            message="No posts yet"
+            hint="Posts appear here as published content syncs."
+          />
         ) : (
           <>
             <ul className="space-y-1">
@@ -331,7 +336,7 @@ function PlatformHandle({
 }) {
   const cls = "h-3 w-3 shrink-0";
   const text = username
-    ? `@${username}`
+    ? `${formatHandle(username)}`
     : platform === "TIKTOK"
       ? "TikTok"
       : platform === "INSTAGRAM"
@@ -364,7 +369,7 @@ function PlatformHandle({
     );
   }
   return (
-    <span className="inline-flex min-w-0 items-center gap-1 font-medium text-red-600 dark:text-red-400">
+    <span className="inline-flex min-w-0 items-center gap-1 font-medium text-[var(--color-danger)]">
       <YouTubeIcon className={cls} />
       <span className="truncate">{text}</span>
     </span>

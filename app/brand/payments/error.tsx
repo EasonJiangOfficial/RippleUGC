@@ -38,16 +38,16 @@ export default function BrandPaymentsError({
 
   return (
     <div className="flex min-h-[60vh] items-center justify-center p-6">
-      <div className="max-w-md w-full rounded-2xl border border-red-200 dark:border-red-900/50 bg-white dark:bg-gray-900 p-8 text-center shadow-lg">
-        <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-red-100 dark:bg-red-900/30">
-          <svg className="h-6 w-6 text-red-600 dark:text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+      <div className="max-w-md w-full rounded-2xl border border-[var(--color-danger)] border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-white bg-[var(--surface-secondary)] p-8 text-center shadow-lg">
+        <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)]">
+          <svg className="h-6 w-6 text-[var(--color-danger)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
             <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
           </svg>
         </div>
-        <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-2">
+        <h2 className="text-body-sm text-themed-muted dark:text-white mb-2">
           {chunk ? "A new version is available" : "Something went wrong"}
         </h2>
-        <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">
+        <p className="text-sm text-themed-muted mb-6">
           {chunk
             ? "The app was updated in the background. Reload to get the latest version."
             : "This glitch was reported to us automatically — there's nothing you need to do. Try again, or head back to your dashboard."}
@@ -55,13 +55,13 @@ export default function BrandPaymentsError({
         <div className="flex gap-3 justify-center">
           <button
             onClick={chunk ? () => window.location.reload() : reset}
-            className="rounded-xl bg-blue-600 px-6 py-2.5 text-sm font-medium text-white hover:bg-blue-700 transition-colors"
+            className="rounded-md bg-[var(--color-primary)] px-6 py-2.5 text-sm font-medium text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)] transition-colors"
           >
             {chunk ? "Reload" : "Try Again"}
           </button>
           <button
             onClick={() => (window.location.href = "/brand/dashboard")}
-            className="rounded-xl border border-gray-200 dark:border-gray-700 px-6 py-2.5 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
+            className="rounded-md border border-themed px-6 py-2.5 text-sm font-medium text-themed-muted text-themed hover:bg-[var(--surface-secondary)] transition-colors"
           >
             Go to Dashboard
           </button>

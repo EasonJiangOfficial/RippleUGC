@@ -122,8 +122,8 @@ export default function VaCreatorWarmupPage() {
             {initials(creator.name, creator.email)}
           </div>
           <div className="min-w-0">
-            <h1 className="flex items-center gap-2 truncate text-2xl font-bold text-themed">
-              <Flame className="h-6 w-6 shrink-0 text-[var(--color-warning)]" />
+            <h1 className="flex items-center gap-2 truncate text-heading-3 text-themed">
+              <Flame className="h-6 w-6 shrink-0 text-themed-dim" />
               {creatorLabel(creator)}
             </h1>
             <p className="truncate text-xs text-[var(--glass-text-muted)]">

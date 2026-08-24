@@ -41,10 +41,14 @@ describe("PostCard targetless-incomplete display", () => {
         targets={[]}
       />,
     );
+    // `closest("span")` matches the element ITSELF first, and since
+    // 0e0a11dfa the label lives in an inner `<span class="truncate">` so
+    // the row can shrink to the planner's pitch. The titled pill is that
+    // span's parent, so the query has to ask for the span that HAS a title.
     const pill = screen.getByText(TARGETLESS_INCOMPLETE_LABEL);
-    expect(pill.closest("span")?.getAttribute("title")?.toLowerCase()).toContain(
-      "account",
-    );
+    expect(
+      pill.closest("span[title]")?.getAttribute("title")?.toLowerCase(),
+    ).toContain("account");
   });
 
   it("does NOT mislabel a genuinely mid-pipeline row (videoless + a live campaign) as incomplete", () => {

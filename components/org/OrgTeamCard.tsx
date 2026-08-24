@@ -47,6 +47,8 @@ import {
 import { ShareableInviteLink } from "@/components/team/ShareableInviteLink";
 import { safeJson } from "@/lib/safe-json";
 import { useToast } from "@/lib/toast-context";
+import { UserAvatar } from "@/components/ui/UserAvatar";
+import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
 
 /** Which org's team API this card talks to. */
 export type OrgTeamKind = "brand" | "community";
@@ -109,7 +111,7 @@ function RemoveTeamMemberDialog({
     >
       <div className="space-y-5">
         <div className="flex gap-3">
-          <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-red-500/15 text-red-500">
+          <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)]">
             <AlertTriangle className="h-5 w-5" />
           </div>
           <p className="text-sm leading-relaxed text-themed-muted">
@@ -160,6 +162,7 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
   const [inviting, setInviting] = useState(false);
   const [inviteError, setInviteError] = useState("");
   const [inviteSuccess, setInviteSuccess] = useState("");
+  const armTimeout = useUnmountSafeTimeout();
   // Partial success: the member was added but their (credentials /
   // notification) email could not be delivered — amber, not red.
   const [inviteWarning, setInviteWarning] = useState("");
@@ -250,7 +253,7 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
       }
       setInviteEmail("");
       loadTeam();
-      setTimeout(() => setInviteSuccess(""), 6000);
+      armTimeout(() => setInviteSuccess(""), 6000);
     } catch {
       setInviteError("Network error");
     } finally {
@@ -356,10 +359,10 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
   return (
     <div className="space-y-6">
       <GlassCard>
-        <div className="mb-6 flex items-center gap-3 border-b border-themed pb-4">
-          <UserCog className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+        <div className="mb-6 flex items-start gap-2.5 border-b border-themed pb-4">
+          <UserCog className="mt-0.5 shrink-0 h-4 w-4 text-themed-dim" />
           <div>
-            <h2 className="text-base font-semibold text-themed">
+            <h2 className="text-body-sm text-themed">
               Leadership team
             </h2>
             <p className="text-xs text-themed-muted">
@@ -406,17 +409,17 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
           </form>
         )}
         {inviteError && (
-          <p className="mb-3 text-sm text-red-500 dark:text-red-400">
+          <p className="mb-3 text-sm text-[var(--color-danger)]">
             {inviteError}
           </p>
         )}
         {inviteSuccess && (
-          <p className="mb-3 text-sm text-emerald-600 dark:text-emerald-400">
+          <p className="mb-3 text-sm text-[var(--color-success)]">
             {inviteSuccess}
           </p>
         )}
         {inviteWarning && (
-          <p className="mb-3 text-sm text-amber-600 dark:text-amber-400">
+          <p className="mb-3 text-sm text-[var(--color-warning)]">
             {inviteWarning}
           </p>
         )}
@@ -445,18 +448,12 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
                 key={member.id}
                 className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg surface-secondary p-3"
               >
-                {member.image ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={member.image}
-                    alt=""
-                    className="h-10 w-10 rounded-full object-cover"
-                  />
-                ) : (
-                  <div className="flex h-10 w-10 items-center justify-center rounded-full border border-themed bg-blue-600/15 text-sm font-medium text-themed">
-                    {(member.name ?? member.email)[0]?.toUpperCase()}
-                  </div>
-                )}
+                <UserAvatar
+                  image={member.image}
+                  name={member.name ?? member.email}
+                  className="h-10 w-10 shrink-0 rounded-full"
+                  fallbackClassName="border border-themed bg-[var(--surface-hover)] text-caption"
+                />
 
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium text-themed">
@@ -485,7 +482,7 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
                         handleToggleAlerts(member.id, e.target.checked)
                       }
                       aria-label={`Creator alert emails for ${member.email}`}
-                      className="h-4 w-4 shrink-0 cursor-pointer accent-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+                      className="h-4 w-4 shrink-0 cursor-pointer accent-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-50"
                     />
                     <span className="hidden sm:inline">
                       Creator alert emails
@@ -493,11 +490,13 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
                   </label>
                 )}
 
+                {/* A ROLE is not a status. OWNER used to read as a warning
+                    and every other seat as the action colour; both are the
+                    neutral badge now, with OWNER carrying full-strength ink
+                    because it is the one seat that differs (§6). */}
                 <span
-                  className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-                    member.role === "OWNER"
-                      ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
-                      : "bg-blue-500/10 text-blue-600 dark:text-blue-400"
+                  className={`text-micro rounded-sm bg-[var(--surface-hover)] px-1.5 py-0.5 uppercase ${
+                    member.role === "OWNER" ? "text-themed" : "text-themed-muted"
                   }`}
                 >
                   {member.role}
@@ -545,7 +544,7 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
                     <button
                       onClick={() => setPendingRemove(member)}
                       disabled={removingId === member.id}
-                      className="rounded-lg p-1.5 text-red-500 transition-colors hover:bg-red-500/10 disabled:opacity-50 dark:text-red-400"
+                      className="rounded-lg p-1.5 text-[var(--color-danger)] transition-colors hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] disabled:opacity-50"
                       title="Remove member"
                       aria-label="Remove member"
                     >

@@ -159,7 +159,7 @@ export async function POST(req: NextRequest) {
 
   if (!campaign) {
     return NextResponse.json(
-      { error: "Campaign not found or does not belong to your account." },
+      { error: "UGC Deal not found or does not belong to your account." },
       { status: 404 }
     );
   }

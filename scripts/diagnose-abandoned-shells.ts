@@ -128,7 +128,6 @@ async function main(): Promise<void> {
       creativePhase: true,
       publishJobId: true,
       editorState: true,
-      editTask: { select: { id: true } },
       filledFromDriveAt: true,
       reviewPublicId: true,
       manualPostUrls: true,
@@ -173,7 +172,7 @@ async function main(): Promise<void> {
     // even if the row is genuinely stuck.
     console.log(
       `    NOT-CHECKED-BY-PREDICATE: publishJobId=${r.publishJobId ?? "—"} ` +
-        `editorState=${r.editorState} editTask=${r.editTask ? "yes" : "—"} ` +
+        `editorState=${r.editorState} ` +
         `filledFromDrive=${r.filledFromDriveAt?.toISOString() ?? "—"} ` +
         `reviewLink=${r.reviewPublicId ? "minted" : "—"} ` +
         `manualPostUrls=${r.manualPostUrls ? "set" : "—"} ` +

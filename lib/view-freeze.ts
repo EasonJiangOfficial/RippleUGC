@@ -11,17 +11,16 @@
  * for every pre-existing campaign). New brand campaigns are created with 14
  * (lib/brand-campaign.ts). Bounds clamp to the admin's 1-365.
  *
- * The per-account resolver is called INSIDE each direct sync path
- * (lib/sync/instagram-sync.ts, tiktok-sync.ts, youtube-sync.ts) so every
- * caller — the refresh orchestrator, dashboard refresh, brand roster sync,
- * campaign refresh-views, and the OAuth reconnect resyncs — gets the
- * campaign-over-site window without each one re-implementing the lookup.
+ * This module is PURE resolution and does NOT read the DB. Each direct sync
+ * path (lib/sync/instagram-sync.ts, tiktok-sync.ts, youtube-sync.ts) loads
+ * the campaign's override itself via loadCampaignPaySnapshot and passes it
+ * in, so every caller — the refresh orchestrator, dashboard refresh, brand
+ * roster sync, campaign refresh-views, and the OAuth reconnect resyncs —
+ * gets the campaign-over-site window through one shared resolver.
  */
-import { prisma } from "@/lib/prisma";
 
 // Re-exported from the PURE module so client components (PayStructureForm's
-// "Freeze after (days)" prefill) can read the constant without pulling
-// PrismaClient — imported above — into the browser bundle. Single source of
+// "Freeze after (days)" prefill) can read the constant. Single source of
 // truth still: lib/view-freeze-defaults.ts.
 export { DEFAULT_VIEW_FREEZE_DAYS } from "@/lib/view-freeze-defaults";
 import { DEFAULT_VIEW_FREEZE_DAYS } from "@/lib/view-freeze-defaults";
@@ -53,32 +52,4 @@ export function resolveViewFreezeDays(
     return Math.min(365, Math.floor(siteDays));
   }
   return DEFAULT_VIEW_FREEZE_DAYS;
-}
-
-/**
- * Resolve the effective counting window for one connected account: its
- * campaign's override, else `siteDays` (the caller's already-loaded
- * SiteSettings value), else 30.
- *
- * DEFENSIVE on lookup failure: a DB error (or a legacy test fixture whose
- * prisma mock has no `connectedAccount`) falls back to the site value — a
- * slightly-off window is strictly better than a failed sync, and the
- * fallback is exactly the pre-stack-2 behavior.
- */
-export async function resolveViewFreezeDaysForAccount(
-  connectedAccountId: string,
-  siteDays: number | null | undefined,
-): Promise<number> {
-  try {
-    const account = await prisma.connectedAccount.findUnique({
-      where: { id: connectedAccountId },
-      select: { campaign: { select: { viewFreezeDays: true } } },
-    });
-    return resolveViewFreezeDays(
-      account?.campaign?.viewFreezeDays ?? null,
-      siteDays,
-    );
-  } catch {
-    return resolveViewFreezeDays(null, siteDays);
-  }
 }

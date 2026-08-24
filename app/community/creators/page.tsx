@@ -247,27 +247,27 @@ export default function CommunityCreatorsPage() {
 
   // Summary bar — Total Earnings intentionally DROPPED (CR-8). Money-free.
   const stats = [
-    { label: "Creators", value: String(creators.length), icon: Users, color: "text-blue-500" },
+    { label: "Creators", value: String(creators.length), icon: Users, color: "text-themed-dim" },
     {
       label: "Total Videos",
       value: fmtCompact(creators.reduce((s, c) => s + c.videoCount, 0)),
       icon: Video,
-      color: "text-blue-500",
+      color: "text-themed-dim",
     },
     {
       label: "Total Views",
       value: fmtCompact(creators.reduce((s, c) => s + c.totalViews, 0)),
       icon: Eye,
-      color: "text-blue-500",
+      color: "text-themed-dim",
     },
   ];
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-themed">
+        <h1 className="text-heading-3 text-themed">
           Your{" "}
-          <span className="font-display italic text-blue-600 dark:text-blue-400">
+          <span className="text-themed-muted">
             creators
           </span>
         </h1>
@@ -302,10 +302,10 @@ export default function CommunityCreatorsPage() {
               >
                 <Icon className={`h-4 w-4 shrink-0 ${stat.color}`} />
                 <div className="min-w-0">
-                  <p className="text-xs text-themed-dim truncate">{stat.label}</p>
-                  <p className="text-lg font-semibold text-themed tabular-nums">
-                    {stat.value}
+                  <p className="text-micro truncate uppercase text-themed-muted">
+                    {stat.label}
                   </p>
+                  <p className="nums text-body-sm text-themed">{stat.value}</p>
                 </div>
               </motion.div>
             );
@@ -339,7 +339,7 @@ export default function CommunityCreatorsPage() {
         <GlassCard>
           <div className="flex flex-col items-center justify-center py-12 text-center">
             <Users className="h-10 w-10 text-themed-dim mb-3" />
-            <h2 className="text-base font-semibold text-themed mb-1">
+            <h2 className="text-body-sm text-themed mb-1">
               No creators yet
             </h2>
             <p className="mb-4 max-w-md text-sm text-themed-muted">
@@ -394,6 +394,12 @@ export default function CommunityCreatorsPage() {
                 setPendingRemove(creators.find((c) => c.id === id) ?? null)
               }
               removingId={removingId}
+              // Phase — the org's own TrackerPhase rows, set by ORG STAFF. The
+              // picker is hidden for a read-only (view-as) session; the real
+              // gate is the server's `requireOrgSession` on
+              // PATCH /api/org/members/[creatorId]/tracker.
+              phaseOptions={phaseOptions}
+              canEditPhase={!readOnly}
             />
           ) : (
             <CreatorTracker

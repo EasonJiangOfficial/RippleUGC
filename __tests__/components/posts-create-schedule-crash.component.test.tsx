@@ -171,6 +171,9 @@ async function walkToScheduleStep(caption: string) {
 
   fireEvent.click(screen.getByText("Plan"));
   await flush();
+  // The count screen (owner, 2026-08-20). These walks are the SINGLE flow.
+  fireEvent.click(screen.getByText("Just one"));
+  await flush();
   // reference (optional, never blocks) → caption
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   await flush();
@@ -206,12 +209,17 @@ async function walkToPlatformsStep(caption: string) {
 
   fireEvent.click(screen.getByText("Plan"));
   await flush();
+  // The count screen (owner, 2026-08-20). These walks are the SINGLE flow.
+  fireEvent.click(screen.getByText("Just one"));
+  await flush();
+  // reference → caption. Optional, never blocks.
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   await flush();
   if (caption) {
     fireEvent.change(screen.getByLabelText("Caption"), { target: { value: caption } });
     await flush();
   }
+  // caption → platforms
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   await flush();
 }

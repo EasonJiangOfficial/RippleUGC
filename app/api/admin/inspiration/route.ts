@@ -19,6 +19,7 @@ import {
   addPublicCreator,
 } from "@/lib/inspiration/popular-creators";
 import { invalidateCachedTranscriptsForSource } from "@/lib/inspiration/transcript-lookup";
+import { formatHandle } from "@/lib/platform-display";
 
 // codex-review-P1-v3: the Railway scrape worker only handles Instagram + TikTok.
 // For YOUTUBE rows we skip the enqueue and write an explanatory scrapeError so
@@ -352,7 +353,7 @@ export async function DELETE(req: NextRequest) {
     );
 
     return NextResponse.json({
-      message: `Deleted @${creator.username} (${creator.platform})`,
+      message: `Deleted ${formatHandle(creator.username)} (${creator.platform})`,
       deletedVideos: deletedVideos.count,
       deletedSources: linkedCampaigns,
       evictedTranscripts,
@@ -394,7 +395,7 @@ export async function DELETE(req: NextRequest) {
   );
 
   return NextResponse.json({
-    message: `Cleaned up ${deletedCreators.count} broken creator records and ${deletedSourcesCount} orphaned campaign links`,
+    message: `Cleaned up ${deletedCreators.count} broken creator records and ${deletedSourcesCount} orphaned UGC deal links`,
     deletedCreators: deletedCreators.count,
     deletedSources: deletedSourcesCount,
     details: brokenCreators.map((c) => ({

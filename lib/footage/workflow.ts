@@ -8,7 +8,23 @@
  * POSTED is only set by the publish worker once a video is live — never here.
  *
  * MONEY-FREE: only creativePhase + editor workflow stamps + approval timestamp.
+ *
+ * ── THE EDITOR CLOCKS RIDE ALONG IN THE PATCH ──────────────────────────────
+ * HAND_OFF starts the CLAIM clock and REQUEST_REVISION starts a fresh DELIVERY
+ * clock (lib/editor/deadlines.ts). Both are plain fields on the patch this
+ * module already returns, so every caller that spreads `plan.patch` into its
+ * Prisma write (app/api/posts/[id]/route.ts, lib/va/brand-decision.ts) stamps
+ * them with NO diff of its own.
+ *
+ * ⛔ A deadline is NOT a publish gate. `lib/posts/editor-hold.ts` remains the
+ * single authority on whether a post is held at an editor, and it reads none
+ * of these columns.
  */
+import {
+  handOffDeadlinePatch,
+  revisionDeadlinePatch,
+  type EditDeadlinePatch,
+} from "@/lib/editor/deadlines";
 
 export const FOOTAGE_ACTIONS = [
   "HAND_OFF",
@@ -26,31 +42,13 @@ export interface FootageRowState {
   editRevisionCount?: number;
 }
 
-export interface FootageTransitionPatch {
+export interface FootageTransitionPatch extends EditDeadlinePatch {
   creativePhase?: "EDITING";
   editorState?: "NOT_STARTED";
   editStartedAt?: null;
   editDoneAt?: null;
   editedByUserId?: null;
   editRevisionCount?: number;
-  /**
-   * REQUEST_REVISION only — UNHOOK THE REJECTED CUT.
-   *
-   * Leaving it set publishes the video the creator just asked to be remade.
-   * The route's phase flip to EDITING holds the row (reason 1 of
-   * lib/posts/editor-hold.ts) only until the editor finishes the NEXT round —
-   * and FINISH accepts NO file (the cut may go over by Drive, see
-   * app/api/editor/videos/[id]/route.ts). On that path the phase flips back to
-   * FEEDBACK with the OLD `editedVideoId` still sitting there. If the creator
-   * had already pressed "Use this video", `videoId === editedVideoId`, so
-   * `hasUnacceptedEdit` is false, nothing holds the row, and Ripple publishes
-   * the rejected cut at its scheduled time with no warning.
-   *
-   * The caller additionally clears `videoId` when it IS the rejected cut. It
-   * cannot be done here: this function is pure and does not know the ids.
-   */
-  editedVideoId?: null;
-  editorDeliveredAt?: null;
 }
 
 export type FootageTransitionPlan =
@@ -63,9 +61,15 @@ export type FootageTransitionPlan =
     }
   | { ok: false; status: 409; message: string };
 
+/**
+ * `now` is injected so the deadline stamps stay testable; it defaults to the
+ * wall clock, which is what every existing caller (none of which passes it)
+ * keeps getting.
+ */
 export function planFootageTransition(
   current: FootageRowState,
   action: FootageAction,
+  now: Date = new Date(),
 ): FootageTransitionPlan {
   const { creativePhase, editorState, hasVideo, footageApprovedAt, editRevisionCount } = current;
 
@@ -86,7 +90,12 @@ export function planFootageTransition(
     }
     return {
       ok: true,
-      patch: { creativePhase: "EDITING", editorState: "NOT_STARTED", editRevisionCount: 0 },
+      patch: {
+        creativePhase: "EDITING",
+        editorState: "NOT_STARTED",
+        editRevisionCount: 0,
+        ...handOffDeadlinePatch(now),
+      },
       notifyEditors: true,
       clearFootageApproved: true,
     };
@@ -134,10 +143,7 @@ export function planFootageTransition(
       editDoneAt: null,
       editedByUserId: null,
       editRevisionCount: (editRevisionCount ?? 0) + 1,
-      // See FootageTransitionPatch.editedVideoId: without this a remake can
-      // publish the exact cut the creator rejected.
-      editedVideoId: null,
-      editorDeliveredAt: null,
+      ...revisionDeadlinePatch(now),
     },
     notifyEditors: true,
     clearFootageApproved: true,

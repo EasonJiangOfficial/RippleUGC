@@ -136,11 +136,18 @@ describe("GET /api/community/creators · auth / tenancy", () => {
       (c) => !c[0]?.take,
     );
     expect(portfolioCall![0].where.brandId).toBe("community-A");
-    // Deals query EXCLUDES the community-as-brand (own community never a "deal").
+    // UGC DEALS query excludes EVERY community's own program campaign, not just
+    // the viewing one. Each community auto-creates a "<Community> UGC Program"
+    // campaign per member with brandId = the community, so a member who belongs
+    // to a second community used to get that community's membership vehicle
+    // rendered as a deal chip (owner, 2026-08-20). The predicate is stated
+    // positively on the brand's org type, which subsumes the old
+    // `NOT: { brandId: <viewing community> }`.
     const dealsCall = mockPrisma.campaign.findMany.mock.calls.find(
       (c) => c[0]?.where?.archivedAt === null,
     );
-    expect(dealsCall![0].where.NOT).toEqual({ brandId: "community-A" });
+    expect(dealsCall![0].where.brand).toEqual({ orgType: "BRAND" });
+    expect(dealsCall![0].where.NOT).toBeUndefined();
   });
 
   it("a leader of a DIFFERENT community only ever queries THAT community", async () => {
@@ -276,7 +283,7 @@ describe("GET /api/community/creators · card fields", () => {
     const alice = body.creators.find((c: any) => c.creatorId === "creator-a");
     const bob = body.creators.find((c: any) => c.creatorId === "creator-b");
     // Non-hidden creator with a slug → canonical relative URL.
-    expect(alice.portfolioUrl).toBe("/creators/alice");
+    expect(alice.portfolioUrl).toBe("/portfolio/alice");
     // Hidden creator (has a slug) → link gated to null.
     expect(bob.portfolioUrl).toBeNull();
   });
@@ -299,7 +306,7 @@ describe("GET /api/community/creators · card fields", () => {
     const body = await res.json();
     const alice = body.creators.find((c: any) => c.creatorId === "creator-a");
     // The javascript: URL is NEVER emitted; falls back to the safe canonical URL.
-    expect(alice.portfolioUrl).toBe("/creators/alice");
+    expect(alice.portfolioUrl).toBe("/portfolio/alice");
     expect(JSON.stringify(body)).not.toContain("javascript:");
   });
 
@@ -332,6 +339,40 @@ describe("GET /api/community/creators · card fields", () => {
     // Only live accounts are queried.
     const caCall = mockPrisma.connectedAccount.findMany.mock.calls[0][0];
     expect(caCall.where.disconnectedAt).toBeNull();
+  });
+
+  it("collapses two live rows for the same platform + handle into one chip", async () => {
+    mockPrisma.connectedAccount.findMany.mockResolvedValue([
+      {
+        id: "outstand",
+        userId: "creator-a",
+        platform: "INSTAGRAM",
+        username: "quadtradewayz",
+        platformUserId: "out-1",
+        provider: "OUTSTAND",
+        tokenExpiresAt: null,
+        needsReauthAt: null,
+      },
+      {
+        id: "pfm",
+        userId: "creator-a",
+        platform: "INSTAGRAM",
+        username: "quadtradewayz",
+        platformUserId: "pfm-1",
+        provider: "POST_FOR_ME",
+        tokenExpiresAt: null,
+        needsReauthAt: null,
+      },
+    ]);
+    const res = await GET();
+    const body = await res.json();
+    const alice = body.creators.find((c: any) => c.creatorId === "creator-a");
+    expect(alice.accounts).toHaveLength(1);
+    expect(alice.connectedAccountCount).toBe(1);
+    expect(alice.accounts[0]).toMatchObject({
+      platform: "INSTAGRAM",
+      username: "quadtradewayz",
+    });
   });
 
   it("threads the membership's org-assigned status into the card row", async () => {

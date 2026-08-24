@@ -215,9 +215,15 @@ describe("clearNeedsReauth", () => {
 });
 
 describe("reconnectBadgeLabel", () => {
-  it('reads "Needs Reconnect" for a POST_FOR_ME account', () => {
-    expect(reconnectBadgeLabel("POST_FOR_ME")).toBe("Needs Reconnect");
-  });
+  it.each(["POST_FOR_ME", "OUTSTAND"])(
+    'reads "Needs Reconnect" for a placeholder-token account (%s)',
+    (provider) => {
+      // OUTSTAND stores a placeholder token exactly like POST_FOR_ME, so
+      // "Token Expired" was the wrong copy for it — there is no token of ours
+      // to expire. See lib/providers/placeholder-token.ts.
+      expect(reconnectBadgeLabel(provider)).toBe("Needs Reconnect");
+    },
+  );
 
   it.each(["META_DIRECT", "TIKTOK_DIRECT", "YOUTUBE_DIRECT"])(
     'reads "Token Expired" for a direct-provider account (%s)',

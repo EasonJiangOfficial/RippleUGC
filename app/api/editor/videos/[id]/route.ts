@@ -31,12 +31,24 @@ import { z } from "zod";
 import { requireEditor } from "@/lib/editor/auth";
 import { prisma } from "@/lib/prisma";
 import { planEditorTransition } from "@/lib/editor/workflow";
+// The editor's two clocks. START swaps the claim clock for a delivery clock;
+// FINISH stops both. They ride along in the SAME compare-and-set the workflow
+// patch already writes, so neither transition grew a query. A blown clock only
+// raises an escalation (worker/edit-deadline-sweep.ts) — it is never a publish
+// gate, and lib/posts/editor-hold.ts is untouched by it.
+import { startDeadlinePatch, finishDeadlinePatch } from "@/lib/editor/deadlines";
 import { planBreakTransition } from "@/lib/editor/breaks";
 import {
   lockEditPostRow,
   closeAndSummarizeSessionBreaks,
 } from "@/lib/editor/locked-post";
 import { Prisma } from "@prisma/client";
+import { notifyCreatorEditDelivered } from "@/lib/notification-service";
+import { headObject } from "@/lib/storage";
+import {
+  clampDeliverySizeBytes,
+  deliveryKindFromVideoMime,
+} from "@/lib/editing/edit-deliveries";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -96,6 +108,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       editNetMs: true,
       editBreakCount: true,
       editRevisionCount: true,
+      description: true,
+      script: true,
     },
   });
 
@@ -211,7 +225,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
 
     await prisma.scheduledPost.updateMany({
       where: { id, editorState: post.editorState, creativePhase: post.creativePhase },
-      data: plan.patch,
+      data: { ...plan.patch, ...startDeadlinePatch(now) },
     });
     return respondReload(id);
   }
@@ -240,10 +254,30 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // they could guess, and the creator would be shown someone else's file as
   // "your editor's delivery". Cheap read, and a bad id fails with no write at
   // all rather than aborting a transaction that has already closed breaks.
+  //
+  // The storage columns come back with it, because the cut is ALSO filed as a
+  // `PostEditDelivery` row below. `editedVideoId` is one column and the NEXT
+  // round overwrites it, so without that row round 1's cut stops being
+  // reachable the moment round 2 lands — and files 2..n of a round, attached
+  // through /api/editor/posts/[id]/deliveries, would sit beside a cut that is
+  // not in the same list as them.
+  let deliveredVideo: {
+    filename: string;
+    mimeType: string;
+    sizeBytes: bigint;
+    storagePath: string;
+  } | null = null;
+  let deliveredHead: { contentLength: number | null } | null = null;
   if (deliveredVideoId !== undefined) {
     const delivered = await prisma.video.findUnique({
       where: { id: deliveredVideoId },
-      select: { userId: true },
+      select: {
+        userId: true,
+        filename: true,
+        mimeType: true,
+        sizeBytes: true,
+        storagePath: true,
+      },
     });
     if (!delivered) {
       return NextResponse.json(
@@ -254,6 +288,15 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     if (delivered.userId !== userId) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
+    deliveredVideo = delivered;
+    // Asked BEFORE the transaction: a HEAD request inside it would hold the
+    // post's row lock across a network round trip. `/api/videos/presign`
+    // creates the Video row before the bytes are PUT, so "the row exists" is
+    // not "the object exists" — a miss leaves `uploadedAt` NULL and the
+    // creator's listing filters the row out rather than showing a 404 link.
+    // Null ONLY on a real 404; any other storage error throws and fails the
+    // FINISH, which is right: a delivery nobody can download is not a delivery.
+    deliveredHead = await headObject(delivered.storagePath);
   }
 
   const finishOutcome = await prisma.$transaction(async (tx) => {
@@ -265,7 +308,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     // Re-check the guard against the committed, lock-held state — a concurrent
     // FINISH may have moved the row to DONE while we were deciding.
     if (!row || row.editorState !== "IN_PROGRESS" || row.creativePhase !== post.creativePhase) {
-      return { status: 200 as const };
+      return { status: 200 as const, delivered: false };
     }
 
     // S12: session ownership — only the editor who owns the active session may
@@ -273,7 +316,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     // unowned (allowed — the phase guard above already gated it); a DIFFERENT
     // owner is refused BEFORE any break-close or state flip → no write at all.
     if (row.editedByUserId != null && row.editedByUserId !== userId) {
-      return { status: 403 as const };
+      return { status: 403 as const, delivered: false };
     }
 
     // Close any OPEN break so the paused interval counts, then sum THIS session's
@@ -301,7 +344,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         sessionBreakCount: closedCount,
       },
     );
-    if (!plan.ok || plan.idempotent) return { status: 200 as const };
+    if (!plan.ok || plan.idempotent) return { status: 200 as const, delivered: false };
 
     // Compare-and-set: only lands while the row is STILL the exact state the
     // transition was planned from — a second concurrent FINISH writes nothing.
@@ -311,20 +354,80 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       // losing concurrent FINISH cannot attach a second cut over the winner's.
       data:
         deliveredVideoId === undefined
-          ? plan.patch
+          ? { ...plan.patch, ...finishDeadlinePatch() }
           : {
               ...plan.patch,
+              ...finishDeadlinePatch(),
               editedVideoId: deliveredVideoId,
               editorDeliveredAt: now,
             },
     });
-    return { status: 200 as const };
+    // The cut ALSO becomes a delivery row, on the round the locked post says
+    // it is — so the round keeps its whole set of files and an earlier round's
+    // cut survives the next `editedVideoId` overwrite. `createMany` with
+    // `skipDuplicates` is not available without a unique index here, so a row
+    // already filed for this exact (round, video) is looked up and skipped: a
+    // FINISH that follows an explicit attach must not double the tray.
+    if (deliveredVideoId !== undefined && deliveredVideo) {
+      const alreadyFiled = await tx.postEditDelivery.findFirst({
+        where: {
+          scheduledPostId: id,
+          revisionNumber: row.editRevisionCount,
+          videoId: deliveredVideoId,
+        },
+        select: { id: true },
+      });
+      if (!alreadyFiled) {
+        const last = await tx.postEditDelivery.aggregate({
+          where: { scheduledPostId: id, revisionNumber: row.editRevisionCount },
+          _max: { sortOrder: true },
+        });
+        await tx.postEditDelivery.create({
+          data: {
+            scheduledPostId: id,
+            revisionNumber: row.editRevisionCount,
+            deliveredByUserId: userId!,
+            videoId: deliveredVideoId,
+            kind: deliveryKindFromVideoMime(deliveredVideo.mimeType),
+            storagePath: deliveredVideo.storagePath,
+            filename: deliveredVideo.filename,
+            contentType: deliveredVideo.mimeType,
+            sizeBytes: clampDeliverySizeBytes(
+              deliveredHead?.contentLength ?? deliveredVideo.sizeBytes,
+            ),
+            sortOrder: (last._max.sortOrder ?? -1) + 1,
+            uploadedAt: deliveredHead ? now : null,
+          },
+        });
+      }
+    }
+
+    // Only a transition that ACTUALLY wrote a cut is news for the creator. An
+    // idempotent second FINISH, a lost race, and a Finish with no file all fall
+    // through with `delivered: false` so nobody is told twice (or at all when
+    // nothing arrived).
+    return { status: 200 as const, delivered: deliveredVideoId !== undefined };
   });
 
   if (finishOutcome.status === 403) {
     return NextResponse.json(
       { error: "Another editor owns this session" },
       { status: 403 },
+    );
+  }
+
+  // Tell the CREATOR their cut is back. Best-effort and money-free, exactly
+  // like the creator -> editor notify on the hand-off side: a notification
+  // failure must never fail the editor's Finish.
+  if (finishOutcome.delivered) {
+    void notifyCreatorEditDelivered({
+      creatorUserId: post.userId,
+      editorUserId: userId!,
+      postId: id,
+      videoLabel: (post.description?.trim() || post.script?.trim() || "") as string,
+      revisionCount: post.editRevisionCount,
+    }).catch((err) =>
+      console.warn(`[editor] delivery notify failed for ${id}:`, err),
     );
   }
 

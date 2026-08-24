@@ -29,6 +29,7 @@ import { formatCompact } from "./format";
 // Leaf module — see its header: this indirection is what breaks the
 // TrendingNowSection ⇄ AddToPlannerSlideout import cycle (TDZ crash).
 import { trendingThumbType, type TrendingItem } from "./trending-item";
+import { formatHandle } from "@/lib/platform-display";
 
 const PAGE_SIZE = 10;
 
@@ -160,7 +161,7 @@ export function TrendingNowSection({
               onClick={() => setRecencyRange(opt.id)}
               className={
                 active
-                  ? "rounded-full bg-blue-500/10 px-3 py-1 text-blue-600"
+                  ? "rounded-full bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] px-3 py-1 text-[var(--link)]"
                   : "rounded-full px-3 py-1 text-themed-muted transition-colors hover:text-themed"
               }
             >
@@ -188,7 +189,7 @@ export function TrendingNowSection({
               ? `No popular-creator trends in ${selectedNicheName} yet`
               : "Still gathering trends"
           }
-          description="Trending only shows videos from popular creators. Nothing has landed in this time range yet — try a wider range, or check back as new posts come in."
+          description="Trending only shows videos from popular creators. Nothing has landed in this time range yet. Try a wider range, or check back as new posts come in."
         />
       ) : (
         <>
@@ -209,7 +210,7 @@ export function TrendingNowSection({
                 onClick={() => goToPage((p) => Math.max(1, p - 1))}
                 disabled={page === 1}
                 aria-label="Previous page"
-                className="rounded-full surface-secondary p-2 text-themed-muted transition-colors hover:bg-black/[0.04] disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-white/[0.06]"
+                className="rounded-full surface-secondary p-2 text-themed-muted transition-colors hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
@@ -221,7 +222,7 @@ export function TrendingNowSection({
                 onClick={() => goToPage((p) => Math.min(pageCount, p + 1))}
                 disabled={page === pageCount}
                 aria-label="Next page"
-                className="rounded-full surface-secondary p-2 text-themed-muted transition-colors hover:bg-black/[0.04] disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-white/[0.06]"
+                className="rounded-full surface-secondary p-2 text-themed-muted transition-colors hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
@@ -277,7 +278,7 @@ function TrendingVideoCard({
         <CopyLinkButton
           postUrl={item.postUrl}
           platform={item.platform}
-          className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white opacity-0 pointer-events-none backdrop-blur-sm transition-opacity hover:bg-black/80 focus-visible:opacity-100 focus-visible:pointer-events-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 group-hover:opacity-100 group-hover:pointer-events-auto"
+          className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white opacity-0 pointer-events-none backdrop-blur-sm transition-opacity hover:bg-black/80 focus-visible:opacity-100 focus-visible:pointer-events-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] group-hover:opacity-100 group-hover:pointer-events-auto"
         />
       </div>
       {/* The tile opens the in-app add-to-planner slide-out (preview /
@@ -286,8 +287,8 @@ function TrendingVideoCard({
       <button
         type="button"
         onClick={() => onSelect(item)}
-        className="relative block w-full aspect-[9/16] surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
-        aria-label={`Preview ${item.hook ?? item.caption ?? "trending video"} by @${item.creatorHandle}`}
+        className="relative block w-full aspect-[9/16] surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
+        aria-label={`Preview ${item.hook ?? item.caption ?? "trending video"} by ${formatHandle(item.creatorHandle)}`}
       >
         {proxied && !broken ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -329,7 +330,10 @@ function TrendingVideoCard({
             <Eye className="h-3 w-3" />
             {formatCompact(item.viewCount)}
           </span>
-          <span className="flex items-center gap-0.5 text-[10px] font-semibold text-blue-300">
+          {/* On the from-black/80 scrim, NOT on a page surface: --link is
+              #1350d6 in light mode, which is a dark blue on a dark plate.
+              White is the only value that reads on both. */}
+          <span className="flex items-center gap-0.5 text-[10px] font-semibold text-white">
             <Flame className="h-3 w-3" />
             {formatVelocity(item.velocity)}
           </span>
@@ -339,7 +343,7 @@ function TrendingVideoCard({
       <div className="flex flex-col gap-1.5 p-2.5">
         <div className="flex items-baseline justify-between gap-2">
           <p className="truncate text-xs font-medium text-themed">
-            @{item.creatorHandle}
+            {formatHandle(item.creatorHandle)}
           </p>
           {/* Posted date, not scrape date — omitted entirely when unknown
               rather than showing a misleading or epoch-derived age. */}

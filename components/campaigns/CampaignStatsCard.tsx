@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Image from "next/image";
 import { motion } from "framer-motion";
 import {
   Eye,
@@ -16,6 +15,7 @@ import {
   AlertOctagon,
 } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
+import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { Skeleton } from "@/components/shadcn/skeleton";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import {
@@ -28,6 +28,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { formatHandle } from "@/lib/platform-display";
 
 type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
 
@@ -63,20 +64,30 @@ interface CampaignStatsResponse {
   connectedAccounts: ConnectedAccountSummary[];
 }
 
-// Each line in the engagement chart. Colors chosen to be distinct in
-// both light and dark themes — they sit on the Card surface, so
-// they don't need to match a particular palette; they just need to be
-// visually distinguishable.
+// Each line in the engagement chart.
+//
+// RIPPLE x LINEAR redesign: this was five hardcoded hexes — blue, red,
+// green, amber, purple — a rainbow that (a) never flipped with the theme
+// and (b) spent the semantic red and green on "likes" and "comments",
+// which are not failure and not success. Red in particular read as an
+// error on a chart that was doing fine.
+//
+// The five series now take --chart-1..--chart-5, the measured categorical
+// ramp (spec §2, gauntlet round-4 ruling): blue, teal, violet, amber,
+// deep blue, interleaved so adjacent series stay far apart. Every step is
+// verified >= 3:1 against all three surfaces in BOTH themes, and no pair
+// is closer than 26.6 CIE76 dE, by __tests__/design/palette-contrast.test.ts.
+// Blue leads, because --chart-1 IS the accent.
 const METRIC_SERIES: ReadonlyArray<{
   key: keyof Omit<TimeseriesPoint, "date">;
   label: string;
   color: string;
 }> = [
-  { key: "views", label: "Views", color: "#3b82f6" }, // blue
-  { key: "likes", label: "Likes", color: "#ef4444" }, // red
-  { key: "comments", label: "Comments", color: "#10b981" }, // green
-  { key: "shares", label: "Shares", color: "#f59e0b" }, // amber
-  { key: "saved", label: "Saved", color: "#a855f7" }, // purple
+  { key: "views", label: "Views", color: "var(--chart-1)" },
+  { key: "likes", label: "Likes", color: "var(--chart-2)" },
+  { key: "comments", label: "Comments", color: "var(--chart-3)" },
+  { key: "shares", label: "Shares", color: "var(--chart-4)" },
+  { key: "saved", label: "Saved", color: "var(--chart-5)" },
 ];
 
 const RANGE_OPTIONS: ReadonlyArray<RangeDays> = [7, 30, 90];
@@ -123,10 +134,10 @@ function PlatformGlyph({
   className?: string;
 }) {
   if (platform === "INSTAGRAM") {
-    return <Instagram className={`${className ?? ""} text-blue-400`} />;
+    return <Instagram className={`${className ?? ""} text-[var(--link)]`} />;
   }
   if (platform === "YOUTUBE") {
-    return <Youtube className={`${className ?? ""} text-red-500`} />;
+    return <Youtube className={`${className ?? ""} text-[var(--color-danger)]`} />;
   }
   return <TikTokIcon className={`${className ?? ""} fill-current text-themed`} />;
 }
@@ -152,24 +163,21 @@ function AccountRow({ account }: { account: ConnectedAccountSummary }) {
 
   return (
     <div className="flex items-center gap-3 surface-secondary border border-themed rounded-xl p-3">
-      <div className="relative w-10 h-10 shrink-0 rounded-full overflow-hidden border border-themed bg-white/5 flex items-center justify-center">
-        {account.profilePictureUrl ? (
-          <Image
-            src={account.profilePictureUrl}
-            alt={`@${account.username}`}
-            fill
-            sizes="40px"
-            className="object-cover"
-            unoptimized
-          />
-        ) : (
-          <UserIcon className="w-5 h-5 text-themed-dim" />
-        )}
+      <div className="relative w-10 h-10 shrink-0 rounded-full overflow-hidden border border-themed bg-[var(--surface-hover)] flex items-center justify-center">
+        {/* Was an unoptimized next/image `fill`, which is a plain <img> with
+            extra ceremony — and a broken one painted its alt text outside the
+            circle. Same shared fallback as every other avatar frame. */}
+        <ImageWithFallback
+          src={account.profilePictureUrl}
+          alt={formatHandle(account.username)}
+          className="h-full w-full object-cover"
+          fallback={<UserIcon className="w-5 h-5 text-themed-dim" />}
+        />
       </div>
 
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5 text-sm text-themed truncate">
-          <span className="font-medium truncate">@{account.username}</span>
+          <span className="font-medium truncate">{formatHandle(account.username)}</span>
           <span className="text-themed-dim shrink-0">·</span>
           <PlatformGlyph platform={account.platform} className="w-3.5 h-3.5 shrink-0" />
           <span className="text-themed-muted truncate">
@@ -263,7 +271,7 @@ export function CampaignStatsCard({ campaignId }: CampaignStatsCardProps) {
         transition={{ duration: 0.3 }}
       >
         <h2 className="text-sm font-semibold text-themed mb-4">
-          Campaign performance
+          UGC Deal performance
         </h2>
 
         {isLoading ? (
@@ -328,7 +336,7 @@ export function CampaignStatsCard({ campaignId }: CampaignStatsCardProps) {
                       onClick={() => setRange(r)}
                       className={`px-2 py-0.5 text-xs rounded-md transition-colors ${
                         range === r
-                          ? "bg-blue-600/20 text-blue-300"
+                          ? "bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] text-[var(--link)]"
                           : "text-themed-dim hover:text-themed"
                       }`}
                     >
@@ -344,7 +352,7 @@ export function CampaignStatsCard({ campaignId }: CampaignStatsCardProps) {
                 >
                   <CartesianGrid
                     strokeDasharray="3 3"
-                    stroke="var(--glass-border)"
+                    stroke="var(--chart-grid)"
                   />
                   <XAxis
                     dataKey="date"
@@ -371,9 +379,10 @@ export function CampaignStatsCard({ campaignId }: CampaignStatsCardProps) {
                     contentStyle={{
                       background: "var(--surface)",
                       border: "1px solid var(--glass-border)",
-                      borderRadius: "0.5rem",
+                      borderRadius: "var(--radius-control)",
                       color: "var(--glass-text)",
                       fontSize: 12,
+                      boxShadow: "var(--shadow-overlay)",
                     }}
                     // Recharts' Formatter type is loose; cast around it
                     // rather than fight the generic.

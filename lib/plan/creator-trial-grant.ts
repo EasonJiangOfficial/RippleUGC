@@ -8,9 +8,15 @@
  * creator account changed nothing about plan/trial — so a brand-first user whose
  * registration trial already lapsed (or who downgraded to FREE) landed on a
  * FREE-tier creator surface. Owner directive #77: their NEW creator account
- * should start on the MAX trial, exactly like a fresh creator registration
- * (7 days, `TRIAL_DURATION_MS` — the SAME constant registration uses, not a
- * second hardcoded 7).
+ * should start on the MAX trial, exactly like a fresh creator registration.
+ *
+ * ⚠️ THE GRANT WRITES `trialEndsAt = now + TRIAL_DURATION_MS`, AND THAT IS NOT
+ * A DEADLINE. Since the owner ruling of 2026-08-15 the trial is
+ * `TRIAL_FREE_POSTS` posted videos with no clock, and `trialEndsAt` is only the
+ * MARKER that an account HAS a trial. What actually makes this grant a FRESH
+ * five is `creatorTrialGrantedAt`, which the same write stamps: the budget is a
+ * count of settled posts created at or after that instant, so the grantee's
+ * pre-grant history does not spend the new trial. See lib/trial-gate.ts.
  *
  * THE RULE (grant iff ALL hold)
  *   - `creatorTrialGrantedAt == null` — ONE-SHOT. The grant has never fired on
@@ -23,7 +29,7 @@
  *       · a stored `plan === "MAX"` still on trial  → MAX → no-op,
  *       · a lapsed-trial stored-MAX user whose trial expired + no decision
  *         resolves to FREE via needsTrialDecision   → GRANT (the gap case),
- *       · ULTRA / ADMIN                             → no-op,
+ *       · ADMIN                                     → no-op,
  *       · PRO (paying subscriber)                   → no-op (see below).
  *
  * PRO IS A DELIBERATE NO-OP (owner sign-off pending — see PR CONCERNS). A paying
@@ -75,7 +81,6 @@ export type CreatorTrialGrantDecision =
         | "already-granted"
         | "effective-plan-PRO"
         | "effective-plan-MAX"
-        | "effective-plan-ULTRA"
         | "effective-plan-ADMIN";
     };
 
@@ -93,14 +98,12 @@ export function decideCreatorTrialGrant(
   }
 
   const plan = effectivePlan(user);
-  // Already MAX-or-better (active trial, stored MAX, ULTRA, ADMIN) → nothing to
+  // Already MAX-or-better (active trial, stored MAX, ADMIN) → nothing to
   // grant. PRO is a paying subscriber → deliberate no-op (do not disturb paid
   // state). Only a genuinely FREE effective plan gets the fresh trial.
   switch (plan) {
     case "MAX":
       return { grant: false, reason: "effective-plan-MAX" };
-    case "ULTRA":
-      return { grant: false, reason: "effective-plan-ULTRA" };
     case "ADMIN":
       return { grant: false, reason: "effective-plan-ADMIN" };
     case "PRO":

@@ -146,7 +146,7 @@ describe("GET /api/campaigns/[id]/videos/[videoId] — impersonation tenant scop
 
     const res = await GET_DETAIL(reqDetail(), detailParams());
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: "Campaign not found" });
+    expect(await res.json()).toEqual({ error: "UGC Deal not found" });
     expect(mocks.prisma.unifiedVideo.findFirst).not.toHaveBeenCalled();
     expect(mocks.prisma.platformPost.findFirst).not.toHaveBeenCalled();
   });

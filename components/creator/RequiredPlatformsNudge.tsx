@@ -36,11 +36,11 @@ export function RequiredPlatformsNudge({
       <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
       <div>
         <p className="text-sm font-medium text-themed">
-          This campaign requires posting to{" "}
+          This UGC deal requires posting to{" "}
           {missing.map((p) => PLATFORM_LABELS[p]).join(", ")}
         </p>
         <p className="mt-0.5 text-xs text-themed-muted">
-          Connect the missing account(s) below to fully use this campaign.
+          Connect the missing account(s) below to fully use this UGC deal.
         </p>
       </div>
     </div>

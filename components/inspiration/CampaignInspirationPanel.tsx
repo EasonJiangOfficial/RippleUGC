@@ -44,7 +44,7 @@ export function CampaignInspirationPanel() {
         // Same data-layer filter as the campaigns page: COMMUNITY-org rows
         // (the "UGC Program") stay on Communities nav, not this picker.
         const res = await fetch("/api/campaigns?excludeCommunities=1");
-        if (!res.ok) throw new Error("Failed to load campaigns");
+        if (!res.ok) throw new Error("Failed to load UGC deals");
         const data: InspirationCampaignSelectorRow[] = await res.json();
         if (cancelled) return;
         const options = inspirationCampaignOptions(data);
@@ -75,7 +75,7 @@ export function CampaignInspirationPanel() {
     !loading && !error && campaigns.length > 0 && selectedId ? (
       <div className="relative">
         <label htmlFor="campaign-picker" className="sr-only">
-          Choose campaign
+          Choose UGC deal
         </label>
         <select
           id="campaign-picker"
@@ -85,7 +85,7 @@ export function CampaignInspirationPanel() {
             refocusPicker.current = true;
             setSelectedId(e.target.value);
           }}
-          className="appearance-none rounded-xl border border-themed surface-secondary py-2 pl-3 pr-9 text-sm font-medium text-themed transition-colors hover:bg-themed-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+          className="appearance-none rounded-xl border border-themed surface-secondary py-2 pl-3 pr-9 text-sm font-medium text-themed transition-colors hover:bg-themed-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
         >
           {campaigns.map((c) => (
             <option key={c.id} value={c.id}>
@@ -111,22 +111,22 @@ export function CampaignInspirationPanel() {
             Tracked <em>competitors</em>
           </>
         }
-        description="Follow specific accounts per campaign. Their latest videos surface here while you write scripts."
+        description="Follow specific accounts per UGC deal. Their latest videos surface here while you write scripts."
       />
 
       {loading ? (
-        <div className="h-40 animate-pulse rounded-[14px] surface-secondary" />
+        <div className="h-40 animate-pulse rounded-xl surface-secondary" />
       ) : error ? (
-        <div className="flex items-center gap-2 rounded-[14px] border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-4 py-3 text-sm text-[var(--color-danger)]">
+        <div className="flex items-center gap-2 rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-4 py-3 text-sm text-[var(--color-danger)]">
           <AlertCircle className="h-4 w-4 shrink-0" />
           {error}
         </div>
       ) : campaigns.length === 0 ? (
         <EmptyState
           icon={Target}
-          title="No campaigns yet"
-          description="Create a campaign first, then add competitor accounts to watch their videos for inspiration."
-          action={{ label: "Create campaign", href: "/campaigns/new" }}
+          title="No UGC deals yet"
+          description="Create a UGC deal first, then add competitor accounts to watch their videos for inspiration."
+          action={{ label: "Create UGC deal", href: "/campaigns/new" }}
         />
       ) : (
         selectedId && (

@@ -2,11 +2,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { render, screen } from "@testing-library/react"
 
-import { RippleLoader } from "@/components/shadcn/ripple-loader"
+import {
+  amplitude,
+  ANIMATED_CLASSES,
+  EMIT_MS,
+  LOOP_MS,
+  PANEL_PX,
+  RINGS,
+  RippleLoader,
+} from "@/components/shadcn/ripple-loader"
 import {
   __resetRippleOverlayForTests,
-  RO_CREST_TRAVEL_MS,
-  RO_IDLE_AT_MS,
   RO_RELEASE_GRACE_MS,
   RO_REVEAL_MS,
   RO_REVEAL_READY_MS,
@@ -109,7 +115,7 @@ describe("RippleLoader — managed full-screen drop (the Suspense-yank fix)", ()
 })
 
 describe("RippleLoader — bounded drop (in-container previews and section gates)", () => {
-  it('className="absolute" opts into bounded mode: full cast in-tree, NO body overlay', () => {
+  it('className="absolute" opts into bounded mode: the mark renders in-tree, NO body overlay', () => {
     vi.useFakeTimers()
     render(<RippleLoader variant="drop" className="absolute" />)
 
@@ -117,12 +123,12 @@ describe("RippleLoader — bounded drop (in-container previews and section gates
     expect(loader).toHaveAttribute("data-managed", "false")
     expect(bodyOverlay()).toBeNull()
 
-    expect(screen.getByTestId("ripple-drop")).toBeInTheDocument()
-    expect(screen.getByTestId("ripple-rebound")).toBeInTheDocument()
-    expect(screen.getByTestId("ripple-wobble")).toBeInTheDocument()
-    expect(screen.getAllByTestId("ripple-crest")).toHaveLength(3)
-    expect(screen.getAllByTestId("ripple-breath")).toHaveLength(2)
-    expect(screen.queryByTestId("ripple-fade")).toBeNull()
+    // The panel mark is the SAME wave as the inline one, at panel size.
+    const mark = screen.getByTestId("ripple-mark")
+    expect(mark).toHaveStyle({ width: `${PANEL_PX}px`, height: `${PANEL_PX}px` })
+    expect(screen.getAllByTestId("ripple-crest")).toHaveLength(RINGS)
+    expect(screen.queryByTestId("ripple-still")).toBeNull()
+    expect(screen.getByText("LOADING")).toBeInTheDocument()
   })
 
   it("bounded mode is PURE CSS — it schedules zero timers", () => {
@@ -136,85 +142,131 @@ describe("RippleLoader — bounded drop (in-container previews and section gates
     render(<RippleLoader variant="drop" bounded />)
     expect(screen.getByTestId("ripple-loader")).toHaveAttribute("data-managed", "false")
     expect(bodyOverlay()).toBeNull()
+    expect(screen.getByTestId("ripple-mark")).toBeInTheDocument()
   })
 
-  it("crest train disperses: increasing travel/delay, decreasing amplitude, one-shot only", () => {
+  it("NOTHING in the mark is static: every element is one crest, and it moves", () => {
+    // This is the whole redesign. The mark it replaced drew a permanent
+    // lattice of up to nine rings plus a filled centre dot, which is what
+    // made it read as a target rather than as water. A ring may exist only
+    // because a drop made it, so every child of the mark must be an animated
+    // crest — no lattice, no emitter node, no decoration.
     render(<RippleLoader variant="drop" className="absolute" />)
-    const crests = screen.getAllByTestId("ripple-crest")
-    const durations = crests.map((c) => parseFloat(c.style.animationDuration))
-    const delays = crests.map((c) => parseFloat(c.style.animationDelay))
-    const peaks = crests.map((c) => parseFloat(c.style.getPropertyValue("--rl-peak")))
-    expect(durations).toEqual([...RO_CREST_TRAVEL_MS])
-    for (let i = 1; i < 3; i++) {
-      expect(delays[i]).toBeGreaterThan(delays[i - 1])
-      expect(peaks[i]).toBeLessThan(peaks[i - 1])
-    }
-    for (const crest of crests) {
-      expect(crest.style.animationIterationCount).toBe("1")
-      expect(crest.style.background).toContain("radial-gradient")
-      expect(crest.style.borderWidth || "").toBe("")
+    const mark = screen.getByTestId("ripple-mark")
+    const children = Array.from(mark.children)
+    expect(children).toHaveLength(RINGS)
+    for (const el of children) {
+      expect(el.getAttribute("data-testid")).toBe("ripple-crest")
+      expect(el.className).toBe("rp-ring")
     }
   })
 
-  it("breathing swells start only at the idle checkpoint and loop; the droplet never loops", () => {
+  it("the train is damped: each older crest is strictly quieter than the last", () => {
     render(<RippleLoader variant="drop" className="absolute" />)
-    for (const breath of screen.getAllByTestId("ripple-breath")) {
-      expect(parseFloat(breath.style.animationDelay)).toBeGreaterThanOrEqual(RO_IDLE_AT_MS)
-      expect(breath.style.animationIterationCount).toBe("infinite")
-    }
-    expect(screen.getByTestId("ripple-drop").style.animationIterationCount).toBe("1, 1")
+    const inks = screen
+      .getAllByTestId("ripple-crest")
+      .map((r) => Number(r.style.opacity))
+    // Element i is one emission interval older than element i-1.
+    for (let i = 1; i < inks.length; i++) expect(inks[i]).toBeLessThan(inks[i - 1])
+    // …and the decay is real physics, not a linear ramp: geometric spreading
+    // times viscous damping means the SECOND crest has already lost most of
+    // its height, which is why three rings read as quiet rather than busy.
+    expect(inks[1]).toBeLessThan(inks[0] / 2)
   })
 
-  it("bounded + reduced motion: plain fade, no cast", () => {
+  it("one crest per drop, each delayed by exactly one emission interval", () => {
+    render(<RippleLoader variant="drop" className="absolute" />)
+    const rings = screen.getAllByTestId("ripple-crest")
+    expect(rings).toHaveLength(RINGS)
+    // Negative delays: the train is already established on the first frame,
+    // so the mark never shows an empty box while the first drop travels.
+    const delays = rings.map((r) => parseFloat(r.style.animationDelay))
+    expect(delays).toEqual(Array.from({ length: RINGS }, (_, i) => -i * EMIT_MS || 0))
+    for (const ring of rings) {
+      // Ink is a token, never a hardcoded colour.
+      expect(ring.style.borderColor).toContain("var(--color-primary)")
+      // Radius and stroke are carried by unitless custom properties, which is
+      // what lets ONE keyframe serve every size.
+      expect(parseFloat(ring.style.getPropertyValue("--rp-p"))).toBeGreaterThanOrEqual(0)
+      expect(parseFloat(ring.style.getPropertyValue("--rp-p"))).toBeLessThan(1)
+    }
+  })
+
+  it("bounded + reduced motion: the SAME mark, frozen — reduce means no motion, not no indicator", () => {
     setReducedMotion(true)
     render(<RippleLoader variant="drop" className="absolute" />)
-    expect(screen.getByTestId("ripple-fade")).toBeInTheDocument()
-    expect(screen.queryByTestId("ripple-drop")).toBeNull()
-    expect(screen.queryAllByTestId("ripple-crest")).toHaveLength(0)
+    // The picture survives…
+    expect(screen.getByTestId("ripple-still")).toBeInTheDocument()
+    expect(screen.getAllByTestId("ripple-crest")).toHaveLength(RINGS)
+    expect(screen.queryByTestId("ripple-mark")).toBeNull()
+    expect(screen.getByTestId("ripple-loader")).toHaveAttribute("data-reduced", "true")
     expect(bodyOverlay()).toBeNull()
+    // …and it is a REAL frozen instant of the packet, not a blank stub.
+    const inks = screen
+      .getAllByTestId("ripple-crest")
+      .map((r) => Number(r.style.opacity))
+    // A newborn crest is on screen at nearly full ink, so the frozen frame is
+    // a real instant of the wave and never a blank slot.
+    expect(Math.max(...inks)).toBeGreaterThan(0.5)
+    for (const ink of inks) expect(ink).toBeGreaterThan(0)
   })
 })
 
-describe("RippleLoader — inline variant (same drop-then-ripple choreography, scaled + looping)", () => {
-  it("renders a falling droplet + a two-crest wave train and a LOADING label, no overlay machinery", () => {
+describe("RippleLoader — inline variant (the same mark, at inline size)", () => {
+  it("renders the crest train and a LOADING label, no overlay machinery", () => {
     vi.useFakeTimers()
     render(<RippleLoader variant="inline" />)
 
     const loader = screen.getByTestId("ripple-loader")
     expect(loader).toHaveAttribute("data-variant", "inline")
-    // Same element vocabulary as the bounded drop (Decision 1: inline must
-    // read as the SAME animation, not a distinct concentric-ring pulse).
-    expect(screen.getByTestId("ripple-drop")).toBeInTheDocument()
-    expect(screen.getByTestId("ripple-splash")).toBeInTheDocument()
-    expect(screen.getAllByTestId("ripple-crest")).toHaveLength(2)
-    expect(screen.queryAllByTestId("ripple-ring")).toHaveLength(0)
+    expect(screen.getByTestId("ripple-mark")).toHaveStyle({ width: "18px", height: "18px" })
+    expect(screen.getAllByTestId("ripple-crest")).toHaveLength(RINGS)
     expect(screen.getByText("LOADING")).toBeInTheDocument()
     expect(bodyOverlay()).toBeNull()
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it("every inline element loops on the SAME shared cycle duration, infinitely", () => {
-    render(<RippleLoader variant="inline" />)
-    const drop = screen.getByTestId("ripple-drop")
-    const splash = screen.getByTestId("ripple-splash")
-    const crests = screen.getAllByTestId("ripple-crest")
-    const elements = [drop, splash, ...crests]
-    const durations = elements.map((el) => el.style.animationDuration)
-    expect(new Set(durations).size).toBe(1) // one shared cycle length
-    for (const el of elements) {
-      expect(el.style.animationIterationCount).toBe("infinite")
-    }
+  it("inline and the bounded drop are ONE animation: identical element vocabulary and stylesheet", () => {
+    const inline = render(<RippleLoader variant="inline" />)
+    const inlineCss = inline.container.querySelector("style")!.textContent
+    const inlineClasses = Array.from(
+      inline.container.querySelectorAll("[data-testid='ripple-crest']")
+    ).map((el) => el.className.split(" ")[0])
+    inline.unmount()
+
+    const drop = render(<RippleLoader variant="drop" className="absolute" />)
+    const dropCss = drop.container.querySelector("style")!.textContent
+    const dropClasses = Array.from(
+      drop.container.querySelectorAll("[data-testid='ripple-crest']")
+    ).map((el) => el.className.split(" ")[0])
+
+    expect(inlineCss).toBe(dropCss)
+    expect(new Set(inlineClasses)).toEqual(new Set(dropClasses))
   })
 
-  it("inline + reduced motion swaps to a motionless fade fallback with no droplet/crests", () => {
+  it("every animated element runs off the SAME shared loop, infinitely", () => {
+    const { container } = render(<RippleLoader variant="inline" />)
+    const css = container.querySelector("style")!.textContent ?? ""
+    // Every crest is the SAME waveform, one shared loop, differing only by
+    // delay — that is what a periodic point source is.
+    expect(css).toContain(`animation-duration:${LOOP_MS}ms;`)
+    expect(css).toContain("animation-iteration-count:infinite;")
+    // No pixel may reach the stylesheet: radius is a percentage of the mark's
+    // own box and the stroke arrives as custom properties, so one copy of the
+    // keyframe serves 12px and 96px alike.
+    expect(css).not.toMatch(/@keyframes rp-ring\{[^}]*px/)
+    // Linear, not eased: an eased loop pulses like a heartbeat and reads as an
+    // alarm rather than as "working".
+    expect(css).toContain("animation-timing-function:linear;")
+  })
+
+  it("inline + reduced motion freezes the mark instead of emptying the slot", () => {
     setReducedMotion(true)
     render(<RippleLoader variant="inline" />)
     expect(screen.getByTestId("ripple-loader")).toHaveAttribute("data-reduced", "true")
-    expect(screen.getByTestId("ripple-fade")).toBeInTheDocument()
-    expect(screen.queryByTestId("ripple-drop")).toBeNull()
-    expect(screen.queryByTestId("ripple-splash")).toBeNull()
-    expect(screen.queryAllByTestId("ripple-crest")).toHaveLength(0)
-    expect(screen.queryAllByTestId("ripple-ring")).toHaveLength(0)
+    expect(screen.getByTestId("ripple-still")).toBeInTheDocument()
+    expect(screen.queryByTestId("ripple-mark")).toBeNull()
+    expect(screen.getAllByTestId("ripple-crest")).toHaveLength(RINGS)
   })
 
   it("hideLabel omits the visible text caption AND becomes aria-hidden (decorative)", () => {
@@ -230,8 +282,8 @@ describe("RippleLoader — inline variant (same drop-then-ripple choreography, s
     expect(loader).not.toHaveAttribute("aria-label")
     expect(loader).not.toHaveAttribute("role")
     expect(loader).toHaveAttribute("aria-hidden", "true")
-    // the icon vocabulary still renders — only the caption/labelling is gone
-    expect(screen.getByTestId("ripple-drop")).toBeInTheDocument()
+    // the mark still renders — only the caption/labelling is gone
+    expect(screen.getByTestId("ripple-mark")).toBeInTheDocument()
   })
 
   it("without hideLabel, the loader keeps role=status + aria-label for standalone use", () => {
@@ -242,11 +294,11 @@ describe("RippleLoader — inline variant (same drop-then-ripple choreography, s
     expect(loader).not.toHaveAttribute("aria-hidden")
   })
 
-  it("hideLabel + reduced motion also omits the caption from the fade fallback", () => {
+  it("hideLabel + reduced motion also omits the caption but keeps the mark", () => {
     setReducedMotion(true)
     render(<RippleLoader variant="inline" hideLabel label="SAVING" />)
     expect(screen.queryByText("SAVING")).toBeNull()
-    expect(screen.getByTestId("ripple-fade")).toBeInTheDocument()
+    expect(screen.getByTestId("ripple-still")).toBeInTheDocument()
   })
 
   it('color="current" uses currentColor instead of the brand primary (Button contrast)', () => {
@@ -254,10 +306,8 @@ describe("RippleLoader — inline variant (same drop-then-ripple choreography, s
     const loader = screen.getByTestId("ripple-loader")
     expect(loader.className).toContain("text-current")
     expect(loader.className).not.toContain("text-[color:var(--color-primary)]")
-    expect(screen.getByTestId("ripple-drop").className).toContain("bg-current")
-    expect(screen.getByTestId("ripple-splash").style.background).toContain("currentColor")
-    for (const crest of screen.getAllByTestId("ripple-crest")) {
-      expect(crest.style.background).toContain("currentColor")
+    for (const ring of screen.getAllByTestId("ripple-crest")) {
+      expect(ring.style.borderColor).toMatch(/currentcolor/i)
     }
   })
 
@@ -265,32 +315,47 @@ describe("RippleLoader — inline variant (same drop-then-ripple choreography, s
     render(<RippleLoader variant="inline" />)
     const loader = screen.getByTestId("ripple-loader")
     expect(loader.className).toContain("text-[color:var(--color-primary)]")
-    expect(screen.getByTestId("ripple-drop").className).toContain("bg-[var(--color-primary)]")
+    for (const ring of screen.getAllByTestId("ripple-crest")) {
+      expect(ring.style.borderColor).toContain("var(--color-primary)")
+    }
   })
 
-  it("size scales the icon box uniformly via transform, leaving the default untouched", () => {
-    render(<RippleLoader variant="inline" />)
-    const dropSpan = screen.getByTestId("ripple-drop").parentElement as HTMLElement
-    expect(dropSpan.style.transform).toBe("")
-
-    const { unmount } = render(<RippleLoader variant="inline" size={48} />)
-    unmount()
-  })
-
-  it("size=48 applies scale(48/18) to the icon box", () => {
+  it("size is a REAL layout box, not a transform — 48px reserves 48px", () => {
     render(<RippleLoader variant="inline" size={48} />)
-    const dropSpan = screen.getByTestId("ripple-drop").parentElement as HTMLElement
-    expect(dropSpan.style.transform).toBe(`scale(${48 / 18})`)
+    const mark = screen.getByTestId("ripple-mark")
+    expect(mark).toHaveStyle({ width: "48px", height: "48px" })
+    expect(mark.style.transform).toBe("")
   })
 
-  it("size=12 (below the 18px base) scales down the same way", () => {
-    render(<RippleLoader variant="inline" size={12} />)
-    const dropSpan = screen.getByTestId("ripple-drop").parentElement as HTMLElement
-    expect(dropSpan.style.transform).toBe(`scale(${12 / 18})`)
+  it("size re-resolves the STROKE, so 12px is a ring and not a smudge", () => {
+    // 12px and 14px are ~100 of the call sites. A scaled-down 96px mark would
+    // carry a scaled-down hairline (0.2px) and vanish; the stroke endpoints
+    // are recomputed in real pixels per size instead, with a 1px floor.
+    const small = render(<RippleLoader variant="inline" size={12} hideLabel />)
+    const smallRim = small.container
+      .querySelector<HTMLElement>('[data-testid="ripple-crest"]')!
+      .style.getPropertyValue("--rp-w1")
+    expect(parseFloat(smallRim)).toBeGreaterThanOrEqual(1)
+    small.unmount()
+
+    const big = render(<RippleLoader variant="inline" size={96} hideLabel />)
+    const bigRim = big.container
+      .querySelector<HTMLElement>('[data-testid="ripple-crest"]')!
+      .style.getPropertyValue("--rp-w1")
+    // …and at 96px it is a genuine hairline, not a proportionally fat ring.
+    expect(parseFloat(bigRim)).toBeGreaterThan(parseFloat(smallRim))
+    expect(parseFloat(bigRim)).toBeLessThan(96 * 0.03)
+  })
+
+  it("amplitude is a real damped curve, not a fade: it is zero outside a life", () => {
+    expect(amplitude(0)).toBe(0)
+    expect(amplitude(1)).toBe(0)
+    expect(amplitude(1.2)).toBe(0)
+    expect(amplitude(0.75)).toBeLessThan(amplitude(0.2))
   })
 })
 
-describe("RippleLoader — labels and pre-hydration motion suppression", () => {
+describe("RippleLoader — labels and reduced-motion suppression", () => {
   it("honours a custom label in both variants", () => {
     const { unmount } = render(<RippleLoader variant="inline" label="SAVING" />)
     expect(screen.getByText("SAVING")).toBeInTheDocument()
@@ -298,24 +363,25 @@ describe("RippleLoader — labels and pre-hydration motion suppression", () => {
 
     render(<RippleLoader variant="drop" label="SYNCING" className="absolute" />)
     expect(screen.getByTestId("ripple-loader")).toHaveAttribute("aria-label", "SYNCING")
+    expect(screen.getByText("SYNCING")).toBeInTheDocument()
   })
 
-  it("every bounded animated element carries the .rl-motion suppression class", () => {
-    render(<RippleLoader variant="drop" className="absolute" />)
-    for (const id of ["ripple-drop", "ripple-rebound", "ripple-wobble"]) {
-      expect(screen.getByTestId(id).className).toContain("rl-motion")
-    }
-    for (const crest of screen.getAllByTestId("ripple-crest")) {
-      expect(crest.className).toContain("rl-motion")
-    }
-  })
-
-  it("ships the prefers-reduced-motion @media rule that disables .rl-motion animation", () => {
+  it("ships the prefers-reduced-motion rule in the markup, so it holds BEFORE hydration", () => {
     render(<RippleLoader variant="drop" className="absolute" />)
     const css =
       screen.getByTestId("ripple-loader").querySelector("style")?.textContent ?? ""
-    expect(css).toContain("prefers-reduced-motion: reduce")
-    expect(css).toContain(".rl-motion")
-    expect(css).toContain("animation: none !important")
+    expect(css).toContain("@media (prefers-reduced-motion: reduce)")
+    // every animated class this component emits must be named in that block
+    for (const cls of ANIMATED_CLASSES) {
+      expect(css).toContain(`.${cls}{animation:none !important`)
+    }
+  })
+
+  it("never ships the banned animate-spin idiom or a rotation keyframe", () => {
+    const { container } = render(<RippleLoader variant="inline" />)
+    const css = container.querySelector("style")?.textContent ?? ""
+    expect(container.querySelector(".animate-spin")).toBeNull()
+    expect(css).not.toMatch(/animate-spin/)
+    expect(css).not.toMatch(/rotate\(/)
   })
 })

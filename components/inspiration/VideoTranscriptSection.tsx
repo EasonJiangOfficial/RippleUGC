@@ -81,7 +81,7 @@ export function VideoTranscriptSection({
         // kind of unreadable, so widening the container is not the same as
         // widening the line length.
         <div
-          className="max-h-72 overflow-y-auto rounded-lg border border-themed bg-black/5 p-4 dark:bg-white/5"
+          className="max-h-72 overflow-y-auto rounded-lg border border-themed bg-[var(--surface-hover)] p-4"
           data-testid="video-transcript-scroll"
         >
           <pre

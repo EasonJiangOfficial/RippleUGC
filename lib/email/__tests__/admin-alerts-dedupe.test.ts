@@ -11,7 +11,11 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const { recipientsMock } = vi.hoisted(() => ({ recipientsMock: vi.fn() }));
 vi.mock("@/lib/admin-recipients", () => ({ adminRecipients: recipientsMock }));
-vi.mock("@/lib/alerts/record", () => ({ recordAlert: vi.fn() }));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: vi.fn(),
+  }),
+);
 
 // In-memory EmailOutbox keyed by messageKey to enforce the unique constraint.
 const store = new Map<string, { id: string; messageKey: string }>();

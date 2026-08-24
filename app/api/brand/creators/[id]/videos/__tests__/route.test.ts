@@ -1071,7 +1071,7 @@ describe("GET /api/brand/creators/[id]/videos — member visibility (lens matrix
     // The brand-campaign copy of group uv-x was posted in a PREVIOUS cycle:
     // the windowed payable lens returns nothing, but the unwindowed group
     // query still reports uv-x. The personal copy posted INSIDE this cycle
-    // must NOT surface as a "Not on your campaign" row — the video IS on
+    // must NOT surface as a "Not on your UGC deal" row — the video IS on
     // the campaign, just paid in a different cycle.
     const START = "2026-06-01T00:00:00.000Z";
     const END = "2026-07-01T00:00:00.000Z";

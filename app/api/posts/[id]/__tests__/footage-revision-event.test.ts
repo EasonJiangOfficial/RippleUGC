@@ -10,6 +10,7 @@
  * commit in ONE transaction: a crash between the two can never orphan the
  * editRevisionCount bump without its event, or vice versa.
  */
+import { SEND_CLIPS_NO_EDITOR_REASON } from "@/lib/editor/send-clips-copy";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
@@ -68,7 +69,10 @@ vi.mock("@/lib/editor/editing-access", () => ({
     hasAssignedEditor: true,
     editorName: "Sam",
     label: "Send clips to Sam",
+    editors: [],
+    defaultEditorUserId: null,
   }),
+  isEditorAssignedToCreator: vi.fn().mockResolvedValue(true),
 }));
 vi.mock("@/lib/notification-service", () => ({
   notifyEditorsVideoHandedOff: vi.fn().mockResolvedValue(undefined),
@@ -77,7 +81,11 @@ vi.mock("@/lib/notification-service", () => ({
 }));
 
 import { PATCH } from "@/app/api/posts/[id]/route";
-import { resolveSendClipsAccess } from "@/lib/editor/editing-access";
+import {
+  isEditorAssignedToCreator,
+  resolveSendClipsAccess,
+} from "@/lib/editor/editing-access";
+import { notifyEditorsVideoHandedOff } from "@/lib/notification-service";
 
 const USER_ID = "creator-1";
 const POST_ID = "post-1";
@@ -105,6 +113,10 @@ function feedbackPost(overrides: Record<string, unknown> = {}) {
     footageApprovedAt: null,
     scheduledAt: null,
     videoId: "vid-1",
+    // The editor's delivered cut. The ledger row stamps it as
+    // `supersededVideoId` so this round's cut stays identifiable once the next
+    // delivery overwrites `editedVideoId`.
+    editedVideoId: "edited-cut-1",
     campaignId: "camp-1",
     publishJobId: null,
     warmupScheduled: false,
@@ -152,8 +164,108 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
         note: null,
         requestedByUserId: USER_ID,
         brandId: "brand-1",
+        // THE ROUND: editRevisionCount was 1, so this row opens round 2 — the
+        // same 2 the guarded write in this transaction bumped the column to.
+        revisionNumber: 2,
+        // THE CUT IT REJECTS, so the next delivery overwriting `editedVideoId`
+        // no longer destroys the history.
+        supersededVideoId: "edited-cut-1",
       },
     });
+  });
+
+  it("the round number is editRevisionCount AFTER the bump, not a running row count", async () => {
+    // `editRevisionCount` pre-dates the ledger table and already counted rounds
+    // nobody wrote a row for, so a post can sit at 4 with zero ledger rows. The
+    // next round is 5.
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(
+      feedbackPost({ editRevisionCount: 4 }),
+    );
+
+    await PATCH(makeReq({ footageAction: "REQUEST_REVISION" }), { params });
+
+    expect(prismaMock.postRevisionEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ revisionNumber: 5 }),
+    });
+  });
+
+  it("no delivered cut → supersededVideoId is null, never a placeholder", async () => {
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(
+      feedbackPost({ editedVideoId: null }),
+    );
+
+    await PATCH(makeReq({ footageAction: "REQUEST_REVISION" }), { params });
+
+    expect(prismaMock.postRevisionEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ supersededVideoId: null }),
+    });
+  });
+
+  it("THE REMAKE UNHOOK: REQUEST_REVISION clears the rejected cut off the row", async () => {
+    // Without this, the editor's next FINISH may carry NO file (a Drive
+    // hand-off), the phase flips back to FEEDBACK with the OLD `editedVideoId`
+    // still set, and — because the creator had already pressed "Use this
+    // video" so `videoId === editedVideoId` — `hasUnacceptedEdit` is false,
+    // nothing holds the row, and Ripple publishes the exact cut the creator
+    // rejected.
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(
+      feedbackPost({ videoId: "edited-cut-1" }),
+    );
+
+    await PATCH(makeReq({ footageAction: "REQUEST_REVISION" }), { params });
+
+    expect(prismaMock.scheduledPost.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          editedVideoId: null,
+          editorDeliveredAt: null,
+          videoId: null,
+        }),
+      }),
+    );
+    // The ledger still names the cut it rejected — the clear reads the
+    // pre-read row, so the history survives it.
+    expect(prismaMock.postRevisionEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ supersededVideoId: "edited-cut-1" }),
+    });
+  });
+
+  it("the creator's OWN raw clips are never cleared — only the rejected cut is", async () => {
+    // `videoId` still holds the footage the creator filmed (it never equalled
+    // `editedVideoId`), so the unhook must leave it alone.
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(feedbackPost());
+
+    await PATCH(makeReq({ footageAction: "REQUEST_REVISION" }), { params });
+
+    const call = prismaMock.scheduledPost.updateMany.mock.calls[0][0];
+    expect(call.data).toMatchObject({ editedVideoId: null, editorDeliveredAt: null });
+    expect(call.data).not.toHaveProperty("videoId");
+  });
+
+  it("DOUBLE SUBMIT: the unique index rejects the second round → 409, never a 500", async () => {
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(feedbackPost());
+    prismaMock.postRevisionEvent.create.mockRejectedValue(
+      Object.assign(new Error("Unique constraint failed"), {
+        code: "P2002",
+        meta: { target: ["scheduledPostId", "revisionNumber"] },
+      }),
+    );
+
+    const res = await PATCH(makeReq({ footageAction: "REQUEST_REVISION" }), { params });
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ reason: "revision-already-sent" });
+  });
+
+  it("a NON-P2002 failure inside the revision transaction still propagates (never a fake 409)", async () => {
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(feedbackPost());
+    prismaMock.postRevisionEvent.create.mockRejectedValue(new Error("DB down"));
+
+    // withJsonErrorBoundary turns it into a 500 — the point is that a real
+    // failure is NOT laundered into "this revision was already sent".
+    const res = await PATCH(makeReq({ footageAction: "REQUEST_REVISION" }), { params });
+
+    expect(res.status).toBe(500);
   });
 
   it("brandId is null when the post's campaign has no sponsoring brand", async () => {
@@ -229,12 +341,17 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
     expect(prismaMock.postRevisionEvent.create).not.toHaveBeenCalled();
   });
 
-  it("403 HAND_OFF when Lite has no assigned editor", async () => {
+  // The 403 body changed on 2026-08-21 with the rule: `canUseEditing` no longer
+  // admits a plan tier, so "Upgrade to Pro or Max" would send the creator to
+  // buy something that does not open this. It quotes the real blocker instead.
+  it("403 HAND_OFF when there is no assigned editor, whatever the plan", async () => {
     vi.mocked(resolveSendClipsAccess).mockResolvedValueOnce({
       allowed: false,
       hasAssignedEditor: false,
       editorName: null,
       label: "Upload clips to your editor",
+      editors: [],
+      defaultEditorUserId: null,
     });
     prismaMock.scheduledPost.findFirst.mockResolvedValue(
       feedbackPost({ creativePhase: "FILMING", editorState: "NOT_STARTED" }),
@@ -243,7 +360,7 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
     const res = await PATCH(makeReq({ footageAction: "HAND_OFF" }), { params });
 
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: "Upgrade to Pro or Max" });
+    expect(await res.json()).toEqual({ error: SEND_CLIPS_NO_EDITOR_REASON });
     expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
   });
 
@@ -291,65 +408,79 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
 });
 
 /**
- * THE REMAKE UNHOOK.
+ * ── Handing off to a CHOSEN editor ────────────────────────────────────────
  *
- * Before this, REQUEST_REVISION wrote only the phase/editor stamps. The
- * delivered cut stayed on `editedVideoId`, and if the creator had already
- * pressed "Use this video" it was also `videoId` — which is what the publish
- * path posts. The phase flip to EDITING holds the row (reason 1 of
- * lib/posts/editor-hold.ts) ONLY until the editor finishes the next round, and
- * FINISH takes no file (the cut may go over by Drive). On that path the phase
- * returns to FEEDBACK with the OLD cut still attached, `hasUnacceptedEdit` is
- * false because `videoId === editedVideoId`, nothing holds the row, and Ripple
- * publishes the exact video the creator asked to be remade.
+ * A creator can hold assignments in several orgs at once and now picks which
+ * editor receives the clips. The client offers all of them, so the server had
+ * to widen the same way — and it widens on the SAME fact the client does: an
+ * EditorAssignment ROW for this creator and this editor. A seat or team-role
+ * flag is never what opens the door (PR #777).
  */
-describe("PATCH /api/posts/[id] — REQUEST_REVISION unhooks the rejected cut", () => {
-  /** The written patch, as it reached the database. */
-  function writtenPatch(): Record<string, unknown> {
-    const call = prismaMock.scheduledPost.updateMany.mock.calls.at(-1);
-    return (call?.[0] as { data: Record<string, unknown> }).data;
+describe("PATCH /api/posts/[id] — HAND_OFF names the editor", () => {
+  function filmingPost() {
+    return feedbackPost({
+      creativePhase: "FILMING",
+      editorState: "NOT_STARTED",
+      editRevisionCount: 0,
+    });
   }
 
-  it("clears editedVideoId AND videoId when the creator had accepted the cut", async () => {
-    prismaMock.scheduledPost.findFirst.mockResolvedValue(
-      feedbackPost({ videoId: "cut-1", editedVideoId: "cut-1" }),
-    );
+  beforeEach(() => {
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(filmingPost());
+    prismaMock.scheduledPost.findUnique.mockResolvedValue({
+      id: POST_ID,
+      userId: USER_ID,
+      status: "SCHEDULED",
+      description: "Nike spring cut",
+      script: null,
+      creativePhase: "EDITING",
+      editorState: "NOT_STARTED",
+      editRevisionCount: 0,
+      scheduledAt: null,
+      sortOrder: 0,
+    });
+  });
 
-    const res = await PATCH(makeReq({ footageAction: "REQUEST_REVISION" }), { params });
+  it("accepts an editor assigned in ANOTHER org, and notifies ONLY that editor", async () => {
+    vi.mocked(isEditorAssignedToCreator).mockResolvedValueOnce(true);
+
+    const res = await PATCH(
+      makeReq({ footageAction: "HAND_OFF", handOffEditorUserId: "ed-riley" }),
+      { params },
+    );
 
     expect(res.status).toBe(200);
-    const data = writtenPatch();
-    expect(data.editedVideoId).toBeNull();
-    expect(data.videoId).toBeNull();
-    // And the row is out at the editor again, which is the documented way out
-    // of the delivered-but-not-accepted hold.
-    expect(data.creativePhase).toBe("EDITING");
+    // Fenced on the ASSIGNMENT ROW, keyed by the SESSION creator id.
+    expect(isEditorAssignedToCreator).toHaveBeenCalledWith(USER_ID, "ed-riley");
+    expect(notifyEditorsVideoHandedOff).toHaveBeenCalledWith(
+      expect.objectContaining({
+        creatorUserId: USER_ID,
+        postId: POST_ID,
+        editorUserId: "ed-riley",
+      }),
+    );
   });
 
-  it("NEVER clears the creator's own raw footage", async () => {
-    // A composer-raised row: `videoId` holds the clips the creator filmed and
-    // `editedVideoId` holds the editor's cut. Only the cut may be unhooked.
-    prismaMock.scheduledPost.findFirst.mockResolvedValue(
-      feedbackPost({ videoId: "raw-1", editedVideoId: "cut-1" }),
+  it("REFUSES an editor this creator is not assigned to, and tells nobody", async () => {
+    vi.mocked(isEditorAssignedToCreator).mockResolvedValueOnce(false);
+
+    const res = await PATCH(
+      makeReq({ footageAction: "HAND_OFF", handOffEditorUserId: "ed-stranger" }),
+      { params },
     );
 
-    await PATCH(makeReq({ footageAction: "REQUEST_REVISION" }), { params });
-
-    const data = writtenPatch();
-    expect(data.editedVideoId).toBeNull();
-    // NOT cleared, and not even mentioned in the patch.
-    expect(data.videoId ?? undefined).toBeUndefined();
+    expect(res.status).toBe(403);
+    expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
+    expect(notifyEditorsVideoHandedOff).not.toHaveBeenCalled();
   });
 
-  it("does nothing extra on a post that never had a delivered cut", async () => {
-    prismaMock.scheduledPost.findFirst.mockResolvedValue(
-      feedbackPost({ videoId: "raw-1", editedVideoId: null }),
+  it("an older client that names no editor still works (every assigned editor told)", async () => {
+    const res = await PATCH(makeReq({ footageAction: "HAND_OFF" }), { params });
+
+    expect(res.status).toBe(200);
+    expect(isEditorAssignedToCreator).not.toHaveBeenCalled();
+    expect(notifyEditorsVideoHandedOff).toHaveBeenCalledWith(
+      expect.objectContaining({ editorUserId: null }),
     );
-
-    await PATCH(makeReq({ footageAction: "REQUEST_REVISION" }), { params });
-
-    const data = writtenPatch();
-    expect(data.videoId ?? undefined).toBeUndefined();
-    expect(data.editedVideoId).toBeNull();
   });
 });

@@ -34,6 +34,7 @@ import { alertChipText as campaignAlertChipText } from "@/lib/alerts/campaign-tr
 import type { OrgTrendAlertDTO } from "@/lib/alerts/org-trend-feed";
 import type { AvailableChannel } from "@/lib/approval/messaging-types";
 import type { AlertsVariant } from "./useUnreadAlerts";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 // Re-exported so existing importers (and tests) keep resolving it from here
 // while the money-free implementation lives in the shared chip module.
@@ -141,7 +142,7 @@ export function AlertCard({
               ? `/brand/creators/${alert.creatorId}`
               : `/community/creators/${alert.creatorId}`,
           label: "View Creator →",
-          unknownName: "Unknown campaign",
+          unknownName: "Unknown UGC deal",
           ariaKind: "campaign",
         };
       default:
@@ -215,18 +216,12 @@ export function AlertCard({
         <div className="min-w-0 flex-1">
           {/* Creator identity + timestamp */}
           <div className="flex items-center gap-2">
-            {subjectImage ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={subjectImage}
-                alt=""
-                className="h-8 w-8 rounded-full object-cover"
-              />
-            ) : (
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-500/30 text-xs font-bold text-themed">
-                {(subjectName ?? "?")[0]?.toUpperCase()}
-              </span>
-            )}
+            <UserAvatar
+              image={subjectImage}
+              name={subjectName}
+              className="h-8 w-8 shrink-0 rounded-full"
+              fallbackClassName="bg-blue-500/30 text-themed"
+            />
             <span className="truncate text-sm font-medium text-themed">
               {subjectName ?? subject.unknownName}
             </span>
@@ -254,7 +249,7 @@ export function AlertCard({
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <Link
               href={subjectHref}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
             >
               {subjectLabel}
             </Link>
@@ -263,7 +258,7 @@ export function AlertCard({
                 type="button"
                 aria-label="Mark alert as read"
                 onClick={() => onMarkRead(alert.id)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-3 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-3 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
               >
                 <Check className="h-3.5 w-3.5" aria-hidden="true" />
                 Mark Read
@@ -273,7 +268,7 @@ export function AlertCard({
               type="button"
               aria-label="Dismiss alert"
               onClick={() => onDismiss(alert.id)}
-              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-themed-dim transition-colors hover:bg-[var(--surface-hover)] hover:text-themed focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-themed-dim transition-colors hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
               Dismiss
@@ -285,7 +280,7 @@ export function AlertCard({
                 aria-label="Ping this alert to Discord"
                 aria-expanded={pickerOpen}
                 onClick={() => setPickerOpen((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-3 py-1.5 text-xs font-medium text-indigo-600 transition-colors hover:bg-[var(--surface-hover)] focus:outline-none focus:ring-2 focus:ring-indigo-500/20 dark:text-indigo-300"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-3 py-1.5 text-xs font-medium text-indigo-600 transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] dark:text-indigo-300"
               >
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />
                 Ping Discord
@@ -314,7 +309,7 @@ export function AlertCard({
                 type="button"
                 onClick={handlePing}
                 disabled={!pingChannelId || pinging}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-indigo-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />
                 {pinging ? "Sending…" : "Send"}

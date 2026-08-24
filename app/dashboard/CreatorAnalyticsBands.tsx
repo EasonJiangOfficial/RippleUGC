@@ -40,8 +40,7 @@
  * change refetches with the new window; a still-incomplete custom pick skips
  * the refetch and keeps the previous data on screen, mirroring the page's
  * own `customPending` handling for /api/dashboard/views-by-campaign. Omitting
- * `range` (undefined) reproduces the OLD hardcoded `window=30d` mount fetch
- * byte-for-byte — the page's "All time" default state. `EarningsOverTimeCard`
+ * `range` (undefined) is the page's "All time" default state → `window=all`. `EarningsOverTimeCard`
  * additionally accepts `earningsSpan` (e.g. "last 7 days") — the human span
  * text for its subtitle, computed by the page from the SAME range key
  * (`lib/dashboard/range.ts`'s `earningsSpanLabel`) — so the Earnings card
@@ -58,6 +57,7 @@
  * rendered output byte-identical.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { chartEmptyCopy } from "@/lib/community/chart-empty-copy";
 import {
   BarChart,
   Bar,
@@ -75,7 +75,11 @@ import {
   BarChart3,
   Clapperboard,
 } from "lucide-react";
-import { EarningsCard, SectionHeading } from "@/app/community/dashboard/charts/TrendsSection";
+import {
+  EarningsCard,
+  SectionHeading,
+  trendsEmptyInput,
+} from "@/app/community/dashboard/charts/TrendsSection";
 import {
   ChartCard,
   ChartEmpty,
@@ -120,14 +124,18 @@ function AnalyticsBandsError({
     <div
       className={`chart-card flex flex-col items-center justify-center p-10 text-center ${className ?? ""}`}
     >
-      <AlertOctagon className="mb-2 h-8 w-8 text-red-400" />
-      <p className="text-sm text-themed-muted">{error}</p>
+      <AlertOctagon
+        className="mb-2 h-6 w-6"
+        style={{ color: "var(--color-danger)" }}
+        aria-hidden="true"
+      />
+      <p className="text-caption leading-relaxed text-themed-muted">{error}</p>
       <button
         type="button"
         onClick={onRetry}
-        className="mt-3 inline-flex items-center gap-1.5 rounded-lg surface-secondary px-3 py-1.5 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)]"
+        className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-md border border-themed bg-[var(--surface-secondary)] px-3 text-control font-medium text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
       >
-        <RefreshCw className="h-3.5 w-3.5" /> Retry
+        <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /> Retry
       </button>
     </div>
   );
@@ -143,14 +151,15 @@ function AnalyticsBandsError({
  * `range`/`pending` are `app/dashboard/page.tsx`'s own `win`/`customPending`
  * — forwarded verbatim (not re-derived). `range` present → `?from=&to=` (the
  * exact window every other windowed fetch on the page sends); `range` null
- * (the "All time" default, or before the page mounts a value) → the OLD
- * hardcoded `?window=30d` call, byte-identical to before this range was
- * wired up. `pending` true (a custom pick still missing a bound) → skip the
+ * (the "All time" default, or before the page mounts a value) → `?window=all`,
+ * a real no-lower-bound read (see the endpoint), not the 30-day window this
+ * used to send while the selector said "All time". `pending` true (a custom pick still missing a bound) → skip the
  * fetch entirely and keep whatever data is already on screen, mirroring the
  * page's own `customPending` skip for /api/dashboard/views-by-campaign.
  * Both params default to the old unwired behavior (null/false) so a caller
  * that omits them — `EngagementCard`, which doesn't (yet) thread the page's
- * range selector through — still gets the byte-identical `window=30d` fetch.
+ * range selector through — still gets the all-time fetch, which IS the page's
+ * default selection.
  */
 export function useAnalyticsBandsData(
   range: AnalyticsRangeWindow | null = null,
@@ -175,7 +184,10 @@ export function useAnalyticsBandsData(
         params.set("from", range.from);
         params.set("to", range.to);
       } else {
-        params.set("window", "30d");
+        // "All time" — no lower bound. NOT `window=30d`: that made the
+        // selector's widest option secretly the narrowest real window (owner
+        // report: "All time" highlighted while the card read "last 30 days").
+        params.set("window", "all");
       }
       const res = await fetch(
         `/api/dashboard/analytics-bands?${params.toString()}`,
@@ -200,7 +212,7 @@ export function useAnalyticsBandsData(
 
   // Mount: initial fetch for whatever range is active on first render — same
   // unconditional-on-mount behavior as the page's own `refetchPayload` (a
-  // custom-pending URL at mount falls through to the `window=30d` default,
+  // custom-pending URL at mount falls through to the all-time default,
   // matching the page-level precedent rather than special-casing it here).
   useEffect(() => {
     void load();
@@ -239,19 +251,24 @@ export function EarningsOverTimeCard({
   /** Human span text for the subtitle (e.g. "last 7 days") —
    *  `lib/dashboard/range.ts`'s `earningsSpanLabel(rangeKey)`, computed by
    *  the page from the SAME range key `range` resolves from. Defaults to the
-   *  old hardcoded copy so a caller that omits it (tests, Storybook) still
-   *  renders sensible text. */
-  earningsSpan = "last 30 days",
+   *  all-time label — matching the default `range` of null. */
+  earningsSpan = "all-time range",
+  /** The selected range has no lower bound (`rangeIsAllTime(rangeKey)`).
+   *  Suppresses the empty states' "pick a longer range" advice, which is
+   *  false when the range is already as wide as it goes. NOT derivable from
+   *  `range === null` here: null also means a custom pick still missing a
+   *  bound. */
+  allTime = true,
 }: {
   delay?: number;
   /** The page-level range window (`app/dashboard/page.tsx`'s `win`,
-   *  forwarded verbatim), or null for "All time" (the old hardcoded
-   *  `window=30d` fetch). */
+   *  forwarded verbatim), or null for "All time" (`window=all`). */
   range?: AnalyticsRangeWindow | null;
   /** The page's `customPending` — a custom pick still missing a bound;
    *  skips the refetch and keeps the current data on screen. */
   rangePending?: boolean;
   earningsSpan?: string;
+  allTime?: boolean;
 }) {
   const { data, error, retry, isRefetching } = useAnalyticsBandsData(
     range,
@@ -282,6 +299,7 @@ export function EarningsOverTimeCard({
       <EarningsCard
         earnings={data.trends.earnings}
         span={earningsSpan}
+        empty={trendsEmptyInput(data.trends, earningsSpan, allTime)}
         delay={delay}
       />
     </div>
@@ -305,14 +323,21 @@ export function EarningsOverTimeCard({
 export function CreatorAnalyticsBands({
   range = null,
   rangePending = false,
+  span = "selected dates",
+  /** See `EarningsOverTimeCard`'s `allTime`. Defaults false: "selected dates"
+   *  is a bounded-sounding default, so the wider-range advice still applies. */
+  allTime = false,
 }: {
   /** The page-level range window (`app/dashboard/page.tsx`'s `win`,
-   *  forwarded verbatim), or null for "All time" (the old hardcoded
-   *  `window=30d` fetch). */
+   *  forwarded verbatim), or null for "All time" (`window=all`). */
   range?: AnalyticsRangeWindow | null;
   /** The page's `customPending` — a custom pick still missing a bound;
    *  skips the refetch and keeps the current data on screen. */
   rangePending?: boolean;
+  /** Human span for the empty states (e.g. "last 30 days") — the page's
+   *  `earningsSpanLabel(rangeKey)`, the SAME text the earnings card shows. */
+  span?: string;
+  allTime?: boolean;
 }) {
   const { data, error, retry, isRefetching } = useAnalyticsBandsData(
     range,
@@ -341,6 +366,10 @@ export function CreatorAnalyticsBands({
   }
 
   const { content } = data;
+  // The same all-time + in-range facts the earnings card uses, so these three
+  // cards say WHICH dates they cover and whether anything exists outside them
+  // instead of a bare "yet".
+  const emptyInput = trendsEmptyInput(data.trends, span, allTime);
   const totalPlatformViews = content.platformViews.reduce(
     (s, p) => s + p.views,
     0,
@@ -397,7 +426,10 @@ export function CreatorAnalyticsBands({
           className={refetchClassName}
         >
           {viewSlices.length === 0 ? (
-            <ChartEmpty icon={PieIcon} message="No views to split yet" />
+            <ChartEmpty
+              icon={PieIcon}
+              {...chartEmptyCopy("views", emptyInput)}
+            />
           ) : (
             <Donut
               slices={viewSlices}
@@ -417,7 +449,10 @@ export function CreatorAnalyticsBands({
           className={refetchClassName}
         >
           {videoSlices.length === 0 ? (
-            <ChartEmpty icon={Clapperboard} message="No videos to split yet" />
+            <ChartEmpty
+              icon={Clapperboard}
+              {...chartEmptyCopy("posts", emptyInput)}
+            />
           ) : (
             <Donut
               slices={videoSlices}
@@ -438,7 +473,22 @@ export function CreatorAnalyticsBands({
           className={refetchClassName}
         >
           {histEmpty ? (
-            <ChartEmpty icon={BarChart3} message="No posts to bucket yet" />
+            <ChartEmpty
+              icon={BarChart3}
+              message="Nothing to group yet"
+              // Three facts, and a span explains only one of them.
+              // `lastPostedAt === null` means nothing has ever been published,
+              // so no date range would fill this card and naming one is a
+              // false lead. `allTime` means the range is already as wide as it
+              // goes, so "at least one post in the all-time range" told a
+              // creator to widen what cannot widen. Only a bounded range with
+              // posts outside it gets the dates said out loud.
+              hint={
+                emptyInput.lastPostedAt === null || allTime
+                  ? "This sorts your posts into view-count buckets. It needs at least one published post."
+                  : `This sorts your posts into view-count buckets. It needs at least one post in the ${span}.`
+              }
+            />
           ) : (
             <ResponsiveContainer width="100%" height="100%">
               <BarChart

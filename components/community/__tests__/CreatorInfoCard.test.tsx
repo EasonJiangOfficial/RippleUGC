@@ -37,6 +37,24 @@ vi.mock("framer-motion", () => {
   };
 });
 
+/**
+ * The weekly-meeting time is no longer a native `<input type="time">` — it is
+ * TimeField, i.e. the shared DateTimePicker, which calls `useToast()` and so
+ * throws when rendered outside a provider. Mocked rather than wrapped in a real
+ * ToastProvider so these tests keep asserting on the card alone, and so a toast
+ * fired by a future edit shows up as a call on this spy instead of as a live
+ * portal the queries have to step around.
+ */
+vi.mock("@/lib/toast-context", () => ({
+  useToast: () => ({
+    success: vi.fn(),
+    error: vi.fn(),
+    warning: vi.fn(),
+    info: vi.fn(),
+    dismiss: vi.fn(),
+  }),
+}));
+
 import { CreatorInfoCard } from "@/components/community/CreatorInfoCard";
 
 const fetchMock = vi.fn();

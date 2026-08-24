@@ -87,12 +87,15 @@ vi.mock("@/lib/queue", () => ({
   enqueuePostReminder: vi.fn(),
 }));
 vi.mock("@/lib/va/warmup-reminder", () => ({
-  cancelVaWarmupReminderJobs: vi.fn(),
   scheduleVaWarmupRemindersForUltraPost: vi.fn(),
 }));
 vi.mock("@/lib/redis-pubsub", () => ({ publishPostEvent: vi.fn() }));
 vi.mock("@/lib/review-link/token", () => ({
   revokeReviewLinksForVideo: vi.fn(),
+  // The approval toggle now owns the public link's lifecycle, so the route
+  // reaches this too. Named explicitly because an ESM named import missing from
+  // a mocked module fails the whole file at load.
+  revokeReviewLink: vi.fn(async () => ({ revoked: false })),
   buildReviewLinkUrl: (t: string) => `https://app.test/review/${t}`,
 }));
 vi.mock("@/lib/storage", () => ({
@@ -117,7 +120,11 @@ vi.mock("@/lib/notification-service", () => ({
   notifyEditorsVideoHandedOff: vi.fn(),
   notifyVaVideoScheduled: vi.fn(),
 }));
-vi.mock("@/lib/alerts/record", () => ({ recordAlert: vi.fn() }));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: vi.fn(),
+  }),
+);
 // NOTE: `@/lib/approval/gate` is deliberately NOT mocked.
 
 import { PATCH } from "@/app/api/posts/[id]/route";
@@ -136,6 +143,8 @@ type Row = {
   scheduledAt: Date;
   publishJobId: string | null;
   creatorRequireApproval: boolean | null;
+  /** The video a recorded review decision was about. NULL = nobody decided. */
+  reviewDecidedVideoId: string | null;
   creativePhase: string;
   sortOrder: number;
   footageApprovedAt: Date | null;
@@ -159,6 +168,7 @@ function scheduledRow(over: Partial<Row> = {}): Row {
     scheduledAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
     publishJobId: LIVE_JOB_ID,
     creatorRequireApproval: null,
+    reviewDecidedVideoId: null,
     creativePhase: "IDEA",
     sortOrder: 0,
     footageApprovedAt: null,
@@ -507,5 +517,74 @@ describe("a PUBLISHED post cannot be re-held", () => {
 
     expect(res.status).toBe(409);
     expect(currentRow.status).toBe("CANCELLED");
+  });
+});
+
+
+/**
+ * ─── THE TOGGLE LOCKS ONCE A REVIEWER HAS DECIDED ────────────────────────────
+ *
+ * Owner 2026-08-20: "I already scheduled the post and someone already approved
+ * the video so I shouldnt be able to turn this off after the fact, I should
+ * only be able to turn this off if someone hasnt reviewed the video yet".
+ *
+ * These call the route DIRECTLY, which is the point: the disabled toggle is a
+ * courtesy and this is the guarantee. This repo has shipped an
+ * enabled-then-error mismatch three separate times.
+ */
+describe("a decided post cannot switch approval OFF", () => {
+  it("refuses the API write outright, bypassing the UI entirely", async () => {
+    // The owner's exact row: SCHEDULED, approved through the review link, the
+    // stamp anchored to the video that is still attached.
+    currentRow = scheduledRow({
+      creatorRequireApproval: true,
+      reviewDecidedVideoId: "vid-1",
+    });
+
+    const res = await PATCH(makeReq({ creatorRequireApproval: false }), { params });
+
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/reviewer already decided/i);
+    // Nothing moved: the flag, the status, and the publish job are all intact.
+    expect(currentRow.creatorRequireApproval).toBe(true);
+    expect(currentRow.status).toBe("SCHEDULED");
+    expect(currentRow.publishJobId).toBe(LIVE_JOB_ID);
+  });
+
+  it("still allows switching approval ON — that can only ADD a hold", async () => {
+    currentRow = scheduledRow({
+      creatorRequireApproval: false,
+      reviewDecidedVideoId: "vid-1",
+    });
+
+    const res = await PATCH(makeReq({ creatorRequireApproval: true }), { params });
+
+    expect(res.status).toBe(200);
+    expect(currentRow.creatorRequireApproval).toBe(true);
+  });
+
+  it("a post nobody has reviewed toggles OFF freely", async () => {
+    currentRow = heldRow({ reviewDecidedVideoId: null });
+
+    const res = await PATCH(makeReq({ creatorRequireApproval: false }), { params });
+
+    expect(res.status).toBe(200);
+    expect(currentRow.creatorRequireApproval).toBe(false);
+  });
+
+  it("a SUPERSEDED decision unlocks the toggle again", async () => {
+    // `supersedesPriorDecision` nulls the anchor on a video swap, precisely
+    // because the approval no longer describes what is attached. Nobody has
+    // reviewed the new cut, so the owner's rule does not apply to it.
+    currentRow = scheduledRow({
+      creatorRequireApproval: true,
+      reviewDecidedVideoId: null,
+      videoId: "vid-2",
+    });
+
+    const res = await PATCH(makeReq({ creatorRequireApproval: false }), { params });
+
+    expect(res.status).toBe(200);
+    expect(currentRow.creatorRequireApproval).toBe(false);
   });
 });

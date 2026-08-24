@@ -54,7 +54,7 @@ export function ScheduledPostsPagination({
           className={cn(
             "min-w-[30px] rounded-lg px-2 py-1.5 text-xs font-medium transition-colors nums",
             p === page
-              ? "bg-blue-600 text-white"
+              ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
               : "border border-themed text-themed-muted hover:bg-[var(--surface-hover)]",
           )}
         >

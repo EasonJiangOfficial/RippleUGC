@@ -1128,10 +1128,13 @@ describe("calculateLivePayCycleOwedEntries", () => {
     expect(mockPrisma.platformPost.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
+          // NO `disconnectedAt` here (2026-08-20 money fix): a
+          // disconnected or superseded-and-retired account's ALREADY
+          // PUBLISHED work stays in the earnings basis. See
+          // PAY_BASIS_INCLUDES_RETIRED_ACCOUNTS in lib/pay-cycle-service.ts.
           connectedAccount: {
             userId: { in: ["creator-a"] },
             campaign: { brandId: "brand-1" },
-            disconnectedAt: null,
           },
           postedAt: { gte: periodStart, lt: periodEnd },
         },

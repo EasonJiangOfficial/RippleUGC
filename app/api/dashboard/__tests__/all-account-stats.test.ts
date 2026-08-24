@@ -97,7 +97,18 @@ beforeEach(() => {
     { platform: "YOUTUBE", _sum: { viewCount: 1000 } },
     { platform: "INSTAGRAM", _sum: { viewCount: 500 } },
   ]);
-  mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+  // The ungrouped unique-video lane is a findMany over the identity columns
+  // (a row count would read one post synced under two providers as two
+  // videos — lib/platform-post-identity.ts). One ungrouped native post; the
+  // earnings lane, selected by shape, stays empty.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  mocks.prisma.platformPost.findMany.mockImplementation((args: any) =>
+    Promise.resolve(
+      args?.select?.excludeFromEarnings
+        ? []
+        : [{ platform: "INSTAGRAM", platformPostId: "ig-native-1" }],
+    ),
+  );
 });
 
 describe("GET /api/dashboard — full-account scope", () => {

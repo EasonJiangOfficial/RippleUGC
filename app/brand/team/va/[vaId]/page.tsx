@@ -12,7 +12,7 @@ export default function BrandVaDetailPage() {
     <LeaderVaDetailView
       vaId={vaId}
       detailEndpoint={`/api/brand/team/vas/${vaId}`}
-      overviewHref="/brand/team/va"
+      overviewHref="/brand/team?tab=vas"
     />
   );
 }

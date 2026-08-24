@@ -116,7 +116,7 @@ export default function EditorStudentPlannerPage() {
           {initials(student.name, student.email)}
         </div>
         <div className="min-w-0">
-          <h1 className="truncate text-2xl font-bold text-themed">{label}</h1>
+          <h1 className="truncate text-heading-3 text-themed">{label}</h1>
           <p className="truncate text-xs text-[var(--glass-text-muted)]">
             {student.email}
           </p>

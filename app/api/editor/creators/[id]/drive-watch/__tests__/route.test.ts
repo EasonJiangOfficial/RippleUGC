@@ -264,12 +264,15 @@ describe("PATCH IDOR — campaign must be owned by this creator", () => {
       params: paramsCA,
     });
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: "Campaign not found" });
+    expect(await res.json()).toEqual({ error: "UGC Deal not found" });
     expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
     // The ownership lookup MUST be scoped by userId (creatorId) — the fence.
-    // userId + brandId are also selected to feed the org-root guard (task #75).
+    // It reads plannableCampaignWhere, so it also carries isMaster: false and
+    // archivedAt: null (a repoint is an auto-import write path, same row set as
+    // the creator's own pickers). userId + brandId are also selected to feed
+    // the org-root guard (task #75).
     expect(prismaMock.campaign.findFirst).toHaveBeenCalledWith({
-      where: { id: "campX", userId: "cA" },
+      where: { id: "campX", userId: "cA", isMaster: false, archivedAt: null },
       select: { id: true, name: true, userId: true, brandId: true },
     });
   });
@@ -298,7 +301,7 @@ describe("PATCH org-root guard — editor cannot repoint a self-payment campaign
       params: paramsCA,
     });
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: "Campaign not found" });
+    expect(await res.json()).toEqual({ error: "UGC Deal not found" });
     expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
     // Fail-closed BEFORE touching the watch folder at all.
     expect(prismaMock.driveWatchFolder.findUnique).not.toHaveBeenCalled();

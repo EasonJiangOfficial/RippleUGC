@@ -58,6 +58,13 @@ const communityFields = {
   // and is paid. See prisma/schema.prisma User.editorsExclusive and
   // lib/editor/exclusivity.ts (the claim/assign doors are the only readers).
   editorsExclusive: true,
+  // Whether editors may ASK to join this org (Settings → Team), the pull twin of
+  // the push-only shareable invite link. `false` for every org on deploy day and
+  // that is today's behaviour exactly: nothing is listed to an editor and no
+  // application can be created until an org opts in. See
+  // prisma/schema.prisma User.openToEditorApplications and
+  // lib/editor/org-applications.ts.
+  openToEditorApplications: true,
   // Per-block member visibility (Settings → Member blocks, owner 2026-08-08) —
   // the stable block keys a manager switched OFF for members. See
   // prisma/schema.prisma User.hiddenMemberBlocks, lib/org/member-blocks.ts.
@@ -118,6 +125,10 @@ const patchSchema = z.object({
   // Org-level editor exclusivity — owner/manager settable, read only at the
   // editor CLAIM/ASSIGN doors. See prisma/schema.prisma User.editorsExclusive.
   editorsExclusive: z.boolean().optional(),
+  // Whether editors may ASK to join this org. Opt-in only; accepting one is what
+  // mints the seat, and that is gated separately on a true owner/manager
+  // (/api/org/editor-applications). See lib/editor/org-applications.ts.
+  openToEditorApplications: z.boolean().optional(),
   // Per-block member visibility (Settings → Member blocks). Owner-only (gate
   // below). Accepted as loose strings then NORMALIZED through the shared
   // allowlist before persisting (see normalizeHiddenMemberBlocks) — unlike

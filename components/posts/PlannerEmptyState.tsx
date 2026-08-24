@@ -26,6 +26,7 @@ import { ArrowRight, Check, Circle, Sparkles } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
+import { formatHandle } from "@/lib/platform-display";
 
 // ─── First-run checklist ────────────────────────────────────────────────────
 
@@ -45,12 +46,12 @@ export function FirstRunChecklist({
 }: FirstRunChecklistProps) {
   const steps = [
     {
-      label: "Set up a campaign",
+      label: "Set up a UGC deal",
       done: hasCampaign,
       action: (
         <Link href="/campaigns">
           <Button type="button" variant="primary" size="sm">
-            Set up a campaign
+            Set up a UGC deal
           </Button>
         </Link>
       ),
@@ -70,7 +71,7 @@ export function FirstRunChecklist({
       ),
     },
     {
-      label: "Add your first video — we post it on schedule",
+      label: "Add your first video, and we post it on schedule",
       done: false,
       action: (
         <Button type="button" variant="primary" size="sm" onClick={onStartVideo}>
@@ -84,16 +85,16 @@ export function FirstRunChecklist({
   const activeIndex = steps.findIndex((s) => !s.done);
 
   return (
-    <Card className="mx-auto max-w-xl p-6 text-center sm:p-8">
-      <h2 className="text-base font-semibold text-themed">
+    <Card className="mx-auto max-w-xl p-4 text-center sm:p-5">
+      <h2 className="text-[15px] font-medium text-themed">
         Let&apos;s get your first video posting automatically.
       </h2>
-      <ol className="mt-5 space-y-3 text-left">
+      <ol className="mt-3 space-y-2 text-left">
         {steps.map((step, i) => (
           <li key={step.label} className="flex items-start gap-3">
             {step.done ? (
               <Check
-                className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500"
+                className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-success)]"
                 aria-hidden
               />
             ) : (
@@ -105,7 +106,7 @@ export function FirstRunChecklist({
               />
             )}
             <span
-              className={`text-sm ${
+              className={`text-[13px] ${
                 step.done
                   ? "text-themed-dim line-through"
                   : i === activeIndex
@@ -118,7 +119,7 @@ export function FirstRunChecklist({
           </li>
         ))}
       </ol>
-      <div className="mt-6 flex justify-center">
+      <div className="mt-4 flex justify-center">
         {activeIndex >= 0 ? steps[activeIndex].action : null}
       </div>
     </Card>
@@ -161,15 +162,15 @@ export function TrendingInspirationStrip() {
   }, []);
 
   return (
-    <Card className="p-6 text-center sm:p-8">
+    <Card className="p-4 text-center sm:p-5">
       <Sparkles
-        className="mx-auto h-6 w-6 text-[var(--color-primary)]"
+        className="mx-auto h-4 w-4 text-themed-dim"
         aria-hidden
       />
-      <h2 className="mt-3 text-base font-semibold text-themed">
+      <h2 className="mt-2 text-[15px] font-medium text-themed">
         Nothing lined up yet
       </h2>
-      <p className="mt-1 text-sm text-themed-muted">
+      <p className="mt-0.5 text-[13px] text-themed-muted">
         Need an idea? Here&apos;s what&apos;s moving right now.
       </p>
 
@@ -179,7 +180,7 @@ export function TrendingInspirationStrip() {
           of what an empty state should weigh. Capping the GRID (not the page)
           keeps the tiles ~200px tall at every breakpoint. */}
       {items.length > 0 && (
-        <div className="mx-auto mt-5 grid max-w-xl grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="mx-auto mt-4 grid max-w-xl grid-cols-2 gap-2 sm:grid-cols-4">
           {items.map((item) => {
             // Routes through the SELF-HEALING proxy so an expired IG/TikTok CDN
             // URL is recovered rather than rendering a blank tile. Null when
@@ -195,9 +196,9 @@ export function TrendingInspirationStrip() {
             <Link
               key={item.id}
               href="/inspiration"
-              className="group block overflow-hidden rounded-xl border border-themed bg-black/5 transition-all hover:-translate-y-0.5 hover:shadow-md dark:bg-white/5"
+              className="group block overflow-hidden rounded-md border border-themed bg-[var(--surface-secondary)] transition-colors hover:border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
             >
-              <div className="aspect-[9/16] w-full overflow-hidden bg-black/10 dark:bg-white/10">
+              <div className="aspect-[9/16] w-full overflow-hidden bg-[var(--surface-hover)]">
                 {thumb && (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
@@ -209,7 +210,7 @@ export function TrendingInspirationStrip() {
                 )}
               </div>
               <div className="truncate px-2 py-1.5 text-left text-[11px] text-themed-muted">
-                {item.creatorHandle ? `@${item.creatorHandle}` : "Trending"}
+                {item.creatorHandle ? `${formatHandle(item.creatorHandle)}` : "Trending"}
               </div>
             </Link>
             );
@@ -219,10 +220,10 @@ export function TrendingInspirationStrip() {
 
       <Link
         href="/inspiration"
-        className="mt-5 inline-flex items-center gap-1.5 text-sm font-medium text-[var(--color-primary)] hover:opacity-80"
+        className="mt-4 inline-flex min-h-11 sm:min-h-0 items-center gap-1.5 text-[13px] font-medium text-[var(--link)] hover:underline"
       >
         Browse Inspiration
-        <ArrowRight className="h-4 w-4" aria-hidden />
+        <ArrowRight className="h-3.5 w-3.5" aria-hidden />
       </Link>
     </Card>
   );

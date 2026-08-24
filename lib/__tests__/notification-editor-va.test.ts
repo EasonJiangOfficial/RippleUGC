@@ -113,6 +113,31 @@ describe("notifyEditorsVideoHandedOff", () => {
     expect(email.html).not.toMatch(MONEY);
   });
 
+  it("tells ONLY the editor the creator picked, when the send names one", async () => {
+    // A creator can hold assignments in several orgs at once. Telling every
+    // assigned editor put Brand A footage in front of Community B's editor.
+    // The picked editor is already verified as assigned by the route
+    // (`isEditorAssignedToCreator`); `creatorUserId` keeps the query safe here.
+    mockPrisma.editorAssignment.findMany.mockResolvedValue([
+      { editorUserId: "editor-2" },
+    ]);
+
+    await notifyEditorsVideoHandedOff({
+      creatorUserId: "creator-1",
+      postId: "post-7",
+      videoLabel: "Gym vlog",
+      editorUserId: "editor-2",
+    });
+
+    expect(mockPrisma.editorAssignment.findMany).toHaveBeenCalledWith({
+      where: { creatorUserId: "creator-1", editorUserId: "editor-2" },
+      select: { editorUserId: true },
+    });
+    const msgs = createdMessages();
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0].userId).toBe("editor-2");
+  });
+
   it("fans out to EVERY assigned editor with a per-editor dedupeKey (no collision)", async () => {
     mockPrisma.editorAssignment.findMany.mockResolvedValue([
       { editorUserId: "editor-1" },

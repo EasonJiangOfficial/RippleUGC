@@ -39,6 +39,7 @@ import {
 import {
   getPlatformProfileUrl,
   getPlatformVideoUrl,
+  formatHandle,
 } from "@/lib/platform-display";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import type {
@@ -221,7 +222,7 @@ export function BrandTopVideos({
   initialVideos,
   fetchTopVideos,
   controlledRange,
-  scopeLabel = "on your campaign",
+  scopeLabel = "on your UGC deal",
   thumbnailHealUrl,
   campaignOptions = [],
 }: BrandTopVideosProps) {
@@ -445,7 +446,7 @@ export function BrandTopVideos({
             value={campaignId}
             onChange={setCampaignId}
             disabled={isLoading || (range === "custom" && !customReady)}
-            ariaLabel="Top videos campaign filter"
+            ariaLabel="Top videos UGC deal filter"
           />
         </div>
       }
@@ -597,7 +598,7 @@ function PlatformInline({ platform }: { platform: DashboardPlatform }) {
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 font-medium text-red-600 dark:text-red-400">
+    <span className="inline-flex items-center gap-1 font-medium text-[var(--color-danger)]">
       <YouTubeIcon className={cls} /> YouTube
     </span>
   );
@@ -699,13 +700,13 @@ function TopVideoRankedRow({
               href={profileUrl}
               target="_blank"
               rel="noopener noreferrer"
-              aria-label={`Open @${video.username}'s ${PLATFORM_LABELS[video.platform]} profile`}
+              aria-label={`Open ${formatHandle(video.username)}'s ${PLATFORM_LABELS[video.platform]} profile`}
               className="rounded transition-colors hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
             >
-              @{video.username}
+              {formatHandle(video.username)}
             </a>
           ) : video.username ? (
-            `@${video.username}`
+            `${formatHandle(video.username)}`
           ) : (
             video.creatorName ?? "Unknown creator"
           )}

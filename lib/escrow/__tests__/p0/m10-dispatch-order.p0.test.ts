@@ -55,7 +55,11 @@ vi.mock("@/lib/escrow/deposits", () => ({
 
 vi.mock("@/lib/portfolio/lifecycle", () => ({ markPaid: vi.fn(), markPortfolioPaidFree: vi.fn() }));
 vi.mock("@/lib/portfolio/queue", () => ({ enqueuePortfolioJob: vi.fn() }));
-vi.mock("@/lib/alerts/record", () => ({ recordAlert: vi.fn(async () => {}) }));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: vi.fn(async () => {}),
+  }),
+);
 // charge.dispute.created is a Connect-lane event type (isStripeConnectEventType) —
 // the route's dispatch runs it through the StripeEventLedger dedup BEFORE the
 // switch statement below. Mock the whole module (not just the underlying

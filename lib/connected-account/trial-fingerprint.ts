@@ -3,7 +3,7 @@
  *
  * THE ABUSE VECTOR
  * ────────────────
- * Registration grants a 7-day MAX trial immediately. So a user could: let the
+ * Registration grants the MAX trial (5 free posts) immediately. So a user could: let the
  * trial expire (or downgrade to FREE) → create a brand-new account (fresh MAX
  * trial) → reconnect the SAME social accounts → use Pro/Max again, forever.
  *
@@ -28,9 +28,6 @@
  */
 import { prisma } from "@/lib/prisma";
 import { isRealStripeSubscriptionId } from "@/lib/plan";
-import { demoteUltraDriveFolders } from "@/lib/drive/demote-ultra-folders";
-import { recordAlert } from "@/lib/alerts/record";
-import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import type { Platform } from "@prisma/client";
 
 export interface FingerprintArgs {
@@ -88,50 +85,20 @@ export async function recordFingerprintAndEnforce(
   if (originalIsPaying) return { recycled: false };
 
   // Recycle candidate confirmed (different user, original owner not paying).
-  // Read the CONNECTING account's plan before acting — it decides both the
-  // ULTRA exemption below and the (legacy) drive-folder backfill. The extra
-  // read + transaction run ONLY on this rare recycle branch, so the common
-  // connect path is unchanged.
+  // Read the CONNECTING account's subscription sentinel before acting. The extra
+  // read runs ONLY on this rare recycle branch, so the common connect path is
+  // unchanged.
   const connecting = await prisma.user.findUnique({
     where: { id: userId },
-    select: { plan: true, stripeSubscriptionId: true },
+    select: { stripeSubscriptionId: true },
   });
-  const connectingIsUltra = connecting?.plan === "ULTRA";
-
-  // ULTRA is an operator-granted, done-for-you managed comp tier. Owner
-  // directive (2026-07-10): ULTRA may be downgraded ONLY from the admin side —
-  // this AUTOMATIC guard must never drop it. Revoking a comped creator's trial
-  // (→ FREE) merely because they connected a social account would strand their
-  // in-production managed content. So SUPPRESS the drop, but preserve the
-  // anti-abuse SIGNAL: raise an operator-facing alert (entity-scoped per creator
-  // so repeat reconnects dedupe into one row) for a human to review whether the
-  // comp is being farmed. Return `recycled: false` — truthful (no drop happened)
-  // and it leaves the OAuth caller on the clean-success redirect: no trial
-  // revoked, no half-state, the connect itself already succeeded upstream.
-  if (connectingIsUltra) {
-    await recordAlert({
-      severity: "WARN",
-      source: ALERT_SOURCES.INTERNAL_TRIAL_RECYCLE,
-      code: ALERT_CODES.ULTRA_TRIAL_RECYCLE_BLOCKED,
-      message:
-        `ULTRA creator ${userId} connected ${platform} account ${platformUserId}, ` +
-        `first fingerprinted to non-paying user ${existing.firstUserId}. ` +
-        `Trial-recycle drop SUPPRESSED (ULTRA is admin-only downgrade) — review in ` +
-        `case the comp is being abused.`,
-      entityType: "User",
-      entityId: userId,
-      context: { platform, platformUserId, firstUserId: existing.firstUserId },
-    });
-    return { recycled: false };
-  }
-
   // Recycle → drop the connecting account to FREE (revoke its fresh trial).
   // trialDecisionMade=true so they settle as a normal FREE user rather than
   // getting force-redirected into the expired-trial decision flow.
   //
   // BURN THE CREATOR-TRIAL ONE-SHOT (M4): stamp `creatorTrialGrantedAt` too.
   // Without this, a revoked account is left exactly effective-FREE + null-marker
-  // — so POST /api/user/enable-creator would GRANT a fresh 7-day MAX trial on the
+  // — so POST /api/user/enable-creator would GRANT a fresh MAX trial on the
   // very socials we just revoked, repeatable per throwaway account (bypassing the
   // admin-only trial-restore controls). Stamping the marker here makes the drop
   // consistent with the enable-creator grant's one-shot rule: a recycled account
@@ -139,13 +106,6 @@ export async function recordFingerprintAndEnforce(
   // "burned" sentinel — the timestamp value is not otherwise consumed. The admin
   // false-positive heal (trial-restore.ts) deliberately PRESERVES this marker
   // (it restores the MAX trial directly and never re-arms the one-shot).
-  //
-  // DEFENCE-IN-DEPTH: an ULTRA connecting account already returned above, so
-  // `connectingIsUltra` is false on this path and the backfill call never runs
-  // today. It is retained (guarded, per #751) so that if the ULTRA early-return
-  // is ever removed, an ULTRA → FREE write here would STILL atomically backfill
-  // legacy drive-watch folders — the only thing standing between a downgraded
-  // creator and auto-publishing raw footage. Do NOT delete it as "dead code".
   //
   // STATE HYGIENE: if the connecting row carries a NON-REAL subscription
   // sentinel (e.g. 'dual-account-max' from a permanent-MAX placement, or
@@ -158,20 +118,15 @@ export async function recordFingerprintAndEnforce(
   const clearGrantSentinel =
     connecting?.stripeSubscriptionId != null &&
     !isRealStripeSubscriptionId(connecting.stripeSubscriptionId);
-  await prisma.$transaction(async (tx) => {
-    await tx.user.update({
-      where: { id: userId },
-      data: {
-        plan: "FREE",
-        trialEndsAt: null,
-        trialDecisionMade: true,
-        creatorTrialGrantedAt: new Date(),
-        ...(clearGrantSentinel ? { stripeSubscriptionId: null } : {}),
-      },
-    });
-    if (connectingIsUltra) {
-      await demoteUltraDriveFolders(tx, userId);
-    }
+  await prisma.user.update({
+    where: { id: userId },
+    data: {
+      plan: "FREE",
+      trialEndsAt: null,
+      trialDecisionMade: true,
+      creatorTrialGrantedAt: new Date(),
+      ...(clearGrantSentinel ? { stripeSubscriptionId: null } : {}),
+    },
   });
   return { recycled: true };
 }

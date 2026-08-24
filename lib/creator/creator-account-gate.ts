@@ -20,12 +20,12 @@
  *      A qualifying enable with NO deliberate billing anchor is placed on the
  *      PERMANENT MAX plan; a real Stripe payer keeps their billing untouched; an
  *      operator-provisioned row that is actually delivering MAX-or-better (a
- *      non-Stripe sentinel with a non-FREE effective plan, or ULTRA/ADMIN) is
+ *      non-Stripe sentinel with a non-FREE effective plan, or ADMIN) is
  *      left exactly as-is so a grant is never downgraded or clobbered. A row
  *      the anti-trial-recycle rail has acted against (recycleTainted — see
  *      lib/connected-account/recycle-taint.ts) is DENIED the placement: the
  *      enable itself still succeeds (flag only), but permanent MAX — strictly
- *      stronger than the 7-day trial the rail exists to deny — is never handed
+ *      stronger than the free trial the rail exists to deny — is never handed
  *      to a recycled throwaway.
  *
  * Pure + dependency-light (only the `sub_` classifier + the pure effectivePlan
@@ -96,7 +96,7 @@ export const CREATOR_RECYCLE_DENIED_MESSAGE =
  *   - "already-provisioned": already delivering MAX-or-better via a deliberate
  *                           grant (a non-Stripe sentinel like admin-override / a
  *                           prior dual-account placement whose effective plan is
- *                           NOT FREE) or an operator tier (ULTRA/ADMIN) — enable
+ *                           NOT FREE) or an operator tier (ADMIN) — enable
  *                           the facet, never downgrade.
  *   - "recycle-denied":     a placement CANDIDATE the anti-trial-recycle rail
  *                           has acted against — enable the facet ONLY, never
@@ -132,7 +132,7 @@ export interface CreatorPlacementContext {
  *   - a non-Stripe sentinel whose effective plan is NOT FREE (admin-override
  *     comp, or a prior dual-account placement) → already provisioned, leave the
  *     plan as-is,
- *   - no sub + ULTRA/ADMIN         → operator tier at/above MAX, never downgrade.
+ *   - no sub + ADMIN               → operator tier at/above MAX, never downgrade.
  *
  * Everything else is a placement CANDIDATE — a row whose effective access is
  * self-serve (FREE, or MAX/PRO riding solely on a lapsing trial), INCLUDING the
@@ -160,7 +160,7 @@ export function decideCreatorPlacement(
     if (effectivePlan(snapshot) !== "FREE") {
       return { kind: "already-provisioned" };
     }
-  } else if (snapshot.plan === "ULTRA" || snapshot.plan === "ADMIN") {
+  } else if (snapshot.plan === "ADMIN") {
     // No subscription anchor. Operator tiers at/above MAX are durable and must
     // never be downgraded by a MAX write.
     return { kind: "already-provisioned" };

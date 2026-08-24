@@ -22,6 +22,7 @@
 
 import { Instagram } from "lucide-react";
 import { Toggle } from "@/components/ui/Toggle";
+import { formatHandle } from "@/lib/platform-display";
 
 /**
  * Graduation strategy for a Trial Reel. Matches PFM's `trial_reel_type` enum
@@ -103,12 +104,12 @@ export function InstagramPostSettings({
     >
       {/* Account identification — mirrors the TikTok/YouTube cards */}
       <div className="flex items-center gap-3 pb-2 border-b border-themed">
-        <div className="w-9 h-9 rounded-full bg-pink-600/15 flex items-center justify-center">
-          <Instagram className="w-5 h-5 text-pink-500" aria-hidden="true" />
+        <div className="w-9 h-9 rounded-full bg-[color-mix(in_srgb,var(--color-instagram)_15%,transparent)] flex items-center justify-center">
+          <Instagram className="w-5 h-5 text-[var(--color-instagram)]" aria-hidden="true" />
         </div>
         <div className="flex-1 min-w-0">
           <div className="text-sm font-medium text-themed truncate">
-            Posting to <span className="font-semibold">@{username}</span>
+            Posting to <span className="font-semibold">{formatHandle(username)}</span>
           </div>
           <div className="text-xs text-themed-dim">Instagram Reel</div>
         </div>
@@ -163,7 +164,7 @@ export function InstagramPostSettings({
           {/* Eligibility is IG-side and not reliably pre-checkable here, so
               it's advisory only — an ineligible account surfaces a publish-
               time error on the target instead of being silently downgraded. */}
-          <p className="text-xs text-themed-dim bg-black/5 dark:bg-white/5 border border-themed rounded-lg p-2 mt-2">
+          <p className="text-xs text-themed-dim bg-[var(--surface-secondary)] border border-themed rounded-lg p-2 mt-2">
             Requires a public professional account with 1,000+ followers.
             Instagram decides eligibility at publish time.
           </p>

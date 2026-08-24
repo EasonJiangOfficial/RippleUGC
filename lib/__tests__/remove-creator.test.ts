@@ -57,15 +57,7 @@ const mockPrisma = vi.hoisted(() => {
       findUnique: vi.fn(),
       update: vi.fn(),
     },
-    // (A2) Ultra pool + warmup teardown surfaces (side-effect cleanup — not part
-    // of the reported RemoveCreatorResult counts).
-    editTask: {
-      findMany: vi.fn(),
-      updateMany: vi.fn(),
-      deleteMany: vi.fn(),
-    },
-    // (4c) Stale editor<->creator link teardown. Unlike the pool tasks this is
-    // a plain scoped deleteMany, so a single mock covers it.
+    // (4c) Stale editor<->creator link teardown: a plain scoped deleteMany.
     editorAssignment: { deleteMany: vi.fn() },
     scheduledPost: { updateMany: vi.fn() },
     vaWarmupTask: { updateMany: vi.fn(), deleteMany: vi.fn() },
@@ -135,10 +127,6 @@ describe("removeCreatorFromOrg", () => {
     mockPrisma.communityOpportunityApplication.update.mockResolvedValue({
       decisionVersion: 1,
     });
-    // A2 teardown defaults: no open pool tasks, nothing to clear.
-    mockPrisma.editTask.findMany.mockResolvedValue([]);
-    mockPrisma.editTask.updateMany.mockResolvedValue({ count: 0 });
-    mockPrisma.editTask.deleteMany.mockResolvedValue({ count: 0 });
     mockPrisma.scheduledPost.updateMany.mockResolvedValue({ count: 0 });
     mockPrisma.vaWarmupTask.updateMany.mockResolvedValue({ count: 0 });
     mockPrisma.vaWarmupTask.deleteMany.mockResolvedValue({ count: 0 });
@@ -182,48 +170,6 @@ describe("removeCreatorFromOrg", () => {
     });
   });
 
-  it("(A2) VOIDS a CLAIMED pool task (→ DONE) + resets its post, and DELETES AVAILABLE ones, scoped to THIS org", async () => {
-    // One claimed pool task the creator holds in THIS org: it must be voided
-    // (not left claimable) and its post's editor stamps reset so a fresh org can
-    // re-drive it.
-    mockPrisma.editTask.findMany.mockResolvedValue([
-      { id: "et-claimed", scheduledPostId: "post-claimed" },
-    ]);
-
-    await removeCreatorFromOrg(ORG, CREATOR);
-
-    // CLAIMED lookup is scoped to (creator, THIS org, status CLAIMED).
-    expect(mockPrisma.editTask.findMany).toHaveBeenCalledWith({
-      where: { creatorUserId: CREATOR, brandId: ORG, status: "CLAIMED" },
-      select: { id: true, scheduledPostId: true },
-    });
-    // Void → DONE (removes it from every editor queue).
-    expect(mockPrisma.editTask.updateMany).toHaveBeenCalledWith({
-      where: { id: { in: ["et-claimed"] } },
-      data: { status: "DONE" },
-    });
-    // Linked post's editor state machine reset so a new org re-enters cleanly.
-    expect(mockPrisma.scheduledPost.updateMany).toHaveBeenCalledWith({
-      where: { id: { in: ["post-claimed"] } },
-      data: { editorState: "NOT_STARTED", editStartedAt: null, editedByUserId: null },
-    });
-    // AVAILABLE ones are deleted outright, scoped to (creator, THIS org).
-    expect(mockPrisma.editTask.deleteMany).toHaveBeenCalledWith({
-      where: { creatorUserId: CREATOR, brandId: ORG, status: "AVAILABLE" },
-    });
-  });
-
-  it("(A2) does NOT void/reset when the creator has no open pool tasks in this org", async () => {
-    await removeCreatorFromOrg(ORG, CREATOR);
-    // No claimed rows → no void updateMany, no post reset.
-    expect(mockPrisma.editTask.updateMany).not.toHaveBeenCalled();
-    expect(mockPrisma.scheduledPost.updateMany).not.toHaveBeenCalled();
-    // AVAILABLE delete still runs (deleteMany is a safe no-op at count 0).
-    expect(mockPrisma.editTask.deleteMany).toHaveBeenCalledWith({
-      where: { creatorUserId: CREATOR, brandId: ORG, status: "AVAILABLE" },
-    });
-  });
-
   it("(A2/G1) CANCELS the creator's pending per-post warmup + clears today/future daily rows, SCOPED to THIS org", async () => {
     await removeCreatorFromOrg(ORG, CREATOR);
 
@@ -253,8 +199,6 @@ describe("removeCreatorFromOrg", () => {
   it("(A2) skips ALL teardown on a non-member no-op (nothing to clean)", async () => {
     mockPrisma.brandMembership.deleteMany.mockResolvedValue({ count: 0 });
     await removeCreatorFromOrg(ORG, "not-a-member");
-    expect(mockPrisma.editTask.findMany).not.toHaveBeenCalled();
-    expect(mockPrisma.editTask.deleteMany).not.toHaveBeenCalled();
     expect(mockPrisma.vaWarmupTask.deleteMany).not.toHaveBeenCalled();
     expect(mockPrisma.warmupTask.deleteMany).not.toHaveBeenCalled();
   });
@@ -662,7 +606,7 @@ describe("removeCreatorFromOrg", () => {
    *       lib/notification-service.ts notifyEditorsRevisionRequested
    *       lib/editor/raw-footage-signal.ts resolveFootageNotifyTargets
    *
-   * The sibling teardown (admin Ultra brand-move) already clears these rows;
+   * The sibling org-move teardown already clears these rows;
    * this path did not. These tests pin the fix at the source.
    */
   describe("removeCreatorFromOrg — stale editor-assignment teardown (4c)", () => {

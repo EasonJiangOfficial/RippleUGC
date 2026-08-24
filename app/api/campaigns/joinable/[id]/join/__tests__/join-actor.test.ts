@@ -159,7 +159,7 @@ describe("finish-commit route — status mapping", () => {
     finishJoinOpenCampaignMock.mockResolvedValue({
       ok: false,
       code: "NOT_CREATOR",
-      message: "Only creator accounts can join a brand campaign.",
+      message: "Only creator accounts can join a brand UGC deal.",
     });
     const res = await POST(req(), params());
     expect(res.status).toBe(403);
@@ -170,13 +170,13 @@ describe("finish-commit route — status mapping", () => {
     finishJoinOpenCampaignMock.mockResolvedValue({
       ok: false,
       code: "MASTER_NOT_FOUND",
-      message: "This campaign is not open for joining.",
+      message: "This UGC deal is not open for joining.",
     });
     const res = await POST(req(), params());
     expect(res.status).toBe(404);
     const body = await res.json();
     expect(body.upgradeRequired).toBeUndefined();
-    expect(body.error).toBe("This campaign is not open for joining.");
+    expect(body.error).toBe("This UGC deal is not open for joining.");
   });
 
   it("OWN_CAMPAIGN (branded master the caller owns) → 404 with the branded copy, no upgradeRequired (R2 #1)", async () => {
@@ -184,7 +184,7 @@ describe("finish-commit route — status mapping", () => {
       ok: false,
       code: "OWN_CAMPAIGN",
       message:
-        "This campaign belongs to your brand — it's already yours. Manage it from your brand's campaigns instead of joining it.",
+        "This UGC deal belongs to your brand — it's already yours. Manage it from your brand's UGC deals instead of joining it.",
     });
     const res = await POST(req(), params());
     expect(res.status).toBe(404);

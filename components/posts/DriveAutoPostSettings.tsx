@@ -23,7 +23,7 @@
  * the WYSIWYG posting-target filter (a hard-deleted ConnectedAccount used to
  * lock the user out of their own folder settings), the TikTok/YouTube
  * compliance blocks, the legacy-timezone auto-heal, and the READY-subfolder
- * fail-closed for Ultra.
+ * fail-closed when a RAW inbox is configured.
  */
 
 import { useState, useEffect, useCallback, useRef } from "react";
@@ -93,6 +93,8 @@ import {
   describeApiFailure,
   type ApiFailure,
 } from "@/lib/api/failure-reason";
+import { formatHandle } from "@/lib/platform-display";
+import { TimeField } from "@/components/ui/TimeField";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -128,8 +130,8 @@ interface DriveWatchConfig {
   campaignId: string;
   folderId: string;
   folderName: string;
-  // ULTRA two-folder flow: RAW = creator uploads, READY = VA-edited; the
-  // watcher imports Ultra videos ONLY from READY (?? folderId fallback).
+  // Two-folder flow: RAW = creator uploads, READY = edited output; the
+  // watcher imports ONLY from READY when RAW is set (?? folderId fallback).
   rawFolderId: string | null;
   rawFolderName: string | null;
   readyFolderId: string | null;
@@ -335,11 +337,11 @@ function FolderSearchPicker({
         placeholder="Search folders..."
         onFocus={() => { setOpen(true); setQuery(""); }}
         onChange={(e) => setQuery(e.target.value)}
-        className="w-full bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 transition-all"
+        className="w-full bg-[var(--surface-secondary)] border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)] transition-all"
       />
       <ChevronDown className={`absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-themed-dim pointer-events-none transition-transform ${open ? "rotate-180" : ""}`} />
       {open && (
-        <div className="absolute z-20 mt-1 w-full max-h-48 overflow-y-auto rounded-xl border border-themed bg-white dark:bg-[var(--background)] shadow-lg">
+        <div className="absolute z-20 mt-1 w-full max-h-48 overflow-y-auto rounded-md border border-themed bg-[var(--glass-bg)] overlay-shadow">
           {filtered.length === 0 ? (
             <div className="px-4 py-3 text-xs text-themed-dim">No folders found</div>
           ) : (
@@ -352,8 +354,8 @@ function FolderSearchPicker({
                   setQuery("");
                   setOpen(false);
                 }}
-                className={`w-full text-left px-4 py-2.5 text-sm hover:bg-blue-600/10 transition-colors ${
-                  f.id === selectedId ? "text-blue-500 font-medium" : "text-themed"
+                className={`w-full text-left px-4 py-2.5 text-sm hover:bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] transition-colors ${
+                  f.id === selectedId ? "text-[var(--link)] font-medium" : "text-themed"
                 }`}
               >
                 {f.name}
@@ -385,10 +387,6 @@ export function DriveAutoPostSettings({
   const toast = useToast();
 
   const [isPro, setIsPro] = useState(false);
-  // Drives the READY-subfolder field's fail-closed state: an Ultra folder with
-  // no READY subfolder has its imports PAUSED (lib/drive/va-working-hours.ts),
-  // so the field is forced open with a warning instead of hidden.
-  const [isUltra, setIsUltra] = useState(false);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
 
   useEffect(() => {
@@ -396,7 +394,6 @@ export function DriveAutoPostSettings({
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         setIsPro(data?.isPro || data?.trial?.isTrialing || false);
-        setIsUltra(data?.isUltra ?? false);
       })
       .catch(() => {});
   }, []);
@@ -436,7 +433,7 @@ export function DriveAutoPostSettings({
   const [selectedFolderId, setSelectedFolderId] = useState("");
   const [selectedFolderName, setSelectedFolderName] = useState("");
   const [folderLinkInput, setFolderLinkInput] = useState("");
-  // ULTRA two-folder flow (optional inputs — link or bare id, blank = unset)
+  // Two-folder flow (optional inputs — link or bare id, blank = unset)
   const [readyFolderInput, setReadyFolderInput] = useState("");
   const [scheduleMode, setScheduleMode] = useState<"interval" | "custom">("interval");
   const [scheduleInterval, setScheduleInterval] = useState(3);
@@ -467,7 +464,7 @@ export function DriveAutoPostSettings({
   // lands wherever the race does — and the loser's failure toast then blames
   // the user's own second click.
   const [driveToggling, setDriveToggling] = useState(false);
-  // In-flight guard for the non-Ultra "Clear READY subfolder" escape hatch.
+  // In-flight guard for the legacy "Clear READY subfolder" escape hatch.
   const [clearingReady, setClearingReady] = useState(false);
   const [showInstructions, setShowInstructions] = useState(false);
   // Resolved client-side (in an effect) to avoid an SSR/client hydration
@@ -756,7 +753,7 @@ export function DriveAutoPostSettings({
 
   const handleConnectDrive = () => {
     if (!driveCampaignId) {
-      toast.error("Please select a campaign first.");
+      toast.error("Please select a UGC deal first.");
       return;
     }
     oauthPendingRef.current = true;
@@ -997,7 +994,7 @@ export function DriveAutoPostSettings({
     // round-tripping to a message about `folderId`.
     if (resuming && driveWatchHasNoUsableFolder(driveWatch)) {
       toast.error(
-        `${action}: no Drive folder is saved for this campaign yet. Pick a folder, then press Save Settings.`,
+        `${action}: no Drive folder is saved for this UGC deal yet. Pick a folder, then press Save Settings.`,
       );
       return;
     }
@@ -1035,9 +1032,9 @@ export function DriveAutoPostSettings({
     }
   };
 
-  // Clear a legacy READY subfolder for a non-Ultra folder. A stale READY
+  // Clear a legacy READY subfolder on a folder with no RAW inbox. A stale READY
   // silently narrows imports (resolveDriveImportFolderId returns
-  // `readyFolderId ?? folderId` for non-Ultra), so this is the escape hatch:
+  // `readyFolderId ?? folderId` when RAW is unset), so this is the escape hatch:
   // persist an explicit null and drop the editable buffer so a later save
   // cannot re-add it. The PATCH loop writes `readyFolderId: null` because it
   // includes every field that is not `undefined`.
@@ -1111,7 +1108,7 @@ export function DriveAutoPostSettings({
               <button
                 type="button"
                 onClick={() => setShowInstructions(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-black/5 dark:bg-white/5 border border-themed hover:bg-black/10 dark:hover:bg-white/10 transition-all shrink-0"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-[var(--surface-secondary)] border border-themed hover:bg-[var(--surface-hover)] transition-all shrink-0"
               >
                 <Info className="w-3.5 h-3.5" />
                 How it works
@@ -1121,12 +1118,12 @@ export function DriveAutoPostSettings({
             {/* Campaign selector */}
             <div className="mb-5">
               <label className="block text-sm font-medium text-themed-muted mb-2">
-                Campaign
+                UGC Deal
               </label>
               {campaigns.length === 0 ? (
-                <p className="text-sm text-themed-muted bg-black/5 dark:bg-white/5 p-4 rounded-xl border border-themed">
-                  No campaigns found.{" "}
-                  <a href="/campaigns" className="text-blue-500 hover:text-blue-400">
+                <p className="text-sm text-themed-muted bg-[var(--surface-secondary)] p-4 rounded-xl border border-themed">
+                  No UGC deals found.{" "}
+                  <a href="/campaigns" className="text-[var(--link)] hover:underline">
                     Create one first
                   </a>
                 </p>
@@ -1135,13 +1132,13 @@ export function DriveAutoPostSettings({
                   <select
                     value={driveCampaignId}
                     onChange={(e) => setDriveCampaignId(e.target.value)}
-                    className="w-full appearance-none bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl px-4 py-3 text-themed text-sm focus:outline-none transition-all"
+                    className="w-full appearance-none bg-[var(--surface-secondary)] border border-themed focus:border-[var(--border-strong)] rounded-xl px-4 py-3 text-themed text-sm focus:outline-none transition-all"
                   >
-                    <option value="" className="bg-white dark:bg-zinc-900 text-gray-900 dark:text-white">
-                      Select a campaign...
+                    <option value="" className="bg-[var(--surface)] text-[var(--foreground)]">
+                      Select a UGC deal...
                     </option>
                     {campaigns.map((c) => (
-                      <option key={c.id} value={c.id} className="bg-white dark:bg-zinc-900 text-gray-900 dark:text-white">
+                      <option key={c.id} value={c.id} className="bg-[var(--surface)] text-[var(--foreground)]">
                         {c.name}
                       </option>
                     ))}
@@ -1155,7 +1152,7 @@ export function DriveAutoPostSettings({
             {driveCampaignId && (
               <div className="space-y-5">
                 {/* Drive Folder Card */}
-                <div className="rounded-xl border border-themed bg-black/5 dark:bg-white/5 p-4">
+                <div className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4">
                   <h3 className="text-sm font-medium text-themed-muted mb-3 flex items-center gap-2">
                     <FolderOpen className="w-4 h-4" />
                     Drive Folder
@@ -1194,9 +1191,9 @@ export function DriveAutoPostSettings({
                             <p className="text-xs text-themed-dim mt-0.5">
                               Status:{" "}
                               {driveWatch.isActive ? (
-                                <span className="text-emerald-500 dark:text-emerald-400">Watching</span>
+                                <span className="text-[var(--color-success)]">Watching</span>
                               ) : (
-                                <span className="text-amber-400">Paused</span>
+                                <span className="text-[var(--color-warning)]">Paused</span>
                               )}
                               {" -- last sync "}
                               {getTimeSinceLastSync()}
@@ -1207,14 +1204,14 @@ export function DriveAutoPostSettings({
                           <button
                             type="button"
                             onClick={() => { setShowFolderPicker(true); fetchDriveFolders(); }}
-                            className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-black/5 dark:bg-white/5 border border-themed hover:bg-black/10 dark:hover:bg-white/10 transition-all"
+                            className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-[var(--surface-secondary)] border border-themed hover:bg-[var(--surface-hover)] transition-all"
                           >
                             Change
                           </button>
                           <button
                             type="button"
                             onClick={handleDisconnect}
-                            className="px-3 py-1.5 rounded-lg text-xs font-medium text-red-400 hover:text-red-300 bg-red-500/5 border border-red-500/20 hover:bg-red-500/10 transition-all"
+                            className="px-3 py-1.5 rounded-lg text-xs font-medium text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] transition-all"
                           >
                             <Unlink className="w-3 h-3" />
                           </button>
@@ -1265,23 +1262,23 @@ export function DriveAutoPostSettings({
                                   }
                                 }}
                                 placeholder="https://drive.google.com/drive/folders/..."
-                                className="mt-2 w-full bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 transition-all"
+                                className="mt-2 w-full bg-[var(--surface-secondary)] border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)] transition-all"
                               />
                             </>
                           )}
                         </div>
                       )}
 
-                      {/* READY subfolder is offered to Ultra only (no non-Ultra
-                          use case). Ultra: collapsed summary + Change when set,
-                          or a forced input + paused-imports warning when unset
-                          (fail-closed). Non-Ultra: nothing, unless a legacy
-                          value exists, in which case a read-only line + Clear
-                          escape hatch. Keyed by campaign so the reveal resets
-                          when switching folders. */}
+                      {/* READY subfolder. With a RAW inbox set: collapsed
+                          summary + Change when READY is set, or a forced input +
+                          paused-imports warning when unset (fail-closed).
+                          Without one: nothing, unless a legacy value exists, in
+                          which case a read-only line + Clear escape hatch. Keyed
+                          by campaign so the reveal resets when switching
+                          folders. */}
                       <DriveReadyFolderField
                         key={driveCampaignId}
-                        isUltra={isUltra}
+                        hasRawInbox={(driveWatch?.rawFolderId ?? null) !== null}
                         readyFolderId={driveWatch?.readyFolderId ?? null}
                         readyFolderName={driveWatch?.readyFolderName ?? null}
                         value={readyFolderInput}
@@ -1302,7 +1299,7 @@ export function DriveAutoPostSettings({
                 {driveWatch?.driveConnected && (
                   <>
                     <div
-                      className="rounded-xl border border-themed bg-black/5 dark:bg-white/5 p-4"
+                      className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4"
                       data-testid="drive-caption-settings"
                     >
                       <h3 className="text-sm font-medium text-themed-muted mb-3 flex items-center gap-2">
@@ -1354,7 +1351,7 @@ export function DriveAutoPostSettings({
                                 maxLength={DRIVE_CAPTION_MAX_LENGTH}
                                 rows={3}
                                 placeholder="Caption for every video in this folder"
-                                className="mt-2 w-full bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-3 py-2 text-sm text-themed focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
+                                className="mt-2 w-full bg-[var(--surface-secondary)] border border-themed rounded-xl px-3 py-2 text-sm text-themed focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
                                 data-testid="drive-custom-caption"
                               />
                             )}
@@ -1363,7 +1360,7 @@ export function DriveAutoPostSettings({
                       </div>
                     </div>
 
-                    <div className="rounded-xl border border-themed bg-black/5 dark:bg-white/5 p-4">
+                    <div className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4">
                       <h3 className="text-sm font-medium text-themed-muted mb-3 flex items-center gap-2">
                         <Clock className="w-4 h-4" />
                         Schedule Settings
@@ -1389,15 +1386,16 @@ export function DriveAutoPostSettings({
                                 value={scheduleInterval}
                                 onChange={(e) => setScheduleInterval(parseInt(e.target.value) || 1)}
                                 disabled={scheduleMode !== "interval"}
-                                className="w-16 bg-black/5 dark:bg-white/5 border border-themed rounded-lg px-2 py-1 text-sm text-themed text-center focus:outline-none disabled:opacity-40"
+                                className="w-16 bg-[var(--surface-secondary)] border border-themed rounded-lg px-2 py-1 text-sm text-themed text-center focus:outline-none disabled:opacity-40"
                               />
                               <span className="text-sm text-themed">hours, starting at</span>
-                              <input
-                                type="time"
+                              <TimeField
                                 value={scheduleStartTime}
-                                onChange={(e) => setScheduleStartTime(e.target.value)}
+                                onChange={setScheduleStartTime}
                                 disabled={scheduleMode !== "interval"}
-                                className="bg-black/5 dark:bg-white/5 border border-themed rounded-lg px-2 py-1 text-sm text-themed focus:outline-none disabled:opacity-40"
+                                ariaLabel="Interval start time"
+                                size="sm"
+                                className="bg-[var(--surface-secondary)] border border-themed rounded-lg px-2 py-1 text-sm text-themed focus:outline-none disabled:opacity-40"
                               />
                             </div>
                           </div>
@@ -1419,16 +1417,17 @@ export function DriveAutoPostSettings({
                                 {customTimes.map((time, i) => (
                                   <div key={i} className="flex items-center gap-2">
                                     <span className="text-xs text-themed-dim w-14">Post {i + 1}:</span>
-                                    <input
-                                      type="time"
+                                    <TimeField
                                       value={time}
-                                      onChange={(e) => handleUpdateCustomTime(i, e.target.value)}
-                                      className="bg-black/5 dark:bg-white/5 border border-themed rounded-lg px-3 py-1.5 text-sm text-themed focus:outline-none"
+                                      onChange={(v) => handleUpdateCustomTime(i, v)}
+                                      ariaLabel={`Post ${i + 1} time`}
+                                      size="sm"
+                                      className="bg-[var(--surface-secondary)] border border-themed rounded-lg px-3 py-1.5 text-sm text-themed focus:outline-none"
                                     />
                                   </div>
                                 ))}
                                 <p className="text-xs text-themed-dim mt-1">
-                                  Based on campaign&apos;s {dailyTarget} videos/day target
+                                  Based on UGC deal&apos;s {dailyTarget} videos/day target
                                 </p>
                                 <p className="text-xs text-themed-dim">
                                   Times are in your timezone
@@ -1451,7 +1450,7 @@ export function DriveAutoPostSettings({
                           <p className="text-sm text-themed-dim">No connected accounts.</p>
                           <a
                             href={`/campaigns/${driveCampaignId}`}
-                            className="text-xs text-blue-500 hover:text-blue-400 mt-1 inline-block"
+                            className="text-xs text-[var(--link)] hover:underline mt-1 inline-block"
                           >
                             Connect accounts
                           </a>
@@ -1464,8 +1463,8 @@ export function DriveAutoPostSettings({
                               key={acc.id}
                               className={`flex items-center gap-3 p-3 rounded-xl border transition-all cursor-pointer ${
                                 driveSelectedAccounts.has(acc.id)
-                                  ? "bg-blue-600/20 border-blue-600/40"
-                                  : "bg-black/5 dark:bg-white/5 border-themed hover:border-black/20 dark:hover:border-white/20 hover:bg-black/10 dark:hover:bg-white/10"
+                                  ? "bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
+                                  : "bg-[var(--surface-secondary)] border-themed hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)]"
                               }`}
                             >
                               <input
@@ -1474,11 +1473,11 @@ export function DriveAutoPostSettings({
                                 checked={driveSelectedAccounts.has(acc.id)}
                                 onChange={() => handleToggleDriveAccount(acc.id)}
                               />
-                              <div className="w-7 h-7 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+                              <div className="w-7 h-7 rounded-full bg-[var(--surface-secondary)] flex items-center justify-center shrink-0">
                                 {acc.platform.toLowerCase() === "instagram" ? (
-                                  <Instagram className="w-3.5 h-3.5 text-blue-400" />
+                                  <Instagram className="w-3.5 h-3.5 text-[var(--link)]" />
                                 ) : acc.platform.toLowerCase() === "youtube" ? (
-                                  <Youtube className="w-3.5 h-3.5 text-red-500" />
+                                  <Youtube className="w-3.5 h-3.5 text-[var(--color-danger)]" />
                                 ) : acc.platform.toLowerCase() === "facebook" ? (
                                   <Facebook className="w-3.5 h-3.5 text-[var(--chart-facebook)]" />
                                 ) : (
@@ -1487,14 +1486,14 @@ export function DriveAutoPostSettings({
                               </div>
                               <div className="flex-1 min-w-0">
                                 <p className="text-sm font-medium text-themed truncate">
-                                  @{acc.username}
+                                  {formatHandle(acc.username)}
                                 </p>
                                 <p className="text-xs text-themed-dim capitalize">
                                   {acc.platform}
                                 </p>
                               </div>
                               {driveSelectedAccounts.has(acc.id) && (
-                                <CheckCircle2 className="w-4 h-4 text-blue-500 shrink-0" />
+                                <CheckCircle2 className="w-4 h-4 text-[var(--link)] shrink-0" />
                               )}
                             </label>
                           ))}
@@ -1558,7 +1557,7 @@ export function DriveAutoPostSettings({
                       return (
                         <div className="space-y-2">
                           <div className="flex items-center gap-2">
-                            <Youtube className="w-4 h-4 text-red-500" />
+                            <Youtube className="w-4 h-4 text-[var(--color-danger)]" />
                             <h3 className="text-sm font-medium text-themed-muted">
                               YouTube settings
                             </h3>
@@ -1674,9 +1673,9 @@ export function DriveAutoPostSettings({
                         the whole reason this bug was unreportable is that
                         nothing on screen said why. */}
                     {resumeBlocked && (
-                      <p className="text-xs text-amber-500 dark:text-amber-400">
+                      <p className="text-xs text-[var(--color-warning)]">
                         Auto-post can&apos;t resume yet: no Drive folder is saved
-                        for this campaign. Pick a folder above, then press Save
+                        for this UGC deal. Pick a folder above, then press Save
                         Settings.
                       </p>
                     )}
@@ -1708,7 +1707,7 @@ export function DriveAutoPostSettings({
 
             {/* Modal */}
             <motion.div
-              className="relative z-10 w-full max-w-lg glass-panel rounded-2xl p-6 shadow-2xl"
+              className="relative z-10 w-full max-w-lg glass-panel rounded-xl p-5 overlay-shadow"
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
@@ -1718,61 +1717,61 @@ export function DriveAutoPostSettings({
               <button
                 type="button"
                 onClick={() => setShowInstructions(false)}
-                className="absolute top-4 right-4 p-1.5 rounded-full bg-black/5 dark:bg-white/5 text-themed-dim hover:text-themed transition-colors"
+                className="absolute top-4 right-4 p-1.5 rounded-full bg-[var(--surface-secondary)] text-themed-dim hover:text-themed transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>
 
               <h3 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
-                <HardDrive className="w-5 h-5 text-blue-500" />
+                <HardDrive className="w-5 h-5 text-[var(--link)]" />
                 How Google Drive Auto-Post Works
               </h3>
 
               <ol className="space-y-3 text-sm text-themed-muted">
                 <li className="flex gap-3">
-                  <span className="flex-shrink-0 w-6 h-6 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center justify-center">1</span>
+                  <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--link)] text-xs font-bold flex items-center justify-center">1</span>
                   <div>
-                    <span className="font-medium text-themed">Select a campaign</span>
-                    {" -- choose which campaign to auto-post for"}
+                    <span className="font-medium text-themed">Select a UGC deal</span>
+                    {" -- choose which UGC deal to auto-post for"}
                   </div>
                 </li>
                 <li className="flex gap-3">
-                  <span className="flex-shrink-0 w-6 h-6 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center justify-center">2</span>
+                  <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--link)] text-xs font-bold flex items-center justify-center">2</span>
                   <div>
                     <span className="font-medium text-themed">Connect Google Drive</span>
                     {" -- link your Google account to grant read-only access to your Drive"}
                   </div>
                 </li>
                 <li className="flex gap-3">
-                  <span className="flex-shrink-0 w-6 h-6 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center justify-center">3</span>
+                  <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--link)] text-xs font-bold flex items-center justify-center">3</span>
                   <div>
                     <span className="font-medium text-themed">Choose a folder</span>
                     {" -- pick the folder where you'll drop your videos"}
                   </div>
                 </li>
                 <li className="flex gap-3">
-                  <span className="flex-shrink-0 w-6 h-6 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center justify-center">4</span>
+                  <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--link)] text-xs font-bold flex items-center justify-center">4</span>
                   <div>
                     <span className="font-medium text-themed">Set your schedule</span>
                     {" -- choose even intervals (every X hours) or custom times for each daily post"}
                   </div>
                 </li>
                 <li className="flex gap-3">
-                  <span className="flex-shrink-0 w-6 h-6 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center justify-center">5</span>
+                  <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--link)] text-xs font-bold flex items-center justify-center">5</span>
                   <div>
                     <span className="font-medium text-themed">Select accounts</span>
                     {" -- pick which Instagram/TikTok/YouTube accounts to post to"}
                   </div>
                 </li>
                 <li className="flex gap-3">
-                  <span className="flex-shrink-0 w-6 h-6 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center justify-center">6</span>
+                  <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--link)] text-xs font-bold flex items-center justify-center">6</span>
                   <div>
                     <span className="font-medium text-themed">Drop videos in the folder</span>
                     {" -- whenever you add a new video, RippleUGC automatically detects it and downloads it. If the file name matches the caption of a planned post in the Auto Poster, the video fills that post. Otherwise it is scheduled as a new post at the next available time slot, using the caption setting you picked"}
                   </div>
                 </li>
                 <li className="flex gap-3">
-                  <span className="flex-shrink-0 w-6 h-6 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center justify-center">7</span>
+                  <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--link)] text-xs font-bold flex items-center justify-center">7</span>
                   <div>
                     <span className="font-medium text-themed">Review before posting</span>
                     {" -- new videos appear as blocks in the Auto Poster above. Click any block to edit the caption, hashtags, or schedule time before it goes live"}
@@ -1784,8 +1783,8 @@ export function DriveAutoPostSettings({
                 <DriveUploaderInstructions />
               </div>
 
-              <div className="mt-2 p-3 rounded-xl bg-blue-600/5 border border-blue-600/10 text-xs text-themed-dim">
-                New posts use the caption setting you pick above, plus your campaign&apos;s default hashtags.
+              <div className="mt-2 p-3 rounded-xl bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-xs text-themed-dim">
+                New posts use the caption setting you pick above, plus your UGC deal&apos;s default hashtags.
                 You can edit any scheduled post before it publishes.
               </div>
 

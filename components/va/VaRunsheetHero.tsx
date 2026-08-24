@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 import { Flame } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import type { RunsheetRow } from "@/lib/va/runsheet";
+import { formatHandle } from "@/lib/platform-display";
 
 function countdownLabel(targetIso: string, nowMs: number): string {
   const diffMs = new Date(targetIso).getTime() - nowMs;
@@ -39,10 +40,10 @@ export function VaRunsheetHero({
   if (!task) {
     return (
       <GlassCard className="flex items-center gap-3">
-        <Flame className="h-6 w-6 text-[var(--glass-text-dim)]" />
+        <Flame className="h-4 w-4 shrink-0 text-themed-dim" aria-hidden />
         <div>
-          <p className="text-sm font-semibold text-themed">All caught up</p>
-          <p className="text-xs text-[var(--glass-text-muted)]">
+          <p className="text-body-sm text-themed">All caught up</p>
+          <p className="text-caption text-themed-muted">
             No pending warmups right now.
           </p>
         </div>
@@ -52,7 +53,7 @@ export function VaRunsheetHero({
 
   const handles =
     task.platformHandles.length > 0
-      ? task.platformHandles.map((h) => `@${h.handle}`).join(" + ")
+      ? task.platformHandles.map((h) => `${formatHandle(h.handle)}`).join(" + ")
       : "the creator's IG + TikTok";
   const vpn = task.vpnRegion ?? "the assigned region";
   const startTime = new Date(task.windowStart).toLocaleTimeString("en-US", {
@@ -63,26 +64,30 @@ export function VaRunsheetHero({
   const verb = task.kind === "PRE" ? "Warm up" : "Engage";
 
   return (
-    <GlassCard className="space-y-2 border-l-2 border-[var(--color-warning)]">
+    /* RIPPLE x LINEAR redesign: the whole card used to be painted in the
+       WARNING tone (left rule, glyph, eyebrow). The next scheduled task is
+       not a warning, and spec §6 keeps a hue for state; a strong hairline is
+       what marks the focal card. The Chrome profile name is an IDENTIFIER,
+       so it takes the mono face (§3) rather than the action blue. */
+    <GlassCard className="space-y-2 border-l-2 border-themed-strong">
       <div className="flex items-center gap-2">
-        <Flame className="h-5 w-5 text-[var(--color-warning)]" />
-        <span className="text-xs font-semibold uppercase tracking-wide text-[var(--color-warning)]">
+        <Flame className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
+        <span className="text-micro uppercase text-themed-muted">
           Next up · {verb}
         </span>
-        <span className="ml-auto tabular-nums text-sm font-bold text-themed">
+        <span className="nums text-body-sm ml-auto text-themed">
           {countdownLabel(task.windowStart, nowMs)}
         </span>
       </div>
-      <p className="text-sm text-themed">
-        <span className="tabular-nums font-semibold">{startTime}</span> — Open
-        profile{" "}
-        <span className="font-semibold text-[var(--color-primary)]">
+      <p className="text-caption leading-[1.55] text-themed-body">
+        <span className="nums text-themed">{startTime}</span> · Open profile{" "}
+        <span className="text-mono-data text-themed">
           {task.chromeProfileName}
         </span>
-        , VPN <span className="font-semibold">{vpn}</span>, scroll{" "}
-        <span className="font-semibold">{handles}</span> together ~5 min.
+        , VPN <span className="text-themed">{vpn}</span>, scroll{" "}
+        <span className="text-themed">{handles}</span> together ~5 min.
       </p>
-      <p className="text-xs text-[var(--glass-text-muted)]">
+      <p className="text-label text-themed-dim">
         {task.creator.name ?? "Creator"} ·{" "}
         {task.campaign.brandName ?? task.campaign.name}
       </p>

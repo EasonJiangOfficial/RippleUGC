@@ -1,7 +1,7 @@
 import { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Campaigns",
+  title: "UGC Deals",
   robots: { index: false, follow: false },
 };
 

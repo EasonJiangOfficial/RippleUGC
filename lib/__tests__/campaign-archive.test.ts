@@ -180,7 +180,7 @@ describe("reconcileDowngrade — keep N, archive the rest", () => {
     db.campaign.findMany.mockResolvedValue([{ id: "c1" }, { id: "c2" }]);
     const result = await reconcileDowngrade("u1", ["c1", "c2"], asDb(db));
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toMatch(/at most 1 campaign/i);
+    if (!result.ok) expect(result.error).toMatch(/at most 1 UGC deal/i);
     expect(db.campaign.updateMany).not.toHaveBeenCalled();
   });
 
@@ -263,7 +263,7 @@ describe("reconcileDowngrade — keep N, archive the rest", () => {
     ]);
     const result = await reconcileDowngrade("u1", [], asDb(db));
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toMatch(/must keep 1 campaign/i);
+    if (!result.ok) expect(result.error).toMatch(/must keep 1 UGC deal/i);
     expect(db.campaign.updateMany).not.toHaveBeenCalled();
     expect(db.driveWatchFolder.updateMany).not.toHaveBeenCalled();
   });
@@ -281,7 +281,7 @@ describe("reconcileDowngrade — keep N, archive the rest", () => {
     ]);
     const result = await reconcileDowngrade("u1", ["c1"], asDb(db));
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toMatch(/must keep 3 campaigns/i);
+    if (!result.ok) expect(result.error).toMatch(/must keep 3 UGC deals/i);
     expect(db.campaign.updateMany).not.toHaveBeenCalled();
   });
 

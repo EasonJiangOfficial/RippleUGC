@@ -95,43 +95,6 @@ describe("this repo's jobId shapes under the real rule", () => {
   /**
    * REGRESSION GUARD for a bug this suite FOUND and this PR FIXES (#75).
    *
-   * `vaWarmupReminderJobId` used to return `ultra-va-warmup-<kind>:<postId>` —
-   * ONE colon — so the enqueue at lib/va/warmup-reminder.ts:72-76 threw on
-   * BullMQ >= 5.58.7 and VA warmup reminders silently stopped scheduling from
-   * the 5.34 → 5.81 bump onward. The mocked unit suite could not see it; only
-   * a real Redis could.
-   *
-   * The separator is now `-`. This test asserts the enqueue SUCCEEDS, so a
-   * reintroduced colon fails here instead of in production. `cancelVaWarmup-
-   * Reminders` resolves ids through the same helper, so both sides moved
-   * together; no migration was needed because nothing ever enqueued.
-   */
-  it("vaWarmupReminderJobId is colon-free and the real enqueue succeeds", async () => {
-    const id = queues.vaWarmupReminderJobId("post_123", "pre");
-    expect(id).toBe("ultra-va-warmup-pre-post_123");
-    expect(id).not.toContain(":");
-
-    // Exactly what lib/va/warmup-reminder.ts:72-76 does.
-    const job = await queues.vaWarmupReminderQueue.add(
-      "va-warmup-reminder",
-      { scheduledPostId: "post_123", kind: "pre" },
-      { delay: 60_000, jobId: id },
-    );
-    expect(job.id).toBe(id);
-  });
-
-  /**
-   * REGRESSION GUARD for the second instance of the same bug, also fixed here.
-   *
-   * app/api/admin/inspiration/sync-popular-creators/route.ts built
-   * `admin-sync-popular-creators:<userId>:<creatorId|all>:<Date.now()>` — THREE
-   * colons — so the admin "sync popular creators" button threw on every click.
-   * Now dash-separated.
-   *
-   * The other four admin routes (discover-formats:41, bulk-enrich-creators:68,
-   * seed-trend-from-creators:169, backfill-mediaurls:129) sit at exactly two
-   * colons and are legal only by luck — a fifth path segment breaks each of
-   * them identically. They are covered by the test below.
    */
   it("the admin sync-popular-creators jobId is colon-free and enqueues", async () => {
     const id = `admin-sync-popular-creators-user_1-all-${Date.now()}`;

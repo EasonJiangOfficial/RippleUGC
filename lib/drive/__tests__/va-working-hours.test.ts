@@ -1,129 +1,61 @@
 import { describe, it, expect } from "vitest";
 import {
-  DEFAULT_VA_TIMEZONE,
-  DEFAULT_VA_WORKING_HOURS,
   driveImportSkipAlertMessage,
   driveWatchFolderLabel,
-  isUltraCreator,
   resolveDriveImportFolderId,
   resolveDriveImportSkipReason,
-  resolveVaWorkingHours,
 } from "@/lib/drive/va-working-hours";
 
-describe("resolveVaWorkingHours", () => {
-  it("returns Pacific Mon–Fri 09:00–17:00 defaults when assignment is missing", () => {
-    expect(resolveVaWorkingHours(null)).toEqual({
-      timezone: DEFAULT_VA_TIMEZONE,
-      workingHours: DEFAULT_VA_WORKING_HOURS,
-    });
-  });
-
-  it("parses assignment fields when present", () => {
-    expect(
-      resolveVaWorkingHours({
-        vaTimezone: "America/New_York",
-        vaWorkingHours: { days: [2, 4], start: "10:00", end: "18:00" },
-      }),
-    ).toEqual({
-      timezone: "America/New_York",
-      workingHours: { days: [2, 4], start: "10:00", end: "18:00" },
-    });
-  });
-
-  it("falls back when vaWorkingHours JSON is malformed", () => {
-    expect(
-      resolveVaWorkingHours({ vaWorkingHours: { days: [], start: "bad" } }),
-    ).toEqual({
-      timezone: DEFAULT_VA_TIMEZONE,
-      workingHours: DEFAULT_VA_WORKING_HOURS,
-    });
-  });
-});
-
 describe("resolveDriveImportFolderId — never import from a folder known to be RAW", () => {
-  // ── ULTRA ────────────────────────────────────────────────────────────────
-  it("ULTRA: readyFolderId distinct from folderId AND rawFolderId → imports READY (happy path)", () => {
+  it("rawFolderId set + readyFolderId null → null (never fall back to the main folder)", () => {
+    // The main folder can still point at the RAW inbox; the old
+    // `readyFolderId ?? folderId` fallback imported unedited footage.
     expect(
-      resolveDriveImportFolderId(
-        { folderId: "main", rawFolderId: "raw", readyFolderId: "ready" },
-        true,
-      ),
-    ).toBe("ready");
-  });
-
-  it("ULTRA: readyFolderId === rawFolderId → null (never import the RAW inbox)", () => {
-    expect(
-      resolveDriveImportFolderId(
-        { folderId: "main", rawFolderId: "raw", readyFolderId: "raw" },
-        true,
-      ),
+      resolveDriveImportFolderId({
+        folderId: "raw-A",
+        rawFolderId: "raw-A",
+        readyFolderId: null,
+      }),
     ).toBeNull();
   });
 
-  it("ULTRA: readyFolderId === folderId → null (main folder may hold raw footage)", () => {
+  it("rawFolderId null + readyFolderId null → folderId (ordinary single-folder user UNAFFECTED)", () => {
     expect(
-      resolveDriveImportFolderId(
-        { folderId: "main", rawFolderId: "raw", readyFolderId: "main" },
-        true,
-      ),
-    ).toBeNull();
-  });
-
-  it("ULTRA: readyFolderId === null → null (unchanged fail-closed pause)", () => {
-    expect(
-      resolveDriveImportFolderId(
-        { folderId: "main", rawFolderId: "raw", readyFolderId: null },
-        true,
-      ),
-    ).toBeNull();
-  });
-
-  // ── NON-ULTRA ──────────────────────────────────────────────────────────────
-  it("NON-ULTRA + rawFolderId set + readyFolderId null → null (POST-DOWNGRADE Path 2 regression)", () => {
-    // This is the routine-admin-downgrade case: an ULTRA creator whose plan is
-    // flipped to a normal tier while folderId still points at the RAW inbox.
-    // The old `readyFolderId ?? folderId` fallback imported the RAW inbox.
-    expect(
-      resolveDriveImportFolderId(
-        { folderId: "raw-A", rawFolderId: "raw-A", readyFolderId: null },
-        false,
-      ),
-    ).toBeNull();
-  });
-
-  it("NON-ULTRA + rawFolderId null + readyFolderId null → folderId (ordinary single-folder user UNAFFECTED)", () => {
-    expect(
-      resolveDriveImportFolderId(
-        { folderId: "solo", rawFolderId: null, readyFolderId: null },
-        false,
-      ),
+      resolveDriveImportFolderId({
+        folderId: "solo",
+        rawFolderId: null,
+        readyFolderId: null,
+      }),
     ).toBe("solo");
   });
 
-  it("NON-ULTRA + readyFolderId set and distinct → imports READY (opt-in two-folder flow)", () => {
+  it("readyFolderId set and distinct → imports READY (opt-in two-folder flow)", () => {
     expect(
-      resolveDriveImportFolderId(
-        { folderId: "main", rawFolderId: null, readyFolderId: "ready" },
-        false,
-      ),
+      resolveDriveImportFolderId({
+        folderId: "main",
+        rawFolderId: null,
+        readyFolderId: "ready",
+      }),
     ).toBe("ready");
   });
 
-  it("NON-ULTRA + readyFolderId === rawFolderId → null (READY aliases RAW)", () => {
+  it("readyFolderId === rawFolderId → null (READY aliases RAW)", () => {
     expect(
-      resolveDriveImportFolderId(
-        { folderId: "main", rawFolderId: "raw", readyFolderId: "raw" },
-        false,
-      ),
+      resolveDriveImportFolderId({
+        folderId: "main",
+        rawFolderId: "raw",
+        readyFolderId: "raw",
+      }),
     ).toBeNull();
   });
 
-  it("NON-ULTRA + rawFolderId set + readyFolderId distinct from both → imports READY", () => {
+  it("rawFolderId set + readyFolderId distinct from both → imports READY", () => {
     expect(
-      resolveDriveImportFolderId(
-        { folderId: "main", rawFolderId: "raw", readyFolderId: "ready" },
-        false,
-      ),
+      resolveDriveImportFolderId({
+        folderId: "main",
+        rawFolderId: "raw",
+        readyFolderId: "ready",
+      }),
     ).toBe("ready");
   });
 
@@ -131,97 +63,83 @@ describe("resolveDriveImportFolderId — never import from a folder known to be 
   // The exact prod-corrupt shape: DriveWatchFolder rows persisted mid-setup
   // (OAuth connected, folder never picked) with folderId "" AND folderName ""
   // — see app/api/oauth/google-drive/callback/route.ts's stub-row create.
-  it("NON-ULTRA + blank folderId + no raw/ready → null (the exact prod-corrupt shape)", () => {
+  it("blank folderId + no raw/ready → null (the exact prod-corrupt shape)", () => {
     expect(
-      resolveDriveImportFolderId(
-        { folderId: "", rawFolderId: null, readyFolderId: null },
-        false,
-      ),
+      resolveDriveImportFolderId({
+        folderId: "",
+        rawFolderId: null,
+        readyFolderId: null,
+      }),
     ).toBeNull();
   });
 
-  it("NON-ULTRA + whitespace-only folderId + no raw/ready → null", () => {
+  it("whitespace-only folderId + no raw/ready → null", () => {
     expect(
-      resolveDriveImportFolderId(
-        { folderId: "   ", rawFolderId: null, readyFolderId: null },
-        false,
-      ),
+      resolveDriveImportFolderId({
+        folderId: "   ",
+        rawFolderId: null,
+        readyFolderId: null,
+      }),
     ).toBeNull();
   });
 
-  it("NON-ULTRA + blank readyFolderId (not null) + no raw → null, not the blank id", () => {
+  it("blank readyFolderId (not null) + no raw → null, not the blank id", () => {
     expect(
-      resolveDriveImportFolderId(
-        { folderId: "main", rawFolderId: null, readyFolderId: "" },
-        false,
-      ),
+      resolveDriveImportFolderId({
+        folderId: "main",
+        rawFolderId: null,
+        readyFolderId: "",
+      }),
     ).toBeNull();
   });
 
-  it("ULTRA + blank readyFolderId (empty string, not null) → null", () => {
+  it("rawFolderId set + blank readyFolderId → null", () => {
     expect(
-      resolveDriveImportFolderId(
-        { folderId: "main", rawFolderId: "raw", readyFolderId: "" },
-        true,
-      ),
-    ).toBeNull();
-  });
-
-  it("NON-ULTRA + rawFolderId set + blank readyFolderId → null", () => {
-    expect(
-      resolveDriveImportFolderId(
-        { folderId: "main", rawFolderId: "raw", readyFolderId: "  " },
-        false,
-      ),
+      resolveDriveImportFolderId({
+        folderId: "main",
+        rawFolderId: "raw",
+        readyFolderId: "  ",
+      }),
     ).toBeNull();
   });
 
   // ── Regression guard: a legitimately configured folder still imports ──────
   it("REGRESSION GUARD: a normal single-folder (non-blank) config is unaffected", () => {
     expect(
-      resolveDriveImportFolderId(
-        { folderId: "legit-folder-id", rawFolderId: null, readyFolderId: null },
-        false,
-      ),
+      resolveDriveImportFolderId({
+        folderId: "legit-folder-id",
+        rawFolderId: null,
+        readyFolderId: null,
+      }),
     ).toBe("legit-folder-id");
   });
 });
 
 describe("resolveDriveImportSkipReason — names the exact misconfiguration", () => {
-  it("distinguishes no-ready-folder from ready-aliases-raw and ready-aliases-main", () => {
+  it("distinguishes no-ready-folder from ready-aliases-raw", () => {
     expect(
-      resolveDriveImportSkipReason(
-        { folderId: "main", rawFolderId: "raw", readyFolderId: null },
-        true,
-      ),
+      resolveDriveImportSkipReason({
+        folderId: "main",
+        rawFolderId: "raw",
+        readyFolderId: null,
+      }),
     ).toBe("no-ready-folder");
     expect(
-      resolveDriveImportSkipReason(
-        { folderId: "main", rawFolderId: "raw", readyFolderId: "raw" },
-        true,
-      ),
+      resolveDriveImportSkipReason({
+        folderId: "main",
+        rawFolderId: "raw",
+        readyFolderId: "raw",
+      }),
     ).toBe("ready-aliases-raw");
-    expect(
-      resolveDriveImportSkipReason(
-        { folderId: "main", rawFolderId: "raw", readyFolderId: "main" },
-        true,
-      ),
-    ).toBe("ready-aliases-main");
-    // Post-downgrade non-Ultra: reason is no-ready-folder.
-    expect(
-      resolveDriveImportSkipReason(
-        { folderId: "raw-A", rawFolderId: "raw-A", readyFolderId: null },
-        false,
-      ),
-    ).toBe("no-ready-folder");
   });
 
   it("returns null when the folder is importable", () => {
     expect(
-      resolveDriveImportSkipReason(
-        { folderId: "main", rawFolderId: "raw", readyFolderId: "ready" },
-        true,
-      ),
+      resolveDriveImportSkipReason({
+        folderId: "main",
+        rawFolderId: "raw",
+        readyFolderId: "ready",
+      }),
     ).toBeNull();
   });
 
@@ -234,34 +152,38 @@ describe("resolveDriveImportSkipReason — names the exact misconfiguration", ()
   // null (or an empty/blank string).
   it("names 'folder-not-selected' for the exact prod-corrupt shape (blank folderId, no raw/ready)", () => {
     expect(
-      resolveDriveImportSkipReason(
-        { folderId: "", rawFolderId: null, readyFolderId: null },
-        false,
-      ),
+      resolveDriveImportSkipReason({
+        folderId: "",
+        rawFolderId: null,
+        readyFolderId: null,
+      }),
     ).toBe("folder-not-selected");
   });
 
   it("names 'folder-not-selected' for whitespace-only folderId", () => {
     expect(
-      resolveDriveImportSkipReason(
-        { folderId: "   ", rawFolderId: null, readyFolderId: null },
-        false,
-      ),
+      resolveDriveImportSkipReason({
+        folderId: "   ",
+        rawFolderId: null,
+        readyFolderId: null,
+      }),
     ).toBe("folder-not-selected");
   });
 
   it("distinguishes 'no-ready-folder' (readyFolderId null) from 'folder-not-selected' (readyFolderId blank)", () => {
     expect(
-      resolveDriveImportSkipReason(
-        { folderId: "main", rawFolderId: "raw", readyFolderId: null },
-        true,
-      ),
+      resolveDriveImportSkipReason({
+        folderId: "main",
+        rawFolderId: "raw",
+        readyFolderId: null,
+      }),
     ).toBe("no-ready-folder");
     expect(
-      resolveDriveImportSkipReason(
-        { folderId: "main", rawFolderId: "raw", readyFolderId: "" },
-        true,
-      ),
+      resolveDriveImportSkipReason({
+        folderId: "main",
+        rawFolderId: "raw",
+        readyFolderId: "",
+      }),
     ).toBe("folder-not-selected");
   });
 });
@@ -297,28 +219,22 @@ describe("driveWatchFolderLabel — blank folderName falls back to folderId, the
 
 describe("driveImportSkipAlertMessage — the operator can tell which misconfiguration", () => {
   it("distinguishes 'no READY folder' from 'READY aliases RAW'", () => {
-    const noReady = driveImportSkipAlertMessage(
-      {
-        folderId: "main",
-        folderName: "Main",
-        rawFolderId: "raw",
-        readyFolderId: null,
-        id: "row-1",
-        userId: "user-1",
-      },
-      true,
-    );
-    const aliasesRaw = driveImportSkipAlertMessage(
-      {
-        folderId: "main",
-        folderName: "Main",
-        rawFolderId: "raw",
-        readyFolderId: "raw",
-        id: "row-1",
-        userId: "user-1",
-      },
-      true,
-    );
+    const noReady = driveImportSkipAlertMessage({
+      folderId: "main",
+      folderName: "Main",
+      rawFolderId: "raw",
+      readyFolderId: null,
+      id: "row-1",
+      userId: "user-1",
+    });
+    const aliasesRaw = driveImportSkipAlertMessage({
+      folderId: "main",
+      folderName: "Main",
+      rawFolderId: "raw",
+      readyFolderId: "raw",
+      id: "row-1",
+      userId: "user-1",
+    });
     expect(noReady).not.toBeNull();
     expect(aliasesRaw).not.toBeNull();
     expect(noReady).not.toBe(aliasesRaw);
@@ -327,50 +243,41 @@ describe("driveImportSkipAlertMessage — the operator can tell which misconfigu
   });
 
   it("renders folderId instead of a blank [] when folderName is empty", () => {
-    const message = driveImportSkipAlertMessage(
-      {
-        folderId: "fid-123",
-        folderName: "",
-        rawFolderId: "raw",
-        readyFolderId: null,
-        id: "row-1",
-        userId: "user-1",
-      },
-      true,
-    );
+    const message = driveImportSkipAlertMessage({
+      folderId: "fid-123",
+      folderName: "",
+      rawFolderId: "raw",
+      readyFolderId: null,
+      id: "row-1",
+      userId: "user-1",
+    });
     expect(message).toContain("fid-123");
     expect(message).not.toContain('""');
   });
 
   it("returns null when the folder is importable (no alert)", () => {
     expect(
-      driveImportSkipAlertMessage(
-        {
-          folderId: "main",
-          folderName: "Main",
-          rawFolderId: "raw",
-          readyFolderId: "ready",
-          id: "row-1",
-          userId: "user-1",
-        },
-        false,
-      ),
+      driveImportSkipAlertMessage({
+        folderId: "main",
+        folderName: "Main",
+        rawFolderId: "raw",
+        readyFolderId: "ready",
+        id: "row-1",
+        userId: "user-1",
+      }),
     ).toBeNull();
   });
 
   // ── The exact prod-corrupt shape: NAMED, non-blank, identifies the row ────
   it("names the row id + user id for the prod-corrupt shape — NEVER a blank message", () => {
-    const message = driveImportSkipAlertMessage(
-      {
-        folderId: "",
-        folderName: "",
-        rawFolderId: null,
-        readyFolderId: null,
-        id: "cljw8f9k30000abcd1234",
-        userId: "usr_9f8e7d6c5b",
-      },
-      false,
-    );
+    const message = driveImportSkipAlertMessage({
+      folderId: "",
+      folderName: "",
+      rawFolderId: null,
+      readyFolderId: null,
+      id: "cljw8f9k30000abcd1234",
+      userId: "usr_9f8e7d6c5b",
+    });
     expect(message).not.toBeNull();
     expect(message).not.toBe("");
     expect(message!.trim().length).toBeGreaterThan(0);
@@ -381,27 +288,16 @@ describe("driveImportSkipAlertMessage — the operator can tell which misconfigu
   });
 
   it("names the row id + user id for whitespace-only folderId/folderName too", () => {
-    const message = driveImportSkipAlertMessage(
-      {
-        folderId: "   ",
-        folderName: "   ",
-        rawFolderId: null,
-        readyFolderId: null,
-        id: "row-ws",
-        userId: "user-ws",
-      },
-      false,
-    );
+    const message = driveImportSkipAlertMessage({
+      folderId: "   ",
+      folderName: "   ",
+      rawFolderId: null,
+      readyFolderId: null,
+      id: "row-ws",
+      userId: "user-ws",
+    });
     expect(message).not.toBeNull();
     expect(message).toContain("row-ws");
     expect(message).toContain("user-ws");
-  });
-});
-
-describe("isUltraCreator", () => {
-  it("detects ULTRA plan only", () => {
-    expect(isUltraCreator("ULTRA")).toBe(true);
-    expect(isUltraCreator("MAX")).toBe(false);
-    expect(isUltraCreator("ADMIN")).toBe(false);
   });
 });

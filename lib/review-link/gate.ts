@@ -97,6 +97,7 @@
  * a decision (`availableActionsFor`, and authoritatively the atomic claim
  * inside `handleApprovalDecision`).
  */
+import { editorHoldReason } from "@/lib/posts/editor-hold";
 import type { ReviewLinkEligibilityInput } from "./types";
 
 /**
@@ -125,6 +126,51 @@ export function reviewLinkSwitchedOff(input: {
 }
 
 /**
+ * Is `videoId` RAW FOOTAGE rather than a finished cut?
+ *
+ * ────────────────────────────────────────────────────────────────────────────
+ * OWNER 2026-08-19, verbatim: "why are you talking about org seeing raw clips,
+ * the org never sees raw clips, they dont approve raw clips, the org only cares
+ * about the final videos".
+ *
+ * That is a hard rule, and until now this gate broke it. `videoId` is the
+ * column the whole link stack points a reviewer at, and on a post in the
+ * editing round trip it does NOT hold a finished video:
+ *
+ *   - HAND_OFF puts the creator's RAW CLIPS in `videoId` and moves
+ *     `creativePhase` to EDITING (lib/footage/workflow.ts);
+ *   - the editor's FINISH writes the cut to `editedVideoId` and moves the
+ *     phase to FEEDBACK, leaving `videoId` STILL on the raw clips
+ *     (app/api/editor/videos/[id]/route.ts).
+ *
+ * So a link minted anywhere in that window served the reviewer raw footage.
+ * The predicate is `editorHoldReason` — the SAME one the publish path already
+ * uses to refuse to post raw clips to a real account. Reusing it rather than
+ * re-deriving the condition is the point: "may we publish this?" and "may we
+ * show this to a reviewer?" must never be able to disagree about whether the
+ * attached video is finished.
+ *
+ * WHY IN THE GATE AND NOT AT EACH CALL SITE: this is the one function every
+ * mint, every creator-side surface, and every public request already funnels
+ * through, and it is re-evaluated on EVERY request (see `resolveReviewLink`).
+ * Putting the check here means an ALREADY-MINTED link stops serving the moment
+ * a post is handed to an editor, with no revocation sweep — and it starts
+ * serving again, pointing at the delivered cut, the moment the creator presses
+ * "Use this video" (which sets `videoId := editedVideoId` and re-triggers the
+ * auto-mint, rotating the token onto the new video).
+ * ────────────────────────────────────────────────────────────────────────────
+ */
+export function rawFootageOnly(post: ReviewLinkEligibilityInput): boolean {
+  return (
+    editorHoldReason({
+      creativePhase: post.creativePhase,
+      videoId: post.videoId,
+      editedVideoId: post.editedVideoId,
+    }) != null
+  );
+}
+
+/**
  * Is this post eligible for a public review link at all?
  *
  * Exactly two things are required, and both are re-checked on every public
@@ -144,6 +190,7 @@ export function publicReviewLinkAllowed(
   post: ReviewLinkEligibilityInput,
 ): boolean {
   if (post.videoId == null) return false;
+  if (rawFootageOnly(post)) return false;
   return !reviewLinkSwitchedOff({
     postOverride: post.autoFeedbackOverride,
     ownerLinksDisabled: post.ownerLinksDisabled,

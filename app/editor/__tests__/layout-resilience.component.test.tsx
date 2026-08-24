@@ -33,10 +33,47 @@ vi.mock("next-auth/react", () => ({
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace }),
+  // The layout reads the pathname so its onboarding nudge never redirects an
+  // editor who is ALREADY on /editor/onboarding.
+  usePathname: () => "/editor/dashboard",
 }));
+
+// No seat preview in these cases. Stubbed rather than left to a real fetch:
+// the hook resolves asynchronously, and the guard deliberately WAITS on an
+// unresolved answer (bouncing on "we don't know yet" is the blank/bounce bug),
+// so an unstubbed hook would hold every one of these at the wait screen.
+vi.mock("@/lib/org/use-preview-role", async (orig) => {
+  const actual = (await orig()) as Record<string, unknown>;
+  return {
+    ...actual,
+    usePreviewRoleStatus: () => ({
+      previewing: false,
+      role: null,
+      status: "not-previewing" as const,
+      retry: vi.fn(),
+    }),
+  };
+});
 
 vi.mock("@/lib/admin/use-admin-impersonation", () => ({
   useAdminImpersonationStatus: () => hookState,
+}));
+
+// The read-only "View as" status hook. EditorLayout now waits on it too (a
+// leader viewing a member who holds an editor seat opens that member's
+// workspace), and it waits on an UNRESOLVED answer by design — so, exactly as
+// with the seat-preview hook above, an unstubbed fetch would hold every case
+// here at the "Verifying access" screen. Confirmed NOT viewing-as.
+vi.mock("@/lib/community/use-impersonation", () => ({
+  useImpersonationStatus: () => ({
+    impersonating: false,
+    creatorId: null,
+    name: null,
+    image: null,
+    orgId: null,
+    editorRole: null,
+    loading: false,
+  }),
 }));
 
 // WorkspaceShell pulls in real nav/assignee-list fetching — irrelevant to the

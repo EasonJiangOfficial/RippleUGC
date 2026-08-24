@@ -1,16 +1,33 @@
 /**
- * SECURITY: a HAND_OFF must be gated by an editor assignment in the POST'S OWN
- * org, not by the oldest assignment the creator has anywhere.
+ * SECURITY: a HAND_OFF is gated by a real EditorAssignment ROW for this creator
+ * and this editor. Not a seat, not a team role, and (since 2026-08-19) not the
+ * post's org either.
  *
- * Live defect this pins: `resolveSendClipsAccess` queried EditorAssignment with
- * `{ creatorUserId }` and NO brandId. A FREE creator whose editor (Sam) was
- * assigned by Community B could PATCH a Brand A post with
- * `footageAction: "HAND_OFF"`; the gate opened, the post entered EDITING and
- * `notifyEditorsVideoHandedOff` pinged Sam — Brand A footage in front of
- * Community B's editor.
+ * ── WHAT CHANGED, AND WHY THIS FILE NO LONGER PINS THE ORG ────────────────
+ *
+ * The original defect: `resolveSendClipsAccess` queried EditorAssignment with
+ * `{ creatorUserId }` and no brandId, so a FREE creator whose editor was
+ * assigned by Community B could hand a Brand A post off and Community B's
+ * editor was pinged about Brand A footage. The fix scoped BOTH sides to the
+ * post's org.
+ *
+ * Owner, 2026-08-19, changed the product rule: *"creators can have eidtors in
+ * more than one org at once and in that case all editors that theyre assigend
+ * should show up in all surfaces where the creator sends raw clips to editors
+ * to edit, the creator should be able to choose which editor its sending it
+ * to"*. Offering every editor and refusing all but one org's is a contradiction,
+ * so the org fence is gone from BOTH sides at once — that simultaneity is the
+ * point, because a client that offers more than the server accepts is the
+ * enabled-then-403 defect in a new costume.
+ *
+ * The leak the org fence was protecting against is closed a different and
+ * tighter way: the hand-off names ONE editor, that name is checked against the
+ * assignment row, and ONLY that editor is notified. Community B's editor no
+ * longer hears about Brand A footage because nobody sent it to them, not
+ * because the button was greyed out.
  *
  * These tests run the REAL gate (lib/editor/editing-access is NOT mocked) over
- * a prisma mock whose editorAssignment.findFirst honours the brandId filter.
+ * a prisma mock.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -39,7 +56,7 @@ const {
     engagementSession: { findMany: vi.fn(), updateMany: vi.fn() },
     campaign: { findUnique: vi.fn() },
     user: { findUnique: vi.fn() },
-    editorAssignment: { findFirst: vi.fn() },
+    editorAssignment: { findMany: vi.fn(), findUnique: vi.fn() },
   },
   notifyEditorsMock: vi.fn(),
   notifyVaMock: vi.fn(),
@@ -89,14 +106,12 @@ function freeCreator() {
   };
 }
 
-/** Sam is assigned to this creator ONLY inside Community B. */
-function assignmentOnlyInCommunityB(args: {
-  where?: { brandId?: string };
-}): unknown {
-  const brandId = args?.where?.brandId;
-  if (brandId && brandId !== COMMUNITY_B) return null;
-  return { editor: { name: "Sam" } };
-}
+const SAM = "editor-sam";
+
+/** Sam is assigned to this creator, and the assignment was made by Community B. */
+const SAM_IN_COMMUNITY_B = [
+  { editorUserId: SAM, brandId: COMMUNITY_B, editor: { name: "Sam" } },
+];
 
 function filmingPostInCampaign(campaignId: string | null) {
   return {
@@ -137,45 +152,92 @@ beforeEach(() => {
     sortOrder: 0,
   });
   prismaMock.user.findUnique.mockResolvedValue(freeCreator());
-  prismaMock.editorAssignment.findFirst.mockImplementation(
-    assignmentOnlyInCommunityB,
+  prismaMock.editorAssignment.findMany.mockResolvedValue(SAM_IN_COMMUNITY_B);
+  // The assignment-row fence: only Sam is assigned to this creator.
+  prismaMock.editorAssignment.findUnique.mockImplementation(
+    (args: { where?: { editorUserId_creatorUserId?: { editorUserId?: string } } }) =>
+      args?.where?.editorUserId_creatorUserId?.editorUserId === SAM
+        ? { id: "assignment-1" }
+        : null,
   );
   // The post belongs to Brand A.
   prismaMock.campaign.findUnique.mockResolvedValue({ brandId: BRAND_A });
 });
 
-describe("PATCH /api/posts/[id] HAND_OFF — cross-org assignment", () => {
-  it("REFUSES a Brand A hand-off when the only assignment is in Community B", async () => {
+describe("PATCH /api/posts/[id] HAND_OFF — assignment, not org", () => {
+  it("ALLOWS a Brand A hand-off to an editor Community B assigned", async () => {
+    // The rule the owner asked for. Before 2026-08-19 this was a 403.
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(
+      filmingPostInCampaign("campaign-a"),
+    );
+
+    const res = await PATCH(
+      makeReq({ footageAction: "HAND_OFF", handOffEditorUserId: SAM }),
+      { params },
+    );
+
+    expect(res.status).toBe(200);
+    // ONLY Sam is told, and the notifier is told to scope it to Sam. This is
+    // what replaces the org fence: Brand A footage reaches exactly the editor
+    // the creator chose, and no other assigned editor hears about it.
+    expect(notifyEditorsMock).toHaveBeenCalledTimes(1);
+    expect(notifyEditorsMock).toHaveBeenCalledWith(
+      expect.objectContaining({ editorUserId: SAM }),
+    );
+  });
+
+  it("REFUSES an editor this creator is NOT assigned to, in any org", async () => {
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(
+      filmingPostInCampaign("campaign-a"),
+    );
+
+    const res = await PATCH(
+      makeReq({ footageAction: "HAND_OFF", handOffEditorUserId: "editor-stranger" }),
+      { params },
+    );
+
+    expect(res.status).toBe(403);
+    expect(notifyEditorsMock).not.toHaveBeenCalled();
+    expect(prismaMock.scheduledPost.update).not.toHaveBeenCalled();
+    expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
+    // The fence read the ASSIGNMENT ROW, keyed by the SESSION creator id — not
+    // a seat flag, and not a client-supplied creator (PR #777).
+    expect(prismaMock.editorAssignment.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          editorUserId_creatorUserId: {
+            editorUserId: "editor-stranger",
+            creatorUserId: USER_ID,
+          },
+        },
+      }),
+    );
+  });
+
+  it("REFUSES a creator with no assignment anywhere, whatever the org", async () => {
+    prismaMock.editorAssignment.findMany.mockResolvedValue([]);
     prismaMock.scheduledPost.findFirst.mockResolvedValue(
       filmingPostInCampaign("campaign-a"),
     );
 
     const res = await PATCH(makeReq({ footageAction: "HAND_OFF" }), { params });
 
+    // FREE plan + no assignment anywhere = `canUseEditing` is false. Unchanged.
     expect(res.status).toBe(403);
     expect(notifyEditorsMock).not.toHaveBeenCalled();
-    expect(prismaMock.scheduledPost.update).not.toHaveBeenCalled();
-    expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
-    // The gate must have asked the DB only about THIS post's org.
-    expect(prismaMock.editorAssignment.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({
-          creatorUserId: USER_ID,
-          brandId: BRAND_A,
-        }),
-      }),
-    );
   });
 
-  it("ALLOWS the hand-off when the post belongs to the org that assigned the editor", async () => {
-    prismaMock.campaign.findUnique.mockResolvedValue({ brandId: COMMUNITY_B });
+  it("asks the DB for EVERY assignment, so no editor can be hidden by org", async () => {
     prismaMock.scheduledPost.findFirst.mockResolvedValue(
-      filmingPostInCampaign("campaign-b"),
+      filmingPostInCampaign("campaign-a"),
     );
 
-    const res = await PATCH(makeReq({ footageAction: "HAND_OFF" }), { params });
+    await PATCH(makeReq({ footageAction: "HAND_OFF", handOffEditorUserId: SAM }), {
+      params,
+    });
 
-    expect(res.status).toBe(200);
-    expect(notifyEditorsMock).toHaveBeenCalledTimes(1);
+    expect(prismaMock.editorAssignment.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { creatorUserId: USER_ID } }),
+    );
   });
 });

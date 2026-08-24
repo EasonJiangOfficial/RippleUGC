@@ -7,6 +7,7 @@
  * bug class.
  */
 import { isPlaceholderHandle } from "@/lib/inspiration/placeholder-handle";
+import { isProviderPublishHandle } from "@/lib/platform-post-identity";
 
 export type SupportedPlatform =
   | "INSTAGRAM"
@@ -21,6 +22,23 @@ export type SupportedPlatform =
  */
 function cleanUsername(username: string): string {
   return username.trim().replace(/^@/, "");
+}
+
+/**
+ * The ONE way to render a handle to a user. Strips any leading "@"s and
+ * surrounding whitespace, then puts exactly one "@" back.
+ *
+ * YouTube's own handle format INCLUDES the "@", so some ConnectedAccount rows
+ * store "@name" while every other platform stores "name". Prepending "@" in
+ * the UI turned those into "@@name". Display-only: never normalize the stored
+ * column, which `lib/accounts/retire-superseded.ts` matches on.
+ *
+ * Empty / null / "@" alone yield "" so a caller renders nothing rather than a
+ * lone "@".
+ */
+export function formatHandle(username: string | null | undefined): string {
+  const bare = (username ?? "").trim().replace(/^@+/, "").trim();
+  return bare ? `@${bare}` : "";
 }
 
 /**
@@ -74,8 +92,11 @@ export function getPlatformVideoUrl(
   if (permalink) return permalink;
 
   // No id, or a publish-path phantom ref: nothing constructible — every
-  // platform's URL would be dead (e.g. youtu.be/v_pub_url~…).
-  if (!platformPostId || platformPostId.startsWith("v_pub_url")) return null;
+  // platform's URL would be dead (e.g. youtu.be/v_pub_url~…). Matches the
+  // whole `v_pub_*~` family, not just `v_pub_url` — see
+  // isProviderPublishHandle: 211 production rows carry `v_pub_file~`, which
+  // the old literal missed and rendered as a dead link.
+  if (!platformPostId || isProviderPublishHandle(platformPostId)) return null;
 
   const p = platform.toUpperCase();
   if (p === "INSTAGRAM") {

@@ -201,7 +201,26 @@ describe("earningsSpanLabel (CreatorAnalyticsBands' Earnings-card subtitle)", ()
     expect(earningsSpanLabel("custom")).toBe("custom range");
   });
 
-  it("REGRESSION PIN: all-time keeps the OLD hardcoded copy — the analytics-bands endpoint still sends no window override for it", () => {
-    expect(earningsSpanLabel("all")).toBe("last 30 days");
+  it("all-time says all time — it is NOT a 30-day window", () => {
+    // The defect the owner reported: the selector read "All time" while the
+    // card read "last 30 days", because the label AND the fetch had both
+    // quietly settled on 30 days.
+    const all = earningsSpanLabel("all");
+    expect(all).not.toBe("last 30 days");
+    expect(all).toBe("all-time range");
+    // Grammatical in BOTH consuming templates.
+    expect(`Accrued per day \u00b7 ${all}`).toBe(
+      "Accrued per day \u00b7 all-time range",
+    );
+    expect(`No views in the ${all}`).toBe("No views in the all-time range");
+  });
+
+  it("an unrecognised key claims no duration — it does NOT inherit all-time's or 30 days'", () => {
+    // `default:` used to share a return with "all". An unknown key silently
+    // asserting a window nobody picked is how the reported bug started.
+    const unknown = earningsSpanLabel("7y" as never);
+    expect(unknown).toBe("selected range");
+    expect(unknown).not.toBe(earningsSpanLabel("all"));
+    expect(unknown).not.toBe("last 30 days");
   });
 });

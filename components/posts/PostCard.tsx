@@ -1,12 +1,12 @@
 "use client";
 
+import type React from "react";
 import { useRouter } from "next/navigation";
 import { VideoThumbnail } from "./VideoThumbnail";
 import { Badge } from "@/components/ui/Badge";
 import { VideoLinks } from "@/components/ui/VideoLinks";
 import {
   Video as VideoIcon,
-  Eye,
   TrendingUp,
   CheckCircle2,
   Youtube,
@@ -27,6 +27,7 @@ import {
 } from "@/lib/posts/targetless-status";
 import { ReviewLinkShare } from "./ReviewLinkShare";
 import type { ReviewLinkSurface } from "@/lib/review-link/types";
+import { formatHandle } from "@/lib/platform-display";
 
 const TikTokIcon = ({ className }: { className?: string }) => (
   <svg className={className} viewBox="0 0 448 512" fill="currentColor">
@@ -127,207 +128,229 @@ export function PostCard({
   };
   const incomplete = isTargetlessIncomplete(targetlessStatusArgs);
 
+  // Platform handles, collapsed into ONE muted line in the right-hand cell.
+  // Previously four separate stacked blocks — each an icon + @handle + view
+  // count — which is most of what made the old card 154px tall.
+  const handles: ReadonlyArray<{
+    key: string;
+    Icon: React.ComponentType<{ className?: string }>;
+    iconClass: string;
+    label: string;
+    href: string | null;
+  }> = [
+    igTarget && {
+      key: "instagram",
+      Icon: InstagramIcon,
+      iconClass: "text-[var(--link)]",
+      label: formatHandle(igTarget.connectedAccount.username),
+      href: null,
+    },
+    ttTarget && {
+      key: "tiktok",
+      Icon: TikTokIcon,
+      iconClass: "text-themed-muted",
+      label: formatHandle(ttTarget.connectedAccount.username),
+      href: null,
+    },
+    ytTarget && {
+      key: "youtube",
+      Icon: Youtube,
+      iconClass: "text-[var(--color-danger)]",
+      label: formatHandle(ytTarget.connectedAccount.username),
+      // Same rule as before: only a PUBLISHED YouTube target with a real
+      // platform post id gets a link out.
+      href:
+        status === "PUBLISHED" && ytTarget.platformPostId
+          ? `https://youtu.be/${ytTarget.platformPostId}`
+          : null,
+    },
+    fbTarget && {
+      key: "facebook",
+      Icon: Facebook,
+      iconClass: "text-[var(--chart-facebook)]",
+      label: formatHandle(fbTarget.connectedAccount.username),
+      href: null,
+    },
+  ].filter(Boolean) as ReadonlyArray<{
+    key: string;
+    Icon: React.ComponentType<{ className?: string }>;
+    iconClass: string;
+    label: string;
+    href: string | null;
+  }>;
+
   return (
     <div
+      role="row"
+      data-testid="campaign-post-row"
       onClick={(e) => {
         // Don't navigate if user clicked an inner link
         if ((e.target as HTMLElement).closest("a")) return;
         router.push(`/posts/${id}`);
       }}
-      // `min-w-0`: the card now contains a nowrap review URL. A flex item
-      // defaults to `min-width:auto`, i.e. it refuses to shrink below its
-      // min-content width — so under a FLEX parent that unbreakable URL would
-      // push the whole card past the viewport and shove the status badge
-      // off-screen (seen at 390px). Inert under the block parent the campaign
-      // page uses today; the guard is for any future flex container.
-      className="flex-1 min-w-0 flex gap-4 p-4 rounded-xl surface-secondary border border-themed hover:border-blue-600/30 dark:hover:border-blue-600/30 transition-colors cursor-pointer"
+      // ── PLANNER-IDIOM ROW, NOT A CARD ────────────────────────────────────
+      // This used to be a 154px rounded bordered card with a 112px thumbnail,
+      // stacked with a 12px gap under `space-y-2`, so five posts ate a 900px
+      // viewport and thirteen paginated across three pages. It is now the
+      // SAME row treatment the planner list uses (PostPlannerTable's `Row`):
+      // one hairline divider (the list container's `divide-y`) inside its
+      // single outer border, the
+      // planner's exact 28px thumbnail tile, its `px-2.5 py-2 text-xs` pitch
+      // and its `[28px][name][status][date]` grid. Matched rather than
+      // imported: the planner's `Row` is unexported and welded to dnd-kit
+      // (`useSortable` needs a `SortableContext` ancestor) plus five mutation
+      // callbacks — phase change, inline reschedule, footage patch, delete,
+      // drag order — that the campaign page has neither handlers nor
+      // permission for. The VISUAL result is the contract; keep it in step.
+      className="group grid min-w-0 grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-1 bg-[var(--surface)] px-2.5 py-2 text-xs transition-colors hover:bg-[var(--surface-hover)] cursor-pointer sm:grid-cols-[28px_minmax(0,3fr)_minmax(110px,1fr)_minmax(130px,175px)] sm:gap-3"
     >
-      {/* Video thumbnail */}
-      {video?.id ? (
-        <div className="shrink-0 w-16 h-28 rounded-lg overflow-hidden bg-black/10 dark:bg-white/5">
+      {/* Video thumbnail — the planner's 28px tile, not a 112px poster. */}
+      <div className="row-span-2 sm:row-span-1 flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded bg-[var(--surface-hover)]">
+        {video?.id ? (
           <VideoThumbnail videoId={video.id} preloadedUrl={video.thumbnailUrl ?? undefined} />
-        </div>
-      ) : (
-        <div className="shrink-0 w-16 h-28 rounded-lg surface-secondary border border-themed flex items-center justify-center">
-          <VideoIcon className="w-5 h-5 text-blue-500/70" />
-        </div>
-      )}
-
-      <div className="flex-1 min-w-0">
-        <div className="flex items-start justify-between gap-3 mb-3">
-          <p className="text-themed text-sm leading-relaxed line-clamp-2">
-            {description?.trim() ? (
-              description
-            ) : (
-              <span className="text-themed-dim italic">
-                {status === "SCHEDULED"
-                  ? "Planned post — caption not written yet"
-                  : "No description"}
-              </span>
-            )}
-          </p>
-          {isPendingApproval(status) ? (
-            // Held for brand approval (Auto Feedback) — distinct, dark-mode-correct
-            // pill with a clock glyph. Reads from the shared held-status helper so
-            // the copy + themed classes match the planner row.
-            <span
-              className={`${pendingApprovalPillClasses("md")} shrink-0`}
-              title="Held for brand approval. The brand will approve or reject this post before it publishes."
-            >
-              <Clock className="w-3 h-3" aria-hidden="true" />
-              {PENDING_APPROVAL_LABEL}
-            </span>
-          ) : incomplete ? (
-            // Task #129 — a targetless SCHEDULED post can never publish (the
-            // worker throws on zero targets), so it must not read as a
-            // normal SCHEDULED promise. Reason is in the title AND visible
-            // inline — the fix ("add a target") should never require a hover.
-            <span
-              className={`${targetlessIncompletePillClasses("md")} shrink-0`}
-              title={targetlessIncompleteReason(targetlessStatusArgs)}
-            >
-              <AlertTriangle className="w-3 h-3" aria-hidden="true" />
-              {TARGETLESS_INCOMPLETE_LABEL}
-            </span>
-          ) : (
-            <Badge
-              variant={
-                status === "PUBLISHED" ? "success"
-                  : status === "FAILED" ? "error"
-                  : status === "REJECTED" ? "error"
-                  : status === "PUBLISHING" ? "warning"
-                  : status === "SCHEDULED" ? "default"
-                  : "glass"
-              }
-            >
-              {status === "PUBLISHING" && (
-                <span className="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse mr-1.5" />
-              )}
-              {status}
-            </Badge>
-          )}
-        </div>
-
-        <div className="flex items-center gap-4 flex-wrap">
-          {/* Video filename + links — only when a video is actually attached
-              (an empty icon+blank row read as broken; owner report). */}
-          {video?.filename && (
-            <div className="flex items-center gap-1.5 text-xs text-themed-dim">
-              <VideoIcon className="w-3.5 h-3.5 text-blue-500/70" />
-              <span className="truncate max-w-[140px]">{video.filename}</span>
-              <VideoLinks filename={video.filename} targets={targets} />
-            </div>
-          )}
-
-          {/* Self-sourced context: campaign chip + scheduled date — the only
-              real info a not-yet-published post has. */}
-          {campaign && (
-            <div className="flex items-center gap-1.5 text-xs text-themed-muted">
-              <span
-                className="w-2 h-2 rounded-full shrink-0"
-                style={{ backgroundColor: campaign.color ?? "#6366f1" }}
-              />
-              <span className="truncate max-w-[140px]">{campaign.name}</span>
-            </div>
-          )}
-          {scheduledAt && status === "SCHEDULED" && (
-            <div className="flex items-center gap-1 text-xs text-themed-dim">
-              <Clock className="w-3 h-3" />
-              <span>
-                {new Date(scheduledAt).toLocaleString(undefined, {
-                  month: "short",
-                  day: "numeric",
-                  hour: "numeric",
-                  minute: "2-digit",
-                })}
-              </span>
-            </div>
-          )}
-
-          {/* Platform badges */}
-          {igTarget && (
-            <div className="flex items-center gap-1 text-xs text-themed-muted">
-              <InstagramIcon className="w-3.5 h-3.5 text-blue-400" />
-              <span>@{igTarget.connectedAccount.username}</span>
-              {igTarget.viewCount != null && (
-                <span className="text-themed-dim ml-1 flex items-center gap-0.5">
-                  <Eye className="w-3 h-3" />{fmtViews(igTarget.viewCount)}
-                </span>
-              )}
-            </div>
-          )}
-          {ttTarget && (
-            <div className="flex items-center gap-1 text-xs text-themed-muted">
-              <TikTokIcon className="w-3 h-3 text-themed-muted" />
-              <span>@{ttTarget.connectedAccount.username}</span>
-              {ttTarget.viewCount != null && (
-                <span className="text-themed-dim ml-1 flex items-center gap-0.5">
-                  <Eye className="w-3 h-3" />{fmtViews(ttTarget.viewCount)}
-                </span>
-              )}
-            </div>
-          )}
-          {ytTarget && (
-            <div className="flex items-center gap-1 text-xs text-themed-muted">
-              <Youtube className="w-3.5 h-3.5 text-red-500" />
-              {status === "PUBLISHED" && ytTarget.platformPostId ? (
-                <a
-                  href={`https://youtu.be/${ytTarget.platformPostId}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={(e) => e.stopPropagation()}
-                  className="hover:underline"
-                >
-                  @{ytTarget.connectedAccount.username}
-                </a>
-              ) : (
-                <span>@{ytTarget.connectedAccount.username}</span>
-              )}
-              {ytTarget.viewCount != null && (
-                <span className="text-themed-dim ml-1 flex items-center gap-0.5">
-                  <Eye className="w-3 h-3" />{fmtViews(ytTarget.viewCount)}
-                </span>
-              )}
-            </div>
-          )}
-          {fbTarget && (
-            <div className="flex items-center gap-1 text-xs text-themed-muted">
-              <Facebook className="w-3.5 h-3.5 text-[#1877F2]" />
-              <span>@{fbTarget.connectedAccount.username}</span>
-              {fbTarget.viewCount != null && (
-                <span className="text-themed-dim ml-1 flex items-center gap-0.5">
-                  <Eye className="w-3 h-3" />{fmtViews(fbTarget.viewCount)}
-                </span>
-              )}
-            </div>
-          )}
-
-          {/* Total views */}
-          {totalViews > 0 && (
-            <div className="flex items-center gap-1 text-xs text-emerald-400/80 ml-auto">
-              <TrendingUp className="w-3.5 h-3.5" />
-              <span>{fmtViews(totalViews)} total views</span>
-            </div>
-          )}
-
-          {/* Published tick */}
-          {status === "PUBLISHED" && totalViews === 0 && (
-            <div className="flex items-center gap-1 text-xs text-emerald-400/60 ml-auto">
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>Published</span>
-            </div>
-          )}
-        </div>
-
-        {/* Brand-reviewer share link. Its own row, not part of the badge
-            wrap: the URL is wide and would otherwise shove the platform
-            handles onto a second line on narrow cards. Renders nothing at
-            all unless the post is eligible. */}
-        {reviewLink && (
-          <div className="mt-3 border-t border-themed pt-3">
-            <ReviewLinkShare link={reviewLink} variant="card" />
-          </div>
+        ) : (
+          <VideoIcon className="h-3.5 w-3.5 text-themed-dim" />
         )}
+      </div>
+
+      {/* Caption + the markers that hang under it, exactly as on the planner. */}
+      <div role="cell" className="col-span-2 min-w-0 sm:col-span-1">
+        <p className="truncate text-themed">
+          {description?.trim() ? (
+            description
+          ) : (
+            <span className="italic text-themed-dim">
+              {status === "SCHEDULED"
+                ? "Planned post — caption not written yet"
+                : "No description"}
+            </span>
+          )}
+        </p>
+
+        {video?.filename && (
+          <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[10px] text-themed-dim">
+            <VideoIcon className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span className="truncate">{video.filename}</span>
+            <VideoLinks filename={video.filename} targets={targets} />
+          </span>
+        )}
+
+        {campaign && (
+          <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[10px] text-themed-muted">
+            <span
+              className="h-1.5 w-1.5 shrink-0 rounded-full"
+              style={{ backgroundColor: campaign.color ?? "var(--color-primary)" }}
+            />
+            <span className="truncate">{campaign.name}</span>
+          </span>
+        )}
+
+        {/* Brand-reviewer share link. Renders nothing at all unless the post
+            is eligible, so it costs a clean row no height. */}
+        {reviewLink && (
+          <ReviewLinkShare link={reviewLink} variant="card" className="mt-0.5 max-w-full" />
+        )}
+      </div>
+
+      {/* Status — a small chip, never a filled row. */}
+      <div role="cell" className="col-start-2 min-w-0 sm:col-start-3">
+        {isPendingApproval(status) ? (
+          // Held for brand approval (Auto Feedback) — distinct, dark-mode-correct
+          // pill with a clock glyph. Reads from the shared held-status helper so
+          // the copy + themed classes match the planner row.
+          <span
+            className={`${pendingApprovalPillClasses("sm")} max-w-full`}
+            title="Held for brand approval. The brand will approve or reject this post before it publishes."
+          >
+            <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span className="truncate">{PENDING_APPROVAL_LABEL}</span>
+          </span>
+        ) : incomplete ? (
+          // Task #129 — a targetless SCHEDULED post can never publish (the
+          // worker throws on zero targets), so it must not read as a
+          // normal SCHEDULED promise. Reason is in the title AND visible
+          // inline — the fix ("add a target") should never require a hover.
+          <span
+            className={`${targetlessIncompletePillClasses("sm")} max-w-full`}
+            title={targetlessIncompleteReason(targetlessStatusArgs)}
+          >
+            <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span className="truncate">{TARGETLESS_INCOMPLETE_LABEL}</span>
+          </span>
+        ) : (
+          <Badge
+            variant={
+              status === "PUBLISHED" ? "success"
+                : status === "FAILED" ? "error"
+                : status === "REJECTED" ? "error"
+                : status === "PUBLISHING" ? "warning"
+                : status === "SCHEDULED" ? "default"
+                : "glass"
+            }
+            // Same variant mapping as before, shrunk to the planner's chip
+            // scale. `cn` lets these win over the Badge defaults.
+            className="max-w-full gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium"
+          >
+            {status === "PUBLISHING" && (
+              <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-warning)]" />
+            )}
+            <span className="truncate">{status}</span>
+          </Badge>
+        )}
+      </div>
+
+      {/* Where / when — muted, small, one line, tabular. */}
+      <div
+        role="cell"
+        className="col-start-3 row-start-1 min-w-0 justify-self-end text-right text-[11px] text-themed-dim sm:col-start-4 sm:row-start-auto"
+      >
+        <span className="flex min-w-0 items-center justify-end gap-2">
+          {handles.length > 0 && (
+            <span className="flex min-w-0 items-center gap-1.5">
+              {handles.map((h) => (
+                <span key={h.key} className="flex min-w-0 items-center gap-1">
+                  <h.Icon className={`h-3 w-3 shrink-0 ${h.iconClass}`} />
+                  {h.href ? (
+                    <a
+                      href={h.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="truncate hover:underline"
+                    >
+                      {h.label}
+                    </a>
+                  ) : (
+                    <span className="truncate">{h.label}</span>
+                  )}
+                </span>
+              ))}
+            </span>
+          )}
+
+          {totalViews > 0 ? (
+            <span className="flex shrink-0 items-center gap-1 tabular-nums text-themed-muted">
+              <TrendingUp className="h-3 w-3" aria-hidden="true" />
+              {fmtViews(totalViews)}
+            </span>
+          ) : status === "PUBLISHED" ? (
+            <CheckCircle2
+              className="h-3 w-3 shrink-0 text-[color-mix(in_srgb,var(--color-success)_70%,transparent)]"
+              aria-label="Published"
+            />
+          ) : null}
+
+          {scheduledAt && (
+            <span className="shrink-0 tabular-nums text-themed-muted">
+              {new Date(scheduledAt).toLocaleString(undefined, {
+                month: "short",
+                day: "numeric",
+                hour: "numeric",
+                minute: "2-digit",
+              })}
+            </span>
+          )}
+        </span>
       </div>
     </div>
   );

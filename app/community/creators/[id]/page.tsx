@@ -48,11 +48,12 @@ import type {
 } from "@/lib/community/dashboard-types";
 import { CreatorMemberOpsCard } from "@/components/community/CreatorMemberOpsCard";
 import { ViewProfileButton } from "@/components/marketplace/ViewProfileButton";
-import { getPlatformProfileUrl } from "@/lib/platform-display";
+import { getPlatformProfileUrl, formatHandle } from "@/lib/platform-display";
 import { useToast } from "@/lib/toast-context";
 import { useImpersonation } from "@/components/ImpersonationBanner";
 import { ProgressLogTimeline } from "@/components/org/ProgressLogTimeline";
 import { CreatorRemindersCard } from "@/components/org/CreatorRemindersCard";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 interface CreatorDetail {
   id: string;
@@ -122,16 +123,16 @@ function initials(name: string | null, username: string | null): string {
 function SectionHeader({
   icon: Icon,
   title,
-  iconColor = "text-blue-500 dark:text-blue-400",
+  iconColor = "text-[var(--color-primary)]",
 }: {
   icon: React.ComponentType<React.SVGProps<SVGSVGElement>>;
   title: string;
   iconColor?: string;
 }) {
   return (
-    <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+    <div className="flex items-start gap-2.5 mb-6 pb-4 border-b border-themed">
       <Icon className={`h-5 w-5 ${iconColor}`} />
-      <h2 className="text-base font-semibold text-themed">{title}</h2>
+      <h2 className="text-body-sm text-themed">{title}</h2>
     </div>
   );
 }
@@ -172,7 +173,7 @@ function PlatformGlyph({
   if (platform === "FACEBOOK") {
     return (
       <span role="img" aria-label="Facebook" className="inline-flex">
-        <FacebookIcon className={`${className} text-[#1877F2]`} />
+        <FacebookIcon className={`${className} text-[var(--chart-facebook)]`} />
       </span>
     );
   }
@@ -282,10 +283,10 @@ export default function CommunityCreatorDetailPage({
 
   // Money-free stat strip: views, videos, platforms, brands (NO earnings).
   const stats = [
-    { label: "Total Views", value: formatNumber(creator.totalViews), icon: Eye, color: "text-blue-500" },
-    { label: "Total Videos", value: formatNumber(creator.videoCount), icon: Video, color: "text-blue-500" },
-    { label: "Platforms", value: String(creator.platforms.length), icon: Share2, color: "text-blue-500" },
-    { label: "Brands", value: String(creator.brandCount), icon: Building2, color: "text-amber-500" },
+    { label: "Total Views", value: formatNumber(creator.totalViews), icon: Eye, color: "text-[var(--color-primary)]" },
+    { label: "Total Videos", value: formatNumber(creator.videoCount), icon: Video, color: "text-[var(--color-primary)]" },
+    { label: "Platforms", value: String(creator.platforms.length), icon: Share2, color: "text-[var(--color-primary)]" },
+    { label: "Brands", value: String(creator.brandCount), icon: Building2, color: "text-[var(--color-warning)]" },
   ];
 
   return (
@@ -304,24 +305,18 @@ export default function CommunityCreatorDetailPage({
       <GlassCard>
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-4">
-            {creator.image ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={creator.image}
-                alt=""
-                className="h-16 w-16 rounded-full object-cover border border-themed"
-              />
-            ) : (
-              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--color-primary)]/15 border border-themed text-lg font-bold text-themed">
-                {initials(creator.name, creator.username)}
-              </div>
-            )}
+            <UserAvatar
+              image={creator.image}
+              fallback={initials(creator.name, creator.username)}
+              className="h-16 w-16 shrink-0 rounded-full border border-themed"
+              fallbackClassName="bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-lg text-themed"
+            />
             <div>
-              <h1 className="text-2xl font-bold tracking-tight text-themed">
+              <h1 className="text-heading-3 text-themed">
                 {creator.name ?? creator.username ?? "Unknown Member"}
               </h1>
               <p className="mt-1 text-sm text-themed-muted">
-                {creator.username ? `@${creator.username}` : "No connected handle"}
+                {creator.username ? `${formatHandle(creator.username)}` : "No connected handle"}
                 <span className="mx-2 text-themed-dim">•</span>
                 Joined {formatDate(creator.joinedAt)}
               </p>
@@ -353,7 +348,7 @@ export default function CommunityCreatorDetailPage({
               const body = (
                 <>
                   <PlatformGlyph platform={a.platform} className="h-3.5 w-3.5" />
-                  <span className="truncate">@{a.username}</span>
+                  <span className="truncate">{formatHandle(a.username)}</span>
                 </>
               );
               return href ? (
@@ -363,7 +358,7 @@ export default function CommunityCreatorDetailPage({
                   target="_blank"
                   rel="noopener noreferrer"
                   className={`${cls} transition hover:underline hover:opacity-80`}
-                  aria-label={`Open @${a.username} on ${a.platform}`}
+                  aria-label={`Open ${formatHandle(a.username)} on ${a.platform}`}
                 >
                   {body}
                 </a>
@@ -430,8 +425,8 @@ export default function CommunityCreatorDetailPage({
         <GlassCard>
           <SectionHeader
             icon={Building2}
-            title="Brands & Campaigns"
-            iconColor="text-amber-500 dark:text-amber-400"
+            title="Brands & UGC Deals"
+            iconColor="text-[var(--color-warning)]"
           />
           <div className="space-y-4">
             <div>
@@ -456,7 +451,7 @@ export default function CommunityCreatorDetailPage({
             </div>
             <div>
               <p className="text-xs text-themed-dim uppercase tracking-wide mb-2">
-                Campaigns ({creator.campaigns.length})
+                UGC Deals ({creator.campaigns.length})
               </p>
               {creator.campaigns.length > 0 ? (
                 <div className="flex flex-wrap gap-2">
@@ -470,7 +465,7 @@ export default function CommunityCreatorDetailPage({
                   ))}
                 </div>
               ) : (
-                <p className="text-sm text-themed-dim">No campaigns yet.</p>
+                <p className="text-sm text-themed-dim">No UGC deals yet.</p>
               )}
             </div>
           </div>

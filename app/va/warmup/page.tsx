@@ -23,6 +23,7 @@ import {
   InstagramIcon,
   TikTokIcon,
 } from "@/components/ui/PlatformIcon";
+import { formatHandle } from "@/lib/platform-display";
 
 // ─── API response shape (mirrors app/api/va/warmup/route.ts) ─────────────────
 
@@ -146,8 +147,8 @@ export default function VaWarmupPage() {
           <ArrowLeft className="h-3.5 w-3.5" />
           Back to creators
         </Link>
-        <h1 className="flex items-center gap-2 text-2xl font-bold text-themed">
-          <Flame className="h-6 w-6 text-[var(--color-warning)]" />
+        <h1 className="flex items-center gap-2 text-heading-3 text-themed">
+          <Flame className="h-6 w-6 text-themed-dim" />
           Today&apos;s warmup queue
         </h1>
         <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
@@ -173,7 +174,7 @@ export default function VaWarmupPage() {
         <div className="space-y-5">
           {groups.map((g) => (
             <GlassCard key={g.creator.id} className="space-y-3">
-              <h2 className="text-sm font-semibold text-themed">
+              <h2 className="text-caption text-themed">
                 {creatorLabel(g.creator)}
               </h2>
               <ul className="space-y-2">
@@ -233,7 +234,7 @@ function TaskRow({
     <li className="rounded-lg bg-[var(--surface-secondary)] px-3 py-2.5">
       <div className="flex items-center gap-2">
         <PlatformGlyph platform={task.account.platform} />
-        <span className="truncate text-sm text-themed">@{task.account.username}</span>
+        <span className="truncate text-sm text-themed">{formatHandle(task.account.username)}</span>
         {typeof task.account.followersCount === "number" && (
           <span className="text-xs text-[var(--glass-text-dim)]">
             {task.account.followersCount.toLocaleString()} followers
@@ -263,7 +264,7 @@ function TaskRow({
             type="button"
             disabled={busy}
             onClick={() => act(`/api/va/warmup/${task.id}/claim`)}
-            className="flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition-opacity hover:opacity-90 disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition-opacity hover:bg-[var(--color-primary-hover)] disabled:opacity-50"
           >
             <Hand className="h-3.5 w-3.5" />
             Claim

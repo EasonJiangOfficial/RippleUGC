@@ -50,6 +50,7 @@ import {
   type CreatorLeaderboardEntry,
   type LeaderboardMetric,
 } from "./shared";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 export type { CreatorLeaderboardEntry } from "./shared";
 
@@ -150,24 +151,13 @@ function LeaderCard({
       )}
 
       {/* Big avatar — image, or an initial in the rank's hue. */}
-      {entry.image ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={entry.image}
-          alt={entry.name ?? "Creator"}
-          className={`h-16 w-16 rounded-full object-cover ${
-            rank === 1 ? "ring-2 ring-amber-400" : ""
-          }`}
-        />
-      ) : (
-        <span
-          className={`flex h-16 w-16 items-center justify-center rounded-full text-xl font-bold ${
-            RANK_AVATAR_HUES[(rank - 1) % RANK_AVATAR_HUES.length]
-          } ${rank === 1 ? "ring-2 ring-amber-400" : ""}`}
-        >
-          {(entry.name ?? "?")[0]?.toUpperCase()}
-        </span>
-      )}
+      <UserAvatar
+        image={entry.image}
+        name={entry.name}
+        alt={entry.name ?? "Creator"}
+        className={`h-16 w-16 shrink-0 rounded-full ${rank === 1 ? "ring-2 ring-amber-400" : ""}`}
+        fallbackClassName={`text-xl ${RANK_AVATAR_HUES[(rank - 1) % RANK_AVATAR_HUES.length]}`}
+      />
 
       {/* Numbered rank chip, tucked under the avatar. */}
       <span
@@ -276,7 +266,7 @@ function SegmentedToggle<T extends string>({
           type="button"
           aria-pressed={value === o.value}
           onClick={() => onChange(o.value)}
-          className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+          className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] ${
             value === o.value
               ? "bg-[var(--surface)] text-themed shadow-sm"
               : "text-themed-muted hover:text-themed"

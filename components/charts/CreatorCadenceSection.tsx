@@ -39,6 +39,7 @@ import {
   FacebookIcon,
 } from "@/components/ui/PlatformIcon";
 import { GlassCard } from "@/components/ui/GlassCard";
+import { DateField } from "@/components/ui/DateField";
 import { Spinner } from "@/components/ui/Spinner";
 import { PostingCadenceCalendar } from "@/components/charts/PostingCadenceCalendar";
 import type { CadenceData, DateRangePreset } from "@/lib/brand/creator-cadence";
@@ -168,7 +169,7 @@ export function CreatorCadenceSection({ creatorId }: { creatorId: string }) {
     <GlassCard>
       <div className="mb-6 flex flex-col gap-3 border-b border-themed pb-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
-          <CalendarDays className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
+          <CalendarDays className="h-5 w-5 text-[var(--color-success)]" />
           <h2 className="text-base font-semibold text-themed">
             Posting Cadence
           </h2>
@@ -262,7 +263,7 @@ export function CreatorCadenceSection({ creatorId }: { creatorId: string }) {
                   contentStyle={{
                     background: "var(--surface)",
                     border: "1px solid var(--glass-border)",
-                    borderRadius: "0.5rem",
+                    borderRadius: "var(--radius-control)",
                     color: "var(--glass-text)",
                     fontSize: "12px",
                   }}
@@ -306,23 +307,24 @@ export function CreatorCadenceSection({ creatorId }: { creatorId: string }) {
                   ))}
                 </div>
                 {preset === "day" && (
-                  <input
-                    type="date"
-                    aria-label="Pick a day (UTC)"
+                  <DateField
+                    ariaLabel="Pick a day (UTC)"
                     value={day}
                     max={todayUtcKey()}
-                    onChange={(e) => {
-                      // The native picker yields a bare "YYYY-MM-DD" calendar
-                      // string; we treat it AS the UTC day-key end-to-end (same
-                      // key the API + calendar use), so the day picked is the
-                      // day whose videos come back. Clamp to today's UTC key so
-                      // a future UTC day can never be requested.
-                      const picked = e.target.value;
+                    size="sm"
+                    placeholder="Pick a date"
+                    onChange={(picked) => {
+                      // The picker yields a bare "YYYY-MM-DD" calendar string;
+                      // we treat it AS the UTC day-key end-to-end (same key the
+                      // API + calendar use), so the day picked is the day whose
+                      // videos come back. Clamp to today's UTC key so a future
+                      // UTC day can never be requested — `max` already greys
+                      // those cells out, but the clamp stays as the backstop
+                      // for a stale `day` crossing midnight UTC mid-session.
                       if (!picked) return;
                       const max = todayUtcKey();
                       setDay(picked > max ? max : picked);
                     }}
-                    className="rounded-lg border border-themed bg-[var(--surface)] px-2 py-1 text-xs text-themed"
                   />
                 )}
               </div>
@@ -358,7 +360,7 @@ export function CreatorCadenceSection({ creatorId }: { creatorId: string }) {
                         ) : p === "FACEBOOK" ? (
                           <FacebookIcon
                             key={p}
-                            className="h-4 w-4 text-[#1877F2]"
+                            className="h-4 w-4 text-[var(--chart-facebook)]"
                           />
                         ) : (
                           <TikTokIcon key={p} className="h-4 w-4 text-themed" />
@@ -367,11 +369,11 @@ export function CreatorCadenceSection({ creatorId }: { creatorId: string }) {
                     </div>
                     <div className="ml-auto flex items-center gap-4 text-sm">
                       <span className="inline-flex items-center gap-1 text-themed tabular-nums">
-                        <Eye className="h-3.5 w-3.5 text-blue-500" />
+                        <Eye className="h-3.5 w-3.5 text-[var(--link)]" />
                         {fmtNum(v.views)}
                       </span>
                       <span className="inline-flex items-center gap-1 text-themed-muted tabular-nums">
-                        <Heart className="h-3.5 w-3.5 text-blue-700 dark:text-blue-300" />
+                        <Heart className="h-3.5 w-3.5 text-[var(--link)]" />
                         {fmtNum(v.engagement)}
                       </span>
                       <span className="hidden w-24 text-right text-xs text-themed-dim tabular-nums sm:inline">

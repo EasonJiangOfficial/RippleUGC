@@ -152,13 +152,34 @@ describe("ConnectWarmupWarningModal", () => {
     expect(text).not.toMatch(/[–—]/);
   });
 
-  it("uses theme-adaptive emphasis colors readable on the amber callout", () => {
+  /**
+   * RIPPLE x LINEAR redesign (docs/design/RIPPLE-LINEAR-SPEC.md).
+   *
+   * This test used to pin `text-amber-800 dark:text-amber-300` and
+   * `text-red-700 dark:text-red-300` — the raw Tailwind literals the callout
+   * was built from. Those are exactly what the redesign removes: a hardcoded
+   * hue does not flip with the theme tokens, and spec §2 puts state on the
+   * semantic trio only. So the assertion is RETARGETED, not dropped, and it
+   * is stricter than it was: each emphasis span must still carry its own
+   * explicit treatment, the risk phrase must be on the danger TOKEN, and no
+   * raw palette hue may survive anywhere in the callout (which the old
+   * light/dark-pair form could not check).
+   */
+  it("puts emphasis on tokens, with no raw palette hue left in the callout", () => {
     setup({ platformLabel: "YouTube" });
+
     const warm = screen.getByText("warmed-up");
-    expect(warm.className).toContain("text-amber-800");
-    expect(warm.className).toContain("dark:text-amber-300");
+    expect(warm.className).toContain("font-medium");
+
     const risk = screen.getByText("suspension or ban");
-    expect(risk.className).toContain("text-red-700");
-    expect(risk.className).toContain("dark:text-red-300");
+    expect(risk.className).toContain("font-medium");
+    // The one colour in the sentence, and it is the semantic token.
+    expect(risk.className).toContain("text-[var(--color-danger)]");
+
+    // Nothing in the rendered callout may pin a Tailwind palette hue.
+    const html = document.body.innerHTML;
+    expect(html).not.toMatch(
+      /\b(?:bg|text|border)-(?:amber|red|sky|emerald|violet|rose|indigo)-\d{2,3}\b/,
+    );
   });
 });

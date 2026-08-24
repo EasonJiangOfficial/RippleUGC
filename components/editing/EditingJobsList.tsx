@@ -1,0 +1,514 @@
+"use client";
+
+/**
+ * THE editing jobs list. ONE component, TWO surfaces:
+ *
+ *   viewer="CREATOR"  → /editing, the creator looking at jobs they sent out
+ *   viewer="EDITOR"   → /editor/jobs, the editor looking at jobs assigned to them
+ *
+ * There is deliberately no second copy of this file. Every rule about whose
+ * turn it is, what the badge says and how the row is ordered lives in the pure
+ * `lib/editing/jobs-list.ts`; this file only draws it.
+ *
+ * ═══ HOUSE STYLE, NOT THE MOCK'S ═══════════════════════════════════════════
+ * The owner's reference was a light, rounded, purple-and-pastel mock. What was
+ * taken from it is the INFORMATION DESIGN: the chips, the "needs you first"
+ * default order, the plain-time overdue line, the progress bar, the state tint.
+ * What was NOT taken is its visual language. Every colour here is a theme
+ * token, borders are hairlines rather than drop shadows, the blue is spent on
+ * nothing (there is no filled blue element on this list at all, so the ONE
+ * accent stays with whatever action the host page owns), weights stop at
+ * medium, and the radii are the repo's four (badge 4 / control 8 / card 12 /
+ * pill 9999) with no arbitrary escape.
+ *
+ * ⚠️ Tailwind is 3.4 here, where `bg-[var(--x)]/NN` compiles to ZERO CSS in
+ * silence. Every translucent fill below is an explicit `color-mix(...)`.
+ */
+import { useMemo, useState } from "react";
+import Link from "next/link";
+import { ChevronRight, Clock } from "lucide-react";
+import { ReadOnlyPostDetail } from "@/components/posts/ReadOnlyPostDetail";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/shadcn/avatar";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import {
+  DEFAULT_JOB_SORT,
+  JOB_FILTERS,
+  JOB_FILTER_LABEL,
+  JOB_SORTS,
+  JOB_SORT_LABEL,
+  JOB_STEP_NAMES,
+  JOB_STEP_TOTAL,
+  PAUSED_BADGE_LABEL,
+  countNeedsViewer,
+  jobBadge,
+  jobProgress,
+  jobStepLabel,
+  jobTint,
+  liveStateLine,
+  matchesFilter,
+  needsViewer,
+  showJobProgress,
+  sortJobs,
+  submittedLabel,
+  type EditingJobRow,
+  type JobFilter,
+  type JobSort,
+  type JobTint,
+  type JobViewer,
+} from "@/lib/editing/jobs-list";
+
+export interface EditingJobsListProps {
+  readonly viewer: JobViewer;
+  readonly rows: readonly EditingJobRow[];
+  readonly loading?: boolean;
+  readonly error?: string | null;
+  readonly onRetry?: () => void;
+  /** Empty-state copy. Each surface knows its own reason for being empty. */
+  readonly emptyTitle: string;
+  readonly emptyBody: string;
+  /**
+   * Whatever this surface lets the viewer DO to a row, drawn under it. The
+   * creator passes accept / send / pull-back; the editor passes nothing today.
+   * A slot, so neither surface grows an action the other one has to ignore.
+   */
+  readonly renderRowActions?: (row: EditingJobRow) => React.ReactNode;
+  /**
+   * Where `ReadOnlyPostDetail` fetches the hand-off files from, per post id.
+   * The creator passes `/api/posts/{id}/edit-assets`, the editor
+   * `/api/editor/posts/{id}/edit-assets`; each endpoint re-checks the caller and
+   * is the authority. Omitted, the detail opens without the file trays.
+   */
+  readonly assetsEndpoint?: (postId: string) => string;
+}
+
+/** The tint tokens. Semantic key in, token out, so the pure module stays pure. */
+const TINT: Record<JobTint, { row: string; rail: string }> = {
+  review: {
+    row: "bg-[color-mix(in_srgb,var(--color-success)_7%,var(--surface))]",
+    rail: "bg-[var(--color-success)]",
+  },
+  active: {
+    row: "bg-[color-mix(in_srgb,var(--color-warning)_7%,var(--surface))]",
+    rail: "bg-[var(--color-warning)]",
+  },
+  none: { row: "bg-[var(--surface)]", rail: "" },
+};
+
+const CHIP_BASE = [
+  "min-h-11 rounded-md px-2.5 text-control font-medium sm:min-h-8",
+  "transition-colors duration-state ease-state",
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]",
+  "focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
+].join(" ");
+
+function initialsOf(name: string | null): string {
+  const base = (name ?? "").trim();
+  if (!base) return "?";
+  const parts = base.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return base.slice(0, 2).toUpperCase();
+}
+
+/**
+ * THE STEPPER. Four segments, one per step of the round trip, filled up to
+ * where this job has got to.
+ *
+ * ⚠️ IT PRINTS NO NUMBER. It used to say "{n}/4 done" beside a rail, and the
+ * owner asked what that meant (2026-08-24). It meant the badge, restated as a
+ * fraction — and a fraction one line under "0 clips · 0 refs" reads as a count
+ * of the videos in the job, which is exactly what this is not. Segments read as
+ * steps; the four names ride in the accessible label, not in the row.
+ *
+ * Not `components/shadcn/progress.tsx`: that one paints its indicator
+ * `bg-primary`, and a filled blue rail on every row of a long list is the accent
+ * spend spec §6 forbids.
+ */
+function JobStepper({ state }: { state: EditingJobRow["state"] }) {
+  const done = jobProgress(state);
+  return (
+    <div
+      role="progressbar"
+      aria-valuemin={0}
+      aria-valuemax={JOB_STEP_TOTAL}
+      aria-valuenow={done}
+      aria-label={`${jobStepLabel(state)}. Steps: ${JOB_STEP_NAMES.join(", ")}.`}
+      title={`${jobStepLabel(state)}`}
+      data-testid="job-progress"
+      data-step={done}
+      className="flex items-center gap-1"
+    >
+      {JOB_STEP_NAMES.map((name, i) => (
+        <span
+          key={name}
+          aria-hidden="true"
+          className={[
+            "h-1.5 w-5 rounded-full transition-colors duration-state ease-state",
+            i < done ? "bg-[var(--text-muted)]" : "bg-[var(--surface-hover)]",
+          ].join(" ")}
+        />
+      ))}
+    </div>
+  );
+}
+
+function Chip({
+  on,
+  label,
+  count,
+  onClick,
+  testId,
+}: {
+  on: boolean;
+  label: string;
+  count?: number;
+  onClick: () => void;
+  testId: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={on}
+      data-testid={testId}
+      onClick={onClick}
+      className={[
+        CHIP_BASE,
+        on
+          ? "bg-[var(--surface-secondary)] text-themed shadow-[inset_0_0_0_1px_var(--glass-border)]"
+          : "text-themed-muted hover:text-themed",
+      ].join(" ")}
+    >
+      {label}
+      {count === undefined ? null : (
+        <span className="text-mono-data ml-1.5 text-themed-dim">{count}</span>
+      )}
+    </button>
+  );
+}
+
+function JobRow({
+  row,
+  viewer,
+  now,
+  actions,
+  onOpen,
+}: {
+  row: EditingJobRow;
+  viewer: JobViewer;
+  now: number;
+  actions?: React.ReactNode;
+  /** Absent when the route could not project a detail for this row. */
+  onOpen?: () => void;
+}) {
+  const badge = jobBadge(row.state, viewer);
+  const live = liveStateLine(row, viewer, now);
+  const tint = TINT[jobTint(row, viewer, now)];
+  const sent = submittedLabel(row.submittedAt);
+  const mine = needsViewer(row.state, viewer);
+
+  return (
+    <li
+      data-testid="editing-job-row"
+      data-post-id={row.id}
+      data-state={row.state}
+      data-needs-viewer={mine ? "true" : "false"}
+      className={[
+        "relative overflow-hidden rounded-xl",
+        "border border-themed",
+        tint.row,
+      ].join(" ")}
+    >
+      {/* The rail is the FORM half of the state encoding. The badge is the
+          words half. Neither the tint nor the rail ever says it alone. */}
+      {tint.rail ? (
+        <span
+          aria-hidden="true"
+          className={`absolute inset-y-0 left-0 w-[2px] ${tint.rail}`}
+        />
+      ) : null}
+
+      <div className="flex items-start gap-3 p-3 pl-3.5">
+        <Avatar className="mt-0.5 h-8 w-8">
+          {row.counterpartImage ? (
+            <AvatarImage src={row.counterpartImage} alt="" />
+          ) : null}
+          <AvatarFallback>{initialsOf(row.counterpartName)}</AvatarFallback>
+        </Avatar>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="truncate text-body-sm font-medium text-themed">
+              {row.counterpartName ??
+                (viewer === "CREATOR" ? "No campaign" : "Unknown client")}
+            </span>
+            <span
+              data-testid="job-badge"
+              className={`font-mono text-[11px] uppercase tracking-wide ${badge.tone}`}
+            >
+              {badge.label}
+            </span>
+            {row.paused ? (
+              <span
+                data-testid="job-paused-badge"
+                className="inline-flex items-center gap-1 rounded-sm border border-themed px-1.5 py-px font-mono text-[10px] uppercase tracking-wide text-themed-muted"
+              >
+                <Clock className="h-2.5 w-2.5" aria-hidden="true" />
+                {PAUSED_BADGE_LABEL}
+              </span>
+            ) : null}
+          </div>
+
+          <p className="mt-0.5 truncate text-caption text-themed-muted">
+            {row.headline}
+          </p>
+
+          <div className="text-mono-data mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-themed-dim">
+            {/* ⚠️ NOT PRINTED WHEN THERE IS NOTHING TO COUNT. These are
+                `PostEditAsset` rows, and the whole legacy hand-off (the flow
+                that wrote the finished cut straight to `videoId`, see
+                resolveEditingState) never created any — so "0 clips · 0 refs"
+                was true and still told the reader only that this row predates
+                the multi-file hand-off. Silence says that better. */}
+            {row.clipCount + row.refCount > 0 ? (
+              <span data-testid="job-asset-counts">
+                {row.clipCount} clip{row.clipCount === 1 ? "" : "s"} ·{" "}
+                {row.refCount} ref{row.refCount === 1 ? "" : "s"}
+              </span>
+            ) : null}
+            {sent ? (
+              <span className="rounded-sm border border-themed px-1.5 py-px">
+                {sent}
+              </span>
+            ) : null}
+          </div>
+
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            {showJobProgress(row.state) ? <JobStepper state={row.state} /> : null}
+            {live ? (
+              <span
+                data-testid="job-live-state"
+                className={[
+                  "text-mono-data",
+                  live.overdue
+                    ? "text-[var(--color-danger)]"
+                    : "text-themed-muted",
+                ].join(" ")}
+              >
+                {live.text}
+              </span>
+            ) : null}
+          </div>
+
+          {actions ? <div className="relative z-10 mt-2">{actions}</div> : null}
+        </div>
+
+        <Link
+          href={row.href}
+          data-testid="job-open"
+          aria-label={`Open ${row.headline}`}
+          className="relative z-10 mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+        >
+          <ChevronRight className="h-4 w-4" aria-hidden="true" />
+        </Link>
+      </div>
+
+      {/* THE CARD IS THE CLICK TARGET. Owner, 2026-08-24: *"I should be able to
+          click on the cards"*. A stretched button rather than wrapping the row
+          in one, because the row already contains a link and (on the editor's
+          side) real buttons, and a button may not nest interactive children.
+          Those two ride at z-10; this sits under them and over the text, which
+          is not interactive, so nothing it covers loses a behaviour. */}
+      {onOpen ? (
+        <button
+          type="button"
+          onClick={onOpen}
+          data-testid="job-open-detail"
+          className="absolute inset-0 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ring)]"
+        >
+          <span className="sr-only">{`Show details for ${row.headline}`}</span>
+        </button>
+      ) : null}
+    </li>
+  );
+}
+
+export function EditingJobsList({
+  viewer,
+  rows,
+  loading = false,
+  error = null,
+  onRetry,
+  emptyTitle,
+  emptyBody,
+  renderRowActions,
+  assetsEndpoint,
+}: EditingJobsListProps) {
+  const [filter, setFilter] = useState<JobFilter>("ALL");
+  const [sort, setSort] = useState<JobSort>(DEFAULT_JOB_SORT);
+  /**
+   * The row whose detail is open. Held as an ID and looked up on render so a
+   * reload cannot leave a stale copy of the post on screen.
+   */
+  const [openId, setOpenId] = useState<string | null>(null);
+
+  // One timestamp per render pass, shared by the sort, the tint and every
+  // line. Reading Date.now() per row let a row sort into a band its own
+  // sentence disagreed with when the render straddled a deadline.
+  const now = Date.now();
+
+  const counts = useMemo(() => {
+    const out = {} as Record<JobFilter, number>;
+    for (const key of JOB_FILTERS) {
+      out[key] = rows.filter((r) => matchesFilter(r, key, viewer)).length;
+    }
+    return out;
+  }, [rows, viewer]);
+
+  const visible = useMemo(
+    () =>
+      sortJobs(
+        rows.filter((r) => matchesFilter(r, filter, viewer)),
+        sort,
+        viewer,
+        now,
+      ),
+    // `now` is intentionally out of the deps: it changes every render and would
+    // make this memo do nothing. The ordering only has to be right at paint.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rows, filter, sort, viewer],
+  );
+
+  const yours = countNeedsViewer(rows, viewer);
+
+  if (error) {
+    return (
+      <div
+        data-testid="editing-jobs-error"
+        className="rounded-xl border border-themed bg-[color-mix(in_srgb,var(--color-danger)_6%,var(--surface))] p-5 text-center"
+      >
+        <p className="text-body-sm font-medium text-[var(--color-danger)]">
+          We could not load your editing jobs.
+        </p>
+        <p className="mt-1 text-caption text-themed-muted">{error}</p>
+        {onRetry ? (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="mt-3 min-h-11 rounded-md border border-themed px-3 text-control font-medium text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] sm:min-h-8"
+          >
+            Try again
+          </button>
+        ) : null}
+      </div>
+    );
+  }
+
+  if (loading) {
+    return (
+      <div
+        data-testid="editing-jobs-loading"
+        className="flex min-h-[30vh] flex-col items-center justify-center gap-3 rounded-xl border border-themed bg-[var(--surface)]"
+      >
+        <RippleLoader size={28} hideLabel />
+        <p className="text-caption text-themed-muted">Loading your jobs</p>
+      </div>
+    );
+  }
+
+  if (rows.length === 0) {
+    return (
+      <div
+        data-testid="editing-jobs-empty"
+        className="rounded-xl border border-themed bg-[var(--surface)] p-8 text-center"
+      >
+        <p className="text-body-sm font-medium text-themed">{emptyTitle}</p>
+        <p className="mx-auto mt-1.5 max-w-prose text-caption leading-relaxed text-themed-muted">
+          {emptyBody}
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div data-testid="editing-jobs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div
+          role="tablist"
+          aria-label="Filter editing jobs"
+          data-testid="editing-jobs-filters"
+          className="inline-flex flex-wrap rounded-md border border-themed bg-[var(--surface)] p-0.5"
+        >
+          {JOB_FILTERS.map((key) => (
+            <Chip
+              key={key}
+              on={key === filter}
+              label={JOB_FILTER_LABEL[key]}
+              count={counts[key]}
+              onClick={() => setFilter(key)}
+              testId={`editing-jobs-filter-${key}`}
+            />
+          ))}
+        </div>
+
+        <label className="flex items-center gap-2 text-caption text-themed-muted">
+          <span>Sort</span>
+          <select
+            data-testid="editing-jobs-sort"
+            value={sort}
+            onChange={(e) => setSort(e.target.value as JobSort)}
+            className="min-h-11 rounded-md border border-themed bg-[var(--surface)] px-2 text-control font-medium text-themed transition-colors duration-state ease-state focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] sm:min-h-8"
+          >
+            {JOB_SORTS.map((key) => (
+              <option key={key} value={key}>
+                {JOB_SORT_LABEL[key]}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      <p
+        data-testid="editing-jobs-summary"
+        className="mt-2 text-caption text-themed-muted"
+      >
+        {yours === 0
+          ? "Nothing is waiting on you right now."
+          : `${yours} of ${rows.length} ${rows.length === 1 ? "job" : "jobs"} ${yours === 1 ? "is" : "are"} waiting on you.`}
+      </p>
+
+      {visible.length === 0 ? (
+        <p
+          data-testid="editing-jobs-filter-empty"
+          className="mt-4 rounded-xl border border-themed bg-[var(--surface)] p-6 text-center text-caption text-themed-muted"
+        >
+          Nothing under {JOB_FILTER_LABEL[filter].toLowerCase()}.
+        </p>
+      ) : (
+        <ul className="mt-3 space-y-2">
+          {visible.map((row) => (
+            <JobRow
+              key={row.id}
+              row={row}
+              viewer={viewer}
+              now={now}
+              actions={renderRowActions?.(row)}
+              onOpen={row.detail ? () => setOpenId(row.id) : undefined}
+            />
+          ))}
+        </ul>
+      )}
+
+      {/* NOT A NEW VIEWER. `ReadOnlyPostDetail` already renders the caption, the
+          script, the creator's video, the REFERENCE VIDEO and the clip and
+          delivery trays, money-free and with no write path, which is the whole
+          list the owner asked for. It is mounted here rather than per row so
+          only one copy of it exists at a time. */}
+      <ReadOnlyPostDetail
+        post={rows.find((r) => r.id === openId)?.detail ?? null}
+        open={openId !== null}
+        onClose={() => setOpenId(null)}
+        assetsEndpoint={assetsEndpoint}
+      />
+    </div>
+  );
+}

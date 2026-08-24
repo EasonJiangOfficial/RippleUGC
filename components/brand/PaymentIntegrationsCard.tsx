@@ -33,9 +33,9 @@ import {
   useMemo,
   useRef,
   useState,
-  type RefObject,
 } from "react";
 import { motion } from "framer-motion";
+import { useFocusTrap } from "@/lib/use-focus-trap";
 import {
   ArrowRightLeft,
   CheckCircle2,
@@ -365,8 +365,8 @@ export function PaymentIntegrationsCard({
   if (isLoading || escrowEnabled === null) {
     return (
       <GlassCard>
-        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Link2 className="h-5 w-5 text-violet-500 dark:text-violet-400" />
+        <div className="flex items-start gap-2.5 mb-6 pb-4 border-b border-themed">
+          <Link2 className="h-5 w-5 text-themed-muted" />
           <h2 className="text-base font-semibold text-themed">
             Payment Integrations
           </h2>
@@ -390,8 +390,8 @@ export function PaymentIntegrationsCard({
   if (!gateOn) {
     return (
       <GlassCard>
-        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Link2 className="h-5 w-5 text-violet-500 dark:text-violet-400" />
+        <div className="flex items-start gap-2.5 mb-6 pb-4 border-b border-themed">
+          <Link2 className="h-5 w-5 text-themed-muted" />
           <h2 className="text-base font-semibold text-themed">
             Payment Integrations
           </h2>
@@ -411,8 +411,8 @@ export function PaymentIntegrationsCard({
   return (
     <>
       <GlassCard>
-        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Link2 className="h-5 w-5 text-violet-500 dark:text-violet-400" />
+        <div className="flex items-start gap-2.5 mb-6 pb-4 border-b border-themed">
+          <Link2 className="h-5 w-5 text-themed-muted" />
           <h2 className="text-base font-semibold text-themed">
             Payment Integrations
           </h2>
@@ -434,8 +434,8 @@ export function PaymentIntegrationsCard({
                 : "PayPal REST API (client credentials)"
             }
             Icon={CreditCard}
-            iconClass="text-blue-500 dark:text-blue-400"
-            iconBg="bg-blue-500/10"
+            iconClass="text-[var(--color-primary)]"
+            iconBg="bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)]"
             status={integrations!.paypal}
             onConnect={
               PAYPAL_OAUTH_ENABLED
@@ -600,7 +600,7 @@ function ProviderRow({
             </div>
             <p
               className={`text-xs mt-0.5 truncate ${
-                hasError ? "text-red-500 dark:text-red-400" : "text-themed-dim"
+                hasError ? "text-[var(--color-danger)]" : "text-themed-dim"
               }`}
             >
               {subLabel}
@@ -646,13 +646,13 @@ function ProviderRow({
       </div>
 
       {isConnected && needsOAuthFinish && (
-        <div className="flex items-start gap-3 rounded-md border border-amber-500/40 bg-amber-500/10 p-3">
-          <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5 text-amber-500" />
+        <div className="flex items-start gap-3 rounded-md border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] p-3">
+          <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5 text-[var(--color-warning)]" />
           <div className="flex-1 min-w-0">
-            <p className="text-xs font-medium text-amber-700 dark:text-amber-300">
+            <p className="text-xs font-medium text-[var(--color-warning)]">
               Complete PayPal onboarding to enable payouts
             </p>
-            <p className="text-[11px] text-amber-700/80 dark:text-amber-300/80 mt-0.5">
+            <p className="text-[11px] text-[var(--color-warning)] mt-0.5">
               PayPal has not yet confirmed all required permissions. Finish
               setup to start sending payouts.
             </p>
@@ -732,7 +732,7 @@ function WiseProviderRow({ status, onConnect, onDisconnect }: WiseProviderRowPro
     >
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-500 dark:text-emerald-400 shrink-0">
+          <div className="shrink-0 rounded-md border border-themed bg-[var(--surface-hover)] p-2 text-themed-muted">
             <ArrowRightLeft className="h-5 w-5" />
           </div>
           <div className="min-w-0">
@@ -756,7 +756,7 @@ function WiseProviderRow({ status, onConnect, onDisconnect }: WiseProviderRowPro
             ) : (
               <p
                 className={`text-xs mt-0.5 truncate ${
-                  hasError ? "text-red-500 dark:text-red-400" : "text-themed-dim"
+                  hasError ? "text-[var(--color-danger)]" : "text-themed-dim"
                 }`}
               >
                 {hasError
@@ -780,7 +780,7 @@ function WiseProviderRow({ status, onConnect, onDisconnect }: WiseProviderRowPro
             </Button>
           ) : (
             <Button
-              variant="primary"
+              variant="secondary"
               size="sm"
               className="h-8 px-3 text-xs"
               onClick={onConnect}
@@ -832,7 +832,7 @@ function StripeProviderRow({ available, source, onManage }: StripeProviderRowPro
         className="flex items-center justify-between gap-4 p-4 rounded-lg surface-card"
       >
         <div className="flex items-center gap-3 min-w-0">
-          <div className="p-2 rounded-lg bg-indigo-500/10 text-indigo-500 dark:text-indigo-400 shrink-0">
+          <div className="shrink-0 rounded-md border border-themed bg-[var(--surface-hover)] p-2 text-themed-muted">
             <Landmark className="h-5 w-5" />
           </div>
           <div className="min-w-0">
@@ -859,7 +859,7 @@ function StripeProviderRow({ available, source, onManage }: StripeProviderRowPro
         className="flex items-center justify-between gap-4 p-4 rounded-lg surface-card"
       >
         <div className="flex items-center gap-3 min-w-0">
-          <div className="p-2 rounded-lg bg-indigo-500/10 text-indigo-500 dark:text-indigo-400 shrink-0">
+          <div className="shrink-0 rounded-md border border-themed bg-[var(--surface-hover)] p-2 text-themed-muted">
             <Landmark className="h-5 w-5" />
           </div>
           <div className="min-w-0">
@@ -897,7 +897,7 @@ function StripeProviderRow({ available, source, onManage }: StripeProviderRowPro
       className="flex items-center justify-between gap-4 p-4 rounded-lg surface-card"
     >
       <div className="flex items-center gap-3 min-w-0">
-        <div className="p-2 rounded-lg bg-indigo-500/10 text-indigo-500 dark:text-indigo-400 shrink-0">
+        <div className="shrink-0 rounded-md border border-themed bg-[var(--surface-hover)] p-2 text-themed-muted">
           <Landmark className="h-5 w-5" />
         </div>
         <div className="min-w-0">
@@ -953,60 +953,6 @@ function useSingleFlightSubmit(submit: () => Promise<void>) {
   }, [submit]);
 
   return { isSubmitting, run };
-}
-
-// ─── Focus trap ─────────────────────────────────────────────────────────────
-
-const FOCUSABLE_SELECTOR =
-  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
-/**
- * Keeps Tab / Shift+Tab focus cycling within `containerRef` while `active`.
- * Escape-to-close is already handled globally by the shared `Modal`
- * component — this only adds the trap + initial-focus half of the standard
- * dialog contract (spec 4.2 "focus trap + Escape closes").
- */
-function useFocusTrap(containerRef: RefObject<HTMLElement | null>, active: boolean) {
-  useEffect(() => {
-    if (!active) return;
-    const container = containerRef.current;
-    if (!container) return;
-
-    const getFocusable = () =>
-      Array.from(
-        container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
-      );
-
-    // Move initial focus into the dialog body — prefer the first form
-    // control (what a brand actually needs to interact with first) over a
-    // leading inline link (e.g. the "Wise Settings" doc link in the intro
-    // copy), falling back to the first focusable element of any kind.
-    const initial = getFocusable();
-    const firstControl = initial.find((el) =>
-      ["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(el.tagName),
-    );
-    (firstControl ?? initial[0])?.focus();
-
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key !== "Tab") return;
-      const items = getFocusable();
-      if (items.length === 0) return;
-      const first = items[0];
-      const last = items[items.length - 1];
-      if (e.shiftKey) {
-        if (document.activeElement === first || !container!.contains(document.activeElement)) {
-          e.preventDefault();
-          last.focus();
-        }
-      } else if (document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    }
-
-    container.addEventListener("keydown", handleKeyDown);
-    return () => container.removeEventListener("keydown", handleKeyDown);
-  }, [containerRef, active]);
 }
 
 // ─── PayPal Modal ───────────────────────────────────────────────────────────
@@ -1082,7 +1028,7 @@ function PayPalConnectModal({
             href="https://developer.paypal.com/dashboard/applications"
             target="_blank"
             rel="noopener noreferrer"
-            className="text-blue-500 hover:text-blue-400 inline-flex items-center gap-1"
+            className="text-[var(--color-primary)] hover:text-[var(--color-primary)] inline-flex items-center gap-1"
           >
             PayPal Developer Dashboard
             <ExternalLink className="h-3 w-3" />
@@ -1248,7 +1194,7 @@ function WiseConnectModal({
                 href="https://wise.com/settings/public-keys"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-blue-500 hover:text-blue-400 inline-flex items-center gap-1"
+                className="text-[var(--color-primary)] hover:text-[var(--color-primary)] inline-flex items-center gap-1"
               >
                 Wise Settings
                 <ExternalLink className="h-3 w-3" />
@@ -1375,7 +1321,7 @@ function LiveModeToggle({ live, setLive }: LiveModeToggleProps) {
       >
         <span className="flex items-center gap-2 text-sm text-themed">
           {live ? (
-            <ShieldAlert className="h-4 w-4 text-amber-500" />
+            <ShieldAlert className="h-4 w-4 text-[var(--color-warning)]" />
           ) : (
             <Loader2 className="h-4 w-4 text-themed-dim" />
           )}

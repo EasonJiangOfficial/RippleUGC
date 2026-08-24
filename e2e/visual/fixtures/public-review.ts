@@ -48,6 +48,34 @@ const BASE = {
   thumbnailUrl: HARNESS_POSTER,
   submittedFeedback: null,
   expiresAt: "2026-08-02T12:00:00.000Z",
+  // The four fields the page gained on 2026-08-23. They are what the owner
+  // asked for ("captions should show up, hashtags, etc" / "if there's a
+  // reference video attached then it should show up with the stats"), so a
+  // harness that omitted them would be capturing the old page.
+  hashtags: ["#ad", "#skincare", "#glowup", "#morningroutine"],
+  platforms: ["INSTAGRAM"],
+  scheduledAt: "2026-08-01T09:30:00.000Z",
+  // Null in BASE because null is the NORMAL case: 1 of 925 tokened posts has a
+  // reference. The `pending-reference` state below overrides it.
+  reference: null,
+} as const;
+
+/**
+ * A reference video with live stats. Third-party public post, exactly what the
+ * wire carries: a snapshot title/permalink/platform plus the metrics looked up
+ * off the source row.
+ */
+const REFERENCE = {
+  title: "I emailed every millionaire in the world",
+  thumbnailUrl: HARNESS_POSTER,
+  postUrl: "https://www.instagram.com/reel/DcPfoArAYQ4/",
+  platform: "INSTAGRAM",
+  creatorHandle: "steveknowsfr",
+  hook: "I emailed every single millionaire in the world and asked them each for one dollar.",
+  postedAt: "2026-07-24T00:39:25.000Z",
+  viewCount: 15012,
+  likeCount: 416,
+  commentCount: 7,
 } as const;
 
 function view(
@@ -79,6 +107,42 @@ export const HARNESS_REVIEW_STATES: Record<
   pending: {
     label: "Awaiting a decision — optional feedback + Approve / Deny",
     response: { state: "OK", review: view("PENDING") },
+  },
+  // The owner's actual ask, and the state the redesign was judged on: the
+  // decision surface WITH the evidence the creator worked from attached.
+  "pending-reference": {
+    label: "Awaiting a decision — reference video + live stats attached",
+    response: { state: "OK", review: view("PENDING", { reference: REFERENCE }) },
+  },
+  // A real production shape: 6% of tokened posts publish with an EMPTY
+  // description, so the hashtags are the entire caption.
+  "pending-no-caption": {
+    label: "Awaiting a decision — no caption, hashtags only",
+    response: { state: "OK", review: view("PENDING", { caption: "   " }) },
+  },
+  // The composition has to survive a caption that runs long — the display ramp
+  // must not push the evidence off the page.
+  "pending-long-caption": {
+    label: "Awaiting a decision — very long caption",
+    response: {
+      state: "OK",
+      review: view("PENDING", {
+        caption:
+          "Okay so I have been using this serum every single morning for three straight weeks now and I genuinely did not expect to be filming this video, because I have tried what feels like every single product in this category and none of them did anything at all. " +
+          "The texture is the part nobody talks about: it sinks in immediately, there is no film left behind, and it sits under sunscreen without pilling, which is the single thing that made me abandon the last four serums I bought. " +
+          "Week one I noticed nothing. Week two the texture around my jaw settled down. Week three is when people started asking me what I had changed, and that is the only endorsement I actually trust. " +
+          "Full ingredient list and the discount code are in my bio, and I will keep filming this every month so you can see whether it holds up.",
+      }),
+    },
+  },
+  // Approve is WITHHELD, with the reason beside the disabled button: nobody
+  // should sign off on a video they could not watch.
+  "pending-no-video": {
+    label: "Awaiting a decision — the video will not play, Approve withheld",
+    response: {
+      state: "OK",
+      review: view("PENDING", { videoUrl: null, thumbnailUrl: null }),
+    },
   },
   approved: {
     label: "Approved (decision recorded, not yet live)",
@@ -142,6 +206,14 @@ export const HARNESS_REVIEW_STATES: Record<
   "already-published": {
     label: "Already live — no decision to make",
     response: { state: "OK", review: view("ALREADY_PUBLISHED") },
+  },
+  // 2026-08-19: the reviewer's view while the FINAL CUT does not exist yet —
+  // the post is out at an editor, or a delivered cut has not been accepted.
+  // Captured next to `revoked` on purpose: those two used to be the SAME screen
+  // ("this link has been turned off"), which was simply false here.
+  "not-ready": {
+    label: "No finished cut yet — out at an editor (never shows raw clips)",
+    response: { state: "NOT_READY" },
   },
   revoked: { label: "Revoked link", response: { state: "REVOKED" } },
   expired: { label: "Expired link", response: { state: "EXPIRED" } },

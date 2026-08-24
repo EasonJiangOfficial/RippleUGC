@@ -54,7 +54,12 @@ export async function GET(_req: NextRequest) {
       createdAt: true,
       // brandId feeds the org-root filter below (dual-account F1). Not exposed.
       brandId: true,
+      // LIVE accounts only. A cross-provider reconnect soft-retires the
+      // superseded row but now KEEPS its `campaignId` (the pay cycle needs the
+      // link — see lib/accounts/retire-superseded.ts), so `campaignId` alone no
+      // longer implies "live". Without this the creator sees one handle twice.
       connectedAccounts: {
+        where: { disconnectedAt: null },
         select: { id: true, platform: true, username: true },
       },
       _count: { select: { scheduledPosts: true } },

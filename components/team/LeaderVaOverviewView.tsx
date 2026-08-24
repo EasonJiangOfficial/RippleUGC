@@ -30,12 +30,21 @@ export interface LeaderVaOverviewViewProps {
   overviewEndpoint: string;
   pageBase: "/brand/team/va" | "/community/team/va";
   teamHref: "/brand/team" | "/community/team";
+  /**
+   * True on the unified Team page's VAs tab, which already names the subject.
+   * Drops ONLY the breadcrumb + <h1> + subtitle: the breadcrumb's "Team" crumb
+   * would link to the page it is already on, and the <h1> would be the second
+   * one on that page. Period tabs, tiles and the person grid are unaffected.
+   * Defaults to false so standalone callers are unchanged.
+   */
+  hideHeader?: boolean;
 }
 
 export function LeaderVaOverviewView({
   overviewEndpoint,
   pageBase,
   teamHref,
+  hideHeader = false,
 }: LeaderVaOverviewViewProps) {
   const [period, setPeriod] = useState<WorkspacePeriod>("30d");
   const [vas, setVas] = useState<VaRow[] | null>(null);
@@ -87,7 +96,7 @@ export function LeaderVaOverviewView({
         label: "Today completion",
         value: totals.todayRate,
         icon: Percent,
-        colorClass: "text-emerald-500",
+        colorClass: "text-[var(--color-success)]",
       },
     ],
     [totals],
@@ -101,7 +110,6 @@ export function LeaderVaOverviewView({
         email: v.email,
         image: v.image,
         href: `${pageBase}/${v.userId}`,
-        accentColor: "#f59e0b",
         stats: [
           {
             label: "warmups done",
@@ -132,20 +140,27 @@ export function LeaderVaOverviewView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p className="text-xs text-[var(--glass-text-muted)]">
-            <Link href={teamHref} className="hover:underline">
-              Team
-            </Link>
-            {" / "}
-            <span className="text-themed">VA overview</span>
-          </p>
-          <h1 className="mt-1 text-2xl font-bold text-themed">VA overview</h1>
-          <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
-            Warmup throughput and assigned creators for every VA.
-          </p>
-        </div>
+      <div
+        className="flex flex-wrap items-center justify-between gap-4"
+      >
+        {hideHeader && (
+          <h2 className="text-caption text-themed">VA activity</h2>
+        )}
+        {!hideHeader && (
+          <div>
+            <p className="text-xs text-[var(--glass-text-muted)]">
+              <Link href={teamHref} className="hover:underline">
+                Team
+              </Link>
+              {" / "}
+              <span className="text-themed">VA overview</span>
+            </p>
+            <h1 className="mt-1 text-heading-3 text-themed">VA overview</h1>
+            <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
+              Warmup throughput and assigned creators for every VA.
+            </p>
+          </div>
+        )}
         <WorkspacePeriodTabs value={period} onChange={setPeriod} />
       </div>
 
@@ -160,7 +175,7 @@ export function LeaderVaOverviewView({
           people={people}
           emptyIcon={<Users className="h-8 w-8 text-[var(--glass-text-dim)]" />}
           emptyTitle="No VAs yet"
-          emptyDescription="Invite VAs on the Team page and assign creators to them."
+          emptyDescription="Invite VAs on the Roster tab, then assign creators to them below."
         />
       )}
     </div>

@@ -234,9 +234,16 @@ const mockPrisma = vi.hoisted(() => {
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
 const mockRecordAlert = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
-}));
+// resolveAlert is the raise's counterpart (#1419 follow-up: the HELD alerts
+// never auto-cleared). Spied, not stubbed away, so the success-path tests can
+// assert the EXACT fingerprint tuple it closes.
+const mockResolveAlert = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
+    resolveAlert: (...args: unknown[]) => mockResolveAlert(...args),
+  }),
+);
 
 // LEGACY (non-Connect, non-Wise-ready) route throughout — the escrow gate
 // fires BEFORE rail resolution, so the specific downstream rail is
@@ -313,6 +320,11 @@ beforeEach(() => {
   mockPrisma.payCycleFunding.findUnique.mockResolvedValue(null);
   mockPrisma.creatorPayoutInfo.findMany.mockResolvedValue([]);
   mockPrisma.connectedPayoutAccount.findMany.mockResolvedValue([]);
+  // The call site is `await resolveAlert({...}).catch(...)`, so the spy has to
+  // return a PROMISE — a bare vi.fn() returns undefined and the `.catch` blows
+  // up inside production code. Re-armed every test because the rejecting-path
+  // test below consumes a mockRejectedValueOnce.
+  mockResolveAlert.mockResolvedValue(1);
 });
 
 describe("closePayCycle — escrow OFF (default): zero behavior change", () => {
@@ -449,7 +461,9 @@ describe("closePayCycle — escrow ON, insufficient/absent/frozen: HELD, zero mo
 
     expect(mockRecordAlert).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
-        severity: "WARN",
+        // ERROR, not WARN: a HELD cycle is stuck money with no self-healing
+        // path, and WARN alerts are excluded from the health digest email.
+        severity: "ERROR",
         code: "ESCROW_CYCLE_HELD",
         entityType: "payCycle",
         entityId: "pc-escrow-1",
@@ -475,6 +489,7 @@ describe("closePayCycle — escrow ON, insufficient/absent/frozen: HELD, zero mo
     expect(mockPrisma.__escrowAccounts[0].availableCents).toBe(3000); // untouched
     expect(mockRecordAlert).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
+        severity: "ERROR",
         code: "ESCROW_CYCLE_HELD",
         context: expect.objectContaining({
           owedCents: 10_000,
@@ -841,5 +856,92 @@ describe("cancelHeldPayCycle — round 2, M13/M20/L3", () => {
       PayCycleNotHeldError,
     );
     expect(mockPrisma.payCycle.update).not.toHaveBeenCalled();
+  });
+});
+
+// ─── ESCROW_CYCLE_HELD auto-resolve (#1419 follow-up) ────────────────────────
+//
+// The raise is pinned above. Without a matching resolve the row stays OPEN
+// forever, so a brand that topped up and retried successfully kept getting the
+// same CRITICAL every 6 hours until an owner cleared it by hand.
+//
+// resolveAlert's OWN primitives (entity scoping, cross-entity isolation, the
+// idempotent no-op, never throwing) are covered in
+// lib/alerts/__tests__/resolve.test.ts. What is pinned HERE is the CALL SITE:
+// which evidence clears the row, and which fingerprint it clears.
+describe("closePayCycle — resolving ESCROW_CYCLE_HELD once the hold is over", () => {
+  beforeEach(() => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+      escrowEnabled: true,
+    });
+  });
+
+  it("a funded close resolves EXACTLY this cycle's fingerprint, once", async () => {
+    seedAccount({ availableCents: 10_000 });
+    setupClose([{ creatorId: "creator-1", totalPay: dec("42.50") }]);
+
+    await closePayCycle("pc-escrow-1");
+
+    // The entityId is the whole point. A global source:code resolve would
+    // silently clear a DIFFERENT brand's still-stuck cycle, so assert the
+    // exact four-key tuple rather than objectContaining — the fingerprint is
+    // sha256(source:code:entityType:entityId) and every part of it matters.
+    expect(mockResolveAlert).toHaveBeenCalledExactlyOnceWith({
+      source: "escrow/cycle-close",
+      code: "ESCROW_CYCLE_HELD",
+      entityType: "payCycle",
+      entityId: "pc-escrow-1",
+    });
+  });
+
+  it("a close on a DIFFERENT cycle id resolves that id, never the first one", async () => {
+    seedAccount({ availableCents: 10_000 });
+    mockPrisma.payCycle.update.mockResolvedValue({ id: "pc-escrow-2", entries: [] });
+    setupClose([{ creatorId: "creator-1", totalPay: dec("42.50") }], {
+      id: "pc-escrow-2",
+    });
+
+    await closePayCycle("pc-escrow-2");
+
+    expect(mockResolveAlert).toHaveBeenCalledExactlyOnceWith({
+      source: "escrow/cycle-close",
+      code: "ESCROW_CYCLE_HELD",
+      entityType: "payCycle",
+      entityId: "pc-escrow-2",
+    });
+  });
+
+  it("a HELD close does NOT resolve — the money is still stuck", async () => {
+    // No account seeded at all: NO_ACCOUNT hold, which is exactly the state the
+    // alert describes. Clearing it here would report stuck money as cleared.
+    setupClose([{ creatorId: "creator-1", totalPay: dec("100.00") }]);
+
+    await closePayCycle("pc-escrow-1");
+
+    expect(
+      mockPrisma.payCycle.update.mock.calls.some(
+        (c: any[]) => c[0].data?.status === "HELD",
+      ),
+    ).toBe(true);
+    expect(mockResolveAlert).not.toHaveBeenCalled();
+  });
+
+  it("a resolveAlert that REJECTS never fails a close that already moved money", async () => {
+    seedAccount({ availableCents: 10_000 });
+    setupClose([{ creatorId: "creator-1", totalPay: dec("42.50") }]);
+    mockResolveAlert.mockRejectedValueOnce(new Error("db down"));
+
+    const result = await closePayCycle("pc-escrow-1");
+
+    expect(mockResolveAlert).toHaveBeenCalledTimes(1);
+    // The reservation and the CLOSED flip both stand.
+    expect(result.dispatchPending).toBe(false);
+    expect(
+      mockPrisma.payCycle.update.mock.calls.some(
+        (c: any[]) => c[0].data?.status === "CLOSED",
+      ),
+    ).toBe(true);
+    expect(mockPrisma.__escrowReservations).toHaveLength(1);
   });
 });

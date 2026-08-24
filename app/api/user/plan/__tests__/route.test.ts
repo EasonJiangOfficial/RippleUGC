@@ -45,9 +45,11 @@ vi.mock("@/lib/plan", async () => {
   };
 });
 
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
+  }),
+);
 
 // ── Import under test (after mocks) ────────────────────────────────────────
 import { GET } from "@/app/api/user/plan/route";
@@ -92,9 +94,6 @@ describe("GET /api/user/plan · impersonation full-access grant (BUG 1)", () => 
     expect(body.isMax).toBe(true);
     expect(body.plan).toBe("MAX");
     expect(body.impersonating).toBe(true);
-    // A leader viewing-as is never an Ultra creator (uses the REAL
-    // impersonationViewPlanStatus per this file's mock setup above).
-    expect(body.isUltra).toBe(false);
   });
 
   it("does NOT sync Stripe or read a real plan while impersonating", async () => {
@@ -161,45 +160,6 @@ describe("GET /api/user/plan · normal (non-impersonating) path", () => {
     expect(body.isPro).toBe(false);
     expect(body.isMax).toBe(false);
   });
-
-  // ── isUltra wiring (API contract) — this is the field the create-page
-  // Drive READY-folder toggle (`setIsUltra(data?.isUltra ?? false)`,
-  // app/posts/create/page.tsx) reads. getPlanStatus derives the real value
-  // (covered in lib/__tests__/plan-effective-status-edge-cases.test.ts); this
-  // asserts the ROUTE actually serializes that field through to the JSON body
-  // instead of dropping it, for both the true and false cases.
-  it("passes through isUltra: true for an ULTRA user", async () => {
-    mockGetPlanStatus.mockResolvedValue({
-      plan: "ULTRA",
-      isPro: true,
-      isMax: true,
-      isUltra: true,
-      trial: { isTrialing: false },
-    });
-
-    const res = await GET(req());
-    const body = await res.json();
-
-    expect(body.isUltra).toBe(true);
-  });
-
-  it.each(["FREE", "PRO", "MAX"] as const)(
-    "passes through isUltra: false for a %s user",
-    async (plan) => {
-      mockGetPlanStatus.mockResolvedValue({
-        plan,
-        isPro: plan !== "FREE",
-        isMax: plan === "MAX",
-        isUltra: false,
-        trial: { isTrialing: false },
-      });
-
-      const res = await GET(req());
-      const body = await res.json();
-
-      expect(body.isUltra).toBe(false);
-    },
-  );
 
   it("records an alert (but still 200s) when the Stripe sync fails", async () => {
     mockSyncPlanFromStripe.mockResolvedValue({ success: false, error: "stripe down" });

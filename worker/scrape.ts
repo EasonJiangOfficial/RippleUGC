@@ -26,7 +26,7 @@ import {
   attachWorkerEventAlerts,
 } from "@/lib/alerts/wrappers";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
-import { recordAlert } from "@/lib/alerts/record";
+import { recordAlert, resolveAlertClass } from "@/lib/alerts/record";
 import {
   assessYtDlpPinStaleness,
   YT_DLP_PIN_STALE_AFTER_DAYS,
@@ -52,13 +52,16 @@ import {
 // below now only guards against the binary going missing/corrupted
 // (ephemeral filesystem, disk pressure); it always reinstalls the SAME
 // pinned version, never "whatever's newest".
-// STALENESS GUARD (2026-07-21): re-verified against GitHub — 2026.07.04 is
-// STILL the latest stable release (published 2026-07-04), so there is nothing
-// newer to bump to. Because the pin can now silently age past the next
+// STALENESS GUARD (2026-08-21): bumped to 2026.08.19 (published 2026-08-19,
+// the latest stable release) after the pin aged to 48 days and the alert
+// below fired in production as designed. MAINTENANCE ONLY — 2026.07.04 was
+// NOT the cause of the TikTok transcription outage fixed the same day; that
+// binary downloads the reported failing URL fine (see lib/transcription.ts's
+// downloadTikTokViaRapidApi for the real cause). Because the pin can silently age past the next
 // TikTok/IG web-API change, warnIfYtDlpPinStale() below flags the pin (WARN
 // log + deduped ops alert) once it is older than YT_DLP_PIN_STALE_AFTER_DAYS —
 // pure offline date math (release tags are dates), no network call on boot.
-const YT_DLP_VERSION = "2026.07.04"; // latest stable as of 2026-07-21 — https://github.com/yt-dlp/yt-dlp/releases/tag/2026.07.04
+const YT_DLP_VERSION = "2026.08.19"; // pinned yt-dlp release — latest stable, checked 2026-08-21: https://github.com/yt-dlp/yt-dlp/releases/tag/2026.08.19
 const YT_DLP_URL = `https://github.com/yt-dlp/yt-dlp/releases/download/${YT_DLP_VERSION}/yt-dlp`;
 
 /** Resolve the yt-dlp binary path (PATH first, then the /tmp fallback). */
@@ -132,6 +135,19 @@ function ensurePinnedYtDlp(): void {
  */
 function warnIfYtDlpPinStale(): void {
   const staleness = assessYtDlpPinStaleness(YT_DLP_VERSION, new Date());
+  // Close the class in BOTH branches. The alert fingerprints on the pinned
+  // version, so bumping the pin orphans the previous version's row: no call
+  // site can ever name that fingerprint again, because the code only knows the
+  // CURRENT pin. `YT_DLP_PIN_STALE` sat open on pin 2026.07.04 long after the
+  // pin moved to 2026.08.19 for exactly that reason. `resolveAlertClass` with
+  // `exceptEntityId` retires every superseded pin's row while leaving the
+  // current pin's row alone; when the current pin is fresh, nothing is
+  // excepted and the whole class closes.
+  void resolveAlertClass({
+    source: ALERT_SOURCES.SCRAPE_CREATOR,
+    code: ALERT_CODES.YT_DLP_PIN_STALE,
+    exceptEntityId: staleness.stale ? YT_DLP_VERSION : null,
+  });
   if (!staleness.stale) return;
   const ageLabel =
     staleness.ageDays === null ? "unparseable" : `${staleness.ageDays} days old`;

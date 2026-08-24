@@ -48,8 +48,27 @@ const DIRECT_ACCOUNTS = [
   { username: "handle-null", profilePictureUrl: "n.jpg", platformUserId: "ig-N", accessToken: "ENC-N", campaignId: null },
 ];
 
-function isPfmWhere(args: { where?: { provider?: unknown } }): boolean {
-  return args?.where?.provider === "POST_FOR_ME";
+/**
+ * Which of the route's two connectedAccount queries this call is.
+ *
+ * The route no longer names a single provider. It filters on the shared
+ * aggregator table (lib/providers/placeholder-token.ts): `{ in: [...] }` for
+ * the "do they have any aggregator IG account" count, `{ notIn: [...] }` for
+ * the direct-IG candidates. Discriminating on `{ in: ... }` keeps this mock
+ * honest for a third aggregator, where `=== "POST_FOR_ME"` silently routed the
+ * OUTSTAND-inclusive query down the direct-account branch.
+ *
+ * The assertions below are unchanged — this only tells the two calls apart.
+ */
+function isPfmWhere(args: {
+  where?: { provider?: { in?: readonly string[] } | unknown };
+}): boolean {
+  const provider = args?.where?.provider;
+  return (
+    typeof provider === "object" &&
+    provider !== null &&
+    Array.isArray((provider as { in?: unknown }).in)
+  );
 }
 
 function viewingAs(scopeOrgId: string) {

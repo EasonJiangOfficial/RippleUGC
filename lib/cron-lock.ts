@@ -125,6 +125,50 @@ function getLockClient(): IORedis {
 const KEY_PREFIX = "lock:cron:";
 
 /**
+ * Separate namespace from KEY_PREFIX. A "do not attempt again before X"
+ * deadline is NOT a lock: it outlives the tick that set it, nobody holds it,
+ * and releasing it would be wrong. Sharing the `lock:cron:` prefix would let
+ * withCronLock's release script delete a deadline, so they are deliberately
+ * different keyspaces under the same logical `name`.
+ */
+const DEADLINE_KEY_PREFIX = "deadline:cron:";
+
+/**
+ * Read a previously-persisted deadline (epoch ms) for `name`. Returns 0 when
+ * unset or expired (Redis has already dropped the key via its own TTL) — 0
+ * reads as "no deadline" to every caller, since `Date.now()` is always > 0.
+ *
+ * Fails OPEN (returns 0) on a Redis error: `withCronLock` already fails CLOSED
+ * on a broken Redis (the tick never runs `fn` at all), so this only matters
+ * for a transient GET-specific hiccup — worst case the caller retries a little
+ * early, which is the pre-existing behaviour, not a new regression.
+ */
+export async function getRetryDeadline(name: string): Promise<number> {
+  try {
+    const v = await getLockClient().get(`${DEADLINE_KEY_PREFIX}${name}`);
+    return v ? Number(v) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Persist that `name` must not be attempted again until `untilMs` (epoch ms).
+ * Stored with its own Redis TTL so a stale deadline can never outlive its
+ * purpose. Errors are swallowed — a failed write just means the next tick
+ * retries a little early, same as before this existed.
+ */
+export async function setRetryDeadline(name: string, untilMs: number): Promise<void> {
+  const ttlSec = Math.max(1, Math.ceil((untilMs - Date.now()) / 1000));
+  try {
+    await getLockClient().set(`${DEADLINE_KEY_PREFIX}${name}`, String(untilMs), "EX", ttlSec);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "unknown";
+    console.warn(`[cron-lock] setRetryDeadline("${name}") failed: ${msg}`);
+  }
+}
+
+/**
  * "held by another replica — skipping" is EXPECTED, by-design noise with 3
  * full-worker replicas (every replica's node-cron fires the same tick; only
  * the lock winner runs `fn`) — measured at 1,610 of 3,006 worker log lines

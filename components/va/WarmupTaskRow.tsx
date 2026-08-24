@@ -22,6 +22,7 @@
 import { useCallback, useState } from "react";
 import { Check, Hand } from "lucide-react";
 import { InstagramIcon, TikTokIcon } from "@/components/ui/PlatformIcon";
+import { formatHandle } from "@/lib/platform-display";
 
 // ─── Shared warmup-task DTO (mirrors the VA warmup API routes) ───────────────
 
@@ -135,7 +136,7 @@ export function WarmupTaskRow({
       <div className="flex items-center gap-2">
         <PlatformGlyph platform={task.account.platform} />
         <span className="truncate text-sm text-themed">
-          @{task.account.username}
+          {formatHandle(task.account.username)}
         </span>
         {typeof task.account.followersCount === "number" && (
           <span className="text-xs text-[var(--glass-text-dim)]">
@@ -166,7 +167,7 @@ export function WarmupTaskRow({
             type="button"
             disabled={busy}
             onClick={() => act(`/api/va/warmup/${task.id}/claim`)}
-            className="flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition-opacity hover:opacity-90 disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition-opacity hover:bg-[var(--color-primary-hover)] disabled:opacity-50"
           >
             <Hand className="h-3.5 w-3.5" />
             Claim

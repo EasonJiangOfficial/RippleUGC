@@ -4,9 +4,8 @@
  * - /tools is retired: it must ONLY redirect to the Auto Poster's ACCOUNTS
  *   MODAL (`ACCOUNTS_SURFACE_PATH`). Accounts management is no longer a tab
  *   either — the Auto Poster redesign (D5/D6) made it a modal.
- * - /dashboard/portfolio (formerly reachable via the Tools hub) is temporarily
- *   disabled: it must redirect to /posts/create. The feature's code is
- *   commented out pending re-enable, NOT deleted — its worker/API keep running.
+ * - /dashboard/portfolio is the creator's shareable-portfolio editor (no
+ *   longer a disabled redirect to /posts/create).
  * - The standalone /accounts route must NOT exist. This assertion is INVERTED
  *   from what it used to assert, deliberately: it used to guard that the page
  *   stayed a real route because it was the OAuth-callback target. That target
@@ -14,7 +13,7 @@
  *   guard now protects the opposite invariant — re-adding an `/accounts` route
  *   would silently give the app two accounts surfaces that can drift apart.
  */
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
@@ -34,11 +33,13 @@ describe("retired Tools routes redirect into the Auto Poster", () => {
     expect(redirectDigest(() => ToolsPage())).toContain(ACCOUNTS_SURFACE_PATH);
   });
 
-  it("/dashboard/portfolio (disabled feature) redirects to /posts/create", async () => {
-    const { default: MyPortfolioPage } = await import(
-      "@/app/dashboard/portfolio/page"
+  it("/dashboard/portfolio is the portfolio editor, not a redirect to /posts/create", async () => {
+    const src = readFileSync(
+      join(__dirname, "..", "..", "dashboard", "portfolio", "page.tsx"),
+      "utf8",
     );
-    expect(redirectDigest(() => MyPortfolioPage())).toContain("/posts/create");
+    expect(src).toContain("ProfileEditor");
+    expect(src).not.toContain('redirect("/posts/create")');
   });
 
   it("the standalone /accounts route is GONE (its surface is a modal now)", () => {

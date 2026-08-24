@@ -82,33 +82,18 @@ import {
   type AutoPopularityInputs,
 } from "@/lib/inspiration/popular-view-threshold";
 import { feedDisplayNameFill } from "@/lib/inspiration/creator-display-name";
+import { formatHandle } from "@/lib/platform-display";
 
 /**
  * SHARED eligibility predicate — the single source of truth for "is this
  * PublicCreator's campaign link to a campaign worth keeping fresh?"
  *
- * INTENTIONALLY PLAN-AGNOSTIC — this is NOT a mirror of
- * lib/ultra/script-drop.ts's own campaign filter, and that's deliberate, not
- * an oversight. script-drop additionally requires `dailyVideos > 0` AND the
- * campaign owner on `ULTRA_MANAGED_PLAN` (lib/ultra/managed.ts) — but as of
- * this PR there are ZERO campaigns owned by an ULTRA-plan user in prod (the
- * Ultra tier is pre-launch), so a predicate that also required those two
- * fields would select ZERO of the 242 campaign-linked creators and make this
- * PR a no-op. Today, campaign-linked PublicCreator rows serve BRAND-tier
- * campaign inspiration surfaces (any plan), not script-drop.
- *
- * So this predicate only cuts the UNAMBIGUOUS waste: a creator linked ONLY
- * to a soft-archived or master (template, not a real running campaign)
- * campaign. A soft-archive keeps its CampaignRefreshLink rows alive (only a
- * hard delete cascades them away), so without this filter a creator whose
- * only link is to an archived/master campaign gets daily-scraped for
- * nothing. Every creator serving an ACTIVE campaign — of ANY plan — is kept.
- * This also means the predicate will automatically start covering Ultra
- * campaigns' own inspiration sources the moment Ultra campaigns exist and
- * pick up CampaignRefreshLink rows, with no further code change needed here.
- * Revisit narrowing further (e.g. re-adding the dailyVideos/plan filter, or
- * scoping to script-drop specifically) once Ultra campaigns actually carry
- * inspiration links in prod.
+ * INTENTIONALLY PLAN-AGNOSTIC. This predicate only cuts the UNAMBIGUOUS
+ * waste: a creator linked ONLY to a soft-archived or master (template, not a
+ * real running campaign) campaign. A soft-archive keeps its CampaignRefreshLink
+ * rows alive (only a hard delete cascades them away), so without this filter a
+ * creator whose only link is to an archived/master campaign gets daily-scraped
+ * for nothing. Every creator serving an ACTIVE campaign — of ANY plan — is kept.
  *
  * BOTH the daily-sync selection where-shape (below) and syncCreator's own
  * guard reference THIS SAME object (never a re-typed literal), so they
@@ -245,10 +230,10 @@ async function scrapeInstagramForSync(
   if (!process.env.RAPIDAPI_KEY) {
     console.warn(
       "[popular-creator-sync] bail=no-rapidapi-key — RAPIDAPI_KEY not set; " +
-        `cannot scrape @${username} (no fallback strategy remains)`,
+        `cannot scrape ${formatHandle(username)} (no fallback strategy remains)`,
     );
     throw new Error(
-      `Could not scrape @${username}. RapidAPI: skipped (no RAPIDAPI_KEY configured)`,
+      `Could not scrape ${formatHandle(username)}. RapidAPI: skipped (no RAPIDAPI_KEY configured)`,
     );
   }
 
@@ -264,7 +249,7 @@ async function scrapeInstagramForSync(
     "bulk",
   );
   if (!hasResults(scraped)) {
-    throw new Error(`Could not scrape @${username}. RapidAPI: returned 0 videos`);
+    throw new Error(`Could not scrape ${formatHandle(username)}. RapidAPI: returned 0 videos`);
   }
 
   return scraped;
@@ -577,7 +562,7 @@ export async function syncCreator(
   // keeps the CampaignRefreshLink row alive; only a hard delete cascades it
   // away). This predicate is deliberately PLAN-AGNOSTIC — see
   // ELIGIBLE_CAMPAIGN_LINK_WHERE's doc comment for why it does NOT also
-  // require an Ultra-plan owner or dailyVideos > 0. A creator that is
+  // require a specific plan or dailyVideos > 0. A creator that is
   // NEITHER popular nor actively-linked is still skipped — this guard
   // exists to keep arbitrary/no-longer-relevant PublicCreator rows (e.g.
   // one-off lookups from an old feature, or a creator whose only campaign

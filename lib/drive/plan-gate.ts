@@ -9,9 +9,8 @@
  * (worker/index.ts `processDriveWatchFolder`) NEVER re-checks the owner's plan,
  * so a folder provisioned during a trial keeps auto-importing posts FOREVER
  * after the trial (or paid plan) lapses to FREE. There is no demote-on-lapse
- * analog for the regular tiers (ULTRA has `demoteUltraDriveFolders`; PRO/MAX
- * trials have nothing), and a FREE user never hits a reconcile path that would
- * stop it.
+ * analog for the regular tiers, and a FREE user never hits a reconcile path
+ * that would stop it.
  *
  * THE GATE
  * ────────
@@ -31,11 +30,6 @@
  * resolves to `owner-missing` → skip. This helper is PURE (no DB access), so a
  * transient DB error while LOADING the owner still propagates from the caller's
  * query exactly as today — it never becomes a silent skip here.
- *
- * ULTRA is untouched: `effectivePlan` passes ULTRA (and ADMIN) through as-is
- * (operator-granted, never trial-downgraded), so an Ultra creator always
- * resolves to an allowed tier here. The separate ULTRA→non-ULTRA raw-footage
- * remediation (`demoteUltraDriveFolders`) is complementary and unaffected.
  */
 import { driveWatchFolderLabel } from "@/lib/drive/va-working-hours";
 import {
@@ -57,6 +51,16 @@ export interface DriveWatchPlanOwner {
   trialEndsAt: Date | null;
   stripeSubscriptionId: string | null;
   trialDecisionMade: boolean;
+  /**
+   * The trial's post budget — the SAME two fields `EFFECTIVE_PLAN_SELECT`
+   * carries. ⚠️ NOT OPTIONAL DECORATION: since the owner ruling (2026-08-15) a
+   * trial ends on five POSTED videos and `trialEndsAt` is only a marker, so a
+   * shape that omits these resolves EVERY spent trial back to MAX — which is
+   * exactly the "keeps auto-importing forever after the plan lapses" defect
+   * this module exists to close.
+   */
+  creatorTrialGrantedAt?: Date | null;
+  scheduledPosts?: readonly { createdAt: Date }[] | null;
 }
 
 /** Why the poller paused auto-import for a folder on the OWNER-PLAN check. */

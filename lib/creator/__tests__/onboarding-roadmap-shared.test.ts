@@ -24,7 +24,6 @@ describe("requiresDriveForPlan", () => {
     ["FREE", true, true],
     ["PRO", false, true],
     ["MAX", false, true],
-    ["ULTRA", false, true],
     ["ADMIN", false, true],
   ] as const)("plan=%s trialing=%s → %s", (plan, trialing, expected) => {
     expect(requiresDriveForPlan(plan, trialing)).toBe(expected);
@@ -362,7 +361,7 @@ describe("navLockReason", () => {
   // route to NAV_RULES without a matching case here is a real gap, not a
   // false negative: this table IS the doc for "what should this say".
   it.each([
-    [ACCOUNTS_SURFACE_PATH, "Set up your campaign"],
+    [ACCOUNTS_SURFACE_PATH, "Set up your UGC deal"],
     ["/finances", "Connect your accounts"],
     ["/inspiration", "Open your planner"],
     ["/tools", "Open your planner"],
@@ -419,7 +418,7 @@ describe("navLockReason", () => {
     const steps: CreatorOnboardingStep[] = [
       {
         id: "campaign",
-        title: "Set up your campaign",
+        title: "Set up your UGC deal",
         description: "d",
         href: "/campaigns",
         completed: false,

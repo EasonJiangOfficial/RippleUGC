@@ -1,16 +1,22 @@
 /**
  * Tests for the portfolio-payment branch of POST /api/stripe/webhook.
  *
- * Covers the LIVE_TRIAL → PAID flip via `checkout.session.completed` for
- * `mode: "payment"` + `metadata.kind = "portfolio"`. Verifies:
+ * The $50 portfolio charge was removed on 2026-08-20 — no route creates a
+ * portfolio Checkout session any more. This branch survives for exactly one
+ * cohort: a creator who was ALREADY on Stripe's hosted checkout page when that
+ * deploy landed and completed the payment afterwards. `isPortfolioFreeForEmail`
+ * now answers true for everyone, so every such payment is REFUNDED and the
+ * portfolio is granted free instead.
  *
- *   - Happy path: paid session → markPaid called with the session/payment_intent
+ * Verifies:
+ *   - An in-flight payment is refunded, granted free, and never markPaid-ed
+ *   - `paidAt` is never written on the grant (markPortfolioPaidFree only)
+ *   - The refunded PaymentIntent is stamped so the follow-on `charge.refunded`
+ *     event recognises OUR refund and does not raise a false reversal alert
  *   - Missing metadata.portfolioId → no-op (do not touch other checkouts)
- *   - Unpaid session (payment_status !== "paid") → no flip
- *   - Session-id mismatch with stored stripeCheckoutSessionId → ignored
- *   - Wrong kind (e.g. subscription Pro flow) → routed to subscription, not portfolio
- *   - Already-PAID idempotency: markPaid returns { updated: false } → no enqueue
- *   - Restore-after-takedown: markPaid wasTakenDown=true → enqueues redeploy
+ *   - Unpaid session (payment_status !== "paid") → no flip, no refund
+ *   - A superseded stored session id still does not drop a real payment
+ *   - Wrong kind (e.g. subscription Pro flow) → routed to subscription
  *   - Signature verification still rejects (preserved)
  *
  * Side-effect modules are mocked so we never touch the real DB, Stripe, or Bull.
@@ -21,7 +27,7 @@ import { NextRequest } from "next/server";
 // ── Mock stripe ────────────────────────────────────────────────────────────
 const mockConstructEvent = vi.fn();
 const mockSubRetrieve = vi.fn();
-const mockPlanForPriceId = vi.fn((..._args: unknown[]) => "PRO" as string | null);
+const mockRefundCreate = vi.fn();
 vi.mock("@/lib/stripe", () => ({
   isWarmupPriceId: () => false,
   planForPriceId: (...args: unknown[]) => mockPlanForPriceId(...args),
@@ -32,11 +38,16 @@ vi.mock("@/lib/stripe", () => ({
     subscriptions: {
       retrieve: (...args: unknown[]) => mockSubRetrieve(...args),
     },
+    refunds: {
+      create: (...args: unknown[]) => mockRefundCreate(...args),
+    },
   },
 }));
+const mockPlanForPriceId = vi.fn((..._args: unknown[]) => "PRO" as string | null);
 
 // ── Mock prisma ────────────────────────────────────────────────────────────
 const portfolioFindUniqueMock = vi.fn();
+const portfolioUpdateMock = vi.fn();
 const portfolioJobCreateMock = vi.fn();
 const portfolioJobUpdateMock = vi.fn();
 const userFindFirstMock = vi.fn();
@@ -50,15 +61,16 @@ const stripeEventUpsertMock = vi.fn(async (..._a: unknown[]) => ({
 const stripeEventUpdateMock = vi.fn(async (..._a: unknown[]) => ({}));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    portfolio: { findUnique: (a: unknown) => portfolioFindUniqueMock(a) },
+    portfolio: {
+      findUnique: (a: unknown) => portfolioFindUniqueMock(a),
+      update: (a: unknown) => portfolioUpdateMock(a),
+    },
     portfolioJob: {
       create: (a: unknown) => portfolioJobCreateMock(a),
       update: (a: unknown) => portfolioJobUpdateMock(a),
     },
     user: {
       findFirst: (a: unknown) => userFindFirstMock(a),
-      // activatePro resolves the customer via findMany — needed by the
-      // subscription-checkout branch exercised below.
       findMany: (a: unknown) => userFindManyMock(a),
       update: (a: unknown) => userUpdateMock(a),
       updateMany: (a: unknown) => userUpdateManyMock(a),
@@ -72,9 +84,11 @@ vi.mock("@/lib/prisma", () => ({
 
 // ── Mock downstream side-effects ───────────────────────────────────────────
 const markPaidMock = vi.fn();
+const markPortfolioPaidFreeMock = vi.fn();
 const enqueuePortfolioJobMock = vi.fn();
 vi.mock("@/lib/portfolio/lifecycle", () => ({
   markPaid: (args: unknown) => markPaidMock(args),
+  markPortfolioPaidFree: (id: string) => markPortfolioPaidFreeMock(id),
 }));
 vi.mock("@/lib/campaign-archive", () => ({
   restoreCampaignsOnUpgrade: vi.fn(async () => {}),
@@ -97,13 +111,15 @@ function makeReq(body: string, sig: string | null): NextRequest {
   });
 }
 
-function makePortfolioSession(overrides: Partial<{
-  id: string;
-  payment_status: string;
-  payment_intent: string | null;
-  metadata: Record<string, string> | null;
-  mode: string;
-}> = {}) {
+function makePortfolioSession(
+  overrides: Partial<{
+    id: string;
+    payment_status: string;
+    payment_intent: string | null;
+    metadata: Record<string, string> | null;
+    mode: string;
+  }> = {},
+) {
   return {
     id: overrides.id ?? "cs_pf_1",
     mode: overrides.mode ?? "payment",
@@ -122,15 +138,13 @@ describe("POST /api/stripe/webhook — portfolio payment branch", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     process.env.STRIPE_WEBHOOK_SECRET = "whsec_test";
-    // Re-establish default mock implementations cleared by clearAllMocks.
     mockPlanForPriceId.mockReturnValue("PRO");
     stripeEventUpsertMock.mockResolvedValue({ id: "ledger_1", succeeded: false });
     stripeEventUpdateMock.mockResolvedValue({});
-    // The portfolio-payment branch now consults plan entitlement
-    // (isPortfolioFreeForEmail → prisma.user.findMany). Default to "no matching
-    // user" so the owner is NOT entitled and the normal markPaid path runs;
-    // entitlement-specific cases override this.
     userFindManyMock.mockResolvedValue([]);
+    mockRefundCreate.mockResolvedValue({ id: "re_1" });
+    portfolioUpdateMock.mockResolvedValue({});
+    markPortfolioPaidFreeMock.mockResolvedValue(undefined);
   });
 
   it("preserves signature verification (no signature → 400)", async () => {
@@ -139,7 +153,7 @@ describe("POST /api/stripe/webhook — portfolio payment branch", () => {
     expect(markPaidMock).not.toHaveBeenCalled();
   });
 
-  it("happy path: paid portfolio session flips LIVE_TRIAL → PAID via markPaid", async () => {
+  it("refunds an in-flight payment and grants the portfolio free instead of markPaid", async () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_pf_1",
       type: "checkout.session.completed",
@@ -148,20 +162,50 @@ describe("POST /api/stripe/webhook — portfolio payment branch", () => {
     portfolioFindUniqueMock.mockResolvedValue({
       id: "pf_123",
       stripeCheckoutSessionId: "cs_pf_1",
+      email: "ava@example.com",
     });
-    markPaidMock.mockResolvedValue({ updated: true, wasTakenDown: false });
 
     const res = await POST(makeReq("{}", "sig"));
 
     expect(res.status).toBe(200);
-    expect(markPaidMock).toHaveBeenCalledWith({
-      portfolioId: "pf_123",
-      stripeCheckoutSessionId: "cs_pf_1",
-      stripePaymentIntentId: "pi_pf_1",
+    // The creator keeps their money.
+    expect(mockRefundCreate).toHaveBeenCalledWith({ payment_intent: "pi_pf_1" });
+    // And keeps the portfolio, permanently, with paidAt left null.
+    expect(markPortfolioPaidFreeMock).toHaveBeenCalledWith("pf_123");
+    expect(markPaidMock).not.toHaveBeenCalled();
+    // The refunded PI is stamped so the follow-on charge.refunded event can
+    // match this row and recognise the refund as intentional.
+    expect(portfolioUpdateMock).toHaveBeenCalledWith({
+      where: { id: "pf_123" },
+      data: { stripePaymentIntentId: "pi_pf_1" },
     });
-    // No redeploy when the portfolio was still LIVE_TRIAL.
-    expect(portfolioJobCreateMock).not.toHaveBeenCalled();
-    expect(enqueuePortfolioJobMock).not.toHaveBeenCalled();
+    // Nothing in the grant path writes paidAt.
+    for (const call of portfolioUpdateMock.mock.calls) {
+      expect(
+        (call[0] as { data: Record<string, unknown> }).data,
+      ).not.toHaveProperty("paidAt");
+    }
+  });
+
+  it("still grants the portfolio when the refund itself fails", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_pf_1b",
+      type: "checkout.session.completed",
+      data: { object: makePortfolioSession() },
+    });
+    portfolioFindUniqueMock.mockResolvedValue({
+      id: "pf_123",
+      stripeCheckoutSessionId: "cs_pf_1",
+      email: "ava@example.com",
+    });
+    mockRefundCreate.mockRejectedValue(new Error("stripe down"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await POST(makeReq("{}", "sig"));
+
+    expect(res.status).toBe(200);
+    expect(markPortfolioPaidFreeMock).toHaveBeenCalledWith("pf_123");
+    expect(markPaidMock).not.toHaveBeenCalled();
   });
 
   it("ignores a checkout session with missing metadata.portfolioId (no-op)", async () => {
@@ -169,36 +213,35 @@ describe("POST /api/stripe/webhook — portfolio payment branch", () => {
       id: "evt_pf_2",
       type: "checkout.session.completed",
       data: {
-        object: makePortfolioSession({
-          metadata: { kind: "portfolio" }, // no portfolioId
-        }),
+        object: makePortfolioSession({ metadata: { kind: "portfolio" } }),
       },
     });
 
     const res = await POST(makeReq("{}", "sig"));
     expect(res.status).toBe(200);
     expect(markPaidMock).not.toHaveBeenCalled();
+    expect(mockRefundCreate).not.toHaveBeenCalled();
   });
 
-  it("does NOT flip when the session payment_status is not 'paid' (async PMs)", async () => {
+  it("does NOT flip or refund when the session payment_status is not 'paid'", async () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_pf_3",
       type: "checkout.session.completed",
-      data: {
-        object: makePortfolioSession({ payment_status: "unpaid" }),
-      },
+      data: { object: makePortfolioSession({ payment_status: "unpaid" }) },
     });
 
     const res = await POST(makeReq("{}", "sig"));
     expect(res.status).toBe(200);
     expect(markPaidMock).not.toHaveBeenCalled();
+    expect(markPortfolioPaidFreeMock).not.toHaveBeenCalled();
+    expect(mockRefundCreate).not.toHaveBeenCalled();
   });
 
-  it("HONORS a paid session whose id was superseded by a later stored stripeCheckoutSessionId (no lost $50)", async () => {
+  it("does not drop a paid session whose id was superseded by a later stored one", async () => {
     // Scenario: user opened a second Checkout (stored id = cs_pf_second), then
     // actually PAID the FIRST one (cs_pf_first). The signature-verified event +
-    // metadata.portfolioId binding must still flip the portfolio to PAID — the
-    // stale stored id must NOT cause us to drop a real payment.
+    // metadata.portfolioId binding must still be acted on — the stale stored id
+    // must NOT cause us to drop a real payment and leave the creator charged.
     mockConstructEvent.mockReturnValue({
       id: "evt_pf_4",
       type: "checkout.session.completed",
@@ -206,20 +249,17 @@ describe("POST /api/stripe/webhook — portfolio payment branch", () => {
     });
     portfolioFindUniqueMock.mockResolvedValue({
       id: "pf_123",
-      stripeCheckoutSessionId: "cs_pf_second", // later session overwrote the stored id
+      stripeCheckoutSessionId: "cs_pf_second",
+      email: "ava@example.com",
     });
-    markPaidMock.mockResolvedValue({ updated: true, wasTakenDown: false });
 
     const res = await POST(makeReq("{}", "sig"));
     expect(res.status).toBe(200);
-    expect(markPaidMock).toHaveBeenCalledWith({
-      portfolioId: "pf_123",
-      stripeCheckoutSessionId: "cs_pf_first",
-      stripePaymentIntentId: "pi_pf_1",
-    });
+    expect(mockRefundCreate).toHaveBeenCalledWith({ payment_intent: "pi_pf_1" });
+    expect(markPortfolioPaidFreeMock).toHaveBeenCalledWith("pf_123");
   });
 
-  it("does not double-fire restore enqueue when markPaid says updated=false (already PAID)", async () => {
+  it("does not enqueue a redeploy from the payment branch (the grant path owns restores)", async () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_pf_5",
       type: "checkout.session.completed",
@@ -228,44 +268,13 @@ describe("POST /api/stripe/webhook — portfolio payment branch", () => {
     portfolioFindUniqueMock.mockResolvedValue({
       id: "pf_123",
       stripeCheckoutSessionId: "cs_pf_1",
+      email: "ava@example.com",
     });
-    markPaidMock.mockResolvedValue({ updated: false, wasTakenDown: false });
 
     const res = await POST(makeReq("{}", "sig"));
     expect(res.status).toBe(200);
     expect(portfolioJobCreateMock).not.toHaveBeenCalled();
     expect(enqueuePortfolioJobMock).not.toHaveBeenCalled();
-  });
-
-  it("enqueues a REGENERATION redeploy when paying restores a TAKEN_DOWN portfolio", async () => {
-    mockConstructEvent.mockReturnValue({
-      id: "evt_pf_6",
-      type: "checkout.session.completed",
-      data: { object: makePortfolioSession() },
-    });
-    portfolioFindUniqueMock.mockResolvedValue({
-      id: "pf_123",
-      stripeCheckoutSessionId: "cs_pf_1",
-    });
-    markPaidMock.mockResolvedValue({ updated: true, wasTakenDown: true });
-    portfolioJobCreateMock.mockResolvedValue({ id: "job_1" });
-    enqueuePortfolioJobMock.mockResolvedValue("bull_1");
-    portfolioJobUpdateMock.mockResolvedValue({});
-
-    const res = await POST(makeReq("{}", "sig"));
-
-    expect(res.status).toBe(200);
-    expect(portfolioJobCreateMock).toHaveBeenCalledTimes(1);
-    const jobCreateArgs = portfolioJobCreateMock.mock.calls[0][0] as {
-      data: { portfolioId: string; type: string; status: string };
-    };
-    expect(jobCreateArgs.data.portfolioId).toBe("pf_123");
-    expect(jobCreateArgs.data.type).toBe("REGENERATION");
-    expect(enqueuePortfolioJobMock).toHaveBeenCalledWith({
-      portfolioId: "pf_123",
-      jobId: "job_1",
-      type: "REGENERATION",
-    });
   });
 
   it("does not call markPaid for a subscription checkout (Pro flow, different kind)", async () => {

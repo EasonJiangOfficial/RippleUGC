@@ -65,7 +65,6 @@ import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
 import { acquireCreatorLifecycleLock } from "@/lib/creator-lifecycle-lock";
 import { RemoveCreatorConflictError } from "@/lib/remove-creator-errors";
-import { cleanupCreatorPoolTasks } from "@/lib/editor/pool-org-cleanup";
 import { transferOrCancelVaWarmup } from "@/lib/va/warmup-transfer";
 import { notifyApplicationDecision } from "@/lib/community/opportunities/notifications";
 import {
@@ -226,8 +225,7 @@ export async function removeCreatorFromOrg(
     //     EditTasks claimable by this org's editors and their per-post/daily
     //     warmup tasks stamped with a VA who no longer manages them.
     //
-    //     BOTH teardowns are ORG-SCOPED. The pool cleanup keys on `brandId: orgId`
-    //     (NOT `{ not: … }`). The warmup teardown MUST be scoped too: a creator's
+    //     The warmup teardown MUST be ORG-SCOPED: a creator's
     //     VA link is 1:1, but that does NOT make their warmup single-brand — a
     //     creator who belongs to brands A and B has pending warmup for posts in
     //     BOTH, and removing them from A must not delete B's (they remain a B
@@ -235,8 +233,6 @@ export async function removeCreatorFromOrg(
     //     already-scheduled posts). So scope the warmup to THIS org's campaigns
     //     (per-post) and accounts (daily). Side-effect teardown — not part of the
     //     reported counts.
-    await cleanupCreatorPoolTasks(tx, { creatorUserId: creatorId, brandId: orgId });
-
     // 4c. Drop THIS org's editor<->creator links. Without this the removal
     //     leaves stale EditorAssignment rows, and the consumers split in two.
     //     The ones that RE-SCOPE by org membership survive it: `requireEditor`

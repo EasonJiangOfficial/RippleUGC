@@ -182,8 +182,10 @@ function scheduledTileValue(): string {
   const wrapper = document.querySelector('[data-tutorial="campaign-stats"]');
   expect(wrapper).toBeTruthy();
   const label = within(wrapper as HTMLElement).getByText("Scheduled");
-  // Card markup: <div.min-w-0.flex-1><div.flex-wrap><p>{label}</p>…</div><p>{value}</p></div>
-  const value = label.parentElement?.nextElementSibling as HTMLElement | null;
+  // Card markup since 9ccb3543f (the toggle left the label's line and the
+  // flex-wrap row it needed went with it):
+  //   <div.min-w-0.flex-1><p>{label}</p><p>{value}</p>…</div>
+  const value = label.nextElementSibling as HTMLElement | null;
   expect(value).toBeTruthy();
   return value!.textContent ?? "";
 }

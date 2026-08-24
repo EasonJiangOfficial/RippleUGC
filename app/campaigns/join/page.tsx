@@ -196,15 +196,19 @@ export default function JoinCampaignWizardPage() {
     if (startedRef.current) return;
     startedRef.current = true;
 
-    let cancelled = false;
+    // NO unmount-cancel flag here, deliberately. `startedRef` already makes
+    // this preview run exactly once, so React's dev double-invoke (mount ->
+    // cleanup -> mount) never starts a second attempt. A cancel flag set by
+    // that first cleanup would therefore silence the ONLY attempt, and the
+    // wizard would sit on "Loading the campaign..." forever with no terminal
+    // state. Settling state after unmount is a no-op in React 19; a page that
+    // never leaves `loading` is not.
     void (async () => {
       const search = new URLSearchParams(window.location.search);
       const masterId = search.get("master");
       if (!masterId) {
-        if (!cancelled) {
-          setErrorMessage("No campaign was specified to join.");
-          setPhase("error");
-        }
+        setErrorMessage("No UGC deal was specified to join.");
+        setPhase("error");
         return;
       }
       masterIdRef.current = masterId;
@@ -223,8 +227,6 @@ export default function JoinCampaignWizardPage() {
           message: "Couldn't reach the server. Check your connection and retry.",
         };
       }
-      if (cancelled) return;
-
       if (outcome.kind === "notCreator") {
         setErrorMessage(outcome.message);
         setPhase("notCreator");
@@ -310,10 +312,6 @@ export default function JoinCampaignWizardPage() {
         window.history.replaceState({}, "", url.pathname + url.search);
       }
     })();
-
-    return () => {
-      cancelled = true;
-    };
   }, []);
 
   const goToStep = useCallback(
@@ -438,11 +436,11 @@ export default function JoinCampaignWizardPage() {
 
   if (phase === "loading") {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[var(--background)]">
+      <div className="min-h-screen flex items-center justify-center bg-[var(--background)]">
         <div className="text-center">
           <Spinner size="lg" />
           <p className="mt-4 text-themed-muted text-sm animate-pulse">
-            Loading the campaign…
+            Loading the UGC deal…
           </p>
         </div>
       </div>
@@ -451,12 +449,12 @@ export default function JoinCampaignWizardPage() {
 
   if (phase === "capped") {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[var(--background)] px-4">
+      <div className="min-h-screen flex items-center justify-center bg-[var(--background)] px-4">
         <GlassCard className="w-full max-w-md p-8 text-center space-y-4">
-          <h1 className="text-xl font-bold text-themed">Campaign limit reached</h1>
+          <h1 className="text-xl font-bold text-themed">UGC Deal limit reached</h1>
           <p className="text-sm text-themed-muted">
-            You&apos;ve used every campaign your current plan allows. Upgrade to
-            join more, or archive a campaign you no longer need.
+            You&apos;ve used every UGC deal your current plan allows. Upgrade to
+            join more, or archive a UGC deal you no longer need.
           </p>
           <div className="flex gap-3 pt-2">
             <Button
@@ -464,7 +462,7 @@ export default function JoinCampaignWizardPage() {
               className="flex-1"
               onClick={() => router.push("/campaigns")}
             >
-              Back to campaigns
+              Back to UGC deals
             </Button>
             <Button
               variant="primary"
@@ -482,23 +480,36 @@ export default function JoinCampaignWizardPage() {
   if (phase === "notCreator" || phase === "error") {
     const isNotCreator = phase === "notCreator";
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[var(--background)] px-4">
+      <div className="min-h-screen flex items-center justify-center bg-[var(--background)] px-4">
         <GlassCard className="w-full max-w-md p-8 text-center space-y-4">
           <h1 className="text-xl font-bold text-themed">
             {isNotCreator ? "Creator account required" : "Couldn't join"}
           </h1>
           <p className="text-sm text-themed-muted">
             {errorMessage ||
-              "Something went wrong joining this campaign. Please try again."}
+              "Something went wrong joining this UGC deal. Please try again."}
           </p>
           <div className="flex gap-3 pt-2">
             <Button
-              variant="primary"
+              variant={isNotCreator ? "primary" : "ghost"}
               className="flex-1"
               onClick={() => router.push("/campaigns")}
             >
-              Back to campaigns
+              Back to UGC deals
             </Button>
+            {/* A load failure is often transient (offline, a slow API). Give it
+                a retry so the terminal state is recoverable instead of a dead
+                end. A 403 "creator account required" is not retryable, so that
+                phase keeps the single back button. */}
+            {!isNotCreator && (
+              <Button
+                variant="primary"
+                className="flex-1"
+                onClick={() => window.location.reload()}
+              >
+                Try again
+              </Button>
+            )}
           </div>
         </GlassCard>
       </div>

@@ -190,15 +190,6 @@ describe("decideCreatorPlacement — already-provisioned (never downgrade/clobbe
     ).toEqual({ kind: "already-provisioned" });
   });
 
-  it("ULTRA with no sub → already-provisioned (operator tier, never downgraded)", () => {
-    expect(
-      decideCreatorPlacement(
-        snapshot({ plan: "ULTRA", stripeSubscriptionId: null }),
-        CLEAN,
-      ),
-    ).toEqual({ kind: "already-provisioned" });
-  });
-
   it("ADMIN with no sub → already-provisioned", () => {
     expect(
       decideCreatorPlacement(
@@ -256,10 +247,7 @@ describe("decideCreatorPlacement — recycle-denied (the anti-trial-recycle rail
     ).toEqual({ kind: "already-provisioned" });
   });
 
-  it("taint NEVER touches operator tiers → already-provisioned (ULTRA/ADMIN)", () => {
-    expect(
-      decideCreatorPlacement(snapshot({ plan: "ULTRA" }), TAINTED),
-    ).toEqual({ kind: "already-provisioned" });
+  it("taint NEVER touches the operator tier → already-provisioned (ADMIN)", () => {
     expect(
       decideCreatorPlacement(snapshot({ plan: "ADMIN" }), TAINTED),
     ).toEqual({ kind: "already-provisioned" });

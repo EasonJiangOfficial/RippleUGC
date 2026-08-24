@@ -10,7 +10,7 @@ export type CreatorOnboardingStepId =
   | "plan"
   | "publish";
 
-export type CreatorPlan = "FREE" | "PRO" | "MAX" | "ULTRA" | "ADMIN";
+export type CreatorPlan = "FREE" | "PRO" | "MAX" | "ADMIN";
 
 export interface CreatorOnboardingStep {
   id: CreatorOnboardingStepId;
@@ -48,7 +48,6 @@ export function requiresDriveForPlan(plan: CreatorPlan, isTrialing: boolean): bo
   return (
     plan === "PRO" ||
     plan === "MAX" ||
-    plan === "ULTRA" ||
     plan === "ADMIN" ||
     isTrialing
   );
@@ -63,8 +62,8 @@ export function buildCreatorOnboardingRoadmap(
   const steps: CreatorOnboardingStep[] = [
     {
       id: "campaign",
-      title: "Set up your campaign",
-      description: "Create a campaign or join your brand's program.",
+      title: "Set up your UGC deal",
+      description: "Create a UGC deal or join your brand's program.",
       href: "/campaigns",
       completed: signals.campaignCount > 0,
       skipped: false,

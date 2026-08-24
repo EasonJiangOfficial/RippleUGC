@@ -95,14 +95,14 @@ function SectionToggle({
             : "text-themed-dim hover:text-themed-muted"
         }`}
       >
-        Campaign default
+        UGC Deal default
       </button>
       <button
         type="button"
         onClick={() => onChange(true)}
         className={`rounded-md px-2 py-1 transition-colors ${
           custom
-            ? "bg-amber-500/15 text-amber-500 font-medium"
+            ? "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)] font-medium"
             : "text-themed-dim hover:text-themed-muted"
         }`}
       >
@@ -366,7 +366,7 @@ export function CreatorPaymentCustomizeCard({
       toast.success(
         fresh.override
           ? "Custom payment saved. Applies to videos synced from now on"
-          : "Creator now uses the campaign defaults",
+          : "Creator now uses the UGC deal defaults",
       );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Save failed");
@@ -386,9 +386,9 @@ export function CreatorPaymentCustomizeCard({
       const fresh: OverrideResponse = await res.json();
       setData(fresh);
       seed(fresh);
-      toast.success("Reset to campaign defaults");
+      toast.success("Reset to UGC deal defaults");
     } catch {
-      toast.error("Couldn't reset to campaign defaults");
+      toast.error("Couldn't reset to UGC deal defaults");
     } finally {
       setResetting(false);
     }
@@ -416,7 +416,7 @@ export function CreatorPaymentCustomizeCard({
       <p className="-mt-3 mb-4 text-xs text-themed-dim flex items-start gap-1.5">
         <Info className="h-3.5 w-3.5 mt-0.5 shrink-0" />
         <span>
-          Customize what THIS creator earns without changing the campaign.
+          Customize what THIS creator earns without changing the UGC deal.
           Changes apply to videos synced from now on. Already-tracked videos
           keep their locked rate.
         </span>
@@ -567,7 +567,7 @@ export function CreatorPaymentCustomizeCard({
                     }
                     aria-label="Remove CPM tier"
                   >
-                    <Trash2 size={16} className="text-red-400" />
+                    <Trash2 size={16} className="text-[var(--color-danger)]" />
                   </Button>
                 </div>
               ))}
@@ -592,7 +592,7 @@ export function CreatorPaymentCustomizeCard({
                       ? ` up to ${fmtViews(d.cpmCapViews)} views`
                       : ""
                   }${d.cpmTiers.length > 0 ? `, then ${d.cpmTiers.length} tier${d.cpmTiers.length !== 1 ? "s" : ""}` : ""}`
-                : "No CPM pay on this campaign"}
+                : "No CPM pay on this UGC deal"}
             </p>
           )}
         </section>
@@ -619,7 +619,7 @@ export function CreatorPaymentCustomizeCard({
                       value={mode}
                       checked={bonusMode === mode}
                       onChange={() => setBonusMode(mode)}
-                      className="accent-blue-500"
+                      className="accent-[var(--color-primary)]"
                     />
                     <span className="text-sm text-themed">
                       {mode === "REPLACE"
@@ -675,7 +675,7 @@ export function CreatorPaymentCustomizeCard({
                     }
                     aria-label="Remove bonus tier"
                   >
-                    <Trash2 size={16} className="text-red-400" />
+                    <Trash2 size={16} className="text-[var(--color-danger)]" />
                   </Button>
                 </div>
               ))}
@@ -700,7 +700,7 @@ export function CreatorPaymentCustomizeCard({
                       ? "adds onto base pay"
                       : "replaces base pay"
                   }`
-                : "No view bonuses on this campaign"}
+                : "No view bonuses on this UGC deal"}
             </p>
           )}
         </section>
@@ -713,10 +713,10 @@ export function CreatorPaymentCustomizeCard({
             size="sm"
             onClick={resetAll}
             isLoading={resetting}
-            title="Remove every customization and use the campaign defaults"
+            title="Remove every customization and use the UGC deal defaults"
           >
             <RotateCcw size={14} className="mr-1.5" />
-            Reset all to campaign defaults
+            Reset all to UGC deal defaults
           </Button>
         )}
         <Button size="sm" onClick={save} isLoading={saving}>
@@ -730,11 +730,11 @@ export function CreatorPaymentCustomizeCard({
 
 function Header({ hasOverride }: { hasOverride: boolean }) {
   return (
-    <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-      <DollarSign className="h-5 w-5 text-amber-500 dark:text-amber-400" />
+    <div className="flex items-start gap-2.5 mb-6 pb-4 border-b border-themed">
+      <DollarSign className="h-5 w-5 text-[var(--color-warning)]" />
       <h2 className="text-base font-semibold text-themed">Customize Payment</h2>
       {hasOverride && (
-        <span className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-500">
+        <span className="inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-warning)]">
           Custom deal active
         </span>
       )}

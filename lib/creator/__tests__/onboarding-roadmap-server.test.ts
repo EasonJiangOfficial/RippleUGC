@@ -102,7 +102,7 @@ describe("loadCreatorOnboardingSignals", () => {
     expect(signals.isTrialing).toBe(true);
   });
 
-  it.each(["PRO", "MAX", "ULTRA", "ADMIN"] as const)(
+  it.each(["PRO", "MAX", "ADMIN"] as const)(
     "sets requiresDrive true for %s plan",
     async (plan) => {
       seedPlan(plan, false);

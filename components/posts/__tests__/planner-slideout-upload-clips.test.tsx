@@ -133,13 +133,14 @@ interface SendClips {
 }
 
 /**
- * Pro / Max with no assignment yet. The SERVER allows them (`canUseEditing`
- * admits any Pro tier), but since 2026-08-18 the UI does not — the owner
- * moved the client gate onto the ASSIGNMENT: *"dont gate it to plans gate it
- * to people with assigned editors"*. Painted, disabled, explained.
+ * Pro / Max with no assignment yet. As of 2026-08-21 the SERVER refuses them
+ * too (`canUseEditing` reads the assignment only), and the slide-out renders
+ * NOTHING: owner, *"make sure if theres no editors assigned to creators htey
+ * dont see a place to submit clips for videos to be edited across all
+ * surfaces"*.
  */
 const PAID_NO_EDITOR: SendClips = {
-  allowed: true,
+  allowed: false,
   hasAssignedEditor: false,
   editorName: null,
   label: SEND_CLIPS_FALLBACK_LABEL,
@@ -212,18 +213,29 @@ beforeEach(() => {
   vi.unstubAllGlobals();
 });
 
+/**
+ * ⚠️ The two no-editor cases below were REWRITTEN 2026-08-21. They used to
+ * assert a painted, disabled control with `SEND_CLIPS_NO_EDITOR_REASON` beside
+ * it. The owner replaced "explain the refusal" with "do not show it": a greyed
+ * control is still something the creator sees. The WHOLE CARD goes with it —
+ * `RawClipsArea` collapses rather than leaving a titled empty box — so the
+ * heading is asserted absent too.
+ */
+async function expectNoClipsSurface() {
+  await waitFor(() => {
+    expect(screen.queryByTestId("send-clips-to-editor")).toBeNull();
+  });
+  expect(screen.queryByTestId("send-clips-refusal-reason")).toBeNull();
+  // The collapsed container: no hollow "Raw clips for your editor" shell.
+  expect(screen.queryByTestId("raw-clips-area")).toBeNull();
+  expect(screen.queryByText(SEND_CLIPS_NO_EDITOR_REASON)).toBeNull();
+}
+
 describe("post planner slide-out — single existing post", () => {
-  it("Pro/Max with no editor yet: painted, but DISABLED — there is no editor to send to", async () => {
+  it("PRO/MAX with no editor: no control AND no raw-clips card (2026-08-21)", async () => {
     stubFetch(makePost(), PAID_NO_EDITOR);
     render(<PlannerSlideout {...slideoutProps()} />);
-
-    const button = await control();
-    // Painted is the point: blank is the defect (#1337), not the refusal.
-    expect(button.textContent).toContain("Upload clips to your editor");
-    expect(button.disabled).toBe(true);
-    expect(
-      (await screen.findByTestId("send-clips-refusal-reason")).textContent,
-    ).toBe(SEND_CLIPS_NO_EDITOR_REASON);
+    await expectNoClipsSurface();
   });
 
   it("names the assigned editor, with the space intact", async () => {
@@ -250,13 +262,12 @@ describe("post planner slide-out — single existing post", () => {
     expect(button.textContent).toContain("Send clips to Priya");
   });
 
-  it("locked creators still SEE it, disabled, with the way in — never blank", async () => {
+  // WAS "locked creators still SEE it, disabled, with the way in — never
+  // blank". Blank is now the requirement, not the defect.
+  it("a Lite creator with no editor sees no clips surface at all", async () => {
     stubFetch(makePost(), LOCKED);
     render(<PlannerSlideout {...slideoutProps()} />);
-
-    const button = await control();
-    expect(button.disabled).toBe(true);
-    expect(button.getAttribute("title")).toBe(SEND_CLIPS_NO_EDITOR_REASON);
+    await expectNoClipsSurface();
   });
 
   it("THE OWNER'S BUG: a planned row with NO video still shows the control", async () => {
@@ -335,53 +346,69 @@ describe("post planner slide-out — blank draft (the plan flow)", () => {
   });
 });
 
-describe("planner table rows — the batch surface", () => {
-  it("a row in FILMING with a video paints the control — enabled once an editor is assigned", async () => {
+/**
+ * ── THE ROW NO LONGER CARRIES THE HAND-OFF ────────────────────────────────
+ *
+ * Owner, 2026-08-19, on a screenshot of the pill inside a planner row:
+ * *"remove this from post planner rows"*. These tests used to assert the
+ * opposite. They are inverted deliberately, not deleted, because the row is
+ * exactly where the control kept reappearing and a silent absence is how it
+ * would come back.
+ *
+ * Every OTHER surface still carries it, and the tests above this line are the
+ * ones that prove that — the slide-out for a single post and for a blank
+ * draft. Nothing about `hasVideo` gating was re-introduced.
+ */
+describe("planner table rows — the hand-off is NOT here any more", () => {
+  it("a row in FILMING with a video renders nothing", async () => {
     stubFetch(makePost(), WITH_EDITOR);
-    render(
-      <FootageWorkflowActions
-        postId="post-1"
-        creativePhase="FILMING"
-        editorState="NOT_STARTED"
-        hasVideo
-        onUpdated={vi.fn()}
-      />,
-    );
-
-    const button = await control();
-    expect(button.disabled).toBe(false);
-    expect(button.textContent).toContain("Send clips to Priya");
-  });
-
-  it("the same row for a Pro creator with NO editor is painted but disabled", async () => {
-    stubFetch(makePost(), PAID_NO_EDITOR);
-    render(
-      <FootageWorkflowActions
-        postId="post-1"
-        creativePhase="FILMING"
-        editorState="NOT_STARTED"
-        hasVideo
-        onUpdated={vi.fn()}
-      />,
-    );
-
-    const button = await control();
-    expect(button.disabled).toBe(true);
-    expect(button.getAttribute("title")).toBe(SEND_CLIPS_NO_EDITOR_REASON);
-  });
-
-  it("a row with no video does not", async () => {
-    stubFetch(makePost(), PAID_NO_EDITOR);
     const { container } = render(
       <FootageWorkflowActions
         postId="post-1"
         creativePhase="FILMING"
+        editorState="NOT_STARTED"
+        hasVideo
+        onUpdated={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(container.textContent).toBe(""));
+    expect(screen.queryByTestId("send-clips-to-editor")).toBeNull();
+    expect(screen.queryByTestId("send-clips-editor-picker")).toBeNull();
+  });
+
+  it("a NOT_STARTED row renders nothing either", async () => {
+    stubFetch(makePost(), WITH_EDITOR);
+    const { container } = render(
+      <FootageWorkflowActions
+        postId="post-1"
+        creativePhase="NOT_STARTED"
         editorState="NOT_STARTED"
         hasVideo={false}
         onUpdated={vi.fn()}
       />,
     );
 
-    expect(container.textContent).toBe("");
+    await waitFor(() => expect(container.textContent).toBe(""));
+  });
+
+  it("but a DELIVERED cut still gets its way into the slide-out from the row", async () => {
+    // The row keeps the one control it must keep: the way to reach the accept
+    // / request-changes decision. Losing this with the hand-off would strand
+    // every held post.
+    stubFetch(makePost(), WITH_EDITOR);
+    render(
+      <FootageWorkflowActions
+        postId="post-1"
+        creativePhase="FEEDBACK"
+        editorState="DONE"
+        hasVideo
+        videoId="raw-1"
+        editedVideoId="cut-1"
+        onUpdated={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByTestId("review-editor-delivery")).toBeTruthy();
   });
 });

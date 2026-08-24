@@ -101,7 +101,7 @@ function extractWorkerSites(): WorkerSite[] {
 describe("worker/index.ts — new Worker( sites are gated per ROLE_QUEUES", () => {
   const sites = extractWorkerSites();
 
-  it("finds exactly 7 new Worker( construction sites — pinned; update ONLY when a queue is added to/removed from ROLE_QUEUES (and update ROLE_QUEUES + this count together)", () => {
+  it("finds exactly 6 new Worker( construction sites — pinned; update ONLY when a queue is added to/removed from ROLE_QUEUES (and update ROLE_QUEUES + this count together)", () => {
     // Cross-check: every non-comment line mentioning `new Worker` must have
     // been parsed as a site above. If this ever diverges from sites.length,
     // the regex failed to parse a real construction site — that is a defect
@@ -110,7 +110,7 @@ describe("worker/index.ts — new Worker( sites are gated per ROLE_QUEUES", () =
       (l) => /new Worker\b/.test(l) && !l.trim().startsWith("//"),
     );
     expect(rawLines.length).toBe(sites.length);
-    expect(sites.length).toBe(7);
+    expect(sites.length).toBe(6);
   });
 
   it("every site resolved a queue name (parse sanity)", () => {
@@ -165,7 +165,7 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     if (/cron\.schedule\(/.test(l)) cronLineIdxs.push(idx);
   });
 
-  it("registers exactly 48 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
+  it("registers exactly 44 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
     // 41 -> 42: escrow epic U7 added the "escrow-reconcile" daily cron
     // (worker/index.ts, "0 3 * * *", gated on roles.has("housekeeping")).
     // 42 -> 43: U7 round 2 scope addition added the "escrow-deposit-release"
@@ -192,11 +192,56 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // worker/refresh-orchestrator-tick.ts.
     // +1 for the Outstand reconciliation cron (the safety net for a dropped
     // post.published webhook), registered with the other publish crons.
+    // 45 -> 44: that Outstand cron was REMOVED with the provider. The owner
+    // cancelled the Outstand subscription on 2026-08-24, the API answers HTTP
+    // 402 on every route, and the whole implementation is deleted — so the
+    // safety net had nothing left to reconcile.
     // 47 -> 48: the provider-independent view-metrics path added the
     // "social-metrics-refresh" cron ("30 */6 * * *", gated on
     // roles.has("enrich")) for the Instagram + TikTok Apify jobs. Double-gated
     // at runtime and OFF by default (APIFY_SOCIAL_METRICS_ENABLED).
-    expect(cronLineIdxs.length).toBe(48);
+    // 48 -> 44: the ULTRA plan and the Ultra editor POOL were deleted, taking
+    // four crons with them — "editor-pool-mint", "editor-pool-stale-sweep",
+    // "ultra-late-backlog-sweep" and "ultra-script-drop". The same deletion
+    // removed the "va-warmup-reminder" BullMQ Worker (7 -> 6 above), which was
+    // hard-gated on plan ULTRA at both enqueue and fire time.
+    // 44 -> 42: the entire Apify integration was removed, taking its two
+    // scraper crons with it — "facebook-metrics-refresh" ("0 */6 * * *") and
+    // "social-metrics-refresh" ("30 */6 * * *"), both gated on
+    // roles.has("enrich"). Apify only ever existed as a provider-independent
+    // way to read a creator's back catalogue, on the belief that Outstand
+    // could not; Outstand's historical import API works, so the reason to
+    // exist was gone. The IG/TikTok cron had never run in production (OFF by
+    // default behind APIFY_SOCIAL_METRICS_ENABLED); the Facebook one had, so
+    // Facebook view metrics now come from the Post for Me feed sync alone.
+    // 42 -> 43: the editor deadline sweep added the "edit-deadline-sweep" cron
+    // ("*/10 * * * *", gated on roles.has("housekeeping")) to run
+    // runEditDeadlineSweep() — the tick that bounds the previously unbounded
+    // editor hold by raising an EditorEscalation. It changes no phase, status
+    // or video pointer, so it is not a publish gate.
+    // 43 -> 44: the Groq model-availability check added the "groq-model-check"
+    // cron ("20 7 * * *", gated on roles.has("housekeeping")). Groq retired
+    // llama-3.3-70b-versatile under us and help chat was hard-down in
+    // production with no alert; this asks Groq once a day which models the
+    // account is actually served and files a CRITICAL PROVIDER_MODEL_UNAVAILABLE
+    // alert for any model string the code pins that has gone missing. Read-only
+    // and fail-open — an indeterminate answer does nothing.
+    // 44 -> 45: Discord member provisioning added the
+    // "discord-member-provision" cron ("*/10 * * * *", gated on
+    // roles.has("housekeeping")). It creates the private support + editing
+    // channel pair for new guild members, reconciles the creator/editor role
+    // (grants AND revokes), and stamps departures. Fail-closed on unset env.
+    // 45 -> 44: the Outstand reconciliation cron was REMOVED with the
+    // provider. The owner cancelled the Outstand subscription on 2026-08-24,
+    // the API answers HTTP 402 on every route, and the whole implementation
+    // is deleted — so the safety net had nothing left to reconcile.
+    expect(cronLineIdxs.length).toBe(44);
+  });
+
+  it("does not register the retired Outstand reconcile cron", () => {
+    expect(src).not.toMatch(/reconcileOutstandPosts/);
+    expect(src).not.toMatch(/outstand-reconcile/);
+    expect(src).not.toMatch(/providers\/outstand/);
   });
 
   it("every cron.schedule( site is role-gated — either inline on the same line (`if (roles.has(\"role\")) cron.schedule(`) or wrapped by an `if (publishActive) {` / `if (roles.has(\"role\")) {` block opener within the preceding 15 lines", () => {

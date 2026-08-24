@@ -271,6 +271,23 @@ function finalizeCall(): Call | undefined {
 // 1. HYDRATION — the exact regression that shipped twice
 // ───────────────────────────────────────────────────────────────────────────
 
+/**
+ * The FINAL-VIDEO file input, chosen by name rather than by position.
+ *
+ * There are two file inputs in this slide-out now — the raw-clips drop zone
+ * sits ABOVE the final-video box (owner, 2026-08-19: *"the raw clips section
+ * to editor section should be above the final vid section"*), so "the first
+ * input on the page" silently became the CLIPS one and these tests attached a
+ * file to the wrong box.
+ */
+function finalVideoInput(): HTMLInputElement {
+  const inputs = [
+    ...document.body.querySelectorAll<HTMLInputElement>('input[type="file"]'),
+  ].filter((i) => i.dataset.testid !== "clips-file-input");
+  if (inputs.length === 0) throw new Error("no final-video file input rendered");
+  return inputs[0];
+}
+
 describe("compose form on an EXISTING draft — the toggle reflects the persisted column", () => {
   it("creatorRequireApproval: null renders the toggle OFF", async () => {
     stubServer(blankDraft({ creatorRequireApproval: null }));
@@ -535,9 +552,7 @@ describe("the compose form transmits creatorRequireApproval on submit", () => {
     render(<PlannerSlideout {...slideoutProps()} />);
 
     await screen.findByTestId(COMPOSE_TOGGLE);
-    const fileInput = document.body.querySelector(
-      'input[type="file"]',
-    ) as HTMLInputElement;
+    const fileInput = finalVideoInput();
     const file = new File(["x"], "clip.mp4", { type: "video/mp4" });
     Object.defineProperty(fileInput, "files", { value: [file] });
     fireEvent.change(fileInput);
@@ -571,9 +586,7 @@ describe("brand-managed campaign", () => {
     await screen.findByTestId("post-now-switch");
     expect(screen.queryByTestId(COMPOSE_TOGGLE)).toBeNull();
 
-    const fileInput = document.body.querySelector(
-      'input[type="file"]',
-    ) as HTMLInputElement;
+    const fileInput = finalVideoInput();
     const file = new File(["x"], "clip.mp4", { type: "video/mp4" });
     Object.defineProperty(fileInput, "files", { value: [file] });
     fireEvent.change(fileInput);

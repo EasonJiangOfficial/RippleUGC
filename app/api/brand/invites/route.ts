@@ -202,7 +202,7 @@ export async function POST(req: NextRequest) {
       userId: existingUser.id,
       type: "BRAND_INVITE",
       title: `${brandLabel} invited you to their UGC program`,
-      body: "Click to accept the invite and join the campaign.",
+      body: "Click to accept the invite and join the UGC deal.",
       linkUrl: `/invites/${token}`,
     });
   }

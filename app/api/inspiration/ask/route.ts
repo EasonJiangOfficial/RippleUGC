@@ -11,11 +11,16 @@
  * lib/inspiration/ask-budgets.ts — the worker's lock duration is 18 min), far
  * past any Vercel serverless execution budget, so the LLM step is async via
  * the Railway worker. This route:
- *   1. Embeds the question + retrieves the top-K most similar TrendVideos.
- *   1b. Scans the question text for pasted TikTok/Instagram/YouTube links
- *       (lib/inspiration/ask-links.ts#extractVideoUrls) — pure text scan, no
- *       fetch. The actual fetch + transcription happens on the worker (needs
- *       yt-dlp), never here.
+ *   1. Scans the question text for pasted TikTok/Instagram/YouTube links
+ *      (lib/inspiration/ask-links.ts#extractVideoUrls) — pure text scan, no
+ *      fetch. The actual fetch + transcription happens on the worker (needs
+ *      yt-dlp), never here.
+ *   1b. Embeds the question + retrieves the top-K most similar TrendVideos —
+ *       UNLESS the ask is LINK-ONLY (a pasted link plus a question about that
+ *       video and nothing else, e.g. "give me the transcript of this"). Then
+ *       retrieval is skipped outright: see lib/agent/ripple-agent-route.ts's
+ *       `referencesSpecificVideos`. The citations column is left empty here and written
+ *       by the worker once the pasted links resolve.
  *   2. Creates a pending TrendAskQuery row.
  *   3. Enqueues an inspiration-ask job carrying the question + retrieved
  *      context + any detected video links.
@@ -45,15 +50,50 @@ import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { inspirationAskQueue } from "@/lib/queue";
 import type { InspirationAskJobData } from "@/lib/queue";
-import { retrieveAskContext } from "@/lib/inspiration/ask";
+import { retrieveAskContext, type AskRetrievalContext } from "@/lib/inspiration/ask";
 import {
   campaignNameTokens,
   matchAskCampaign,
+  matchAskNiche,
   type AskCampaignScope,
 } from "@/lib/inspiration/ask-intent";
 import { extractVideoUrls } from "@/lib/inspiration/ask-links";
 import { MissingOpenAIKeyError } from "@/lib/inspiration/search";
 import { INSPIRATION_ASK_DISABLED } from "@/lib/feature-flags";
+
+/**
+ * The context a LINK-ONLY ask carries: no retrieval, and the deal the question
+ * named. Its own named builder rather than an inline literal so the two array
+ * fields stay the SAME array, exactly as `retrieveAskContext` builds them
+ * (`contextBlocks` is documented as an alias of `videoBlocks`, not a copy).
+ *
+ * It takes the campaign name because a pasted link changes what is RETRIEVED,
+ * never which deal the creator asked for — see the field's own note below.
+ */
+function emptyAskContext(campaignName: string | null): AskRetrievalContext {
+  const blocks: string[] = [];
+  return {
+    citations: [],
+    videoBlocks: blocks,
+    contextBlocks: blocks,
+    // Not "retrieval padded its results" — retrieval never ran. False is the
+    // honest value: the worker reads this to decide whether the corpus really
+    // answered, and a link-only ask has no corpus claim to weaken.
+    widened: false,
+    /**
+     * ⛳ THE DEAL SURVIVES A PASTED LINK. Retrieval is what this branch skips;
+     * the deal the creator named is not part of retrieval and never was. This
+     * used to be a frozen constant with no `campaignName` at all, so *"add
+     * these to Phrasly"* with a link in it reached the worker's propose tool
+     * with `ctx.campaignName === undefined` — and #1449's fallback, which is
+     * the whole defence against a model that writes its own wording, had
+     * nothing to fall back TO. The rows landed with no deal under an answer
+     * that had just named one, which is the exact symptom #1442 and #1449 were
+     * each filed for on the retrieval branch.
+     */
+    campaignName,
+  };
+}
 
 const askSchema = z.object({
   question: z.string().trim().min(3, "Question is too short").max(1000),
@@ -192,7 +232,7 @@ export async function POST(req: NextRequest) {
   }
 
   // Per-user rate limit (scenarios P0-6). Each Ask is a metered OpenAI call on
-  // the worker + pgvector retrieval here — the free 7-day Pro trial is NOT an
+  // the worker + pgvector retrieval here — the free Pro trial is NOT an
   // abuse boundary (trials are unlimited to create), so cap regardless of
   // plan. 10/hour is generous for genuine research use.
   //
@@ -228,38 +268,103 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // 1. Resolve campaign + niche scope, then retrieve grounding context.
-    //    Retrieval is popular-creator-gated in SQL regardless; the campaign and
-    //    niche narrow it further when the question names them.
+    // 1. Detect pasted video links FIRST — pure text scan, no I/O, safe on
+    //    Vercel. Actual fetch + transcription happens on the worker (needs
+    //    yt-dlp — see lib/inspiration/ask-links.ts). A question can be
+    //    answerable from a pasted link ALONE, with zero corpus hits, so this
+    //    feeds the `corpusEmpty` flag below too.
+    //
+    //    It runs before retrieval, rather than after it as it used to, because
+    //    step 1b now needs the answer to decide whether retrieval runs at all.
+    const { urls: videoUrls, excess } = extractVideoUrls(parsed.data.question);
+
+    // 1b. REFERENCED-VIDEO SCOPE: the question references specific videos, so
+    //     those videos are the ONLY sources. Skip retrieval entirely — no
+    //     embedding, no pgvector query, no citations. The DEAL is still
+    //     resolved (step 1c) — a pasted link changes what is retrieved, not
+    //     which deal the creator named.
+    //     The worker fills the Sources strip with the referenced videos once
+    //     it has resolved them.
+    //
+    //     ⚠️ THE PREDICATE IS THE PRESENCE OF A REFERENCE, AND NOTHING ELSE.
+    //     The 2026-08-20 fix gated this on an allowlist of read-the-clip verbs
+    //     ("transcript", "summarise", "break this down") and let any
+    //     comparative/freshness word veto it, on the theory that withholding
+    //     the corpus from a question that wanted comparison was the worse bug.
+    //     The owner reported the SAME defect again on 2026-08-23 — *"if I
+    //     refernce one or a few videos only those videos should load, it
+    //     shouldnt use and show other videos as sources"* — so the default is
+    //     now the other way round. Do not reintroduce a phrasing allowlist
+    //     here: every phrasing it fails to anticipate brings back the strip of
+    //     eight strangers. See lib/agent/ripple-agent-route.ts.
+    //
+    //     `videoUrls` is the authoritative server-side parse
+    //     (`extractVideoUrls` → `parseVideoUrl`), so the scope decision and
+    //     the set of videos it scopes to can never disagree.
+    const linkOnly = videoUrls.length > 0;
+
+    // 1c. Resolve campaign + niche scope, then retrieve grounding context.
+    //     Retrieval is popular-creator-gated in SQL regardless; the campaign
+    //     and niche narrow it further when the question names them.
+    //
+    //     ⛳ THE CAMPAIGN IS RESOLVED ON BOTH BRANCHES, AND THAT IS THE POINT.
+    //     It is hoisted out of the retrieval branch because it answers a
+    //     different question — "which deal did the creator name?" — from the
+    //     one the link-only branch is skipping ("what should we retrieve?").
+    //     Its `ids` still only ever reach `retrieveAskContext`, so a link-only
+    //     ask retrieves exactly as little as it did before.
     const campaign = await resolveAskCampaign(
       userId!,
       parsed.data.question,
       parsed.data.campaignId,
     );
-    const niche = parsed.data.nicheId
-      ? await prisma.niche.findUnique({
-          where: { id: parsed.data.nicheId },
-          select: { name: true },
-        })
-      : null;
-    const context = await retrieveAskContext(parsed.data.question, {
-      nicheId: parsed.data.nicheId,
-      campaignIds: campaign?.ids,
-      campaignName: campaign?.name ?? null,
-      nicheName: niche?.name ?? null,
-      // A token that resolved to a campaign is a SCOPE, not a keyword — it
-      // must never re-enter retrieval as an ILIKE predicate. Leaving
-      // "phrasly" in is what zeroed the format retrieval and produced the
-      // Phrasly.AI web answer (2026-07-31 owner report).
-      consumedTokens: campaign?.nameTokens,
-    });
 
-    // 1b. Detect pasted video links — pure text scan, no I/O, safe on
-    //     Vercel. Actual fetch + transcription happens on the worker (needs
-    //     yt-dlp — see lib/inspiration/ask-links.ts). A question can be
-    //     answerable from a pasted link ALONE, with zero corpus hits, so
-    //     this feeds the `corpusEmpty` flag below too.
-    const { urls: videoUrls, excess } = extractVideoUrls(parsed.data.question);
+    const context = linkOnly
+      ? emptyAskContext(campaign?.name ?? null)
+      : await (async () => {
+          // An explicit `nicheId` comes from the inspiration page's own filter
+          // UI and always wins. The agent panel posts free text with no ids at
+          // all, so *"pull 5 trending hooks from my finance niche"* used to
+          // reach retrieval with NO niche filter — silently, since nothing in
+          // the answer says which scope was applied. `matchAskNiche` recovers
+          // it from the prose exactly as `resolveAskCampaign` already does for
+          // campaigns. `Niche` is a global admin table (name unique, no
+          // owner), so reading the whole list here widens no tenancy.
+          // `nameTokens` is populated ONLY on the prose branch: an explicit
+          // `nicheId` from the filter UI consumed nothing out of the question,
+          // so there is nothing to keep out of keyword retrieval.
+          const niche: {
+            id: string;
+            name: string;
+            nameTokens: readonly string[];
+          } | null = parsed.data.nicheId
+            ? await prisma.niche
+                .findUnique({
+                  where: { id: parsed.data.nicheId },
+                  select: { id: true, name: true },
+                })
+                .then((n) => (n ? { ...n, nameTokens: [] } : null))
+            : matchAskNiche(
+                parsed.data.question,
+                await prisma.niche.findMany({ select: { id: true, name: true } }),
+              );
+          return retrieveAskContext(parsed.data.question, {
+            nicheId: niche?.id ?? parsed.data.nicheId,
+            campaignIds: campaign?.ids,
+            campaignName: campaign?.name ?? null,
+            nicheName: niche?.name ?? null,
+            // A token that resolved to a campaign is a SCOPE, not a keyword —
+            // it must never re-enter retrieval as an ILIKE predicate. Leaving
+            // "phrasly" in is what zeroed the format retrieval and produced
+            // the Phrasly.AI web answer (2026-07-31 owner report).
+            // A name that resolved to a campaign OR a niche is a SCOPE, not a
+            // keyword — see the 2026-07-31 report above. Both are consumed.
+            consumedTokens: [
+              ...(campaign?.nameTokens ?? []),
+              ...(niche?.nameTokens ?? []),
+            ],
+          });
+        })();
 
     // 2. No corpus hits AND no video links — the job is STILL enqueued
     //    (2026-07-24 security-fix follow-up, verifier finding M1: a static
@@ -275,7 +380,9 @@ export async function POST(req: NextRequest) {
     //    captured on the row NOW — the pgvector retrieval context is
     //    ephemeral and never re-derivable later, so this is the only chance
     //    to persist what the answer will cite. The worker's later update
-    //    touches only {answer, status} and never this column.
+    //    touches only {answer, status} and never this column — with one
+    //    exception, the LINK-ONLY path, where there was no retrieval to
+    //    persist and the citations are the pasted videos the worker resolves.
     const row = await prisma.trendAskQuery.create({
       data: {
         userId: userId!,
@@ -299,6 +406,12 @@ export async function POST(req: NextRequest) {
         videoUrls: videoUrls.length > 0 ? videoUrls : undefined,
         excessVideoLinkCount: excess.length > 0 ? excess.length : undefined,
         corpusEmpty: corpusEmpty || undefined,
+        linkOnly: linkOnly || undefined,
+        // ⛳ The research gate this route already applied (`requireMaxUser`),
+        // carried onto the queue so the worker grants the propose tool from the
+        // SAME predicate instead of re-deciding entitlement. See
+        // `canPropose` on InspirationAskJobData.
+        canPropose: true,
       } satisfies InspirationAskJobData,
       { jobId: `ask-${row.id}` },
     );

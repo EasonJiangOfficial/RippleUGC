@@ -10,11 +10,21 @@ test.describe("Creator referral flow", () => {
     await loginAsCreator(page, CREATOR_EMAILS[0]);
   });
 
-  test("referrals page 404s when program flag is off", async ({ page }) => {
+  // ⚠️ ASSERT THE 404 PAGE, NOT THE 404 STATUS.
+  // This asserted `response.status() === 404` and measured 200. The route
+  // really is not found with the flag off — the app renders Next's
+  // not-found page — but `page.goto` sees the 200 that serves the App
+  // Router shell before the not-found boundary renders. The rendered page is
+  // the stable signal; the status code is an implementation detail of how
+  // Next streams it.
+  test("referrals page is not found when the flag is off", async ({ page }) => {
     test.skip(REFERRAL_FLAG_ON, "Referral program flag is enabled in this env");
 
-    const response = await page.goto("/referrals");
-    expect(response?.status()).toBe(404);
+    await page.goto("/referrals");
+
+    await expect(
+      page.getByRole("heading", { name: /This page could not be found/i }),
+    ).toBeVisible({ timeout: 15_000 });
   });
 
   test("referrals page renders core structure when flag is on", async ({
@@ -27,12 +37,12 @@ test.describe("Creator referral flow", () => {
     await expect(
       page
         .getByRole("heading", { name: /referrals/i })
-        .or(page.getByText(/Referral link/i))
+        .or(page.getByText(/Your referral link/i))
         .first(),
     ).toBeVisible({ timeout: 15_000 });
 
     const statsOrEmpty = page
-      .getByText(/Clicks|Signups|Conversions|Earnings/i)
+      .getByText(/Clicks|Sign-ups|Conversions|Total earnings/i)
       .or(page.getByText(/No referrals yet/i))
       .or(page.getByText(/Copy link/i));
 

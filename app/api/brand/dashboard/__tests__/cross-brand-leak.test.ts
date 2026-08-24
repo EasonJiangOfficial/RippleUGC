@@ -150,7 +150,9 @@ const mockPrisma = vi.hoisted(() => ({
   user: { findMany: vi.fn(), findUnique: vi.fn() },
   scheduledPost: { findMany: vi.fn() },
   campaign: { findMany: vi.fn(), findFirst: vi.fn() },
-  platformPost: { findMany: vi.fn() },
+  // `findFirst` backs `fetchLifetimeContext` — the unbounded "most recent
+  // post" read that lets an empty chart say WHY it is empty. Series-free.
+  platformPost: { findMany: vi.fn(), findFirst: vi.fn() },
   postTarget: { findMany: vi.fn() },
   // @handle decoration for the TOP leaderboard rows (attachLeaderboardAccounts).
   connectedAccount: { findMany: vi.fn() },
@@ -228,6 +230,10 @@ beforeEach(() => {
       return Promise.resolve(rows);
     },
   );
+
+  // The empty-state "most recent post" read: series-free, so a null answer
+  // cannot move any number this test asserts on.
+  mockPrisma.platformPost.findFirst.mockResolvedValue(null);
 
   // PlatformPost.findMany — honor the connectedAccount.campaign.brandId filter,
   // plus an explicit `connectedAccountId in [...]` (the earnings lane's 2nd query).

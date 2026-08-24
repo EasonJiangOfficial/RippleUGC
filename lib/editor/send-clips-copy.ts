@@ -22,9 +22,17 @@ export function sendClipsToEditorLabel(
  * Why the hand-off control is not usable right now, in the creator's words.
  *
  * `null` means "no refusal — the control is live". Every other value is a
- * sentence the creator can ACT on, and it is rendered as visible text next to
- * the disabled control, not only as a `title` tooltip: a control that vanishes
- * (or that greys out with no reason) is the defect this area shipped twice.
+ * sentence the creator can ACT on, rendered as visible text next to the
+ * disabled control, not only as a `title` tooltip.
+ *
+ * ⚠️ THE no-editor BRANCH IS NOW UNREACHABLE FROM THE UI (2026-08-21). Every
+ * caller returns `null` before reaching here when there is no assigned editor
+ * — the whole surface is hidden, not explained. See `canSeeAutoEditingUi`
+ * below for the owner instruction that changed this. The constant stays
+ * because the SERVER still quotes it as the HAND_OFF refusal
+ * (`PATCH /api/posts/[id]`), which a stale tab or a direct API call can still
+ * hit, and the branch stays because it must fire if a caller ever renders
+ * without the visibility check.
  *
  * Order matters — the FIRST unmet condition is the one worth saying:
  *   1. no editor assigned  → nothing else can help until that changes
@@ -46,48 +54,48 @@ export function sendClipsRefusalReason(opts: {
 }
 
 /**
- * ── The AUTO-EDITING UI gate — NARROWER than `canUseEditing` ───────────────
+ * ── WHO SEES ANY CLIP-SUBMISSION SURFACE AT ALL ───────────────────────────
  *
- * Owner, 2026-08-18, verbatim: *"for now dont gate it to plans gate it to
- * people with assigned editors"*.
+ * Owner, 2026-08-21, verbatim: *"make sure if theres no editors assigned to
+ * creators htey dont see a place to submit clips for videos to be edited
+ * across all surfaces and also dont see the editing page"*.
  *
- * `lib/editor/editing-access.ts` owns the SERVER rule
- * `canUseEditing(plan, hasAssignedEditor)` — assigned editor OR a Pro-tier
- * plan — and that rule is UNCHANGED. This is the CLIENT VISIBILITY rule and
- * it is strictly narrower: assigned editor only. Because an assigned editor
- * is `canUseEditing`'s first branch, this predicate strictly implies it, so
- * the UI can never offer something the server would then refuse.
+ * ⚠️ THIS SUPERSEDES THE RULE THIS DOCBLOCK USED TO CARRY. It said, in as
+ * many words, *"It decides ENABLED-vs-EXPLAINED, never RENDERED-vs-BLANK …
+ * a refused creator still sees the control and is told why. Rendering nothing
+ * is the defect this area has shipped twice."* That was the older ruling
+ * (2026-08-18). It no longer holds for the no-editor case: "dont see" means
+ * the DOM carries nothing, and a greyed control with a sentence beside it is
+ * still seeing it. Every caller now returns `null` on a false answer here,
+ * and `RawClipsArea` collapses its whole card so no hollow shell is left.
+ *
+ * The "explain, don't blank" rule SURVIVES for every other refusal — most of
+ * all `SEND_CLIPS_NO_VIDEO_REASON`, where the creator HAS an editor and can
+ * fix the problem from where they are standing. Do not generalise this change
+ * into "hide everything that is refused".
+ *
+ * ── The two inputs, and why they are still an AND ─────────────────────────
+ *
+ * 1. `hasAssignedEditor` — the EditorAssignment row. Same fact the SERVER
+ *    authorizes on (`canUseEditing`, lib/editor/editing-access.ts, which as
+ *    of 2026-08-21 is exactly this fact and no longer admits a plan tier).
+ * 2. `autoEditingEnabled` — the creator's own switch. Owner, 2026-08-18:
+ *    *"have auto editing as a toggle thats on by defualt, if they turn it off
+ *    uploading clips disapears"*.
+ *
+ * Both must be true. Either one false hides the surface; only the SECOND is
+ * a preference, and neither is explained away with a disabled control.
  *
  * It lives HERE rather than beside `canUseEditing` because that module
  * imports `@/lib/prisma` and is therefore server-only; this file has no
- * imports at all and is safe in a client bundle.
+ * imports at all and is safe in a client bundle. It is NOT a second
+ * eligibility rule — it is `canUseEditing`'s exact fact ANDed with one
+ * preference, so it still strictly implies it and the UI can never offer
+ * what the server would refuse.
  *
- * ⚠️ It decides ENABLED-vs-EXPLAINED, never RENDERED-vs-BLANK. See
- * `sendClipsRefusalReason` — a refused creator still sees the control and is
- * told why. Rendering nothing is the defect this area has shipped twice.
- *
- * ── … with ONE deliberate exception: the creator's own auto-editing switch ─
- *
- * Owner, 2026-08-18: *"have auto editing as a toggle thats on by defualt, if
- * they turn it off uploading clips disapears"*. So `autoEditingEnabled` is the
- * one input that DOES make the affordance vanish rather than explain itself —
- * because the creator turned it off themselves, on their own settings page,
- * and an explanation of a state you just chose is noise, not help.
- *
- * The two inputs COMPOSE as an AND and neither replaces the other:
- *   - no assigned editor + toggle ON  → no clips (the disabled control with
- *     `SEND_CLIPS_NO_EDITOR_REASON`, unchanged — someone else must act),
- *   - assigned editor + toggle OFF    → no clips, nothing rendered,
- *   - no assigned editor + toggle OFF → no clips, nothing rendered.
- * Only an assigned editor AND the toggle on offers the hand-off.
- *
- * The parameter DEFAULTS to true so an unmigrated caller (or a payload that
- * predates the column) keeps today's behaviour instead of silently hiding the
- * feature — the column itself defaults true for the same reason.
- *
- * Still a VISIBILITY rule only. Server authorization is `canUseEditing` in
- * lib/editor/editing-access.ts and is UNCHANGED: this predicate remains
- * strictly narrower, so the UI can never offer what the server would refuse.
+ * `autoEditingEnabled` DEFAULTS to true so an unmigrated caller (or a payload
+ * that predates the column) keeps today's behaviour instead of silently
+ * hiding the feature — the column itself defaults true for the same reason.
  */
 export function canSeeAutoEditingUi(
   hasAssignedEditor: boolean,

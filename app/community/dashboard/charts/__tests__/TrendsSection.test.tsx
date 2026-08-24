@@ -162,7 +162,7 @@ describe("TrendsSection — community variant (default) renders the month grid",
   it("renders the month grid even when the WINDOWED cadence series is empty", async () => {
     render(<TrendsSection trends={trends(0)} />);
     expect(screen.getByText("All Creators Videos Calendar")).toBeTruthy();
-    expect(screen.queryByText("No posts in this window")).toBeNull();
+    expect(screen.queryByText("No posts in the last 30 days")).toBeNull();
     // Flush the month fetch so no state lands after the test tears down.
     await waitFor(() =>
       expect(screen.getAllByRole("gridcell").length).toBeGreaterThan(0),
@@ -188,7 +188,7 @@ describe("TrendsSection — community variant (default) renders the month grid",
       expect(screen.getAllByRole("gridcell").length).toBeGreaterThan(0),
     );
     fireEvent.click(screen.getByRole("button", { name: /Bars/i }));
-    expect(screen.getByText("No posts in this window")).toBeTruthy();
+    expect(screen.getByText("No posts in the last 30 days")).toBeTruthy();
   });
 
   it("toggling Calendar→Bars→Calendar PRESERVES the opened month (no reset, no refetch)", async () => {

@@ -1,0 +1,66 @@
+/**
+ * The `/editing` SERVER guard.
+ *
+ * ⚠️ HIDING A NAV ROW IS VISIBILITY, NEVER AUTHORIZATION. A creator with no
+ * org and no editor has nothing to see here, so typing the URL must bounce
+ * them rather than render an empty board.
+ *
+ * ═══ THE RULE, AND THE CORRECTION IT CARRIES ═══════════════════════════════
+ * An ASSIGNED EDITOR, or an editing job already in flight. Owner, 2026-08-21:
+ * *"… and also dont see the editing page"*.
+ *
+ * ⚠️ That REVERSES the 2026-08-19 widening this file used to describe (*"the
+ * page is now open to any creator in an org that HAS editors"*). Belonging to
+ * an org that employs editors is no longer enough on its own.
+ *
+ * `resolveEditingPageAccess` (lib/editor/editing-page-access.ts) owns the rule,
+ * including the in-flight exception that stops a held post being stranded when
+ * the assignment is taken away. The sidebar row and the queue route read the
+ * SAME function, so the row and the page cannot disagree about whether this
+ * surface exists.
+ *
+ * The creator's own auto-editing switch still applies: someone who turned the
+ * feature off should not be handed a page devoted to it.
+ *
+ * Read-only "view as" is admitted, matching `redirectIfCreatorNavLocked`: a
+ * leader browsing a creator's account sees the creator's real surfaces, and the
+ * middleware already refuses every non-GET while they do.
+ */
+import { getServerSession } from "next-auth";
+import { redirect } from "next/navigation";
+import { authOptions } from "@/lib/auth";
+import { prisma } from "@/lib/prisma";
+import { resolveActingUserId } from "@/lib/community/acting-user";
+import { resolveEditingPageAccess } from "@/lib/editor/editing-page-access";
+
+/** Where a creator with no way into editing goes. Their planner, not a dead end. */
+export const EDITING_FALLBACK_HREF = "/posts/create";
+
+export async function requireEditingAccess(): Promise<void> {
+  const session = await getServerSession(authOptions);
+  const sessionUserId = (session?.user as { id?: string } | undefined)?.id;
+  if (!sessionUserId) {
+    redirect("/login");
+    return;
+  }
+
+  const acting = await resolveActingUserId(sessionUserId);
+  if (acting.error || !acting.actingUserId) {
+    redirect("/login");
+    return;
+  }
+
+  const [access, user] = await Promise.all([
+    resolveEditingPageAccess(acting.actingUserId),
+    prisma.user.findUnique({
+      where: { id: acting.actingUserId },
+      select: { autoEditingEnabled: true },
+    }),
+  ]);
+
+  // A missing row cannot be read as "switched off": defaulting TRUE keeps an
+  // unmigrated account on today's behaviour instead of silently locking it out.
+  if (access.visible && user?.autoEditingEnabled !== false) return;
+
+  redirect(EDITING_FALLBACK_HREF);
+}

@@ -7,6 +7,7 @@
  */
 import { describe, it, expect } from "vitest";
 import {
+  formatHandle,
   getPlatformPostUrl,
   getPlatformProfileUrl,
   getPlatformVideoUrl,
@@ -457,5 +458,37 @@ describe("isScrapablePlatform", () => {
 
   it("is case-insensitive on the platform name", () => {
     expect(isScrapablePlatform("instagram")).toBe(true);
+  });
+});
+
+/**
+ * YouTube's own handle format INCLUDES the "@", so some ConnectedAccount rows
+ * store "@name" while every other platform stores "name". The UI used to
+ * prepend "@" unconditionally, rendering "@@writingwitheason".
+ */
+describe("formatHandle", () => {
+  it("adds the @ to a bare handle", () => {
+    expect(formatHandle("writingwitheason")).toBe("@writingwitheason");
+  });
+
+  it("does NOT double the @ on a stored YouTube handle", () => {
+    expect(formatHandle("@writingwitheason")).toBe("@writingwitheason");
+  });
+
+  it("collapses an already-doubled @ from legacy data", () => {
+    expect(formatHandle("@@writingwitheason")).toBe("@writingwitheason");
+  });
+
+  it("trims whitespace on both sides of the @", () => {
+    expect(formatHandle("  @ writingwitheason  ")).toBe("@writingwitheason");
+    expect(formatHandle("\t writingwitheason \n")).toBe("@writingwitheason");
+  });
+
+  it("renders nothing rather than a lone @ when there is no handle", () => {
+    expect(formatHandle("")).toBe("");
+    expect(formatHandle("   ")).toBe("");
+    expect(formatHandle("@")).toBe("");
+    expect(formatHandle(null)).toBe("");
+    expect(formatHandle(undefined)).toBe("");
   });
 });

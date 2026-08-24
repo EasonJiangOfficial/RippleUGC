@@ -46,6 +46,38 @@ vi.mock("framer-motion", () => {
   };
 });
 
+/**
+ * The custom range's From/To fields are this repo's own calendar popover
+ * (DateField → DateTimePicker) since owner 2026-08-24: *"for custom time on
+ * dashboard use calendar component"*. Stubbed to a plain labelled input — the
+ * same discipline CreatorRemindersCard's and MyTodosCard's suites use — so
+ * these tests keep targeting the RANGE WIRING (which fetch fires, with what
+ * bounds) rather than the picker's portal/animation internals. That the real
+ * control is no longer a native `<input type="date">` is pinned separately, by
+ * __tests__/components/RangeControls.custom-picker.component.test.tsx.
+ */
+vi.mock("@/components/ui/DateField", () => ({
+  DateField: ({
+    value,
+    onChange,
+    ariaLabel,
+    disabled,
+  }: {
+    value: string;
+    onChange: (v: string) => void;
+    ariaLabel?: string;
+    disabled?: boolean;
+  }) => (
+    <input
+      aria-label={ariaLabel}
+      value={value}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  ),
+}));
+
+
 const CYCLES: BrandOverviewData["cycles"] = [
   {
     id: "cycle-open",
@@ -417,7 +449,7 @@ describe("BrandOverviewSection · community variant", () => {
     expect(screen.getByText("current roster")).toBeInTheDocument();
     // Community heading copy.
     expect(screen.getByText("Community at a glance")).toBeInTheDocument();
-    expect(screen.queryByText("Campaign at a glance")).toBeNull();
+    expect(screen.queryByText("UGC Deal at a glance")).toBeNull();
   });
 
   // INVERTED (was "renders NO Payouts tile … no money anywhere"): the
@@ -540,7 +572,10 @@ describe("BrandOverviewSection · tile count == skeleton count == grid columns",
       await waitFor(() =>
         expect(settled.getByText("Videos")).toBeInTheDocument(),
       );
-      const tiles = settled.getAllByTestId("overview-tile");
+      // "stat-tile", not "overview-tile": the tile markup moved into the shared
+      // components/org/StatTile.tsx so the member view could stop hand-rolling
+      // its own copy of it. This band's appearance is unchanged.
+      const tiles = settled.getAllByTestId("stat-tile");
       const tileColumns = xlColumnCount(gridOf(tiles[0]));
 
       expect(skeletonCount).toBe(tiles.length);
@@ -555,7 +590,7 @@ describe("BrandOverviewSection · tile count == skeleton count == grid columns",
     mockFetchOk(overview());
     const brand = render(<BrandOverviewSection />);
     await waitFor(() => expect(brand.getByText("Videos")).toBeInTheDocument());
-    const brandTiles = brand.getAllByTestId("overview-tile").length;
+    const brandTiles = brand.getAllByTestId("stat-tile").length;
     brand.unmount();
 
     vi.stubGlobal(
@@ -566,7 +601,7 @@ describe("BrandOverviewSection · tile count == skeleton count == grid columns",
     await waitFor(() =>
       expect(community.getByText("Videos")).toBeInTheDocument(),
     );
-    expect(community.getAllByTestId("overview-tile").length).toBe(
+    expect(community.getAllByTestId("stat-tile").length).toBe(
       brandTiles + 1,
     );
   });

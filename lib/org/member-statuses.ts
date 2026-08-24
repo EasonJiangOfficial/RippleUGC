@@ -5,6 +5,7 @@
  * rename enforce IDENTICAL rules.
  */
 import type { OrgKind } from "@/lib/brand-auth";
+import { isValidHex, parseHex, clampContrast, toHex, type RGB } from "@/lib/color";
 
 /**
  * Resolve the REQUIRED `?orgKind=brand|community` query param that every
@@ -96,4 +97,45 @@ export function isDuplicateLabel(
 ): boolean {
   const needle = label.toLowerCase();
   return existingLabels.some((l) => l.toLowerCase() === needle);
+}
+
+/**
+ * The pair of CSS colours one status dot renders with: `light` for the light
+ * surface, `dark` for the dark one.
+ *
+ * A status colour is DATA (which status this is), so it is exempt from the
+ * blue-only accent rule. But data you cannot see communicates nothing, and the
+ * dot is 8px: a near-white pick vanishes into the light pill, a near-black one
+ * vanishes into the dark pill. This is the SAME defect and the SAME remedy as
+ * lib/campaign-edge-color.ts, and it uses the same shared `clampContrast`, so a
+ * campaign colour and a status colour cannot end up obeying two different
+ * floors.
+ *
+ * The STORED value never changes. The owner's palette is exactly what they
+ * chose; a colour that already clears the floor is returned byte-identical.
+ * Clamping on save would rewrite the data and still be wrong for one theme,
+ * which is why the picker does not do it and this does.
+ *
+ * Floor is WCAG 2.1 1.4.11 non-text contrast, 3:1 — the dot is a graphical
+ * object, not text.
+ */
+/** `--surface-secondary`, the pill's own background, light theme then dark. */
+const STATUS_PILL_LIGHT_SURFACE: RGB = [0xff, 0xff, 0xff];
+const STATUS_PILL_DARK_SURFACE: RGB = [0x16, 0x17, 0x18];
+
+/** WCAG 2.1 1.4.11 non-text contrast. */
+export const STATUS_DOT_CONTRAST_FLOOR = 3;
+
+export function statusDotColors(color: string | null | undefined): {
+  light: string;
+  dark: string;
+} {
+  if (!isValidHex(color)) {
+    return { light: "var(--color-primary)", dark: "var(--color-primary)" };
+  }
+  const rgb = parseHex(color) as RGB;
+  return {
+    light: toHex(clampContrast(rgb, STATUS_PILL_LIGHT_SURFACE, STATUS_DOT_CONTRAST_FLOOR)),
+    dark: toHex(clampContrast(rgb, STATUS_PILL_DARK_SURFACE, STATUS_DOT_CONTRAST_FLOOR)),
+  };
 }

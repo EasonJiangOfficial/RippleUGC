@@ -25,7 +25,9 @@ import { Prisma } from "@prisma/client";
 
 // ── Mock Prisma — the real trends helpers read through this. ─────────────────
 const mockPrisma = vi.hoisted(() => ({
-  platformPost: { findMany: vi.fn() },
+  // `findFirst` backs `fetchLifetimeContext` — the unbounded "most recent
+  // post" read that lets an empty chart say WHY it is empty. Series-free.
+  platformPost: { findMany: vi.fn(), findFirst: vi.fn() },
   brandMembership: { findMany: vi.fn() },
   // Earnings now read the members' CURRENT campaign rate per connected account.
   campaign: { findMany: vi.fn() },
@@ -107,6 +109,7 @@ function expectNoNaN(values: readonly number[]): void {
 beforeEach(() => {
   vi.clearAllMocks();
   mockPrisma.platformPost.findMany.mockResolvedValue([]);
+  mockPrisma.platformPost.findFirst.mockResolvedValue(null);
   mockPrisma.brandMembership.findMany.mockResolvedValue([]);
   mockPrisma.campaign.findMany.mockResolvedValue([]);
 });

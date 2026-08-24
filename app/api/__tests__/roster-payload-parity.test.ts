@@ -146,7 +146,7 @@ const PROGRESS_ENTRIES = [
   },
 ];
 
-/** A listed, non-deleted portfolio — feeds getPublicProfileUrls on both sides. */
+/** A listed, non-deleted portfolio — feeds getMarketplaceAbout on both sides. */
 const PORTFOLIOS = [
   {
     userId: CREATOR_ID,
@@ -355,7 +355,7 @@ describe("roster payload parity · the two lenses emit ONE shape", () => {
       ]);
       // Brand-only until the payloads converged:
       expect(row.username).toBe("alice_ig");
-      expect(row.publicProfileUrl).toBe("/creators/alice");
+      expect(row.publicProfileUrl).toBe("/portfolio/alice");
       expect(row.joinedAt).toBe(JOINED_AT.toISOString());
     }
   });
@@ -381,8 +381,8 @@ describe("roster payload parity · per-row safety (one bad row must not 500 a ro
     const community = await communityRow();
 
     // Falls through to the safe canonical slug on both sides.
-    expect(brand.portfolioUrl).toBe("/creators/alice");
-    expect(community.portfolioUrl).toBe("/creators/alice");
+    expect(brand.portfolioUrl).toBe("/portfolio/alice");
+    expect(community.portfolioUrl).toBe("/portfolio/alice");
   });
 
   it("survives a member with no accounts, no about and no membership extras on BOTH lenses", async () => {

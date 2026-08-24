@@ -1,0 +1,117 @@
+/**
+ * POST /api/creator/editing-queue/[id]/withdraw — pull a post back from the
+ * editor before they have opened it.
+ *
+ * ═══ WHY THIS IS A NEW ROUTE AND NOT A NEW `footageAction` ═════════════════
+ * `PATCH /api/posts/[id]` owns HAND_OFF / APPROVE / REQUEST_REVISION, and this
+ * is not a fourth member of that family: those three are all "the post moves
+ * FORWARD through the editing round trip". This one UNDOES the hand-off, and
+ * it is the only creator action on the round trip that removes a post from the
+ * editor's queue entirely. It is also, deliberately, a route the /editing page
+ * owns, so the page could ship without editing the shared post route.
+ *
+ * ═══ WHAT IT DOES, EXACTLY ════════════════════════════════════════════════
+ * Reverses `planFootageTransition`'s HAND_OFF patch and nothing else:
+ * creativePhase EDITING → FILMING, editorState → NOT_STARTED, and the editor
+ * credit cleared. It does NOT touch `videoId` (the creator's raw clips stay
+ * attached — they are their own footage), it does NOT touch `editedVideoId`
+ * (there cannot be one; see the guard), and it touches no metric, no pay and
+ * no credit field.
+ *
+ * ═══ THE GUARD IS THE WHOLE POINT ═════════════════════════════════════════
+ * Only a row the editor has NOT opened may be pulled back. `editorState` must
+ * still be NOT_STARTED. Yanking a job an editor is part way through is work
+ * destroyed with no notice, which is why V2 offered its withdrawal from the
+ * unclaimed state only, and why this refuses with 409 rather than racing.
+ *
+ * The compare-and-set in `updateMany` is what makes the guard real: an editor
+ * pressing Start between the read and the write loses the race safely, because
+ * the update matches zero rows and the caller is told so.
+ */
+import { NextResponse } from "next/server";
+import { requireSession } from "@/lib/session";
+import { prisma } from "@/lib/prisma";
+import { checkRateLimit } from "@/lib/rate-limit";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { EDITOR_HOLD_PHASE } from "@/lib/posts/editor-hold";
+
+type Params = { params: Promise<{ id: string }> };
+
+/** The reason a row cannot be pulled back, or `null` when it can. */
+export function withdrawRefusal(row: {
+  creativePhase: string;
+  editorState: string;
+  editedVideoId: string | null;
+}): string | null {
+  if (row.editedVideoId) {
+    return "Your editor already sent a cut back. Use it, ask for changes, or keep your original.";
+  }
+  if (row.creativePhase !== EDITOR_HOLD_PHASE) {
+    return "This post is not with your editor.";
+  }
+  if (row.editorState !== "NOT_STARTED") {
+    return "Your editor has already started on this, so it cannot be pulled back.";
+  }
+  return null;
+}
+
+export const POST = withJsonErrorBoundary<Params>(
+  "creator/editing-queue/withdraw",
+  async (_req, { params }) => {
+    const { userId, error } = await requireSession();
+    if (error) return error;
+
+    const limit = await checkRateLimit(`editing-withdraw:${userId}`, {
+      maxRequests: 30,
+      windowSec: 60,
+    });
+    if (!limit.allowed) {
+      return NextResponse.json(
+        { error: "Too many requests. Wait a moment and try again." },
+        { status: 429 },
+      );
+    }
+
+    const { id } = await params;
+    // Ownership is the `userId` clause, not a role check: only the creator who
+    // raised the hand-off may take it back.
+    const post = await prisma.scheduledPost.findFirst({
+      where: { id, userId },
+      select: { id: true, creativePhase: true, editorState: true, editedVideoId: true },
+    });
+    if (!post) {
+      return NextResponse.json({ error: "Post not found" }, { status: 404 });
+    }
+
+    const refusal = withdrawRefusal(post);
+    if (refusal) return NextResponse.json({ error: refusal }, { status: 409 });
+
+    const { count } = await prisma.scheduledPost.updateMany({
+      where: {
+        id,
+        userId,
+        creativePhase: EDITOR_HOLD_PHASE,
+        editorState: "NOT_STARTED",
+        editedVideoId: null,
+      },
+      data: {
+        creativePhase: "FILMING",
+        editorState: "NOT_STARTED",
+        editedByUserId: null,
+        editStartedAt: null,
+        editDoneAt: null,
+      },
+    });
+    if (count === 0) {
+      return NextResponse.json(
+        {
+          error:
+            "Your editor picked this up just now, so it could not be pulled back.",
+        },
+        { status: 409 },
+      );
+    }
+
+    return NextResponse.json({ ok: true });
+  },
+);

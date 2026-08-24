@@ -28,10 +28,10 @@
 
 import { useCallback, useEffect, useLayoutEffect, useState, useRef } from "react";
 import { useSearchParams } from "next/navigation";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
-import { Spinner } from "@/components/ui/Spinner";
-import { Badge } from "@/components/ui/Badge";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { Badge } from "@/components/shadcn/badge";
 import { motion } from "framer-motion";
 import { Instagram, Trash2, ShieldAlert, RefreshCw, FolderOpen, Link2, Pencil, ChevronDown } from "lucide-react";
 import { FacebookIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
@@ -70,6 +70,11 @@ import {
   reportConnectTimeout,
   shouldStopFeedPoll,
 } from "@/lib/oauth-connect-helpers";
+import { formatHandle } from "@/lib/platform-display";
+import {
+  PLATFORM_LABELS,
+  platformLabel,
+} from "@/lib/community/platform-labels";
 
 /**
  * Post-For-Me connect-failure copy — platform + detail-slug aware.
@@ -111,12 +116,19 @@ function pfmFailureCopy(
   return "That connection didn't complete. Please try connecting again.";
 }
 
-const PFM_FAILURE_PLATFORM_LABELS: Record<string, string> = {
-  instagram: "Instagram",
-  tiktok: "TikTok",
-  youtube: "YouTube",
-  facebook: "Facebook",
-};
+/**
+ * Connect-toast label for a platform slug of any casing, falling back to the
+ * generic "Account" when the slug is missing or is not one we know.
+ *
+ * This file used to carry TWO private lowercase-keyed copies of the brand
+ * casing (one here, one inside the oauth-signal effect) purely to get "TikTok"
+ * and "YouTube" right. Both are gone: the casing has ONE authority now, and
+ * this wrapper only supplies the fallback the toasts need.
+ */
+function connectToastLabel(platform: string | null | undefined): string {
+  const key = String(platform ?? "").toUpperCase();
+  return PLATFORM_LABELS[key as keyof typeof PLATFORM_LABELS] ?? "Account";
+}
 
 function formatCompactNumber(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return "0";
@@ -184,6 +196,12 @@ interface ConnectedAccount {
 export function shouldShowReconnectButton(
   account: Pick<ConnectedAccount, "tokenExpired">,
 ): boolean {
+  // ONE reason to reconnect: the stored credential is dead
+  // (lib/accounts/token-expired.ts). There used to be a second,
+  // `needsProviderReconnect`, meaning "stored against an aggregator other
+  // than the default one" — but publishing routes per-row on
+  // ConnectedAccount.provider, so those accounts publish fine and must NOT be
+  // told to reconnect. Removed 2026-08-20; do not reintroduce it.
   return account.tokenExpired;
 }
 
@@ -239,6 +257,14 @@ export function AccountsContent({
     "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK" | null
   >(null);
   const [syncingAccountIds, setSyncingAccountIds] = useState<Set<string>>(
+    new Set(),
+  );
+  // Accounts whose profilePictureUrl failed to load. Upstream CDN URLs expire
+  // (fbcdn signs them with an `oe=` deadline), and a broken <img> paints its
+  // ALT TEXT, which honours neither border-radius nor object-fit — so a dead
+  // avatar URL spilled a wordmark out of its circle and over the handle beside
+  // it. Fall back to the platform glyph the no-avatar branch already renders.
+  const [brokenAvatarIds, setBrokenAvatarIds] = useState<Set<string>>(
     new Set(),
   );
   // Attempt index of the in-flight feed-scrape poll, so the per-account
@@ -336,6 +362,13 @@ export function AccountsContent({
     const error = searchParams.get("error");
     const detail = searchParams.get("detail");
     const success = searchParams.get("success");
+    // The written failure sentence, put on the URL by the callback that failed.
+    // Its only writer was the Outstand callback, deleted with that provider in
+    // PR #1509, so NO live callback sets it today — this read is kept because
+    // the contract is the right one: a callback that knows which step broke
+    // should say so, and that sentence is ALWAYS preferred over anything we
+    // could compose here. Read before the replaceState below strips it.
+    const message = searchParams.get("message");
 
     // Independent of the success/error chain below: the connect succeeded but the
     // account was recycled from a previous (non-paying) RippleUGC account, so the
@@ -369,9 +402,7 @@ export function AccountsContent({
       // its own allow-listed query param here (added alongside detail by the
       // callback), since this branch has no popup payload to read it from.
       const platform = searchParams.get("platform");
-      const label = platform
-        ? (PFM_FAILURE_PLATFORM_LABELS[platform] ?? "Account")
-        : "Account";
+      const label = connectToastLabel(platform);
       toast.error(`${label} connection failed: ${pfmFailureCopy(platform, detail)}`);
     } else if (success === "instagram") {
       toast.success("Instagram connected successfully!");
@@ -381,6 +412,18 @@ export function AccountsContent({
       toast.success("YouTube connected successfully!");
     } else if (success === "facebook") {
       toast.success("Facebook connected successfully!");
+    } else if (error) {
+      // Catch-all. Every branch above is a code this file happens to know; the
+      // chain used to simply END here, so ANY other `?error=` (every Outstand
+      // one: outstand_failed, outstand_state_invalid, outstand_unavailable)
+      // produced no toast at all, and the replaceState below then deleted the
+      // evidence from the URL. A creator on mobile saw a byte-identical page
+      // and tapped Reconnect again. Show the callback's own sentence when it
+      // wrote one, and a legible fallback when it did not — never the raw slug.
+      toast.error(
+        message ??
+          "We could not finish connecting that account. Please try again.",
+      );
     }
 
     // Mobile redirect return: the connect completed via a full-page redirect
@@ -415,12 +458,6 @@ export function AccountsContent({
   //   3. window focus event — when the popup closes, the parent regains
   //      focus; if a recent oauth_signal exists, refetch
   useEffect(() => {
-    const platformLabel: Record<string, string> = {
-      instagram: "Instagram",
-      tiktok: "TikTok",
-      youtube: "YouTube",
-      facebook: "Facebook",
-    };
     const reasonText: Record<string, string> = {
       instagram_denied: "you cancelled the authorization",
       instagram_failed: "the token exchange failed, check Railway logs for details",
@@ -437,6 +474,10 @@ export function AccountsContent({
       success?: boolean;
       errorReason?: string | null;
       detail?: string | null;
+      /** The callback's own written failure sentence, threaded through the
+       *  popup bridge by lib/oauth-callback.ts. Preferred over every mapping
+       *  below when present. */
+      message?: string | null;
       ts?: number;
     }) {
       if (payload?.type !== "oauth_complete") return;
@@ -457,7 +498,7 @@ export function AccountsContent({
       // from the watchdog's POV (whether it succeeded or failed).
       oauthPendingRef.current = false;
 
-      const label = platformLabel[payload.platform as string] ?? "Account";
+      const label = connectToastLabel(payload.platform);
       if (payload.success) {
         toast.success(`${label} account connected!`);
         // Poll-until-synced: reconcile the PFM account, then keep
@@ -469,13 +510,27 @@ export function AccountsContent({
       } else {
         const reason = typeof payload.errorReason === "string" ? payload.errorReason : null;
         const detail = typeof payload.detail === "string" ? payload.detail : null;
-        const explanation =
-          reason === "post_for_me_failed"
-            ? pfmFailureCopy(payload.platform ?? null, detail)
-            : reason
-              ? (reasonText[reason] ?? reason)
-              : "unknown error";
-        toast.error(`${label} connection failed: ${explanation}`);
+        const written =
+          typeof payload.message === "string" && payload.message.trim()
+            ? payload.message.trim()
+            : null;
+        if (written) {
+          // The callback wrote a full sentence for this exact failure. Show it
+          // verbatim rather than gluing it onto a prefix that would repeat what
+          // the sentence already says.
+          toast.error(written);
+        } else {
+          const explanation =
+            reason === "post_for_me_failed"
+              ? pfmFailureCopy(payload.platform ?? null, detail)
+              : reason
+                ? (reasonText[reason] ??
+                  // NEVER `?? reason` — that printed the raw slug at the
+                  // creator ("TikTok connection failed: outstand_failed").
+                  "something went wrong on the way back, please try again")
+                : "unknown error";
+          toast.error(`${label} connection failed: ${explanation}`);
+        }
         // Failure path: clear the connecting spinner the click set, since
         // no account will arrive. Watchdogs are now obsolete.
         setConnectingPlatform(null);
@@ -839,13 +894,13 @@ export function AccountsContent({
               : a
           )
         );
-        toast.success("Campaign assignment updated");
+        toast.success("UGC Deal assignment updated");
       } else {
         const d = await res.json().catch(() => ({}));
-        toast.error(d.error || "Failed to update campaign");
+        toast.error(d.error || "Failed to update UGC deal");
       }
     } catch {
-      toast.error("Failed to update campaign");
+      toast.error("Failed to update UGC deal");
     }
   };
 
@@ -931,30 +986,28 @@ export function AccountsContent({
 
   if (isLoading) {
     return (
-      <div className="flex h-[50vh] items-center justify-center">
-        <Spinner size="lg" />
+      <div className="relative flex h-[50vh] items-center justify-center">
+        <RippleLoader variant="drop" className="absolute" />
       </div>
     );
   }
 
   return (
-    <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+    <div className="space-y-5 animate-in fade-in slide-in-from-bottom-4 duration-500">
       <div
-        className={`flex flex-col gap-4 sm:flex-row sm:items-center ${
+        className={`flex flex-col gap-3 sm:flex-row sm:items-end ${
           hideHeading ? "sm:justify-start" : "sm:justify-between"
         }`}
       >
         {!hideHeading && (
-          <div>
-            <h1 className="text-2xl font-bold text-themed">
-              Connected Accounts
-            </h1>
-            <p className="mt-2 text-themed-muted">
+          <div className="min-w-0">
+            <h1 className="text-heading-3 text-themed">Connected Accounts</h1>
+            <p className="mt-1.5 text-body-sm text-themed-muted">
               Manage your connected social channels and schedule posts.
             </p>
           </div>
         )}
-        <div className="flex flex-wrap gap-3">
+        <div className="flex flex-wrap items-center gap-2">
           {/* (removed: the "Link Accounts to Auto Warmup" CTA, its Pro-gate
               toast, and BatchLinkCookiesModal. The modal drove the Cookie
               Bridge extension — clear the user's Instagram/TikTok cookies,
@@ -994,7 +1047,11 @@ export function AccountsContent({
               <button
                 type="button"
                 data-testid="connect-account-trigger"
-                className="group/connect inline-flex items-center gap-2 rounded-xl border border-themed px-4 py-2 text-sm font-medium text-themed transition-colors hover:bg-black/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40 data-[state=open]:bg-black/10 dark:hover:bg-white/5 dark:data-[state=open]:bg-white/10"
+                /* Ghost, not filled: connecting an account is the one action
+                   on this page, but spec §6 wants a hairline ghost unless it
+                   is THE primary, and the per-card Reconnect already carries
+                   the filled accent when an account needs one. */
+                className="group/connect inline-flex min-h-11 items-center gap-2 rounded-md border border-themed-strong bg-transparent px-3 text-control font-medium text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] data-[state=open]:bg-[var(--surface-hover)] sm:min-h-9"
               >
                 Connect account
                 <ChevronDown
@@ -1005,7 +1062,7 @@ export function AccountsContent({
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="start"
-              className="w-48 surface-card border-themed text-themed"
+              className="w-48"
             >
               <DropdownMenuItem
                 data-tutorial="connect-instagram"
@@ -1046,12 +1103,22 @@ export function AccountsContent({
       </div>
 
 
-      <div data-tutorial="accounts-list" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+      <div
+        data-tutorial="accounts-list"
+        // TWO columns, never three. The owner reported the three-column grid
+        // overflowing: inside `max-w-4xl` a third of the body is ~273px, and
+        // the card's footer needs ~400px to hold "Connected <date>" plus the
+        // Reconnect + Disconnect pair, so the third column's Disconnect button
+        // was cut in half by the modal's right edge. Two columns give each
+        // card ~416px, which fits the button pair, a full platform label and a
+        // long handle on one line. Padding and type sizes are untouched.
+        className="grid grid-cols-1 gap-3 md:grid-cols-2"
+      >
         {/* Placeholder card while a freshly-connected account binds. */}
         {connectingPlatform && (
-          <GlassCard className="h-full flex flex-col items-center justify-center py-12 gap-3">
-            <Spinner size="md" />
-            <p className="text-sm text-themed-muted">
+          <Card className="flex h-full flex-col items-center justify-center gap-3 p-8">
+            <RippleLoader variant="inline" hideLabel label="Connecting" />
+            <p className="text-caption text-themed-muted">
               Connecting{" "}
               {connectingPlatform === "INSTAGRAM"
                 ? "Instagram"
@@ -1062,237 +1129,278 @@ export function AccountsContent({
                     : "YouTube"}{" "}
               account…
             </p>
-          </GlassCard>
+          </Card>
         )}
         {accounts.length === 0 && !connectingPlatform ? (
-          <div className="col-span-full py-12 text-center text-themed-dim border border-dashed border-themed rounded-2xl glass-panel">
-            <p>No accounts connected yet. Connect an account to get started.</p>
+          /* The FIRST thing a new creator sees on this surface, so it says
+             what connecting buys them rather than only naming the absence. */
+          <div className="col-span-full rounded-xl border border-dashed border-themed-strong bg-[var(--surface)] px-6 py-10 text-center">
+            <Link2
+              className="mx-auto h-5 w-5 text-themed-dim"
+              aria-hidden="true"
+            />
+            <p className="mt-3 text-body-sm font-medium text-themed">
+              No accounts connected yet
+            </p>
+            <p className="mx-auto mt-1.5 max-w-sm text-caption leading-relaxed text-themed-muted">
+              Connect Instagram, TikTok, YouTube or Facebook and Ripple can
+              schedule and publish to them for you.
+            </p>
           </div>
         ) : (
           accounts.map((account, i) => (
             <motion.div
               key={account.id}
+              // h-full so the Card's own `h-full` has something to fill:
+              // without it a card whose handle wraps to two lines is taller
+              // than its neighbour and the row's bottom edges disagree.
+              className="h-full"
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               transition={{ delay: i * 0.1 }}
             >
-              <GlassCard className="h-full flex flex-col pt-8">
-                <div className="flex justify-between items-start mb-4">
-                  {(() => {
-                    const platform = account.platform.toUpperCase();
-                    const tone =
-                      platform === "INSTAGRAM"
-                        ? "text-instagram"
-                        : platform === "YOUTUBE"
-                          ? "text-[var(--chart-youtube)]"
-                          : platform === "FACEBOOK"
-                            ? "text-[var(--chart-facebook)]"
-                            : "text-themed";
-                    return (
-                      <div className={`p-3 rounded-xl surface-secondary border border-themed ${tone}`}>
-                        {platform === "INSTAGRAM" ? (
-                          <Instagram className="h-6 w-6" />
-                        ) : platform === "YOUTUBE" ? (
-                          <YouTubeIcon className="h-6 w-6" />
-                        ) : platform === "FACEBOOK" ? (
-                          <FacebookIcon className="h-6 w-6" />
-                        ) : (
-                          <svg className="h-6 w-6 fill-current" viewBox="0 0 448 512" xmlns="http://www.w3.org/2000/svg">
-                            <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
-                          </svg>
-                        )}
-                      </div>
+              <Card className="flex h-full flex-col p-4">
+                {(() => {
+                  const platform = account.platform.toUpperCase();
+                  // Was `charAt(0) + slice(1).toLowerCase()`, which rendered
+                  // "Tiktok" and "Youtube". Brand casing is not derivable from
+                  // the enum, so it comes from the ONE shared map instead of a
+                  // seventh local copy — see the header of platform-labels.ts.
+                  const label = platformLabel(platform);
+                  // Platform IDENTITY, on the platform chart tokens rather
+                  // than the ad-hoc mix of utility classes this used to carry.
+                  // This is the one non-blue hue on the card and it names
+                  // which network the row is, which is the same carve-out
+                  // spec §2 grants platform series in charts.
+                  //
+                  // DO NOT write a wildcard token name inside a comment here.
+                  // tailwind.config content globs this file and the scanner
+                  // regex-matches class-shaped strings WITHOUT parsing
+                  // comments, so a "--chart-<star>" spelled the obvious way
+                  // emitted `color: var(--chart-*)` into the built stylesheet.
+                  // That is invalid CSS, so PostCSS failed the whole file and
+                  // EVERY route in the app 500'd. Vitest never sees Tailwind,
+                  // so the suite stayed green through it.
+                  const tone =
+                    platform === "INSTAGRAM"
+                      ? "var(--chart-instagram)"
+                      : platform === "YOUTUBE"
+                        ? "var(--chart-youtube)"
+                        : platform === "FACEBOOK"
+                          ? "var(--chart-facebook)"
+                          : "var(--text-body)";
+                  const glyph =
+                    platform === "INSTAGRAM" ? (
+                      <Instagram className="h-4 w-4" />
+                    ) : platform === "YOUTUBE" ? (
+                      <YouTubeIcon className="h-4 w-4" />
+                    ) : platform === "FACEBOOK" ? (
+                      <FacebookIcon className="h-4 w-4" />
+                    ) : (
+                      <TikTokIcon className="h-4 w-4" />
                     );
-                  })()}
+                  // Only POSTS (mediaCount) is reliably populated across
+                  // providers — POST_FOR_ME accounts never get follower/
+                  // following counts from upstream, so those cards were
+                  // removed. mediaCount falls back to the synced PlatformPost
+                  // count in /api/accounts. Also show it while a freshly-
+                  // connected account is still syncing (mediaCount is null
+                  // until the feed scrape lands) so the progress bar is
+                  // visible.
+                  const hasAnyStat =
+                    account.mediaCount !== null ||
+                    syncingAccountIds.has(account.id);
+                  const handle = formatHandle(
+                    account.username || account.platformUserId,
+                  );
+                  const canRename =
+                    platform === "TIKTOK" && account.provider === "POST_FOR_ME";
+                  return (
+                    <>
+                      {/* ONE identity block. This card used to carry TWO: a
+                          48px platform chip in its own header row, and then an
+                          avatar + name + handle block underneath it, both
+                          saying "this is an Instagram account called X". The
+                          avatar wins; the platform rides as a small glyph on
+                          the label line beside its name. */}
+                      {/* `flex-wrap` + a floor on the identity block: when the
+                          card is too narrow for a readable handle AND the
+                          status badge side by side, the badge drops to its own
+                          line (right-aligned by `ml-auto`) instead of
+                          squeezing the handle down to "@writi…". This is what
+                          the owner meant by "stack them or give the badge less
+                          room" — no extra padding, no bigger type. */}
+                      <div className="flex flex-wrap items-start gap-3">
+                        {account.profilePictureUrl &&
+                        !brokenAvatarIds.has(account.id) ? (
+                          // `object-cover` (not contain): an avatar frame is a
+                          // face crop everywhere else in this app and in every
+                          // reference product, and at 36px a contained wordmark
+                          // is a ~10px-tall strip — unreadable either way, so
+                          // letterboxing every non-square source buys nothing
+                          // and makes real photos look broken. `overflow-hidden`
+                          // makes the clip structural rather than relying on
+                          // border-radius alone.
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={account.profilePictureUrl}
+                            alt={account.displayName ?? account.username}
+                            onError={() =>
+                              setBrokenAvatarIds((prev) =>
+                                prev.has(account.id)
+                                  ? prev
+                                  : new Set(prev).add(account.id),
+                              )
+                            }
+                            className="h-9 w-9 shrink-0 overflow-hidden rounded-full border border-themed object-cover"
+                          />
+                        ) : (
+                          <div
+                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-themed bg-[var(--surface-secondary)]"
+                            style={{ color: tone }}
+                          >
+                            {glyph}
+                          </div>
+                        )}
 
-                  <div className="flex flex-col items-end gap-1">
-                    {account.tokenExpired && (
-                      <Badge variant="error" className="animate-pulse">
-                        <ShieldAlert className="w-3 h-3 mr-1" />
-                        {/* POST_FOR_ME accounts: PFM auto-refreshes the
-                            underlying OAuth token transparently, so this flag
-                            (needsReauthAt, health-sweep #40) is NEVER an
-                            actual token expiry — it's a dead refresh token,
-                            revoked permission, or invalidated session. "Token
-                            Expired" was misleading (and gave the creator no
-                            explanation of what to do); name the actual state
-                            instead. Direct-provider accounts still show the
-                            literal, accurate "Token Expired" for a real
-                            tokenExpiresAt-based expiry. */}
-                        {reconnectBadgeLabel(account.provider)}
-                      </Badge>
-                    )}
-                    {!account.tokenExpired &&
-                      account.tokenExpiresInDays !== null &&
-                      account.tokenExpiresInDays < 7 &&
-                      // TikTok's 24h tokens always read as "expires in 0d" — only show
-                      // the warning badge for platforms with multi-day token windows.
-                      account.platform.toUpperCase() !== "TIKTOK" && (
-                        <Badge variant="warning">
-                          Expires in {account.tokenExpiresInDays}d
-                        </Badge>
-                      )}
-                    {!account.tokenExpired &&
-                      (account.tokenExpiresInDays === null ||
-                        account.tokenExpiresInDays >= 7 ||
-                        account.platform.toUpperCase() === "TIKTOK") && (
-                        <Badge variant="success">Active</Badge>
-                      )}
-                  </div>
-                </div>
-
-                <div className="flex-1">
-                  {(() => {
-                    const platform = account.platform.toUpperCase();
-                    // Show the rich profile layout (avatar + display name +
-                    // @handle + stat grid) for any platform that returns
-                    // profile info — currently Instagram and TikTok. YouTube
-                    // gets the simple fallback for now.
-                    const hasRichProfile =
-                      platform === "INSTAGRAM" || platform === "TIKTOK";
-                    // Only POSTS (mediaCount) is reliably populated across
-                    // providers — POST_FOR_ME accounts never get follower/
-                    // following counts from upstream, so those cards were
-                    // removed. mediaCount falls back to the synced
-                    // PlatformPost count in /api/accounts. Also show the card
-                    // while a freshly-connected account is still syncing (its
-                    // mediaCount is null until the feed scrape lands) so the
-                    // "Syncing…" progress bar is visible.
-                    const hasAnyStat =
-                      account.mediaCount !== null ||
-                      syncingAccountIds.has(account.id);
-                    const platformLabel =
-                      platform.charAt(0) + platform.slice(1).toLowerCase();
-                    const fallbackIcon =
-                      platform === "INSTAGRAM" ? (
-                        <Instagram className="w-6 h-6 text-themed-dim" />
-                      ) : platform === "TIKTOK" ? (
-                        <svg
-                          className="w-6 h-6 fill-current text-themed-dim"
-                          viewBox="0 0 448 512"
-                          xmlns="http://www.w3.org/2000/svg"
-                        >
-                          <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
-                        </svg>
-                      ) : (
-                        <YouTubeIcon className="w-6 h-6 text-themed-dim" />
-                      );
-                    if (!hasRichProfile) {
-                      return (
-                        <>
-                          <div className="flex items-center gap-2">
-                            <h3 className="text-xl font-bold text-themed">
-                              @{account.username || account.platformUserId}
+                        <div className="min-w-[9rem] flex-1">
+                          <div className="flex min-w-0 items-center gap-1">
+                            {/* ONE line with an ellipsis. `break-all` split
+                                real handles mid-word ("@writi" / "ngwi…"),
+                                which is harder to read than a clean
+                                truncation. The two-column grid above is what
+                                makes one line enough: at ~416px a card shows
+                                "@writingwitheason" whole. `title` keeps the
+                                full string reachable on the rare handle that
+                                still needs to truncate. */}
+                            <h3
+                              className="truncate text-body-sm font-medium text-themed"
+                              title={account.displayName || handle}
+                            >
+                              {account.displayName || handle}
                             </h3>
-                            {platform === "TIKTOK" &&
-                              account.provider === "POST_FOR_ME" && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleRenameTikTok(account)}
-                                  title="Edit @handle (Post for Me only gives us the display name)"
-                                  className="p-1 rounded text-themed-dim hover:text-themed hover:bg-black/5 dark:hover:bg-white/5"
-                                >
-                                  <Pencil className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                          </div>
-                          <p className="text-sm text-themed-muted mt-1">
-                            {platformLabel}
-                          </p>
-                        </>
-                      );
-                    }
-                    return (
-                      <>
-                        <div className="flex items-center gap-3 mb-3">
-                          {account.profilePictureUrl ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={account.profilePictureUrl}
-                              alt={account.displayName ?? account.username}
-                              className="w-12 h-12 rounded-full object-cover border border-themed"
-                            />
-                          ) : (
-                            <div className="w-12 h-12 rounded-full surface-secondary border border-themed flex items-center justify-center">
-                              {fallbackIcon}
-                            </div>
-                          )}
-                          <div className="min-w-0 flex-1">
-                            {account.displayName && (
-                              <h3 className="text-base font-semibold text-themed truncate">
-                                {account.displayName}
-                              </h3>
+                            {canRename && (
+                              <button
+                                type="button"
+                                onClick={() => handleRenameTikTok(account)}
+                                title="Edit @handle (Post for Me only gives us the display name)"
+                                aria-label="Edit handle"
+                                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-sm text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+                              >
+                                <Pencil className="h-3 w-3" aria-hidden="true" />
+                              </button>
                             )}
-                            <div className="flex items-center gap-1">
-                              <p className="text-sm text-themed-muted truncate">
-                                @{account.username || account.platformUserId}
-                              </p>
-                              {platform === "TIKTOK" &&
-                                account.provider === "POST_FOR_ME" && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleRenameTikTok(account)}
-                                    title="Edit @handle (Post for Me only gives us the display name)"
-                                    className="p-0.5 rounded text-themed-dim hover:text-themed hover:bg-black/5 dark:hover:bg-white/5"
-                                  >
-                                    <Pencil className="w-3 h-3" />
-                                  </button>
-                                )}
-                            </div>
                           </div>
+                          <p className="mt-0.5 flex items-center gap-1.5 truncate text-label text-themed-muted">
+                            <span
+                              className="inline-flex shrink-0 [&_svg]:h-3 [&_svg]:w-3"
+                              style={{ color: tone }}
+                              aria-hidden="true"
+                            >
+                              {glyph}
+                            </span>
+                            <span className="truncate">
+                              {account.displayName ? handle : label}
+                            </span>
+                          </p>
                         </div>
 
-                        {hasAnyStat && (
-                          <div className="mb-3 text-center">
-                            <div className="p-2 rounded-lg surface-secondary border border-themed">
-                              {syncingAccountIds.has(account.id) ? (
-                                <div className="h-5 flex items-center justify-center">
-                                  <div className="w-full h-1 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
-                                    <div
-                                      className="h-full bg-blue-500 rounded-full transition-[width] duration-500 ease-out"
-                                      style={{
-                                        width: `${feedPollProgressPct({
-                                          attempt: syncAttempt,
-                                          maxAttempts: CONNECT_PHASE2_MAX_ATTEMPTS,
-                                        })}%`,
-                                      }}
-                                    />
-                                  </div>
-                                </div>
-                              ) : (
-                                <div className="text-sm font-bold text-themed">
-                                  {formatCompactNumber(account.mediaCount ?? 0)}
-                                </div>
-                              )}
-                              <div className="text-[10px] text-themed-dim uppercase tracking-wider">
-                                {syncingAccountIds.has(account.id) ? "Syncing…" : "Posts"}
-                              </div>
-                            </div>
-                          </div>
-                        )}
+                        {/* ONE predicate for the badge AND the footer button.
+                            They used to disagree, so a card could show a green
+                            "Active" badge and a blue "Reconnect" button at the
+                            same time. Reported 2026-08-20. Any future reason to
+                            reconnect belongs in shouldShowReconnectButton,
+                            where both halves read it. */}
+                        <div className="ml-auto flex shrink-0 flex-col items-end gap-1">
+                          {shouldShowReconnectButton(account) && (
+                            /* The pulse is gone: a badge that throbs is
+                               decoration, and the word plus the danger plate
+                               already say it. */
+                            <Badge variant="destructive">
+                              <ShieldAlert aria-hidden="true" />
+                              {/* POST_FOR_ME accounts: PFM auto-refreshes the
+                                  underlying OAuth token transparently, so this
+                                  flag (needsReauthAt, health-sweep #40) is
+                                  NEVER an actual token expiry — it's a dead
+                                  refresh token, revoked permission, or
+                                  invalidated session. "Token Expired" was
+                                  misleading (and gave the creator no
+                                  explanation of what to do); name the actual
+                                  state instead. Direct-provider accounts still
+                                  show the literal, accurate "Token Expired"
+                                  for a real tokenExpiresAt-based expiry. */}
+                              {reconnectBadgeLabel(account.provider)}
+                            </Badge>
+                          )}
+                          {!shouldShowReconnectButton(account) &&
+                            account.tokenExpiresInDays !== null &&
+                            account.tokenExpiresInDays < 7 &&
+                            // TikTok's 24h tokens always read as "expires in
+                            // 0d" — only show the warning badge for platforms
+                            // with multi-day token windows.
+                            account.platform.toUpperCase() !== "TIKTOK" && (
+                              <Badge variant="warning">
+                                Expires in {account.tokenExpiresInDays}d
+                              </Badge>
+                            )}
+                          {!shouldShowReconnectButton(account) &&
+                            (account.tokenExpiresInDays === null ||
+                              account.tokenExpiresInDays >= 7 ||
+                              account.platform.toUpperCase() === "TIKTOK") && (
+                              <Badge variant="success">Active</Badge>
+                            )}
+                        </div>
+                      </div>
 
-                        {platform === "INSTAGRAM" && account.fbPageName && (
-                          <p className="text-xs text-themed-dim mb-2">
-                            Linked to FB Page: {account.fbPageName}
-                          </p>
-                        )}
-                      </>
-                    );
-                  })()}
-                </div>
+                      {hasAnyStat && (
+                        <div className="mt-3 flex items-center justify-between gap-3 rounded-md border border-themed bg-[var(--surface-secondary)] px-3 py-2">
+                          <span className="text-label text-themed-muted">
+                            {syncingAccountIds.has(account.id)
+                              ? "Syncing…"
+                              : "Posts"}
+                          </span>
+                          {syncingAccountIds.has(account.id) ? (
+                            <div className="h-1 w-24 overflow-hidden rounded-full bg-[var(--surface-hover)]">
+                              <div
+                                className="h-full rounded-full bg-[var(--color-primary)] transition-[width] duration-500 ease-out"
+                                style={{
+                                  width: `${feedPollProgressPct({
+                                    attempt: syncAttempt,
+                                    maxAttempts: CONNECT_PHASE2_MAX_ATTEMPTS,
+                                  })}%`,
+                                }}
+                              />
+                            </div>
+                          ) : (
+                            <span className="text-mono-data text-themed">
+                              {formatCompactNumber(account.mediaCount ?? 0)}
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {platform === "INSTAGRAM" && account.fbPageName && (
+                        <p className="mt-2 text-label text-themed-dim">
+                          Linked to FB Page: {account.fbPageName}
+                        </p>
+                      )}
+                    </>
+                  );
+                })()}
 
                 {/* Campaign selector */}
-                <div className="mt-4 p-3 rounded-lg surface-secondary border border-themed">
-                  <div className="flex items-center gap-2 mb-2">
-                    <FolderOpen className="w-4 h-4 text-themed-muted" />
-                    <span className="text-xs font-medium text-themed-muted">Campaign</span>
-                  </div>
+                <div className="mt-3">
+                  <label className="mb-1.5 flex items-center gap-1.5 text-label text-themed-muted">
+                    <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                    UGC Deal
+                  </label>
                   <select
+                    aria-label="UGC Deal"
                     value={account.campaignId ?? ""}
                     onChange={(e) => handleCampaignChange(account.id, e.target.value)}
-                    className="w-full h-8 px-2 text-sm rounded-md surface-secondary border border-themed text-themed focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    className="glass-input h-11 w-full px-2.5 text-control focus:outline-none sm:h-9"
                   >
-                    <option value="">No campaign</option>
+                    <option value="">No UGC deal</option>
                     {campaigns.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name}
@@ -1313,15 +1421,15 @@ export function AccountsContent({
                       <Link2 className="w-4 h-4 text-themed-muted" />
                       <span className="text-xs font-medium text-themed-muted">Auto Warmup</span>
                       {!isPro ? (
-                        <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Pro</Badge>
+                        <Badge variant="default">Pro</Badge>
                       ) : account.cookieLinked ? (
                         account.cookieExpired ? (
-                          <Badge variant="error" className="text-[10px] px-1.5 py-0 h-4">Expired</Badge>
+                          <Badge variant="destructive">Expired</Badge>
                         ) : (
-                          <Badge variant="success" className="text-[10px] px-1.5 py-0 h-4">Linked</Badge>
+                          <Badge variant="success">Linked</Badge>
                         )
                       ) : (
-                        <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Not linked</Badge>
+                        <Badge variant="default">Not linked</Badge>
                       )}
                     </div>
                     <div className="flex items-center gap-2">
@@ -1347,11 +1455,11 @@ export function AccountsContent({
                       <Globe className="w-4 h-4 text-themed-muted" />
                       <span className="text-xs font-medium text-themed-muted">Warmup Proxy</span>
                       {!isPro ? (
-                        <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Pro</Badge>
+                        <Badge variant="default">Pro</Badge>
                       ) : account.hasProxy ? (
-                        <Badge variant="success" className="text-[10px] px-1.5 py-0 h-4">Configured</Badge>
+                        <Badge variant="success">Configured</Badge>
                       ) : (
-                        <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Not set</Badge>
+                        <Badge variant="default">Not set</Badge>
                       )}
                     </div>
                     {isPro && (
@@ -1366,41 +1474,62 @@ export function AccountsContent({
                 </div>
                 */}
 
-                <div className="mt-4 pt-4 border-t border-themed flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 sm:gap-3">
-                  <span className="text-xs text-themed-dim truncate min-w-0">
+                <div className="mt-4 flex flex-col gap-2 border-t border-themed pt-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+                  <span className="min-w-0 truncate text-label text-themed-dim">
                     Connected {format(new Date(account.createdAt), "MMM d")}
                   </span>
-                  {shouldShowReconnectButton(account) ? (
+                  {/* Reconnect and Disconnect, not one OR the other.
+                      This used to be a strict ternary, so an account flagged
+                      for reconnect rendered NO disconnect button — and under
+                      the Post for Me cutover that is every stored account.
+                      Disconnect is sometimes the ONLY remedy: rename your
+                      handle before reconnecting and the stale row keeps the
+                      campaign (findSupersededAccounts matches on the
+                      normalized handle, so it never retires it), the new row
+                      gets none, and assigning it 409s with "Disconnect it
+                      first" — an instruction the UI did not let you follow.
+                      Healthy accounts are unchanged: they show Disconnect
+                      alone, exactly as before. */}
+                  <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+                    {shouldShowReconnectButton(account) && (
+                      /* The one filled accent a card ever shows, and only when
+                         the account genuinely needs the creator to act. */
+                      <Button
+                        size="sm"
+                        className="w-full shrink-0 sm:w-auto"
+                        onClick={() =>
+                          startConnect(
+                            account.platform.toLowerCase() as
+                              | "instagram"
+                              | "tiktok"
+                              | "youtube"
+                              | "facebook",
+                          )
+                        }
+                      >
+                        <RefreshCw className="w-4 h-4 mr-1.5" />
+                        Reconnect
+                      </Button>
+                    )}
+                    {/* Destructive, but not loud: a ghost plate with danger
+                        ink rather than a second filled button competing with
+                        Reconnect (spec §6). The colour is an inline style so
+                        it beats `glass-button`'s own `text-themed` rule
+                        deterministically instead of by stylesheet order. */}
                     <Button
+                      variant="secondary"
                       size="sm"
-                      className="h-8 px-3 shrink-0 w-full sm:w-auto"
-                      onClick={() =>
-                        startConnect(
-                          account.platform.toLowerCase() as
-                            | "instagram"
-                            | "tiktok"
-                            | "youtube"
-                            | "facebook",
-                        )
-                      }
-                    >
-                      <RefreshCw className="w-4 h-4 mr-1.5" />
-                      Reconnect
-                    </Button>
-                  ) : (
-                    <Button
-                      variant="danger"
-                      size="sm"
-                      className="h-8 px-3 shrink-0 w-full sm:w-auto"
+                      style={{ color: "var(--color-danger)" }}
+                      className="w-full shrink-0 sm:w-auto"
                       onClick={() => handleDelete(account.id)}
                       isLoading={isDeleting === account.id}
                     >
                       <Trash2 className="w-4 h-4 mr-1.5" />
                       Disconnect
                     </Button>
-                  )}
+                  </div>
                 </div>
-              </GlassCard>
+              </Card>
             </motion.div>
           ))
         )}

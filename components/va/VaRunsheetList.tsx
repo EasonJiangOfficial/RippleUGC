@@ -12,6 +12,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { InstagramIcon, TikTokIcon } from "@/components/ui/PlatformIcon";
 import { RunsheetTaskRow } from "@/components/va/RunsheetTaskRow";
 import type { RunsheetRow, VaRunsheet } from "@/lib/va/runsheet";
+import { formatHandle } from "@/lib/platform-display";
 
 interface PostGroup {
   postId: string;
@@ -116,7 +117,7 @@ export function VaRunsheetList({
                   {g.head.campaign.brandName ?? g.head.campaign.name}
                 </span>
                 {g.tightSpacing && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--color-danger)]/15 px-2 py-0.5 text-[10px] font-semibold text-[var(--color-danger)]">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-2 py-0.5 text-[10px] font-semibold text-[var(--color-danger)]">
                     <AlertTriangle className="h-3 w-3" />
                     Tight spacing
                   </span>
@@ -138,7 +139,7 @@ export function VaRunsheetList({
                 )}
                 {g.head.platformHandles.map((h) => (
                   <span key={`${h.platform}:${h.handle}`} className="inline-flex items-center gap-1">
-                    <HandleGlyph platform={h.platform} />@{h.handle}
+                    <HandleGlyph platform={h.platform} />{formatHandle(h.handle)}
                   </span>
                 ))}
               </div>

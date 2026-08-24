@@ -49,7 +49,7 @@ import {
   revokeReviewLink,
   buildReviewLinkUrl,
 } from "@/lib/review-link/token";
-import { publicReviewLinkAllowed } from "@/lib/review-link/gate";
+import { publicReviewLinkAllowed, rawFootageOnly } from "@/lib/review-link/gate";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -66,6 +66,8 @@ async function resolvePost(brandId: string, postId: string) {
     select: {
       id: true,
       videoId: true,
+      creativePhase: true,
+      editedVideoId: true,
       autoFeedbackOverride: true,
       user: { select: { reviewLinksDisabled: true } },
       campaign: {
@@ -103,16 +105,19 @@ async function postHandler(req: NextRequest, { params }: Params) {
   // Refuse to mint a token the public resolver would reject anyway. Same
   // predicate, so "can I share this?" and "does this link work?" can never
   // disagree.
-  const allowed = publicReviewLinkAllowed({
+  const eligibility = {
     videoId: post.videoId,
     autoFeedbackOverride: post.autoFeedbackOverride,
     ownerLinksDisabled: post.user?.reviewLinksDisabled ?? false,
-  });
-  if (!allowed) {
+    creativePhase: post.creativePhase,
+    editedVideoId: post.editedVideoId,
+  };
+  if (!publicReviewLinkAllowed(eligibility)) {
     return NextResponse.json(
       {
-        error:
-          "This video can't have a review link. Attach a video first, or check that review links haven't been switched off for this post.",
+        error: rawFootageOnly(eligibility)
+          ? "There's no finished video to review yet. This post is still in editing, so the only footage on it is the raw clips. A link is created on its own once the final cut is chosen."
+          : "This video can't have a review link. Attach a video first, or check that review links haven't been switched off for this post.",
       },
       { status: 409 },
     );

@@ -14,11 +14,11 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type { TeamMemberSummary } from "@/lib/team/provision";
-import { detachEditorFromOrg } from "@/lib/editor/task-detach";
 import {
   findCrossOrgConfinedSeat,
   isConfinedStaffRole,
 } from "@/lib/team/seat-conflict";
+import { resolveDisplayImage } from "@/lib/resolve-image";
 
 /** One row of the team list — the org owner plus each membership. */
 export interface TeamListEntry {
@@ -65,33 +65,46 @@ export async function listTeam(orgId: string): Promise<TeamListEntry[]> {
     }),
   ]);
 
-  return [
+  // `image` MUST go through `resolveDisplayImage` before it leaves here.
+  // `User.image` is dual-format — a full https URL from Google OAuth, or the
+  // BARE storage key `avatars/<id>/profile.jpg` that POST /api/user/avatar
+  // writes — and this list is rendered straight into an <img src> by
+  // components/org/OrgTeamCard.tsx. A bare key in a `src` resolves against the
+  // CURRENT ROUTE, so it 404s and paints a broken-image glyph.
+  //
+  // That is the owner's 2026-08-24 report: their OWN avatar rendered in the
+  // sidebar footer (GET /api/user/profile rewrites the key to
+  // /api/user/avatar) and showed a torn-page icon in the member list on the
+  // same page load, while members with no picture beside them showed clean
+  // letters. /api/user/avatar cannot serve the general case — it reads the
+  // SESSION user and takes no id, so it only ever serves the viewer their own
+  // face. Signing the stored path is what works for everyone else.
+  return Promise.all([
     ...(owner
       ? [
-          {
+          (async () => ({
             id: owner.id,
             name: owner.name,
             email: owner.email,
-            image: owner.image,
+            image: await resolveDisplayImage(owner.image),
             role: "OWNER" as const,
             isOwner: true,
             emailOnCreatorAlerts: owner.emailOnCreatorAlerts,
-          },
+          }))(),
         ]
       : []),
-    ...members.map((m) => ({
+    ...members.map(async (m) => ({
       id: m.id,
       userId: m.userId,
       name: m.user.name,
       email: m.user.email,
-      image: m.user.image,
+      image: await resolveDisplayImage(m.user.image),
       role: m.role,
       isOwner: false,
       emailOnCreatorAlerts: m.emailOnCreatorAlerts,
     })),
-  ];
+  ]);
 }
-
 
 /** Default creator-alert digest opt-in for a newly invited staff role. */
 export function defaultEmailOnCreatorAlertsForRole(role: string): boolean {
@@ -233,11 +246,10 @@ export async function changeTeamRole(
     }
   }
 
-  const detaching = isEditorRole(member.role) && !isEditorRole(role);
   // NO REMINDER CLEANUP ON DEMOTION — REMOVED 2026-08-09, DELIBERATELY.
   //
   // Demoting OWNER/MANAGER → a staff role used to delete every CreatorReminder
-  // that user had written for this org, mirroring `detaching` above. The
+  // that user had written for this org. The
   // justification was that reminders were PRIVATE TO THEIR AUTHOR, so after the
   // demotion the rows were unreachable by them and had never been reachable by
   // anyone else — invisible, undeletable notes about named students.
@@ -247,15 +259,7 @@ export async function changeTeamRole(
   // a demoted manager's reminders stay on every remaining manager's dashboard,
   // still attributed to them, and the work still gets done. Deleting them would
   // now be silent loss of the ORG's data because one person's role changed.
-  // detachEditorFromOrg is NOT the same case: an unclaimed task must return to
-  // the pool or nobody can pick it up.
-  const updated = detaching
-    ? await prisma.$transaction(async (tx) => {
-        const u = await applyRoleUpdate(tx, orgId, memberId, role);
-        await detachEditorFromOrg(tx, member.userId, orgId);
-        return u;
-      })
-    : await applyRoleUpdate(prisma, orgId, memberId, role);
+  const updated = await applyRoleUpdate(prisma, orgId, memberId, role);
 
   return {
     status: "updated",
@@ -264,7 +268,7 @@ export async function changeTeamRole(
       userId: updated.userId,
       name: updated.user.name,
       email: updated.user.email,
-      image: updated.user.image,
+      image: await resolveDisplayImage(updated.user.image),
       role: updated.role,
     },
   };
@@ -320,7 +324,7 @@ export async function setTeamMemberAlertEmailPref(
       userId: updated.userId,
       name: updated.user.name,
       email: updated.user.email,
-      image: updated.user.image,
+      image: await resolveDisplayImage(updated.user.image),
       role: updated.role,
       emailOnCreatorAlerts: updated.emailOnCreatorAlerts,
     },
@@ -361,12 +365,8 @@ export async function removeTeamMember(
     return { status: "self" };
   }
 
-  const isEditorSeat = member.role === "EDITOR" || member.role === "HEAD_EDITOR";
   await prisma.$transaction(async (tx) => {
     await tx.brandTeamMember.delete({ where: { id: memberId } });
-    if (isEditorSeat) {
-      await detachEditorFromOrg(tx, member.userId, orgId);
-    }
     // NO REMINDER CLEANUP — see the matching note in changeTeamRole. A
     // per-creator reminder is the ORG's since 2026-08-09, not its author's, so a
     // departing team member leaves it behind exactly as they leave behind a

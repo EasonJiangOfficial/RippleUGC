@@ -24,12 +24,9 @@ import type { TrendingItem } from "@/components/inspiration/trending-item";
 import { useToast } from "@/lib/toast-context";
 import { format } from "date-fns";
 import { timeAgo } from "@/lib/relative-time";
+import { formatCompactCount } from "@/lib/format-views";
+import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
 
-function fmtCount(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return String(n);
-}
 
 interface InspirationCardProps {
   id: string;
@@ -90,6 +87,7 @@ export function InspirationCard({
   // source link" affordance so the user doesn't have to open the thumbnail,
   // land on the platform, and copy the URL by hand.
   const [linkCopied, setLinkCopied] = useState(false);
+  const armTimeout = useUnmountSafeTimeout();
 
   const handleCopyLink = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -98,7 +96,7 @@ export function InspirationCard({
       await navigator.clipboard.writeText(postUrl);
       setLinkCopied(true);
       toast.success("Link copied");
-      setTimeout(() => setLinkCopied(false), 2000);
+      armTimeout(() => setLinkCopied(false), 2000);
     } catch {
       toast.error("Couldn't copy link");
     }
@@ -157,7 +155,7 @@ export function InspirationCard({
       await navigator.clipboard.writeText(transcript);
       setCopied(true);
       toast.success("Transcript copied to clipboard");
-      setTimeout(() => setCopied(false), 2000);
+      armTimeout(() => setCopied(false), 2000);
     } catch {
       toast.error("Failed to copy transcript");
     }
@@ -165,7 +163,7 @@ export function InspirationCard({
 
   const PlatformIcon =
     platform === "INSTAGRAM" ? (
-      <Instagram className="w-3.5 h-3.5 text-blue-400" />
+      <Instagram className="w-3.5 h-3.5 text-[var(--color-instagram)]" />
     ) : (
       <TikTokIcon className="w-3 h-3 text-themed-muted" />
     );
@@ -196,8 +194,8 @@ export function InspirationCard({
         }
         className={`rounded-xl border transition-colors group cursor-pointer ${
           usedAsInspiration
-            ? "border-emerald-400 bg-emerald-50 dark:bg-emerald-900/20 ring-1 ring-emerald-400/30"
-            : "surface-secondary border-themed hover:border-blue-600/30 dark:hover:border-blue-600/30"
+            ? "border-[color-mix(in_srgb,var(--color-success)_45%,transparent)] bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] ring-1 ring-[color-mix(in_srgb,var(--color-success)_35%,transparent)]"
+            : "surface-secondary border-themed hover:border-[color-mix(in_srgb,var(--color-primary)_52%,transparent)]"
         }`}
       >
         <div className="flex gap-4 p-4">
@@ -207,7 +205,7 @@ export function InspirationCard({
             target="_blank"
             rel="noopener noreferrer"
             onClick={(e) => e.stopPropagation()}
-            className="shrink-0 w-16 h-28 rounded-lg overflow-hidden bg-black/10 dark:bg-white/5 relative"
+            className="shrink-0 w-16 h-28 rounded-lg overflow-hidden bg-[var(--surface-hover)] relative"
           >
             {thumbnailUrl ? (
               <img
@@ -217,13 +215,17 @@ export function InspirationCard({
               />
             ) : (
               <div className="w-full h-full flex items-center justify-center surface-secondary border border-themed">
-                <Eye className="w-5 h-5 text-blue-500/70" />
+                <Eye className="w-5 h-5 text-[color-mix(in_srgb,var(--link)_70%,transparent)]" />
               </div>
             )}
             <div className="absolute inset-0 flex items-center justify-center bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity">
+              {/* The disc is bg-white/90 in BOTH themes because it sits on
+                  video, so its glyph is theme-independent too. A token here
+                  is the bug, not the fix: --foreground is #ffffff in dark,
+                  which made the play arrow vanish on hover. */}
               <div className="w-8 h-8 rounded-full bg-white/90 flex items-center justify-center shadow-lg">
                 <Play
-                  className="w-4 h-4 text-gray-900 ml-0.5"
+                  className="w-4 h-4 text-black ml-0.5"
                   fill="currentColor"
                 />
               </div>
@@ -234,7 +236,7 @@ export function InspirationCard({
           <div className="flex-1 min-w-0">
             <p className="text-themed text-sm leading-relaxed line-clamp-2 mb-2">
               {caption || (
-                <span className="text-themed-dim italic">No caption</span>
+                <span className="text-themed-dim">No caption</span>
               )}
             </p>
 
@@ -251,19 +253,22 @@ export function InspirationCard({
             </div>
 
             <div className="flex items-center gap-3 text-xs text-themed-muted">
+              {/* NOT formatViewCount: the `> 0` guard already hides a
+                  never-measured count entirely, so this never renders a
+                  misleading "0". See lib/format-views.ts. */}
               {viewCount > 0 && (
                 <span className="flex items-center gap-1">
                   <Eye className="w-3 h-3" />
-                  {fmtCount(viewCount)}
+                  {formatCompactCount(viewCount)}
                 </span>
               )}
               <span className="flex items-center gap-1">
                 <Heart className="w-3 h-3" />
-                {fmtCount(likeCount)}
+                {formatCompactCount(likeCount)}
               </span>
               <span className="flex items-center gap-1">
                 <MessageCircle className="w-3 h-3" />
-                {fmtCount(commentCount)}
+                {formatCompactCount(commentCount)}
               </span>
             </div>
           </div>
@@ -292,7 +297,7 @@ export function InspirationCard({
 
             {/* Panel — elevated layer (z-[111]), above the planner panel. */}
             <motion.div
-              className="fixed inset-y-0 right-0 z-[111] w-full max-w-md flex flex-col bg-white/95 dark:bg-[var(--background)] backdrop-blur-xl border-l border-themed"
+              className="fixed inset-y-0 right-0 z-[111] w-full max-w-md flex flex-col bg-[var(--glass-bg)] border-l border-themed"
               initial={{ x: "100%" }}
               animate={{ x: 0 }}
               exit={{ x: "100%" }}
@@ -306,7 +311,7 @@ export function InspirationCard({
                 <button
                   type="button"
                   onClick={() => setDetailOpen(false)}
-                  className="p-2 rounded-lg surface-secondary text-themed-muted hover:text-themed hover:bg-black/10 dark:hover:bg-white/10 transition-colors"
+                  className="p-2 rounded-lg surface-secondary text-themed-muted hover:text-themed hover:bg-[var(--surface-hover)] transition-colors"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -319,7 +324,7 @@ export function InspirationCard({
                   href={postUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="block relative w-full aspect-[9/16] max-h-[400px] rounded-xl overflow-hidden bg-black/10 dark:bg-white/5 group/thumb"
+                  className="block relative w-full aspect-[9/16] max-h-[400px] rounded-xl overflow-hidden bg-[var(--surface-hover)] group/thumb"
                 >
                   {thumbnailUrl ? (
                     <img
@@ -329,13 +334,13 @@ export function InspirationCard({
                     />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center">
-                      <Eye className="w-10 h-10 text-blue-500/50" />
+                      <Eye className="w-10 h-10 text-[color-mix(in_srgb,var(--link)_50%,transparent)]" />
                     </div>
                   )}
                   <div className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-0 group-hover/thumb:opacity-100 transition-opacity">
                     <div className="w-14 h-14 rounded-full bg-white/90 flex items-center justify-center shadow-xl">
                       <Play
-                        className="w-7 h-7 text-gray-900 ml-1"
+                        className="w-7 h-7 text-black ml-1"
                         fill="currentColor"
                       />
                     </div>
@@ -366,11 +371,11 @@ export function InspirationCard({
                   <button
                     type="button"
                     onClick={handleCopyLink}
-                    className="w-full flex items-center justify-center gap-2 surface-secondary border border-themed text-themed hover:border-blue-600/40 px-4 py-2.5 rounded-xl text-sm font-medium transition-colors"
+                    className="w-full flex items-center justify-center gap-2 surface-secondary border border-themed text-themed hover:border-[color-mix(in_srgb,var(--color-primary)_52%,transparent)] px-4 py-2.5 rounded-xl text-sm font-medium transition-colors"
                   >
                     {linkCopied ? (
                       <>
-                        <Check className="w-4 h-4 text-emerald-500" />
+                        <Check className="w-4 h-4 text-[var(--color-success)]" />
                         Link copied
                       </>
                     ) : (
@@ -384,11 +389,13 @@ export function InspirationCard({
 
                 {/* Metrics */}
                 <div className="grid grid-cols-3 gap-3">
+                  {/* NOT formatViewCount: the `> 0` guard already hides a
+                      never-measured count entirely. See lib/format-views.ts. */}
                   {viewCount > 0 && (
                     <div className="flex flex-col items-center gap-1 surface-secondary rounded-xl p-3">
-                      <Eye className="w-5 h-5 text-blue-400" />
+                      <Eye className="w-4 h-4 text-themed-dim" />
                       <span className="text-lg font-semibold text-themed">
-                        {fmtCount(viewCount)}
+                        {formatCompactCount(viewCount)}
                       </span>
                       <span className="text-[10px] text-themed-dim uppercase tracking-wider">
                         Views
@@ -396,18 +403,18 @@ export function InspirationCard({
                     </div>
                   )}
                   <div className="flex flex-col items-center gap-1 surface-secondary rounded-xl p-3">
-                    <Heart className="w-5 h-5 text-red-400" />
+                    <Heart className="w-5 h-5 text-[var(--color-danger)]" />
                     <span className="text-lg font-semibold text-themed">
-                      {fmtCount(likeCount)}
+                      {formatCompactCount(likeCount)}
                     </span>
                     <span className="text-[10px] text-themed-dim uppercase tracking-wider">
                       Likes
                     </span>
                   </div>
                   <div className="flex flex-col items-center gap-1 surface-secondary rounded-xl p-3">
-                    <MessageCircle className="w-5 h-5 text-blue-400" />
+                    <MessageCircle className="w-4 h-4 text-themed-dim" />
                     <span className="text-lg font-semibold text-themed">
-                      {fmtCount(commentCount)}
+                      {formatCompactCount(commentCount)}
                     </span>
                     <span className="text-[10px] text-themed-dim uppercase tracking-wider">
                       Comments
@@ -443,7 +450,7 @@ export function InspirationCard({
                               setDetailOpen(false);
                               toast.success("Transcript added to script field");
                             }}
-                            className="flex items-center gap-1 text-xs font-medium text-emerald-500 hover:text-emerald-400 transition-colors"
+                            className="flex items-center gap-1 text-xs font-medium text-[var(--color-success)] hover:text-[var(--color-success)] transition-colors"
                           >
                             <FileText className="w-3.5 h-3.5" />
                             Use Transcript
@@ -451,7 +458,7 @@ export function InspirationCard({
                         )}
                         <button
                           onClick={handleCopy}
-                          className="flex items-center gap-1 text-xs font-medium text-blue-500 hover:text-blue-400 transition-colors"
+                          className="flex items-center gap-1 text-xs font-medium text-[var(--link)] hover:text-[var(--color-primary)] transition-colors"
                         >
                           {copied ? (
                             <>
@@ -483,7 +490,7 @@ export function InspirationCard({
                       // WHY (visible text, not a title attribute an AT/
                       // keyboard user on a disabled control can't reach).
                       disabled={transcribing || budgetExhausted}
-                      className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed text-white px-4 py-3 rounded-xl text-sm font-medium transition-colors"
+                      className="w-full flex items-center justify-center gap-2 bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] disabled:opacity-60 disabled:cursor-not-allowed text-[var(--color-primary-foreground)] px-4 py-3 rounded-xl text-sm font-medium transition-colors"
                     >
                       {transcribing ? (
                         <>
@@ -493,7 +500,7 @@ export function InspirationCard({
                       ) : budgetExhausted ? (
                         <>
                           <FileText className="w-4 h-4" />
-                          At capacity — try again later
+                          At capacity, try again later
                         </>
                       ) : (
                         <>
@@ -507,8 +514,8 @@ export function InspirationCard({
                   {/* Transcribing progress */}
                   {transcribing && (
                     <div className="mt-3">
-                      <div className="w-full h-1.5 bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
-                        <div className="h-full bg-blue-500 rounded-full animate-[transcribe-progress_2s_ease-in-out_infinite]" />
+                      <div className="w-full h-1.5 bg-[var(--surface-hover)] rounded-full overflow-hidden">
+                        <div className="h-full bg-[var(--color-primary)] rounded-full animate-[transcribe-progress_2s_ease-in-out_infinite]" />
                       </div>
                       <p className="text-[10px] text-themed-dim mt-1.5">
                         Transcribing audio... This may take a moment.

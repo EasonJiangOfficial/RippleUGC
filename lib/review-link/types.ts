@@ -23,6 +23,19 @@ export interface ReviewLinkEligibilityInput {
   readonly autoFeedbackOverride: boolean | null;
   /** ACCOUNT-WIDE kill switch (`User.reviewLinksDisabled` on the post owner). */
   readonly ownerLinksDisabled: boolean;
+  /**
+   * `ScheduledPost.creativePhase`. "EDITING" means the row is out at an editor
+   * and `videoId` is the creator's RAW CLIPS, not a finished cut. Required, not
+   * optional: a caller that cannot supply it would silently re-open the defect
+   * this field exists to close (see `lib/posts/editor-hold.ts`).
+   */
+  readonly creativePhase: string | null;
+  /**
+   * `ScheduledPost.editedVideoId` — the editor's delivered cut. Set and NOT
+   * equal to `videoId` means the delivery has not been accepted yet, so
+   * `videoId` is still the raw footage.
+   */
+  readonly editedVideoId: string | null;
 }
 
 /**
@@ -128,6 +141,41 @@ export type PublicReviewStatus =
  *
  * Every field is justified in `toPublicReviewView`.
  */
+/**
+ * The reference video the creator modelled the submission on, when there is
+ * one (1 of 925 tokened posts has one, so `null` is the normal case).
+ *
+ * PRIVACY: this describes a THIRD PARTY's already-public post. `creatorHandle`
+ * is a public account username on a public permalink, never our creator and
+ * never a ConnectedAccount handle. The snapshot's `videoUrl` is deliberately
+ * NOT carried: it is a signed third-party CDN URL with an embedded access
+ * token, and the permalink in `postUrl` is what a reviewer actually wants.
+ */
+export interface PublicReviewReference {
+  /** Snapshot title, captured at link time so it survives ingestion churn. */
+  readonly title: string | null;
+  /** Poster image (our mirrored CDN copy), or null. */
+  readonly thumbnailUrl: string | null;
+  /** Public permalink to the original post, or null. */
+  readonly postUrl: string | null;
+  /** Platform ENUM only. Never the account behind it. */
+  readonly platform: string | null;
+  /** The third-party public creator's handle, no leading `@`. */
+  readonly creatorHandle: string | null;
+  /** The original's opening line, when enrichment captured one. */
+  readonly hook: string | null;
+  /** ISO timestamp the original was posted, or null. */
+  readonly postedAt: string | null;
+  /**
+   * Live metrics off the source row. Null when the source is gone — 23% of
+   * referenced rows lose theirs to ingestion churn, and "no numbers" must be
+   * distinguishable from "zero".
+   */
+  readonly viewCount: number | null;
+  readonly likeCount: number | null;
+  readonly commentCount: number | null;
+}
+
 export interface PublicReviewView {
   /** Coarse status (see PublicReviewStatus). */
   readonly status: PublicReviewStatus;
@@ -147,6 +195,27 @@ export interface PublicReviewView {
   readonly submittedFeedback: string | null;
   /** ISO timestamp the link stops working — the page shows a countdown. */
   readonly expiresAt: string;
+  /**
+   * The hashtags that publish UNDERNEATH the caption, already resolved through
+   * the same post-then-campaign-default precedence the publisher uses
+   * (`resolvePublishHashtags`). The live page showed `description` alone, so a
+   * reviewer approved paid-disclosure tags they were never shown.
+   */
+  readonly hashtags: readonly string[];
+  /**
+   * Which platforms this publishes to. Platform ENUMS only, deduped — never
+   * the ConnectedAccount rows or the usernames on them.
+   */
+  readonly platforms: readonly string[];
+  /**
+   * ISO timestamp the video publishes, or null. Serialized as of 2026-08-23:
+   * "Approve" is an irreversible publish and a reviewer cannot consent to a
+   * date nobody showed them. The publish-queue detail behind it
+   * (`publishJobId`) stays server-side.
+   */
+  readonly scheduledAt: string | null;
+  /** The reference video, or null when none is attached. */
+  readonly reference: PublicReviewReference | null;
 }
 
 /** Successful public GET body. */

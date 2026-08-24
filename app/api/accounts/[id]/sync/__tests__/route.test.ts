@@ -166,3 +166,65 @@ describe("POST /api/accounts/[id]/sync — guards", () => {
     expect(mockSyncFollowerCount).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * A retired account has no card on any surface, so nothing can legitimately
+ * ask this route to re-sync it (2026-08-20). Before the fix the lookup matched
+ * on id + userId only, so a stale tab — or a poll left running across a
+ * reconnect — kept draining the dead row's feed. That is the report: a card
+ * reading "Needs Reconnect" with a "Syncing posts… 191 so far" bar under it.
+ *
+ * The mock filters like the real query instead of returning a fixed row, so
+ * the assertion is on the WHERE clause the route actually sends.
+ */
+describe("POST /api/accounts/[id]/sync — retired accounts", () => {
+  /** Answers only rows that satisfy every clause the route asked for. */
+  function findFirstOver(rows: Record<string, unknown>[]) {
+    mockAccountFindFirst.mockImplementation(async (args: unknown) => {
+      const where = (args as { where: Record<string, unknown> }).where;
+      return (
+        rows.find((row) =>
+          Object.entries(where).every(([k, v]) =>
+            v === null ? row[k] == null : row[k] === v,
+          ),
+        ) ?? null
+      );
+    });
+  }
+
+  it("404s a retired account instead of syncing it", async () => {
+    findFirstOver([
+      makeAccount("INSTAGRAM", { disconnectedAt: new Date("2026-08-20") }),
+    ]);
+
+    const res = await invoke();
+
+    expect(res.status).toBe(404);
+    expect(mockSyncPostsForAccount).not.toHaveBeenCalled();
+    expect(mockSyncFollowerCount).not.toHaveBeenCalled();
+  });
+
+  it("still syncs the live row a reconnect left behind", async () => {
+    // Same creator, same handle, same platform — only the retired twin must
+    // be refused. Refusing both would break the manual re-sync button.
+    findFirstOver([
+      makeAccount("INSTAGRAM", { id: "acc-1", disconnectedAt: null }),
+    ]);
+
+    const res = await invoke();
+
+    expect(res.status).toBe(200);
+    expect(mockSyncPostsForAccount).toHaveBeenCalledTimes(1);
+  });
+
+  it("404s another user's account even when it is live", async () => {
+    findFirstOver([
+      makeAccount("INSTAGRAM", { userId: "u2", disconnectedAt: null }),
+    ]);
+
+    const res = await invoke();
+
+    expect(res.status).toBe(404);
+    expect(mockSyncPostsForAccount).not.toHaveBeenCalled();
+  });
+});

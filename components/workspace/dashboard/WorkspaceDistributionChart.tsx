@@ -71,7 +71,7 @@ export function WorkspaceDistributionChart({
   return (
     <section className="surface-card p-5">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h2 className="text-heading-3 text-themed">{title}</h2>
+        <h2 className="text-body-sm text-themed">{title}</h2>
         {!loading && sampleCount > 0 && (
           <span className="font-mono text-micro uppercase tabular-nums text-themed-muted">
             {sampleCount} {sampleNoun}

@@ -81,6 +81,7 @@ import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
+import { formatHandle } from "@/lib/platform-display";
 
 // ─── Demo data ────────────────────────────────────────────────────────────
 
@@ -323,7 +324,7 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
           element: '[data-tutorial="creators-leaderboard"]',
           popover: {
             title: "Program Leaderboard",
-            description: progressHtml("Creators ranked by total views across every campaign. Toggle between the Creators and Videos views, and click any row to open their full profile."),
+            description: progressHtml("Creators ranked by total views across every UGC deal. Toggle between the Creators and Videos views, and click any row to open their full profile."),
             side: "top",
             align: "start",
           },
@@ -438,7 +439,7 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
         {
           popover: {
             title: "Team",
-            description: progressHtml("Invite teammates to help manage campaigns, approve content, and run pay cycles."),
+            description: progressHtml("Invite teammates to help manage UGC deals, approve content, and run pay cycles."),
             align: "center",
           },
         },
@@ -493,7 +494,7 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
           element: '[data-tutorial="settings-danger"]',
           popover: {
             title: "Danger Zone",
-            description: progressHtml("Permanently delete your brand and every creator relationship, campaign, and payment record. You're all set. Let's finish the tour!"),
+            description: progressHtml("Permanently delete your brand and every creator relationship, UGC deal, and payment record. You're all set. Let's finish the tour!"),
             side: "top",
             align: "start",
           },
@@ -609,7 +610,7 @@ function BrandDashboardView() {
             Your <span className="font-display italic text-blue-600 dark:text-blue-400">command center</span>
           </h1>
           <p className="mt-1 text-sm text-themed-muted">
-            1 active campaign across {DEMO_CREATORS.length} creators
+            1 active UGC deal across {DEMO_CREATORS.length} creators
           </p>
         </div>
         <Button variant="ghost" size="sm" className="border border-themed">
@@ -1214,8 +1215,11 @@ function BrandCreatorsView() {
                 email: "maya@example.com",
                 sent: "Apr 4, 2026",
                 label: "Pending",
+                // Kept byte-identical to inviteStatusBadge() in
+                // components/org/OrgInviteCreatorsCard.tsx — the demo drifting
+                // from the real card is what invite-tour-card.test.tsx guards.
                 className:
-                  "bg-amber-500/10 text-amber-600 dark:text-amber-400",
+                  "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]",
                 Icon: Clock,
               },
               {
@@ -1223,7 +1227,7 @@ function BrandCreatorsView() {
                 sent: "Apr 1, 2026",
                 label: "Accepted",
                 className:
-                  "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+                  "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]",
                 Icon: CheckCircle2,
               },
             ].map((inv) => (
@@ -1331,7 +1335,7 @@ function BrandCreatorDetailView() {
       <Card className="p-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-4">
-            <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--color-primary)]/15 border border-themed text-lg font-bold text-themed">
+            <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] border border-themed text-lg font-bold text-themed">
               SM
             </div>
             <div>
@@ -1339,7 +1343,7 @@ function BrandCreatorDetailView() {
                 {creator.name}
               </h1>
               <p className="mt-1 text-sm text-themed-muted">
-                @{creator.username}
+                {formatHandle(creator.username)}
                 <span className="mx-2 text-themed-dim">•</span>
                 Joined {creator.joinedAt}
               </p>
@@ -1670,7 +1674,7 @@ function BrandTeamView() {
                 key={member.id}
                 className="flex items-center gap-4 p-3 rounded-lg surface-secondary"
               >
-                <div className="w-10 h-10 rounded-full bg-[var(--color-primary)]/15 border border-themed flex items-center justify-center text-sm font-medium text-themed shrink-0">
+                <div className="w-10 h-10 rounded-full bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] border border-themed flex items-center justify-center text-sm font-medium text-themed shrink-0">
                   {member.name.charAt(0).toUpperCase()}
                 </div>
                 <div className="flex-1 min-w-0">
@@ -2119,7 +2123,7 @@ function BrandPaymentsView() {
             <table className="w-full min-w-[900px]">
               <thead>
                 <tr className="border-b border-themed">
-                  {["Creator", "Campaign", "Amount", "Method", "Status", "Date", "Actions"].map((h) => (
+                  {["Creator", "UGC Deal", "Amount", "Method", "Status", "Date", "Actions"].map((h) => (
                     <th
                       key={h}
                       className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide"
@@ -2360,7 +2364,7 @@ function BrandSettingsView() {
           </div>
           <p className="text-sm text-themed-muted mb-4">
             Permanently delete your brand account and all associated data including
-            campaigns, payment history, and creator relationships. This action cannot
+            UGC deals, payment history, and creator relationships. This action cannot
             be undone.
           </p>
           <div className="flex gap-3">
@@ -2645,7 +2649,7 @@ export default function BrandOnboardingPage() {
         </div>
 
         {/* Bottom nav — manual prev/next in case user wants to skip driver popover */}
-        <div className="sticky bottom-0 z-[40] flex items-center justify-between gap-3 px-4 sm:px-6 py-3 border-t border-themed bg-[var(--surface)]/80 backdrop-blur-md">
+        <div className="sticky bottom-0 z-[40] flex items-center justify-between gap-3 px-4 sm:px-6 py-3 border-t border-themed bg-[var(--surface)]">
           <Button
             variant="ghost"
             size="sm"

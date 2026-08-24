@@ -13,6 +13,7 @@ import Link from "next/link";
 import { Donut, type DonutSlice } from "@/app/community/dashboard/charts/chart-kit";
 import type { WorkspacePersonRow } from "./types";
 import { formatDurationMs } from "./format";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 function initials(name: string | null, email: string): string {
   const base = (name ?? email).trim();
@@ -63,7 +64,7 @@ export function WorkspacePersonBreakdown({
 
   return (
     <section className="surface-card p-5">
-      <h2 className="text-heading-3 text-themed">{title}</h2>
+      <h2 className="text-body-sm text-themed">{title}</h2>
       {loading ? (
         // Static, never pulsing: motion is an event, and an infinite loop
         // outside RippleLoader fails the design-language audit.
@@ -106,18 +107,12 @@ export function WorkspacePersonBreakdown({
                     style={{ background: swatch ?? "transparent" }}
                   />
                 )}
-                {row.image ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={row.image}
-                    alt=""
-                    className="h-8 w-8 shrink-0 rounded-full object-cover ring-1 ring-black/5 dark:ring-white/10"
-                  />
-                ) : (
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--surface-secondary)] text-xs font-semibold text-themed">
-                    {initials(row.name, row.email)}
-                  </div>
-                )}
+                <UserAvatar
+                  image={row.image}
+                  fallback={initials(row.name, row.email)}
+                  className="h-8 w-8 shrink-0 rounded-full ring-1 ring-black/5 dark:ring-white/10"
+                  fallbackClassName="bg-[var(--surface-secondary)] font-semibold text-themed"
+                />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-body-sm font-medium text-themed">
                     {row.name ?? row.email}

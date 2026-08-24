@@ -16,6 +16,7 @@ import { ensureFreshAccountToken } from "@/lib/token-refresh";
 import { syncFollowerCount } from "@/lib/sync/follower-sync";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { matchQueue } from "@/lib/queue";
+import { formatHandle } from "@/lib/platform-display";
 
 /**
  * Hard ceiling on accounts synced for one brand in a single sweep — a backstop
@@ -97,7 +98,7 @@ export async function syncBrandRoster(
   const affectedCreators = new Set<string>();
 
   for (const account of toSync) {
-    const label = `${platformLabel(account.platform)} @${account.username}`;
+    const label = `${platformLabel(account.platform)} ${formatHandle(account.username)}`;
 
     // POST_FOR_ME accounts auto-refresh through PFM (tokenExpiresAt null);
     // direct-provider tokens are refreshed when stale.

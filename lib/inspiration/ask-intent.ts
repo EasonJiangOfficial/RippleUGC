@@ -37,6 +37,106 @@
  *      this list forgets can never smuggle a 3-letter substring into a handle.
  * Guard 2 exists precisely because guard 1 is a blocklist and blocklists leak.
  */
+// ./ask-time.ts is pure too (zero imports, no Prisma), so taking its type and
+// formatter here keeps this module's Prisma-free / client-importable promise.
+import {
+  COUNT_WORD_PATTERN,
+  describeAskTimeWindow,
+  parseCountToken,
+  type AskTimeWindow,
+} from "./ask-time";
+import {
+  describeAskFallback,
+  type AskFallbackReport,
+} from "./ask-fallback";
+
+/**
+ * The most items ONE ask may retrieve, whatever number it names.
+ *
+ * ─── Why a ceiling exists at all ────────────────────────────────────────────
+ * Every retrieved entity is rendered into the RAG prompt as a numbered block,
+ * so the count is a direct prompt-budget multiplier. The repo already has a
+ * measured equivalence for that budget (./ask.ts#ASK_SCRIPT_EXCERPT_CHARS):
+ * the pasted-link path spends MAX_ASK_VIDEO_LINKS (5) x
+ * MAX_TRANSCRIPT_PROMPT_CHARS (6,000) = 30,000 chars on the SAME prompt, and
+ * ASK_LLM_TIMEOUT_MS was tuned against that. A script ask renders 1,200 chars
+ * per video, so 25 videos is exactly 30,000 — the ceiling is that equivalence,
+ * not a round number. Raising it means re-measuring the timeout.
+ *
+ * ─── Why it is DECLARED and not silent ──────────────────────────────────────
+ * The defect this replaces was a hard `RETRIEVAL_K = 8` pin: "find me 12
+ * videos" returned eight and said nothing. A cap the answer states is a limit
+ * the creator can work with; a cap it hides is a wrong answer delivered
+ * confidently. `describeAskScope`'s `requestedCount` is the honesty channel,
+ * the same contract `widenedTokens` and `widenedTimeWindow` already carry.
+ */
+export const ASK_MAX_REQUESTED_COUNT = 25;
+
+/** A count the question stated, and what retrieval could actually honour. */
+export interface AskRequestedCount {
+  /** What the question asked for, verbatim. */
+  readonly requested: number;
+  /** What retrieval will use — `min(requested, ASK_MAX_REQUESTED_COUNT)`. */
+  readonly resolved: number;
+  /** True when the ceiling bound, i.e. `resolved < requested`. */
+  readonly clamped: boolean;
+}
+
+/**
+ * Nouns that make a preceding number a COUNT OF THINGS TO RETRIEVE.
+ *
+ * The noun is REQUIRED, which is what keeps "the first 3 seconds" and "a
+ * 60-second video" out. Deliberately the retrievable entities and the things
+ * an answer is made of — never a unit of time or length.
+ */
+const COUNTABLE_NOUNS =
+  "videos?|vids?|clips?|reels?|posts?|creators?|accounts?|influencers?|" +
+  "channels?|profiles?|formats?|templates?|examples?|ideas?|hooks?|scripts?";
+
+/**
+ * Units that make a preceding number a SPAN, not a count. Checked as the word
+ * IMMEDIATELY after the number, so "the last 2 weeks of videos" is a two-week
+ * window and not a request for two videos — ./ask-time.ts owns that number and
+ * two parsers must never both claim it.
+ */
+const SPAN_UNITS =
+  "seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?";
+
+/**
+ * `\d{1,4}` in {@link COUNT_WORD_PATTERN} would let "find me 9999 videos"
+ * through to the clamp, which is correct — the clamp is the answer to a joke
+ * number, and {@link AskRequestedCount.requested} keeps what was actually
+ * typed so the scope note can quote it back.
+ *
+ * Up to three filler words are allowed between the number and the noun ("the
+ * top 10 best performing videos"); the span-unit guard runs on the FIRST of
+ * them, which is the only position a duration can occupy.
+ */
+const REQUESTED_COUNT_RE = new RegExp(
+  `\\b(${COUNT_WORD_PATTERN})\\s+((?:[a-z][a-z-]*\\s+){0,3}?)(?:${COUNTABLE_NOUNS})\\b`,
+  "i",
+);
+const SPAN_UNIT_RE = new RegExp(`^(?:${SPAN_UNITS})\\b`, "i");
+
+/**
+ * How many items the question asked for, or null when it named no number.
+ *
+ * Null is the load-bearing case: a question with no count must retrieve
+ * exactly as it did before this existed. Inventing a count would be this
+ * function's own version of the bug it fixes.
+ */
+export function parseAskRequestedCount(
+  question: string,
+): AskRequestedCount | null {
+  const match = REQUESTED_COUNT_RE.exec(question);
+  if (!match) return null;
+  // "in the last 2 weeks of videos" — the number belongs to ./ask-time.ts.
+  if (SPAN_UNIT_RE.test(match[2]!.trim())) return null;
+  const requested = parseCountToken(match[1]!);
+  if (requested === null) return null;
+  const resolved = Math.min(requested, ASK_MAX_REQUESTED_COUNT);
+  return { requested, resolved, clamped: resolved < requested };
+}
 
 /** Which entity type the user is asking about. */
 export type AskEntityIntent = "video" | "creator" | "format" | "mixed";
@@ -161,6 +261,30 @@ export const ASK_STOP_WORDS: ReadonlySet<string> = new Set([
   "helps", "made", "make", "makes", "making", "nice", "really", "something",
   "stuff", "thing", "things", "use", "used", "uses", "using", "way", "ways",
   "well", "work", "worked", "working", "works",
+  // ─── COMMAND VERBS (2026-08-24) ──────────────────────────────────────────
+  // The imperative half of an ACTION ask is an INSTRUCTION TO US, never a
+  // description of the content wanted. Owner report: *"Add 7 videos to Phrasly
+  // from the top trending Ai tool videos this week"* tokenized to
+  // `["add","phrasly","tool"]`; "phrasly" was consumed by campaign-scope
+  // resolution, so retrieval ran `caption ILIKE '%add%'`, matched nothing, and
+  // the widen-on-miss in ./ask.ts handed back the top of the corpus instead —
+  // two name-list videos with 177k views, which then appeared on a
+  // CONFIRM-TO-SCHEDULE card. The verb never had content meaning; it named the
+  // tool being invoked.
+  //
+  // Scoped to the planner-action vocabulary the agent actually exposes (add /
+  // attach / plan / remove), plus the inflections that clear the 3-character
+  // caption floor. Words that could plausibly be ABOUT content ("write",
+  // "edit", "post") are deliberately NOT here — "post"/"posts" already sit in
+  // the entity-noun group above for a different reason.
+  "add", "added", "adding", "adds", "attach", "attached", "attaching",
+  "create", "created", "creating", "delete", "deleted", "deleting", "detach",
+  "detached", "detaching", "draft", "drafted", "drafting", "find", "grab",
+  "include", "included", "including", "insert", "pick", "picked", "picking",
+  "plan", "planned", "planner", "planning", "plans", "prepare", "prepared",
+  "propose", "proposed", "pull", "pulled", "pulling", "put", "queue",
+  "queued", "remove", "removed", "removing", "schedule", "scheduled",
+  "schedules", "scheduling", "select", "selected", "selecting",
   // ─── contractions, apostrophe-stripped (see isAskStopWord) ───────────────
   "arent", "cant", "cannot", "didnt", "doesnt", "dont", "heres", "hows",
   "im", "isnt", "ive", "lets", "shouldnt", "thats", "theres", "theyre",
@@ -232,6 +356,46 @@ export function tokenizeAskQuestionForNames(question: string): string[] {
 /** Whether the question asks for a performance RANKING. */
 export function isPopularityRankedAsk(question: string): boolean {
   return POPULARITY_RANK_PATTERNS.some((re) => re.test(question));
+}
+
+/**
+ * SCRIPT cues — the question wants the SPOKEN WORDS, not a summary of them.
+ *
+ * Every corpus retrieval path renders a video as `format` + `hook` + a
+ * 300-char caption (./ask.ts#formatVideoBlock). None of them renders the ASR
+ * transcript, so a question asking for scripts could only ever be answered
+ * with hooks — the model was handed opening lines and asked for full scripts.
+ * A match here tells retrieval to prefer transcript-bearing rows and tells
+ * the prompt formatter to inline the stored transcript excerpt.
+ *
+ * Deliberately NARROWER than ./ask.ts#CREATIVE_ASK_PATTERNS, which also
+ * matches `/\bhook(s)?\b/` and routes the model TIER. Tier routing wants a
+ * loose "is this creative" signal; this decides whether every block in the
+ * prompt carries ~1.2k characters of transcript, so a hook question must not
+ * match. That asymmetry is the whole point: "write me hooks in this style"
+ * stays a hook answer, "pull the scripts" gets scripts.
+ */
+const SCRIPT_ASK_PATTERNS: readonly RegExp[] = [
+  /\bscripts?\b/i,
+  /\bscripting\b/i,
+  /\btranscripts?\b/i,
+  /\btranscrib(e|ed|ing)\b/i,
+  /\bword[- ]for[- ]word\b/i,
+  /\bverbatim\b/i,
+  /\bvoice[- ]?overs?\b/i,
+  /\bdialogue\b/i,
+  /\bwhat (do|does|did|are|is) (they|he|she|it|the creators?) (say|saying|said)\b/i,
+  /\bfull (text|wording)\b/i,
+];
+
+/**
+ * Does this ask want the stored transcript rather than metadata?
+ *
+ * Pure — no I/O — so retrieval, the prompt formatter and the tests all read
+ * the same rule from one place.
+ */
+export function isScriptAsk(question: string): boolean {
+  return SCRIPT_ASK_PATTERNS.some((re) => re.test(question));
 }
 
 /**
@@ -329,6 +493,35 @@ export function describeAskScope(
      */
     weakMatchTokens?: readonly string[] | null;
     /**
+     * The time window the question named, when retrieval was actually
+     * narrowed to it (see ./ask-time.ts). Present ONLY when the videos below
+     * really were filtered to `[start, end)` — never as decoration. Declaring
+     * a window the query did not apply is the exact defect this whole path
+     * exists to remove.
+     */
+    timeWindow?: AskTimeWindow | null;
+    /**
+     * The time window that matched NOTHING, forcing retrieval to widen past
+     * it. Mutually exclusive with `timeWindow`: either the window held and is
+     * announced as a filter, or it emptied the corpus and is announced as a
+     * widening. The rows are still returned (never discarded — the same
+     * contract as `widenedTokens`), but the answer MUST open by saying the
+     * window is empty, or it would present older videos as this week's.
+     */
+    widenedTimeWindow?: AskTimeWindow | null;
+    /**
+     * True when the question asked for SCRIPTS and the retrieved blocks carry
+     * real transcripts (see ./ask-intent#isScriptAsk).
+     */
+    scriptMode?: boolean | null;
+    /**
+     * True when a SCRIPT question found no transcript-bearing rows in scope,
+     * so retrieval widened to rows WITHOUT transcripts. Roughly a quarter of
+     * the corpus has no ASR transcript, so this is a real outcome, not a
+     * hypothetical one.
+     */
+    widenedScripts?: boolean | null;
+    /**
      * When a FORMAT retrieval was scoped by a campaign, formats carry no
      * campaign link of their own — the scope is derived through the campaign's
      * ATTACHED creators' niches. Announced so the model can explain the
@@ -338,6 +531,26 @@ export function describeAskScope(
       campaignName: string;
       nicheNames: readonly string[];
     } | null;
+    /**
+     * The count the question named, when {@link ASK_MAX_REQUESTED_COUNT} had
+     * to bind. Present ONLY when retrieval delivered fewer than were asked
+     * for — a cap that did not bind is not news, and announcing one that did
+     * not apply is the same dishonesty as hiding one that did.
+     */
+    requestedCount?: AskRequestedCount | null;
+    /**
+     * The account of a FALLBACK CLIMB — retrieval could not fill the stated
+     * count from the tightest scope, so it walked the deal → niche →
+     * other-niches and day → week → 2 weeks ladders and the returned set is
+     * MIXED (./ask-fallback.ts).
+     *
+     * Null in the common case, where the tightest scope answered on its own. A
+     * report that names only one rung and met its count is never passed here —
+     * see `isReportableAskFallback` — because a ladder that never moved is not
+     * news, and announcing a fallback that did not happen is the same
+     * dishonesty as hiding one that did.
+     */
+    fallback?: AskFallbackReport | null;
   } = {},
 ): string {
   const parts: string[] = [];
@@ -369,6 +582,44 @@ export function describeAskScope(
   if (scope.nicheName) {
     parts.push(`Niche filter applied: ${scope.nicheName}.`);
   }
+  if (scope.timeWindow) {
+    parts.push(
+      `Time filter applied in the database query: ${describeAskTimeWindow(
+        scope.timeWindow,
+      )}. Every retrieved video was POSTED inside that window — treat their ` +
+        `recency as established fact. Do not hedge about whether they are ` +
+        `current, and do not describe anything here as older than the window.`,
+    );
+  }
+  if (scope.widenedTimeWindow) {
+    parts.push(
+      `NOTHING in the corpus was posted in ${describeAskTimeWindow(
+        scope.widenedTimeWindow,
+      )} for this scope, so retrieval WIDENED past the time filter and what ` +
+        `follows is from OUTSIDE ${scope.widenedTimeWindow.label}. Open the ` +
+        `answer by saying plainly that we have nothing from ` +
+        `${scope.widenedTimeWindow.label} yet, then answer from the older ` +
+        `items while stating their dates. NEVER present these as ` +
+        `${scope.widenedTimeWindow.label}'s videos — that is the single worst ` +
+        `outcome for this question.`,
+    );
+  }
+  if (scope.widenedScripts) {
+    parts.push(
+      `The question asked for scripts, but no retrieved video in this scope ` +
+        `has a stored transcript, so retrieval widened to videos without one. ` +
+        `Say so in one short clause, then work from the hooks and captions ` +
+        `you do have. Do not invent a transcript for a video that has none.`,
+    );
+  } else if (scope.scriptMode) {
+    parts.push(
+      `The question asked for SCRIPTS, so each retrieved video below carries ` +
+        `its stored transcript. Quote the transcripts as the scripts, ` +
+        `attributed to the numbered video they came from. A transcript marked ` +
+        `truncated continues past what is shown — do not present it as the ` +
+        `complete script or invent an ending for it.`,
+    );
+  }
   if (scope.formatNicheSource) {
     const niches =
       scope.formatNicheSource.nicheNames.length > 0
@@ -385,6 +636,30 @@ export function describeAskScope(
             `campaign — the retrieved set is the platform-wide published trending ` +
             `format catalogue. Say so briefly, then answer from it.`,
     );
+  }
+  if (scope.requestedCount?.clamped) {
+    parts.push(
+      `The question asked for ${scope.requestedCount.requested} items, but one ` +
+        `answer is capped at ${ASK_MAX_REQUESTED_COUNT}, so ` +
+        `${scope.requestedCount.resolved} were retrieved. SAY SO plainly in one ` +
+        `short clause — "here are the top ${scope.requestedCount.resolved}, ` +
+        `which is the most I can pull at once" — and offer to continue from ` +
+        `where the list stops. Never present these as all ` +
+        `${scope.requestedCount.requested}.`,
+    );
+  }
+  // The DATA is attached to every laddered retrieval (see
+  // ./ask-fallback.ts#isReportableAskFallback), but the extra PROSE is only
+  // worth prompt budget when the existing notes do not already cover the case:
+  // a single-rung total widening past the creator's window is already stated,
+  // verbatim and more forcefully, by the `widenedTimeWindow` note above.
+  if (
+    scope.fallback &&
+    (scope.fallback.rungs.length > 1 ||
+      scope.fallback.short ||
+      scope.fallback.pastCreatorCap > 0)
+  ) {
+    parts.push(describeAskFallback(scope.fallback));
   }
   if (scope.widenedTokens && scope.widenedTokens.length > 0) {
     parts.push(
@@ -498,22 +773,87 @@ export interface AskCampaignScope {
  *   included. This function never widens visibility; passing a campaign the
  *   user cannot see would leak its name through the answer's scope note.
  */
+/**
+ * Normalise a name or a question to the same comparable shape: lowercase, all
+ * punctuation the two forms disagree about collapsed to single spaces.
+ * Apostrophes and hyphens survive because they are part of real names
+ * ("Chloe's", "Day-in-the-life"), not separators.
+ */
+function normaliseForNameMatch(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9\s'-]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Find the named row a question mentions: longest name first, whole-token
+ * match only, names shorter than {@link ASK_NAME_TOKEN_MIN_LENGTH} skipped.
+ *
+ * Shared by {@link matchAskCampaign} and {@link matchAskNiche} because those
+ * three rules are the SAME rules for the same reasons, and the one that
+ * matters most is the length floor: a two-letter name ("AI") matching the word
+ * "said" would silently scope a whole retrieval to the wrong thing, and a
+ * wrong scope is worse than no scope — no scope still leaves the
+ * popular-creator gate intact. Duplicating that floor in two functions is how
+ * it eventually gets loosened in one of them.
+ */
+function matchNamedRow<T extends { name: string }>(
+  question: string,
+  rows: readonly T[],
+): T | null {
+  const haystack = ` ${normaliseForNameMatch(question)} `;
+  const ranked = [...rows].sort((a, b) => b.name.length - a.name.length);
+  for (const row of ranked) {
+    const needle = normaliseForNameMatch(row.name);
+    if (needle.length < ASK_NAME_TOKEN_MIN_LENGTH) continue;
+    if (haystack.includes(` ${needle} `)) return row;
+  }
+  return null;
+}
+
+/**
+ * A niche named in the prose — *"pull 5 trending hooks from my finance
+ * niche"*.
+ *
+ * ⚠️ Until this existed, niche scope reached retrieval ONLY as an explicit
+ * `nicheId` posted by the inspiration page's own filter UI. A creator typing
+ * the niche name at the agent got no niche filter at all, silently — the
+ * answer came back scoped to their whole corpus and looked perfectly
+ * plausible. Campaigns have been recovered from prose since 2026-07-29
+ * ({@link matchAskCampaign}); niches were the same gap, unnoticed because
+ * nothing about the answer says which scope was applied.
+ *
+ * `Niche.name` is globally unique and admin-authored — the table is not
+ * per-user — so unlike campaigns there is no same-name group to collect and no
+ * tenancy question to answer: one name is one row.
+ *
+ * The matched name's tokens are returned for the same reason
+ * {@link AskCampaignScope.nameTokens} exists: a token that resolved to a
+ * platform entity is a SCOPE, not a keyword, and must be dropped from every
+ * keyword predicate before it zeroes the retrieval it was meant to narrow.
+ */
+export function matchAskNiche<T extends { id: string; name: string }>(
+  question: string,
+  niches: readonly T[],
+): { id: string; name: string; nameTokens: string[] } | null {
+  const found = matchNamedRow(question, niches);
+  if (!found) return null;
+  return {
+    id: found.id,
+    name: found.name,
+    nameTokens: campaignNameTokens(found.name),
+  };
+}
+
 export function matchAskCampaign<
   T extends { id: string; name: string; masterCampaignId?: string | null },
 >(question: string, campaigns: readonly T[]): AskCampaignScope | null {
-  const normalise = (s: string) =>
-    s.toLowerCase().replace(/[^a-z0-9\s'-]/g, " ").replace(/\s+/g, " ").trim();
-  const haystack = ` ${normalise(question)} `;
-  const ranked = [...campaigns].sort((a, b) => b.name.length - a.name.length);
-  for (const c of ranked) {
-    const needle = normalise(c.name);
-    if (needle.length < ASK_NAME_TOKEN_MIN_LENGTH) continue;
-    if (!haystack.includes(` ${needle} `)) continue;
+  const c = matchNamedRow(question, campaigns);
+  if (c) {
+    const needle = normaliseForNameMatch(c.name);
     // Collect the whole same-named group: the caller may own both a master and
     // a replica called "Phrasly", and only one of them carries the attachment.
     const ids = new Set<string>();
     for (const sibling of campaigns) {
-      if (normalise(sibling.name) !== needle) continue;
+      if (normaliseForNameMatch(sibling.name) !== needle) continue;
       ids.add(sibling.id);
       if (sibling.masterCampaignId) ids.add(sibling.masterCampaignId);
     }
@@ -565,4 +905,54 @@ export function isCorpusAnswerableAsk(question: string): boolean {
   return /\b(view|views|like|likes|follower|followers|stat|stats|statistics|engagement|how many)\b/i.test(
     question,
   );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// PROPOSAL MARKER — how a stored proposal id reaches the browser
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * The agent's answer is a single `TrendAskQuery.answer` TEXT column, and that
+ * column is the ONLY channel the worker has to the panel: the poll route
+ * (`GET /api/inspiration/ask/[id]`) serves `{question, status, answer,
+ * citations}` and there is no column, and no field on that response, for a
+ * proposal id. So when the agent proposes planner rows, the worker appends
+ * this marker to the answer text and the panel strips it back off.
+ *
+ * It lives in THIS module because this module is PURE — no Prisma, no network
+ * — which is what lets a client component import it (the same reason
+ * `classifyRippleAgentRoute` reuses `classifyAskEntityIntent` from here). The
+ * store itself, `lib/inspiration/ask-proposal.ts`, imports Redis and can never
+ * be reached from a browser bundle.
+ *
+ * ⚠️ THE MARKER IS AN ID, NEVER A LIST. Everything the card renders comes back
+ * from `GET /api/inspiration/ask/proposal/[id]`, server-side. A client that
+ * carried the list would be a client that could change the list.
+ */
+const ASK_PROPOSAL_MARKER_RE = /\n*\[\[ripple-proposal:([0-9a-fA-F-]{36})\]\]\s*$/;
+
+/** Render the marker the worker appends to an answer that carries a proposal. */
+export function formatAskProposalMarker(proposalId: string): string {
+  return `\n\n[[ripple-proposal:${proposalId}]]`;
+}
+
+/**
+ * Split an answer into its display text and the proposal id, if any.
+ *
+ * ALWAYS returns the text with the marker removed — a client that ignores
+ * `proposalId` still renders clean prose, so an older panel against a newer
+ * worker degrades to "no confirm card" rather than to a visible token on
+ * screen.
+ */
+export function extractAskProposalMarker(answer: string | null | undefined): {
+  text: string;
+  proposalId: string | null;
+} {
+  if (!answer) return { text: answer ?? "", proposalId: null };
+  const m = ASK_PROPOSAL_MARKER_RE.exec(answer);
+  if (!m) return { text: answer, proposalId: null };
+  return {
+    text: answer.slice(0, m.index).trimEnd(),
+    proposalId: m[1]!.toLowerCase(),
+  };
 }

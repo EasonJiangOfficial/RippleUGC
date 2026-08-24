@@ -36,10 +36,10 @@ function result(over: Partial<MarketplaceDirectoryResult> = {}): MarketplaceDire
 }
 
 describe("CreatorCard", () => {
-  it("links to the profile and shows identity + compact metrics", () => {
+  it("links to the portfolio and shows identity + compact metrics", () => {
     render(<CreatorCard creator={card()} />);
     const link = screen.getByRole("link") as HTMLAnchorElement;
-    expect(link.getAttribute("href")).toBe("/creators/jane");
+    expect(link.getAttribute("href")).toBe("/portfolio/jane");
     expect(screen.getByText("Jane Doe")).toBeTruthy();
     expect(screen.getByText("Beauty UGC")).toBeTruthy();
     expect(screen.getByText(/1\.2M/)).toBeTruthy();

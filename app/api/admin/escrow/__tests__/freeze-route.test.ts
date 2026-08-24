@@ -24,9 +24,11 @@ vi.mock("@/lib/escrow/account", () => ({
 }));
 
 const recordAlertMock = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: (...args: unknown[]) => recordAlertMock(...args),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...args: unknown[]) => recordAlertMock(...args),
+  }),
+);
 
 import { POST } from "@/app/api/admin/escrow/[brandId]/freeze/route";
 
