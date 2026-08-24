@@ -254,14 +254,14 @@ export async function GET(_req: NextRequest) {
         bio: creator.creatorBio ?? market?.bio ?? null,
       },
       // Leader-typed membership URL first, then the creator's own canonical
-      // marketplace profile when they are a non-hidden CREATOR. Every
+      // marketplace portfolio when they are a non-hidden CREATOR. Every
       // candidate is re-validated inside the shared builder.
       portfolioUrlCandidates: [
         m.portfolioUrl,
         creator.role === "CREATOR" &&
         !creator.marketplaceHidden &&
         creator.marketplaceSlug
-          ? `/creators/${creator.marketplaceSlug}`
+          ? `/portfolio/${creator.marketplaceSlug}`
           : null,
       ],
       publicProfileUrl: profileUrls.get(m.creatorId) ?? null,

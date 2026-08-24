@@ -34,8 +34,8 @@ const mockTransaction = vi.fn(
   }) => Promise<unknown>) =>
     fn({
       platformPost: {
-        delete: (...args: unknown[]) => mockPlatformPostDelete(...args),
-        update: (...args: unknown[]) => mockPlatformPostUpdate(...args),
+        delete: mockPlatformPostDelete,
+        update: mockPlatformPostUpdate,
       },
     }),
 );
@@ -58,14 +58,14 @@ vi.mock("@/lib/prisma", () => ({
       findFirst: vi.fn().mockResolvedValue(null),
       create: vi.fn().mockResolvedValue({ id: "snap-mock" }),
     },
-    $transaction: (...args: unknown[]) => mockTransaction(...args),
+    $transaction: mockTransaction,
     platformPost: {
-      upsert: (...args: unknown[]) => mockPlatformPostUpsert(...args),
-      findMany: (...args: unknown[]) => mockPlatformPostFindMany(...args),
-      findUnique: (...args: unknown[]) => mockPlatformPostFindUnique(...args),
-      updateMany: (...args: unknown[]) => mockPlatformPostUpdateMany(...args),
-      delete: (...args: unknown[]) => mockPlatformPostDelete(...args),
-      update: (...args: unknown[]) => mockPlatformPostUpdate(...args),
+      upsert: mockPlatformPostUpsert,
+      findMany: mockPlatformPostFindMany,
+      findUnique: mockPlatformPostFindUnique,
+      updateMany: mockPlatformPostUpdateMany,
+      delete: mockPlatformPostDelete,
+      update: mockPlatformPostUpdate,
     },
     connectedAccount: {
       findUnique: async () => ({ campaign: null }),
@@ -181,8 +181,8 @@ beforeEach(() => {
     }) => Promise<unknown>) =>
       fn({
         platformPost: {
-          delete: (...args: unknown[]) => mockPlatformPostDelete(...args),
-          update: (...args: unknown[]) => mockPlatformPostUpdate(...args),
+          delete: mockPlatformPostDelete,
+          update: mockPlatformPostUpdate,
         },
       }),
   );

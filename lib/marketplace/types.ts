@@ -70,9 +70,9 @@ export interface MarketplaceBrand {
 }
 
 /**
- * The PUBLIC creator profile — what /creators/[slug] and the directory card are
- * built from. Public-safe by construction (no PII, no money, no tokens). Keyed
- * on `slug`, never the internal user id.
+ * The PUBLIC creator portfolio — what /portfolio/[slug] and the directory card
+ * are built from. Public-safe by construction (no PII, no money, no tokens).
+ * Keyed on `slug`, never the internal user id.
  */
 export interface CreatorPublicProfile {
   slug: string;
@@ -85,6 +85,17 @@ export interface CreatorPublicProfile {
 
   // Live aggregate stats (computed at read time from the creator's content).
   totalViews: number;
+  /**
+   * Sum of viewCount on owned posts whose connected account is attached to a
+   * campaign (`ConnectedAccount.campaignId`). PlatformPost has no campaignId
+   * column — membership is on the account.
+   */
+  campaignViews: number;
+  /**
+   * (likes + comments) / views across owned posts. Fraction in 0–1. 0 when
+   * views are 0 (never NaN). Format in the UI as a percent (e.g. 4.2%).
+   */
+  engagementRate: number;
   /** De-duplicated video count (one cross-posted UnifiedVideo counts once). */
   videoCount: number;
   followers: number;
@@ -110,6 +121,12 @@ export interface CreatorPublicProfile {
 
   /** Link to the bespoke generated portfolio site — only when it is live. */
   generatedSiteUrl: string | null;
+  /**
+   * True when this creator has a non-deleted Portfolio row inquiries can
+   * attach to (CreatorInquiry.portfolioId is required). The public form is
+   * omitted when false.
+   */
+  acceptsInquiries: boolean;
 }
 
 /** Inbox lifecycle of an inquiry (mirrors the Prisma CreatorInquiryStatus). */
@@ -168,7 +185,7 @@ export interface MarketplaceDirectoryResult {
 export interface CreatorProfileSettings {
   /**
    * marketplaceHidden — opt-OUT of the public marketplace. true = hidden
-   * (their /creators/[slug] 404s + they're dropped from the directory).
+   * (their /portfolio/[slug] 404s + they're dropped from the directory).
    * false (default) = shown. The only visibility control.
    */
   hidden: boolean;

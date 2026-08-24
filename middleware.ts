@@ -7,6 +7,7 @@ import { isStaffOrgContentApi } from "@/lib/org/staff-content-access";
 import {
   isCreatorApiPath,
   isCreatorBootstrapApiPath,
+  isPortfolioMakerGatedPath,
 } from "@/lib/creator/api-prefixes";
 import { IMPERSONATION_COOKIE } from "@/lib/community/cookie";
 import {
@@ -201,8 +202,7 @@ export async function middleware(req: NextRequest) {
   // (Railway worker, Vercel token, Claude credential, wildcard DNS, Stripe
   // price). Set PORTFOLIO_MAKER_ENABLED=true to expose the public tool.
   if (
-    (pathname.startsWith("/portfolio-maker") ||
-      pathname.startsWith("/api/portfolio")) &&
+    isPortfolioMakerGatedPath(pathname) &&
     process.env.PORTFOLIO_MAKER_ENABLED !== "true"
   ) {
     return new NextResponse("Not Found", { status: 404 });

@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Public inquiry form on a creator's profile (/creators/[slug]). Posts to
+ * Public inquiry form on a creator's portfolio (/portfolio/[slug]). Posts to
  * POST /api/marketplace/creators/[slug]/inquiries. Provider-independent (renders
  * on the public surface) — plain styled controls, dark editorial palette.
  *

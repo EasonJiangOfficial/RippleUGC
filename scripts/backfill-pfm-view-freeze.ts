@@ -245,7 +245,7 @@ function dumpDecision(d: FreezeDecision): string {
 
 function asCpmTiers(value: Prisma.JsonValue | null): CpmTier[] | null {
   if (!Array.isArray(value)) return null;
-  return value as CpmTier[];
+  return value as unknown as CpmTier[];
 }
 
 async function loadRows(prisma: PrismaClient): Promise<{

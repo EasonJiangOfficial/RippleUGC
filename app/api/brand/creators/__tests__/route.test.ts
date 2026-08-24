@@ -10,7 +10,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   prisma: {
-    user: { findUnique: vi.fn() },
+    user: { findUnique: vi.fn(), findMany: vi.fn() },
     campaign: { findFirst: vi.fn(), create: vi.fn(), findMany: vi.fn() },
     brandMembership: { findMany: vi.fn() },
     connectedAccount: { findMany: vi.fn() },
@@ -19,7 +19,8 @@ const mocks = vi.hoisted(() => ({
     payment: { groupBy: vi.fn() },
     // Team-member resolution path of requireBrandSession (non-BRAND roles).
     brandTeamMember: { findMany: vi.fn() },
-    // Marketplace publicProfileUrl batch lookup (getPublicProfileUrls).
+    // Marketplace publicProfileUrl batch lookup used to hit portfolio.findMany.
+    // getPublicProfileUrls now reads User.marketplaceSlug via user.findMany.
     portfolio: { findMany: vi.fn() },
     // Progress-log roster embed (latest entry per creator).
     progressLogEntry: { findMany: vi.fn() },
@@ -88,6 +89,7 @@ describe("GET /api/brand/creators", () => {
     mocks.prisma.platformPost.findMany.mockResolvedValue([]);
     mocks.prisma.postTarget.groupBy.mockResolvedValue([]);
     mocks.prisma.payment.groupBy.mockResolvedValue([]);
+    mocks.prisma.user.findMany.mockResolvedValue([]);
     mocks.prisma.portfolio.findMany.mockResolvedValue([]);
     mocks.prisma.progressLogEntry.findMany.mockResolvedValue([]);
     // Deal chips: THIS brand's own non-archived campaigns per member.
