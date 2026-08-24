@@ -78,6 +78,7 @@ import { pfmRequest } from "./pfm-request";
 // reaches viewCount and prices a creator's video at $0.
 import {
   buildMetricsUpdate,
+  clean,
   hasWritableMetrics,
   toCount,
   type MappedPostMetrics,
@@ -606,18 +607,98 @@ export async function getOutstandPostAnalytics(
  * would silently redefine what 263 view-priced campaigns pay per view. They are
  * therefore NOT accepted as fallbacks: a missing `views` stays unknown.
  *
+ * ── THE DOCUMENTED PER-POST SHAPE (www.outstand.so/docs/get-post-analytics,
+ *    read 2026-08-23) ───────────────────────────────────────────────────────
+ * The shapes above were inferred from the ACCOUNT-level route because the
+ * per-post 200 body had never been observed. The published schema for
+ * `GET /posts/{id}/analytics` is neither of them — it fans out PER ACCOUNT:
+ *
+ *   { success, post: {...},
+ *     metrics_by_account: [
+ *       { social_account: { id, network, ... },
+ *         platform_post_id, platform_post_url, published_at,
+ *         metrics: { likes, comments, shares, views, impressions, reach,
+ *                    engagement_rate, ... , platform_specific: {...} },
+ *         metrics_error: { code, message } } ],
+ *     aggregated_metrics: { total_views, total_likes, ... } }
+ *
+ * Read literally, the old parser found NOTHING in that body — no `data`, no
+ * `engagement`, no top-level `views` — so it returned all-`undefined` and the
+ * ingest wrote nothing at all, on every platform. Fail-closed, so it never
+ * fabricated a number; but it also never delivered one, which for FACEBOOK
+ * means the metric goes dark, because #1381 deleted the Apify job and there is
+ * no `lib/sync/facebook-sync.ts` fallback the way Instagram, TikTok and
+ * YouTube each have one.
+ *
+ * So `metrics_by_account` is tried FIRST, and the older shapes are kept as
+ * fallbacks rather than replaced — the account-level body they describe was
+ * really observed, and a schema page is documentation, not a measurement.
+ *
+ * SELECTING THE RIGHT ROW. One Outstand post may publish to several accounts,
+ * and each row is a DIFFERENT account's numbers. `platformPostId` (our
+ * `PlatformPost.platformPostId`, which the sync already holds) picks the row
+ * that belongs to the account being written. No caller id and exactly one row
+ * → that row; anything ambiguous → nothing, because writing another account's
+ * view count onto this creator's post is worse than writing none.
+ *
+ * `aggregated_metrics` is deliberately NOT used as a fallback: it sums every
+ * account on the post, so on a multi-account post it would over-count, and on
+ * a single-account post it adds nothing the row does not already carry.
+ *
+ * `metrics_error` is per-account here (not payload-level), and a row carrying
+ * one — `token_expired` and friends — has numbers that are not real readings,
+ * so that row is refused whole.
+ *
  * Every value goes through `toCount`, so null / NaN / negative / non-numeric /
  * absent all become `undefined` = "unknown", and `buildMetricsUpdate` then
  * writes only positives. A partial payload writes exactly the fields that
  * really arrived.
+ *
+ * ⚠ FACEBOOK, post-15-June-2026: Meta deleted `post_impressions` and friends
+ * and Outstand now sources `impressions`/`reach` from Meta's new media-view
+ * metrics (docs/known-issues/facebook-insights-deprecation). That does NOT
+ * change anything here — `views` is still the field we read and still the only
+ * one with PLAYS semantics, and `impressions`/`reach` remain refused.
  */
-export function mapOutstandAnalytics(body: unknown): MappedPostMetrics {
+export function mapOutstandAnalytics(
+  body: unknown,
+  platformPostId?: string,
+): MappedPostMetrics {
   const none: MappedPostMetrics = { candidateIds: [] };
   if (!body || typeof body !== "object") return none;
   const b = body as Record<string, unknown>;
 
   // `success:false` is an error envelope, never metrics.
   if (b.success === false) return none;
+
+  // ── The documented per-post shape, tried first ────────────────────────────
+  const rows = Array.isArray(b.metrics_by_account) ? b.metrics_by_account : null;
+  if (rows) {
+    const objs = rows.filter(
+      (r): r is Record<string, unknown> => !!r && typeof r === "object",
+    );
+    const wanted = clean(platformPostId);
+    const matches = wanted
+      ? objs.filter((r) => clean(r.platform_post_id) === wanted)
+      : objs;
+    // Exactly one row may speak for this post. Zero (no such account on the
+    // payload) or several (an id we cannot disambiguate) both mean "unknown".
+    if (matches.length !== 1) return none;
+    const row = matches[0];
+    if (row.metrics_error != null) return none;
+    const m =
+      row.metrics && typeof row.metrics === "object"
+        ? (row.metrics as Record<string, unknown>)
+        : null;
+    if (!m) return none;
+    return {
+      candidateIds: [],
+      viewCount: toCount(m.views),
+      likeCount: toCount(m.likes),
+      commentCount: toCount(m.comments),
+      shareCount: toCount(m.shares),
+    };
+  }
 
   const outer =
     b.data && typeof b.data === "object"
@@ -947,8 +1028,11 @@ export async function syncOutstandPosts(
         let metrics: MappedPostMetrics = { candidateIds: [] };
         if (i < analyticsBudget && !analyticsDisabled) {
           try {
+            // `platformPostId` picks THIS account's row out of the documented
+            // per-account fan-out — see mapOutstandAnalytics.
             metrics = mapOutstandAnalytics(
               await getOutstandPostAnalytics(post.id),
+              platformPostId,
             );
             consecutiveAnalyticsFailures = 0;
           } catch (err) {
