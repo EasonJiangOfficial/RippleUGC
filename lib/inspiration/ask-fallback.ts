@@ -19,13 +19,39 @@
  *
  * ─── TWO INDEPENDENT AXES ───────────────────────────────────────────────────
  * SUBJECT, narrowing → widening:
- *   1. `deal`        — videos from creators attached to the named UGC deal
- *   2. `niche`       — videos in the deal's (or the question's) niche
- *   3. `cross-niche` — popular videos from OTHER niches, retrieved as material
- *                      to ADAPT, never as in-niche examples. A different KIND
- *                      of result, labelled as such everywhere it surfaces.
+ *   1. `deal`           — videos from creators attached to the named UGC deal,
+ *                         narrowed further by a niche when the question named
+ *                         one ("Phrasly videos from the Ai tool niche")
+ *   2. `deal-any-niche` — the SAME deal with that niche narrowing dropped.
+ *                         Exists ONLY when a niche narrowed the deal rung; see
+ *                         {@link buildAskSubjectLadder}.
+ *   3. `niche`          — videos in the deal's (or the question's) niche
+ *   4. `cross-niche`    — popular videos from OTHER niches, retrieved as
+ *                         material to ADAPT, never as in-niche examples. A
+ *                         different KIND of result, labelled as such everywhere
+ *                         it surfaces.
  *   (`any` is the degenerate case: the question named no deal and no niche, so
  *   there was never a subject narrowing to relax.)
+ *
+ * ─── ⛳ WHY `deal-any-niche` EXISTS (owner report, 2026-08-24) ──────────────
+ * *"Add 7 videos to Phrasly from the top trending Ai tool videos this week"*
+ * came back with five videos from three OTHER brands' campaigns, and the owner
+ * said *"I know theres definitly more creators and videos going viral for
+ * phrasly"*. They were right, and it was measured: the Phrasly creators held
+ * 117 videos posted that week, topping out at 659,100 views, and NONE was
+ * retrieved.
+ *
+ * The mechanism: "Ai tool" resolved to a niche, and the niche is stored on the
+ * CREATOR (`PublicCreator.popularNicheId`), not on the video. Thirteen of
+ * Phrasly's fifteen creators are tagged Study, so `campaign AND niche` matched
+ * exactly ONE creator, who had posted nothing that week. The deal rung walked
+ * its entire time ladder empty and the subject rung then gave up the CAMPAIGN
+ * while keeping the NICHE — which is backwards, and this file already says so
+ * two paragraphs down: the deal is what the content has to be about.
+ *
+ * So the deal gets a second, wider pass before it is surrendered. A niche the
+ * creator typed is a preference INSIDE their deal; it is not a co-equal filter
+ * entitled to empty it.
  *
  * TIME, narrowing → widening: the window the creator actually named, then the
  * {@link ASK_TIME_LADDER_DAYS} trailing windows wider than it, then no window
@@ -70,7 +96,12 @@ const DAY_MS = 86_400_000;
  * videos are not examples of the creator's niche, they are material to adapt
  * into it, and every surface that renders a citation says so.
  */
-export type AskSubjectRung = "deal" | "niche" | "cross-niche" | "any";
+export type AskSubjectRung =
+  | "deal"
+  | "deal-any-niche"
+  | "niche"
+  | "cross-niche"
+  | "any";
 
 /**
  * The TIME ladder, in days, widening.
@@ -146,9 +177,22 @@ export function buildAskTimeLadder(
 export function buildAskSubjectLadder(scope: {
   hasDeal: boolean;
   hasNiche: boolean;
+  /**
+   * TRUE when a niche is ALSO narrowing the deal rung — i.e. the question
+   * named (or the filter UI supplied) a specific niche, so rung 0 is
+   * `campaign AND niche` rather than `campaign`. Inserts `deal-any-niche`
+   * between the deal and the niche rung so the campaign is relaxed LAST, not
+   * first. See the `deal-any-niche` note in this file's header.
+   *
+   * Absent/false leaves the ladder byte-identical to what it was: a deal with
+   * no niche narrowing has nothing to drop, and a second identical probe would
+   * be pure cost.
+   */
+  nicheNarrowsDeal?: boolean;
 }): readonly AskSubjectRung[] {
   const rungs: AskSubjectRung[] = [];
   if (scope.hasDeal) rungs.push("deal");
+  if (scope.hasDeal && scope.nicheNarrowsDeal) rungs.push("deal-any-niche");
   if (scope.hasNiche) rungs.push("niche");
   // Cross-niche exists only as a widening OF something. With no deal and no
   // niche the retrieval was already corpus-wide, and calling that "adapted
@@ -194,13 +238,17 @@ export function askRungLabel(
       ? names.dealName
         ? `${names.dealName} deal`
         : "your UGC deal"
-      : subject === "niche"
-        ? niches
-          ? `${niches} niche`
-          : "your niche"
-        : subject === "cross-niche"
-          ? "adapted from other niches"
-          : "all popular creators";
+      : subject === "deal-any-niche"
+        ? names.dealName
+          ? `${names.dealName} deal, any niche`
+          : "your UGC deal, any niche"
+        : subject === "niche"
+          ? niches
+            ? `${niches} niche`
+            : "your niche"
+          : subject === "cross-niche"
+            ? "adapted from other niches"
+            : "all popular creators";
   const timePart = window ? window.label : "any time";
   return `${subjectPart}${RUNG_LABEL_SEPARATOR}${timePart}`;
 }

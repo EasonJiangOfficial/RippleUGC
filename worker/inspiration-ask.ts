@@ -683,6 +683,13 @@ interface ProposeToolContext {
    * so this cannot attach a deal the caller does not own.
    */
   campaignName: string | null;
+  /**
+   * `AskRetrievalContext.widened` — TRUE when retrieval PADDED rather than
+   * matched (see lib/inspiration/ask-proposal.ts#AskAddProposal.widened).
+   * Stamped onto the proposal so the confirm card can say so; the model was
+   * already told, but the card is what the creator presses.
+   */
+  widened: boolean;
 }
 
 /**
@@ -1001,6 +1008,7 @@ export async function executeProposeTool(
     userId: ctx.userId,
     campaignId,
     perDay: typeof args.perDay === "number" ? args.perDay : undefined,
+    widened: ctx.widened,
     items: picked.map((p) => ({
       referenceType: p.referenceType,
       referenceId: p.referenceId,
@@ -1630,6 +1638,7 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
             links: videoResolution.items,
             plannerRows,
             campaignName: context.campaignName ?? null,
+            widened: (context as AskContextWithWidenFlag).widened === true,
           }
         : null;
 

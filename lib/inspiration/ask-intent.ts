@@ -261,6 +261,30 @@ export const ASK_STOP_WORDS: ReadonlySet<string> = new Set([
   "helps", "made", "make", "makes", "making", "nice", "really", "something",
   "stuff", "thing", "things", "use", "used", "uses", "using", "way", "ways",
   "well", "work", "worked", "working", "works",
+  // ─── COMMAND VERBS (2026-08-24) ──────────────────────────────────────────
+  // The imperative half of an ACTION ask is an INSTRUCTION TO US, never a
+  // description of the content wanted. Owner report: *"Add 7 videos to Phrasly
+  // from the top trending Ai tool videos this week"* tokenized to
+  // `["add","phrasly","tool"]`; "phrasly" was consumed by campaign-scope
+  // resolution, so retrieval ran `caption ILIKE '%add%'`, matched nothing, and
+  // the widen-on-miss in ./ask.ts handed back the top of the corpus instead —
+  // two name-list videos with 177k views, which then appeared on a
+  // CONFIRM-TO-SCHEDULE card. The verb never had content meaning; it named the
+  // tool being invoked.
+  //
+  // Scoped to the planner-action vocabulary the agent actually exposes (add /
+  // attach / plan / remove), plus the inflections that clear the 3-character
+  // caption floor. Words that could plausibly be ABOUT content ("write",
+  // "edit", "post") are deliberately NOT here — "post"/"posts" already sit in
+  // the entity-noun group above for a different reason.
+  "add", "added", "adding", "adds", "attach", "attached", "attaching",
+  "create", "created", "creating", "delete", "deleted", "deleting", "detach",
+  "detached", "detaching", "draft", "drafted", "drafting", "find", "grab",
+  "include", "included", "including", "insert", "pick", "picked", "picking",
+  "plan", "planned", "planner", "planning", "plans", "prepare", "prepared",
+  "propose", "proposed", "pull", "pulled", "pulling", "put", "queue",
+  "queued", "remove", "removed", "removing", "schedule", "scheduled",
+  "schedules", "scheduling", "select", "selected", "selecting",
   // ─── contractions, apostrophe-stripped (see isAskStopWord) ───────────────
   "arent", "cant", "cannot", "didnt", "doesnt", "dont", "heres", "hows",
   "im", "isnt", "ive", "lets", "shouldnt", "thats", "theres", "theyre",

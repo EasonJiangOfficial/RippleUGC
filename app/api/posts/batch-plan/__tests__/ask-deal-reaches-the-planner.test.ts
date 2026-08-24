@@ -291,7 +291,11 @@ async function askThroughToThePlanner(question: string, toolArgs: string) {
   );
   expect(startRes.status, await startRes.text().catch(() => "")).toBe(200);
   const job = enqueued.jobs[0] as {
-    context: { campaignName?: string | null; citations: unknown[] };
+    context: {
+      campaignName?: string | null;
+      citations: unknown[];
+      widened?: boolean;
+    };
     videoUrls?: string[];
   };
 
@@ -303,6 +307,7 @@ async function askThroughToThePlanner(question: string, toolArgs: string) {
     links: links as never,
     plannerRows: [],
     campaignName: job.context.campaignName ?? null,
+    widened: job.context.widened === true,
   });
   expect(result.ok, JSON.stringify(result)).toBe(true);
   if (!result.ok) throw new Error("unreachable");
