@@ -931,9 +931,32 @@ export const postForMeProvider: PostingProvider = {
             shareCount: metrics.shareCount,
             savedCount: metrics.savedCount,
             postedAt,
-            // viewCount above came from this feed fetch's metrics — stamp the
-            // freshness watermark (CREATE always ingests provider view data).
-            viewsSyncedAt: new Date(),
+            // Freshness watermark — stamped ONLY when a POSITIVE view count
+            // actually arrived, matching the update branch's rule exactly.
+            //
+            // This used to stamp unconditionally, on the claim that "CREATE
+            // always ingests provider view data". It does not:
+            // `normalizeMetrics` ZERO-FILLS an absent counter, so a feed item
+            // carrying no `video_views`/`media_views` (Facebook) or no `views`
+            // (IG/YouTube) created a row reading `viewCount = 0` AND
+            // `viewsSyncedAt = now` — a fabricated zero wearing a
+            // freshly-synced badge. That is the exact shape the no-overwrite
+            // guard in lib/metrics/metrics-update.ts exists to prevent, and it
+            // bites hardest on Facebook, whose only remaining metrics source is
+            // this feed sync (the Apify job that used to second-source it was
+            // deleted in #1381).
+            //
+            // `viewCount` still lands as 0 — the column is `Int @default(0)`
+            // with no null state, so there is nowhere else for it to go. But
+            // leaving the watermark NULL is what makes the absence VISIBLE:
+            // `viewCount = 0 AND viewsSyncedAt IS NULL` reads as "never had a
+            // real reading", distinguishable from a measured zero. Two live
+            // consumers were being told a lie by the old stamp — the brand
+            // payments roster shows this watermark as "views synced N ago"
+            // right before a human approves a payout, and
+            // lib/scrape/pfm-preferred.ts treats a stamped row as fresh and
+            // skips re-reading it.
+            ...(metrics.viewCount > 0 ? { viewsSyncedAt: new Date() } : {}),
             // A post FIRST SEEN at high views is history, not a fresh
             // milestone crossing — seed the marker at its current tier (null
             // below 5k) so the congrats cron only emails FUTURE growth.
