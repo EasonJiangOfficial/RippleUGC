@@ -51,6 +51,35 @@ vi.mock("@/components/layout/WorkspaceShell", () => ({
   ),
 }));
 
+// The read-only "View as" status hook — the OTHER way a session with no editor
+// claim of its own reaches this workspace (a leader viewing one of their own
+// members who holds an editor seat). EditorLayout waits on an unresolved answer
+// by design, so leaving this to a real fetch would hold every case here at the
+// "Verifying access" screen. Default: confirmed NOT viewing-as, which is what
+// keeps the seat-preview cases below about the PREVIEW.
+let viewAsState: {
+  impersonating: boolean;
+  creatorId: string | null;
+  name: string | null;
+  image: string | null;
+  orgId: string | null;
+  editorRole: "EDITOR" | "HEAD_EDITOR" | null;
+  loading: boolean;
+};
+vi.mock("@/lib/community/use-impersonation", () => ({
+  useImpersonationStatus: () => viewAsState,
+}));
+
+const notViewingAs = () => ({
+  impersonating: false,
+  creatorId: null,
+  name: null,
+  image: null,
+  orgId: null,
+  editorRole: null,
+  loading: false,
+});
+
 import EditorLayout from "@/app/editor/layout";
 
 /** A brand/community OWNER: role BRAND, and no editor seat of their own. */
@@ -77,6 +106,7 @@ beforeEach(() => {
   replace.mockReset();
   sessionState = { status: "authenticated", data: { user: ORG_OWNER } };
   previewState = preview({});
+  viewAsState = notViewingAs();
 });
 
 describe("EditorLayout — team-member seat preview", () => {
@@ -155,5 +185,67 @@ describe("EditorLayout — team-member seat preview", () => {
 
     expect(await screen.findByText("editor-content")).toBeInTheDocument();
     expect(replace).not.toHaveBeenCalledWith("/editor/onboarding");
+  });
+});
+
+/**
+ * The OTHER no-editor-claim session that must reach this workspace: a leader in
+ * a read-only "View as" preview of one of their own members.
+ *
+ * The leader carries no editor membership, so before this the layout bounced
+ * them exactly as it bounced a seat preview — the owner's *"he cant see editor
+ * side for student"*. The gate is the member's seat AS RESOLVED BY THE SERVER
+ * for the ONE bound org (`editorRole` from /api/community/impersonate/status),
+ * never a guess from the leader's own session.
+ *
+ * This layout is UI only. The data boundary is server-side and is pinned in
+ * lib/editor/__tests__/auth-view-as-member.test.ts, where a member whose only
+ * editor seat is in ANOTHER org is refused 403.
+ */
+describe("EditorLayout — read-only 'View as' a member with an editor seat", () => {
+  const viewingAs = (editorRole: "EDITOR" | "HEAD_EDITOR" | null) => {
+    viewAsState = {
+      impersonating: true,
+      creatorId: "member-1",
+      name: "Member",
+      image: null,
+      orgId: "org-a",
+      editorRole,
+      loading: false,
+    };
+  };
+
+  it.each(["EDITOR", "HEAD_EDITOR"] as const)(
+    "renders the workspace when the member holds a %s seat in the bound org",
+    async (role) => {
+      viewingAs(role);
+
+      renderLayout();
+
+      expect(await screen.findByText("editor-content")).toBeInTheDocument();
+      expect(replace).not.toHaveBeenCalled();
+    },
+  );
+
+  it("BOUNCES when the previewed member holds NO editor seat in the bound org", () => {
+    // editorRole null is the server's answer for a member with no seat here —
+    // including a member whose seat is in a DIFFERENT org, which the status
+    // route deliberately never reports (see its own test).
+    viewingAs(null);
+
+    renderLayout();
+
+    expect(replace).toHaveBeenCalledWith("/dashboard");
+    expect(screen.queryByText("editor-content")).not.toBeInTheDocument();
+  });
+
+  it("WAITS on an unresolved status — never bounces on 'we do not know yet'", () => {
+    viewAsState = { ...notViewingAs(), loading: true };
+
+    renderLayout();
+
+    // The blank/bounce bug: an unresolved answer is UNKNOWN, not a denial.
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.queryByText("editor-content")).not.toBeInTheDocument();
   });
 });

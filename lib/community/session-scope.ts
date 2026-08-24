@@ -294,3 +294,63 @@ export async function connectedAccountScopeWhere(
     OR: [{ campaign: campaignWhere }, { campaignId: null }],
   };
 }
+
+/**
+ * ── THE CAMPAIGNLESS RULE, IN ONE PLACE ──────────────────────────────────────
+ *
+ * Admission for a ROW that carries a campaign id which may be `null` (a post, a
+ * platform post, a connected account with no campaign). Returned as a predicate
+ * so the caller cannot express the rule any other way.
+ *
+ * WHY THIS EXISTS. Six read routes each wrote the post-filter by hand as
+ * `campaignId !== null && allowed.has(campaignId)`. That leading clause DENIES
+ * every campaignless row unconditionally — while `connectedAccountScopeWhere`,
+ * ten lines up in this same file, deliberately ADMITS `campaignId: null` under a
+ * COMMUNITY scope (#1155, so Analytics is not all zeros). Two guards for one
+ * rule, disagreeing: a community leader viewing their own member saw the
+ * member's "Uncategorized" posts vanish from every tile, chart and heatmap
+ * (owner, 2026-08-24: Posted 367 → 164, Earnings $7,805 → $850, and the
+ * "Uncategorized" series missing from Views by UGC Deal entirely).
+ *
+ * A campaignless post belongs to NO community and NO brand campaign, so it can
+ * never be another organisation's brand-sponsored campaign — the single
+ * exclusion the owner permits. Hiding it was never protecting anything.
+ *
+ * The BRAND-scope answer is unchanged and still fail-closed on campaignless
+ * rows: `scopeAdmitsPersonalCampaigns` is COMMUNITY-only, and a brand View-as
+ * must not surface a member's unrelated personal posting. That asymmetry is
+ * deliberate and predates this — it is not the bug being fixed here.
+ */
+export interface ScopeRowAdmission {
+  /** True iff a row carrying this campaign id is visible to the bound org. */
+  admits(campaignId: string | null): boolean;
+  /** True iff campaignless rows are admitted at all (COMMUNITY scope only). */
+  readonly admitsCampaignless: boolean;
+}
+
+/**
+ * Build the admission predicate for a batch of rows under "View as".
+ *
+ * Resolves the owned-campaign set with the SAME canonical guard every other
+ * form uses (`scopeControlledCampaignIds`) and pairs it with the campaignless
+ * answer, so a caller gets one object that decides every row. Callers gate this
+ * on `impersonating === true`; non-impersonated self-access never builds it and
+ * stays byte-identical.
+ */
+export async function scopeRowAdmission(
+  scopeOrgId: string,
+  campaignIds: readonly (string | null)[],
+): Promise<ScopeRowAdmission> {
+  const [allowed, admitsCampaignless] = await Promise.all([
+    scopeControlledCampaignIds(
+      scopeOrgId,
+      campaignIds.filter((c): c is string => c !== null),
+    ),
+    scopeAdmitsPersonalCampaigns(scopeOrgId),
+  ]);
+  return {
+    admitsCampaignless,
+    admits: (campaignId: string | null) =>
+      campaignId === null ? admitsCampaignless : allowed.has(campaignId),
+  };
+}

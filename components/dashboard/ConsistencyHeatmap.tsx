@@ -284,7 +284,11 @@ export function ConsistencyHeatmap() {
       }
     };
     void load();
-    const iv = window.setInterval(() => void load(), POLL_MS);
+    // Poll at the window we are CURRENTLY showing, not the default. Polling
+    // bare re-fetched the 365-day payload every 5 minutes and silently replaced
+    // a widened one, so a card that had grown to 679 columns kept the wide
+    // label over narrow data until a reload.
+    const iv = window.setInterval(() => void load(requestedDaysRef.current), POLL_MS);
     return () => {
       cancelled = true;
       window.clearInterval(iv);
@@ -335,11 +339,18 @@ export function ConsistencyHeatmap() {
       : groupIntoWeeks(data.days);
   }, [data, fittedWeeks]);
 
-  // Header label: the actual span being displayed — the fitted column count
-  // when the card grew the window, else the natural fetched window (365 by
-  // default). Replaces the old hardcoded "last 365 days".
-  const displayDays =
-    fittedWeeks != null ? fittedWeeks * 7 : (data?.windowDays ?? DEFAULT_WINDOW_DAYS);
+  // Header label: the span the DATA actually covers — always `windowDays` from
+  // the payload, never the fitted column count.
+  //
+  // It used to read `fittedWeeks * 7`, which is a measurement of the CARD'S
+  // PIXEL WIDTH (useFittedColumns' ResizeObserver), not of the data. Columns
+  // beyond the fetched window are padded with zero-state cells, and the widen
+  // refetch is best-effort and clamped to MAX_WINDOW_DAYS — so the label
+  // routinely claimed a range the grid had no data for. That is how the SAME
+  // creator read "last 553 days" in their own tab and "last 679 days" in a
+  // leader's wider shell minutes later (owner, 2026-08-24), which looked like a
+  // data-scoping bug and is not one: the two numbers were viewport widths.
+  const displayDays = data?.windowDays ?? DEFAULT_WINDOW_DAYS;
 
   // Month labels above the grid — one label at the first week-column
   // whose first non-null day lands in a new month. Every column (including

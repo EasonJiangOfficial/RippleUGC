@@ -6,7 +6,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { resolveActingUserId } from "@/lib/community";
-import { scopeControlledCampaignIds } from "@/lib/community/session-scope";
+import { scopeRowAdmission } from "@/lib/community/session-scope";
 import { createSubscriber } from "@/lib/redis-pubsub";
 import { prisma } from "@/lib/prisma";
 
@@ -45,17 +45,15 @@ export async function GET(
   // "viewing as" M subscribe to the live status / creative-phase / footage /
   // scheduling event stream of a post on a campaign owned by ANOTHER brand M
   // belongs to. Admit iff the post's CAMPAIGN is owned by the bound org
-  // (`scopeOrgId`); a post with NO campaign linkage is denied (fail-closed). This
-  // runs BEFORE the subscriber is created, so a denied request opens no Redis
-  // connection. 404 (never reveal a foreign id exists). No-op / byte-identical
-  // when not impersonating.
+  // (`scopeOrgId`). This runs BEFORE the subscriber is created, so a denied
+  // request opens no Redis connection. 404 (never reveal a foreign id exists).
+  // No-op / byte-identical when not impersonating.
   if (impersonating) {
-    if (
-      !post.campaignId ||
-      !(await scopeControlledCampaignIds(scopeOrgId!, [post.campaignId])).has(
-        post.campaignId,
-      )
-    ) {
+    // Campaignless posts follow the SHARED rule (`scopeRowAdmission`): admitted
+    // under a COMMUNITY scope, denied under a BRAND one — the same answer the
+    // list surfaces give, so a post the leader can SEE listed never 404s here.
+    const admission = await scopeRowAdmission(scopeOrgId!, [post.campaignId]);
+    if (!admission.admits(post.campaignId)) {
       return NextResponse.json({ error: "Not found" }, { status: 404 });
     }
   }

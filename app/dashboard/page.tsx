@@ -143,6 +143,15 @@ interface DashboardData {
    *  totalEarnings (which is video pay only). Optional so a cached/older
    *  payload degrades to "no retainer line" rather than NaN. */
   retainerPerCycle?: number;
+  /**
+   * Campaigns withheld from every figure on this page because ANOTHER
+   * organisation owns them — only ever non-zero in a read-only "View as"
+   * session. Disclosed to the viewer rather than silently subtracted: a tile
+   * reading "$850" that really means "$850 of $7,805, the rest is a campaign
+   * you may not see" is the number a human reads before approving a payout.
+   * Optional so an older/cached payload degrades to "no disclosure".
+   */
+  hiddenCampaignCount?: number;
   instagramViews: number;
   tiktokViews: number;
   youtubeViews: number;
@@ -856,6 +865,25 @@ export default function DashboardPage() {
           isRangeLoading ? "opacity-60" : ""
         }`}
       >
+        {/* CROSS-ORG DISCLOSURE. Every tile below is narrowed to the campaigns
+            this session controls; say so instead of quietly reporting a
+            smaller number as if it were the whole truth (owner, 2026-08-24).
+            Renders only in a View-as session with something actually hidden. */}
+        {(data.hiddenCampaignCount ?? 0) > 0 && (
+          <p
+            role="note"
+            data-testid="hidden-campaign-disclosure"
+            className="border-b border-[var(--glass-border)] px-4 py-2 text-xs text-themed-muted"
+          >
+            {`Showing this creator's own and your organisation's campaigns only. ${
+              data.hiddenCampaignCount
+            } ${
+              data.hiddenCampaignCount === 1 ? "campaign" : "campaigns"
+            } owned by another organisation ${
+              data.hiddenCampaignCount === 1 ? "is" : "are"
+            } excluded from these totals.`}
+          </p>
+        )}
         <div className="grid grid-cols-2 gap-px bg-[var(--glass-border)] sm:grid-cols-3 lg:grid-cols-6">
           {[
             { label: "Posted", value: data.totalPosted, icon: CheckCircle2 },
