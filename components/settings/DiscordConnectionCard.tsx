@@ -64,6 +64,27 @@ import {
   type DiscordLinkNoticeTone,
 } from "@/lib/discord/link-status";
 import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
+import { DISCORD_INVITE_URL } from "@/components/layout/JoinDiscordCard";
+
+/**
+ * Same invite JoinDiscordCard uses. That sidebar card is permanently
+ * dismissible, so a user who hid it still needs a route to the server from
+ * this settings card. Connecting does not create private channels; joining
+ * the guild does (lib/discord/provisioning.ts).
+ */
+function JoinRippleServerLink() {
+  return (
+    <a
+      href={DISCORD_INVITE_URL}
+      target="_blank"
+      rel="noopener noreferrer"
+      data-testid="discord-join-server-link"
+      className="font-medium text-[#5865F2] underline-offset-2 hover:underline"
+    >
+      join the Ripple server
+    </a>
+  );
+}
 
 /** Mirrors `DiscordLinkStatusPayload` from app/api/discord/link/route.ts. */
 export interface LinkStatus {
@@ -169,7 +190,14 @@ export function DiscordConnectionCardView({
       <SettingsCardHeader
         icon={DiscordIcon}
         title="Discord"
-        description="Connect your Discord account so the Ripple bot knows who you are when you use /remind and /note."
+        description={
+          <>
+            Connect your Discord account so the Ripple bot knows who you are
+            when you use /remind and /note. Connecting does not open your
+            private channels. Those are created after you{" "}
+            <JoinRippleServerLink />.
+          </>
+        }
       />
 
       <div className="space-y-4">
@@ -307,7 +335,8 @@ export function DiscordConnectionCardView({
           >
             <p className="text-sm text-themed-muted">
               Not connected. We only keep your Discord account id. We never post
-              as you, and we do not store a Discord token.
+              as you, and we do not store a Discord token. Private channels are
+              created after you <JoinRippleServerLink />.
             </p>
             <button
               type="button"
