@@ -76,8 +76,16 @@ export async function getProvider(name: ProviderName): Promise<PostingProvider> 
       return m.postForMeProvider;
     }
     case "OUTSTAND": {
-      const m = await import("./outstand");
-      return m.outstandProvider;
+      // RETIRED 2026-08-24 — the implementation is deleted. The name survives
+      // in ProviderName because stored rows still carry it, but nothing can
+      // publish or sync through it, and the throw is deliberate: silently
+      // falling back to another provider would post a creator's video from
+      // the wrong account.
+      throw new Error(
+        "Provider OUTSTAND is retired — its subscription was cancelled on " +
+          "2026-08-24 and the API answers HTTP 402 on every route. The " +
+          "affected accounts must be reconnected through Post for Me.",
+      );
     }
     default: {
       const exhaustive: never = name;

@@ -153,7 +153,6 @@ export interface SyncResult {
  *   - lib/providers/meta-direct.ts        — direct IG Graph API
  *   - lib/providers/tiktok-direct.ts      — direct TikTok Content Posting API
  *   - lib/providers/post-for-me.ts        — Post for Me (postforme.dev)
- *   - lib/providers/outstand.ts           — Outstand (api.outstand.so)
  */
 export interface PostingProvider {
   readonly name: ProviderName;

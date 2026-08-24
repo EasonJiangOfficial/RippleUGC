@@ -192,6 +192,10 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // worker/refresh-orchestrator-tick.ts.
     // +1 for the Outstand reconciliation cron (the safety net for a dropped
     // post.published webhook), registered with the other publish crons.
+    // 45 -> 44: that Outstand cron was REMOVED with the provider. The owner
+    // cancelled the Outstand subscription on 2026-08-24, the API answers HTTP
+    // 402 on every route, and the whole implementation is deleted — so the
+    // safety net had nothing left to reconcile.
     // 47 -> 48: the provider-independent view-metrics path added the
     // "social-metrics-refresh" cron ("30 */6 * * *", gated on
     // roles.has("enrich")) for the Instagram + TikTok Apify jobs. Double-gated
@@ -227,7 +231,7 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // roles.has("housekeeping")). It creates the private support + editing
     // channel pair for new guild members, reconciles the creator/editor role
     // (grants AND revokes), and stamps departures. Fail-closed on unset env.
-    expect(cronLineIdxs.length).toBe(45);
+    expect(cronLineIdxs.length).toBe(44);
   });
 
   it("every cron.schedule( site is role-gated — either inline on the same line (`if (roles.has(\"role\")) cron.schedule(`) or wrapped by an `if (publishActive) {` / `if (roles.has(\"role\")) {` block opener within the preceding 15 lines", () => {
