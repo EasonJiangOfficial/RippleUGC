@@ -784,7 +784,7 @@
   }
   .table-scroll::-webkit-scrollbar-thumb {
     background: var(--border-strong);
-    border-radius: 4px;
+    border-radius: var(--radius-badge);
   }
 
   /* ══ Type scale (spec §3, amended by NOTION-LAYER.md §5) ═

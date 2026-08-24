@@ -702,6 +702,9 @@ function ReelCard({ reel, elRef }: { reel: typeof REEL_CARDS_TOP[number]; elRef:
         minWidth: "140px",
         maxWidth: "220px",
         aspectRatio: "9/16",
+        // Fluid on purpose: the card itself is 12vw, so a fixed token radius
+        // would read chunky at 1440 and square at 390. Allowlisted in
+        // __tests__/radius-vocabulary-guard.test.ts.
         borderRadius: "clamp(10px, 1.2vw, 16px)",
         background: `linear-gradient(145deg, ${reel.platform === "ig" ? "#f9f0f3" : "#eef0ff"}, white)`,
         border: `1.5px solid ${reel.platform === "ig" ? "#f0c0d0" : "#c7c9f7"}`,
