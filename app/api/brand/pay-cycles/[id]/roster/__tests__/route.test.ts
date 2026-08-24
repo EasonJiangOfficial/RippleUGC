@@ -734,3 +734,99 @@ describe("GET /api/brand/pay-cycles/[id]/roster — payoutMethod (owner directiv
     );
   });
 });
+
+describe("GET /api/brand/pay-cycles/[id]/roster — duplicate live rows collapse to one chip", () => {
+  function twin(overrides: Record<string, unknown> = {}) {
+    return {
+      id: "acc-1",
+      userId: "creator-a",
+      platform: "INSTAGRAM",
+      username: "quadtradewayz",
+      provider: "POST_FOR_ME",
+      tokenExpiresAt: null,
+      needsReauthAt: null,
+      ...overrides,
+    };
+  }
+
+  it("selects credential fields so collapse can keep the usable row", async () => {
+    await GET(req(), params());
+    expect(mocks.prisma.connectedAccount.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({
+          provider: true,
+          tokenExpiresAt: true,
+          needsReauthAt: true,
+        }),
+      }),
+    );
+  });
+
+  it("does not return two chips for the same platform + handle", async () => {
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([
+      twin({ id: "outstand", provider: "OUTSTAND" }),
+      twin({ id: "pfm", provider: "POST_FOR_ME" }),
+    ]);
+
+    const res = await GET(req(), params());
+    const body = await res.json();
+    const alice = body.creators.find(
+      (c: { id: string }) => c.id === "creator-a",
+    );
+    expect(alice.accounts).toHaveLength(1);
+  });
+
+  it("keeps the usable Post for Me id, not the retired Outstand credential", async () => {
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([
+      twin({ id: "outstand", provider: "OUTSTAND" }),
+      twin({ id: "pfm", provider: "POST_FOR_ME" }),
+    ]);
+
+    const res = await GET(req(), params());
+    const body = await res.json();
+    const alice = body.creators.find(
+      (c: { id: string }) => c.id === "creator-a",
+    );
+    expect(alice.accounts[0].id).toBe("pfm");
+    expect(alice.accounts[0]).toEqual({
+      id: "pfm",
+      platform: "INSTAGRAM",
+      username: "quadtradewayz",
+    });
+  });
+
+  it("still keeps the usable credential when the retired row is listed second", async () => {
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([
+      twin({ id: "pfm", provider: "POST_FOR_ME" }),
+      twin({ id: "outstand", provider: "OUTSTAND" }),
+    ]);
+
+    const res = await GET(req(), params());
+    const body = await res.json();
+    const alice = body.creators.find(
+      (c: { id: string }) => c.id === "creator-a",
+    );
+    expect(alice.accounts).toHaveLength(1);
+    expect(alice.accounts[0].id).toBe("pfm");
+  });
+
+  it("between two live aggregator rows, keeps the one that is not expired", async () => {
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([
+      twin({
+        id: "dead",
+        provider: "POST_FOR_ME",
+        needsReauthAt: new Date("2026-08-01T00:00:00Z"),
+      }),
+      twin({ id: "live", provider: "POST_FOR_ME", needsReauthAt: null }),
+    ]);
+
+    const res = await GET(req(), params());
+    const body = await res.json();
+    const alice = body.creators.find(
+      (c: { id: string }) => c.id === "creator-a",
+    );
+    expect(alice.accounts).toHaveLength(1);
+    expect(alice.accounts[0].id).toBe("live");
+  });
+});
+
