@@ -60,7 +60,7 @@ import {
 import { format } from "date-fns";
 import { formatHandle } from "@/lib/platform-display";
 import {
-  SettingsPair,
+  SettingsColumns,
   SettingsShareRow,
   SettingsStack,
 } from "@/components/settings/SettingsLayout";
@@ -416,8 +416,12 @@ export function CreatorSettingsSections() {
 
   return (
     <SettingsStack>
-      {/* Rule 2 — two form peers. */}
-      <SettingsPair>
+      {/* Rule 2 — ONE packing group of four account forms. They are NOT
+          two fixed pairs any more: a pair row starts level, so the shorter
+          card of each pair ended early and left the air the owner reported
+          three times. Packed, column 1 simply continues with the next card.
+          See components/settings/SettingsLayout.tsx. */}
+      <SettingsColumns>
       {/* ── Profile ─────────────────────────────────────────── */}
       <Card className="p-4" data-tutorial="settings-profile">
         <SettingsCardHeader icon={User} title="Profile" />
@@ -524,6 +528,14 @@ export function CreatorSettingsSections() {
         </div>
       </Card>
 
+      {/* Password sits HERE, not after About you, and the order is measured
+          rather than aesthetic — see the note on the group above. As
+          Profile/About/Password/Email the columns came out 871 and 746, a
+          125px ragged bottom; as Profile/Password/About/Email they are 840
+          and 777, a 63px one. It also reads better: the two account-security
+          basics first, then the two things you publish or receive. */}
+      <PasswordSection />
+
       {/* ── About you (creator-written, shown on the community roster) ───── */}
       <Card className="p-4">
         <SettingsCardHeader
@@ -598,17 +610,12 @@ export function CreatorSettingsSections() {
           </div>
         </div>
       </Card>
-      </SettingsPair>
-
       {/* THE LAYOUT RULE FOR THIS PAGE AND EVERY OTHER SETTINGS FACET LIVES
           IN components/settings/SettingsLayout.tsx. Read it before adding a
-          card, and change it there rather than inventing a fourth scheme here
-          — three authors already did that, which is why the owner kept finding
-          new gaps. Each row below names the rule it is applying. */}
+          card, and change it there rather than inventing a fifth scheme here
+          — three authors already did that, which is why the owner kept
+          finding new gaps. Each group below names the rule it applies. */}
 
-      {/* ── Password | Email notifications — rule 2, two form cards ── */}
-      <SettingsPair>
-      <PasswordSection />
 
       <EmailNotificationsCard
         prefs={{
@@ -620,7 +627,7 @@ export function CreatorSettingsSections() {
         savingPref={savingPref}
         onToggle={handleToggleEmailPref}
       />
-      </SettingsPair>
+      </SettingsColumns>
 
       {/* ── My dashboard — rule 1, full width. Two toggle ROWS, i.e.
           list-shaped, and by far the tallest preference card; beside a
@@ -631,10 +638,25 @@ export function CreatorSettingsSections() {
         hideTodos={profile?.hideDashboardTodos ?? false}
       />
 
-      {/* ── Preferences — rule 3. One flex row of equal shares. `basis-72`
-          is the width below which a card wraps to the next line and the
-          line's cards re-share the full width; there is never an empty
-          cell. ── */}
+      {/* ── Preferences — rule 3, a share row of three short cards. NOT
+          packed: measured at 1440, packing these three at 2 columns made the
+          row TALLER (251px vs 185px) and MORE ragged (82px vs 67px), because
+          three short cards already get a column each here and packing only
+          takes the third column away. See rule 3 in
+          components/settings/SettingsLayout.tsx for the full numbers.
+
+          ORDER IS LOAD-BEARING, and not the way you would guess. Auto editing
+          is the TALLEST of the three and it sits in the MIDDLE on purpose: it
+          separates the air under Appearance from the air under Setup Guide.
+          Moved to the end, those two pockets become adjacent and merge into
+          one rectangle — measured at 1440, the largest empty rectangle on this
+          facet went from 30 802px² to 49 754px² on that move alone, with no
+          other change. Air split into two small pockets reads as rhythm; the
+          same air in one wide block reads as a hole.
+
+          Auto editing renders null for a creator with no assigned editor, and
+          a share row leaves NO empty cell when it does — the other two simply
+          re-share the width. ── */}
       <SettingsShareRow>
       {/* ── Appearance ──────────────────────────────────────── */}
       <Card className="p-4" data-tutorial="settings-appearance">
