@@ -26,6 +26,7 @@ import {
   type FinancesBulkAction,
 } from "@/lib/finances/selection";
 import { applyBulkAction } from "@/lib/finances/bulk-apply";
+import { formatViewCount } from "@/lib/format-views";
 import {
   buildEarningsChartData,
   buildEarningsCsv,
@@ -1433,7 +1434,7 @@ export default function FinancesPage() {
                               rel="noopener noreferrer"
                               onClick={(ev) => ev.stopPropagation()}
                               className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs surface-secondary hover:bg-black/10 dark:hover:bg-white/10 transition-colors text-themed-muted hover:text-themed"
-                              title={`${t.platform} ${formatHandle(t.username)} (${fmtViews(t.viewCount ?? 0)} views)`}
+                              title={`${t.platform} ${formatHandle(t.username)} (${formatViewCount(t.viewCount)} views)`}
                             >
                               {t.platform === "INSTAGRAM" ? (
                                 <Instagram className="w-3 h-3" />
@@ -1442,7 +1443,7 @@ export default function FinancesPage() {
                               ) : (
                                 <TikTokIcon className="w-3 h-3" />
                               )}
-                              <span>{fmtViews(t.viewCount ?? 0)}</span>
+                              <span>{formatViewCount(t.viewCount)}</span>
                             </a>
                           );
                         })}

@@ -10,6 +10,7 @@ import {
   initialReferenceFromPost,
 } from "@/lib/planner/reference-video";
 import { getPlatformPostUrl, formatHandle } from "@/lib/platform-display";
+import { formatViewCount } from "@/lib/format-views";
 import { Badge } from "@/components/ui/Badge";
 import { MeaningIcon } from "@/components/ui/MeaningIcon";
 import { Button } from "@/components/ui/Button";
@@ -3313,7 +3314,7 @@ export function PlannerSlideout({
                       })()}
                       {t.metrics && (
                         <p className="text-[10px] text-themed-dim mt-0.5">
-                          {fmtNumber(t.metrics.viewCount)} views · {fmtNumber(t.metrics.likeCount)} likes
+                          {formatViewCount(t.metrics.viewCount)} views · {fmtNumber(t.metrics.likeCount)} likes
                         </p>
                       )}
                       {t.status === "PUBLISHING" && (
