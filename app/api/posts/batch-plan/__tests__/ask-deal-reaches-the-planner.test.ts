@@ -138,9 +138,24 @@ vi.mock("@/lib/inspiration/ask", async () => {
         _q: string,
         filters: { campaignName?: string | null } = {},
       ) => {
-        const blocks = ["[1] a video", "[2] a video", "[3] a video"];
+        // ⛳ SEVEN CITATIONS FROM MIXED RUNGS — the owner's fourth report,
+        // verbatim: rows 1-2 came off the DEAL rung and rows 3-7 off the
+        // NICHE rungs (#1457's ladder). The rung a video came from must not
+        // decide which deal its row is planned under; the whole batch carries
+        // the deal the creator named. Reproducing the mix here is what stops
+        // a future fix from being proved by a single-rung answer.
+        const citations = [
+          videoCitation(1, "Phrasly deal \u00b7 the last 90 days"),
+          videoCitation(2, "Phrasly deal \u00b7 the last 90 days"),
+          videoCitation(3, "Gambling, Study, Ai tool niche \u00b7 this week"),
+          videoCitation(4, "Gambling, Study, Ai tool niche \u00b7 this week"),
+          videoCitation(5, "Gambling, Study, Ai tool niche \u00b7 this week"),
+          videoCitation(6, "Gambling, Study, Ai tool niche \u00b7 the last 14 days"),
+          videoCitation(7, "Gambling, Study, Ai tool niche \u00b7 the last 14 days"),
+        ];
+        const blocks = citations.map((_c, i) => `[${i + 1}] a video`);
         return {
-          citations: [videoCitation(1), videoCitation(2), videoCitation(3)],
+          citations,
           videoBlocks: blocks,
           contextBlocks: blocks,
           widened: false,
@@ -186,9 +201,12 @@ import { NextRequest } from "next/server";
 type Citation = Record<string, unknown>;
 
 // Hoisted: the `@/lib/inspiration/ask` factory above closes over it.
-const videoCitation = vi.hoisted(() => (index: number): Record<string, unknown> => ({
+const videoCitation = vi.hoisted(
+  () =>
+    (index: number, rungLabel: string | null = null): Record<string, unknown> => ({
   kind: "video",
   index,
+  rungLabel,
   trendVideoId: `v${index}`,
   postUrl: `https://tiktok.com/${index}`,
   platform: "TIKTOK",
@@ -199,7 +217,8 @@ const videoCitation = vi.hoisted(() => (index: number): Record<string, unknown> 
   viewCount: 1,
   likeCount: 1,
   source: "TREND_VIDEO",
-}));
+    }),
+);
 
 const linkItem = (n: number) => ({
   id: `link-${n}`,
@@ -447,6 +466,144 @@ describe("it can never invent a deal", () => {
       "Add 7 trending videos to my planner this week",
       '{"refs":[1,2,3],"campaignName":"add these to my AI planner"}',
     );
+    expect(out.writtenDeals).toEqual([null, null, null]);
+  });
+});
+
+/**
+ * ⛳ HOLE THREE — THE RIGHT NAME, THE WRONG ROW. FOURTH REPORT.
+ *
+ * ═══ WHAT PRODUCTION ACTUALLY HELD ═════════════════════════════════════════
+ * Read from the production database on 2026-08-23, for the owner's own ask
+ * *"Add 7 videos to Phrasly from the top trending Ai tool videos this week"*:
+ *
+ *   Campaign cmr5dy6bd0001ky04iz1u5wn2  "Phrasly"  isMaster = TRUE
+ *   Campaign cmpcvm2q00001l504bo0xyafj  "Phrasly"  isMaster = false
+ *                                        masterCampaignId = cmr5dy6bd…
+ *
+ * and the live proposal blob (`ask-proposal:8a9e9b11-0f9d-43ec-877c-…`) read
+ * out of production Redis carried `campaignId = cmr5dy6bd0001ky04iz1u5wn2` —
+ * THE MASTER. Not null. The three earlier fixes were all aimed at a null.
+ *
+ * ═══ WHY A MASTER READS AS "UNCATEGORIZED" ═════════════════════════════════
+ * An `isMaster` campaign is an admin-owned group TEMPLATE. `GET /api/campaigns`
+ * excludes it by design (`isMaster: false`), and the planner builds BOTH its
+ * group map and its "UGC Deal" `<select>` options from exactly that list. So a
+ * row pointing at a master:
+ *   • misses the campaign map  → `brandGroupKey` returns "uncategorized"
+ *     (lib/planner/grouping.ts), and
+ *   • sets the select to a value that is not among its options → the blue dot
+ *     with an EMPTY label the owner photographed.
+ * lib/posts/ensure-daily-rows.ts already states the rule in a comment:
+ * *"posts tied to them render as uncategorized"*.
+ *
+ * ═══ THE DEFECT ════════════════════════════════════════════════════════════
+ * `executeProposeTool` resolved the deal over EVERY un-archived campaign the
+ * caller owns — masters included — and took `matchAskCampaign(...).ids[0]`.
+ * For a creator who owns both a master "Phrasly" and their own replica, that
+ * first id is whichever row the query returned first, and in production it was
+ * the master. `matchAskCampaign`'s `ids` are a RETRIEVAL SCOPE, deliberately
+ * master-inclusive (see its docblock and the route's `resolveAskCampaign`);
+ * they were never an attachable deal, and one call site read them as one.
+ *
+ * ⚠️ THE MASTER IS OWNED, SO NOTHING DOWNSTREAM REFUSES IT.
+ * `POST /api/posts/batch-plan` re-verifies ownership by `userId`, which a
+ * master passes. There is no later gate. This seam is the only place that can
+ * decline it, which is why the fix belongs in the query and not in a guard.
+ */
+describe("the creator owns a MASTER and a replica with the SAME name", () => {
+  /** Exactly production's pair, and the master sorts FIRST — as it did there. */
+  const MASTER = {
+    id: "deal-phrasly-master",
+    name: "Phrasly",
+    userId: OWNER,
+    brandId: null,
+    isMaster: true,
+    masterCampaignId: null,
+  };
+  const REPLICA = {
+    id: "deal-phrasly",
+    name: "Phrasly",
+    userId: OWNER,
+    brandId: null,
+    isMaster: false,
+    masterCampaignId: MASTER.id,
+  };
+  const WORLD = [MASTER, REPLICA];
+
+  beforeEach(() => {
+    // Honours `where.isMaster`, because that IS the fix under test: the route
+    // must keep seeing the master (retrieval scope), the propose tool must not.
+    prismaMock.campaign.findMany.mockImplementation(
+      async ({ where }: { where?: { isMaster?: boolean } } = {}) =>
+        WORLD.filter((c) =>
+          where?.isMaster === undefined ? true : c.isMaster === where.isMaster,
+        ).map((c) => ({
+          id: c.id,
+          name: c.name,
+          userId: c.userId,
+          brandId: c.brandId,
+          isMaster: c.isMaster,
+          masterCampaignId: c.masterCampaignId,
+        })),
+    );
+    // The write door's ownership re-check: a master IS owned, so it passes.
+    prismaMock.campaign.findFirst.mockImplementation(
+      async ({ where }: { where: { id: string; userId: string } }) =>
+        WORLD.find((c) => c.id === where.id && c.userId === where.userId) ?? null,
+    );
+  });
+
+  it("plans the seven mixed-rung rows under the creator's OWN deal, never the master", async () => {
+    const out = await askThroughToThePlanner(
+      "Add 7 videos to Phrasly from the top trending Ai tool videos this week",
+      '{"refs":[1,2,3,4,5,6,7],"campaignName":"Phrasly"}',
+    );
+
+    // The route still resolves the NAME — that half was never broken, and the
+    // confirm card printing "Phrasly deal" is exactly why three fixes missed.
+    expect(out.routeResolved).toBe("Phrasly");
+    expect(out.planStatus).toBe(201);
+
+    // ⛳ THE ASSERTION. The master id is what production stored.
+    expect(out.cardCampaignId).toBe(REPLICA.id);
+    expect(out.writtenDeals).toHaveLength(7);
+    expect(out.writtenDeals).toEqual(Array(7).fill(REPLICA.id));
+    expect(out.writtenDeals).not.toContain(MASTER.id);
+  });
+
+  it("the model's own wording reaches the same row, not the master", async () => {
+    const out = await askThroughToThePlanner(
+      "Add 7 trending videos to Phrasly's planner this week",
+      '{"refs":[1,2,3],"campaignName":"the Phrasly deal"}',
+    );
+    expect(out.writtenDeals).toEqual(Array(3).fill(REPLICA.id));
+  });
+
+  /**
+   * The negative that keeps the fix honest: a creator whose ONLY row of that
+   * name is a master has no deal the planner can render, so the rows must land
+   * with NO deal rather than with an id the planner will not show. A silent
+   * "uncategorized" that the agent DECLARED is a bug; one it never claimed is
+   * the correct outcome.
+   */
+  it("a master with no replica lands no deal at all", async () => {
+    prismaMock.campaign.findMany.mockImplementation(
+      async ({ where }: { where?: { isMaster?: boolean } } = {}) =>
+        (where?.isMaster === false ? [] : [MASTER]).map((c) => ({
+          id: c.id,
+          name: c.name,
+          userId: c.userId,
+          brandId: c.brandId,
+          isMaster: c.isMaster,
+          masterCampaignId: c.masterCampaignId,
+        })),
+    );
+    const out = await askThroughToThePlanner(
+      "Add 7 videos to Phrasly from the top trending Ai tool videos this week",
+      '{"refs":[1,2,3],"campaignName":"Phrasly"}',
+    );
+    expect(out.cardCampaignId).toBeNull();
     expect(out.writtenDeals).toEqual([null, null, null]);
   });
 });
