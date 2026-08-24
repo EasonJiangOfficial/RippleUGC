@@ -209,7 +209,12 @@ export async function openPlannerSlideout(page: Page): Promise<boolean> {
   const planner = page.locator('[data-tutorial="post-planner"]');
   await expect(planner).toBeVisible({ timeout: 15_000 });
 
-  const row = planner.getByText('New video').first();
+  // `data-testid="planner-row"` (components/posts/PostPlannerTable.tsx:3097),
+  // NOT the row's title text: an unfilled row reads "New video" but a real one
+  // carries the creator's own title, so keying on the words would work only on
+  // an empty planner.
+  const row = planner.getByTestId('planner-row').first();
+  if ((await row.count()) === 0) return false;
   if (!(await row.isVisible().catch(() => false))) return false;
 
   await row.click();
