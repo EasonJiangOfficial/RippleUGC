@@ -105,3 +105,21 @@ export function shouldRunAutoRefresh(
     reason: currentHour === targetHour ? "due" : "catchup",
   };
 }
+
+/**
+ * True when today's auto-refresh-views heartbeat is an error from
+ * `getSiteSettings` itself — the heavy sync never started. A mid-sync
+ * failure must NOT match (same-day retry of a started all-user sync can
+ * worsen provider rate limits). Production stored the raw Prisma banner
+ * `Invalid prisma.siteSettings.findUnique() invocation`; new writes
+ * prefix `settings-load-failed:`.
+ */
+export function isAutoRefreshSettingsLoadFailure(
+  message: string | undefined,
+): boolean {
+  if (!message) return false;
+  return (
+    message.includes("settings-load-failed") ||
+    message.includes("prisma.siteSettings.findUnique")
+  );
+}
