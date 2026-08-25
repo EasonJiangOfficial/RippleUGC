@@ -201,6 +201,19 @@ describe("confirming", () => {
     ]);
   });
 
+  it("tells the open planner to show the new rows without a page reload", async () => {
+    const spy = vi.fn();
+    window.addEventListener("ripple:planner-refresh", spy);
+    mockConfirmFlow();
+    render(<AskProposalCard proposalId="p1" />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: /add 2 to planner/i }),
+    );
+    await screen.findByText(/added 2 rows to your planner/i);
+    expect(spy).toHaveBeenCalled();
+    window.removeEventListener("ripple:planner-refresh", spy);
+  });
+
   it("attaches each reference video AFTER its row exists, through the planner's own door", async () => {
     mockConfirmFlow();
     render(<AskProposalCard proposalId="p1" />);

@@ -77,6 +77,7 @@ import {
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import { formatHandle } from "@/lib/platform-display";
+import { notifyPlannerRefresh } from "@/lib/planner/refresh";
 
 /** One proposed row, exactly as the read door serves it. */
 interface ProposalItem {
@@ -291,6 +292,10 @@ export function AskProposalCard({ proposalId }: { proposalId: string }) {
         }
       }
       setResult({ kind: "remove", removed, detached, busy, failed });
+      // Same event manual planner writes already use. AskProposalCard lives
+      // in the HelpWidget overlay, a different tree from PostPlannerTable,
+      // so without this the open planner keeps the deleted row until reload.
+      if (removed + detached > 0) notifyPlannerRefresh();
     },
     [],
   );
@@ -382,6 +387,7 @@ export function AskProposalCard({ proposalId }: { proposalId: string }) {
         planned: plannedByRef.size,
         referenceFailures,
       });
+      if (plannedByRef.size > 0) notifyPlannerRefresh();
     } catch {
       // The rows may exist — a retry replays them rather than duplicating.
       setError(
