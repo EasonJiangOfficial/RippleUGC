@@ -1550,21 +1550,49 @@ export async function searchFormats(
 }
 
 /**
- * Resolve the niche scope a campaign implies for FORMAT retrieval.
+ * Resolve the niche scope a campaign implies, for BOTH format retrieval and
+ * the video ladder's niche rung.
  *
- * `TrendingFormat` has no campaign relation, so "formats for Phrasly" is
- * answered through the campaign's ATTACHED popular creators
- * (`PublicCreator.popularCampaignId`) — the distinct niches those creators sit
- * in are the campaign's effective format scope. This is the fallback chain for
- * a campaign whose own `nicheId` is null (production 2026-07-31: 11 of 12
- * "Phrasly" campaign rows have no niche, while the attached creators do).
- * Empty `nicheIds` means the attached creators carry no niches either — the
- * caller then searches the whole published catalogue and the scope note says
- * the narrowing was impossible, keeping the answer honest instead of empty.
+ * ⛳ THE CAMPAIGN'S OWN `nicheId` WINS. It is one stable column that states
+ * what the deal is about, and no creator row can widen it. Only when it is
+ * null do we fall back to the UNION of the distinct niches of the campaign's
+ * ATTACHED popular creators (`PublicCreator.popularCampaignId`).
+ *
+ * That order is not cosmetic. The union is as wide as the widest tag ANY
+ * attached creator carries, so two mistagged rows out of fifteen turned the
+ * Phrasly deal (own niche: Study) into a "Gambling, Study, Ai tool niche" OR,
+ * and a Gambling video then legitimately answered a request for Study content.
+ * Measured on production 2026-08-24: of 23 campaigns with attached popular
+ * creators, 22 carry their own `nicheId`, 6 of those had a union WIDER than
+ * it, and in every one of those 6 the extra niches were one or two stragglers
+ * against a clear majority — no campaign is deliberately cross-niche.
+ *
+ * ⛔ NOT an intersection. Four production campaigns (Nook, Mosaic, Meshy Ai,
+ * Mathgpt) have an own-niche that NO attached creator carries, so intersecting
+ * would empty their scope and delete the niche rung entirely.
+ *
+ * Empty `nicheIds` means neither source knows a niche — the caller then
+ * searches the whole published catalogue and the scope note says the narrowing
+ * was impossible, keeping the answer honest instead of empty.
  */
 export async function deriveCampaignNicheScope(
   campaignIds: readonly string[],
 ): Promise<{ nicheIds: string[]; nicheNames: string[] }> {
+  const own = await prisma.campaign.findMany({
+    where: { id: { in: [...campaignIds] }, nicheId: { not: null } },
+    select: { nicheId: true, niche: { select: { name: true } } },
+    distinct: ["nicheId"],
+  });
+  if (own.length > 0) {
+    const nicheIds: string[] = [];
+    const nicheNames: string[] = [];
+    for (const c of own) {
+      if (!c.nicheId) continue;
+      nicheIds.push(c.nicheId);
+      if (c.niche?.name) nicheNames.push(c.niche.name);
+    }
+    return { nicheIds, nicheNames };
+  }
   const rows = await prisma.publicCreator.findMany({
     where: {
       isPopular: true,
