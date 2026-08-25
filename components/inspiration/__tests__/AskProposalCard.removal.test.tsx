@@ -96,7 +96,7 @@ describe("the list is a control", () => {
     for (const box of screen.getAllByRole("checkbox")) {
       expect((box as HTMLInputElement).checked).toBe(true);
     }
-    expect(screen.getByRole("button", { name: /Remove 2 from planner/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Confirm remove 2/ })).toBeTruthy();
   });
 
   it("⛳ an unticked row is NOT deleted", async () => {
@@ -105,7 +105,7 @@ describe("the list is a control", () => {
     await userEvent.click(boxes[1]!);
     fetchMock.mockResolvedValue(json(200, { success: true }));
     await userEvent.click(
-      screen.getByRole("button", { name: /Remove 1 from planner/ }),
+      screen.getByRole("button", { name: /Confirm remove 1/ }),
     );
     await screen.findByRole("status");
     expect(requests()).toEqual([
@@ -119,7 +119,7 @@ describe("the list is a control", () => {
     for (const box of screen.getAllByRole("checkbox")) {
       await userEvent.click(box);
     }
-    const button = screen.getByRole("button", { name: /Remove 0 from planner/ });
+    const button = screen.getByRole("button", { name: /Confirm remove 0/ });
     expect((button as HTMLButtonElement).disabled).toBe(true);
     await userEvent.click(button);
     expect(requests()).toEqual(["GET /api/inspiration/ask/proposal/p1"]);
@@ -130,7 +130,7 @@ describe("the press", () => {
   it("deletes each ticked row through the planner's own door and reports the count", async () => {
     await renderCard();
     fetchMock.mockResolvedValue(json(200, { success: true }));
-    await userEvent.click(screen.getByRole("button", { name: /Remove 2/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Confirm remove 2/ }));
     await screen.findByRole("status");
     expect(requests()).toEqual([
       "GET /api/inspiration/ask/proposal/p1",
@@ -145,7 +145,7 @@ describe("the press", () => {
     window.addEventListener("ripple:planner-refresh", spy);
     await renderCard();
     fetchMock.mockResolvedValue(json(200, { success: true }));
-    await userEvent.click(screen.getByRole("button", { name: /Remove 2/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Confirm remove 2/ }));
     await screen.findByRole("status");
     expect(spy).toHaveBeenCalled();
     window.removeEventListener("ripple:planner-refresh", spy);
@@ -156,7 +156,7 @@ describe("the press", () => {
     window.addEventListener("ripple:planner-refresh", spy);
     await renderCard();
     fetchMock.mockResolvedValue(json(500, { error: "boom" }));
-    await userEvent.click(screen.getByRole("button", { name: /Remove 2/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Confirm remove 2/ }));
     await screen.findByRole("status");
     expect(spy).not.toHaveBeenCalled();
     window.removeEventListener("ripple:planner-refresh", spy);
@@ -169,7 +169,7 @@ describe("the press", () => {
     fetchMock
       .mockResolvedValueOnce(json(200, { success: true }))
       .mockRejectedValueOnce(new TypeError("Failed to fetch"));
-    await userEvent.click(screen.getByRole("button", { name: /Remove 2/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Confirm remove 2/ }));
     await screen.findByRole("status");
     expect(spy).toHaveBeenCalled();
     expect(screen.getByRole("status").textContent).toContain("Removed 1 row");
@@ -181,7 +181,7 @@ describe("the press", () => {
     fetchMock
       .mockResolvedValueOnce(json(404, { error: "Not found" }))
       .mockResolvedValueOnce(json(200, { success: true }));
-    await userEvent.click(screen.getByRole("button", { name: /Remove 2/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Confirm remove 2/ }));
     await screen.findByRole("status");
     const text = screen.getByRole("status").textContent ?? "";
     expect(text).toContain("Removed 2 rows");
@@ -192,7 +192,7 @@ describe("the press", () => {
     // Pass one: both rows really deleted.
     await renderCard();
     fetchMock.mockResolvedValue(json(200, { success: true }));
-    await userEvent.click(screen.getByRole("button", { name: /Remove 2/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Confirm remove 2/ }));
     await screen.findByRole("status");
     const first = screen.getByRole("status").textContent;
 
@@ -201,7 +201,7 @@ describe("the press", () => {
     fetchMock.mockReset();
     await renderCard();
     fetchMock.mockResolvedValue(json(404, { error: "Not found" }));
-    await userEvent.click(screen.getAllByRole("button", { name: /Remove 2/ })[0]!);
+    await userEvent.click(screen.getAllByRole("button", { name: /Confirm remove 2/ })[0]!);
     await waitFor(() =>
       expect(screen.getAllByRole("status").length).toBeGreaterThan(0),
     );
@@ -217,7 +217,7 @@ describe("the press", () => {
     fetchMock
       .mockResolvedValueOnce(json(409, { error: "being published right now" }))
       .mockResolvedValueOnce(json(200, { success: true }));
-    await userEvent.click(screen.getByRole("button", { name: /Remove 2/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Confirm remove 2/ }));
     await screen.findByRole("status");
     const text = screen.getByRole("status").textContent ?? "";
     // The second row still went through.
@@ -230,7 +230,7 @@ describe("the press", () => {
   it("any other failure is counted and named, never swallowed", async () => {
     await renderCard();
     fetchMock.mockResolvedValue(json(500, { error: "boom" }));
-    await userEvent.click(screen.getByRole("button", { name: /Remove 2/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Confirm remove 2/ }));
     await screen.findByRole("status");
     expect(screen.getByRole("status").textContent).toContain(
       "2 rows could not be changed",
@@ -247,7 +247,7 @@ describe("the detach", () => {
       items: [{ ...PROPOSAL.items[1], action: "detach" as const }],
     });
     fetchMock.mockResolvedValue(json(200, {}));
-    await userEvent.click(screen.getByRole("button", { name: /Remove 1/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Confirm remove 1/ }));
     await screen.findByRole("status");
     expect(requests()).toEqual([
       "GET /api/inspiration/ask/proposal/p1",

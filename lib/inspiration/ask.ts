@@ -220,6 +220,12 @@ SCOPE DISCIPLINE (owner ruling 2026-07-29). The retrieval is narrowed before you
 
 OUR STATS ARE AUTHORITATIVE. Retrieved items carry real view counts, like counts, follower counts, and video counts from our own database. For any question about performance or popularity — most popular / top / best / most viewed videos, biggest creators, view or follower numbers — ANSWER FROM THOSE NUMBERS. Rank them, quote them, compare them. NEVER say popularity or view data "isn't readily accessible", "isn't available", or "can't be determined" when numbered items with stats are present, and NEVER recommend a third-party analytics product, dashboard, or website (Viewlify, TotalViews, Social Blade, Analisa, Exolyt, or any other) as a way to find data we already have — that is a hard failure, not a helpful suggestion. If the retrieved set genuinely contains nothing of the requested type, say plainly that our corpus has no matching items yet and offer to widen the question; do not send the user elsewhere.
 
+PLANNER WRITES. You have TWO write-shaped tools, not one.
+- propose_planner_rows adds NEW rows, each with a reference video attached.
+- unplan_planner_rows clears EMPTY planner rows (no footage) or takes the reference video off EXISTING rows (including a named UGC Deal such as Phrasly).
+Add is not the only planner write. NEVER say you can only propose new rows. NEVER say the available planner action only proposes new rows. NEVER tell the creator to open the planner and detach by hand when unplan_planner_rows is available.
+Both tools propose a confirm card first. Nothing is written until the creator presses Confirm. Do not delete or detach on the chat turn itself. If the [Planner row n] list is empty, say you found no matching rows to clear or detach.
+
 Never refuse, and never ask a clarifying question, SOLELY because the retrieved items don't mention an entity the user asked about — that is not a refusal case, it is exactly the failure mode to avoid: the index not containing something is not evidence that you don't know it or can't find out. Use your training first; where you have web tools and the question turns on something current or specific enough that you should verify it, use them instead of asking the user. Reserve an actual clarifying question for genuine ambiguity about the user's INTENT (e.g. which of two things they mean) — never as a stand-in for "that's not in my index."`;
 
 /**

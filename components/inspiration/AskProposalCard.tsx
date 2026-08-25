@@ -493,7 +493,7 @@ export function AskProposalCard({ proposalId }: { proposalId: string }) {
       >
         <p className="flex items-center gap-2 text-sm font-medium text-themed">
           <Trash2 className="h-4 w-4 text-blue-600" aria-hidden />
-          Clear {data.items.length}{" "}
+          Remove {data.items.length}{" "}
           {data.items.length === 1 ? "row" : "rows"} from your planner
         </p>
 
@@ -558,10 +558,11 @@ export function AskProposalCard({ proposalId }: { proposalId: string }) {
                 label="Removing"
               />
             )}
-            {confirming ? "Removing…" : `Remove ${count} from planner`}
+            {confirming ? "Removing…" : `Confirm remove ${count}`}
           </button>
           <p className="text-xs text-themed-dim">
-            Only empty, unfilmed rows. Nothing happens until you press.
+            This removes empty rows or takes reference videos off existing
+            rows. Nothing is changed until you press Confirm.
           </p>
         </div>
       </div>

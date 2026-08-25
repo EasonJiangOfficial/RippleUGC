@@ -211,7 +211,7 @@ describe("agent planner writes update the open planner without a remount", () =>
     await screen.findByTestId("ask-removal-card");
 
     await userEvent.click(
-      screen.getByRole("button", { name: /Remove 1 from planner/ }),
+      screen.getByRole("button", { name: /Confirm remove 1/ }),
     );
     await screen.findByText(/Removed 1 row/);
 
