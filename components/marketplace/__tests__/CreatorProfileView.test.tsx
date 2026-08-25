@@ -116,12 +116,13 @@ describe("CreatorProfileView", () => {
     const hero = document.querySelector("header");
     expect(hero?.contains(niches)).toBe(true);
     expect(hero?.querySelector("[class*='md:grid-cols-2']")).toBeTruthy();
-    expect(niches.className).toMatch(/w-full/);
-    expect(niches.className).toMatch(/md:grid-cols-2/);
+    expect(screen.getByRole("heading", { name: "Niches" })).toBeTruthy();
+    const list = niches.querySelector("ul");
+    expect(list?.className).toMatch(/flex-wrap/);
+    expect(list?.className).not.toMatch(/md:grid-cols-2/);
     const pill = niches.querySelector("li");
     expect(pill?.className).toMatch(/rounded-full/);
     expect(pill?.className).not.toMatch(/underline/);
-    expect(screen.queryByRole("heading", { name: "Niches" })).toBeNull();
   });
 
   it("keeps the name at production heading scale, not overdrive display type", () => {
@@ -182,11 +183,15 @@ describe("CreatorProfileView", () => {
     expect(screen.queryByText("Followers")).toBeNull();
   });
 
-  it("renders a dashboard range control instead of a static Last 30 days label", () => {
+  it("renders a dashboard range control defaulted to All time", () => {
     render(<CreatorProfileView profile={makeProfile()} />);
     expect(screen.getByRole("group", { name: "Analytics range" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "1d" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "All time" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "All time" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(screen.getByRole("button", { name: "1m" }).getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getAllByText("All time").length).toBeGreaterThan(1);
   });
 
   it("renders the analytics empty state when the views series has no data", () => {

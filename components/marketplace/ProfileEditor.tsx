@@ -12,9 +12,10 @@ import { useEffect, useState, type ReactNode } from "react";
 import {
   BarChart3,
   Building2,
+  ChevronLeft,
+  ChevronRight,
   EyeOff,
   Link2,
-  Plus,
   SlidersHorizontal,
   Tag,
   User,
@@ -34,8 +35,10 @@ import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import type { CreatorProfileEditorData, MarketplaceBrand } from "@/lib/marketplace/types";
 import {
   DEFAULT_PORTFOLIO_DISPLAY,
-  filterOpenUgcDeals,
-  openDealToBrand,
+  buildBrandPickerRows,
+  defaultCheckedBrandKeys,
+  filterBrandPickerRows,
+  paginateBrandPickerRows,
   parseOpenUgcDealList,
   PORTFOLIO_CHART_KEYS,
   PORTFOLIO_CHART_LABELS,
@@ -110,6 +113,7 @@ export function ProfileEditor() {
   const [selectedDeals, setSelectedDeals] = useState<MarketplaceBrand[]>([]);
   const [openCatalog, setOpenCatalog] = useState<OpenUgcDeal[] | null>(null);
   const [catalogQuery, setCatalogQuery] = useState("");
+  const [brandPage, setBrandPage] = useState(1);
   const [display, setDisplay] = useState<PortfolioDisplay>(DEFAULT_PORTFOLIO_DISPLAY);
 
   function hydrate(d: CreatorProfileEditorData) {
@@ -124,15 +128,22 @@ export function ProfileEditor() {
     setPublicEmail(d.settings.publicEmail ?? "");
     setDisplay(normalizePortfolioDisplay(d.settings.display));
     const extras = d.settings.curation.showcaseBrands ?? [];
-    const hiddenIds = new Set(d.settings.curation.hiddenBrandIds ?? []);
+    const checkedKeys = new Set(
+      defaultCheckedBrandKeys(
+        d.pool.brands,
+        d.settings.curation.hiddenBrandIds ?? [],
+        extras,
+      ),
+    );
     const byKey = new Map<string, MarketplaceBrand>();
     for (const b of d.pool.brands) {
-      if (!hiddenIds.has(b.key)) byKey.set(b.key, b);
+      if (checkedKeys.has(b.key)) byKey.set(b.key, b);
     }
     for (const b of extras) {
-      if (!byKey.has(b.key)) byKey.set(b.key, b);
+      if (checkedKeys.has(b.key) && !byKey.has(b.key)) byKey.set(b.key, b);
     }
     setSelectedDeals([...byKey.values()]);
+    setBrandPage(1);
   }
 
   useEffect(() => {
@@ -285,6 +296,26 @@ export function ProfileEditor() {
   }
   const preview = data.preview;
   const suggestions = (data.suggestedNiches ?? []).filter((n) => !niches.includes(n));
+  const pickerRows = buildBrandPickerRows(data.pool.brands, openCatalog ?? []);
+  const filteredRows = filterBrandPickerRows(pickerRows, catalogQuery);
+  const pagedBrands = paginateBrandPickerRows(filteredRows, brandPage);
+  if (pagedBrands.page !== brandPage) setBrandPage(pagedBrands.page);
+
+  function toggleBrand(row: (typeof pickerRows)[number]) {
+    setSelectedDeals((prev) => {
+      const checked = prev.some((s) => s.key === row.key);
+      if (checked) return prev.filter((s) => s.key !== row.key);
+      return [
+        ...prev,
+        {
+          key: row.key,
+          name: row.name,
+          logoUrl: row.logoUrl,
+          websiteUrl: row.websiteUrl,
+        },
+      ];
+    });
+  }
 
   return (
     <SettingsStack data-testid="portfolio-settings">
@@ -463,169 +494,97 @@ export function ProfileEditor() {
             icon={Building2}
             meaning="brand"
             title="UGC deals"
-            description="Deals you join or create show here automatically. Uncheck to hide one from your public portfolio. Add more from open UGC deals without joining."
+            description="Deals you join or create show here automatically. Uncheck to hide one from your public portfolio. Open UGC deals start unchecked until you pick them."
           />
-          {data.pool.brands.length === 0 && selectedDeals.length === 0 ? (
-            <p className="mb-4 text-sm text-themed-muted">
+          {pickerRows.length === 0 && openCatalog === null ? (
+            <p className="text-sm text-themed-muted">Loading open UGC deals…</p>
+          ) : pickerRows.length === 0 ? (
+            <p className="text-sm text-themed-muted">
               No UGC deals on your account yet. Join or create one and it will show
-              here. You can also add open UGC deals below.
+              here. You can also search open UGC deals below.
             </p>
           ) : (
-            <ul className="mb-4 space-y-2">
-              {data.pool.brands.map((b) => {
-                const checked = selectedDeals.some((s) => s.key === b.key);
-                return (
-                  <li key={b.key}>
-                    <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-themed bg-[var(--surface-secondary)] px-3 py-2">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() =>
-                          setSelectedDeals((prev) =>
-                            checked
-                              ? prev.filter((s) => s.key !== b.key)
-                              : [...prev, b],
-                          )
-                        }
-                      />
-                      {b.logoUrl ? (
-                        <ImageWithFallback
-                          src={b.logoUrl}
-                          alt=""
-                          className="h-6 w-6 rounded object-cover"
-                          fallback={
-                            <span className="flex h-6 w-6 items-center justify-center rounded bg-[var(--surface)] text-xs text-themed-muted">
-                              {b.name.charAt(0)}
-                            </span>
-                          }
-                        />
-                      ) : (
-                        <span className="flex h-6 w-6 items-center justify-center rounded bg-[var(--surface)] text-xs text-themed-muted">
-                          {b.name.charAt(0)}
-                        </span>
-                      )}
-                      <span className="text-sm font-medium text-themed">{b.name}</span>
-                    </label>
-                  </li>
-                );
-              })}
-              {selectedDeals
-                .filter((s) => !data.pool.brands.some((m) => m.key === s.key))
-                .map((b) => (
-                  <li key={b.key}>
-                    <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-themed bg-[var(--surface-secondary)] px-3 py-2">
-                      <input
-                        type="checkbox"
-                        checked
-                        onChange={() =>
-                          setSelectedDeals((prev) => prev.filter((s) => s.key !== b.key))
-                        }
-                      />
-                      {b.logoUrl ? (
-                        <ImageWithFallback
-                          src={b.logoUrl}
-                          alt=""
-                          className="h-6 w-6 rounded object-cover"
-                          fallback={
-                            <span className="flex h-6 w-6 items-center justify-center rounded bg-[var(--surface)] text-xs text-themed-muted">
-                              {b.name.charAt(0)}
-                            </span>
-                          }
-                        />
-                      ) : (
-                        <span className="flex h-6 w-6 items-center justify-center rounded bg-[var(--surface)] text-xs text-themed-muted">
-                          {b.name.charAt(0)}
-                        </span>
-                      )}
-                      <span className="text-sm font-medium text-themed">{b.name}</span>
-                    </label>
-                  </li>
-                ))}
-            </ul>
-          )}
-          <p className="mb-2 text-xs font-medium uppercase tracking-wide text-themed-dim">
-            Add more
-          </p>
-          {openCatalog === null ? (
-            <p className="text-sm text-themed-muted">Loading open UGC deals…</p>
-          ) : openCatalog.length === 0 ? (
-            <p className="text-sm text-themed-muted">No open UGC deals right now.</p>
-          ) : (
-            <div className="space-y-2">
+            <div className="space-y-3">
               <Input
                 type="search"
                 value={catalogQuery}
-                onChange={(e) => setCatalogQuery(e.target.value)}
+                onChange={(e) => {
+                  setCatalogQuery(e.target.value);
+                  setBrandPage(1);
+                }}
                 placeholder="Search by UGC deal, brand, or niche"
+                aria-label="Search UGC deals"
               />
-              {(() => {
-                const selectedKeys = new Set(selectedDeals.map((s) => s.key));
-                const selectedNames = new Set(
-                  selectedDeals.map((s) => s.name.trim().toLowerCase()),
-                );
-                const remaining = filterOpenUgcDeals(openCatalog, catalogQuery).filter(
-                  (d) => {
-                    const b = openDealToBrand(d);
-                    return (
-                      !selectedKeys.has(b.key) &&
-                      !selectedNames.has(b.name.trim().toLowerCase())
-                    );
-                  },
-                );
-                if (remaining.length === 0) {
-                  return (
-                    <p className="text-sm text-themed-muted">
-                      {catalogQuery.trim()
-                        ? `No UGC deals match "${catalogQuery.trim()}".`
-                        : "Every open UGC deal is already on your list."}
-                    </p>
-                  );
-                }
-                return remaining.map((d) => {
-                  const brand = openDealToBrand(d);
-                  return (
-                    <div
-                      key={d.id}
-                      className="flex items-center gap-3 rounded-xl border border-themed bg-[var(--surface-secondary)] px-3 py-2"
-                    >
-                      {brand.logoUrl ? (
-                        <ImageWithFallback
-                          src={brand.logoUrl}
-                          alt=""
-                          className="h-6 w-6 rounded object-cover"
-                          fallback={
-                            <span className="flex h-6 w-6 items-center justify-center rounded bg-[var(--surface)] text-xs text-themed-muted">
-                              {brand.name.charAt(0)}
-                            </span>
-                          }
-                        />
-                      ) : (
-                        <span className="flex h-6 w-6 items-center justify-center rounded bg-[var(--surface)] text-xs text-themed-muted">
-                          {brand.name.charAt(0)}
-                        </span>
-                      )}
-                      <span className="min-w-0 flex-1 truncate text-sm font-medium text-themed">
-                        {brand.name}
-                      </span>
-                      <Button
+              {filteredRows.length === 0 ? (
+                <p className="text-sm text-themed-muted">
+                  {catalogQuery.trim()
+                    ? `No UGC deals match "${catalogQuery.trim()}".`
+                    : "No UGC deals on your account yet."}
+                </p>
+              ) : (
+                <>
+                  <ul className="space-y-2">
+                    {pagedBrands.items.map((b) => {
+                      const checked = selectedDeals.some((s) => s.key === b.key);
+                      return (
+                        <li key={b.key}>
+                          <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-themed bg-[var(--surface-secondary)] px-3 py-2">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleBrand(b)}
+                            />
+                            {b.logoUrl ? (
+                              <ImageWithFallback
+                                src={b.logoUrl}
+                                alt=""
+                                className="h-6 w-6 rounded object-cover"
+                                fallback={
+                                  <span className="flex h-6 w-6 items-center justify-center rounded bg-[var(--surface)] text-xs text-themed-muted">
+                                    {b.name.charAt(0)}
+                                  </span>
+                                }
+                              />
+                            ) : (
+                              <span className="flex h-6 w-6 items-center justify-center rounded bg-[var(--surface)] text-xs text-themed-muted">
+                                {b.name.charAt(0)}
+                              </span>
+                            )}
+                            <span className="text-sm font-medium text-themed">{b.name}</span>
+                          </label>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {pagedBrands.pageCount > 1 && (
+                    <div className="flex items-center justify-center gap-3">
+                      <button
                         type="button"
-                        size="sm"
-                        variant="secondary"
-                        onClick={() =>
-                          setSelectedDeals((prev) =>
-                            prev.some((s) => s.key === brand.key)
-                              ? prev
-                              : [...prev, brand],
-                          )
-                        }
+                        onClick={() => setBrandPage((p) => Math.max(1, p - 1))}
+                        disabled={pagedBrands.page === 1}
+                        aria-label="Previous page"
+                        className="rounded-full surface-secondary p-2 text-themed-muted transition-colors hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-40"
                       >
-                        <Plus className="mr-1 h-3.5 w-3.5" />
-                        Add
-                      </Button>
+                        <ChevronLeft className="h-4 w-4" />
+                      </button>
+                      <span className="text-xs font-medium tabular-nums text-themed-muted">
+                        Page {pagedBrands.page} of {pagedBrands.pageCount}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBrandPage((p) => Math.min(pagedBrands.pageCount, p + 1))
+                        }
+                        disabled={pagedBrands.page === pagedBrands.pageCount}
+                        aria-label="Next page"
+                        className="rounded-full surface-secondary p-2 text-themed-muted transition-colors hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <ChevronRight className="h-4 w-4" />
+                      </button>
                     </div>
-                  );
-                });
-              })()}
+                  )}
+                </>
+              )}
             </div>
           )}
         </Card>

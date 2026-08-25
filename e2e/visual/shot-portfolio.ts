@@ -109,6 +109,32 @@ async function main() {
               path: path.join(SCREENSHOT_DIR, `public-hero--${viewport.name}--${theme}.png`),
             });
             console.log(`wrote public-hero--${viewport.name}--${theme}.png`);
+            const analytics = page.getByTestId("portfolio-analytics");
+            if (await analytics.count()) {
+              await analytics.scrollIntoViewIfNeeded();
+              await page.waitForTimeout(200);
+              await analytics.screenshot({
+                path: path.join(
+                  SCREENSHOT_DIR,
+                  `public-analytics--${viewport.name}--${theme}.png`,
+                ),
+              });
+              console.log(`wrote public-analytics--${viewport.name}--${theme}.png`);
+            }
+          }
+          if (viewport.name === "1440" && surface.slug === "settings") {
+            const brands = page.getByTestId("portfolio-ugc-deals");
+            if (await brands.count()) {
+              await brands.scrollIntoViewIfNeeded();
+              await page.waitForTimeout(200);
+              await brands.screenshot({
+                path: path.join(
+                  SCREENSHOT_DIR,
+                  `settings-brands--${viewport.name}--${theme}.png`,
+                ),
+              });
+              console.log(`wrote settings-brands--${viewport.name}--${theme}.png`);
+            }
           }
           if (viewport.name === "1440") {
             const connect = page.locator("#connect");

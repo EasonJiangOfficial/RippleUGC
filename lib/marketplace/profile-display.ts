@@ -224,6 +224,102 @@ export function filterOpenUgcDeals(
   );
 }
 
+/** Settings "Brands to show" checklist: 5 rows per page. */
+export const PORTFOLIO_BRANDS_PAGE_SIZE = 5;
+
+/** Public portfolio analytics pills start on All time, not last 30 days. */
+export const PORTFOLIO_PUBLIC_DEFAULT_RANGE = "all" as const;
+
+export type BrandPickerRow = OverlayShowcaseBrand & {
+  kind: "membership" | "catalog";
+  brandLabel?: string;
+  niche?: string | null;
+};
+
+/**
+ * Default-checked keys: live memberships (minus opt-outs) plus saved catalog
+ * extras. Open-catalog rows that were never picked stay unchecked.
+ */
+export function defaultCheckedBrandKeys(
+  memberships: readonly OverlayShowcaseBrand[],
+  hiddenBrandIds: readonly string[] = [],
+  showcaseBrands: readonly OverlayShowcaseBrand[] = [],
+): string[] {
+  const hidden = new Set(hiddenBrandIds);
+  const keys: string[] = [];
+  const seen = new Set<string>();
+  for (const b of memberships) {
+    if (!b.key || hidden.has(b.key) || seen.has(b.key)) continue;
+    seen.add(b.key);
+    keys.push(b.key);
+  }
+  const memberKeys = new Set(memberships.map((b) => b.key));
+  for (const b of showcaseBrands) {
+    if (!b.key || memberKeys.has(b.key) || seen.has(b.key)) continue;
+    seen.add(b.key);
+    keys.push(b.key);
+  }
+  return keys;
+}
+
+export function buildBrandPickerRows(
+  memberships: readonly OverlayShowcaseBrand[],
+  catalog: readonly OpenUgcDeal[],
+): BrandPickerRow[] {
+  const rows: BrandPickerRow[] = [];
+  const seenKeys = new Set<string>();
+  const seenNames = new Set<string>();
+  for (const b of memberships) {
+    if (!b.key || seenKeys.has(b.key)) continue;
+    seenKeys.add(b.key);
+    seenNames.add(b.name.trim().toLowerCase());
+    rows.push({ ...b, kind: "membership" });
+  }
+  for (const d of catalog) {
+    const brand = openDealToBrand(d);
+    const nameKey = brand.name.trim().toLowerCase();
+    if (seenKeys.has(brand.key) || seenNames.has(nameKey)) continue;
+    seenKeys.add(brand.key);
+    seenNames.add(nameKey);
+    rows.push({
+      ...brand,
+      kind: "catalog",
+      brandLabel: d.brandLabel,
+      niche: d.niche,
+    });
+  }
+  return rows;
+}
+
+export function filterBrandPickerRows(
+  rows: readonly BrandPickerRow[],
+  query: string,
+): BrandPickerRow[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [...rows];
+  return rows.filter(
+    (r) =>
+      r.name.toLowerCase().includes(q) ||
+      (r.brandLabel?.toLowerCase().includes(q) ?? false) ||
+      (r.niche?.toLowerCase().includes(q) ?? false),
+  );
+}
+
+export function paginateBrandPickerRows<T>(
+  rows: readonly T[],
+  page: number,
+  pageSize: number = PORTFOLIO_BRANDS_PAGE_SIZE,
+): { page: number; pageCount: number; items: T[] } {
+  const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
+  const clamped = Math.min(Math.max(1, page), pageCount);
+  const start = (clamped - 1) * pageSize;
+  return {
+    page: clamped,
+    pageCount,
+    items: rows.slice(start, start + pageSize),
+  };
+}
+
 /**
  * Live memberships are the source of truth. New joins/creates appear without
  * a portfolio save. Hidden ids are an opt-out. Catalog extras are optional
