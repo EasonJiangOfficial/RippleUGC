@@ -35,4 +35,13 @@ describe("editing page UX", () => {
     expect(page).toContain("max-w-7xl");
     expect(page).not.toContain("max-w-3xl");
   });
+
+  it("the editing queue re-reads on a timer and when the tab is visible", () => {
+    const page = src("components/creator-editing/EditingQueueView.tsx");
+    expect(page).toContain("EDITING_QUEUE_POLL_MS = 15_000");
+    expect(page).toContain('document.addEventListener("visibilitychange"');
+    const editor = src("components/editing/EditorJobsView.tsx");
+    expect(editor).toContain("EDITOR_JOBS_POLL_MS = 15_000");
+    expect(editor).toContain('load("refresh")');
+  });
 });

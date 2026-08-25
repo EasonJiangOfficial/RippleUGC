@@ -166,6 +166,16 @@ export function ReadOnlyPostDetail({
           </div>
         ) : null}
 
+        {rendered.latestRevisionNote ? (
+          <div
+            data-testid="viewer-revision-note"
+            className="rounded-lg border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-3 py-2 text-xs text-[var(--color-warning)]"
+          >
+            <span className="font-semibold">Changes requested:</span>{" "}
+            {rendered.latestRevisionNote}
+          </div>
+        ) : null}
+
         {/* Status + schedule + edit time. */}
         <div className="flex flex-wrap items-center gap-2">
           <span

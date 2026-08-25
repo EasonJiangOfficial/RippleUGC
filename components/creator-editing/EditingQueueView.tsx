@@ -85,6 +85,13 @@ const EMPTY: QueuePayload = {
   rows: [],
 };
 
+/**
+ * Same cadence as the planner (`PostPlannerTable` 15s). Without a live
+ * re-read, a cut the editor just sent back sits in the DB while this page
+ * still says the job is out, until the creator hits a full reload.
+ */
+export const EDITING_QUEUE_POLL_MS = 15_000;
+
 function WithdrawButton({
   postId,
   onDone,
@@ -195,7 +202,7 @@ function RowActions({
             postId={row.id}
             status={row.status}
             creativePhase="FILMING"
-            hasVideo={Boolean(row.videoId)}
+            hasVideo={Boolean(row.videoId) || row.editAssetCount > 0}
             size="panel"
             onUpdated={onChanged}
           />
@@ -660,6 +667,22 @@ export function EditingQueueView() {
 
   useEffect(() => {
     void load();
+  }, [load]);
+
+  useEffect(() => {
+    const tick = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void load();
+    };
+    const id = setInterval(tick, EDITING_QUEUE_POLL_MS);
+    const onVisible = () => {
+      if (!document.hidden) void load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [load]);
 
   if (!loaded) {
