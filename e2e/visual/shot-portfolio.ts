@@ -103,6 +103,13 @@ async function main() {
             fullPage: true,
           });
           console.log(`wrote ${filename}`);
+          if (viewport.name === "1440" && surface.slug === "public") {
+            const hero = page.locator("header");
+            await hero.screenshot({
+              path: path.join(SCREENSHOT_DIR, `public-hero--${viewport.name}--${theme}.png`),
+            });
+            console.log(`wrote public-hero--${viewport.name}--${theme}.png`);
+          }
           if (viewport.name === "1440") {
             const connect = page.locator("#connect");
             if (await connect.count()) {

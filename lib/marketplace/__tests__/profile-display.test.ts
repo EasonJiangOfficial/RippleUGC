@@ -4,6 +4,7 @@ import {
   hasSavedMarketplaceOverlay,
   normalizePortfolioDisplay,
   parseMarketplaceOverlay,
+  resolveShowcaseDeals,
 } from "@/lib/marketplace/profile-display";
 
 describe("normalizePortfolioDisplay", () => {
@@ -47,5 +48,39 @@ describe("hasSavedMarketplaceOverlay", () => {
     expect(hasSavedMarketplaceOverlay(null)).toBe(false);
     expect(hasSavedMarketplaceOverlay(undefined)).toBe(false);
     expect(hasSavedMarketplaceOverlay({ publicEmail: "work@brand.example" })).toBe(true);
+  });
+});
+
+
+describe("resolveShowcaseDeals", () => {
+  const folk = { key: "folk", name: "Folk", logoUrl: null, websiteUrl: null };
+  const motion = { key: "motion", name: "Motion", logoUrl: null, websiteUrl: null };
+  const extra = { key: "open:1", name: "Lovable", logoUrl: null, websiteUrl: null };
+
+  it("includes live memberships even when featured ids omit them", () => {
+    expect(
+      resolveShowcaseDeals([folk, motion], {
+        showcaseBrands: [],
+        hiddenBrandIds: [],
+      }).map((b) => b.key),
+    ).toEqual(["folk", "motion"]);
+  });
+
+  it("hides opted-out memberships and keeps catalog extras", () => {
+    expect(
+      resolveShowcaseDeals([folk, motion], {
+        showcaseBrands: [extra],
+        hiddenBrandIds: ["motion"],
+      }).map((b) => b.key),
+    ).toEqual(["folk", "open:1"]);
+  });
+
+  it("drops a left membership that is no longer in the live list", () => {
+    expect(
+      resolveShowcaseDeals([folk], {
+        showcaseBrands: [],
+        hiddenBrandIds: [],
+      }).map((b) => b.key),
+    ).toEqual(["folk"]);
   });
 });

@@ -106,9 +106,22 @@ describe("CreatorProfileView", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Jane Doe" })).toBeTruthy();
     expect(screen.getByText("Beauty and lifestyle UGC")).toBeTruthy();
     expect(screen.getByText("Los Angeles, CA")).toBeTruthy();
-    expect(screen.getByText("Niches")).toBeTruthy();
     expect(screen.getByText("beauty")).toBeTruthy();
     expect(screen.getByText("skincare")).toBeTruthy();
+  });
+
+  it("puts niche pills in the hero right column, not a stacked underline list", () => {
+    render(<CreatorProfileView profile={makeProfile()} />);
+    const niches = screen.getByTestId("portfolio-niches");
+    const hero = document.querySelector("header");
+    expect(hero?.contains(niches)).toBe(true);
+    expect(hero?.querySelector("[class*='md:grid-cols-2']")).toBeTruthy();
+    expect(niches.className).toMatch(/w-full/);
+    expect(niches.className).toMatch(/md:grid-cols-2/);
+    const pill = niches.querySelector("li");
+    expect(pill?.className).toMatch(/rounded-full/);
+    expect(pill?.className).not.toMatch(/underline/);
+    expect(screen.queryByRole("heading", { name: "Niches" })).toBeNull();
   });
 
   it("keeps the name at production heading scale, not overdrive display type", () => {
@@ -234,7 +247,10 @@ describe("CreatorProfileView", () => {
         })}
       />,
     );
-    const logo = screen.getByAltText("LogoBrand") as HTMLImageElement;
+    const logo = within(screen.getByTestId("portfolio-ugc-deals-slider")).getByRole(
+      "img",
+      { hidden: true },
+    ) as HTMLImageElement;
     expect(logo.getAttribute("src")).toBe("https://cdn.example.com/logo.png");
   });
 
@@ -267,12 +283,19 @@ describe("CreatorProfileView", () => {
     );
     expect(screen.getByText("Communities I'm in")).toBeTruthy();
     expect(screen.getByText("Creator Catalyst")).toBeTruthy();
-    expect(screen.getByText("Brands I've worked with")).toBeTruthy();
+    expect(screen.getByText("UGC deals")).toBeTruthy();
   });
 
   it("hides niches when the list is empty", () => {
     render(<CreatorProfileView profile={makeProfile({ niches: [] })} />);
-    expect(screen.queryByText("Niches")).toBeNull();
+    expect(screen.queryByTestId("portfolio-niches")).toBeNull();
+    const hero = document.querySelector("header");
+    expect(hero?.querySelector("[class*='md:grid-cols-2']")).toBeNull();
+  });
+
+  it("hides UGC deals when the list is empty", () => {
+    render(<CreatorProfileView profile={makeProfile({ brands: [] })} />);
+    expect(screen.queryByText("UGC deals")).toBeNull();
   });
 
   it("renders the about bio", () => {
@@ -388,7 +411,7 @@ describe("CreatorProfileView", () => {
     expect(screen.getByText("Videos appear here as they sync.")).toBeTruthy();
     expect(screen.queryByText("Where to find me")).toBeNull();
     expect(screen.queryByText("About")).toBeNull();
-    expect(screen.queryByText("Niches")).toBeNull();
+    expect(screen.queryByTestId("portfolio-niches")).toBeNull();
     expect(screen.queryByText("Connect with me")).toBeNull();
     expect(screen.queryByRole("link", { name: /Browse all creators/ })).toBeNull();
   });

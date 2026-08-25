@@ -45,6 +45,7 @@ import {
   hasSavedMarketplaceOverlay,
   normalizePortfolioDisplay,
   parseMarketplaceOverlay,
+  resolveShowcaseDeals,
   type PortfolioDisplay,
 } from "./profile-display";
 import { listNiches } from "@/lib/inspiration/niches";
@@ -273,15 +274,12 @@ interface BrandRow {
 }
 
 /**
- * The brands a creator has worked with, derived from CAMPAIGN linkage:
+ * UGC deals a creator has done, derived from LIVE campaign linkage:
  *   1. brand-sponsored campaigns the creator's connected accounts belong to
- *      (`ConnectedAccount.campaign.brand`), and
- *   2. explicit `BrandMembership` rows (the creator joined the brand).
- * Deduped by brand account id, sorted by name. Brands with no usable name are
- * dropped (a nameless badge can't render). PUBLIC-SAFE: selects ONLY the brand's
- * name + logo — never any payment/payout figure, deal terms, the brand's email,
- * or its internal id beyond the opaque dedupe key. Mirrors
- * `lib/portfolio/detected-brands.ts` (the editor's brand-detection source).
+ *   2. explicit BrandMembership rows
+ *   3. the creator's own active UGC deals (joined or created)
+ * Deduped by brand account id when a brand exists, else by master/deal id.
+ * Archived/left deals drop out because they are not in this query.
  */
 async function loadCampaignAffiliations(creatorId: string): Promise<{
   brands: MarketplaceBrand[];
@@ -291,7 +289,7 @@ async function loadCampaignAffiliations(creatorId: string): Promise<{
     select: { id: true, brandName: true, brandLogo: true, orgType: true },
   } as const;
 
-  const [memberships, accounts] = await Promise.all([
+  const [memberships, accounts, myDeals] = await Promise.all([
     prisma.brandMembership.findMany({
       where: { creatorId },
       select: { brand: brandSelect },
@@ -304,18 +302,32 @@ async function loadCampaignAffiliations(creatorId: string): Promise<{
       },
       select: { campaign: { select: { brand: brandSelect } } },
     }) as unknown as Promise<{ campaign: { brand: BrandRow | null } | null }[]>,
+    prisma.campaign.findMany({
+      where: { userId: creatorId, archivedAt: null },
+      select: {
+        id: true,
+        name: true,
+        logo: true,
+        masterCampaignId: true,
+        brand: brandSelect,
+      },
+    }) as unknown as Promise<
+      {
+        id: string;
+        name: string;
+        logo: string | null;
+        masterCampaignId: string | null;
+        brand: BrandRow | null;
+      }[]
+    >,
   ]);
 
   const brandSeen = new Map<string, MarketplaceBrand>();
   const communitySeen = new Map<string, MarketplaceBrand>();
-  const candidates: (BrandRow | null)[] = [
-    ...memberships.map((m) => m.brand),
-    ...accounts.map((a) => a.campaign?.brand ?? null),
-  ];
-  for (const brand of candidates) {
-    if (!brand) continue;
+  const addBrand = (brand: BrandRow | null): void => {
+    if (!brand) return;
     const name = brand.brandName?.trim();
-    if (!name) continue;
+    if (!name) return;
     const item: MarketplaceBrand = {
       key: brand.id,
       name,
@@ -327,6 +339,24 @@ async function loadCampaignAffiliations(creatorId: string): Promise<{
     } else if (!brandSeen.has(brand.id)) {
       brandSeen.set(brand.id, item);
     }
+  };
+  for (const m of memberships) addBrand(m.brand);
+  for (const a of accounts) addBrand(a.campaign?.brand ?? null);
+  for (const deal of myDeals) {
+    if (deal.brand) {
+      addBrand(deal.brand);
+      continue;
+    }
+    const name = deal.name.trim();
+    if (!name) continue;
+    const key = deal.masterCampaignId ?? deal.id;
+    if (brandSeen.has(key) || communitySeen.has(key)) continue;
+    brandSeen.set(key, {
+      key,
+      name,
+      logoUrl: resolveBrandLogoUrl(deal.logo),
+      websiteUrl: null,
+    });
   }
   const byName = (a: MarketplaceBrand, b: MarketplaceBrand) =>
     a.name.localeCompare(b.name);
@@ -334,41 +364,6 @@ async function loadCampaignAffiliations(creatorId: string): Promise<{
     brands: [...brandSeen.values()].sort(byName),
     communities: [...communitySeen.values()].sort(byName),
   };
-}
-
-function selectPublicBrands(
-  allBrands: readonly MarketplaceBrand[],
-  featuredBrandIds: readonly string[],
-): MarketplaceBrand[] {
-  if (featuredBrandIds.length === 0) return [...allBrands];
-  return featuredBrandIds
-    .map((id) => allBrands.find((b) => b.key === id))
-    .filter((b): b is MarketplaceBrand => Boolean(b));
-}
-
-/**
- * Merge campaign-derived brands with the portfolio's curated brands, deduped.
- * Curated portfolio brands win on a key collision (the creator hand-set their
- * name/website there); a campaign brand only ADDS when its key isn't already
- * present. Curated order is preserved first, then the remaining campaign brands.
- */
-function mergeBrands(
-  curated: readonly MarketplaceBrand[],
-  campaign: readonly MarketplaceBrand[],
-): MarketplaceBrand[] {
-  const byKey = new Map<string, MarketplaceBrand>();
-  const order: string[] = [];
-  for (const b of curated) {
-    if (!byKey.has(b.key)) order.push(b.key);
-    byKey.set(b.key, b);
-  }
-  for (const b of campaign) {
-    if (!byKey.has(b.key)) {
-      byKey.set(b.key, b);
-      order.push(b.key);
-    }
-  }
-  return order.map((k) => byKey.get(k)!);
 }
 
 // ─── Mappers ─────────────────────────────────────────────────────────────────
@@ -428,23 +423,6 @@ function toAccount(
     profilePictureUrl: proxiedThumbUrl(a.profilePictureUrl),
     followers: a.followersCount ?? 0,
     profileUrl,
-  };
-}
-
-/** Stable curation key for a portfolio brand: admin brandId when present, else
- *  its (trimmed) name. Mirrors the curation key the editor sends. */
-function brandKey(b: PortfolioFormValues["brands"][number]): string {
-  return b.brandId ?? b.name.trim();
-}
-
-function toBrand(b: PortfolioFormValues["brands"][number]): MarketplaceBrand {
-  return {
-    key: brandKey(b),
-    name: b.name,
-    // Logo resolution (signed S3 / admin-library lookup) lands with the public
-    // page in Phase 2; the name + link are public-safe and sufficient here.
-    logoUrl: null,
-    websiteUrl: b.websiteUrl ?? null,
   };
 }
 
@@ -691,26 +669,18 @@ async function assemble(
     featuredPostIds,
   ).slice(0, TOP_VIDEOS);
 
-  // ── Brands ── curated portfolio brands, reordered by curation, then MERGED
-  // with the creator's campaign brands (campaign brands only ADD ones the
-  // portfolio doesn't already list). Curated brands win on a key collision.
-  const allBrands = portfolio.form.brands.map(toBrand);
-  const curatedBrands = applyCuration(
-    allBrands,
-    (b) => b.key,
-    curation?.featuredBrandIds ?? [],
-  );
+  // Live memberships are the source of truth. Form-saved brands do not keep
+  // a left/deleted deal on the public slider. Overlay hide + catalog extras
+  // are applied at the public/editor call sites via resolveShowcaseDeals.
   const communityKeys = new Set(live.campaignCommunities.map((c) => c.key));
   const communityNames = new Set(
     live.campaignCommunities.map((c) => c.name.trim().toLowerCase()),
   );
-  const mergedBrands = mergeBrands(curatedBrands, live.campaignBrands).filter(
+  const brands = live.campaignBrands.filter(
     (b) =>
       !communityKeys.has(b.key) &&
       !communityNames.has(b.name.trim().toLowerCase()),
   );
-  const featuredBrandIds = curation?.featuredBrandIds ?? [];
-  const brands = selectPublicBrands(mergedBrands, featuredBrandIds);
   const niches = (portfolio.form.niches ?? [])
     .map((n) => n.trim())
     .filter(Boolean);
@@ -1021,6 +991,7 @@ export async function getPublicCreatorProfile(
       niches: saved
         ? overlay.niches
         : (profile.niches.length > 0 ? profile.niches : overlay.niches),
+      brands: resolveShowcaseDeals(profile.brands, overlay),
       display: overlayDisplay(
         resolved.portfolio.form.profileDisplay,
         resolved.marketplaceProfile,
@@ -1028,7 +999,7 @@ export async function getPublicCreatorProfile(
     };
   }
 
-  return assembleDefault(
+  const assembledDefault = await assembleDefault(
     resolved.userId,
     publicSlug,
     resolved.name,
@@ -1040,6 +1011,13 @@ export async function getPublicCreatorProfile(
     },
     resolved.marketplaceProfile,
   );
+  return {
+    ...assembledDefault,
+    brands: resolveShowcaseDeals(
+      assembledDefault.brands,
+      parseMarketplaceOverlay(resolved.marketplaceProfile),
+    ),
+  };
 }
 
 // ─── Settings ────────────────────────────────────────────────────────────────
@@ -1069,6 +1047,8 @@ function toSettings(
       featuredPostIds: c?.featuredPostIds ?? [],
       featuredAccountIds: c?.featuredAccountIds ?? [],
       featuredBrandIds: c?.featuredBrandIds ?? [],
+      hiddenBrandIds: overlay.hiddenBrandIds,
+      showcaseBrands: overlay.showcaseBrands,
     },
   };
 }
@@ -1155,21 +1135,34 @@ export async function getCreatorProfileEditorData(
         niches: overlay.niches,
         publicEmail: overlay.publicEmail,
         display: overlay.display,
-        curation: { featuredPostIds: [], featuredAccountIds: [], featuredBrandIds: [] },
+        curation: {
+          featuredPostIds: [],
+          featuredAccountIds: [],
+          featuredBrandIds: overlay.featuredBrandIds,
+          hiddenBrandIds: overlay.hiddenBrandIds,
+          showcaseBrands: overlay.showcaseBrands,
+        },
       },
-      preview,
+      preview: {
+        ...preview,
+        brands: resolveShowcaseDeals(preview.brands, overlay),
+      },
       pool: { videos: [], accounts: [], brands: preview.brands },
       suggestedNiches: await loadSuggestedNicheNames(),
     };
   }
 
   const { profile, pool } = await assemble(creatorId, assembled, name, image);
+  const overlay = parseMarketplaceOverlay(user?.marketplaceProfile);
   return {
     hasPortfolio: true,
     slug: slug ?? assembled.slug,
     status: assembled.status,
     settings: toSettings(assembled, hidden, user?.marketplaceProfile),
-    preview: profile,
+    preview: {
+      ...profile,
+      brands: resolveShowcaseDeals(profile.brands, overlay),
+    },
     pool,
     suggestedNiches: await loadSuggestedNicheNames(),
   };
@@ -1216,8 +1209,32 @@ export const savePortfolioProfileSchema = z.object({
       featuredPostIds: z.array(z.string().min(1).max(64)).max(12).default([]),
       featuredAccountIds: z.array(z.string().min(1).max(64)).max(8).default([]),
       featuredBrandIds: z.array(z.string().min(1).max(120)).max(30).default([]),
+      hiddenBrandIds: z.array(z.string().min(1).max(120)).max(30).default([]),
+      showcaseBrands: z
+        .array(
+          z.object({
+            key: z.string().trim().min(1).max(120),
+            name: z.string().trim().min(1).max(80),
+            logoUrl: z.preprocess(
+              (v) => (typeof v === "string" && v.trim() ? v.trim() : null),
+              z.string().max(2000).nullable(),
+            ),
+            websiteUrl: z.preprocess(
+              (v) => (typeof v === "string" && v.trim() ? v.trim() : null),
+              z.string().max(2000).nullable(),
+            ),
+          }),
+        )
+        .max(30)
+        .default([]),
     })
-    .default({ featuredPostIds: [], featuredAccountIds: [], featuredBrandIds: [] }),
+    .default({
+      featuredPostIds: [],
+      featuredAccountIds: [],
+      featuredBrandIds: [],
+      hiddenBrandIds: [],
+      showcaseBrands: [],
+    }),
 });
 export type SavePortfolioProfileInput = z.infer<typeof savePortfolioProfileSchema>;
 
@@ -1276,6 +1293,9 @@ export async function savePortfolioProfile(
     niches: input.niches,
     publicEmail: input.publicEmail,
     display: normalizePortfolioDisplay(input.display),
+    featuredBrandIds: input.curation.featuredBrandIds,
+    hiddenBrandIds: input.curation.hiddenBrandIds,
+    showcaseBrands: input.curation.showcaseBrands,
   };
   await prisma.user.update({
     where: { id: creatorId },
@@ -1339,10 +1359,17 @@ export async function savePortfolioProfile(
   data.settings.niches = input.niches;
   data.settings.publicEmail = input.publicEmail ?? null;
   data.settings.display = display;
+  data.settings.curation = {
+    ...data.settings.curation,
+    featuredBrandIds: input.curation.featuredBrandIds,
+    hiddenBrandIds: input.curation.hiddenBrandIds,
+    showcaseBrands: input.curation.showcaseBrands,
+  };
   if (data.preview) {
     data.preview.niches = input.niches;
     data.preview.publicEmail = input.publicEmail ?? null;
     data.preview.display = display;
+    data.preview.brands = resolveShowcaseDeals(data.pool.brands, input.curation);
   }
   if (data.slug) revalidatePath(`/portfolio/${data.slug}`);
   return { ok: true, data };

@@ -28,6 +28,7 @@ const mockPrisma = vi.hoisted(() => ({
   },
   connectedAccount: { findMany: vi.fn() },
   brandMembership: { findMany: vi.fn() },
+  campaign: { findMany: vi.fn() },
   platformPost: { findMany: vi.fn() },
   niche: { findMany: vi.fn() },
   $transaction: vi.fn(),
@@ -232,6 +233,14 @@ function wireReads(opts: {
   campaignBrands?: ReturnType<typeof brand>[];
   /** Brands attached via explicit BrandMembership rows. */
   membershipBrands?: ReturnType<typeof brand>[];
+  /** Creator-owned UGC deals (join or create) from campaign.findMany. */
+  createdDeals?: {
+    id: string;
+    name: string;
+    logo?: string | null;
+    masterCampaignId?: string | null;
+    brand?: ReturnType<typeof brand> | null;
+  }[];
 }) {
   mockPrisma.connectedAccount.findMany.mockImplementation((arg: any) => {
     // loadCampaignBrands selects `campaign`; loadAccounts selects followersCount.
@@ -244,6 +253,15 @@ function wireReads(opts: {
   });
   mockPrisma.brandMembership.findMany.mockResolvedValue(
     (opts.membershipBrands ?? []).map((b) => ({ brand: b })),
+  );
+  mockPrisma.campaign.findMany.mockResolvedValue(
+    (opts.createdDeals ?? []).map((d) => ({
+      id: d.id,
+      name: d.name,
+      logo: d.logo ?? null,
+      masterCampaignId: d.masterCampaignId ?? null,
+      brand: d.brand ?? null,
+    })),
   );
   mockPrisma.platformPost.findMany.mockImplementation((arg: any) => {
     // The byId fetch is the only one with an `id: { in: [...] }` filter.
@@ -274,6 +292,7 @@ beforeEach(() => {
   });
   mockPrisma.user.update.mockResolvedValue({});
   mockPrisma.brandMembership.findMany.mockResolvedValue([]);
+  mockPrisma.campaign.findMany.mockResolvedValue([]);
   mockPrisma.niche.findMany.mockResolvedValue([]);
   // Default $transaction runner: invokes the callback with a tx that proxies
   // to the same portfolio mock fns (updateMany + update).
@@ -653,16 +672,14 @@ describe("getPublicCreatorProfile · happy path", () => {
     // Trending split present alongside the curated viral set.
     expect(profile!.trendingVideos.map((v) => v.postId)).toEqual(["trend-1"]);
     expect(profile!.topVideos.map((v) => v.postId)).toEqual(["viral-1"]);
-    // Curated portfolio brand kept; campaign brand merged in (deduped by key).
-    const brandNames = profile!.brands.map((b) => b.name).sort();
-    expect(brandNames).toEqual(["CampaignOnly", "TurboAI"]);
+    // Live memberships only. Form-saved TurboAI does not stay on the slider.
+    expect(profile!.brands.map((b) => b.name)).toEqual(["CampaignOnly"]);
   });
 
-  it("a campaign brand that COLLIDES with a curated brand (same brandId key) does not duplicate", async () => {
+  it("form-saved brands do not keep a left deal on the public slider", async () => {
     mockPrisma.portfolio.findFirst.mockResolvedValue(
       portfolioRow({
         formData: baseForm({
-          // Curated brand keyed by brandId "brand-1".
           brands: [{ brandId: "brand-1", name: "TurboAI (curated)", websiteUrl: "https://turbo.ai" }],
         }),
       }),
@@ -671,15 +688,14 @@ describe("getPublicCreatorProfile · happy path", () => {
       accounts: [],
       stats: [statsRow()],
       display: [displayPost()],
-      // Same key "brand-1" → curated wins, no duplicate row.
       campaignBrands: [brand({ id: "brand-1", brandName: "TurboAI (campaign)" })],
     });
-    const profile = await getPublicCreatorProfile("katie");
-    const turbo = profile!.brands.filter((b) => b.key === "brand-1");
-    expect(turbo).toHaveLength(1);
-    // The curated entry wins the collision (creator's hand-set name/website).
-    expect(turbo[0].name).toBe("TurboAI (curated)");
-    expect(turbo[0].websiteUrl).toBe("https://turbo.ai");
+    const joined = await getPublicCreatorProfile("katie");
+    expect(joined!.brands.filter((b) => b.key === "brand-1")).toHaveLength(1);
+    expect(joined!.brands[0].name).toBe("TurboAI (campaign)");
+    wireReads({ accounts: [], stats: [statsRow()], display: [displayPost()] });
+    const left = await getPublicCreatorProfile("katie");
+    expect(left!.brands.map((b) => b.key)).not.toContain("brand-1");
   });
 });
 
@@ -1030,7 +1046,7 @@ describe("getPublicCreatorProfile · curation ordering", () => {
     ]);
   });
 
-  it("featuredBrandIds reorder the brands (by brand key)", async () => {
+  it("featuredBrandIds do not hide new joins or inject form-only brands", async () => {
     mockPrisma.portfolio.findFirst.mockResolvedValue(
       portfolioRow({
         formData: baseForm({
@@ -1041,15 +1057,97 @@ describe("getPublicCreatorProfile · curation ordering", () => {
           profileCuration: {
             featuredPostIds: [],
             featuredAccountIds: [],
-            // brand key is the trimmed name when no brandId.
             featuredBrandIds: ["GlowCo"],
           },
         }),
       }),
     );
-    wireReads({ accounts: [], stats: [], display: [] });
+    wireReads({
+      accounts: [],
+      stats: [],
+      display: [],
+      membershipBrands: [brand({ id: "folk-brand", brandName: "Folk" })],
+    });
     const profile = await getPublicCreatorProfile("katie");
-    expect(profile!.brands.map((b) => b.key)).toEqual(["GlowCo"]);
+    expect(profile!.brands.map((b) => b.name)).toEqual(["Folk"]);
+  });
+
+  it("joining a UGC deal appears on the public portfolio without a settings save", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(
+      portfolioRow({
+        formData: baseForm({
+          profileCuration: {
+            featuredPostIds: [],
+            featuredAccountIds: [],
+            featuredBrandIds: ["GlowCo"],
+          },
+        }),
+      }),
+    );
+    wireReads({
+      accounts: [],
+      stats: [],
+      display: [],
+      membershipBrands: [brand({ id: "folk-brand", brandName: "Folk" })],
+    });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.brands.some((b) => b.name === "Folk")).toBe(true);
+  });
+
+  it("leaving a UGC deal drops it from the public portfolio", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    wireReads({
+      accounts: [],
+      stats: [],
+      display: [],
+      membershipBrands: [brand({ id: "folk-brand", brandName: "Folk" })],
+    });
+    const joined = await getPublicCreatorProfile("katie");
+    expect(joined!.brands.map((b) => b.name)).toContain("Folk");
+    wireReads({ accounts: [], stats: [], display: [], membershipBrands: [] });
+    const left = await getPublicCreatorProfile("katie");
+    expect(left!.brands.map((b) => b.name)).not.toContain("Folk");
+  });
+
+  it("creating a UGC deal appears on the public portfolio without a settings save", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    wireReads({
+      accounts: [],
+      stats: [],
+      display: [],
+      createdDeals: [
+        {
+          id: "deal-folk",
+          name: "Folk Summer",
+          logo: null,
+          masterCampaignId: null,
+          brand: null,
+        },
+      ],
+    });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.brands.map((b) => b.name)).toContain("Folk Summer");
+  });
+
+  it("hiddenBrandIds hide a live membership from the public slider", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(
+      portfolioRow({
+        user: {
+          name: "Katie Real Name",
+          image: "https://lh3.googleusercontent.com/a/pic",
+          marketplaceSlug: "katie",
+          marketplaceProfile: { hiddenBrandIds: ["folk-brand"] },
+        },
+      }),
+    );
+    wireReads({
+      accounts: [],
+      stats: [],
+      display: [],
+      membershipBrands: [brand({ id: "folk-brand", brandName: "Folk" })],
+    });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.brands.map((b) => b.name)).not.toContain("Folk");
   });
 
   it("with no curation, topVideos keeps the default (display) order", async () => {
@@ -1309,6 +1407,8 @@ describe("savePortfolioProfileSchema", () => {
       featuredPostIds: [],
       featuredAccountIds: [],
       featuredBrandIds: [],
+      hiddenBrandIds: [],
+      showcaseBrands: [],
     });
   });
 });
@@ -1369,6 +1469,9 @@ describe("savePortfolioProfile · hidden opt-out (no portfolio required, no IDOR
             viewDistribution: true,
           },
         },
+        featuredBrandIds: ["brand-1"],
+        hiddenBrandIds: [],
+        showcaseBrands: [],
       },
     });
   });
@@ -1415,6 +1518,9 @@ describe("savePortfolioProfile · hidden opt-out (no portfolio required, no IDOR
             viewDistribution: true,
           },
         },
+        featuredBrandIds: ["brand-1"],
+        hiddenBrandIds: [],
+        showcaseBrands: [],
       },
       },
     });
@@ -1523,6 +1629,9 @@ describe("savePortfolioProfile · happy save (write shape)", () => {
             viewDistribution: true,
           },
         },
+        featuredBrandIds: ["brand-1"],
+        hiddenBrandIds: [],
+        showcaseBrands: [],
       },
       },
     });

@@ -14,6 +14,7 @@ import {
   Building2,
   EyeOff,
   Link2,
+  Plus,
   SlidersHorizontal,
   Tag,
   User,
@@ -29,14 +30,19 @@ import {
   SettingsStack,
 } from "@/components/settings/SettingsLayout";
 import { fmtCompact } from "@/components/leaderboard/shared";
-import type { CreatorProfileEditorData } from "@/lib/marketplace/types";
+import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
+import type { CreatorProfileEditorData, MarketplaceBrand } from "@/lib/marketplace/types";
 import {
   DEFAULT_PORTFOLIO_DISPLAY,
+  filterOpenUgcDeals,
+  openDealToBrand,
+  parseOpenUgcDealList,
   PORTFOLIO_CHART_KEYS,
   PORTFOLIO_CHART_LABELS,
   PORTFOLIO_STAT_KEYS,
   PORTFOLIO_STAT_LABELS,
   normalizePortfolioDisplay,
+  type OpenUgcDeal,
   type PortfolioDisplay,
 } from "@/lib/marketplace/profile-display";
 
@@ -64,13 +70,24 @@ function isEditorSavePayload(json: unknown): json is CreatorProfileEditorData {
 }
 
 function saveKeptSubmittedFields(
-  submitted: { email: string; niches: string[] },
+  submitted: {
+    email: string;
+    niches: string[];
+    hiddenBrandIds: string[];
+    extraKeys: string[];
+  },
   settings: CreatorProfileEditorData["settings"],
 ): boolean {
   const returnedEmail = (settings.publicEmail ?? "").trim();
   if (submitted.email && returnedEmail !== submitted.email) return false;
   const returned = new Set(settings.niches ?? []);
-  return submitted.niches.every((n) => returned.has(n));
+  if (!submitted.niches.every((n) => returned.has(n))) return false;
+  const returnedHidden = new Set(settings.curation.hiddenBrandIds ?? []);
+  if (!submitted.hiddenBrandIds.every((id) => returnedHidden.has(id))) return false;
+  const returnedExtras = new Set(
+    (settings.curation.showcaseBrands ?? []).map((b) => b.key),
+  );
+  return submitted.extraKeys.every((id) => returnedExtras.has(id));
 }
 
 export function ProfileEditor() {
@@ -90,7 +107,9 @@ export function ProfileEditor() {
   const [tags, setTags] = useState("");
   const [hidden, setHidden] = useState(false);
   const [publicEmail, setPublicEmail] = useState("");
-  const [selectedBrandKeys, setSelectedBrandKeys] = useState<string[]>([]);
+  const [selectedDeals, setSelectedDeals] = useState<MarketplaceBrand[]>([]);
+  const [openCatalog, setOpenCatalog] = useState<OpenUgcDeal[] | null>(null);
+  const [catalogQuery, setCatalogQuery] = useState("");
   const [display, setDisplay] = useState<PortfolioDisplay>(DEFAULT_PORTFOLIO_DISPLAY);
 
   function hydrate(d: CreatorProfileEditorData) {
@@ -104,9 +123,16 @@ export function ProfileEditor() {
     setHidden(d.settings.hidden);
     setPublicEmail(d.settings.publicEmail ?? "");
     setDisplay(normalizePortfolioDisplay(d.settings.display));
-    const poolKeys = d.pool.brands.map((b) => b.key);
-    const saved = d.settings.curation.featuredBrandIds;
-    setSelectedBrandKeys(saved.length > 0 ? saved : poolKeys);
+    const extras = d.settings.curation.showcaseBrands ?? [];
+    const hiddenIds = new Set(d.settings.curation.hiddenBrandIds ?? []);
+    const byKey = new Map<string, MarketplaceBrand>();
+    for (const b of d.pool.brands) {
+      if (!hiddenIds.has(b.key)) byKey.set(b.key, b);
+    }
+    for (const b of extras) {
+      if (!byKey.has(b.key)) byKey.set(b.key, b);
+    }
+    setSelectedDeals([...byKey.values()]);
   }
 
   useEffect(() => {
@@ -128,6 +154,22 @@ export function ProfileEditor() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (status !== "ready") return;
+    let active = true;
+    fetch("/api/campaigns/joinable")
+      .then((r) => (r.ok ? r.json() : { campaigns: [] }))
+      .then((json: unknown) => {
+        if (active) setOpenCatalog(parseOpenUgcDealList(json));
+      })
+      .catch(() => {
+        if (active) setOpenCatalog([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [status]);
 
   useEffect(() => {
     if (!data?.slug) {
@@ -176,7 +218,13 @@ export function ProfileEditor() {
           display,
           curation: {
             ...data.settings.curation,
-            featuredBrandIds: selectedBrandKeys,
+            featuredBrandIds: data.settings.curation.featuredBrandIds,
+            hiddenBrandIds: data.pool.brands
+              .filter((b) => !selectedDeals.some((s) => s.key === b.key))
+              .map((b) => b.key),
+            showcaseBrands: selectedDeals.filter(
+              (b) => !data.pool.brands.some((m) => m.key === b.key),
+            ),
           },
         }),
       });
@@ -199,7 +247,15 @@ export function ProfileEditor() {
         });
         return;
       }
-      const submitted = { email: publicEmail.trim(), niches };
+      const poolKeys = new Set(data.pool.brands.map((b) => b.key));
+      const submitted = {
+        email: publicEmail.trim(),
+        niches,
+        hiddenBrandIds: data.pool.brands
+          .filter((b) => !selectedDeals.some((s) => s.key === b.key))
+          .map((b) => b.key),
+        extraKeys: selectedDeals.filter((b) => !poolKeys.has(b.key)).map((b) => b.key),
+      };
       if (!isEditorSavePayload(json) || !saveKeptSubmittedFields(submitted, json.settings)) {
         setMsg({ type: "error", text: "Could not save." });
         return;
@@ -402,16 +458,22 @@ export function ProfileEditor() {
           </Card>
         )}
 
-        {data.pool.brands.length > 0 && (
-          <Card className="p-4">
-            <SettingsCardHeader
-              icon={Building2}
-              title="Brands to show"
-              description="These come from open UGC Deals you are on. Pick which brands appear on your public portfolio."
-            />
-            <ul className="space-y-2">
+        <Card className="p-4" data-testid="portfolio-ugc-deals">
+          <SettingsCardHeader
+            icon={Building2}
+            meaning="brand"
+            title="UGC deals"
+            description="Deals you join or create show here automatically. Uncheck to hide one from your public portfolio. Add more from open UGC deals without joining."
+          />
+          {data.pool.brands.length === 0 && selectedDeals.length === 0 ? (
+            <p className="mb-4 text-sm text-themed-muted">
+              No UGC deals on your account yet. Join or create one and it will show
+              here. You can also add open UGC deals below.
+            </p>
+          ) : (
+            <ul className="mb-4 space-y-2">
               {data.pool.brands.map((b) => {
-                const checked = selectedBrandKeys.includes(b.key);
+                const checked = selectedDeals.some((s) => s.key === b.key);
                 return (
                   <li key={b.key}>
                     <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-themed bg-[var(--surface-secondary)] px-3 py-2">
@@ -419,23 +481,154 @@ export function ProfileEditor() {
                         type="checkbox"
                         checked={checked}
                         onChange={() =>
-                          setSelectedBrandKeys((prev) =>
-                            checked ? prev.filter((k) => k !== b.key) : [...prev, b.key],
+                          setSelectedDeals((prev) =>
+                            checked
+                              ? prev.filter((s) => s.key !== b.key)
+                              : [...prev, b],
                           )
                         }
                       />
-                      {b.logoUrl && (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={b.logoUrl} alt="" className="h-6 w-6 rounded object-cover" />
+                      {b.logoUrl ? (
+                        <ImageWithFallback
+                          src={b.logoUrl}
+                          alt=""
+                          className="h-6 w-6 rounded object-cover"
+                          fallback={
+                            <span className="flex h-6 w-6 items-center justify-center rounded bg-[var(--surface)] text-xs text-themed-muted">
+                              {b.name.charAt(0)}
+                            </span>
+                          }
+                        />
+                      ) : (
+                        <span className="flex h-6 w-6 items-center justify-center rounded bg-[var(--surface)] text-xs text-themed-muted">
+                          {b.name.charAt(0)}
+                        </span>
                       )}
                       <span className="text-sm font-medium text-themed">{b.name}</span>
                     </label>
                   </li>
                 );
               })}
+              {selectedDeals
+                .filter((s) => !data.pool.brands.some((m) => m.key === s.key))
+                .map((b) => (
+                  <li key={b.key}>
+                    <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-themed bg-[var(--surface-secondary)] px-3 py-2">
+                      <input
+                        type="checkbox"
+                        checked
+                        onChange={() =>
+                          setSelectedDeals((prev) => prev.filter((s) => s.key !== b.key))
+                        }
+                      />
+                      {b.logoUrl ? (
+                        <ImageWithFallback
+                          src={b.logoUrl}
+                          alt=""
+                          className="h-6 w-6 rounded object-cover"
+                          fallback={
+                            <span className="flex h-6 w-6 items-center justify-center rounded bg-[var(--surface)] text-xs text-themed-muted">
+                              {b.name.charAt(0)}
+                            </span>
+                          }
+                        />
+                      ) : (
+                        <span className="flex h-6 w-6 items-center justify-center rounded bg-[var(--surface)] text-xs text-themed-muted">
+                          {b.name.charAt(0)}
+                        </span>
+                      )}
+                      <span className="text-sm font-medium text-themed">{b.name}</span>
+                    </label>
+                  </li>
+                ))}
             </ul>
-          </Card>
-        )}
+          )}
+          <p className="mb-2 text-xs font-medium uppercase tracking-wide text-themed-dim">
+            Add more
+          </p>
+          {openCatalog === null ? (
+            <p className="text-sm text-themed-muted">Loading open UGC deals…</p>
+          ) : openCatalog.length === 0 ? (
+            <p className="text-sm text-themed-muted">No open UGC deals right now.</p>
+          ) : (
+            <div className="space-y-2">
+              <Input
+                type="search"
+                value={catalogQuery}
+                onChange={(e) => setCatalogQuery(e.target.value)}
+                placeholder="Search by UGC deal, brand, or niche"
+              />
+              {(() => {
+                const selectedKeys = new Set(selectedDeals.map((s) => s.key));
+                const selectedNames = new Set(
+                  selectedDeals.map((s) => s.name.trim().toLowerCase()),
+                );
+                const remaining = filterOpenUgcDeals(openCatalog, catalogQuery).filter(
+                  (d) => {
+                    const b = openDealToBrand(d);
+                    return (
+                      !selectedKeys.has(b.key) &&
+                      !selectedNames.has(b.name.trim().toLowerCase())
+                    );
+                  },
+                );
+                if (remaining.length === 0) {
+                  return (
+                    <p className="text-sm text-themed-muted">
+                      {catalogQuery.trim()
+                        ? `No UGC deals match "${catalogQuery.trim()}".`
+                        : "Every open UGC deal is already on your list."}
+                    </p>
+                  );
+                }
+                return remaining.map((d) => {
+                  const brand = openDealToBrand(d);
+                  return (
+                    <div
+                      key={d.id}
+                      className="flex items-center gap-3 rounded-xl border border-themed bg-[var(--surface-secondary)] px-3 py-2"
+                    >
+                      {brand.logoUrl ? (
+                        <ImageWithFallback
+                          src={brand.logoUrl}
+                          alt=""
+                          className="h-6 w-6 rounded object-cover"
+                          fallback={
+                            <span className="flex h-6 w-6 items-center justify-center rounded bg-[var(--surface)] text-xs text-themed-muted">
+                              {brand.name.charAt(0)}
+                            </span>
+                          }
+                        />
+                      ) : (
+                        <span className="flex h-6 w-6 items-center justify-center rounded bg-[var(--surface)] text-xs text-themed-muted">
+                          {brand.name.charAt(0)}
+                        </span>
+                      )}
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium text-themed">
+                        {brand.name}
+                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        onClick={() =>
+                          setSelectedDeals((prev) =>
+                            prev.some((s) => s.key === brand.key)
+                              ? prev
+                              : [...prev, brand],
+                          )
+                        }
+                      >
+                        <Plus className="mr-1 h-3.5 w-3.5" />
+                        Add
+                      </Button>
+                    </div>
+                  );
+                });
+              })()}
+            </div>
+          )}
+        </Card>
 
         <Card className="p-4">
           <SettingsCardHeader
