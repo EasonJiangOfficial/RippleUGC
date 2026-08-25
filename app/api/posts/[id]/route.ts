@@ -3855,6 +3855,17 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   });
   if (!post) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
+  // The research agent's confirm card only offers EMPTY rows. Confirm can
+  // land an hour later; if footage was attached since then, refuse rather
+  // than destroy it. The planner UI omits this flag and can still delete
+  // filmed rows on purpose.
+  if (_req.nextUrl.searchParams.get("emptyOnly") === "1" && post.videoId) {
+    return NextResponse.json(
+      { error: "This row has footage now, so it was left alone." },
+      { status: 403 },
+    );
+  }
+
   if (post.status === "PUBLISHED" || post.status === "PARTIALLY_PUBLISHED") {
     return NextResponse.json(
       {

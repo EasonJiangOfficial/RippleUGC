@@ -524,6 +524,27 @@ describe("PATCH release — status + fresh job commit together (Codex F5)", () =
 // ─── Finding 7 — delete ───────────────────────────────────────────────────────
 
 describe("DELETE — parent-first locked cancellation gate (Codex F7)", () => {
+  it("emptyOnly=1 refuses a row that now has footage — 403, no storage delete, row kept", async () => {
+    db.post = makePost({ status: "SCHEDULED", videoId: "vid-1", publishJobId: OLD_JOB });
+    const req = new NextRequest(
+      `http://localhost/api/posts/${POST_ID}?emptyOnly=1`,
+      { method: "DELETE" },
+    );
+    const res = await DELETE(req, { params });
+    expect(res.status).toBe(403);
+    expect(deleteStorageObjectMock).not.toHaveBeenCalled();
+    expect(spDeleteMock).not.toHaveBeenCalled();
+    expect(db.deleted).toBe(false);
+  });
+
+  it("emptyOnly omitted still deletes a filmed row the planner asked to remove", async () => {
+    db.post = makePost({ status: "SCHEDULED", videoId: "vid-1", publishJobId: OLD_JOB });
+    db.targets = [makeTarget({ status: "SCHEDULED" })];
+    const res = await DELETE(delReq(), { params });
+    expect(res.status).toBe(200);
+    expect(db.deleted).toBe(true);
+  });
+
   it("F7: a PUBLISHING parent (worker mid-flight) is refused — 409, NO storage delete, NO row delete, NO job removals", async () => {
     // Targets are still SCHEDULED (the worker flips the PARENT to PUBLISHING first,
     // then claims targets). This isolates the PARENT-status gate: no live target
