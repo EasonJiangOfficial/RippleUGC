@@ -12,6 +12,16 @@ export default function HarnessIndex() {
 
   const pages = [
     {
+      href: "/review/harness/analytics-day-calendars",
+      label:
+        "Analytics — Posts by day / Views by day ChartCards beside Views-by-platform, Videos-by-platform, Earnings over time, Views by UGC Deal",
+    },
+    {
+      href: "/review/harness/finances-earnings-calendar",
+      label:
+        "Finances — money calendar (paid-day grid, By UGC Deal, Best day / Best week / Paid days / Top video)",
+    },
+    {
       href: "/review/harness/owner-nav",
       label:
         "Sidebar — owner nav: staff rows for a seat-holding creator, the merged Student/Owner program sections, the community Settings row (?seat=OWNER|EDITOR|NONE, ?theme=, ?collapsed=1)",
