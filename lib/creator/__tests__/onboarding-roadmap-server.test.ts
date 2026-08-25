@@ -24,6 +24,7 @@ function seedCounts(counts: {
   campaigns?: number;
   driveFolders?: number;
   accounts?: number;
+  joined?: number;
   plannedPosts?: number;
   publishedPosts?: number;
 }) {

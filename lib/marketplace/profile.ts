@@ -42,6 +42,7 @@ import {
   type PublicPortfolioCharts,
 } from "./public-analytics";
 import {
+  hasSavedMarketplaceOverlay,
   normalizePortfolioDisplay,
   parseMarketplaceOverlay,
   type PortfolioDisplay,
@@ -646,9 +647,10 @@ function overlayDisplay(
   formDisplay: unknown,
   rawOverlay: unknown,
 ): PortfolioDisplay {
-  const overlay = parseMarketplaceOverlay(rawOverlay);
-  if (formDisplay) return normalizePortfolioDisplay(formDisplay);
-  return overlay.display;
+  if (hasSavedMarketplaceOverlay(rawOverlay)) {
+    return parseMarketplaceOverlay(rawOverlay).display;
+  }
+  return normalizePortfolioDisplay(formDisplay);
 }
 
 /**
@@ -1006,13 +1008,19 @@ export async function getPublicCreatorProfile(
     );
     // Pin the public slug to the marketplace slug (share link), minting one
     // lazily when a legacy portfolio-slug resolution still lacks one.
-    // Overlay fills email/niches/display when the form never stored them.
+    // Settings overlay is the save target. Prefer it once the creator has
+    // saved, so a stale Portfolio form cannot wipe email or niches.
     const overlay = parseMarketplaceOverlay(resolved.marketplaceProfile);
+    const saved = hasSavedMarketplaceOverlay(resolved.marketplaceProfile);
     return {
       ...profile,
       slug: publicSlug,
-      publicEmail: profile.publicEmail ?? visibleText(overlay.publicEmail),
-      niches: profile.niches.length > 0 ? profile.niches : overlay.niches,
+      publicEmail: saved
+        ? overlay.publicEmail
+        : (profile.publicEmail ?? overlay.publicEmail),
+      niches: saved
+        ? overlay.niches
+        : (profile.niches.length > 0 ? profile.niches : overlay.niches),
       display: overlayDisplay(
         resolved.portfolio.form.profileDisplay,
         resolved.marketplaceProfile,
@@ -1045,6 +1053,7 @@ function toSettings(
   const overlay = parseMarketplaceOverlay(overlayRaw);
   const formEmail = visibleText(p.form.contactEmail ?? null);
   const formNiches = (p.form.niches ?? []).map((n) => n.trim()).filter(Boolean);
+  const saved = hasSavedMarketplaceOverlay(overlayRaw);
   return {
     hidden,
     listed: p.marketplaceListed,
@@ -1053,8 +1062,8 @@ function toSettings(
     displayName: p.form.displayName,
     bio: p.form.bio ?? null,
     tagline: p.form.tagline ?? null,
-    niches: formNiches.length > 0 ? formNiches : overlay.niches,
-    publicEmail: formEmail ?? overlay.publicEmail,
+    niches: saved ? overlay.niches : (formNiches.length > 0 ? formNiches : overlay.niches),
+    publicEmail: saved ? overlay.publicEmail : (formEmail ?? overlay.publicEmail),
     display: overlayDisplay(p.form.profileDisplay, overlayRaw),
     curation: {
       featuredPostIds: c?.featuredPostIds ?? [],
@@ -1275,7 +1284,7 @@ export async function savePortfolioProfile(
       name: input.displayName,
       creatorHeadline: input.headline,
       creatorBio: input.bio ? input.bio.slice(0, 1000) : input.bio,
-      marketplaceProfile,
+      marketplaceProfile: marketplaceProfile as object,
     },
   });
 
@@ -1323,6 +1332,18 @@ export async function savePortfolioProfile(
   }
 
   const data = await getCreatorProfileEditorData(creatorId);
+  // Echo the write onto the editor payload. GET can still see a stale
+  // Portfolio form or a User row that has not re-read marketplaceProfile;
+  // hydrate must not wipe the fields the creator just saved.
+  const display = normalizePortfolioDisplay(input.display);
+  data.settings.niches = input.niches;
+  data.settings.publicEmail = input.publicEmail ?? null;
+  data.settings.display = display;
+  if (data.preview) {
+    data.preview.niches = input.niches;
+    data.preview.publicEmail = input.publicEmail ?? null;
+    data.preview.display = display;
+  }
   if (data.slug) revalidatePath(`/portfolio/${data.slug}`);
   return { ok: true, data };
 }

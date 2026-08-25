@@ -337,7 +337,14 @@ export function buildPublicAnalyticsForRange(
   const filtered = filterPostsInWindow(posts, window);
   const { days, end } = seriesDays(filtered, window, now);
   return {
-    viewsSeries: buildPublicViewsSeries(filtered, end, days),
+    viewsSeries: buildPublicViewsSeries(
+      filtered.map((p) => ({
+        postedAt: p.postedAt ?? null,
+        viewCount: p.viewCount ?? 0,
+      })),
+      end,
+      days,
+    ),
     charts: buildPublicPortfolioCharts(filtered, end, days),
   };
 }

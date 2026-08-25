@@ -72,8 +72,30 @@ function mockFetch(get: CreatorProfileEditorData, putImpl?: () => Partial<Respon
     if (!init || init.method === undefined || init.method === "GET") {
       return Promise.resolve({ ok: true, json: () => Promise.resolve(get) } as Response);
     }
-    const r = putImpl?.() ?? { ok: true, json: () => Promise.resolve(get) };
-    return Promise.resolve(r as Response);
+    if (putImpl) {
+      return Promise.resolve(putImpl() as Response);
+    }
+    const body = JSON.parse((init.body as string) ?? "{}") as {
+      hidden?: boolean;
+      displayName?: string;
+      niches?: string[];
+      publicEmail?: string | null;
+      display?: CreatorProfileEditorData["settings"]["display"];
+      curation?: CreatorProfileEditorData["settings"]["curation"];
+    };
+    const echoed: CreatorProfileEditorData = {
+      ...get,
+      settings: {
+        ...get.settings,
+        hidden: typeof body.hidden === "boolean" ? body.hidden : get.settings.hidden,
+        displayName: body.displayName ?? get.settings.displayName,
+        niches: body.niches ?? get.settings.niches,
+        publicEmail: body.publicEmail === undefined ? get.settings.publicEmail : body.publicEmail,
+        display: body.display ?? get.settings.display,
+        curation: body.curation ?? get.settings.curation,
+      },
+    };
+    return Promise.resolve({ ok: true, json: () => Promise.resolve(echoed) } as Response);
   });
 }
 
@@ -155,6 +177,7 @@ describe("ProfileEditor", () => {
     expect(editor).toContain("SettingsColumns");
     expect(editor).toContain("sm:grid-cols-2");
     expect(editor).not.toContain("GlassCard");
+    expect(editor).not.toContain("column-span");
   });
 
   it("renders the Hide toggle + live preview for a portfolio-LESS creator (no dead end)", async () => {
@@ -177,6 +200,7 @@ describe("ProfileEditor", () => {
             tagline: null,
             niches: [],
             publicEmail: null,
+            display: DEFAULT_PORTFOLIO_DISPLAY,
             curation: { featuredPostIds: [], featuredAccountIds: [], featuredBrandIds: [] },
           },
         }),
@@ -242,6 +266,44 @@ describe("ProfileEditor", () => {
     expect(body.display.stats.totalViews).toBe(true);
     expect(body.curation).toEqual({ featuredPostIds: ["p1"], featuredAccountIds: [], featuredBrandIds: [] });
     await waitFor(() => expect(screen.getByText("Portfolio saved.")).toBeTruthy());
+    expect((screen.getByPlaceholderText("you@brandmail.com") as HTMLInputElement).value).toBe(
+      "work@jane.example",
+    );
+    expect(screen.getByText("fitness")).toBeTruthy();
+    expect(screen.queryByText("skincare")).toBeNull();
+  });
+
+  it("does not show Portfolio saved when the PUT payload wipes email or niches", async () => {
+    const stale = editorData({
+      settings: {
+        ...editorData().settings,
+        publicEmail: null,
+        niches: [],
+      },
+    });
+    const fetchMock = mockFetch(editorData(), () => ({
+      ok: true,
+      json: () => Promise.resolve(stale),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<ProfileEditor />);
+    await waitFor(() =>
+      expect((screen.getByPlaceholderText("Your name") as HTMLInputElement).value).toBe("Jane Doe"),
+    );
+    fireEvent.change(screen.getByPlaceholderText("you@brandmail.com"), {
+      target: { value: "work@jane.example" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("Type a niche and press Enter"), {
+      target: { value: "Cars" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Add$/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Save portfolio/ }));
+    await waitFor(() => expect(screen.getByText("Could not save.")).toBeTruthy());
+    expect(screen.queryByText("Portfolio saved.")).toBeNull();
+    expect((screen.getByPlaceholderText("you@brandmail.com") as HTMLInputElement).value).toBe(
+      "work@jane.example",
+    );
+    expect(screen.getByText("Cars")).toBeTruthy();
   });
 
   it("toggling Hide on PUTs hidden:true", async () => {

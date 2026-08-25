@@ -152,7 +152,7 @@ describe("Sidebar · onboarding-locked items are RENDERED, not absent", () => {
   it.each([
     ["Finances", "/finances", "accounts" as const, "Locked — Connect your accounts to unlock"],
     ["Analytics", "/dashboard", "plan" as const, "Locked — Plan your first week to unlock"],
-    ["Portfolio", "/dashboard/portfolio", "plan" as const, "Locked — Plan your first week to unlock"],
+    ["Portfolio", "/dashboard/portfolio", "campaign" as const, "Locked — Set up your campaign to unlock"],
   ])("%s is present, greyed, and href-neutralized when %s is incomplete", (name, href, stepId, reason) => {
     stubRoadmap(buildSteps({ [stepId]: { completed: false, skipped: false } }));
     render(<SidebarContent />);

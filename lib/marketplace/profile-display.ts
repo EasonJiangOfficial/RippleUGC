@@ -96,6 +96,11 @@ export interface MarketplaceProfileOverlay {
   display: PortfolioDisplay;
 }
 
+/** True when the creator has saved the settings overlay at least once. */
+export function hasSavedMarketplaceOverlay(raw: unknown): boolean {
+  return raw != null && typeof raw === "object";
+}
+
 export function parseMarketplaceOverlay(raw: unknown): MarketplaceProfileOverlay {
   const src =
     raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};

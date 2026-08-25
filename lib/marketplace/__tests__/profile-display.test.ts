@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   DEFAULT_PORTFOLIO_DISPLAY,
+  hasSavedMarketplaceOverlay,
   normalizePortfolioDisplay,
   parseMarketplaceOverlay,
 } from "@/lib/marketplace/profile-display";
@@ -38,5 +39,13 @@ describe("parseMarketplaceOverlay", () => {
 
   it("treats blank email as unset", () => {
     expect(parseMarketplaceOverlay({ publicEmail: "   " }).publicEmail).toBeNull();
+  });
+});
+
+describe("hasSavedMarketplaceOverlay", () => {
+  it("is false until the creator has saved the overlay blob", () => {
+    expect(hasSavedMarketplaceOverlay(null)).toBe(false);
+    expect(hasSavedMarketplaceOverlay(undefined)).toBe(false);
+    expect(hasSavedMarketplaceOverlay({ publicEmail: "work@brand.example" })).toBe(true);
   });
 });
