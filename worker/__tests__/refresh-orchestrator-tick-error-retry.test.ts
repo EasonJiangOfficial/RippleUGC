@@ -69,7 +69,9 @@ const { cronLockMock, heartbeatMock, prismaMock, queueMock, alertMock, siteSetti
         }) => Promise<void>
       >(async () => undefined),
     },
-    siteSettingsMock: { getSiteSettings: vi.fn<() => Promise<SiteSettings>>() },
+    siteSettingsMock: {
+      getSiteSettings: vi.fn<(opts?: unknown) => Promise<SiteSettings>>(),
+    },
   }));
 
 vi.mock("@/lib/cron-lock", () => ({
@@ -95,7 +97,9 @@ vi.mock("@/lib/alerts/record", async () =>
   }),
 );
 vi.mock("@/lib/site-settings", () => ({
-  getSiteSettings: () => siteSettingsMock.getSiteSettings(),
+  getSiteSettings: (opts?: unknown) => siteSettingsMock.getSiteSettings(opts),
+  SITE_SETTINGS_JOB_RETRIES: 3,
+  SITE_SETTINGS_JOB_RETRY_DELAY_MS: 0,
 }));
 
 import { runRefreshOrchestratorTick } from "../refresh-orchestrator-tick";

@@ -41,6 +41,7 @@
  *               aggregate bonus + mode + reconciling bonusDelta, total) for
  *               the requested window
  *   - campaigns: list of campaigns with payment info (for filters)
+ *   - contentRows: every synced group in scope (paid or not) for content metrics
  */
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
@@ -67,6 +68,14 @@ import {
   type ProjGranularity,
 } from "@/lib/finances/creator-projection";
 import { startOfMonth } from "date-fns";
+
+interface ContentRow {
+  postedAt: string;
+  totalViews: number;
+  campaignName: string;
+  description: string;
+  excluded: boolean;
+}
 
 interface EarningRow {
   id: string;
@@ -339,6 +348,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       summary: { totalEarned: 0, thisMonth: 0, avgPerVideo: 0, totalVideos: 0 },
       earnings: [],
+      contentRows: [],
       campaignEarnings: [],
       campaigns: campaigns.map((c) => ({ id: c.id, name: c.name })),
       ...(projection ? { projection } : {}),
@@ -469,6 +479,7 @@ export async function GET(req: NextRequest) {
   // views count toward the bonus aggregate, exactly like the pay cycle) even
   // when the group has no payable component and is hidden from the rows.
   const earnings: EarningRow[] = [];
+  const contentRows: ContentRow[] = [];
   const aggregateInputs = new Map<string, AggregateVideoInput[]>();
   const monthInputs = new Map<string, AggregateVideoInput[]>();
   // summary.thisMonth anchors to the EFFECTIVE END of the requested window
@@ -539,6 +550,14 @@ export async function GET(req: NextRequest) {
       month.push(input);
       monthInputs.set(campaign.id, month);
     }
+
+    contentRows.push({
+      postedAt: best.postedAt.toISOString(),
+      totalViews: payViews,
+      campaignName: campaign.name,
+      description: firstPost.caption ?? "Untitled video",
+      excluded,
+    });
 
     // Hide rows that have no payment AND no override AND no bonuses AND no
     // CPM component configured (their views still fed the aggregate above).
@@ -711,6 +730,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     summary: { totalEarned, thisMonth, avgPerVideo, totalVideos },
     earnings,
+    contentRows,
     campaignEarnings,
     campaigns: campaigns.map((c) => ({ id: c.id, name: c.name })),
     ...(projection ? { projection } : {}),

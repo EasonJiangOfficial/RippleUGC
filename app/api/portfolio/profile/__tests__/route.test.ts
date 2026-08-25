@@ -218,6 +218,8 @@ describe("PUT /api/portfolio/profile · save outcomes", () => {
       featuredPostIds: [],
       featuredAccountIds: [],
       featuredBrandIds: [],
+      hiddenBrandIds: [],
+      showcaseBrands: [],
     });
   });
 });

@@ -7,6 +7,25 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 
+/** Money-free fixture so a card click can open the shared SlideoutPanel. */
+function detailFor(id: string, headline: string) {
+  return {
+    id,
+    status: "SCHEDULED",
+    creativePhase: "EDITING",
+    description: headline,
+    script: `Script notes for ${headline}.`,
+    scheduledAt: "2026-09-01T10:00:00.000Z",
+    campaignId: null,
+    sortOrder: null,
+    editorState: "NOT_STARTED" as const,
+    video: null,
+    referenceVideoType: null,
+    referenceVideoId: null,
+    referenceVideoSnapshot: null,
+  };
+}
+
 /**
  * One fixture set, drawn TWICE with the viewer flipped. That is the point of
  * the page: the same nine jobs must re-order, re-badge and re-tint themselves
@@ -29,6 +48,7 @@ const ROWS: EditingJobRow[] = [
     editDeliveryDueAt: null,
     paused: false,
     href: "#",
+    detail: detailFor("1", "Morning pour over, tight cuts on the grind shot"),
   },
   {
     id: "2",
@@ -180,7 +200,7 @@ function Section({
 
 export function EditingJobsHarness() {
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 py-8">
+    <div className="mx-auto w-full max-w-7xl px-4 py-8">
       <h1 className="text-heading-3 text-themed">Editing jobs list</h1>
       <p className="mt-1.5 max-w-prose text-body-sm text-themed-muted">
         One component, both audiences, plus the three states a list spends most

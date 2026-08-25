@@ -20,8 +20,14 @@ vi.mock("@/lib/editor/auth", () => ({
 }));
 
 const mockPostFindMany = vi.hoisted(() => vi.fn());
+const mockRevisionFindMany = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/prisma", () => ({
-  prisma: { scheduledPost: { findMany: (...a: unknown[]) => mockPostFindMany(...a) } },
+  prisma: {
+    scheduledPost: { findMany: (...a: unknown[]) => mockPostFindMany(...a) },
+    postRevisionEvent: {
+      findMany: (...a: unknown[]) => mockRevisionFindMany(...a),
+    },
+  },
 }));
 
 import { GET } from "../route";
@@ -55,6 +61,7 @@ beforeEach(() => {
     error: null,
   });
   mockPostFindMany.mockResolvedValue([]);
+  mockRevisionFindMany.mockResolvedValue([]);
 });
 
 describe("GET /api/editor/jobs", () => {
@@ -134,5 +141,45 @@ describe("GET /api/editor/jobs", () => {
     const res = await GET();
     const body = (await res.json()) as { rows: { counterpartName: string }[] };
     expect(body.rows[0].counterpartName).toBe("casey@example.com");
+  });
+
+  it("threads the latest revision note onto the job detail", async () => {
+    mockPostFindMany.mockResolvedValue([
+      post({ id: "p1", editorState: "NOT_STARTED", editRevisionCount: 1 }),
+    ]);
+    mockRevisionFindMany.mockResolvedValue([
+      { scheduledPostId: "p1", note: "Recut the hook" },
+      { scheduledPostId: "p1", note: "And shorten the intro" },
+    ]);
+    const res = await GET();
+    const body = (await res.json()) as {
+      rows: { detail: { latestRevisionNote?: string } }[];
+    };
+    expect(body.rows[0].detail.latestRevisionNote).toBe("And shorten the intro");
+    expect(mockRevisionFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { scheduledPostId: { in: ["p1"] } },
+      }),
+    );
+  });
+
+  it("does not copy one job's revision note onto another job", async () => {
+    mockPostFindMany.mockResolvedValue([
+      post({ id: "p1" }),
+      post({ id: "p2", user: { id: "c2", name: "Riley", email: "riley@example.com", image: null } }),
+    ]);
+    mockRevisionFindMany.mockResolvedValue([
+      { scheduledPostId: "p1", note: "Only for p1" },
+    ]);
+    const res = await GET();
+    const body = (await res.json()) as {
+      rows: { id: string; detail: { latestRevisionNote?: string } }[];
+    };
+    expect(body.rows.find((r) => r.id === "p1")?.detail.latestRevisionNote).toBe(
+      "Only for p1",
+    );
+    expect(
+      body.rows.find((r) => r.id === "p2")?.detail.latestRevisionNote,
+    ).toBeUndefined();
   });
 });

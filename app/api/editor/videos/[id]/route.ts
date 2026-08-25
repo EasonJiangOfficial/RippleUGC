@@ -93,7 +93,12 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       { status: 400 },
     );
   }
-  const { action, deliveredVideoId } = parsed.data;
+  const { action } = parsed.data;
+  // Jobs-list Finish sends `{ action: "FINISH" }` with no file id. The board
+  // can do the same after the editor already attached a cut through the tray.
+  // If a confirmed VIDEO for this round exists, that file IS the delivery —
+  // otherwise this stays the Drive path (phase flip, no cut).
+  let deliveredVideoId = parsed.data.deliveredVideoId;
 
   const post = await prisma.scheduledPost.findUnique({
     where: { id },
@@ -268,6 +273,21 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     storagePath: string;
   } | null = null;
   let deliveredHead: { contentLength: number | null } | null = null;
+  if (deliveredVideoId === undefined) {
+    const existing = await prisma.postEditDelivery.findFirst({
+      where: {
+        scheduledPostId: id,
+        revisionNumber: post.editRevisionCount,
+        deliveredByUserId: userId,
+        uploadedAt: { not: null },
+        videoId: { not: null },
+        kind: "VIDEO",
+      },
+      orderBy: { sortOrder: "asc" },
+      select: { videoId: true },
+    });
+    if (existing?.videoId) deliveredVideoId = existing.videoId;
+  }
   if (deliveredVideoId !== undefined) {
     const delivered = await prisma.video.findUnique({
       where: { id: deliveredVideoId },

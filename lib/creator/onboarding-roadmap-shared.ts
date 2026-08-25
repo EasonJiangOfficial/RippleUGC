@@ -154,7 +154,7 @@ const NAV_RULES: Record<string, CreatorOnboardingStepId> = {
   // step. The rule must apply to the modal and nothing else.
   [ACCOUNTS_SURFACE_PATH]: "campaign",
   "/inspiration": "plan",
-  "/dashboard/portfolio": "plan",
+  "/dashboard/portfolio": "campaign",
   "/referrals": "plan",
   // AI Video Feedback is fully disabled (UI cleanup batch 2 — see
   // app/video-feedback/page.tsx, which unconditionally redirects to

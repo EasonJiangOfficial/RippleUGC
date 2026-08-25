@@ -5,13 +5,13 @@
  * card can ever offer comes out of this one query, so every rule that keeps the
  * agent away from a creator's work lives here and is pinned here:
  *
- *   1. ⛳ A ROW WITH FOOTAGE IS NEVER A CANDIDATE. `DELETE /api/posts/[id]`
- *      deletes the Supabase object for a row that has a video, and that cannot
- *      be undone. The agent may un-plan; it may never destroy footage.
+ *   1. ⛳ DELETE NEVER DESTROYS FOOTAGE. Empty rows (videoId null) may be
+ *      removed. Rows with a reference may be detached even if they have
+ *      footage. Rows with footage and no reference are not listed.
  *   2. PUBLISHED / PARTIALLY_PUBLISHED / PUBLISHING never appear. The delete
  *      door already refuses them — offering them anyway would be a promise the
  *      door breaks.
- *   3. THE PAST IS A RECORD, NOT A PLAN.
+ *   3. PAST EMPTY ROWS STILL SHOW ON THE PLANNER, so they stay listed.
  *   4. A ROW OUT AT AN EDITOR IS SOMEBODY ELSE'S WORK IN FLIGHT, and the
  *      predicate that says so is IMPORTED from lib/posts/editor-hold.ts rather
  *      than restated — which this file proves by feeding it the real shapes.
@@ -42,6 +42,8 @@ function row(over: Record<string, unknown> = {}) {
     scheduledAt: new Date("2026-08-25T09:00:00.000Z"),
     description: "film the phrasly hook",
     referenceVideoId: null,
+    campaignId: null,
+    campaignName: null,
     creativePhase: "NOT_STARTED",
     videoId: null,
     editedVideoId: null,
@@ -59,9 +61,13 @@ beforeEach(() => {
 });
 
 describe("the query itself — rules the database enforces", () => {
-  it("⛳ demands videoId: null, so a row with footage can never be a candidate", async () => {
+  it("⛳ lists empty rows OR rows with a reference, never footage-only rows", async () => {
     await listRemovableRows("u1", MAX_ASK_PROPOSAL_ROWS, NOW);
-    expect(whereClause().videoId).toBeNull();
+    expect(whereClause().OR).toEqual([
+      { videoId: null },
+      { referenceVideoId: { not: null } },
+    ]);
+    expect(whereClause().videoId).toBeUndefined();
   });
 
   it("admits ONLY SCHEDULED and PENDING_APPROVAL", async () => {
@@ -79,9 +85,19 @@ describe("the query itself — rules the database enforces", () => {
     }
   });
 
-  it("demands a FUTURE scheduledAt — the past is a record, not a plan", async () => {
+  it("does NOT require scheduledAt in the future — today's passed empty slots still show", async () => {
     await listRemovableRows("u1", MAX_ASK_PROPOSAL_ROWS, NOW);
-    expect(whereClause().scheduledAt).toEqual({ gt: NOW });
+    expect(whereClause().scheduledAt).toBeUndefined();
+  });
+
+  it("scopes to a named UGC Deal when campaignIds are passed", async () => {
+    await listRemovableRows("u1", MAX_ASK_PROPOSAL_ROWS, NOW, ["camp-phrasly"]);
+    expect(whereClause().campaignId).toEqual({ in: ["camp-phrasly"] });
+  });
+
+  it("does not filter by deal when campaignIds are omitted", async () => {
+    await listRemovableRows("u1", MAX_ASK_PROPOSAL_ROWS, NOW);
+    expect(whereClause().campaignId).toBeUndefined();
   });
 
   it("scopes to the asker, so another creator's rows are unreachable", async () => {
@@ -123,6 +139,14 @@ describe("the editor hold — rule 4, on the removal path", () => {
         (r) => r.id,
       ),
     ).toEqual(["free"]);
+  });
+
+  it("keeps a row with footage IF it has a reference (detach-only)", async () => {
+    findManyMock.mockResolvedValue([
+      row({ id: "filmed-ref", videoId: "vid-1", referenceVideoId: "trend-1" }),
+    ]);
+    const rows = await listRemovableRows("u1", MAX_ASK_PROPOSAL_ROWS, NOW);
+    expect(rows.map((r) => r.id)).toEqual(["filmed-ref"]);
   });
 });
 
@@ -173,14 +197,33 @@ describe("what the model is shown", () => {
     expect(block).toContain("no reference video");
   });
 
-  it("adds NO prompt section at all when there is nothing removable", () => {
-    expect(formatPlannerRowsNote([])).toBeUndefined();
+  it("still names the unplan tool when the list is empty, so the model cannot claim add-only", () => {
+    const note = formatPlannerRowsNote([]);
+    expect(note).toContain("unplan_planner_rows");
+    expect(note).toMatch(/only propose new rows/i);
+    expect(note).toMatch(/no matching rows/i);
   });
 
-  it("tells the model what the list already excludes", () => {
+  it("tells the model add is not the only planner write, and names the confirm card", () => {
     const note = formatPlannerRowsNote([row() as never]);
     expect(note).toContain("[Planner row 1]");
-    expect(note).toMatch(/footage/);
-    expect(note).toMatch(/editor/);
+    expect(note).toContain("unplan_planner_rows");
+    expect(note).toMatch(/Confirm/);
+    expect(note).toMatch(/Add is not the only planner write/);
+  });
+
+  it("prints the UGC Deal name, never a campaign id", () => {
+    const block = formatPlannerRowBlock(
+      {
+        scheduledAt: new Date("2026-08-25T09:00:00.000Z"),
+        description: "hook",
+        referenceVideoId: "trend-9",
+        campaignName: "Phrasly",
+        videoId: null,
+      },
+      1,
+    );
+    expect(block).toContain("UGC Deal: Phrasly");
+    expect(block).not.toContain("camp-");
   });
 });

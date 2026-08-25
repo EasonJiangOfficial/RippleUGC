@@ -13,7 +13,7 @@
  *      true and both told the reader nothing. `PostEditAsset` has zero rows on
  *      production today, so that line was "0 clips · 0 refs" on EVERY row.
  *   3. THE CARD OPENS. A click shows the post, and a row the route could not
- *      project a detail for stays inert rather than opening an empty modal.
+ *      project a detail for stays inert rather than opening an empty slideout.
  */
 import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
@@ -23,8 +23,13 @@ import type { EditingJobRow } from "@/lib/editing/jobs-list";
 
 vi.mock("@/components/posts/ReadOnlyPostDetail", () => ({
   ReadOnlyPostDetail: ({ post, open }: { post: unknown; open: boolean }) =>
-    open && post ? (
-      <div data-testid="post-detail">{(post as { id: string }).id}</div>
+    open ? (
+      <div data-testid="post-detail">
+        {post
+          ? ((post as { video?: { id?: string }; id: string }).video?.id ??
+            (post as { id: string }).id)
+          : "STALE"}
+      </div>
     ) : null,
 }));
 
@@ -120,5 +125,55 @@ describe("the card opens", () => {
   it("stays inert when the route could not project a detail", () => {
     draw([row({ detail: null })]);
     expect(screen.queryByTestId("job-open-detail")).toBeNull();
+  });
+
+  it("closes the slideout when the open row leaves the list", async () => {
+    const { rerender } = draw([row()]);
+    await userEvent.click(screen.getByTestId("job-open-detail"));
+    expect(screen.getByTestId("post-detail").textContent).toBe("p1");
+    rerender(
+      <EditingJobsList
+        viewer="CREATOR"
+        rows={[]}
+        emptyTitle="Empty"
+        emptyBody="Nothing here"
+      />,
+    );
+    expect(screen.queryByTestId("post-detail")).toBeNull();
+  });
+
+  it("an open slideout follows a live row reload, not a frozen copy of the old cut", async () => {
+    const first = row({
+      detail: { ...detail, video: { id: "cut-1" } } as unknown as typeof detail,
+    });
+    const { rerender } = draw([first]);
+    await userEvent.click(screen.getByTestId("job-open-detail"));
+    expect(screen.getByTestId("post-detail").textContent).toBe("cut-1");
+    rerender(
+      <EditingJobsList
+        viewer="CREATOR"
+        rows={[
+          row({
+            state: "DELIVERED",
+            detail: {
+              ...detail,
+              video: { id: "cut-2" },
+            } as unknown as typeof detail,
+          }),
+        ]}
+        emptyTitle="Empty"
+        emptyBody="Nothing here"
+      />,
+    );
+    expect(screen.getByTestId("post-detail").textContent).toBe("cut-2");
+  });
+});
+
+describe("the card hover matches the planner row", () => {
+  it("uses the same lighter wash and transition-colors", () => {
+    draw([row()]);
+    const card = screen.getByTestId("editing-job-row");
+    expect(card.className).toContain("hover:bg-[var(--surface-hover)]");
+    expect(card.className).toContain("transition-colors");
   });
 });

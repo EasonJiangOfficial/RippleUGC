@@ -11,19 +11,23 @@
  * list lives here, once, so no caller can assemble a looser version of it:
  *
  *   1. `userId` is the asker's.        The agent never sees anyone else's rows.
- *   2. `videoId` is null.              ⛳ THE LOAD-BEARING RULE. `DELETE
- *      /api/posts/[id]` deletes the Supabase storage object for a row that has
- *      a video, and that is irreversible. The agent may UN-PLAN; it may never
- *      destroy footage. A videoless row has no storage object and no targets.
+ *   2. It is EMPTY (`videoId` is null) OR it has a reference video to take
+ *      off.                            ⛳ DELETE still cannot destroy footage.
+ *      `DELETE /api/posts/[id]` deletes the Supabase storage object for a row
+ *      that has a video. The worker refuses `removeRefs` on a row with
+ *      footage. `detachRefs` is the only action those rows may take.
  *   3. status is SCHEDULED or PENDING_APPROVAL. Never PUBLISHING / PUBLISHED /
  *      PARTIALLY_PUBLISHED — the delete door already 409s those, but they must
  *      not reach the card either: an offer the door will refuse is a broken
  *      promise, not a safe one.
- *   4. `scheduledAt` is in the future. The past is a record, not a plan.
- *   5. `editorHoldReason(row) === null`. A row out at an editor is somebody
+ *   4. `editorHoldReason(row) === null`. A row out at an editor is somebody
  *      else's work in flight. The predicate is IMPORTED, never restated — see
  *      lib/posts/editor-hold.ts, which is the single authority on the publish
  *      path and stays the single authority here.
+ *
+ * Past SCHEDULED empty rows still show on the planner as missed slots. They
+ * are a plan that did not happen, not a published record, so they stay listed.
+ * Optional `campaignIds` narrows to a named UGC Deal.
  *
  * ═══ NO IDS EVER REACH THE MODEL ════════════════════════════════════════════
  * {@link formatPlannerRowBlock} prints a POSITION and a date. The model names
@@ -44,6 +48,8 @@ export interface RemovablePlannerRow extends EditorHoldRow {
   scheduledAt: Date;
   description: string;
   referenceVideoId: string | null;
+  campaignId: string | null;
+  campaignName: string | null;
 }
 
 /**
@@ -53,19 +59,26 @@ export interface RemovablePlannerRow extends EditorHoldRow {
  * a PREDICATE, not a column, and restating it as a `where` clause is exactly
  * how the two definitions drift apart. Under-filling when many rows are held is
  * the right failure: fewer candidates offered, never a held row offered.
+ *
+ * `now` is kept so existing callers and tests keep their signature. The query
+ * no longer requires `scheduledAt > now`: today's empty rows whose slot time
+ * has passed are still on the planner and are what "clear empty rows" means.
  */
 export async function listRemovableRows(
   userId: string,
   limit: number = MAX_ASK_PROPOSAL_ROWS,
   now: Date = new Date(),
+  campaignIds?: readonly string[],
 ): Promise<RemovablePlannerRow[]> {
+  void now;
   const rows = await prisma.scheduledPost.findMany({
     where: {
       userId,
-      // Rule 2 — the footage line. Nothing below this matters as much.
-      videoId: null,
       status: { in: [...REMOVABLE_POST_STATUSES] },
-      scheduledAt: { gt: now },
+      OR: [{ videoId: null }, { referenceVideoId: { not: null } }],
+      ...(campaignIds && campaignIds.length > 0
+        ? { campaignId: { in: [...campaignIds] } }
+        : {}),
     },
     orderBy: { scheduledAt: "asc" },
     take: limit * 2,
@@ -74,13 +87,28 @@ export async function listRemovableRows(
       scheduledAt: true,
       description: true,
       referenceVideoId: true,
-      // Read only so `editorHoldReason` can judge. Never rendered.
+      campaignId: true,
+      campaign: { select: { name: true } },
+      // Read only so `editorHoldReason` can judge. Never rendered as an id.
       creativePhase: true,
       videoId: true,
       editedVideoId: true,
     },
   });
-  return rows.filter((r) => editorHoldReason(r) === null).slice(0, limit);
+  return rows
+    .filter((r) => editorHoldReason(r) === null)
+    .slice(0, limit)
+    .map((r) => ({
+      id: r.id,
+      scheduledAt: r.scheduledAt,
+      description: r.description,
+      referenceVideoId: r.referenceVideoId,
+      campaignId: r.campaignId,
+      campaignName: r.campaign?.name ?? null,
+      creativePhase: r.creativePhase,
+      videoId: r.videoId,
+      editedVideoId: r.editedVideoId,
+    }));
 }
 
 /**
@@ -89,27 +117,48 @@ export async function listRemovableRows(
  * model to say which rows it means and nothing it could turn into an id.
  */
 export function formatPlannerRowBlock(
-  row: Pick<RemovablePlannerRow, "scheduledAt" | "description" | "referenceVideoId">,
+  row: Pick<RemovablePlannerRow, "scheduledAt" | "description" | "referenceVideoId"> & {
+    campaignName?: string | null;
+    videoId?: string | null;
+  },
   n: number,
 ): string {
   const caption = row.description.trim().replace(/\s+/g, " ").slice(0, 80);
+  const empty = row.videoId == null;
   return [
     `[Planner row ${n}]`,
     `scheduled ${row.scheduledAt.toISOString()}`,
+    row.campaignName ? `UGC Deal: ${row.campaignName}` : "no UGC Deal",
     caption ? `caption: ${caption}` : "no caption yet",
     row.referenceVideoId ? "reference video attached" : "no reference video",
-  ].join(" — ");
+    empty
+      ? "empty (no footage). You may remove this row, or take the reference off."
+      : "has footage. You may only take the reference video off. You cannot remove the row.",
+  ].join(" | ");
 }
 
-/** The prompt section, or undefined when the creator has nothing removable. */
+/**
+ * The prompt section. Always a string: an empty list still tells the model
+ * the unplan tool exists, so it cannot claim add is the only planner action.
+ */
 export function formatPlannerRowsNote(
   rows: readonly RemovablePlannerRow[],
-): string | undefined {
-  if (rows.length === 0) return undefined;
+): string {
+  const preamble =
+    "You have unplan_planner_rows as well as propose_planner_rows. Add is not the only planner write. " +
+    "unplan_planner_rows proposes a confirm card, the same pattern as add: NOTHING is deleted or detached until the creator presses Confirm. " +
+    "removeRefs deletes an EMPTY row (no footage). detachRefs takes the reference video off an EXISTING row and keeps the row. " +
+    "Never say you can only propose new rows. Never say the available planner action only proposes new rows.";
+  if (rows.length === 0) {
+    return (
+      preamble +
+      " There are currently no matching rows you may change (published rows, rows out at an editor, and rows with footage but no reference are not listed). " +
+      "Tell the creator you found no matching rows to clear or detach."
+    );
+  }
   return (
-    "Planner rows you may offer to remove (empty future rows only — rows with " +
-    "footage, published rows and rows out at an editor are not listed and " +
-    "cannot be touched):\n\n" +
+    preamble +
+    " Planner rows you may offer to change:\n\n" +
     rows.map((r, i) => formatPlannerRowBlock(r, i + 1)).join("\n")
   );
 }

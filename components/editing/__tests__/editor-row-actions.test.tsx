@@ -103,6 +103,25 @@ describe("the editor's row controls", () => {
     );
   });
 
+  it("FINISH from the list sends no video id — the route promotes the tray cut", async () => {
+    const fetchMock = stubJobs([
+      jobRow({ state: "EDITOR_WORKING", paused: false }),
+    ]);
+    render(<EditorJobsView />);
+    await screen.findByTestId("editor-job-action-FINISH");
+    await userEvent.click(screen.getByTestId("editor-job-action-FINISH"));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(
+          ([url, init]) =>
+            url === "/api/editor/videos/p1" &&
+            (init as { body?: string })?.body ===
+              JSON.stringify({ action: "FINISH" }),
+        ),
+      ).toBe(true),
+    );
+  });
+
   it("offers Resume, never a second Pause, while the clock is paused", async () => {
     stubJobs([jobRow({ state: "EDITOR_WORKING", paused: true })]);
     render(<EditorJobsView />);
