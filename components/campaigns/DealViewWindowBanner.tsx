@@ -1,14 +1,19 @@
+"use client";
+
 /**
- * Persistent warning on a UGC Deal detail page when connected posts sit
- * outside a trustworthy view / payout window. Renders nothing when the
- * condition is false. Not dismissible: other deal-page banners
- * (RequiredPlatformsNudge) stay up while their condition holds.
+ * Warning on a UGC Deal detail page when connected posts sit outside a
+ * trustworthy view / payout window. Renders nothing when the condition is
+ * false. Dismiss is a viewer preference (localStorage per deal id): it does
+ * not change the underlying data condition.
  *
  * Tokens only (RIPPLE-LINEAR-SPEC). Warning plate matches
  * components/shadcn/alert.tsx, with themed title/body so the row stays
- * calm instead of painting every word warning-amber.
+ * calm instead of painting every word warning-amber. Dismiss X matches
+ * BannerRow (icon size, 44px / 24px hit target, tokens).
  */
-import { AlertTriangle } from "lucide-react";
+import { useEffect, useState } from "react";
+import { AlertTriangle, X } from "lucide-react";
+import { dealViewWindowBannerDismissKey } from "@/lib/campaigns/deal-view-window-dismiss";
 
 export const DEAL_VIEW_WINDOW_BANNER_TITLE =
   "Some videos sit outside this UGC Deal's view window";
@@ -16,8 +21,34 @@ export const DEAL_VIEW_WINDOW_BANNER_TITLE =
 export const DEAL_VIEW_WINDOW_BANNER_BODY =
   "Some videos were posted before this UGC Deal existed, or outside the view window. View refresh pulls the latest lifetime views, not the views from payout time. Payout and earnings numbers for those older videos can be off.";
 
-export function DealViewWindowBanner({ visible }: { readonly visible: boolean }) {
-  if (!visible) return null;
+export function DealViewWindowBanner({
+  visible,
+  dealId,
+}: {
+  readonly visible: boolean;
+  readonly dealId: string;
+}) {
+  const dismissKey = dealViewWindowBannerDismissKey(dealId);
+  const [dismissed, setDismissed] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    try {
+      setDismissed(window.localStorage.getItem(dismissKey) === "1");
+    } catch {
+      setDismissed(false);
+    }
+  }, [dismissKey]);
+
+  if (!visible || dismissed !== false) return null;
+
+  const dismiss = () => {
+    setDismissed(true);
+    try {
+      window.localStorage.setItem(dismissKey, "1");
+    } catch {
+      // localStorage unavailable — stays hidden this session only
+    }
+  };
 
   return (
     <div
@@ -34,7 +65,7 @@ export function DealViewWindowBanner({ visible }: { readonly visible: boolean })
         className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-warning)]"
         aria-hidden="true"
       />
-      <div className="min-w-0">
+      <div className="min-w-0 flex-1">
         <p className="text-[13px] font-medium leading-snug tracking-[-0.006em] text-themed">
           {DEAL_VIEW_WINDOW_BANNER_TITLE}
         </p>
@@ -42,6 +73,14 @@ export function DealViewWindowBanner({ visible }: { readonly visible: boolean })
           {DEAL_VIEW_WINDOW_BANNER_BODY}
         </p>
       </div>
+      <button
+        type="button"
+        onClick={dismiss}
+        aria-label="Dismiss"
+        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] sm:h-6 sm:w-6"
+      >
+        <X className="h-3.5 w-3.5" aria-hidden="true" />
+      </button>
     </div>
   );
 }

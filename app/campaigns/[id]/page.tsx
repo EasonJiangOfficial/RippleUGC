@@ -2232,7 +2232,10 @@ export default function CampaignDetailPage() {
         connectedPlatforms={campaign.connectedAccounts.map((a) => a.platform)}
       />
 
-      <DealViewWindowBanner visible={showViewWindowBanner} />
+      <DealViewWindowBanner
+        visible={showViewWindowBanner}
+        dealId={campaign.id}
+      />
 
       {/* Brand onboarding documents (only for brand campaigns) */}
       {campaign.brandId && <DocumentList campaignId={campaign.id} />}
