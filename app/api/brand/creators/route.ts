@@ -16,11 +16,11 @@ import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { toNum } from "@/lib/money";
 import { resolveDisplayImage } from "@/lib/resolve-image";
-import { aggregateMemberViewStats } from "@/lib/brand-view-stats";
 import { getPublicProfileUrls } from "@/lib/marketplace/public-url";
 import { getMarketplaceAbout } from "@/lib/marketplace/public-about";
 import { buildProfileUrlMap } from "@/lib/account-profile-url";
 import { orgVisibleAccountWhere } from "@/lib/brand/member-visibility";
+import { dedupePlatformPosts } from "@/lib/platform-post-identity";
 import {
   TRACKER_PHASE_INCLUDE,
   trackerFieldsFromRow,
@@ -97,10 +97,20 @@ export async function GET(_req: NextRequest) {
 
   const creatorIds = memberships.map((m) => m.creatorId);
 
+  // ONE population for chips AND videos/views: the brand DISPLAY lens.
+  // `aggregateMemberViewStats(..., brandId)` is the CANONICAL (campaign.brandId)
+  // pin — Prisma cannot traverse a NULL campaignId, so campaignless accounts
+  // painted as chips while contributing 0 videos / 0 views (Jeremy Breaux:
+  // 355 posts → 0). Detail already reads this same where.
+  const displayAccountWhere = orgVisibleAccountWhere(creatorIds, {
+    id: brandId,
+    orgType: "BRAND",
+  });
+
   // Fetch per-creator aggregates in parallel
   const [
     connectedAccounts,
-    viewStats,
+    displayPosts,
     paidAggs,
     latestEntries,
     dealCampaigns,
@@ -114,10 +124,7 @@ export async function GET(_req: NextRequest) {
       // disagree about which accounts a member has (the #1155 class of bug the
       // community roster already routes through the shared lens to avoid).
       prisma.connectedAccount.findMany({
-        where: orgVisibleAccountWhere(creatorIds, {
-          id: brandId,
-          orgType: "BRAND",
-        }),
+        where: displayAccountWhere,
         select: {
           id: true,
           userId: true,
@@ -132,10 +139,21 @@ export async function GET(_req: NextRequest) {
         },
       }),
       // Per-creator views/videos from PlatformPost (the real metrics store),
-      // across each member's connected accounts — NOT PostTarget.viewCount
-      // (vestigial, near-always zero). Deliberately still the CANONICAL
-      // (money-adjacent) lens: metrics stay pinned to this brand's campaigns.
-      aggregateMemberViewStats(creatorIds, undefined, brandId),
+      // across the SAME display-lens accounts the chips show — NOT the
+      // canonical campaign.brandId pin, NOT PostTarget.viewCount.
+      prisma.platformPost.findMany({
+        where: {
+          connectedAccount: displayAccountWhere,
+          markedIrrelevantAt: null,
+        },
+        select: {
+          viewCount: true,
+          platform: true,
+          platformPostId: true,
+          connectedAccount: { select: { userId: true } },
+          unifiedVideoLink: { select: { unifiedVideoId: true } },
+        },
+      }),
       prisma.payment.groupBy({
         by: ["creatorId"],
         _sum: { amount: true },
@@ -189,16 +207,7 @@ export async function GET(_req: NextRequest) {
     accountsByCreator.set(acc.userId, list);
   }
 
-  const videoStatsByCreator = new Map<
-    string,
-    { videoCount: number; totalViews: number }
-  >();
-  for (const [creatorId, s] of viewStats.byCreator) {
-    videoStatsByCreator.set(creatorId, {
-      videoCount: s.videosPosted,
-      totalViews: s.totalViews,
-    });
-  }
+  const videoStatsByCreator = aggregateDisplayViewStats(displayPosts);
 
   const paidByCreator = new Map<string, number>();
   for (const entry of paidAggs) {
@@ -275,4 +284,42 @@ export async function GET(_req: NextRequest) {
   });
 
   return NextResponse.json({ creators });
+}
+
+/**
+ * Per-creator videos/views over the DISPLAY-lens post set. Same counting as
+ * `aggregateMemberViewStats` (cross-provider collapse, then UnifiedVideo
+ * de-dup, raw view sum) so a campaignless account's posts count the same way
+ * the chips already showed the handle.
+ */
+function aggregateDisplayViewStats(
+  posts: ReadonlyArray<{
+    viewCount: number | null;
+    platform: string;
+    platformPostId: string | null;
+    connectedAccount: { userId: string };
+    unifiedVideoLink: { unifiedVideoId: string } | null;
+  }>,
+): Map<string, { videoCount: number; totalViews: number }> {
+  const byCreator = new Map<string, { videoCount: number; totalViews: number }>();
+  const seenUnifiedByCreator = new Map<string, Set<string>>();
+  for (const p of dedupePlatformPosts(posts)) {
+    const creatorId = p.connectedAccount.userId;
+    const views = p.viewCount ?? 0;
+    const cur = byCreator.get(creatorId) ?? { videoCount: 0, totalViews: 0 };
+    cur.totalViews += views;
+    const uvId = p.unifiedVideoLink?.unifiedVideoId ?? null;
+    if (uvId) {
+      const seen = seenUnifiedByCreator.get(creatorId) ?? new Set<string>();
+      if (!seen.has(uvId)) {
+        seen.add(uvId);
+        cur.videoCount += 1;
+        seenUnifiedByCreator.set(creatorId, seen);
+      }
+    } else {
+      cur.videoCount += 1;
+    }
+    byCreator.set(creatorId, cur);
+  }
+  return byCreator;
 }

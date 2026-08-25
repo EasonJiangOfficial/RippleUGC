@@ -3,8 +3,10 @@
  * Validates brand gating, creator aggregation (views, videoCount, platforms,
  * totalPaid) and empty-state handling.
  *
- * Views/videoCount are sourced from PlatformPost (the real metrics store) via
- * lib/brand-view-stats — NOT PostTarget.viewCount, which is empty/vestigial.
+ * Views/videoCount are sourced from PlatformPost (the real metrics store)
+ * through the brand DISPLAY lens (orgVisibleAccountWhere) — the same
+ * population as the handle chips. NOT PostTarget.viewCount, which is
+ * empty/vestigial, and NOT the canonical campaign.brandId pin.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -374,7 +376,7 @@ describe("GET /api/brand/creators", () => {
     expect(a.videoCount).toBe(2);
   });
 
-  it("aggregates from PlatformPost across this brand's member content, not one campaign id", async () => {
+  it("aggregates from PlatformPost across the display lens, not the canonical campaign pin", async () => {
     seedBrand("brand-1");
     mocks.prisma.brandMembership.findMany.mockResolvedValue([
       {
@@ -388,14 +390,18 @@ describe("GET /api/brand/creators", () => {
 
     await GET(req());
 
-    // The view source is PlatformPost scoped to the members' connected accounts,
-    // NOT scheduledPost scoped to one campaign (the old, always-zero behavior).
+    // Same DISPLAY where as the handle chips: this brand's campaigns PLUS
+    // campaignless and personal-campaign accounts. The old canonical pin
+    // (`campaign: { brandId }`) dropped every campaignless account to 0.
     const call = mocks.prisma.platformPost.findMany.mock.calls[0][0];
     expect(call.where.connectedAccount.userId.in).toContain("creator-A");
     expect(call.where.connectedAccount.disconnectedAt).toBeNull();
-    expect(call.where.connectedAccount.campaign).toEqual({ brandId: "brand-1" });
-    // No single-campaign scoping on the metrics query.
-    expect(JSON.stringify(call.where)).not.toContain("campaignId");
+    expect(call.where.connectedAccount.OR).toEqual([
+      { campaign: { brandId: "brand-1" } },
+      { campaignId: null },
+      { campaign: { brandId: null } },
+    ]);
+    expect(call.where.markedIrrelevantAt).toBeNull();
   });
 
   it("payment query filters to status SENT/CONFIRMED only", async () => {
