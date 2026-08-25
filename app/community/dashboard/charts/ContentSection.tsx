@@ -41,7 +41,6 @@ import { SectionHeading } from "./TrendsSection";
 import {
   ChartCard,
   ChartEmpty,
-  Donut,
   PLATFORM_COLORS,
   PLATFORM_LABELS,
   axisTick,
@@ -54,6 +53,7 @@ import {
   GRID_STROKE,
 } from "./chart-kit";
 import type { DonutSlice } from "./chart-kit";
+import { PlatformMixDonutCard } from "@/components/dashboard/PlatformMixDonutCard";
 
 
 interface ContentSectionProps {
@@ -96,6 +96,12 @@ export function platformMixRowClass(visibleCount: number): string {
   }
   return "grid grid-cols-1 items-start gap-4 lg:grid-cols-3";
 }
+
+/** One ChartCard; hide toggles stay independent. Static strings pin the inventory scan. */
+const MIX_CARD_KEY = {
+  viewsByPlatform: "viewsByPlatform",
+  videosByPlatform: "videosByPlatform",
+} as const;
 
 export function ContentSection({
   content,
@@ -143,10 +149,10 @@ export function ContentSection({
   const showViewsDonut = !hidden.has("viewsByPlatform");
   const showVideosDonut = platformMix && !hidden.has("videosByPlatform");
   const showDist = !hidden.has("viewDistribution");
+  const showMixCard = showViewsDonut || showVideosDonut;
   const trioCardCount =
     Number(Boolean(leadCard)) +
-    Number(showViewsDonut) +
-    Number(showVideosDonut) +
+    Number(showMixCard) +
     Number(showDist);
   if (trioCardCount === 0 && platformMix) {
     return null;
@@ -208,61 +214,35 @@ export function ContentSection({
             Posting-cadence card to pair it with. */}
         {leadCard}
 
-        {/* (14) Views by platform donut. */}
-        {showViewsDonut && (
-        <ChartCard
-          title="Views by platform"
-          subtitle="Share of total views"
-          icon={PieIcon}
-          accent="var(--chart-views)"
-          height={280}
+        {showMixCard && (
+        <PlatformMixDonutCard
+          viewSlices={platformSlices}
+          videoSlices={videoSlices}
+          totalViews={totalPlatformViews}
+          totalVideos={totalVideosDeduped ?? 0}
+          showViews={showViewsDonut}
+          showVideos={showVideosDonut}
+          cardKey={
+            showViewsDonut
+              ? MIX_CARD_KEY.viewsByPlatform
+              : MIX_CARD_KEY.videosByPlatform
+          }
           delay={0.1}
-          cardKey="viewsByPlatform"
-        >
-          {platformSlices.length === 0 ? (
+          viewEmpty={
             <ChartEmpty
               icon={PieIcon}
               message="No views to split yet"
               hint="This splits total views by platform. It fills in once members' posts have views."
             />
-          ) : (
-            <Donut
-              slices={platformSlices}
-              centerValue={fmtCompact(totalPlatformViews)}
-              centerLabel="total views"
+          }
+          videoEmpty={
+            <ChartEmpty
+              icon={Clapperboard}
+              message="No videos to split yet"
+              hint="This counts published posts per platform. Nobody in the community has published yet."
             />
-          )}
-        </ChartCard>
-        )}
-
-        {/* (14b) Videos by platform COUNT donut — BRAND variant only. The
-            companion to the views donut: how many videos were posted to each
-            platform (de-duped). The center reads the combined de-duped total. */}
-        {showVideosDonut && (
-          <ChartCard
-            title="Videos by platform"
-            subtitle="Posts published per platform"
-            icon={Clapperboard}
-            accent="var(--chart-videos)"
-            height={280}
-            delay={0.12}
-            cardKey="videosByPlatform"
-          >
-            {videoSlices.length === 0 ? (
-              <ChartEmpty
-                icon={Clapperboard}
-                message="No videos to split yet"
-                hint="This counts published posts per platform. Nobody in the community has published yet."
-              />
-            ) : (
-              <Donut
-                slices={videoSlices}
-                centerValue={fmtCompact(totalVideosDeduped ?? 0)}
-                centerLabel="total videos"
-                valueFormatter={(n) => String(Math.round(n))}
-              />
-            )}
-          </ChartCard>
+          }
+        />
         )}
 
         {/* (15) View-distribution histogram. */}

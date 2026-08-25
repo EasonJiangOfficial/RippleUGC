@@ -24,7 +24,7 @@
  */
 import React from "react";
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, fireEvent , within } from "@testing-library/react";
 
 // recharts: stub the primitives these sections import to inert passthroughs so
 // jsdom doesn't choke on SVG layout. We only assert on card chrome + labels.
@@ -223,6 +223,12 @@ describe("CampaignsSection · community variant is UNCHANGED", () => {
 describe("ContentSection · videos-per-platform tile", () => {
   it("brand variant renders the videos-by-platform COUNT tile", () => {
     render(<ContentSection content={content()} variant="brand" />);
+    expect(
+      within(screen.getByRole("group", { name: "Platform mix" })).getByRole("button", { name: "Videos" }),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Platform mix" })).getByRole("button", { name: "Videos" }),
+    );
     expect(screen.getByText("Videos by platform")).toBeInTheDocument();
     expect(screen.getByText("Posts published per platform")).toBeInTheDocument();
   });

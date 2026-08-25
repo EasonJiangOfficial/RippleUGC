@@ -5,6 +5,8 @@
  * Fixture only. Renders the shipped EarningsCalendarView. No fetch.
  */
 import { EarningsCalendarView } from "@/components/finances/EarningsCalendar";
+import { UnifiedEarningsChart } from "@/components/finances/UnifiedEarningsChart";
+import type { UnifiedChartPoint } from "@/lib/finances/earnings-report";
 import {
   buildEarningsCalendar,
   type CalendarCampaignLine,
@@ -84,6 +86,13 @@ const MODEL = buildEarningsCalendar({
   avgPerVideo: 69,
 });
 
+const TREND: UnifiedChartPoint[] = [
+  { ts: Date.parse("2026-08-03T00:00:00Z"), week: "Aug 3", earnings: 25, bonus: 0, projected: 30 },
+  { ts: Date.parse("2026-08-10T00:00:00Z"), week: "Aug 10", earnings: 40, bonus: 50, projected: 55 },
+  { ts: Date.parse("2026-08-17T00:00:00Z"), week: "Aug 17", earnings: 180, bonus: 0, projected: 190 },
+  { ts: Date.parse("2026-08-24T00:00:00Z"), week: "Aug 24", earnings: 40, bonus: 0, projected: 70 },
+];
+
 export function FinancesEarningsCalendarHarness() {
   return (
     <div className="min-h-screen bg-[var(--background)] p-6">
@@ -97,6 +106,13 @@ export function FinancesEarningsCalendarHarness() {
           canNext={false}
           onPrev={() => undefined}
           onNext={() => undefined}
+          overTime={
+            <UnifiedEarningsChart
+              data={TREND}
+              view="current"
+              onViewChange={() => undefined}
+            />
+          }
         />
       </div>
     </div>

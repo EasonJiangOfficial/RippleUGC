@@ -5,7 +5,7 @@
  */
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup } from "@testing-library/react";
+import { render, screen, cleanup , within } from "@testing-library/react";
 
 vi.mock("recharts", () => {
   const Passthrough = ({ children }: { children?: React.ReactNode }) =>
@@ -229,7 +229,9 @@ describe("ContentSection per-card hide", () => {
       />,
     );
     expect(screen.getByText("Views by platform")).toBeTruthy();
-    expect(screen.getByText("Videos by platform")).toBeTruthy();
+    expect(
+      within(screen.getByRole("group", { name: "Platform mix" })).getByRole("button", { name: "Videos" }),
+    ).toBeTruthy();
     expect(screen.queryByText("View distribution")).toBeNull();
   });
 });

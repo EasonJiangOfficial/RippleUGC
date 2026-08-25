@@ -15,14 +15,11 @@
  *     "totals so far" cards of comparable height — Engagement even shows an
  *     Earnings tile itself, so pairing the number with its own trend line is
  *     the natural read).
- *   - `CreatorAnalyticsBands` — "Views by platform" + "Videos by platform" +
- *     "View distribution": three cards that all use the SAME shared
- *     `ChartCard` at the SAME fixed height (280), rendered as `lg:grid-cols-3`
- *     — the identical pattern the brand/community trio already proves
- *     gap-free (same component, same height, same grid). Homogeneous height
- *     within a row is what actually closes the gap; hunting for a
- *     "cleverly-matched" partner for a card of very different natural height
- *     is what kept reopening it.
+ *   - `CreatorAnalyticsBands` — platform-mix donut (Views | Videos tabs) +
+ *     "View distribution": two cards at the SAME fixed height (280),
+ *     rendered as `lg:grid-cols-2`. Homogeneous height within a row is what
+ *     actually closes the gap; hunting for a "cleverly-matched" partner for
+ *     a card of very different natural height is what kept reopening it.
  *
  * Both call the SAME endpoint (GET /api/dashboard/analytics-bands) through
  * the shared `useAnalyticsBandsData` hook below — each mount gets its OWN
@@ -83,19 +80,18 @@ import {
 import {
   ChartCard,
   ChartEmpty,
-  Donut,
   PLATFORM_LABELS,
   PLATFORM_ORDER,
   axisTick,
   chartTooltipStyle,
   chartTooltipItemStyle,
   chartTooltipLabelStyle,
-  fmtCompact,
   seqColor,
   GRID_STROKE,
 } from "@/app/community/dashboard/charts/chart-kit";
 import type { DonutSlice } from "@/app/community/dashboard/charts/chart-kit";
 import { AnalyticsDayCalendars } from "@/components/dashboard/AnalyticsDayCalendars";
+import { PlatformMixDonutCard } from "@/components/dashboard/PlatformMixDonutCard";
 import type { ContentData, TrendsData } from "@/lib/community/dashboard-types";
 // Renamed on import: `lib/dashboard/range.ts` exports its OWN `DashboardWindow`
 // ({from, to} ISO bounds) — an unrelated shape from `dashboard-types.ts`'s
@@ -308,10 +304,8 @@ export function EarningsOverTimeCard({
 }
 
 /**
- * "Views by platform" + "Videos by platform" + "View distribution" — three
- * equal-width, equal-HEIGHT cards (all the shared `ChartCard` at height=280),
- * one row on desktop (matches the brand/community trio's own proven-gap-free
- * `lg:grid-cols-3`).
+ * Platform-mix donut (Views | Videos tabs) + "View distribution" — two
+ * equal-HEIGHT cards (shared `ChartCard` at height=280), one row on desktop.
  *
  * NO Posting-cadence card here (owner correction, 2026-07-23: "posting
  * cadence and posting consistency are basically the same thing. Get rid of
@@ -356,17 +350,13 @@ export function CreatorAnalyticsBands({
         aria-busy="true"
         aria-label="Loading creator analytics"
       >
-        {/* 3-up skeleton — Views/Videos-by-platform + View distribution. */}
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-          {Array.from({ length: 3 }).map((_, i) => (
-            <div key={i} className="chart-card skeleton-shimmer h-[280px]" />
-          ))}
-        </div>
+        {/* 2-up skeleton — platform mix + View distribution, then the day grid. */}
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {Array.from({ length: 2 }).map((_, i) => (
             <div key={i} className="chart-card skeleton-shimmer h-[280px]" />
           ))}
         </div>
+        <div className="chart-card skeleton-shimmer h-[280px]" />
       </div>
     );
   }
@@ -421,53 +411,27 @@ export function CreatorAnalyticsBands({
     <div className="space-y-5">
       <SectionHeading eyebrow="Content" title="Platform mix" />
 
-      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
-        <ChartCard
-          title="Views by platform"
-          subtitle="Share of total views"
-          icon={PieIcon}
-          accent="var(--chart-views)"
-          height={280}
-          delay={0.05}
-          className={refetchClassName}
-        >
-          {viewSlices.length === 0 ? (
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+        <PlatformMixDonutCard
+          viewSlices={viewSlices}
+          videoSlices={videoSlices}
+          totalViews={totalPlatformViews}
+          totalVideos={content.totalVideosDeduped ?? 0}
+          viewEmpty={
             <ChartEmpty
               icon={PieIcon}
               {...chartEmptyCopy("views", emptyInput)}
             />
-          ) : (
-            <Donut
-              slices={viewSlices}
-              centerValue={fmtCompact(totalPlatformViews)}
-              centerLabel="total views"
-            />
-          )}
-        </ChartCard>
-
-        <ChartCard
-          title="Videos by platform"
-          subtitle="Posts published per platform"
-          icon={Clapperboard}
-          accent="var(--chart-videos)"
-          height={280}
-          delay={0.1}
-          className={refetchClassName}
-        >
-          {videoSlices.length === 0 ? (
+          }
+          videoEmpty={
             <ChartEmpty
               icon={Clapperboard}
               {...chartEmptyCopy("posts", emptyInput)}
             />
-          ) : (
-            <Donut
-              slices={videoSlices}
-              centerValue={fmtCompact(content.totalVideosDeduped ?? 0)}
-              centerLabel="total videos"
-              valueFormatter={(n) => String(Math.round(n))}
-            />
-          )}
-        </ChartCard>
+          }
+          delay={0.05}
+          className={refetchClassName}
+        />
 
         <ChartCard
           title="View distribution"

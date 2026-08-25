@@ -391,6 +391,7 @@ describe("member-blocks — dashboard card inventory", () => {
     "app/community-view/[communityId]/charts/MemberTrendsSection.tsx",
     "app/community/dashboard/charts/TrendsSection.tsx",
     "app/community/dashboard/charts/ContentSection.tsx",
+    "components/dashboard/PlatformMixDonutCard.tsx",
     "app/community/dashboard/charts/CreatorsSection.tsx",
     "app/brand/dashboard/CreatorShareCard.tsx",
     "app/brand/dashboard/BrandTopVideosSection.tsx",
