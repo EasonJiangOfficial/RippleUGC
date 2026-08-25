@@ -45,6 +45,7 @@ const { prismaMock } = vi.hoisted(() => ({
     trendingFormatExampleVideo: { findMany: vi.fn() },
     publicCreator: { findMany: vi.fn() },
     trendingFormat: { findMany: vi.fn() },
+    campaign: { findMany: vi.fn() },
     $queryRaw: vi.fn(),
   },
 }));
@@ -72,6 +73,7 @@ import {
   FORMAT_SEMANTIC_SIMILARITY_FLOOR,
   type AskFormatCitation,
 } from "@/lib/inspiration/ask";
+import { askRungLabel } from "@/lib/inspiration/ask-fallback";
 import {
   campaignNameTokens,
   describeAskScope,
@@ -128,6 +130,9 @@ beforeEach(() => {
   prismaMock.trendingFormatExampleVideo.findMany.mockResolvedValue([]);
   prismaMock.publicCreator.findMany.mockResolvedValue([]);
   prismaMock.trendingFormat.findMany.mockResolvedValue([]);
+  // Default: no campaign carries its own niche, so the creator-union fallback
+  // is what runs — the pre-existing behaviour every other test here assumes.
+  prismaMock.campaign.findMany.mockResolvedValue([]);
   prismaMock.$queryRaw.mockResolvedValue([]);
   // Semantic layer off by default — individual tests opt in.
   hasOpenAIKeyMock.mockReturnValue(false);
@@ -334,6 +339,41 @@ describe("campaign-scoped format retrieval derives niches from attached creators
       popularNicheId: { not: null },
     });
     expect(args.distinct).toEqual(["popularNicheId"]);
+  });
+
+  it("prefers the campaign's OWN nicheId and ignores a mistagged creator", async () => {
+    // Production 2026-08-24, Phrasly (cmr5dy6bd0001ky04iz1u5wn2): 15 attached
+    // creators, 13 Study, plus @alexstudymode (Ai tool) and @kamil.learns
+    // (Gambling). The union made the confirm card read "Gambling, Study, Ai
+    // tool niche" for a deal whose own niche is, and always was, Study.
+    prismaMock.campaign.findMany.mockResolvedValue([
+      { nicheId: "niche_study", niche: { name: "Study" } },
+    ]);
+    prismaMock.publicCreator.findMany.mockResolvedValue([
+      { popularNicheId: "niche_study", popularNiche: { name: "Study" } },
+      { popularNicheId: "niche_ai", popularNiche: { name: "Ai tool" } },
+      { popularNicheId: "niche_gambling", popularNiche: { name: "Gambling" } },
+    ]);
+    const scope = await deriveCampaignNicheScope(["camp_phrasly_master"]);
+    expect(scope.nicheIds).toEqual(["niche_study"]);
+    expect(scope.nicheNames).toEqual(["Study"]);
+    // The label the owner complained about names ONE niche now.
+    expect(askRungLabel("niche", null, { nicheNames: scope.nicheNames })).toBe(
+      "Study niche · any time",
+    );
+    // The creator union is not even queried when the column answers.
+    expect(prismaMock.publicCreator.findMany).not.toHaveBeenCalled();
+  });
+
+  it("still falls back to the creator union when the campaign has no niche", async () => {
+    prismaMock.campaign.findMany.mockResolvedValue([]);
+    prismaMock.publicCreator.findMany.mockResolvedValue([
+      { popularNicheId: "niche_study", popularNiche: { name: "Study" } },
+      { popularNicheId: "niche_fitness", popularNiche: { name: "Fitness" } },
+    ]);
+    const scope = await deriveCampaignNicheScope(["camp_no_niche"]);
+    expect(scope.nicheIds).toEqual(["niche_study", "niche_fitness"]);
+    expect(scope.nicheNames).toEqual(["Study", "Fitness"]);
   });
 
   it("scopes the format query to the derived niches", async () => {
