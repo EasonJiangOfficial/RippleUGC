@@ -140,6 +140,28 @@ describe("the press", () => {
     expect(screen.getByRole("status").textContent).toContain("Removed 2 rows");
   });
 
+  it("tells the open planner to drop the rows without a page reload", async () => {
+    const spy = vi.fn();
+    window.addEventListener("ripple:planner-refresh", spy);
+    await renderCard();
+    fetchMock.mockResolvedValue(json(200, { success: true }));
+    await userEvent.click(screen.getByRole("button", { name: /Remove 2/ }));
+    await screen.findByRole("status");
+    expect(spy).toHaveBeenCalled();
+    window.removeEventListener("ripple:planner-refresh", spy);
+  });
+
+  it("does not tell the planner to refresh when every row failed", async () => {
+    const spy = vi.fn();
+    window.addEventListener("ripple:planner-refresh", spy);
+    await renderCard();
+    fetchMock.mockResolvedValue(json(500, { error: "boom" }));
+    await userEvent.click(screen.getByRole("button", { name: /Remove 2/ }));
+    await screen.findByRole("status");
+    expect(spy).not.toHaveBeenCalled();
+    window.removeEventListener("ripple:planner-refresh", spy);
+  });
+
   it("⛳ a 404 counts as REMOVED, not as a failure — the row is gone either way", async () => {
     await renderCard();
     fetchMock
@@ -204,6 +226,8 @@ describe("the press", () => {
 
 describe("the detach", () => {
   it("⛳ PATCHes the reference video to null and NEVER deletes the row", async () => {
+    const spy = vi.fn();
+    window.addEventListener("ripple:planner-refresh", spy);
     await renderCard({
       ...PROPOSAL,
       items: [{ ...PROPOSAL.items[1], action: "detach" as const }],
@@ -222,6 +246,8 @@ describe("the detach", () => {
     expect(screen.getByRole("status").textContent).toContain(
       "Took the reference video off 1 row",
     );
+    expect(spy).toHaveBeenCalled();
+    window.removeEventListener("ripple:planner-refresh", spy);
   });
 });
 
