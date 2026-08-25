@@ -105,10 +105,11 @@ describe("ProfileEditor", () => {
       "Beauty UGC",
     );
     expect(screen.getByText(/Live preview/)).toBeTruthy();
-    expect(screen.getByText("Total views")).toBeTruthy();
-    expect(screen.getByText("UGC Deal views")).toBeTruthy();
-    expect(screen.getByText("Followers")).toBeTruthy();
-    expect(screen.getByText("Engagement")).toBeTruthy();
+    expect(screen.getAllByText("Total views").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("UGC Deal views").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Followers").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Engagement").length).toBeGreaterThan(0);
+    expect(screen.getByText("What brands see")).toBeTruthy();
     await waitFor(() =>
       expect(screen.getByRole("link", { name: "View Portfolio" })).toBeTruthy(),
     );
@@ -127,7 +128,9 @@ describe("ProfileEditor", () => {
     );
     expect(screen.queryByText(/View your public portfolio/)).toBeNull();
     expect(screen.getByText("Hide me from the marketplace")).toBeTruthy();
-    expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("false");
+    expect(
+      screen.getByRole("switch", { name: /Hide me from the marketplace/ }).getAttribute("aria-checked"),
+    ).toBe("false");
     expect(screen.getByTestId("portfolio-settings-columns").className).toMatch(
       /(^|\s|:)lg:columns-2(\s|$)/,
     );
@@ -200,7 +203,9 @@ describe("ProfileEditor", () => {
     );
     render(<ProfileEditor />);
     await waitFor(() =>
-      expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("true"),
+      expect(
+        screen.getByRole("switch", { name: /Hide me from the marketplace/ }).getAttribute("aria-checked"),
+      ).toBe("true"),
     );
     expect(screen.getByText(/You're hidden/)).toBeTruthy();
     expect(screen.queryByText(/View your public portfolio/)).toBeNull();
@@ -234,6 +239,7 @@ describe("ProfileEditor", () => {
     expect(body.publicEmail).toBe("work@jane.example");
     expect(body.displayName).toBe("Jane Doe");
     expect(body.hidden).toBe(false);
+    expect(body.display.stats.totalViews).toBe(true);
     expect(body.curation).toEqual({ featuredPostIds: ["p1"], featuredAccountIds: [], featuredBrandIds: [] });
     await waitFor(() => expect(screen.getByText("Portfolio saved.")).toBeTruthy());
   });
@@ -246,7 +252,7 @@ describe("ProfileEditor", () => {
       expect((screen.getByPlaceholderText("Your name") as HTMLInputElement).value).toBe("Jane Doe"),
     );
     // Flip the hide toggle, then save.
-    fireEvent.click(screen.getByRole("switch"));
+    fireEvent.click(screen.getByRole("switch", { name: /Hide me from the marketplace/ }));
     fireEvent.click(screen.getByRole("button", { name: /Save portfolio/ }));
 
     await waitFor(() => {

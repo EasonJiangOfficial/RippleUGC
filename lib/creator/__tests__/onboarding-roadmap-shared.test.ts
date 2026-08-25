@@ -307,7 +307,21 @@ describe("isNavUnlocked", () => {
     expect(isNavUnlocked(href, late)).toBe(true);
   });
 
-  it.each(["/dashboard/portfolio", "/referrals", "/dashboard"] as const)("locks %s until plan (not publish)", (href) => {
+  it.each(["/dashboard/portfolio"] as const)("locks %s until a UGC Deal (not plan)", (href) => {
+    expect(isNavUnlocked(href, early)).toBe(false);
+    const hasDeal = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: false,
+      accountCount: 0,
+      plannedPostCount: 0,
+      publishedPostCount: 0,
+      requiresDrive: true,
+    }).steps;
+    expect(isNavUnlocked(href, hasDeal)).toBe(true);
+  });
+
+  it.each(["/referrals", "/dashboard"] as const)("locks %s until plan (not publish)", (href) => {
     const mid = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
@@ -366,7 +380,7 @@ describe("navLockReason", () => {
     ["/inspiration", "Open your planner"],
     ["/tools", "Open your planner"],
     ["/video-feedback", "Open your planner"],
-    ["/dashboard/portfolio", "Open your planner"],
+    ["/dashboard/portfolio", "Set up your UGC deal"],
     ["/referrals", "Open your planner"],
     ["/dashboard", "Open your planner"],
   ] as const)("%s → \"Locked — %s to unlock\" while incomplete", (href, stepTitle) => {
@@ -498,7 +512,7 @@ describe("first-post-gated tabs unlock at plan, not publish (owner directive 202
   // "/dashboard" (Analytics) joined this set later (owner directive: grey
   // out + lock Analytics in the sidebar in lockstep with the full-dashboard
   // roadmap gate — the exact condition that already locks Referrals here).
-  const PLAN_GATED_ROUTES = ["/tools", "/dashboard/portfolio", "/referrals", "/video-feedback", "/dashboard"] as const;
+  const PLAN_GATED_ROUTES = ["/tools", "/referrals", "/video-feedback", "/dashboard"] as const;
 
   it("planned-but-not-published creator: all four plan-gated routes are unlocked", () => {
     const steps = buildCreatorOnboardingRoadmap({

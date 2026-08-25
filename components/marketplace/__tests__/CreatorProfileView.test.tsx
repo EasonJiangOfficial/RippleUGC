@@ -143,6 +143,7 @@ describe("CreatorProfileView", () => {
 
   it("renders compact stat numerals", () => {
     render(<CreatorProfileView profile={makeProfile()} />);
+    expect(screen.getByTestId("portfolio-stats-strip")).toBeTruthy();
     expect(screen.getByText("Total views")).toBeTruthy();
     expect(screen.getByText("UGC Deal views")).toBeTruthy();
     expect(screen.getByText("Videos")).toBeTruthy();
@@ -151,6 +152,28 @@ describe("CreatorProfileView", () => {
     // fmtCompact(12.4M) -> "12.4M"; assert a compacted form is present.
     expect(screen.getByText(/12\.4M/)).toBeTruthy();
     expect(screen.getByText("4.2%")).toBeTruthy();
+  });
+
+  it("hides a hero stat when its display toggle is off", () => {
+    render(
+      <CreatorProfileView
+        profile={makeProfile({
+          display: {
+            ...DEFAULT_PORTFOLIO_DISPLAY,
+            stats: { ...DEFAULT_PORTFOLIO_DISPLAY.stats, followers: false },
+          },
+        })}
+      />,
+    );
+    expect(screen.getByText("Total views")).toBeTruthy();
+    expect(screen.queryByText("Followers")).toBeNull();
+  });
+
+  it("renders a dashboard range control instead of a static Last 30 days label", () => {
+    render(<CreatorProfileView profile={makeProfile()} />);
+    expect(screen.getByRole("group", { name: "Analytics range" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "1d" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "All time" })).toBeTruthy();
   });
 
   it("renders the analytics empty state when the views series has no data", () => {

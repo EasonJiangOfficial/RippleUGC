@@ -29,7 +29,14 @@ function seedCounts(counts: {
 }) {
   mocks.prisma.campaign.count.mockResolvedValue(counts.campaigns ?? 0);
   mocks.prisma.driveWatchFolder.count.mockResolvedValue(counts.driveFolders ?? 0);
-  mocks.prisma.connectedAccount.count.mockResolvedValue(counts.accounts ?? 0);
+  mocks.prisma.connectedAccount.count.mockImplementation(
+    (arg: { where?: { campaignId?: unknown } }) => {
+      if (arg?.where && "campaignId" in (arg.where ?? {})) {
+        return Promise.resolve(counts.joined ?? 0);
+      }
+      return Promise.resolve(counts.accounts ?? 0);
+    },
+  );
   mocks.prisma.scheduledPost.count.mockReset();
   mocks.prisma.scheduledPost.count
     .mockResolvedValueOnce(counts.plannedPosts ?? 0)

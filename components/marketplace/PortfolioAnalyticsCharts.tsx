@@ -5,7 +5,21 @@
  * Same non-pay charts as the creator analytics page.
  * Owner: more than the single views-over-time card. No money fields.
  */
+import { useMemo, useState } from "react";
 import { BarChart3, Clapperboard, LineChart, PieChart as PieIcon } from "lucide-react";
+import {
+  CustomRangePicker,
+  SegmentedTabs,
+} from "@/components/dashboard/RangeControls";
+import {
+  DASHBOARD_RANGE_TABS,
+  type DashboardRangeKey,
+} from "@/lib/dashboard/range";
+import { buildPublicAnalyticsForRange } from "@/lib/marketplace/public-analytics";
+import {
+  normalizePortfolioDisplay,
+  type PortfolioDisplay,
+} from "@/lib/marketplace/profile-display";
 import {
   Area,
   AreaChart,
@@ -59,8 +73,23 @@ function platformSlices(rows: readonly PublicPlatformSlice[]): DonutSlice[] {
     }));
 }
 
+function rangeSubtitle(
+  range: DashboardRangeKey,
+  customStart: string,
+  customEnd: string,
+): string {
+  if (range === "1d") return "Last 24 hours";
+  if (range === "1w") return "Last 7 days";
+  if (range === "2w") return "Last 14 days";
+  if (range === "1m") return "Last 30 days";
+  if (range === "all") return "All time";
+  if (customStart && customEnd) return `${customStart} to ${customEnd}`;
+  return "Custom range";
+}
+
 export function PortfolioAnalyticsCharts({
   profile,
+  display,
 }: {
   profile: Pick<
     CreatorPublicProfile,
@@ -72,28 +101,73 @@ export function PortfolioAnalyticsCharts({
     | "engagementSeries"
     | "totalLikes"
     | "totalComments"
+    | "analyticsPosts"
   >;
+  display?: PortfolioDisplay;
 }) {
-  const views: readonly PublicViewsPoint[] = profile.viewsSeries;
-  const dealViews: PublicDealViews = profile.dealViews;
-  const engagement: readonly PublicEngagementPoint[] = profile.engagementSeries;
-  const buckets: readonly PublicViewBucket[] = profile.viewDistribution;
+  const [range, setRange] = useState<DashboardRangeKey>("1m");
+  const [customStart, setCustomStart] = useState("");
+  const [customEnd, setCustomEnd] = useState("");
+  const flags = normalizePortfolioDisplay(display).charts;
+  const computed = useMemo(() => {
+    const posts = profile.analyticsPosts ?? [];
+    if (posts.length === 0) {
+      return {
+        viewsSeries: profile.viewsSeries,
+        charts: {
+          platformViews: profile.platformViews,
+          platformVideos: profile.platformVideos,
+          viewDistribution: profile.viewDistribution,
+          dealViews: profile.dealViews,
+          engagementSeries: profile.engagementSeries,
+          totalLikes: profile.totalLikes,
+          totalComments: profile.totalComments,
+        },
+      };
+    }
+    return buildPublicAnalyticsForRange(posts, range, { customStart, customEnd });
+  }, [profile, range, customStart, customEnd]);
+
+  const views: readonly PublicViewsPoint[] = computed.viewsSeries;
+  const dealViews: PublicDealViews = computed.charts.dealViews;
+  const engagement: readonly PublicEngagementPoint[] = computed.charts.engagementSeries;
+  const buckets: readonly PublicViewBucket[] = computed.charts.viewDistribution;
   const hasViews = viewsSeriesHasData(views);
   const hasEngagement = engagementSeriesHasData(engagement);
   const hasDeals = dealViewsHasData(dealViews);
-  const viewSlices = platformSlices(profile.platformViews);
-  const videoSlices = platformSlices(profile.platformVideos);
+  const viewSlices = platformSlices(computed.charts.platformViews);
+  const videoSlices = platformSlices(computed.charts.platformVideos);
   const histData = buckets.map((b, i) => ({ ...b, i }));
   const histEmpty = !viewDistributionHasData(buckets);
-  const totalPlatformViews = profile.platformViews.reduce((s, p) => s + p.value, 0);
-  const totalVideos = profile.platformVideos.reduce((s, p) => s + p.value, 0);
+  const totalPlatformViews = computed.charts.platformViews.reduce((s, p) => s + p.value, 0);
+  const totalVideos = computed.charts.platformVideos.reduce((s, p) => s + p.value, 0);
+  const subtitle = rangeSubtitle(range, customStart, customEnd);
+  const anyChart = Object.values(flags).some(Boolean);
+  if (!anyChart) return null;
 
   return (
     <div className="space-y-4" data-testid="portfolio-analytics">
+      <div className="flex flex-wrap items-center gap-3">
+        <SegmentedTabs
+          options={DASHBOARD_RANGE_TABS}
+          value={range}
+          onChange={setRange}
+          ariaLabel="Analytics range"
+        />
+        {range === "custom" ? (
+          <CustomRangePicker
+            start={customStart}
+            end={customEnd}
+            onStart={setCustomStart}
+            onEnd={setCustomEnd}
+          />
+        ) : null}
+      </div>
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {flags.viewsOverTime ? (
         <ChartCard
           title="Views over time"
-          subtitle="Last 30 days"
+          subtitle={subtitle}
           icon={BarChart3}
           height={hasViews ? 220 : "auto"}
         >
@@ -128,10 +202,12 @@ export function PortfolioAnalyticsCharts({
             <ChartEmpty message="Views show here once posts sync." />
           )}
         </ChartCard>
+        ) : null}
 
+        {flags.engagement ? (
         <ChartCard
           title="Engagement"
-          subtitle={`${fmtCompact(profile.totalLikes)} likes · ${fmtCompact(profile.totalComments)} comments`}
+          subtitle={`${fmtCompact(computed.charts.totalLikes)} likes · ${fmtCompact(computed.charts.totalComments)} comments`}
           icon={LineChart}
           height={hasEngagement ? 220 : "auto"}
         >
@@ -168,11 +244,13 @@ export function PortfolioAnalyticsCharts({
             <ChartEmpty message="Engagement shows here once posts sync." />
           )}
         </ChartCard>
+        ) : null}
       </div>
 
+      {flags.dealViews ? (
       <ChartCard
         title="Views by UGC Deal"
-        subtitle="Last 30 days"
+        subtitle={subtitle}
         icon={LineChart}
         height={hasDeals ? 220 : "auto"}
       >
@@ -214,8 +292,10 @@ export function PortfolioAnalyticsCharts({
           <ChartEmpty message="Views land here once a UGC deal of yours has published posts." />
         )}
       </ChartCard>
+      ) : null}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        {flags.platformViews ? (
         <ChartCard
           title="Views by platform"
           subtitle="Share of total views"
@@ -232,7 +312,9 @@ export function PortfolioAnalyticsCharts({
             />
           )}
         </ChartCard>
+        ) : null}
 
+        {flags.platformVideos ? (
         <ChartCard
           title="Videos by platform"
           subtitle="Posts published per platform"
@@ -250,7 +332,9 @@ export function PortfolioAnalyticsCharts({
             />
           )}
         </ChartCard>
+        ) : null}
 
+        {flags.viewDistribution ? (
         <ChartCard
           title="View distribution"
           subtitle="Posts grouped by view count"
@@ -294,6 +378,7 @@ export function PortfolioAnalyticsCharts({
             </ResponsiveContainer>
           )}
         </ChartCard>
+        ) : null}
       </div>
     </div>
   );

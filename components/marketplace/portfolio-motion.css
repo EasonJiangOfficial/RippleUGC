@@ -21,12 +21,19 @@
   }
 }
 
+.portfolio-marquee {
+  overflow: hidden;
+  padding-inline: 4px;
+}
+
 .portfolio-marquee-track {
   animation: portfolio-marquee-x 32s linear infinite;
   will-change: transform;
+  padding-block: 2px;
 }
 
-.portfolio-marquee-track:hover {
+.portfolio-marquee-track:hover,
+.portfolio-marquee-track:focus-within {
   animation-play-state: paused;
 }
 
@@ -37,10 +44,16 @@
 .portfolio-slider {
   overflow-x: auto;
   scroll-padding-inline: 4px;
+  padding-inline: 4px;
   scrollbar-width: thin;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .portfolio-marquee {
+    overflow-x: auto;
+    scroll-padding-inline: 4px;
+  }
+
   .portfolio-marquee-track {
     animation: none !important;
     will-change: auto;

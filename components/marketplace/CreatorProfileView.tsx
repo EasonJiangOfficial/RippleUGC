@@ -10,7 +10,9 @@ import { InquiryForm } from "./InquiryForm";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import { PortfolioMarquee } from "./PortfolioMarquee";
 import { PortfolioAnalyticsCharts } from "./PortfolioAnalyticsCharts";
-import { hasVisibleBio, visibleText } from "@/lib/marketplace/visible-text";
+import { PortfolioStatsStrip } from "./PortfolioStatsStrip";
+import { visibleText } from "@/lib/marketplace/visible-text";
+import { normalizePortfolioDisplay } from "@/lib/marketplace/profile-display";
 import type {
   CreatorPublicProfile,
   MarketplaceAccount,
@@ -33,19 +35,6 @@ function initials(name: string): string {
 export function formatEngagementRate(rate: number): string {
   if (!Number.isFinite(rate) || rate <= 0) return "0%";
   return `${(rate * 100).toFixed(1)}%`;
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <div className="text-2xl font-medium tabular-nums text-themed sm:text-3xl">
-        {value}
-      </div>
-      <div className="mt-0.5 text-xs font-medium uppercase tracking-[0.18em] text-themed-dim">
-        {label}
-      </div>
-    </div>
-  );
 }
 
 function SectionHeading({ children }: { children: React.ReactNode }) {
@@ -189,7 +178,6 @@ export function CreatorProfileView({
   const firstName = profile.displayName.split(" ")[0];
   const bio = visibleText(profile.bio);
   const headline = visibleText(profile.headline);
-  const showBioHole = hasVisibleBio(profile.bio);
   const hasWork =
     profile.trendingVideos.length > 0 || profile.topVideos.length > 0;
   const publicEmail = visibleText(profile.publicEmail);
@@ -197,14 +185,11 @@ export function CreatorProfileView({
   const ig = profile.topAccounts.find((a) => a.platform === "INSTAGRAM" && a.profileUrl);
   const tt = profile.topAccounts.find((a) => a.platform === "TIKTOK" && a.profileUrl);
   const niches = profile.niches.filter((n) => n.trim().length > 0);
+  const display = normalizePortfolioDisplay(profile.display);
 
   return (
     <div className="mx-auto max-w-5xl px-5 py-8 sm:py-12">
-      <header
-        className={`portfolio-hero-in grid gap-6 md:grid-cols-[minmax(0,1.4fr)_minmax(16rem,0.9fr)] ${
-          showBioHole ? "md:items-start" : "md:items-center"
-        }`}
-      >
+      <header className="portfolio-hero-in">
         <div className="min-w-0">
           <div className="flex items-start gap-4">
             <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl surface-secondary text-2xl font-medium text-themed-muted sm:h-24 sm:w-24">
@@ -255,26 +240,19 @@ export function CreatorProfileView({
             </a>
           )}
         </div>
-
-        <div className="rounded-xl border border-themed bg-[var(--surface)] p-5 sm:p-6">
-          <div className="grid grid-cols-2 gap-x-6 gap-y-4">
-            <Stat label="Total views" value={fmtCompact(profile.totalViews)} />
-            <Stat
-              label="UGC Deal views"
-              value={fmtCompact(profile.campaignViews)}
-            />
-            <Stat label="Videos" value={fmtCompact(profile.videoCount)} />
-            <Stat label="Followers" value={fmtCompact(profile.followers)} />
-            <Stat
-              label="Engagement"
-              value={formatEngagementRate(profile.engagementRate)}
-            />
-          </div>
-        </div>
       </header>
 
+      <PortfolioStatsStrip
+        totalViews={profile.totalViews}
+        campaignViews={profile.campaignViews}
+        videoCount={profile.videoCount}
+        followers={profile.followers}
+        engagementRate={profile.engagementRate}
+        display={display}
+      />
+
       <section className="mt-16">
-        <PortfolioAnalyticsCharts profile={profile} />
+        <PortfolioAnalyticsCharts profile={profile} display={display} />
       </section>
 
       {niches.length > 0 && (
