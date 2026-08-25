@@ -54,4 +54,17 @@ describe("ReadOnlyPostDetail close when the post is gone", () => {
     expect(screen.queryByTestId("slideout")).toBeNull();
     expect(onClose).toHaveBeenCalled();
   });
+
+  it("shows a revision note when the editor jobs payload carries one", () => {
+    render(
+      <ReadOnlyPostDetail
+        post={{ ...post, latestRevisionNote: "Recut the hook" }}
+        open
+        onClose={() => undefined}
+      />,
+    );
+    expect(screen.getByTestId("viewer-revision-note").textContent).toContain(
+      "Recut the hook",
+    );
+  });
 });

@@ -25,6 +25,8 @@
  *   2. The client actually calls that base rather than /api/videos.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { NextRequest } from "next/server";
 
 const mockGetToken = vi.hoisted(() => vi.fn());
@@ -248,5 +250,21 @@ describe("uploadVideoFile — the client calls the base it is given", () => {
     const calls: string[] = [];
     await uploadVideoFile(fileOf(1024), {}, fakeDeps(calls));
     expect(calls).toEqual([`${VIDEO_UPLOAD_BASE}/presign`]);
+  });
+});
+
+describe("every editor delivery uploader actually passes the editor base", () => {
+  it("PlannerViewerBoard and the jobs-slideout tray both name EDITOR_VIDEO_UPLOAD_BASE", () => {
+    const board = readFileSync(
+      resolve("components/posts/PlannerViewerBoard.tsx"),
+      "utf8",
+    );
+    const tray = readFileSync(
+      resolve("components/editor/EditorClipAssets.tsx"),
+      "utf8",
+    );
+    expect(board).toContain("EDITOR_VIDEO_UPLOAD_BASE");
+    expect(tray).toContain("EDITOR_VIDEO_UPLOAD_BASE");
+    expect(tray).toContain("endpointBase: EDITOR_VIDEO_UPLOAD_BASE");
   });
 });

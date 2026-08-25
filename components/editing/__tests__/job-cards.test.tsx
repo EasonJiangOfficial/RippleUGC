@@ -25,7 +25,10 @@ vi.mock("@/components/posts/ReadOnlyPostDetail", () => ({
   ReadOnlyPostDetail: ({ post, open }: { post: unknown; open: boolean }) =>
     open ? (
       <div data-testid="post-detail">
-        {post ? (post as { id: string }).id : "STALE"}
+        {post
+          ? ((post as { video?: { id?: string }; id: string }).video?.id ??
+            (post as { id: string }).id)
+          : "STALE"}
       </div>
     ) : null,
 }));
@@ -137,6 +140,32 @@ describe("the card opens", () => {
       />,
     );
     expect(screen.queryByTestId("post-detail")).toBeNull();
+  });
+
+  it("an open slideout follows a live row reload, not a frozen copy of the old cut", async () => {
+    const first = row({
+      detail: { ...detail, video: { id: "cut-1" } } as unknown as typeof detail,
+    });
+    const { rerender } = draw([first]);
+    await userEvent.click(screen.getByTestId("job-open-detail"));
+    expect(screen.getByTestId("post-detail").textContent).toBe("cut-1");
+    rerender(
+      <EditingJobsList
+        viewer="CREATOR"
+        rows={[
+          row({
+            state: "DELIVERED",
+            detail: {
+              ...detail,
+              video: { id: "cut-2" },
+            } as unknown as typeof detail,
+          }),
+        ]}
+        emptyTitle="Empty"
+        emptyBody="Nothing here"
+      />,
+    );
+    expect(screen.getByTestId("post-detail").textContent).toBe("cut-2");
   });
 });
 
