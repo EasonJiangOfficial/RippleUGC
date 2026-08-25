@@ -243,13 +243,18 @@ describe("creator ↔ editor round trip", () => {
     expect(resolveEditingState(b)).toBe("AWAITING_EDITOR");
   });
 
-  it("the editor upload mount is not the creator multipart that 403s", () => {
+  it("the editor upload mount is not the creator multipart path", () => {
     expect(EDITOR_VIDEO_UPLOAD_BASE).toBe("/api/editor/videos");
     expect(VIDEO_UPLOAD_BASE).toBe("/api/videos");
-    expect(
-      CREATOR_SELF_SCOPED_API_ROUTES.some((r) =>
-        r.startsWith("/api/videos/multipart"),
-      ),
-    ).toBe(false);
+    expect(EDITOR_VIDEO_UPLOAD_BASE).not.toBe(VIDEO_UPLOAD_BASE);
+    // Dual-account staff uploading as a creator use the creator multipart
+    // allowlist; editors delivering a cut stay on /api/editor/videos.
+    expect(CREATOR_SELF_SCOPED_API_ROUTES).toEqual(
+      expect.arrayContaining([
+        "/api/videos/multipart/create",
+        "/api/videos/multipart/complete",
+        "/api/videos/multipart/abort",
+      ]),
+    );
   });
 });
