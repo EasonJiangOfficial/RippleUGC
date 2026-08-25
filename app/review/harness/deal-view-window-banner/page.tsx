@@ -15,7 +15,9 @@ import { DealViewWindowBanner } from "@/components/campaigns/DealViewWindowBanne
 function Inner() {
   if (process.env.NODE_ENV === "production") notFound();
 
-  const shown = useSearchParams().get("state") !== "hidden";
+  const params = useSearchParams();
+  const shown = params.get("state") !== "hidden";
+  const dealId = params.get("dealId") ?? "harness-deal";
 
   return (
     <div className="min-h-[100dvh] bg-[var(--background)] px-6 py-8 text-themed">
@@ -25,7 +27,7 @@ function Inner() {
           <h1 className="text-2xl font-bold text-themed">Phrasly</h1>
         </div>
 
-        <DealViewWindowBanner visible={shown} />
+        <DealViewWindowBanner visible={shown} dealId={dealId} />
 
         <div className="grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {[
