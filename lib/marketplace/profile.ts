@@ -35,19 +35,22 @@ import { getPublicUrl } from "@/lib/storage";
 import { revalidatePath } from "next/cache";
 import { getOrCreateMarketplaceSlug } from "./slug";
 import { visibleText } from "./visible-text";
-import { buildPublicViewsSeries } from "./views-series";
 import {
-  buildPublicPortfolioCharts,
+  buildPublicAnalyticsForRange,
   type PublicAnalyticsPost,
   type PublicPortfolioCharts,
 } from "./public-analytics";
 import {
   hasSavedMarketplaceOverlay,
   normalizePortfolioDisplay,
+  openDealToBrand,
   parseMarketplaceOverlay,
   resolveShowcaseDeals,
+  type OpenUgcDeal,
+  type OverlayShowcaseBrand,
   type PortfolioDisplay,
 } from "./profile-display";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { listNiches } from "@/lib/inspiration/niches";
 import type {
   CreatorProfileEditorData,
@@ -219,6 +222,7 @@ function loadStatsRows(creatorId: string): Promise<StatsRow[]> {
       unifiedVideoLink: { select: { unifiedVideoId: true } },
       postedAt: true,
     },
+    orderBy: [{ postedAt: "desc" }],
   }) as unknown as Promise<StatsRow[]>;
 }
 
@@ -363,6 +367,87 @@ async function loadCampaignAffiliations(creatorId: string): Promise<{
   return {
     brands: [...brandSeen.values()].sort(byName),
     communities: [...communitySeen.values()].sort(byName),
+  };
+}
+
+/**
+ * Open UGC Deal catalog lookup. Unknown keys are dropped. Name/logo come
+ * from the joinable master, never from the client body.
+ */
+async function verifiedShowcaseBrands(
+  submitted: readonly OverlayShowcaseBrand[],
+): Promise<Map<string, OverlayShowcaseBrand>> {
+  const out = new Map<string, OverlayShowcaseBrand>();
+  if (submitted.length === 0) return out;
+  const openIds: string[] = [];
+  const brandIds: string[] = [];
+  for (const b of submitted) {
+    if (b.key.startsWith("open:")) {
+      const id = b.key.slice("open:".length);
+      if (id) openIds.push(id);
+    } else {
+      brandIds.push(b.key);
+    }
+  }
+  const or: Array<{ id?: { in: string[] }; brandId?: { in: string[] } }> = [];
+  if (openIds.length > 0) or.push({ id: { in: openIds } });
+  if (brandIds.length > 0) or.push({ brandId: { in: brandIds } });
+  if (or.length === 0) return out;
+
+  const rows = await prisma.campaign.findMany({
+    where: {
+      archivedAt: null,
+      isJoinable: true,
+      OR: or,
+    },
+    select: {
+      id: true,
+      name: true,
+      logo: true,
+      brandId: true,
+      isMaster: true,
+      userId: true,
+      brand: {
+        select: {
+          brandName: true,
+          brandLogo: true,
+          orgType: true,
+        },
+      },
+    },
+  });
+
+  for (const row of rows) {
+    const brandedMaster =
+      row.isMaster || (row.brandId !== null && row.userId === row.brandId);
+    if (!brandedMaster) continue;
+    if (row.brand?.orgType === COMMUNITY_ORG_TYPE) continue;
+    const deal: OpenUgcDeal = {
+      id: row.id,
+      name: row.name,
+      color: "#3b82f6",
+      logoUrl:
+        resolveBrandLogoUrl(row.logo) ??
+        resolveBrandLogoUrl(row.brand?.brandLogo ?? null),
+      brandLabel: row.brand?.brandName ?? "Ripple UGC Deal",
+      niche: null,
+      brandId: row.brandId,
+    };
+    const brand = openDealToBrand(deal);
+    out.set(brand.key, { ...brand, websiteUrl: null });
+  }
+  return out;
+}
+
+async function overlayWithVerifiedShowcase(
+  overlay: ReturnType<typeof parseMarketplaceOverlay>,
+): Promise<ReturnType<typeof parseMarketplaceOverlay>> {
+  const verified = await verifiedShowcaseBrands(overlay.showcaseBrands);
+  return {
+    ...overlay,
+    showcaseBrands: overlay.showcaseBrands
+      .map((b) => verified.get(b.key))
+      .filter((b): b is OverlayShowcaseBrand => Boolean(b)),
   };
 }
 
@@ -581,6 +666,17 @@ async function buildLiveProfileData(
     .slice(0, TRENDING_VIDEOS)
     .map(toVideo);
 
+  const analyticsPosts: PublicAnalyticsPost[] = statsRows.map((r) => ({
+    platform: r.platform,
+    viewCount: r.viewCount,
+    likeCount: r.likeCount,
+    commentCount: r.commentCount,
+    postedAt: r.postedAt ? r.postedAt.toISOString() : null,
+    unifiedVideoId: r.unifiedVideoLink?.unifiedVideoId ?? null,
+    dealId: r.connectedAccount?.campaignId ?? null,
+    dealName: r.connectedAccount?.campaign?.name ?? null,
+  }));
+  const allTime = buildPublicAnalyticsForRange(analyticsPosts, "all", { now });
   return {
     totalViews,
     campaignViews,
@@ -594,30 +690,9 @@ async function buildLiveProfileData(
     trendingVideos,
     campaignBrands,
     campaignCommunities,
-    analyticsPosts: statsRows.slice(0, 400).map((r) => ({
-      platform: r.platform,
-      viewCount: r.viewCount,
-      likeCount: r.likeCount,
-      commentCount: r.commentCount,
-      postedAt: r.postedAt ? r.postedAt.toISOString() : null,
-      unifiedVideoId: r.unifiedVideoLink?.unifiedVideoId ?? null,
-      dealId: r.connectedAccount?.campaignId ?? null,
-      dealName: r.connectedAccount?.campaign?.name ?? null,
-    })),
-    viewsSeries: buildPublicViewsSeries(statsRows, now),
-    charts: buildPublicPortfolioCharts(
-      statsRows.map((r) => ({
-        platform: r.platform,
-        viewCount: r.viewCount,
-        likeCount: r.likeCount,
-        commentCount: r.commentCount,
-        postedAt: r.postedAt,
-        unifiedVideoId: r.unifiedVideoLink?.unifiedVideoId ?? null,
-        dealId: r.connectedAccount?.campaignId ?? null,
-        dealName: r.connectedAccount?.campaign?.name ?? null,
-      })),
-      now,
-    ),
+    analyticsPosts,
+    viewsSeries: allTime.viewsSeries,
+    charts: allTime.charts,
   };
 }
 
@@ -980,7 +1055,9 @@ export async function getPublicCreatorProfile(
     // lazily when a legacy portfolio-slug resolution still lacks one.
     // Settings overlay is the save target. Prefer it once the creator has
     // saved, so a stale Portfolio form cannot wipe email or niches.
-    const overlay = parseMarketplaceOverlay(resolved.marketplaceProfile);
+    const overlay = await overlayWithVerifiedShowcase(
+      parseMarketplaceOverlay(resolved.marketplaceProfile),
+    );
     const saved = hasSavedMarketplaceOverlay(resolved.marketplaceProfile);
     return {
       ...profile,
@@ -1015,7 +1092,9 @@ export async function getPublicCreatorProfile(
     ...assembledDefault,
     brands: resolveShowcaseDeals(
       assembledDefault.brands,
-      parseMarketplaceOverlay(resolved.marketplaceProfile),
+      await overlayWithVerifiedShowcase(
+        parseMarketplaceOverlay(resolved.marketplaceProfile),
+      ),
     ),
   };
 }
@@ -1107,7 +1186,9 @@ export async function getCreatorProfileEditorData(
   // DEFAULT preview from live data so the Hide toggle + preview render; the
   // portfolio-only fields stay empty.
   if (!assembled) {
-    const overlay = parseMarketplaceOverlay(user?.marketplaceProfile);
+    const overlay = await overlayWithVerifiedShowcase(
+      parseMarketplaceOverlay(user?.marketplaceProfile),
+    );
     const preview = await assembleDefault(
       creatorId,
       slug ?? "",
@@ -1153,12 +1234,16 @@ export async function getCreatorProfileEditorData(
   }
 
   const { profile, pool } = await assemble(creatorId, assembled, name, image);
-  const overlay = parseMarketplaceOverlay(user?.marketplaceProfile);
+  const overlay = await overlayWithVerifiedShowcase(
+    parseMarketplaceOverlay(user?.marketplaceProfile),
+  );
+  const settings = toSettings(assembled, hidden, user?.marketplaceProfile);
+  settings.curation.showcaseBrands = overlay.showcaseBrands;
   return {
     hasPortfolio: true,
     slug: slug ?? assembled.slug,
     status: assembled.status,
-    settings: toSettings(assembled, hidden, user?.marketplaceProfile),
+    settings,
     preview: {
       ...profile,
       brands: resolveShowcaseDeals(profile.brands, overlay),
@@ -1180,6 +1265,8 @@ async function loadSuggestedNicheNames(): Promise<string[]> {
 // ─── Save ────────────────────────────────────────────────────────────────────
 
 const TAG_MAX = 10;
+/** User.creatorBio is VarChar(1000). Reject over-limit; never silent-slice. */
+export const CREATOR_BIO_MAX = 1000;
 
 /** Input contract for PUT /api/portfolio/profile. */
 export const savePortfolioProfileSchema = z.object({
@@ -1191,7 +1278,7 @@ export const savePortfolioProfileSchema = z.object({
   tags: z.array(z.string().trim().min(1).max(48)).max(TAG_MAX).default([]),
   headline: z.string().trim().max(160).nullable().default(null),
   displayName: z.string().trim().min(1, "Name is required").max(80),
-  bio: z.string().trim().max(1200).nullable().default(null),
+  bio: z.string().trim().max(CREATOR_BIO_MAX).nullable().default(null),
   tagline: z.string().trim().max(160).nullable().default(null),
   niches: z.array(z.string().trim().min(1).max(48)).max(8).default([]),
   publicEmail: z.preprocess(
@@ -1285,6 +1372,15 @@ export async function savePortfolioProfile(
   if (row && !assembled)
     return { ok: false, status: 409, error: "Portfolio data is invalid." };
 
+  const catalog = await verifiedShowcaseBrands(input.curation.showcaseBrands);
+  const submittedKeys = [
+    ...new Set(input.curation.showcaseBrands.map((b) => b.key)),
+  ];
+  if (submittedKeys.some((key) => !catalog.has(key))) {
+    return { ok: false, status: 400, error: "Unknown UGC Deal." };
+  }
+  const showcaseBrands = submittedKeys.map((key) => catalog.get(key)!);
+
   // Always persist visibility, name, headline, bio, and the marketplace
   // overlay (niches / publicEmail / display). Those fields must save even
   // when the creator has no Portfolio row — otherwise Connect with me
@@ -1295,7 +1391,7 @@ export async function savePortfolioProfile(
     display: normalizePortfolioDisplay(input.display),
     featuredBrandIds: input.curation.featuredBrandIds,
     hiddenBrandIds: input.curation.hiddenBrandIds,
-    showcaseBrands: input.curation.showcaseBrands,
+    showcaseBrands,
   };
   await prisma.user.update({
     where: { id: creatorId },
@@ -1303,7 +1399,7 @@ export async function savePortfolioProfile(
       marketplaceHidden: input.hidden,
       name: input.displayName,
       creatorHeadline: input.headline,
-      creatorBio: input.bio ? input.bio.slice(0, 1000) : input.bio,
+      creatorBio: input.bio,
       marketplaceProfile: marketplaceProfile as object,
     },
   });
@@ -1363,13 +1459,16 @@ export async function savePortfolioProfile(
     ...data.settings.curation,
     featuredBrandIds: input.curation.featuredBrandIds,
     hiddenBrandIds: input.curation.hiddenBrandIds,
-    showcaseBrands: input.curation.showcaseBrands,
+    showcaseBrands,
   };
   if (data.preview) {
     data.preview.niches = input.niches;
     data.preview.publicEmail = input.publicEmail ?? null;
     data.preview.display = display;
-    data.preview.brands = resolveShowcaseDeals(data.pool.brands, input.curation);
+    data.preview.brands = resolveShowcaseDeals(data.pool.brands, {
+      ...input.curation,
+      showcaseBrands,
+    });
   }
   if (data.slug) revalidatePath(`/portfolio/${data.slug}`);
   return { ok: true, data };

@@ -70,6 +70,7 @@ import {
   getCreatorProfileEditorData,
   savePortfolioProfile,
   savePortfolioProfileSchema,
+  CREATOR_BIO_MAX,
 } from "@/lib/marketplace/profile";
 import type { PortfolioFormValues } from "@/lib/portfolio/schema";
 
@@ -184,6 +185,7 @@ function statsRow(over: Partial<{
   commentCount: number;
   connectedAccount: { campaignId: string | null } | null;
   unifiedVideoLink: { unifiedVideoId: string } | null;
+  postedAt: Date;
 }> = {}) {
   return {
     platform: "INSTAGRAM",
@@ -241,6 +243,8 @@ function wireReads(opts: {
     masterCampaignId?: string | null;
     brand?: ReturnType<typeof brand> | null;
   }[];
+  /** Open joinable catalog rows for showcase verification. */
+  joinableCatalog?: Record<string, unknown>[];
 }) {
   mockPrisma.connectedAccount.findMany.mockImplementation((arg: any) => {
     // loadCampaignBrands selects `campaign`; loadAccounts selects followersCount.
@@ -254,15 +258,20 @@ function wireReads(opts: {
   mockPrisma.brandMembership.findMany.mockResolvedValue(
     (opts.membershipBrands ?? []).map((b) => ({ brand: b })),
   );
-  mockPrisma.campaign.findMany.mockResolvedValue(
-    (opts.createdDeals ?? []).map((d) => ({
-      id: d.id,
-      name: d.name,
-      logo: d.logo ?? null,
-      masterCampaignId: d.masterCampaignId ?? null,
-      brand: d.brand ?? null,
-    })),
-  );
+  mockPrisma.campaign.findMany.mockImplementation((arg: { where?: { isJoinable?: boolean } }) => {
+    if (arg?.where?.isJoinable) {
+      return Promise.resolve(opts.joinableCatalog ?? []);
+    }
+    return Promise.resolve(
+      (opts.createdDeals ?? []).map((d) => ({
+        id: d.id,
+        name: d.name,
+        logo: d.logo ?? null,
+        masterCampaignId: d.masterCampaignId ?? null,
+        brand: d.brand ?? null,
+      })),
+    );
+  });
   mockPrisma.platformPost.findMany.mockImplementation((arg: any) => {
     // The byId fetch is the only one with an `id: { in: [...] }` filter.
     if (arg?.where?.id?.in) return Promise.resolve(opts.byId ?? []);
@@ -877,6 +886,47 @@ describe("getPublicCreatorProfile · stats accuracy", () => {
     });
     const profile = await getPublicCreatorProfile("katie");
     expect(profile!.videoCount).toBe(2);
+    expect(profile!.platformVideos.reduce((s, r) => s + r.value, 0)).toBe(3);
+  });
+
+  it("keeps every stats row on analyticsPosts and all-time series (no 400 cap)", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    const stats = Array.from({ length: 450 }, (_, i) =>
+      statsRow({
+        viewCount: 2,
+        postedAt: new Date(Date.UTC(2024, 0, 1 + (i % 28), (i % 12) + 1)),
+      }),
+    );
+    wireReads({ accounts: [], stats, display: [] });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.analyticsPosts).toHaveLength(450);
+    expect(profile!.totalViews).toBe(900);
+    expect(profile!.viewsSeries.reduce((s, p) => s + p.views, 0)).toBe(900);
+    expect(
+      profile!.platformViews.reduce((s, r) => s + r.value, 0),
+    ).toBe(900);
+  });
+
+  it("drops a fake showcase brand that is not in the open UGC Deal catalog", async () => {
+    mockPrisma.user.findFirst.mockResolvedValue(
+      creatorUser({
+        marketplaceProfile: {
+          showcaseBrands: [
+            {
+              key: "fake-nike",
+              name: "Nike",
+              logoUrl: "https://evil.example/n.png",
+              websiteUrl: "https://evil.example",
+            },
+          ],
+        },
+      }),
+    );
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    wireReads({ accounts: [], stats: [], display: [], joinableCatalog: [] });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.brands.map((b) => b.key)).not.toContain("fake-nike");
+    expect(profile!.brands.map((b) => b.name)).not.toContain("Nike");
   });
 });
 
@@ -1391,7 +1441,25 @@ describe("savePortfolioProfileSchema", () => {
     ).toBe(false);
   });
 
-  it("applies defaults for omitted optional fields (incl. listed→false)", () => {
+  it("rejects a bio over the creatorBio 1000-char cap", () => {
+    expect(
+      savePortfolioProfileSchema.safeParse({
+        ...valid,
+        bio: "x".repeat(CREATOR_BIO_MAX + 1),
+      }).success,
+    ).toBe(false);
+  });
+
+  it("accepts a bio at the 1000-char cap", () => {
+    expect(
+      savePortfolioProfileSchema.safeParse({
+        ...valid,
+        bio: "x".repeat(CREATOR_BIO_MAX),
+      }).success,
+    ).toBe(true);
+  });
+
+    it("applies defaults for omitted optional fields (incl. listed→false)", () => {
     const parsed = savePortfolioProfileSchema.parse({
       hidden: true,
       displayName: "Katie",
@@ -1529,7 +1597,76 @@ describe("savePortfolioProfile · hidden opt-out (no portfolio required, no IDOR
     expect(mockPrisma.portfolio.update).not.toHaveBeenCalled();
   });
 
-  it("only ever queries the portfolio by the session creatorId", async () => {
+  it("rejects unknown showcase UGC Deal ids", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    wireReads({ accounts: [], stats: [], display: [], joinableCatalog: [] });
+    const res = await savePortfolioProfile("creator-1", {
+      ...goodInput,
+      curation: {
+        ...goodInput.curation,
+        showcaseBrands: [
+          {
+            key: "fake-nike",
+            name: "Nike",
+            logoUrl: "https://evil.example/n.png",
+            websiteUrl: "https://evil.example",
+          },
+        ],
+      },
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.status).toBe(400);
+      expect(res.error).toMatch(/UGC Deal/);
+    }
+    expect(mockPrisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("persists a catalog UGC Deal extra with catalog name, not the client name", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    wireReads({
+      accounts: [],
+      stats: [],
+      display: [],
+      joinableCatalog: [
+        {
+          id: "master-folk",
+          name: "Folk",
+          logo: null,
+          brandId: "folk-brand",
+          isMaster: true,
+          userId: "folk-brand",
+          brand: { brandName: "Folk", brandLogo: null, orgType: "BRAND" },
+        },
+      ],
+    });
+    const res = await savePortfolioProfile("creator-1", {
+      ...goodInput,
+      curation: {
+        ...goodInput.curation,
+        showcaseBrands: [
+          {
+            key: "folk-brand",
+            name: "Definitely Nike",
+            logoUrl: "https://evil.example/n.png",
+            websiteUrl: "https://evil.example",
+          },
+        ],
+      },
+    });
+    expect(res.ok).toBe(true);
+    const updateArg = mockPrisma.user.update.mock.calls[0][0];
+    expect(updateArg.data.marketplaceProfile.showcaseBrands).toEqual([
+      {
+        key: "folk-brand",
+        name: "Folk",
+        logoUrl: null,
+        websiteUrl: null,
+      },
+    ]);
+  });
+
+    it("only ever queries the portfolio by the session creatorId", async () => {
     mockPrisma.portfolio.findFirst.mockResolvedValue(null);
     wireReads({ accounts: [], stats: [], display: [], trending: [] });
     await savePortfolioProfile("creator-1", goodInput);

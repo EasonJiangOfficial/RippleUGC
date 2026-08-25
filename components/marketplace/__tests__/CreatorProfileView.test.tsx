@@ -288,7 +288,7 @@ describe("CreatorProfileView", () => {
     );
     expect(screen.getByText("Communities I'm in")).toBeTruthy();
     expect(screen.getByText("Creator Catalyst")).toBeTruthy();
-    expect(screen.getByText("UGC deals")).toBeTruthy();
+    expect(screen.getByText("UGC Deal(s)")).toBeTruthy();
   });
 
   it("hides niches when the list is empty", () => {
@@ -298,9 +298,9 @@ describe("CreatorProfileView", () => {
     expect(hero?.querySelector("[class*='md:grid-cols-2']")).toBeNull();
   });
 
-  it("hides UGC deals when the list is empty", () => {
+  it("hides UGC Deal(s) when the list is empty", () => {
     render(<CreatorProfileView profile={makeProfile({ brands: [] })} />);
-    expect(screen.queryByText("UGC deals")).toBeNull();
+    expect(screen.queryByText("UGC Deal(s)")).toBeNull();
   });
 
   it("renders the about bio", () => {

@@ -4,7 +4,7 @@
  * Callers: app/dashboard/portfolio/page.tsx, ProfileEditor.test.tsx,
  * CreatorPortfolioEditorHarness. API: GET/PUT /api/portfolio/profile.
  * Owner: two packed stacks inside SettingsColumns (Card p-4, space-y-4).
- * Left: Basics, Niches, Share link, Live preview. Right: UGC deals,
+ * Left: Basics, Niches, Share link, Live preview. Right: UGC Deal(s),
  * Visibility, What brands see. Live preview stays in the left stack so
  * the toggle column cannot open a hole under Share link.
  * Keep every field already shipped: display name, headline, bio, public
@@ -378,7 +378,7 @@ export function ProfileEditor() {
               <textarea
                 value={bio}
                 onChange={(e) => setBio(e.target.value)}
-                maxLength={1200}
+                maxLength={1000}
                 rows={4}
                 placeholder="Tell brands what you make and who you make it for."
                 className="glass-input w-full resize-y rounded-xl px-4 py-3 text-sm text-themed placeholder:text-themed-dim"
@@ -561,15 +561,15 @@ export function ProfileEditor() {
           <SettingsCardHeader
             icon={Building2}
             meaning="brand"
-            title="UGC deals"
-            description="Deals you join or create show here automatically. Uncheck to hide one from your public portfolio. Open UGC deals start unchecked until you pick them."
+            title="UGC Deal(s)"
+            description="Deals you join or create show here automatically. Uncheck to hide one from your public portfolio. Open UGC Deal(s) start unchecked until you pick them."
           />
           {pickerRows.length === 0 && openCatalog === null ? (
-            <p className="text-sm text-themed-muted">Loading open UGC deals…</p>
+            <p className="text-sm text-themed-muted">Loading open UGC Deal(s)…</p>
           ) : pickerRows.length === 0 ? (
             <p className="text-sm text-themed-muted">
-              No UGC deals on your account yet. Join or create one and it will show
-              here. You can also search open UGC deals below.
+              No UGC Deal(s) on your account yet. Join or create one and it will show
+              here. You can also search open UGC Deal(s) below.
             </p>
           ) : (
             <div className="space-y-3">
@@ -581,13 +581,13 @@ export function ProfileEditor() {
                   setBrandPage(1);
                 }}
                 placeholder="Search by UGC deal, brand, or niche"
-                aria-label="Search UGC deals"
+                aria-label="Search UGC Deal(s)"
               />
               {filteredRows.length === 0 ? (
                 <p className="text-sm text-themed-muted">
                   {catalogQuery.trim()
-                    ? `No UGC deals match "${catalogQuery.trim()}".`
-                    : "No UGC deals on your account yet."}
+                    ? `No UGC Deal(s) match "${catalogQuery.trim()}".`
+                    : "No UGC Deal(s) on your account yet."}
                 </p>
               ) : (
                 <>

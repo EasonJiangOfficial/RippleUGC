@@ -125,8 +125,10 @@ function leadPadSunday(month: string): number {
 }
 
 /**
- * Zero-seeded Sunday-start grid for `month`. Days outside the series stay
- * `value: 0` when they are empty calendar days, not unknown.
+ * Sunday-start grid for `month`. Days missing from the series (outside
+ * coverage, including future days) stay `value: null` (a dash), not a fake
+ * measured 0. Days present in the series keep their reading, including a
+ * real 0.
  */
 export function buildMonthGrid(
   series: readonly SeriesDay[],
@@ -153,7 +155,7 @@ export function buildMonthGrid(
 
   for (let d = 1; d <= days; d++) {
     const date = `${month}-${String(d).padStart(2, "0")}`;
-    const value = byDay.has(date) ? byDay.get(date)! : 0;
+    const value = byDay.has(date) ? byDay.get(date)! : null;
     cells.push({
       date,
       dayOfMonth: d,

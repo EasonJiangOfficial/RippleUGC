@@ -127,7 +127,7 @@ export interface CreatorPublicProfile {
   communities: MarketplaceBrand[];
   /** Creator-entered niches (form.niches / marketplace tags). Hidden when empty. */
   niches: string[];
-  /** Public-safe 30-day views series. No earnings. Empty-of-data when all zeros. */
+  /** Public-safe all-time views series. No earnings. Empty-of-data when all zeros. */
   viewsSeries: { date: string; views: number }[];
   /** All-time views share by platform. Same donut the creator analytics page uses. */
   platformViews: { platform: MarketplacePlatform; value: number; pct: number }[];
@@ -136,7 +136,7 @@ export interface CreatorPublicProfile {
   /** Posts grouped into the same view-count buckets as creator analytics. */
   viewDistribution: { label: string; count: number }[];
   /**
-   * Views by UGC deal over the last 30 days. Deal names only. No pay, CPM,
+   * Views by UGC Deal over all time. Deal names only. No pay, CPM,
    * or earnings fields.
    */
   dealViews: {
@@ -255,7 +255,7 @@ export interface CreatorProfileSettings {
     featuredPostIds: string[];
     featuredAccountIds: string[];
     featuredBrandIds: string[];
-    /** Live memberships the creator hid from the public UGC deals slider. */
+    /** Live memberships the creator hid from the public UGC Deal(s) slider. */
     hiddenBrandIds?: string[];
     /** Catalog extras to show on the public portfolio (not a membership join). */
     showcaseBrands?: MarketplaceBrand[];

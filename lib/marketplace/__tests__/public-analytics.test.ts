@@ -5,7 +5,9 @@ import {
   buildPublicPortfolioCharts,
   buildPublicPlatformViews,
   buildPublicViewDistribution,
+  countUniquePublicVideos,
   dealViewsHasData,
+  resolvePublicAnalytics,
 } from "@/lib/marketplace/public-analytics";
 
 const now = new Date("2026-08-24T15:00:00.000Z");
@@ -120,5 +122,74 @@ describe("buildPublicAnalyticsForRange", () => {
     expect(dayViews).toBe(100);
     expect(allViews).toBe(9_100);
     expect(dayViews).not.toBe(allViews);
+  });
+
+  it("all-time series includes posts older than 366 days and matches donut totals", () => {
+    const oldNow = new Date("2026-08-24T15:00:00.000Z");
+    const posts = [
+      {
+        platform: "INSTAGRAM" as const,
+        viewCount: 50,
+        postedAt: "2024-01-01T12:00:00.000Z",
+      },
+      {
+        platform: "INSTAGRAM" as const,
+        viewCount: 10,
+        postedAt: "2026-08-24T12:00:00.000Z",
+      },
+    ];
+    const all = buildPublicAnalyticsForRange(posts, "all", { now: oldNow });
+    const seriesViews = all.viewsSeries.reduce((s, p) => s + p.views, 0);
+    const donutViews = all.charts.platformViews.reduce((s, r) => s + r.value, 0);
+    expect(all.viewsSeries.some((p) => p.date === "2024-01-01" && p.views === 50)).toBe(true);
+    expect(seriesViews).toBe(60);
+    expect(donutViews).toBe(60);
+  });
+});
+
+describe("countUniquePublicVideos", () => {
+  it("counts a unified video on two platforms once", () => {
+    const posts = [
+      { platform: "INSTAGRAM", viewCount: 1, unifiedVideoId: "uv-1" },
+      { platform: "TIKTOK", viewCount: 1, unifiedVideoId: "uv-1" },
+    ];
+    const charts = buildPublicPortfolioCharts(posts);
+    expect(charts.platformVideos.reduce((s, r) => s + r.value, 0)).toBe(2);
+    expect(charts.uniqueVideoCount).toBe(1);
+    expect(countUniquePublicVideos(posts)).toBe(1);
+  });
+});
+
+describe("resolvePublicAnalytics", () => {
+  it("All time uses server charts when a truncated post slice is present", () => {
+    const serverViews = [{ date: "2026-08-24", views: 9999 }];
+    const slice = Array.from({ length: 400 }, () => ({
+      platform: "INSTAGRAM",
+      viewCount: 1,
+      postedAt: "2026-08-24T12:00:00.000Z",
+    }));
+    const result = resolvePublicAnalytics(
+      {
+        analyticsPosts: slice,
+        viewsSeries: serverViews,
+        platformViews: [
+          { platform: "INSTAGRAM", value: 9999, pct: 100 },
+          { platform: "TIKTOK", value: 0, pct: 0 },
+          { platform: "YOUTUBE", value: 0, pct: 0 },
+          { platform: "FACEBOOK", value: 0, pct: 0 },
+        ],
+        platformVideos: [],
+        viewDistribution: [],
+        dealViews: { deals: [], series: [] },
+        engagementSeries: [],
+        totalLikes: 0,
+        totalComments: 0,
+        videoCount: 12,
+      },
+      "all",
+    );
+    expect(result.viewsSeries).toBe(serverViews);
+    expect(result.charts.platformViews[0]?.value).toBe(9999);
+    expect(result.charts.uniqueVideoCount).toBe(12);
   });
 });

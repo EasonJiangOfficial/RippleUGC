@@ -86,6 +86,8 @@ export interface PublicPortfolioCharts {
   engagementSeries: PublicEngagementPoint[];
   totalLikes: number;
   totalComments: number;
+  /** Distinct videos (one UnifiedVideo across platforms counts once). */
+  uniqueVideoCount: number;
 }
 
 export const EMPTY_PUBLIC_CHARTS: PublicPortfolioCharts = {
@@ -96,6 +98,7 @@ export const EMPTY_PUBLIC_CHARTS: PublicPortfolioCharts = {
   engagementSeries: [],
   totalLikes: 0,
   totalComments: 0,
+  uniqueVideoCount: 0,
 };
 
 function isPlatform(value: string): value is MarketplacePlatform {
@@ -132,6 +135,20 @@ export function buildPublicPlatformViews(
     value: views[platform],
     pct: pctOf(views[platform], total),
   }));
+}
+
+/** Distinct videos: one UnifiedVideo on IG + TikTok is 1, matching profile.videoCount. */
+export function countUniquePublicVideos(
+  posts: readonly PublicAnalyticsPost[],
+): number {
+  const unified = new Set<string>();
+  let standalone = 0;
+  for (const p of posts) {
+    if (!isPlatform(p.platform)) continue;
+    if (p.unifiedVideoId) unified.add(p.unifiedVideoId);
+    else standalone += 1;
+  }
+  return unified.size + standalone;
 }
 
 export function buildPublicPlatformVideos(
@@ -263,11 +280,11 @@ export function buildPublicPortfolioCharts(
     engagementSeries: buildPublicEngagementSeries(posts, now, days),
     totalLikes,
     totalComments,
+    uniqueVideoCount: countUniquePublicVideos(posts),
   };
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const MAX_SERIES_DAYS = 366;
 
 function windowEndMs(to: string): number {
   if (/^\d{4}-\d{2}-\d{2}$/.test(to)) {
@@ -303,16 +320,16 @@ function seriesDays(
       1,
       Math.ceil((end.getTime() - start.getTime()) / DAY_MS),
     );
-    return { days: Math.min(MAX_SERIES_DAYS, span), end };
+    return { days: span, end };
   }
   let earliest = now;
   for (const p of posts) {
     const at = postedDate(p.postedAt);
     if (at && at < earliest) earliest = at;
   }
-  const days = Math.min(
-    MAX_SERIES_DAYS,
-    Math.max(1, Math.ceil((now.getTime() - earliest.getTime()) / DAY_MS) + 1),
+  const days = Math.max(
+    1,
+    Math.ceil((now.getTime() - earliest.getTime()) / DAY_MS) + 1,
   );
   return { days, end: now };
 }
@@ -347,6 +364,49 @@ export function buildPublicAnalyticsForRange(
     ),
     charts: buildPublicPortfolioCharts(filtered, end, days),
   };
+}
+
+/** Flattened all-time charts already on the public profile DTO. */
+export interface PublicAnalyticsProfileSource {
+  analyticsPosts?: readonly PublicAnalyticsPost[] | null;
+  viewsSeries: PublicViewsPoint[];
+  platformViews: PublicPlatformSlice[];
+  platformVideos: PublicPlatformSlice[];
+  viewDistribution: PublicViewBucket[];
+  dealViews: PublicDealViews;
+  engagementSeries: PublicEngagementPoint[];
+  totalLikes: number;
+  totalComments: number;
+  videoCount?: number;
+}
+
+/**
+ * All time uses the server payload (full stats). A client post slice must
+ * not recompute All time. Other ranges recompute from ordered posts.
+ */
+export function resolvePublicAnalytics(
+  profile: PublicAnalyticsProfileSource,
+  range: DashboardRangeKey,
+  opts: { customStart?: string; customEnd?: string; now?: Date } = {},
+): PublicAnalyticsRange {
+  const posts = profile.analyticsPosts ?? [];
+  if (range === "all" || posts.length === 0) {
+    return {
+      viewsSeries: profile.viewsSeries,
+      charts: {
+        platformViews: profile.platformViews,
+        platformVideos: profile.platformVideos,
+        viewDistribution: profile.viewDistribution,
+        dealViews: profile.dealViews,
+        engagementSeries: profile.engagementSeries,
+        totalLikes: profile.totalLikes,
+        totalComments: profile.totalComments,
+        uniqueVideoCount:
+          profile.videoCount ?? countUniquePublicVideos(posts),
+      },
+    };
+  }
+  return buildPublicAnalyticsForRange(posts, range, opts);
 }
 
 export function platformSliceHasData(

@@ -363,8 +363,8 @@ export function parseOpenUgcDealList(raw: unknown): OpenUgcDeal[] {
       name: o.name,
       color: typeof o.color === "string" ? o.color : "#3b82f6",
       logoUrl: typeof o.logoUrl === "string" ? o.logoUrl : null,
-      brandLabel:
-        typeof o.brandLabel === "string" ? o.brandLabel : "Ripple UGC deal",
+        brandLabel:
+        typeof o.brandLabel === "string" ? o.brandLabel : "Ripple UGC Deal",
       niche: typeof o.niche === "string" ? o.niche : null,
       brandId: typeof o.brandId === "string" ? o.brandId : null,
     });

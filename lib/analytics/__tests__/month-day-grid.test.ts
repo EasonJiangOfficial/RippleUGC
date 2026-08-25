@@ -5,6 +5,7 @@
  *  - UTC day keys, Sunday lead pad (same as MonthPostingCalendar)
  *  - a day with posts and 0 views is UNKNOWN, never a painted 0
  *  - a day with no posts is a real 0
+ *  - a day missing from the series (outside coverage, including future) is unknown, never a fake 0
  *  - a frozen video with a last positive count stays known
  */
 import { describe, it, expect } from "vitest";
@@ -77,7 +78,7 @@ describe("buildMonthGrid", () => {
     expect(today?.isToday).toBe(true);
     expect(today?.value).toBeNull();
     const empty = cells.find((c) => c.date === "2026-08-02");
-    expect(empty?.value).toBe(0);
+    expect(empty?.value).toBeNull();
   });
 });
 
