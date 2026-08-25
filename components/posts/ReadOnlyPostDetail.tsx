@@ -19,7 +19,7 @@
  * this is the sanctioned fallback for requirement B after `PlannerSlideout` was
  * assessed as too money-coupled to safely reuse in read-only mode.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { CalendarDays, FileText, Film, Clock } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
@@ -91,6 +91,11 @@ export function ReadOnlyPostDetail({
   const [rendered, setRendered] = useState<ViewerPlannerPost | null>(post);
   if (post !== null && post !== rendered) setRendered(post);
 
+  const visible = open && post !== null;
+  useEffect(() => {
+    if (open && post === null) onClose();
+  }, [open, post, onClose]);
+
   const snapshot = useMemo(
     () => (rendered ? decodeSnapshot(rendered.referenceVideoSnapshot) : null),
     [rendered],
@@ -121,7 +126,7 @@ export function ReadOnlyPostDetail({
 
   return (
     <SlideoutPanel
-      open={open && rendered !== null}
+      open={visible}
       onClose={onClose}
       title="Post details"
       width="max-w-3xl"

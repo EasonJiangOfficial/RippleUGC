@@ -26,6 +26,25 @@ describe("public portfolio analytics", () => {
     expect(JSON.stringify(slices)).not.toMatch(/earn|cpm|payout|\$/i);
   });
 
+  it("does not put a missing view reading in the 0 bucket", () => {
+    const buckets = buildPublicViewDistribution([
+      { platform: "TIKTOK", viewCount: null },
+      { platform: "TIKTOK", viewCount: 50 },
+    ]);
+    expect(buckets.find((b) => b.label === "0")?.count).toBe(0);
+    expect(buckets.find((b) => b.label === "1-100")?.count).toBe(1);
+  });
+
+  it("does not add missing view readings into platform view totals", () => {
+    const slices = buildPublicPlatformViews([
+      { platform: "INSTAGRAM", viewCount: null },
+      { platform: "INSTAGRAM", viewCount: 80 },
+      { platform: "TIKTOK", viewCount: 20 },
+    ]);
+    expect(slices.find((s) => s.platform === "INSTAGRAM")?.value).toBe(80);
+    expect(slices.find((s) => s.platform === "TIKTOK")?.value).toBe(20);
+  });
+
   it("uses the same view-count buckets as creator analytics", () => {
     const buckets = buildPublicViewDistribution([
       { platform: "TIKTOK", viewCount: 0 },

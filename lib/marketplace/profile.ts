@@ -52,6 +52,7 @@ import {
 } from "./profile-display";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { listNiches } from "@/lib/inspiration/niches";
+import { hasNoViewReading } from "@/lib/format-views";
 import type {
   CreatorProfileEditorData,
   CreatorProfileSettings,
@@ -156,6 +157,7 @@ interface StatsRow {
   viewCount: number;
   likeCount: number;
   commentCount: number;
+  viewsSyncedAt: Date | null;
   /** Campaign membership lives on ConnectedAccount, not PlatformPost. */
   connectedAccount: {
     campaignId: string | null;
@@ -182,12 +184,18 @@ function loadAccounts(creatorId: string): Promise<AccountRow[]> {
   }) as unknown as Promise<AccountRow[]>;
 }
 
-/** The owned-content scope shared by every post query (the ownership boundary
- *  that makes curated ids safe — they can only ever reorder THIS set). */
+/** Owned posts the creator actually posted. Display tiles still require a
+ *  media URL (no thumbnail otherwise). Stats include synced posts without one. */
 function ownedPostWhere(creatorId: string) {
   return {
     connectedAccount: { userId: creatorId, disconnectedAt: null },
     markedIrrelevantAt: null,
+  } as const;
+}
+
+function displayPostWhere(creatorId: string) {
+  return {
+    ...ownedPostWhere(creatorId),
     mediaUrl: { not: null },
   } as const;
 }
@@ -216,6 +224,7 @@ function loadStatsRows(creatorId: string): Promise<StatsRow[]> {
       viewCount: true,
       likeCount: true,
       commentCount: true,
+      viewsSyncedAt: true,
       connectedAccount: {
         select: { campaignId: true, campaign: { select: { name: true } } },
       },
@@ -229,7 +238,7 @@ function loadStatsRows(creatorId: string): Promise<StatsRow[]> {
 /** Top-N owned posts with full display fields (default ordering + editor pool). */
 function loadDisplayPosts(creatorId: string): Promise<PostRow[]> {
   return prisma.platformPost.findMany({
-    where: ownedPostWhere(creatorId),
+    where: displayPostWhere(creatorId),
     select: DISPLAY_POST_SELECT,
     orderBy: [{ viewCount: "desc" }, { postedAt: "desc" }, { id: "asc" }],
     take: POOL_VIDEOS,
@@ -245,7 +254,7 @@ function loadPostsByIds(
 ): Promise<PostRow[]> {
   if (ids.length === 0) return Promise.resolve([]);
   return prisma.platformPost.findMany({
-    where: { ...ownedPostWhere(creatorId), id: { in: [...ids] } },
+    where: { ...displayPostWhere(creatorId), id: { in: [...ids] } },
     select: DISPLAY_POST_SELECT,
   }) as unknown as Promise<PostRow[]>;
 }
@@ -262,7 +271,7 @@ function loadTrendingPosts(
 ): Promise<PostRow[]> {
   const since = new Date(now.getTime() - TRENDING_WINDOW_DAYS * 24 * 60 * 60 * 1000);
   return prisma.platformPost.findMany({
-    where: { ...ownedPostWhere(creatorId), postedAt: { gte: since } },
+    where: { ...displayPostWhere(creatorId), postedAt: { gte: since } },
     select: DISPLAY_POST_SELECT,
     orderBy: [{ viewCount: "desc" }, { postedAt: "desc" }, { id: "asc" }],
     take: TRENDING_VIDEOS,
@@ -622,6 +631,7 @@ async function buildLiveProfileData(
   let likes = 0;
   let comments = 0;
   for (const r of statsRows) {
+    if (hasNoViewReading(r)) continue;
     totalViews += r.viewCount;
     likes += r.likeCount ?? 0;
     comments += r.commentCount ?? 0;
@@ -668,7 +678,7 @@ async function buildLiveProfileData(
 
   const analyticsPosts: PublicAnalyticsPost[] = statsRows.map((r) => ({
     platform: r.platform,
-    viewCount: r.viewCount,
+    viewCount: hasNoViewReading(r) ? null : r.viewCount,
     likeCount: r.likeCount,
     commentCount: r.commentCount,
     postedAt: r.postedAt ? r.postedAt.toISOString() : null,
@@ -1393,23 +1403,17 @@ export async function savePortfolioProfile(
     hiddenBrandIds: input.curation.hiddenBrandIds,
     showcaseBrands,
   };
-  await prisma.user.update({
-    where: { id: creatorId },
-    data: {
-      marketplaceHidden: input.hidden,
-      name: input.displayName,
-      creatorHeadline: input.headline,
-      creatorBio: input.bio,
-      marketplaceProfile: marketplaceProfile as object,
-    },
-  });
+  const userData = {
+    marketplaceHidden: input.hidden,
+    name: input.displayName,
+    creatorHeadline: input.headline,
+    creatorBio: input.bio,
+    marketplaceProfile: marketplaceProfile as object,
+  };
 
-  // When a portfolio exists, save the enriching fields too (basics, tags,
-  // headline, curation, and the legacy listed flag). With no portfolio, there's
-  // nothing more to write — the hide flag above is the whole save.
+  // When a portfolio exists, User + Portfolio must land in ONE transaction so
+  // a failed tags/listing write cannot leave visibility/name/bio/overlay saved.
   if (assembled) {
-    // Merge the editable subset into the validated formData (unknown keys are
-    // already stripped by the parse in toAssembled).
     const nextForm: PortfolioFormValues = {
       ...assembled.form,
       displayName: input.displayName,
@@ -1426,9 +1430,11 @@ export async function savePortfolioProfile(
     };
 
     await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: creatorId },
+        data: userData,
+      });
       if (input.listed) {
-        // Keep at most one listed portfolio per creator (the partial-unique
-        // invariant — a listed portfolio enriches the single public profile).
         await tx.portfolio.updateMany({
           where: { userId: creatorId, id: { not: assembled.id }, marketplaceListed: true },
           data: { marketplaceListed: false },
@@ -1444,6 +1450,11 @@ export async function savePortfolioProfile(
           briefVersion: { increment: 1 },
         },
       });
+    });
+  } else {
+    await prisma.user.update({
+      where: { id: creatorId },
+      data: userData,
     });
   }
 

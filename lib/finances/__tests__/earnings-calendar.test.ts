@@ -142,4 +142,45 @@ describe("buildEarningsCalendar", () => {
     expect(model.highlights.paidDays).toEqual({ paid: 1, elapsed: 24 });
     expect(model.days.find((d) => d.date === "2026-08-24")?.isToday).toBe(true);
   });
+
+  it("counts unpaid synced posts in content metrics without adding them to money", () => {
+    const model = buildEarningsCalendar({
+      month: "2026-08",
+      now: NOW,
+      thisMonth: 20,
+      rows: [
+        row({
+          postedAt: "2026-08-10T12:00:00",
+          totalViews: 50,
+          totalEarned: 20,
+        }),
+      ],
+      contentRows: [
+        row({
+          postedAt: "2026-08-10T12:00:00",
+          totalViews: 50,
+          totalEarned: 20,
+        }),
+        row({
+          postedAt: "2026-08-24T09:00:00",
+          totalViews: 400,
+          totalEarned: 0,
+          description: "organic hook",
+          campaignName: "Glow",
+        }),
+      ],
+      lines: [{ ...glowLine, totalEarned: 20 }],
+    });
+    const tenth = model.days.find((d) => d.date === "2026-08-10");
+    const today = model.days.find((d) => d.date === "2026-08-24");
+    expect(tenth?.earnings).toBe(20);
+    expect(tenth?.videoCount).toBe(1);
+    expect(today?.earnings).toBe(0);
+    expect(today?.videoCount).toBe(1);
+    expect(model.sidebar.postsToday).toBe(1);
+    expect(model.sidebar.viewsToday).toBe(400);
+    expect(model.highlights.topVideo?.description).toBe("organic hook");
+    expect(model.highlights.topVideo?.views).toBe(400);
+    expect(model.sidebar.thisMonth).toBe(20);
+  });
 });

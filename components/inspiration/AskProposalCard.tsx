@@ -273,29 +273,30 @@ export function AskProposalCard({ proposalId }: { proposalId: string }) {
           item.action === "detach"
             ? `/api/posts/${encodeURIComponent(item.postId)}/reference-video`
             : `/api/posts/${encodeURIComponent(item.postId)}`;
-        const res = await fetch(url, {
-          method: item.action === "detach" ? "PATCH" : "DELETE",
-          ...(item.action === "detach"
-            ? {
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ type: null, referenceVideoId: null }),
-              }
-            : {}),
-        });
-        if (res.ok || res.status === 404) {
-          if (item.action === "detach") detached += 1;
-          else removed += 1;
-        } else if (res.status === 409) {
-          busy += 1;
-        } else {
+        try {
+          const res = await fetch(url, {
+            method: item.action === "detach" ? "PATCH" : "DELETE",
+            ...(item.action === "detach"
+              ? {
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ type: null, referenceVideoId: null }),
+                }
+              : {}),
+          });
+          if (res.ok || res.status === 404) {
+            if (item.action === "detach") detached += 1;
+            else removed += 1;
+            notifyPlannerRefresh();
+          } else if (res.status === 409) {
+            busy += 1;
+          } else {
+            failed += 1;
+          }
+        } catch {
           failed += 1;
         }
       }
       setResult({ kind: "remove", removed, detached, busy, failed });
-      // Same event manual planner writes already use. AskProposalCard lives
-      // in the HelpWidget overlay, a different tree from PostPlannerTable,
-      // so without this the open planner keeps the deleted row until reload.
-      if (removed + detached > 0) notifyPlannerRefresh();
     },
     [],
   );

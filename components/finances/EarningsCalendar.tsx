@@ -39,6 +39,7 @@ import {
   nextLocalMonthKey,
   prevLocalMonthKey,
   type CalendarCampaignLine,
+  type CalendarContentRow,
   type CalendarEarningRow,
   type EarningsCalendarModel,
 } from "@/lib/finances/earnings-calendar";
@@ -386,6 +387,8 @@ export function EarningsCalendar({
   const [month, setMonth] = useState(() => localMonthKey());
   const [model, setModel] = useState<EarningsCalendarModel | null>(null);
   const [error, setError] = useState("");
+  const requestKey = `${month}::${campaignId ?? ""}`;
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const current = useMemo(() => localMonthKey(), []);
 
   useEffect(() => {
@@ -403,6 +406,7 @@ export function EarningsCalendar({
       })
       .then((data: {
         earnings?: CalendarEarningRow[];
+        contentRows?: CalendarContentRow[];
         campaignEarnings?: CalendarCampaignLine[];
         summary?: { totalEarned?: number; avgPerVideo?: number };
       }) => {
@@ -411,12 +415,16 @@ export function EarningsCalendar({
         setModel(
           buildEarningsCalendar({
             rows: data.earnings ?? [],
+            contentRows: Array.isArray(data.contentRows)
+              ? data.contentRows
+              : (data.earnings ?? []),
             lines: data.campaignEarnings ?? [],
             month,
             thisMonth: data.summary?.totalEarned,
             avgPerVideo: data.summary?.avgPerVideo,
           }),
         );
+        setLoadedKey(requestKey);
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -426,9 +434,9 @@ export function EarningsCalendar({
     return () => {
       cancelled = true;
     };
-  }, [month, campaignId]);
+  }, [month, campaignId, requestKey]);
 
-  if (error && !model) {
+  if (error) {
     return (
       <Card className="p-5">
         <p className="text-body-sm text-themed-muted">{error}</p>
@@ -436,7 +444,7 @@ export function EarningsCalendar({
     );
   }
 
-  if (!model) {
+  if (!model || loadedKey !== requestKey) {
     return (
       <Card
         className="skeleton-shimmer h-[28rem]"
@@ -449,11 +457,11 @@ export function EarningsCalendar({
   return (
     <EarningsCalendarView
       model={model}
-      month={month}
+      month={model.month}
       canPrev
-      canNext={month < current}
-      onPrev={() => setMonth(prevLocalMonthKey(month))}
-      onNext={() => setMonth(nextLocalMonthKey(month))}
+      canNext={model.month < current}
+      onPrev={() => setMonth(prevLocalMonthKey(model.month))}
+      onNext={() => setMonth(nextLocalMonthKey(model.month))}
       overTime={overTime}
     />
   );

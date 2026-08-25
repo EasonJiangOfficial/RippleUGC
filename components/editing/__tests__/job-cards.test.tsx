@@ -23,8 +23,10 @@ import type { EditingJobRow } from "@/lib/editing/jobs-list";
 
 vi.mock("@/components/posts/ReadOnlyPostDetail", () => ({
   ReadOnlyPostDetail: ({ post, open }: { post: unknown; open: boolean }) =>
-    open && post ? (
-      <div data-testid="post-detail">{(post as { id: string }).id}</div>
+    open ? (
+      <div data-testid="post-detail">
+        {post ? (post as { id: string }).id : "STALE"}
+      </div>
     ) : null,
 }));
 
@@ -120,6 +122,21 @@ describe("the card opens", () => {
   it("stays inert when the route could not project a detail", () => {
     draw([row({ detail: null })]);
     expect(screen.queryByTestId("job-open-detail")).toBeNull();
+  });
+
+  it("closes the slideout when the open row leaves the list", async () => {
+    const { rerender } = draw([row()]);
+    await userEvent.click(screen.getByTestId("job-open-detail"));
+    expect(screen.getByTestId("post-detail").textContent).toBe("p1");
+    rerender(
+      <EditingJobsList
+        viewer="CREATOR"
+        rows={[]}
+        emptyTitle="Empty"
+        emptyBody="Nothing here"
+      />,
+    );
+    expect(screen.queryByTestId("post-detail")).toBeNull();
   });
 });
 
