@@ -6,8 +6,8 @@
  *  - Input validation: invalid ?view param -> 400
  *  - Edge cases: campaign not found, not-a-brand campaign, empty program
  *  - Creators view: aggregation across every Campaign row for the brand,
- *    ranking by totalViews desc, distinct-handle dedup
- *  - Videos view: top-25 cap, ordering by views desc, platform URL builder
+ *    ranking by PlatformPost.viewCount desc, distinct-handle dedup
+ *  - Videos view: top-25 cap, ordering by PlatformPost.viewCount desc, platform URL builder
  *  - Image resolution is delegated to resolveDisplayImage
  *  - Stress: 500 creators × 4 posts × 2 targets (8000 target rows) completes
  *    fast, returns correct ranks and totals
@@ -51,6 +51,9 @@ const mockPrisma = vi.hoisted(() => ({
     findMany: vi.fn(),
   },
   postTarget: {
+    findMany: vi.fn(),
+  },
+  platformPost: {
     findMany: vi.fn(),
   },
   payment: {
@@ -131,6 +134,7 @@ beforeEach(() => {
   ]);
   mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
   mockPrisma.postTarget.findMany.mockResolvedValue([]);
+  mockPrisma.platformPost.findMany.mockResolvedValue([]);
   mockPrisma.payment.findMany.mockResolvedValue([]);
 });
 
@@ -211,7 +215,8 @@ describe("program-leaderboard · edge cases", () => {
       params: Promise.resolve({ id: "camp-1" }),
     });
     expect(res.status).toBe(200);
-    expect(mockPrisma.scheduledPost.findMany).toHaveBeenCalled();
+    expect(mockPrisma.platformPost.findMany).toHaveBeenCalled();
+    expect(mockPrisma.scheduledPost.findMany).not.toHaveBeenCalled();
   });
 
   it("returns 404 when the campaign does not exist", async () => {
@@ -245,6 +250,7 @@ describe("program-leaderboard · edge cases", () => {
 
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual([]);
+    expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
     expect(mockPrisma.scheduledPost.findMany).not.toHaveBeenCalled();
   });
 });
@@ -288,19 +294,11 @@ describe("program-leaderboard · creators view", () => {
         },
       },
     ]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      {
-        userId: "creator-a",
-        targets: [{ viewCount: 1000 }, { viewCount: 500 }],
-      },
-      {
-        userId: "creator-a",
-        targets: [{ viewCount: 2000 }],
-      },
-      {
-        userId: "creator-b",
-        targets: [{ viewCount: 100 }],
-      },
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      { viewCount: 1000, connectedAccount: { userId: "creator-a" } },
+      { viewCount: 500, connectedAccount: { userId: "creator-a" } },
+      { viewCount: 2000, connectedAccount: { userId: "creator-a" } },
+      { viewCount: 100, connectedAccount: { userId: "creator-b" } },
     ]);
 
     const res = await GET(makeRequest("creators"), {
@@ -313,7 +311,7 @@ describe("program-leaderboard · creators view", () => {
       rank: 1,
       creatorId: "creator-a",
       name: "Alice",
-      videoCount: 2,
+      videoCount: 3,
       totalViews: 3500,
     });
     expect(body[0].handles).toEqual(
@@ -448,9 +446,9 @@ describe("program-leaderboard · creators view", () => {
       ]);
       // Tie on totalViews AND videoCount -> break on joinedAt (older first),
       // same rule as before masking existed.
-      mockPrisma.scheduledPost.findMany.mockResolvedValue([
-        { userId: "creator-a", targets: [{ viewCount: 100 }] },
-        { userId: "creator-b", targets: [{ viewCount: 100 }] },
+      mockPrisma.platformPost.findMany.mockResolvedValue([
+        { viewCount: 100, connectedAccount: { userId: "creator-a" } },
+        { viewCount: 100, connectedAccount: { userId: "creator-b" } },
       ]);
 
       const res = await GET(makeRequest("creators"), {
@@ -486,11 +484,8 @@ describe("program-leaderboard · creators view", () => {
         },
       },
     ]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      {
-        userId: "creator-a",
-        targets: [{ viewCount: null }, { viewCount: null }],
-      },
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      { viewCount: null, connectedAccount: { userId: "creator-a" } },
     ]);
     const res = await GET(makeRequest("creators"), {
       params: Promise.resolve({ id: "camp-1" }),
@@ -504,13 +499,57 @@ describe("program-leaderboard · creators view", () => {
     await GET(makeRequest("creators"), {
       params: Promise.resolve({ id: "camp-1" }),
     });
-    const call = mockPrisma.scheduledPost.findMany.mock.calls[0][0];
-    expect(call.where.campaignId.in).toEqual([
+    const call = mockPrisma.platformPost.findMany.mock.calls[0][0];
+    expect(call.where.connectedAccount.campaignId.in).toEqual([
       "camp-brand",
       "camp-creator-1",
       "camp-creator-2",
     ]);
-    expect(call.where.status).toBe("PUBLISHED");
+    expect(call.where.connectedAccount.disconnectedAt).toBeNull();
+    expect(mockPrisma.scheduledPost.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.postTarget.findMany).not.toHaveBeenCalled();
+  });
+
+  it("returns PlatformPost.viewCount of 16_000_000 even when PostTarget.viewCount is 0/null", async () => {
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-a",
+        joinedAt: new Date("2026-01-01T00:00:00Z"),
+        creator: {
+          id: "creator-a",
+          name: "Alice",
+          email: "alice@test.com",
+          image: null,
+          connectedAccounts: [],
+        },
+      },
+    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      {
+        viewCount: 16_000_000,
+        connectedAccount: { userId: "creator-a" },
+      },
+    ]);
+    // Vestigial store still answers 0/null if anyone asked it — the route must not.
+    mockPrisma.postTarget.findMany.mockResolvedValue([
+      { viewCount: 0 },
+      { viewCount: null },
+    ]);
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      { userId: "creator-a", targets: [{ viewCount: null }] },
+    ]);
+
+    const res = await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body[0].totalViews).toBe(16_000_000);
+    expect(body[0].videoCount).toBe(1);
+    expect(mockPrisma.platformPost.findMany).toHaveBeenCalled();
+    expect(mockPrisma.postTarget.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.scheduledPost.findMany).not.toHaveBeenCalled();
   });
 });
 
@@ -523,40 +562,49 @@ describe("program-leaderboard · videos view", () => {
   });
 
   it("builds Instagram and TikTok URLs and orders by views desc", async () => {
-    mockPrisma.postTarget.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       {
+        id: "post-1",
         platformPostId: "IG_ABC",
-        publishedAt: new Date("2026-04-10T10:00:00Z"),
+        postedAt: new Date("2026-04-10T10:00:00Z"),
         viewCount: 5000,
-        connectedAccount: { platform: "INSTAGRAM", username: "alice_ig" },
-        scheduledPost: {
-          id: "post-1",
+        caption: null,
+        mediaUrl: null,
+        permalinkUrl: null,
+        platform: "INSTAGRAM",
+        connectedAccount: {
+          username: "alice_ig",
           userId: "creator-a",
-          video: { thumbnailPath: null },
           user: { name: "Alice", image: null },
         },
       },
       {
+        id: "post-2",
         platformPostId: "TT_XYZ",
-        publishedAt: new Date("2026-04-11T10:00:00Z"),
+        postedAt: new Date("2026-04-11T10:00:00Z"),
         viewCount: 9000,
-        connectedAccount: { platform: "TIKTOK", username: "bob_tt" },
-        scheduledPost: {
-          id: "post-2",
+        caption: null,
+        mediaUrl: null,
+        permalinkUrl: null,
+        platform: "TIKTOK",
+        connectedAccount: {
+          username: "bob_tt",
           userId: "creator-b",
-          video: { thumbnailPath: null },
           user: { name: "Bob", image: null },
         },
       },
       {
-        platformPostId: null,
-        publishedAt: null,
+        id: "post-3",
+        platformPostId: "",
+        postedAt: null,
         viewCount: 20,
-        connectedAccount: { platform: "INSTAGRAM", username: "carl_ig" },
-        scheduledPost: {
-          id: "post-3",
+        caption: null,
+        mediaUrl: null,
+        permalinkUrl: null,
+        platform: "INSTAGRAM",
+        connectedAccount: {
+          username: "carl_ig",
           userId: "creator-c",
-          video: { thumbnailPath: null },
           user: { name: "Carl", image: null },
         },
       },
@@ -591,19 +639,22 @@ describe("program-leaderboard · videos view", () => {
   });
 
   it("caps results at 25 videos even if the query returns 50", async () => {
-    const targets = Array.from({ length: 50 }, (_, i) => ({
+    const posts = Array.from({ length: 50 }, (_, i) => ({
+      id: `post-${i}`,
       platformPostId: `IG_${i}`,
-      publishedAt: new Date("2026-04-10T10:00:00Z"),
+      postedAt: new Date("2026-04-10T10:00:00Z"),
       viewCount: 10_000 - i, // strictly decreasing so order is stable
-      connectedAccount: { platform: "INSTAGRAM", username: `u${i}` },
-      scheduledPost: {
-        id: `post-${i}`,
+      caption: null,
+      mediaUrl: null,
+      permalinkUrl: null,
+      platform: "INSTAGRAM",
+      connectedAccount: {
+        username: `u${i}`,
         userId: `creator-${i}`,
-        video: { thumbnailPath: null },
         user: { name: `User ${i}`, image: null },
       },
     }));
-    mockPrisma.postTarget.findMany.mockResolvedValue(targets);
+    mockPrisma.platformPost.findMany.mockResolvedValue(posts);
 
     const res = await GET(makeRequest("videos"), {
       params: Promise.resolve({ id: "camp-1" }),
@@ -618,16 +669,19 @@ describe("program-leaderboard · videos view", () => {
   });
 
   it("treats null viewCount as 0 in the ranking", async () => {
-    mockPrisma.postTarget.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       {
+        id: "p1",
         platformPostId: "IG_1",
-        publishedAt: null,
+        postedAt: null,
         viewCount: null,
-        connectedAccount: { platform: "INSTAGRAM", username: "u" },
-        scheduledPost: {
-          id: "p1",
+        caption: null,
+        mediaUrl: null,
+        permalinkUrl: null,
+        platform: "INSTAGRAM",
+        connectedAccount: {
+          username: "u",
           userId: "c1",
-          video: { thumbnailPath: null },
           user: { name: "A", image: null },
         },
       },
@@ -639,18 +693,53 @@ describe("program-leaderboard · videos view", () => {
     expect(body[0].views).toBe(0);
   });
 
-  it("filters to PUBLISHED posts inside program campaigns only", async () => {
+  it("filters to PlatformPost rows on program campaigns only", async () => {
     await GET(makeRequest("videos"), {
       params: Promise.resolve({ id: "camp-1" }),
     });
-    const call = mockPrisma.postTarget.findMany.mock.calls[0][0];
-    expect(call.where.status).toBe("PUBLISHED");
-    expect(call.where.scheduledPost.status).toBe("PUBLISHED");
-    expect(call.where.scheduledPost.campaignId.in).toEqual([
+    const call = mockPrisma.platformPost.findMany.mock.calls[0][0];
+    expect(call.where.connectedAccount.campaignId.in).toEqual([
       "camp-brand",
       "camp-creator-1",
       "camp-creator-2",
     ]);
+    expect(call.where.connectedAccount.disconnectedAt).toBeNull();
+    expect(call.orderBy).toEqual({ viewCount: "desc" });
+    expect(mockPrisma.postTarget.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.scheduledPost.findMany).not.toHaveBeenCalled();
+  });
+
+  it("returns PlatformPost.viewCount of 16_000_000 even when PostTarget.viewCount is 0", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      {
+        id: "pp-16m",
+        platformPostId: "IG_HIT",
+        postedAt: new Date("2026-04-10T10:00:00Z"),
+        viewCount: 16_000_000,
+        caption: null,
+        mediaUrl: null,
+        permalinkUrl: null,
+        platform: "INSTAGRAM",
+        connectedAccount: {
+          username: "alice_ig",
+          userId: "creator-a",
+          user: { name: "Alice", image: null },
+        },
+      },
+    ]);
+    mockPrisma.postTarget.findMany.mockResolvedValue([
+      { viewCount: 0, platformPostId: "IG_HIT" },
+    ]);
+
+    const res = await GET(makeRequest("videos"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body[0].views).toBe(16_000_000);
+    expect(mockPrisma.platformPost.findMany).toHaveBeenCalled();
+    expect(mockPrisma.postTarget.findMany).not.toHaveBeenCalled();
   });
 });
 
@@ -684,15 +773,9 @@ describe("program-leaderboard · image resolution", () => {
         },
       },
     ]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      {
-        userId: "creator-a",
-        targets: [{ viewCount: 100 }],
-      },
-      {
-        userId: "creator-b",
-        targets: [{ viewCount: 50 }],
-      },
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      { viewCount: 100, connectedAccount: { userId: "creator-a" } },
+      { viewCount: 50, connectedAccount: { userId: "creator-b" } },
     ]);
     mockResolveDisplayImage.mockImplementation(async (v) =>
       v === null ? null : `signed:${v}`,
@@ -739,17 +822,17 @@ describe("program-leaderboard · stress", () => {
     const posts = [];
     for (let i = 0; i < CREATORS; i++) {
       for (let j = 0; j < POSTS_PER_CREATOR; j++) {
-        posts.push({
-          userId: `creator-${i}`,
-          // 100 views per target ⇒ each post = 200 views,
-          // each creator ⇒ 4 posts × 200 = 800 views
-          targets: Array.from({ length: TARGETS_PER_POST }, () => ({
+        // Two PlatformPost rows per scheduled-post analogue (old: 2 targets
+        // at 100+i views each) so totals stay 4 × 2 × (100+i).
+        for (let t = 0; t < TARGETS_PER_POST; t++) {
+          posts.push({
             viewCount: 100 + i, // unique per creator so ranks are deterministic
-          })),
-        });
+            connectedAccount: { userId: `creator-${i}` },
+          });
+        }
       }
     }
-    mockPrisma.scheduledPost.findMany.mockResolvedValue(posts);
+    mockPrisma.platformPost.findMany.mockResolvedValue(posts);
 
     const start = performance.now();
     const res = await GET(makeRequest("creators"), {
@@ -764,7 +847,7 @@ describe("program-leaderboard · stress", () => {
     // Highest index = highest views (100 + i), so creator-499 is rank 1
     expect(body[0].creatorId).toBe(`creator-${CREATORS - 1}`);
     expect(body[0].rank).toBe(1);
-    expect(body[0].videoCount).toBe(POSTS_PER_CREATOR);
+    expect(body[0].videoCount).toBe(POSTS_PER_CREATOR * TARGETS_PER_POST);
     expect(body[0].totalViews).toBe(
       POSTS_PER_CREATOR * TARGETS_PER_POST * (100 + CREATORS - 1),
     );
@@ -776,24 +859,27 @@ describe("program-leaderboard · stress", () => {
     expect(elapsed).toBeLessThan(500);
   });
 
-  it("videos stress: 2000 targets ranked and capped to 25", async () => {
+  it("videos stress: 2000 PlatformPosts ranked and capped to 25", async () => {
     stubBrandAccess();
 
     const TARGETS = 2000;
-    const targets = Array.from({ length: TARGETS }, (_, i) => ({
+    const posts = Array.from({ length: TARGETS }, (_, i) => ({
+      id: `post-${i}`,
       platformPostId: `IG_${i}`,
-      publishedAt: new Date("2026-04-10T10:00:00Z"),
+      postedAt: new Date("2026-04-10T10:00:00Z"),
       // Randomize-ish view counts so ordering is non-trivial but deterministic
       viewCount: ((i * 7919) % 50_000) + 1,
-      connectedAccount: { platform: "INSTAGRAM", username: `u${i}` },
-      scheduledPost: {
-        id: `post-${i}`,
+      caption: null,
+      mediaUrl: null,
+      permalinkUrl: null,
+      platform: "INSTAGRAM",
+      connectedAccount: {
+        username: `u${i}`,
         userId: `creator-${i % 50}`,
-        video: { thumbnailPath: null },
         user: { name: `User ${i % 50}`, image: null },
       },
     }));
-    mockPrisma.postTarget.findMany.mockResolvedValue(targets);
+    mockPrisma.platformPost.findMany.mockResolvedValue(posts);
 
     const start = performance.now();
     const res = await GET(makeRequest("videos"), {
@@ -805,7 +891,7 @@ describe("program-leaderboard · stress", () => {
     const body = await res.json();
     expect(body).toHaveLength(25);
     // Top entry is max view count in input
-    const maxView = Math.max(...targets.map((t) => t.viewCount));
+    const maxView = Math.max(...posts.map((t) => t.viewCount));
     expect(body[0].views).toBe(maxView);
     // Strictly descending
     for (let i = 1; i < body.length; i++) {
@@ -874,6 +960,7 @@ describe("program-leaderboard · impersonation scope", () => {
     expect(mockPrisma.campaign.findMany).not.toHaveBeenCalled();
     expect(mockPrisma.brandMembership.findMany).not.toHaveBeenCalled();
     expect(mockPrisma.payment.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
     expect(mockPrisma.scheduledPost.findMany).not.toHaveBeenCalled();
   });
 
@@ -893,6 +980,7 @@ describe("program-leaderboard · impersonation scope", () => {
     expect((await res.json()).error).toBe("UGC Deal not found or not a brand UGC deal");
     // The guard sits before the view branch, so the videos path is covered too.
     expect(mockPrisma.campaign.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
     expect(mockPrisma.postTarget.findMany).not.toHaveBeenCalled();
     expect(mockPrisma.payment.findMany).not.toHaveBeenCalled();
     expect(mockPrisma.scheduledPost.findMany).not.toHaveBeenCalled();
@@ -990,11 +1078,12 @@ describe("program-leaderboard · impersonation scope", () => {
 });
 
 // ───────────────────────────────────────────────────────────────────────────
-// Reassignment escape (codex FINAL F1) — a creator's / target's connectedAccount
-// that has been reassigned to ANOTHER brand's campaign must NOT surface on THIS
-// program's leaderboard. Both views constrain the connectedAccount relation to
-// `programCampaignIds`; the mocks below HONOR that predicate, so removing it
-// makes the foreign handle reappear (RED — the mutation-smoke target).
+// Reassignment escape (codex FINAL F1) — a creator's / PlatformPost's
+// connectedAccount that has been reassigned to ANOTHER brand's campaign must
+// NOT surface on THIS program's leaderboard. Both views constrain the
+// connectedAccount relation to `programCampaignIds`; the mocks below HONOR
+// that predicate, so removing it makes the foreign handle reappear (RED —
+// the mutation-smoke target).
 // ───────────────────────────────────────────────────────────────────────────
 describe("program-leaderboard · reassignment escape (F1)", () => {
   // programCampaignIds resolves to these three (the beforeEach default).
@@ -1063,23 +1152,22 @@ describe("program-leaderboard · reassignment escape (F1)", () => {
   });
 
   // ── creators view: the AGGREGATE-NUMBER leak (directive B / finding 1) ─────
-  it("creators: asks Prisma to constrain the aggregated targets to programCampaignIds", async () => {
+  it("creators: asks Prisma to constrain PlatformPost accounts to programCampaignIds", async () => {
     await GET(makeRequest("creators"), {
       params: Promise.resolve({ id: "camp-1" }),
     });
-    const call = mockPrisma.scheduledPost.findMany.mock.calls[0][0];
-    // The targets aggregation carries the SAME connectedAccount predicate the
-    // videos view uses — removing it is the finding-1 regression.
-    expect(call.select.targets.where.connectedAccount.campaignId.in).toEqual(
-      PROGRAM_IDS,
-    );
+    const call = mockPrisma.platformPost.findMany.mock.calls[0][0];
+    // Same connectedAccount predicate the videos view uses — removing it is
+    // the finding-1 regression.
+    expect(call.where.connectedAccount.campaignId.in).toEqual(PROGRAM_IDS);
+    expect(call.where.connectedAccount.disconnectedAt).toBeNull();
   });
 
-  it("creators: a reassigned foreign target's 9000 views do NOT enter totalViews or the rank (mutation-smoke target)", async () => {
-    // creator-a's single in-program post owns TWO targets: an in-program one (100
-    // views) and one whose account was REASSIGNED to org B (9000 views). Even
-    // though the foreign HANDLE is already hidden, the foreign VIEWS must not
-    // inflate totalViews (9100) or the rank. The mock HONORS the aggregation's
+  it("creators: a reassigned foreign PlatformPost's 9000 views do NOT enter totalViews or the rank (mutation-smoke target)", async () => {
+    // creator-a has TWO PlatformPosts: an in-program one (100 views) and one
+    // whose account was REASSIGNED to org B (9000 views). Even though the
+    // foreign HANDLE is already hidden, the foreign VIEWS must not inflate
+    // totalViews (9100) or the rank. The mock HONORS the aggregation's
     // connectedAccount predicate exactly as Postgres would.
     mockPrisma.brandMembership.findMany.mockResolvedValue([
       {
@@ -1093,31 +1181,35 @@ describe("program-leaderboard · reassignment escape (F1)", () => {
         creator: { id: "creator-b", name: "Bob", email: "b@t.com", image: null, connectedAccounts: [] },
       },
     ]);
-    mockPrisma.scheduledPost.findMany.mockImplementation((args: {
-      select: { targets: { where?: { connectedAccount?: { campaignId?: { in?: string[] } } } } };
+    mockPrisma.platformPost.findMany.mockImplementation((args: {
+      where: { connectedAccount?: { campaignId?: { in?: string[] } } };
     }) => {
-      const allowed = args.select.targets.where?.connectedAccount?.campaignId?.in;
+      const allowed = args.where.connectedAccount?.campaignId?.in;
       const rawPosts = [
         {
+          viewCount: 100,
           userId: "creator-a",
-          _targets: [
-            { viewCount: 100, _acctCampaignId: "camp-creator-1" }, // in program
-            { viewCount: 9000, _acctCampaignId: FOREIGN_CAMPAIGN }, // reassigned to org B
-          ],
+          _acctCampaignId: "camp-creator-1", // in program
         },
         {
+          viewCount: 9000,
+          userId: "creator-a",
+          _acctCampaignId: FOREIGN_CAMPAIGN, // reassigned to org B
+        },
+        {
+          viewCount: 200,
           userId: "creator-b",
-          _targets: [{ viewCount: 200, _acctCampaignId: "camp-creator-2" }],
+          _acctCampaignId: "camp-creator-2",
         },
       ];
+      // predicate absent (regression) → foreign post survives → totalViews 9100 → RED.
+      const kept = allowed
+        ? rawPosts.filter((p) => allowed.includes(p._acctCampaignId))
+        : rawPosts;
       return Promise.resolve(
-        rawPosts.map((p) => ({
-          userId: p.userId,
-          // predicate absent (regression) → foreign target survives → totalViews 9100 → RED.
-          targets: (allowed
-            ? p._targets.filter((t) => allowed.includes(t._acctCampaignId))
-            : p._targets
-          ).map(({ viewCount }) => ({ viewCount })),
+        kept.map((p) => ({
+          viewCount: p.viewCount,
+          connectedAccount: { userId: p.userId },
         })),
       );
     });
@@ -1143,50 +1235,57 @@ describe("program-leaderboard · reassignment escape (F1)", () => {
   });
 
   // ── videos view ──────────────────────────────────────────────────────────
-  it("videos: asks Prisma to constrain the target's connectedAccount to programCampaignIds", async () => {
+  it("videos: asks Prisma to constrain the post's connectedAccount to programCampaignIds", async () => {
     await GET(makeRequest("videos"), {
       params: Promise.resolve({ id: "camp-1" }),
     });
-    const call = mockPrisma.postTarget.findMany.mock.calls[0][0];
+    const call = mockPrisma.platformPost.findMany.mock.calls[0][0];
     expect(call.where.connectedAccount.campaignId.in).toEqual(PROGRAM_IDS);
+    expect(call.where.connectedAccount.disconnectedAt).toBeNull();
   });
 
   it("videos: a target whose account was reassigned to org B (@reassigned_b) is NEVER serialized", async () => {
-    mockPrisma.postTarget.findMany.mockImplementation((args: {
+    mockPrisma.platformPost.findMany.mockImplementation((args: {
       where: { connectedAccount?: { campaignId?: { in?: string[] } } };
     }) => {
       const allowed = args.where.connectedAccount?.campaignId?.in;
-      const rawTargets = [
+      const rawPosts = [
         {
+          id: "post-good",
           platformPostId: "IG_GOOD",
-          publishedAt: new Date("2026-04-10T10:00:00Z"),
+          postedAt: new Date("2026-04-10T10:00:00Z"),
           viewCount: 5000,
+          caption: null,
+          mediaUrl: null,
+          permalinkUrl: null,
+          platform: "INSTAGRAM",
           _acctCampaignId: "camp-creator-1",
-          connectedAccount: { platform: "INSTAGRAM", username: "alice_ig" },
-          scheduledPost: {
-            id: "post-good",
+          connectedAccount: {
+            username: "alice_ig",
             userId: "creator-a",
-            video: { thumbnailPath: null },
             user: { name: "Alice", image: null },
           },
         },
         {
+          id: "post-foreign",
           platformPostId: "IG_FOREIGN",
-          publishedAt: new Date("2026-04-11T10:00:00Z"),
+          postedAt: new Date("2026-04-11T10:00:00Z"),
           viewCount: 9000, // higher — would rank #1 if it leaked
+          caption: null,
+          mediaUrl: null,
+          permalinkUrl: null,
+          platform: "INSTAGRAM",
           _acctCampaignId: FOREIGN_CAMPAIGN,
-          connectedAccount: { platform: "INSTAGRAM", username: "reassigned_b" },
-          scheduledPost: {
-            id: "post-foreign",
+          connectedAccount: {
+            username: "reassigned_b",
             userId: "creator-b",
-            video: { thumbnailPath: null },
             user: { name: "Bob", image: null },
           },
         },
       ];
       const kept = allowed
-        ? rawTargets.filter((t) => allowed.includes(t._acctCampaignId))
-        : rawTargets; // predicate absent (regression) → leaks the reassigned target
+        ? rawPosts.filter((t) => allowed.includes(t._acctCampaignId))
+        : rawPosts; // predicate absent (regression) → leaks the reassigned post
       // Strip the internal marker (Prisma would only return selected columns).
       return Promise.resolve(
         kept.map(({ _acctCampaignId, ...rest }) => rest),
@@ -1250,9 +1349,9 @@ describe("program-leaderboard · money visibility gating", () => {
         },
       },
     ]);
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      { userId: "creator-a", targets: [{ viewCount: 100 }] },
-      { userId: "creator-b", targets: [{ viewCount: 500 }] },
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      { viewCount: 100, connectedAccount: { userId: "creator-a" } },
+      { viewCount: 500, connectedAccount: { userId: "creator-b" } },
     ]);
     mockPrisma.payment.findMany.mockResolvedValue([
       { creatorId: "creator-a", amount: 100 },

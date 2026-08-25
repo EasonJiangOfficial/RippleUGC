@@ -1,9 +1,12 @@
 /**
  * GET /api/campaigns/[id]/program-leaderboard?view=creators|videos
  *
- * Creator-facing leaderboard for a brand UGC program. Aggregates published posts
- * across every creator's copy of the program (all Campaign rows that share the
- * same brandId).
+ * Creator-facing leaderboard for a brand UGC program. Aggregates PlatformPost
+ * rows across every creator's copy of the program (all Campaign rows that
+ * share the same brandId). Views and video counts come from PlatformPost —
+ * the canonical store. PostTarget.viewCount is vestigial (nearly always
+ * null); ScheduledPost only exists for posts Ripple itself published, so
+ * native/imported videos would vanish if we counted it.
  *
  * Access: the caller must either own the campaign row or be a member of the
  * brand program (BrandMembership) tied to the underlying brand.
@@ -17,6 +20,7 @@ import { Prisma } from "@prisma/client";
 import { toNum } from "@/lib/money";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { resolveCreatorDisplayName } from "@/lib/campaigns/creator-display-name";
+import { getPlatformVideoUrl } from "@/lib/platform-display";
 
 type View = "creators" | "videos";
 
@@ -55,22 +59,6 @@ interface VideoEntry {
   postUrl: string | null;
   postedAt: string | null;
   views: number;
-}
-
-function buildPlatformUrl(
-  platform: string,
-  username: string,
-  platformPostId: string | null,
-): string | null {
-  if (!platformPostId) return null;
-  const normalized = platform.toUpperCase();
-  if (normalized === "INSTAGRAM") {
-    return `https://www.instagram.com/reel/${platformPostId}/`;
-  }
-  if (normalized === "TIKTOK") {
-    return `https://www.tiktok.com/@${username}/video/${platformPostId}`;
-  }
-  return null;
 }
 
 export async function GET(
@@ -190,9 +178,10 @@ export async function GET(
 
     // Source the creator list from BrandMembership so every creator who
     // joined the program shows up — even those with zero published posts.
-    // Then layer on post stats (videoCount, totalViews) and — for leadership
-    // only — payment totals. The payment read is SKIPPED entirely when the
-    // requester can't see money (no leak, no wasted query).
+    // Then layer on post stats (videoCount, totalViews) from PlatformPost
+    // and — for leadership only — payment totals. The payment read is
+    // SKIPPED entirely when the requester can't see money (no leak, no
+    // wasted query).
     const [memberships, posts, payments] = await Promise.all([
       prisma.brandMembership.findMany({
         where: { brandId },
@@ -231,26 +220,21 @@ export async function GET(
           },
         },
       }),
-      prisma.scheduledPost.findMany({
+      prisma.platformPost.findMany({
         where: {
-          campaignId: { in: programCampaignIds },
-          status: "PUBLISHED",
+          // REASSIGNMENT ESCAPE (codex F1-r4): only posts on accounts STILL
+          // assigned to a program campaign. A reassigned (campaignId now
+          // foreign) or detached (campaignId null) account drops out — same
+          // predicate as the handle chips and the videos view. Applied for
+          // EVERY viewer.
+          connectedAccount: {
+            campaignId: { in: programCampaignIds },
+            disconnectedAt: null,
+          },
         },
         select: {
-          userId: true,
-          // REASSIGNMENT ESCAPE (codex F1-r4): a PUBLISHED in-program post may own
-          // a target whose connectedAccount was REASSIGNED to ANOTHER org's
-          // campaign after publish. Its viewCount must NOT enter this creator's
-          // totalViews / rank — that leaks a foreign-org metric through org A even
-          // though the foreign HANDLE is already hidden. Constrain the aggregated
-          // targets to accounts STILL assigned to a program campaign
-          // (`programCampaignIds`), exactly mirroring the videos view's target
-          // predicate below; a reassigned (campaignId now foreign) or detached
-          // (campaignId null) account drops out. Applied for EVERY viewer.
-          targets: {
-            where: { connectedAccount: { campaignId: { in: programCampaignIds } } },
-            select: { viewCount: true },
-          },
+          viewCount: true,
+          connectedAccount: { select: { userId: true } },
         },
       }),
       canSeeMoney
@@ -266,17 +250,17 @@ export async function GET(
           ),
     ]);
 
-    // Aggregate post stats per creator
+    // Aggregate post stats per creator from PlatformPost (canonical view
+    // store). videoCount is the PlatformPost row count so native/imported
+    // videos count; totalViews is the raw viewCount sum (cross-platform
+    // reach), never PostTarget.viewCount.
     const postStats = new Map<string, { videoCount: number; totalViews: number }>();
     for (const post of posts) {
-      const postViews = post.targets.reduce(
-        (sum, t) => sum + (t.viewCount ?? 0),
-        0,
-      );
-      const existing = postStats.get(post.userId) ?? { videoCount: 0, totalViews: 0 };
-      postStats.set(post.userId, {
+      const creatorId = post.connectedAccount.userId;
+      const existing = postStats.get(creatorId) ?? { videoCount: 0, totalViews: 0 };
+      postStats.set(creatorId, {
         videoCount: existing.videoCount + 1,
-        totalViews: existing.totalViews + postViews,
+        totalViews: existing.totalViews + (post.viewCount ?? 0),
       });
     }
 
@@ -341,35 +325,31 @@ export async function GET(
   }
 
   // view === "videos"
-  const targets = await prisma.postTarget.findMany({
+  const videoPosts = await prisma.platformPost.findMany({
     where: {
-      status: "PUBLISHED",
-      scheduledPost: {
+      // REASSIGNMENT ESCAPE (codex FINAL F1): constrain the post's account to
+      // one still assigned to this program (`programCampaignIds`); a
+      // reassigned account (campaignId now foreign) or detached one
+      // (campaignId null) drops out, so no foreign handle is serialized.
+      // Applied for every viewer.
+      connectedAccount: {
         campaignId: { in: programCampaignIds },
-        status: "PUBLISHED",
+        disconnectedAt: null,
       },
-      // REASSIGNMENT ESCAPE (codex FINAL F1): a target belongs to an in-program
-      // post, but its connectedAccount may have been REASSIGNED to another org's
-      // campaign after publish — and the videos view serializes that account's
-      // CURRENT platform + username. Constrain the target's account to one still
-      // assigned to this program (`programCampaignIds`); a reassigned account
-      // (campaignId now foreign) or detached one (campaignId null) drops out, so
-      // no foreign handle is serialized. Applied for every viewer.
-      connectedAccount: { campaignId: { in: programCampaignIds } },
     },
     select: {
+      id: true,
       platformPostId: true,
-      publishedAt: true,
+      postedAt: true,
       viewCount: true,
+      caption: true,
+      mediaUrl: true,
+      permalinkUrl: true,
+      platform: true,
       connectedAccount: {
-        select: { platform: true, username: true },
-      },
-      scheduledPost: {
         select: {
-          id: true,
+          username: true,
           userId: true,
-          description: true,
-          video: { select: { thumbnailPath: true } },
           user: { select: { name: true, image: true } },
         },
       },
@@ -378,24 +358,29 @@ export async function GET(
     take: 100,
   });
 
-  const rawVideos = targets
-    .map((t) => {
-      const platform = t.connectedAccount.platform;
-      const username = t.connectedAccount.username;
-      const platformPostId = t.platformPostId;
+  const rawVideos = videoPosts
+    .map((p) => {
+      const platform = p.platform;
+      const username = p.connectedAccount.username;
+      const platformPostId = p.platformPostId || null;
       return {
-        postId: t.scheduledPost.id,
-        creatorId: t.scheduledPost.userId,
-        creatorName: t.scheduledPost.user.name,
-        creatorImageRaw: t.scheduledPost.user.image,
-        caption: t.scheduledPost.description ?? null,
-        thumbnailRaw: t.scheduledPost.video?.thumbnailPath ?? null,
+        postId: p.id,
+        creatorId: p.connectedAccount.userId,
+        creatorName: p.connectedAccount.user.name,
+        creatorImageRaw: p.connectedAccount.user.image,
+        caption: p.caption ?? null,
+        thumbnailRaw: p.mediaUrl ?? null,
         platform,
         username,
         platformPostId,
-        postUrl: buildPlatformUrl(platform, username, platformPostId),
-        postedAt: t.publishedAt ? t.publishedAt.toISOString() : null,
-        views: t.viewCount ?? 0,
+        postUrl: getPlatformVideoUrl(
+          platform,
+          p.platformPostId,
+          username,
+          p.permalinkUrl,
+        ),
+        postedAt: p.postedAt ? p.postedAt.toISOString() : null,
+        views: p.viewCount ?? 0,
       };
     })
     .sort((a, b) => b.views - a.views)
