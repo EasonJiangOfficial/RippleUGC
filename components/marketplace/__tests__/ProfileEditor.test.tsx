@@ -148,7 +148,8 @@ describe("ProfileEditor", () => {
     );
     expect(screen.getByText(/\/portfolio\/jane/)).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Copy$/ })).toBeTruthy();
-    expect(screen.getByText("UGC deals")).toBeTruthy();
+    expect(screen.getByText("UGC Deal(s)")).toBeTruthy();
+    expect((screen.getByPlaceholderText("Tell brands what you make and who you make it for.") as HTMLTextAreaElement).maxLength).toBe(1000);
     expect(screen.getByText("Niches")).toBeTruthy();
     expect(screen.getByText("Public contact email")).toBeTruthy();
     expect(

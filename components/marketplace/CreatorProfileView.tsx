@@ -321,8 +321,8 @@ export function CreatorProfileView({
 
       {profile.brands.length > 0 && (
         <section className="mt-16" data-testid="portfolio-ugc-deals-slider">
-          <SectionHeading>UGC deals</SectionHeading>
-          <PortfolioMarquee label="UGC deals">
+          <SectionHeading>UGC Deal(s)</SectionHeading>
+          <PortfolioMarquee label="UGC Deal(s)">
             {profile.brands.map((b) => (
               <BrandChip key={b.key} brand={b} />
             ))}

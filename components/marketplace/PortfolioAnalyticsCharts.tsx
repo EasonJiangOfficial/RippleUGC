@@ -15,7 +15,7 @@ import {
   DASHBOARD_RANGE_TABS,
   type DashboardRangeKey,
 } from "@/lib/dashboard/range";
-import { buildPublicAnalyticsForRange } from "@/lib/marketplace/public-analytics";
+import { resolvePublicAnalytics } from "@/lib/marketplace/public-analytics";
 import {
   normalizePortfolioDisplay,
   PORTFOLIO_PUBLIC_DEFAULT_RANGE,
@@ -102,6 +102,7 @@ export function PortfolioAnalyticsCharts({
     | "totalLikes"
     | "totalComments"
     | "analyticsPosts"
+    | "videoCount"
   >;
   display?: PortfolioDisplay;
 }) {
@@ -109,24 +110,10 @@ export function PortfolioAnalyticsCharts({
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd] = useState("");
   const flags = normalizePortfolioDisplay(display).charts;
-  const computed = useMemo(() => {
-    const posts = profile.analyticsPosts ?? [];
-    if (posts.length === 0) {
-      return {
-        viewsSeries: profile.viewsSeries,
-        charts: {
-          platformViews: profile.platformViews,
-          platformVideos: profile.platformVideos,
-          viewDistribution: profile.viewDistribution,
-          dealViews: profile.dealViews,
-          engagementSeries: profile.engagementSeries,
-          totalLikes: profile.totalLikes,
-          totalComments: profile.totalComments,
-        },
-      };
-    }
-    return buildPublicAnalyticsForRange(posts, range, { customStart, customEnd });
-  }, [profile, range, customStart, customEnd]);
+  const computed = useMemo(
+    () => resolvePublicAnalytics(profile, range, { customStart, customEnd }),
+    [profile, range, customStart, customEnd],
+  );
 
   const views: readonly PublicViewsPoint[] = computed.viewsSeries;
   const dealViews: PublicDealViews = computed.charts.dealViews;
@@ -140,7 +127,7 @@ export function PortfolioAnalyticsCharts({
   const histData = buckets.map((b, i) => ({ ...b, i }));
   const histEmpty = !viewDistributionHasData(buckets);
   const totalPlatformViews = computed.charts.platformViews.reduce((s, p) => s + p.value, 0);
-  const totalVideos = computed.charts.platformVideos.reduce((s, p) => s + p.value, 0);
+  const totalVideos = computed.charts.uniqueVideoCount;
   const subtitle = rangeSubtitle(range, customStart, customEnd);
   const anyChart = Object.values(flags).some(Boolean);
   if (!anyChart) return null;
