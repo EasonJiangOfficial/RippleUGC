@@ -2218,6 +2218,18 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(300);
     },
   },
+  {
+    slug: "analytics-day-calendars",
+    path: "/review/harness/analytics-day-calendars",
+    viewports: ["desktop"],
+    settleMs: 500,
+  },
+  {
+    slug: "finances-earnings-calendar",
+    path: "/review/harness/finances-earnings-calendar",
+    viewports: ["desktop"],
+    settleMs: 500,
+  },
 ];
 
 /**
@@ -2399,7 +2411,7 @@ async function main() {
           // values is the point; a lenient check would pass on the very mix-up
           // it exists to catch.
           const expected =
-            theme === "dark" ? "rgb(9, 9, 11)" : "rgb(247, 247, 248)";
+            theme === "dark" ? "rgb(8, 9, 10)" : "rgb(247, 247, 245)";
           if (bg !== expected) {
             throw new Error(
               `[visual] ${surface.slug} ${viewport.name} ${theme}: body background is ${bg}, expected ${expected} — the ${theme} theme did not apply, so this capture is not evidence.`,

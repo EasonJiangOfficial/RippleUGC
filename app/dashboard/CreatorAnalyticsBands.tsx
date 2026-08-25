@@ -95,6 +95,7 @@ import {
   GRID_STROKE,
 } from "@/app/community/dashboard/charts/chart-kit";
 import type { DonutSlice } from "@/app/community/dashboard/charts/chart-kit";
+import { AnalyticsDayCalendars } from "@/components/dashboard/AnalyticsDayCalendars";
 import type { ContentData, TrendsData } from "@/lib/community/dashboard-types";
 // Renamed on import: `lib/dashboard/range.ts` exports its OWN `DashboardWindow`
 // ({from, to} ISO bounds) — an unrelated shape from `dashboard-types.ts`'s
@@ -361,6 +362,11 @@ export function CreatorAnalyticsBands({
             <div key={i} className="chart-card skeleton-shimmer h-[280px]" />
           ))}
         </div>
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {Array.from({ length: 2 }).map((_, i) => (
+            <div key={i} className="chart-card skeleton-shimmer h-[280px]" />
+          ))}
+        </div>
       </div>
     );
   }
@@ -535,6 +541,14 @@ export function CreatorAnalyticsBands({
           )}
         </ChartCard>
       </div>
+
+      <AnalyticsDayCalendars
+        cadence={data.trends.cadence}
+        viewsByPlatform={data.trends.viewsByPlatform}
+        span={span}
+        emptyInput={emptyInput}
+        cardClassName={refetchClassName}
+      />
     </div>
   );
 }

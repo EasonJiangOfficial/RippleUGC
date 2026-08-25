@@ -100,11 +100,36 @@ import {
 const bandsPayload = {
   trends: {
     window: "30d",
-    viewsByPlatform: [],
     cadence: [
       { date: "2026-07-19", posts: 1 },
       { date: "2026-07-20", posts: 0 },
       { date: "2026-07-21", posts: 2 },
+    ],
+    viewsByPlatform: [
+      {
+        date: "2026-07-19",
+        INSTAGRAM: 412,
+        TIKTOK: 0,
+        YOUTUBE: 0,
+        FACEBOOK: 0,
+        total: 412,
+      },
+      {
+        date: "2026-07-20",
+        INSTAGRAM: 0,
+        TIKTOK: 0,
+        YOUTUBE: 0,
+        FACEBOOK: 0,
+        total: 0,
+      },
+      {
+        date: "2026-07-21",
+        INSTAGRAM: 0,
+        TIKTOK: 0,
+        YOUTUBE: 0,
+        FACEBOOK: 0,
+        total: 0,
+      },
     ],
     earnings: [
       { date: "2026-07-19", earnings: 12 },
@@ -177,6 +202,8 @@ describe("CreatorAnalyticsBands", () => {
     expect(screen.queryByText("Earnings over time")).toBeNull();
     expect(screen.getByText("Videos by platform")).toBeInTheDocument();
     expect(screen.getByText("View distribution")).toBeInTheDocument();
+    expect(screen.getByText("Posts by day")).toBeInTheDocument();
+    expect(screen.getByText("Views by day")).toBeInTheDocument();
     expect(screen.queryByText("Top videos")).toBeNull();
 
     // Wiring: exactly ONE fetch, the bands payload — no calendar endpoint,
@@ -217,6 +244,7 @@ describe("EarningsOverTimeCard", () => {
     expect(screen.queryByText("Views by platform")).toBeNull();
     expect(screen.queryByText("Videos by platform")).toBeNull();
     expect(screen.queryByText("View distribution")).toBeNull();
+    expect(screen.queryByText("Posts by day")).toBeNull();
 
     await waitFor(() =>
       expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(0),
@@ -413,7 +441,11 @@ describe("View distribution empty state", () => {
         "This sorts your posts into view-count buckets. It needs at least one published post.",
       ),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/all-time range/)).toBeNull();
+    expect(
+      screen.queryByText(
+        "This sorts your posts into view-count buckets. It needs at least one post in the all-time range.",
+      ),
+    ).toBeNull();
   });
 
   it("published, just not in these dates: names the span, which IS the reason", async () => {

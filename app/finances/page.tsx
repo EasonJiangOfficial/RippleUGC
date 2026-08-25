@@ -34,6 +34,7 @@ import {
   monthSummaryLabel,
 } from "@/lib/finances/earnings-report";
 import { UnifiedEarningsChart } from "@/components/finances/UnifiedEarningsChart";
+import { EarningsCalendar } from "@/components/finances/EarningsCalendar";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   AreaChart,
@@ -933,6 +934,8 @@ export default function FinancesPage() {
           </motion.div>
         ))}
       </div>
+
+      <EarningsCalendar campaignId={campaignFilter || null} />
 
       {/* Earnings Chart — ONE chart for BOTH income views. With a bounded
           period the server's projection buckets drive the x-axis and the
