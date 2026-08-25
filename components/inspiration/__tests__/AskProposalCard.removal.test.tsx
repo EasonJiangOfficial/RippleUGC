@@ -162,6 +162,20 @@ describe("the press", () => {
     window.removeEventListener("ripple:planner-refresh", spy);
   });
 
+  it("refreshes the planner after an earlier write even if a later fetch throws", async () => {
+    const spy = vi.fn();
+    window.addEventListener("ripple:planner-refresh", spy);
+    await renderCard();
+    fetchMock
+      .mockResolvedValueOnce(json(200, { success: true }))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await userEvent.click(screen.getByRole("button", { name: /Remove 2/ }));
+    await screen.findByRole("status");
+    expect(spy).toHaveBeenCalled();
+    expect(screen.getByRole("status").textContent).toContain("Removed 1 row");
+    window.removeEventListener("ripple:planner-refresh", spy);
+  });
+
   it("⛳ a 404 counts as REMOVED, not as a failure — the row is gone either way", async () => {
     await renderCard();
     fetchMock

@@ -24,7 +24,7 @@
  * ⚠️ Tailwind is 3.4 here, where `bg-[var(--x)]/NN` compiles to ZERO CSS in
  * silence. Every translucent fill below is an explicit `color-mix(...)`.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ChevronRight, Clock } from "lucide-react";
 import { ReadOnlyPostDetail } from "@/components/posts/ReadOnlyPostDetail";
@@ -354,6 +354,11 @@ export function EditingJobsList({
    * reload cannot leave a stale copy of the post on screen.
    */
   const [openId, setOpenId] = useState<string | null>(null);
+  const openPost = rows.find((r) => r.id === openId)?.detail ?? null;
+
+  useEffect(() => {
+    if (openId !== null && openPost == null) setOpenId(null);
+  }, [openId, openPost]);
 
   // One timestamp per render pass, shared by the sort, the tint and every
   // line. Reading Date.now() per row let a row sort into a band its own
@@ -509,8 +514,8 @@ export function EditingJobsList({
           only one copy of it exists at a time. The shell is the app
           `SlideoutPanel` (right drawer), not a centered modal. */}
       <ReadOnlyPostDetail
-        post={rows.find((r) => r.id === openId)?.detail ?? null}
-        open={openId !== null}
+        post={openPost}
+        open={openPost !== null}
         onClose={() => setOpenId(null)}
         assetsEndpoint={assetsEndpoint}
       />

@@ -110,6 +110,13 @@ function pctOf(part: number, total: number): number {
   return Math.round((part / total) * 100);
 }
 
+/** Missing readings are null. Do not coerce them to 0. */
+function knownViewCount(p: PublicAnalyticsPost): number | null {
+  return typeof p.viewCount === "number" && Number.isFinite(p.viewCount)
+    ? p.viewCount
+    : null;
+}
+
 function postedDate(postedAt: Date | string | null | undefined): Date | null {
   if (!postedAt) return null;
   const at = postedAt instanceof Date ? postedAt : new Date(postedAt);
@@ -127,7 +134,9 @@ export function buildPublicPlatformViews(
   };
   for (const p of posts) {
     if (!isPlatform(p.platform)) continue;
-    views[p.platform] += p.viewCount ?? 0;
+    const viewsKnown = knownViewCount(p);
+    if (viewsKnown == null) continue;
+    views[p.platform] += viewsKnown;
   }
   const total = PLATFORMS.reduce((sum, plat) => sum + views[plat], 0);
   return PLATFORMS.map((platform) => ({
@@ -183,7 +192,8 @@ export function buildPublicViewDistribution(
 ): PublicViewBucket[] {
   const counts = PUBLIC_VIEW_BUCKETS.map(() => 0);
   for (const p of posts) {
-    const v = p.viewCount ?? 0;
+    const v = knownViewCount(p);
+    if (v == null) continue;
     for (let i = 0; i < PUBLIC_VIEW_BUCKETS.length; i += 1) {
       const b = PUBLIC_VIEW_BUCKETS[i];
       if (v >= b.min && (b.max === null || v < b.max)) {
@@ -227,7 +237,9 @@ export function buildPublicDealViews(
     if (!at) continue;
     const i = index.get(toDateKey(at));
     if (i === undefined) continue;
-    series[i][p.dealId] = Number(series[i][p.dealId] ?? 0) + (p.viewCount ?? 0);
+    const viewsKnown = knownViewCount(p);
+    if (viewsKnown == null) continue;
+    series[i][p.dealId] = Number(series[i][p.dealId] ?? 0) + viewsKnown;
   }
   return { deals, series };
 }
@@ -247,7 +259,9 @@ export function buildPublicEngagementSeries(
     const key = toDateKey(at);
     const bucket = byDay.get(key);
     if (!bucket) continue;
-    bucket.views += p.viewCount ?? 0;
+    const viewsKnown = knownViewCount(p);
+    if (viewsKnown == null) continue;
+    bucket.views += viewsKnown;
     bucket.interactions += (p.likeCount ?? 0) + (p.commentCount ?? 0);
   }
   return keys.map((date) => {
@@ -357,7 +371,7 @@ export function buildPublicAnalyticsForRange(
     viewsSeries: buildPublicViewsSeries(
       filtered.map((p) => ({
         postedAt: p.postedAt ?? null,
-        viewCount: p.viewCount ?? 0,
+        viewCount: knownViewCount(p) ?? 0,
       })),
       end,
       days,

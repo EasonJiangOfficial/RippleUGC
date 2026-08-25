@@ -183,6 +183,7 @@ function statsRow(over: Partial<{
   viewCount: number;
   likeCount: number;
   commentCount: number;
+  viewsSyncedAt: Date | null;
   connectedAccount: { campaignId: string | null } | null;
   unifiedVideoLink: { unifiedVideoId: string } | null;
   postedAt: Date;
@@ -192,6 +193,7 @@ function statsRow(over: Partial<{
     viewCount: 0,
     likeCount: 0,
     commentCount: 0,
+    viewsSyncedAt: null,
     connectedAccount: { campaignId: null, campaign: null },
     unifiedVideoLink: null,
     postedAt: new Date("2026-08-01T00:00:00.000Z"),
@@ -307,6 +309,9 @@ beforeEach(() => {
   // to the same portfolio mock fns (updateMany + update).
   mockPrisma.$transaction.mockImplementation(async (fn: any) =>
     fn({
+      user: {
+        update: (a: unknown) => mockPrisma.user.update(a),
+      },
       portfolio: {
         updateMany: (a: unknown) => mockPrisma.portfolio.updateMany(a),
         update: (a: unknown) => mockPrisma.portfolio.update(a),
@@ -887,6 +892,74 @@ describe("getPublicCreatorProfile · stats accuracy", () => {
     const profile = await getPublicCreatorProfile("katie");
     expect(profile!.videoCount).toBe(2);
     expect(profile!.platformVideos.reduce((s, r) => s + r.value, 0)).toBe(3);
+  });
+
+  it("stats query includes synced posts with no mediaUrl; display query still requires one", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    wireReads({
+      accounts: [],
+      stats: [statsRow({ viewCount: 800, viewsSyncedAt: new Date("2026-08-01") })],
+      display: [],
+    });
+    await getPublicCreatorProfile("katie");
+    const calls = mockPrisma.platformPost.findMany.mock.calls.map(
+      (c) => c[0] as { where?: Record<string, unknown>; take?: number },
+    );
+    const statsCall = calls.find(
+      (c) => !c.take && !(c.where as { postedAt?: unknown } | undefined)?.postedAt,
+    );
+    const displayCall = calls.find((c) => c.take);
+    expect(statsCall?.where).toBeDefined();
+    expect(statsCall?.where).not.toHaveProperty("mediaUrl");
+    expect(displayCall?.where).toMatchObject({ mediaUrl: { not: null } });
+  });
+
+  it("includes a synced post without a media URL in counts and views when it has a real reading", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    wireReads({
+      accounts: [],
+      stats: [
+        statsRow({
+          viewCount: 800,
+          likeCount: 8,
+          commentCount: 2,
+          viewsSyncedAt: new Date("2026-08-01"),
+        }),
+      ],
+      display: [],
+    });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.totalViews).toBe(800);
+    expect(profile!.videoCount).toBe(1);
+    expect(profile!.engagementRate).toBeCloseTo(10 / 800, 8);
+  });
+
+  it("does not treat a missing view reading as 0 in totals, engagement, or the 0-view bucket", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    wireReads({
+      accounts: [],
+      stats: [
+        statsRow({
+          viewCount: 100,
+          likeCount: 5,
+          commentCount: 1,
+          viewsSyncedAt: new Date("2026-08-01"),
+        }),
+        statsRow({
+          viewCount: 0,
+          likeCount: 99,
+          commentCount: 9,
+          viewsSyncedAt: null,
+        }),
+      ],
+      display: [],
+    });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.totalViews).toBe(100);
+    expect(profile!.engagementRate).toBeCloseTo(0.06, 8);
+    expect(profile!.viewDistribution.find((b) => b.label === "0")?.count).toBe(0);
+    expect(profile!.videoCount).toBe(2);
+    expect(profile!.analyticsPosts?.some((p) => p.viewCount == null)).toBe(true);
   });
 
   it("keeps every stats row on analyticsPosts and all-time series (no 400 cap)", async () => {
@@ -1832,6 +1905,44 @@ describe("savePortfolioProfile · happy save (write shape)", () => {
     expect(mockPrisma.portfolio.updateMany).not.toHaveBeenCalled();
     const updateArg = mockPrisma.portfolio.update.mock.calls[0][0];
     expect(updateArg.data.marketplaceListed).toBe(false);
+  });
+
+  it("runs User and Portfolio writes on the same transaction client", async () => {
+    wireEligibleSave();
+    const txUser = vi.fn().mockResolvedValue({});
+    mockPrisma.$transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) =>
+      fn({
+        user: { update: txUser },
+        portfolio: {
+          updateMany: (a: unknown) => mockPrisma.portfolio.updateMany(a),
+          update: (a: unknown) => mockPrisma.portfolio.update(a),
+        },
+      }),
+    );
+    await savePortfolioProfile("creator-1", { ...goodInput, listed: true });
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(txUser).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.user.update).not.toHaveBeenCalled();
+    expect(mockPrisma.portfolio.update).toHaveBeenCalled();
+  });
+
+  it("does not keep User visibility when the Portfolio write fails", async () => {
+    wireEligibleSave();
+    const txUser = vi.fn().mockResolvedValue({});
+    mockPrisma.$transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) =>
+      fn({
+        user: { update: txUser },
+        portfolio: {
+          updateMany: (a: unknown) => mockPrisma.portfolio.updateMany(a),
+          update: () => Promise.reject(new Error("portfolio write failed")),
+        },
+      }),
+    );
+    await expect(
+      savePortfolioProfile("creator-1", { ...goodInput, listed: true }),
+    ).rejects.toThrow("portfolio write failed");
+    expect(txUser).toHaveBeenCalled();
+    expect(mockPrisma.user.update).not.toHaveBeenCalled();
   });
 
   it("returns { ok:true, data } with freshly-rebuilt editor data", async () => {

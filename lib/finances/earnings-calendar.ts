@@ -29,6 +29,15 @@ export interface CalendarCampaignLine {
   totalEarned: number;
 }
 
+/** Synced posts used for content metrics (views, post counts, top video). */
+export interface CalendarContentRow {
+  postedAt: string;
+  totalViews: number;
+  campaignName: string;
+  description: string;
+  excluded?: boolean;
+}
+
 function toCents(n: number): number {
   return Math.round(n * 100) / 100;
 }
@@ -141,6 +150,8 @@ export function buildEarningsCalendar(args: {
   /** Canonical month total from the month-windowed finances payload. */
   thisMonth?: number;
   avgPerVideo?: number;
+  /** All synced posts in scope. Money still uses `rows`. */
+  contentRows?: readonly CalendarContentRow[];
 }): EarningsCalendarModel {
   const now = args.now ?? new Date();
   const { end } = localMonthRange(args.month);
@@ -165,13 +176,22 @@ export function buildEarningsCalendar(args: {
     const key = localDayKey(at);
     if (key.slice(0, 7) !== args.month) continue;
     ensure(key);
-    videos.set(key, (videos.get(key) ?? 0) + 1);
     const cell = money.get(key)!;
     if (isRowEarningsUnknown(row)) {
       cell.unknown = true;
     } else if (!row.excluded) {
       cell.amount = toCents(cell.amount + safeAmount(row.totalEarned));
     }
+  }
+
+  const content = args.contentRows ?? args.rows;
+  for (const row of content) {
+    const at = new Date(row.postedAt);
+    if (Number.isNaN(at.getTime())) continue;
+    const key = localDayKey(at);
+    if (key.slice(0, 7) !== args.month) continue;
+    ensure(key);
+    videos.set(key, (videos.get(key) ?? 0) + 1);
   }
 
   const latestByCampaign = latestRowDateByCampaign(args.rows);
@@ -246,7 +266,7 @@ export function buildEarningsCalendar(args: {
   }
 
   let topVideo: EarningsCalendarHighlights["topVideo"] = null;
-  for (const row of args.rows) {
+  for (const row of content) {
     if (row.excluded) continue;
     const at = new Date(row.postedAt);
     if (Number.isNaN(at.getTime())) continue;
@@ -273,7 +293,7 @@ export function buildEarningsCalendar(args: {
   }
 
   const todayRows = monthContainsToday
-    ? args.rows.filter((row) => {
+    ? content.filter((row) => {
         const at = new Date(row.postedAt);
         return !Number.isNaN(at.getTime()) && localDayKey(at) === todayKey;
       })
