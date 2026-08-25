@@ -384,6 +384,40 @@ describe("ProfileEditor", () => {
     expect(motion.checked).toBe(true);
   });
 
+  it("leaves extra open-catalog UGC deals unchecked until picked", async () => {
+    vi.stubGlobal(
+      "fetch",
+      mockFetch(
+        editorData({
+          pool: {
+            videos: [],
+            accounts: [],
+            brands: [{ key: "b1", name: "GlowCo", logoUrl: null, websiteUrl: null }],
+          },
+        }),
+        undefined,
+        [
+          {
+            id: "master-folk",
+            name: "Folk",
+            color: "#111",
+            logoUrl: null,
+            brandLabel: "Folk",
+            niche: null,
+            brandId: "folk-brand",
+          },
+        ],
+      ),
+    );
+    render(<ProfileEditor />);
+    const section = await waitFor(() => screen.getByTestId("portfolio-ugc-deals"));
+    await waitFor(() => expect(within(section).getByText("Folk")).toBeTruthy());
+    const glow = within(section).getByText("GlowCo").closest("label")!.querySelector("input")!;
+    const folk = within(section).getByText("Folk").closest("label")!.querySelector("input")!;
+    expect(glow.checked).toBe(true);
+    expect(folk.checked).toBe(false);
+  });
+
   it("adds an open catalog UGC deal without calling join", async () => {
     const fetchMock = mockFetch(
       editorData({
@@ -409,8 +443,8 @@ describe("ProfileEditor", () => {
     vi.stubGlobal("fetch", fetchMock);
     render(<ProfileEditor />);
     const section = await waitFor(() => screen.getByTestId("portfolio-ugc-deals"));
-    await waitFor(() => expect(within(section).getByRole("button", { name: /Add/ })).toBeTruthy());
-    fireEvent.click(within(section).getByRole("button", { name: /Add/ }));
+    await waitFor(() => expect(within(section).getByText("Folk")).toBeTruthy());
+    fireEvent.click(within(section).getByText("Folk").closest("label")!.querySelector("input")!);
     fireEvent.click(screen.getByRole("button", { name: /Save portfolio/ }));
     await waitFor(() => {
       const putCall = fetchMock.mock.calls.find((c) => c[1]?.method === "PUT");
@@ -420,5 +454,99 @@ describe("ProfileEditor", () => {
     const body = JSON.parse((putCall[1] as RequestInit).body as string);
     expect(body.curation.showcaseBrands.map((b: { name: string }) => b.name)).toContain("Folk");
     expect(fetchMock.mock.calls.some((c) => /\/joinable\/[^/]+\/join/.test(String(c[0])))).toBe(false);
+  });
+
+  it("pages Brands to show at 5 rows and keeps checks across pages", async () => {
+    const memberships = Array.from({ length: 7 }, (_, i) => ({
+      key: `m${i + 1}`,
+      name: `Member ${i + 1}`,
+      logoUrl: null,
+      websiteUrl: null,
+    }));
+    vi.stubGlobal(
+      "fetch",
+      mockFetch(
+        editorData({
+          pool: { videos: [], accounts: [], brands: memberships },
+        }),
+        undefined,
+        [
+          {
+            id: "master-folk",
+            name: "Folk Extra",
+            color: "#111",
+            logoUrl: null,
+            brandLabel: "Folk",
+            niche: "beauty",
+            brandId: "folk-brand",
+          },
+        ],
+      ),
+    );
+    render(<ProfileEditor />);
+    const section = await waitFor(() => screen.getByTestId("portfolio-ugc-deals"));
+    await waitFor(() => expect(within(section).getByText("Member 1")).toBeTruthy());
+    expect(within(section).getByPlaceholderText("Search by UGC deal, brand, or niche")).toBeTruthy();
+    expect(within(section).queryByText("Member 6")).toBeNull();
+    expect(within(section).getAllByRole("checkbox")).toHaveLength(5);
+    fireEvent.click(within(section).getByRole("button", { name: "Next page" }));
+    await waitFor(() => expect(within(section).getByText("Member 6")).toBeTruthy());
+    expect(within(section).queryByText("Member 1")).toBeNull();
+    const member6 = within(section).getByText("Member 6").closest("label")!.querySelector("input")!;
+    expect(member6.checked).toBe(true);
+    const folk = within(section).getByText("Folk Extra").closest("label")!.querySelector("input")!;
+    expect(folk.checked).toBe(false);
+    fireEvent.click(folk);
+    fireEvent.click(within(section).getByRole("button", { name: "Previous page" }));
+    await waitFor(() => expect(within(section).getByText("Member 1")).toBeTruthy());
+    expect(
+      within(section).getByText("Member 1").closest("label")!.querySelector("input")!.checked,
+    ).toBe(true);
+    fireEvent.click(within(section).getByRole("button", { name: "Next page" }));
+    await waitFor(() => expect(within(section).getByText("Folk Extra")).toBeTruthy());
+    expect(
+      within(section).getByText("Folk Extra").closest("label")!.querySelector("input")!.checked,
+    ).toBe(true);
+  });
+
+  it("search filters the Brands to show list and resets to page 1", async () => {
+    const memberships = Array.from({ length: 6 }, (_, i) => ({
+      key: `m${i + 1}`,
+      name: `Member ${i + 1}`,
+      logoUrl: null,
+      websiteUrl: null,
+    }));
+    vi.stubGlobal(
+      "fetch",
+      mockFetch(
+        editorData({
+          pool: { videos: [], accounts: [], brands: memberships },
+        }),
+        undefined,
+        [
+          {
+            id: "master-glow",
+            name: "Glow Night",
+            color: "#111",
+            logoUrl: null,
+            brandLabel: "GlowCo",
+            niche: "skincare",
+            brandId: "glow-brand",
+          },
+        ],
+      ),
+    );
+    render(<ProfileEditor />);
+    const section = await waitFor(() => screen.getByTestId("portfolio-ugc-deals"));
+    await waitFor(() => expect(within(section).getByText("Member 1")).toBeTruthy());
+    fireEvent.click(within(section).getByRole("button", { name: "Next page" }));
+    await waitFor(() => expect(within(section).getByText("Member 6")).toBeTruthy());
+    fireEvent.change(within(section).getByPlaceholderText("Search by UGC deal, brand, or niche"), {
+      target: { value: "glow" },
+    });
+    await waitFor(() => expect(within(section).getByText("Glow Night")).toBeTruthy());
+    expect(within(section).queryByText("Member 6")).toBeNull();
+    expect(within(section).queryByText("Member 1")).toBeNull();
+    expect(within(section).queryByRole("button", { name: "Next page" })).toBeNull();
   });
 });

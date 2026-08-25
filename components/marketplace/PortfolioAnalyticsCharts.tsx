@@ -18,6 +18,7 @@ import {
 import { buildPublicAnalyticsForRange } from "@/lib/marketplace/public-analytics";
 import {
   normalizePortfolioDisplay,
+  PORTFOLIO_PUBLIC_DEFAULT_RANGE,
   type PortfolioDisplay,
 } from "@/lib/marketplace/profile-display";
 import {
@@ -105,7 +106,7 @@ export function PortfolioAnalyticsCharts({
   >;
   display?: PortfolioDisplay;
 }) {
-  const [range, setRange] = useState<DashboardRangeKey>("1m");
+  const [range, setRange] = useState<DashboardRangeKey>(PORTFOLIO_PUBLIC_DEFAULT_RANGE);
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd] = useState("");
   const flags = normalizePortfolioDisplay(display).charts;

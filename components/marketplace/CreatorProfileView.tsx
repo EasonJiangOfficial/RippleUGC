@@ -48,19 +48,21 @@ function SectionHeading({ children }: { children: React.ReactNode }) {
 function NichePills({ niches }: { niches: readonly string[] }) {
   if (niches.length === 0) return null;
   return (
-    <ul
-      data-testid="portfolio-niches"
-      className="flex w-full flex-wrap content-start gap-2 md:grid md:grid-cols-2"
-    >
-      {niches.map((niche) => (
-        <li
-          key={niche}
-          className="inline-flex items-center rounded-full border border-themed bg-[var(--surface-secondary)] px-3 py-1 text-sm text-themed md:min-h-9 md:justify-center"
-        >
-          {niche}
-        </li>
-      ))}
-    </ul>
+    <div data-testid="portfolio-niches" className="min-w-0">
+      <h2 className="text-xs font-medium uppercase tracking-[0.18em] text-[var(--color-primary)]">
+        Niches
+      </h2>
+      <ul className="mt-3 flex flex-wrap content-start gap-2">
+        {niches.map((niche) => (
+          <li
+            key={niche}
+            className="inline-flex items-center rounded-full border border-themed bg-[var(--surface-secondary)] px-3 py-1 text-sm text-themed"
+          >
+            {niche}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
