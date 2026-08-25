@@ -7,12 +7,11 @@
  * (<= 16 MiB) or `/api/videos/multipart/create` (over it). But middleware.ts
  * confines an EDITOR session to /editor + /api/editor and exempts creator APIs
  * only from `CREATOR_SELF_SCOPED_API_ROUTES`, and only when
- * `token.isCreatorEnabled === true`. That list has `/api/videos/presign` but NO
- * `/api/videos/multipart/*` entry at all, and the matcher is segment-exact and
- * fail-closed. So an editor with a 90 MB export was 403'd, "That cut did not
- * upload." repeated forever, no `deliveredVideoId` was ever minted, DELIVER was
- * unreachable and the loop could not close. A small cut only worked for the
- * subset of editors who happened to hold the dual-account flag.
+ * `token.isCreatorEnabled === true`. Delivery itself now mounts under
+ * `/api/editor/videos/**`. The creator multipart routes are on the allowlist
+ * so a dual-account staffer can upload their own footage as a creator; an
+ * unflagged editor still 403s on `/api/videos/multipart/*` and must use the
+ * editor mount.
  *
  * This was LIVE on production, not only a defect in a port: the FINISH path
  * these routes serve is main's own editor delivery. Nothing caught it because
@@ -88,7 +87,7 @@ describe("middleware — an unflagged editor can reach the delivery uploader", (
     }
   });
 
-  it("403s the multipart routes even for a FLAGGED editor: they are not on the creator allowlist", async () => {
+  it("lets a FLAGGED editor reach creator multipart — they are uploading as a creator, not delivering a cut", async () => {
     mockGetToken.mockResolvedValue({
       ...UNFLAGGED_EDITOR,
       isCreatorEnabled: true,
@@ -99,15 +98,15 @@ describe("middleware — an unflagged editor can reach the delivery uploader", (
       "/api/videos/multipart/abort",
     ]) {
       const res = await middleware(reqFor(path));
-      expect(res.status, `${path} must stay 403`).toBe(403);
+      expect(res.status, `${path} must be reachable when flagged`).toBe(200);
     }
-    // The precise reason, stated as a fact rather than inferred from the 403:
-    // widening this list is the direction the fix deliberately did NOT take.
-    expect(
-      CREATOR_SELF_SCOPED_API_ROUTES.some((r) =>
-        r.startsWith("/api/videos/multipart"),
-      ),
-    ).toBe(false);
+    expect(CREATOR_SELF_SCOPED_API_ROUTES).toEqual(
+      expect.arrayContaining([
+        "/api/videos/multipart/create",
+        "/api/videos/multipart/complete",
+        "/api/videos/multipart/abort",
+      ]),
+    );
   });
 
   it("403s a NON-editor on the editor upload routes", async () => {
