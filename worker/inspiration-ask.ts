@@ -1061,24 +1061,29 @@ const UNPLAN_TOOL_NAME = "unplan_planner_rows";
  * index outside the printed set is not "a row we cannot find" — it is proof the
  * model went outside its evidence, and the whole call is REFUSED.
  *
- * The printed set already excludes every row with footage, every published or
- * in-flight row, every past row and every row out at an editor. So the worst a
- * perfectly-adversarial model can do with this tool is offer the creator a card
- * proposing to un-plan their own empty future rows, which the creator then has
- * to press.
+ * The printed set includes empty rows AND existing rows that still have a
+ * reference (so detach can reach them). Footage rows are never deleted:
+ * `removeRefs` on a row with videoId is refused, and the round-trip re-check
+ * drops a delete if footage appeared since the list was printed. Published,
+ * in-flight, and editor-held rows stay out. The worst a perfectly-adversarial
+ * model can do is offer a confirm card, which the creator then has to press.
  */
 const UNPLAN_PLANNER_ROWS_TOOL: Record<string, unknown> = {
   type: "function",
   name: UNPLAN_TOOL_NAME,
   description:
-    "Propose removing planner rows the creator no longer wants, or taking the " +
-    "reference video off a row while keeping the row. Call this ONCE, and only " +
-    "when the creator asked you to remove, clear, delete or tidy planner rows. " +
-    "NOTHING IS DELETED by calling it: the creator sees a card listing the rows " +
-    "and must press the button. Name rows ONLY by their number from the " +
-    "[Planner row n] list you were given — you cannot touch anything that is " +
-    "not on that list, and that list already excludes rows with footage, " +
-    "published rows, past rows and rows out at an editor.",
+    "Propose removing empty planner rows, or taking the reference video off " +
+    "an EXISTING row while keeping the row. Call this ONCE when the creator " +
+    "asked you to remove, clear, delete, detach, or tidy planner rows. This " +
+    "is a real planner write, equal to propose_planner_rows: ADD IS NOT THE " +
+    "ONLY PLANNER ACTION. NEVER say you can only propose new rows, and NEVER " +
+    "say the available planner action only proposes new rows. NOTHING IS " +
+    "DELETED by calling it: the creator sees a confirm card listing the rows " +
+    "(same visual language as add) and must press Confirm. Name rows ONLY by " +
+    "their number from the [Planner row n] list. removeRefs deletes an empty " +
+    "row (no footage). detachRefs takes the reference off an existing row. " +
+    "If that list is empty, say you found no matching rows. You cannot " +
+    "delete a row that has footage.",
   parameters: {
     type: "object",
     properties: {
@@ -1086,14 +1091,17 @@ const UNPLAN_PLANNER_ROWS_TOOL: Record<string, unknown> = {
         type: "array",
         items: { type: "integer" },
         description:
-          "The [Planner row n] numbers to remove entirely, e.g. [1, 3].",
+          "The [Planner row n] numbers to remove entirely, e.g. [1, 3]. " +
+          "Only empty rows with no footage. Rows with a video attached cannot " +
+          "be deleted this way.",
       },
       detachRefs: {
         type: "array",
         items: { type: "integer" },
         description:
-          "The [Planner row n] numbers to keep, but with their reference video " +
-          "taken off.",
+          "The [Planner row n] numbers to take the reference video off. " +
+          "Keeps the row. Use this for EXISTING rows that already have a " +
+          "reference attached, including a named UGC Deal like Phrasly.",
       },
     },
     required: [],
@@ -1198,14 +1206,39 @@ export async function executeUnplanTool(
     })),
   ];
 
-  // ⛳ RE-ASKED AFTER THE ROUND TRIP. The list was built before an LLM call that
-  // can take a minute; a row published, filmed or handed to an editor since
-  // then must not reach the card. `listRemovableRows` is re-run rather than a
-  // bespoke query written, so there is still exactly one definition of the line.
-  const stillRemovable = new Set(
-    (await listRemovableRows(ctx.userId)).map((r) => r.id),
+  // ⛳ FOOTAGE IS NEVER DELETED. The query may list a row with videoId set
+  // so detachRefs can take its reference off. removeRefs on that row would
+  // hit DELETE /api/posts/[id] and destroy the storage object. Refuse whole.
+  const deleteWithFootage = picked.filter(
+    (p) => p.action === "delete" && p.row.videoId != null,
   );
-  const survivors = picked.filter((p) => stillRemovable.has(p.row.id));
+  if (deleteWithFootage.length > 0) {
+    return {
+      ok: false,
+      error: "has_footage",
+      detail:
+        "One or more rows you named in removeRefs already have footage. " +
+        "You cannot delete those rows. Use detachRefs to take the reference " +
+        "video off, or name only empty rows in removeRefs. Nothing was proposed.",
+    };
+  }
+
+  // ⛳ RE-ASKED AFTER THE ROUND TRIP, AND THE FRESH ROW IS WHAT GETS STORED.
+  // The list was built before an LLM call that can take a minute. A row that
+  // gained footage since then must not land on a delete card: Confirm DELETEs
+  // through /api/posts/[id], which destroys the storage object. Presence in
+  // the broadened list is not enough — that list now includes filmed rows so
+  // detach still works. Delete requires a fresh videoId of null.
+  const freshById = new Map(
+    (await listRemovableRows(ctx.userId)).map((r) => [r.id, r]),
+  );
+  const survivors = picked.flatMap((p) => {
+    const fresh = freshById.get(p.row.id);
+    if (!fresh) return [];
+    if (p.action === "delete" && fresh.videoId != null) return [];
+    if (p.action === "detach" && fresh.referenceVideoId == null) return [];
+    return [{ row: fresh, action: p.action }];
+  });
   if (survivors.length === 0) {
     return {
       ok: false,
@@ -1279,13 +1312,18 @@ async function runAskConversation(
   // Handing the model a tool whose every call would be refused buys nothing but
   // a wasted round trip — the rule `canPropose` already followed for the add
   // tool, now applied per tool.
+  // ⛳ UNPLAN IS ALWAYS GRANTED when this ask may write. Withholding it
+  // whenever the printed list is empty is how the model learned to say
+  // "I can only propose new rows" on a clear/detach question that still
+  // retrieved videos (add tool on, unplan tool off). An empty list is a
+  // honest "no matching rows" tool result, not a missing capability.
   const writeTools: Array<Record<string, unknown>> = propose
     ? [
         ...(propose.citations.some((c) => c.kind === "video") ||
         propose.links.length > 0
           ? [PROPOSE_PLANNER_ROWS_TOOL]
           : []),
-        ...(propose.plannerRows.length > 0 ? [UNPLAN_PLANNER_ROWS_TOOL] : []),
+        UNPLAN_PLANNER_ROWS_TOOL,
       ]
     : [];
   const round1 = await callAskLlm(
@@ -1565,8 +1603,24 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
      * parameter: the note slot already exists, already renders as its own
      * section, and every existing caller keeps its exact prompt shape.
      */
+    let scopedCampaignIds: string[] | undefined;
+    if (job.data.canPropose === true && context.campaignName) {
+      const owned = await prisma.campaign.findMany({
+        where: { userId: row.userId, isMaster: false, archivedAt: null },
+        select: { id: true, name: true },
+      });
+      const hit = matchAskCampaign(context.campaignName, owned);
+      if (hit) scopedCampaignIds = [...hit.ids];
+    }
     const plannerRows =
-      job.data.canPropose === true ? await listRemovableRows(row.userId) : [];
+      job.data.canPropose === true
+        ? await listRemovableRows(
+            row.userId,
+            MAX_ASK_PROPOSAL_ROWS,
+            new Date(),
+            scopedCampaignIds,
+          )
+        : [];
 
     /**
      * ⛳ WHICH REFERENCED LINKS COULD NOT BE READ — IN THE PROMPT, not only
@@ -1593,7 +1647,9 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
         linkOnly ? ASK_LINK_ONLY_NOTE : undefined,
         corpusEmpty ? ASK_EMPTY_CORPUS_NOTE : undefined,
         linkNote ?? undefined,
-        formatPlannerRowsNote(plannerRows),
+        job.data.canPropose === true
+          ? formatPlannerRowsNote(plannerRows)
+          : undefined,
       ]
         .filter(Boolean)
         .join("\n\n") || undefined;
@@ -1616,22 +1672,19 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
      * widened here (there is no PRO/LITE tiering on main, and
      * `lib/plan-entitlement.ts` does not exist).
      *
-     * There must also be something to act ON. An ask with no video citations,
-     * no pasted links and no removable planner rows has nothing to put on a
-     * card. `runAskConversation` then decides which of the two write tools each
-     * has evidence for, so a creator with an empty planner still gets the add
-     * tool and one with nothing cited still gets the remove tool.
+     * Unplan is always offered on a canPropose ask. Add still needs a video
+     * to attach (citations or pasted links). That split is applied inside
+     * `runAskConversation`.
      */
     // `?? []` is not defensive noise: a LINK-ONLY ask skips retrieval outright
     // and a job enqueued by an older deploy can arrive without the key, and
     // neither is a reason to crash the whole ask on a `.filter` of undefined.
     const askCitations = context.citations ?? [];
-    const proposableCitations = askCitations.filter((c) => c.kind === "video");
+    // Grant the write context whenever this ask may act. Unplan must be on
+    // the table even with zero removable rows and zero citations, or the
+    // model falls back to describing add as the only planner action.
     const propose =
-      job.data.canPropose === true &&
-      (proposableCitations.length > 0 ||
-        videoResolution.items.length > 0 ||
-        plannerRows.length > 0)
+      job.data.canPropose === true
         ? {
             userId: row.userId,
             citations: askCitations,

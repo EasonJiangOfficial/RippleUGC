@@ -77,6 +77,7 @@ import {
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import { formatHandle } from "@/lib/platform-display";
+import { notifyPlannerRefresh } from "@/lib/planner/refresh";
 
 /** One proposed row, exactly as the read door serves it. */
 interface ProposalItem {
@@ -271,22 +272,27 @@ export function AskProposalCard({ proposalId }: { proposalId: string }) {
         const url =
           item.action === "detach"
             ? `/api/posts/${encodeURIComponent(item.postId)}/reference-video`
-            : `/api/posts/${encodeURIComponent(item.postId)}`;
-        const res = await fetch(url, {
-          method: item.action === "detach" ? "PATCH" : "DELETE",
-          ...(item.action === "detach"
-            ? {
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ type: null, referenceVideoId: null }),
-              }
-            : {}),
-        });
-        if (res.ok || res.status === 404) {
-          if (item.action === "detach") detached += 1;
-          else removed += 1;
-        } else if (res.status === 409) {
-          busy += 1;
-        } else {
+            : `/api/posts/${encodeURIComponent(item.postId)}?emptyOnly=1`;
+        try {
+          const res = await fetch(url, {
+            method: item.action === "detach" ? "PATCH" : "DELETE",
+            ...(item.action === "detach"
+              ? {
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ type: null, referenceVideoId: null }),
+                }
+              : {}),
+          });
+          if (res.ok || res.status === 404) {
+            if (item.action === "detach") detached += 1;
+            else removed += 1;
+            notifyPlannerRefresh();
+          } else if (res.status === 409) {
+            busy += 1;
+          } else {
+            failed += 1;
+          }
+        } catch {
           failed += 1;
         }
       }
@@ -382,6 +388,7 @@ export function AskProposalCard({ proposalId }: { proposalId: string }) {
         planned: plannedByRef.size,
         referenceFailures,
       });
+      if (plannedByRef.size > 0) notifyPlannerRefresh();
     } catch {
       // The rows may exist — a retry replays them rather than duplicating.
       setError(
@@ -486,7 +493,7 @@ export function AskProposalCard({ proposalId }: { proposalId: string }) {
       >
         <p className="flex items-center gap-2 text-sm font-medium text-themed">
           <Trash2 className="h-4 w-4 text-blue-600" aria-hidden />
-          Clear {data.items.length}{" "}
+          Remove {data.items.length}{" "}
           {data.items.length === 1 ? "row" : "rows"} from your planner
         </p>
 
@@ -551,10 +558,11 @@ export function AskProposalCard({ proposalId }: { proposalId: string }) {
                 label="Removing"
               />
             )}
-            {confirming ? "Removing…" : `Remove ${count} from planner`}
+            {confirming ? "Removing…" : `Confirm remove ${count}`}
           </button>
           <p className="text-xs text-themed-dim">
-            Only empty, unfilmed rows. Nothing happens until you press.
+            This removes empty rows or takes reference videos off existing
+            rows. Nothing is changed until you press Confirm.
           </p>
         </div>
       </div>

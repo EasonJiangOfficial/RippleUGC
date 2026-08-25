@@ -419,6 +419,10 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/editor/posts/[id]/deliveries/route.ts": "exempt: editor role surface (middleware-confined; not view-as lane)", // GET does not call resolveActingUserId -> fences on requireEditor().creatorUserIds; the editor's OWN outbound files (PostEditDelivery), no connected-account or platform-post data
   "app/api/editor/posts/[id]/edit-assets/route.ts": "exempt: editor role surface (middleware-confined; not view-as lane)", // GET does not call resolveActingUserId -> fences on requireEditor().creatorUserIds; carries no connected-account or platform-post data at all
   "app/api/editor/videos/[id]/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/editor/videos/multipart/abort/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/editor/videos/multipart/complete/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/editor/videos/multipart/create/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/editor/videos/presign/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/editor/videos/route.ts": "exempt: editor role surface (middleware-confined; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/feedback/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/finances/post-payment/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie

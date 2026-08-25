@@ -28,9 +28,11 @@
  * allowlist, one byte cap.
  *
  * ⛔ NOT A PUBLISH GATE. Attaching a file writes no phase, no `videoId` and no
- * `editedVideoId`. The primary cut still rides `FINISH { deliveredVideoId }`,
- * and the creator's "Use this video" press is still the only thing that
- * repoints what publishes (`lib/posts/editor-hold.ts` is untouched).
+ * `editedVideoId`. `FINISH { deliveredVideoId }` still names the cut when the
+ * board has one. Jobs-list Finish sends no id: the route then promotes the
+ * first confirmed VIDEO already on this round's tray. The creator's "Use this
+ * video" press is still the only thing that repoints what publishes
+ * (`lib/posts/editor-hold.ts` is untouched).
  *
  * A row with `uploadedAt: null` is one whose object never arrived in storage.
  * The editor sees it, marked, because they are the person who can fix it; the
@@ -52,7 +54,10 @@ import {
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { formatBytes } from "@/lib/editing/edit-assets";
 import { MAX_DELIVERIES_PER_ROUND } from "@/lib/editing/edit-deliveries";
-import { uploadVideoFile } from "@/lib/upload/video-upload";
+import {
+  EDITOR_VIDEO_UPLOAD_BASE,
+  uploadVideoFile,
+} from "@/lib/upload/video-upload";
 
 interface Asset {
   id: string;
@@ -259,7 +264,9 @@ function DeliveryTray({ endpoint }: { readonly endpoint: string }) {
       const videoIds: string[] = [];
       for (const file of files) {
         setBusy(file.name);
-        const { videoId } = await uploadVideoFile(file);
+        const { videoId } = await uploadVideoFile(file, {
+          endpointBase: EDITOR_VIDEO_UPLOAD_BASE,
+        });
         videoIds.push(videoId);
       }
       setBusy("Attaching");

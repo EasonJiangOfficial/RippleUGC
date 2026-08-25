@@ -102,7 +102,7 @@ describe("redirectIfCreatorNavLocked", () => {
       }),
       nextStep: null,
     });
-    await expect(redirectIfCreatorNavLocked("/dashboard/portfolio")).rejects.toThrow(
+    await expect(redirectIfCreatorNavLocked("/referrals")).rejects.toThrow(
       "NEXT_REDIRECT:/dashboard",
     );
   });
@@ -129,7 +129,7 @@ describe("redirectIfCreatorNavLocked", () => {
     ["/finances", "accounts"],
     ["/inspiration", "plan"],
     ["/tools", "plan"],
-    ["/dashboard/portfolio", "plan"],
+    ["/dashboard/portfolio", "campaign"],
     ["/referrals", "plan"],
     ["/video-feedback", "plan"],
   ] as const)("redirects locked $href to the next onboarding step", async (href, blockedStep) => {

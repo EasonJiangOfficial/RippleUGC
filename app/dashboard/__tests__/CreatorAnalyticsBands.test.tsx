@@ -8,7 +8,7 @@
  * very different natural height with a tall stack kept leaving gaps no
  * matter which card got moved where).
  *
- * Pinned:
+ * Pins:
  *  - `CreatorAnalyticsBands` fetches GET /api/dashboard/analytics-bands
  *    ?window=all and renders "Views by platform" sharing a row with "Videos
  *    by platform" and "View distribution" — three cards, all the shared
@@ -45,6 +45,7 @@ import {
   screen,
   fireEvent,
   waitFor,
+  within,
 } from "@testing-library/react";
 
 vi.mock("recharts", () => {
@@ -100,11 +101,36 @@ import {
 const bandsPayload = {
   trends: {
     window: "30d",
-    viewsByPlatform: [],
     cadence: [
       { date: "2026-07-19", posts: 1 },
       { date: "2026-07-20", posts: 0 },
       { date: "2026-07-21", posts: 2 },
+    ],
+    viewsByPlatform: [
+      {
+        date: "2026-07-19",
+        INSTAGRAM: 412,
+        TIKTOK: 0,
+        YOUTUBE: 0,
+        FACEBOOK: 0,
+        total: 412,
+      },
+      {
+        date: "2026-07-20",
+        INSTAGRAM: 0,
+        TIKTOK: 0,
+        YOUTUBE: 0,
+        FACEBOOK: 0,
+        total: 0,
+      },
+      {
+        date: "2026-07-21",
+        INSTAGRAM: 0,
+        TIKTOK: 0,
+        YOUTUBE: 0,
+        FACEBOOK: 0,
+        total: 0,
+      },
     ],
     earnings: [
       { date: "2026-07-19", earnings: 12 },
@@ -158,7 +184,7 @@ afterEach(() => {
 });
 
 describe("CreatorAnalyticsBands", () => {
-  it("fetches the analytics-bands payload and renders Views-by-platform sharing a row with Videos-by-platform + View distribution — NO Earnings, NO Posting-cadence card", async () => {
+  it("fetches the analytics-bands payload and renders Views by platform + Videos by platform + View distribution — Chart | Calendar on each platform card, NO extra day-grid block, NO Earnings, NO Posting-cadence card", async () => {
     render(<CreatorAnalyticsBands />);
 
     // No Posting-cadence card, no month-calendar browser (owner: the creator
@@ -177,6 +203,16 @@ describe("CreatorAnalyticsBands", () => {
     expect(screen.queryByText("Earnings over time")).toBeNull();
     expect(screen.getByText("Videos by platform")).toBeInTheDocument();
     expect(screen.getByText("View distribution")).toBeInTheDocument();
+    expect(screen.queryByText("Posts by day")).toBeNull();
+    expect(screen.queryByText("Views by day")).toBeNull();
+    expect(
+      within(screen.getByRole("group", { name: "Views by platform view" })).getByRole("button", { name: "Calendar" }),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("group", { name: "Videos by platform view" })).getByRole("button", { name: "Calendar" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Platform mix" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Day metric" })).toBeNull();
     expect(screen.queryByText("Top videos")).toBeNull();
 
     // Wiring: exactly ONE fetch, the bands payload — no calendar endpoint,
@@ -203,6 +239,25 @@ describe("CreatorAnalyticsBands", () => {
     fireEvent.click(screen.getByText("Retry"));
     expect(await screen.findByText("Views by platform")).toBeInTheDocument();
   });
+
+  it("switches each platform card to Calendar without a second fetch", async () => {
+    render(<CreatorAnalyticsBands />);
+    expect(await screen.findByText("Views by platform")).toBeInTheDocument();
+    expect(screen.getByText("Videos by platform")).toBeInTheDocument();
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Views by platform view" })).getByRole("button", { name: "Calendar" }),
+    );
+    expect(screen.getByText("Views per day · selected dates")).toBeInTheDocument();
+    expect(screen.getByRole("grid")).toBeInTheDocument();
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Videos by platform view" })).getByRole("button", { name: "Calendar" }),
+    );
+    expect(screen.getByText("Posts per day · selected dates")).toBeInTheDocument();
+    expect(screen.getAllByRole("grid").length).toBe(2);
+    expect(screen.queryByText("Posts by day")).toBeNull();
+    const urls = vi.mocked(fetch).mock.calls.map((c) => String(c[0]));
+    expect(urls).toEqual(["/api/dashboard/analytics-bands?window=all"]);
+  });
 });
 
 describe("EarningsOverTimeCard", () => {
@@ -217,6 +272,7 @@ describe("EarningsOverTimeCard", () => {
     expect(screen.queryByText("Views by platform")).toBeNull();
     expect(screen.queryByText("Videos by platform")).toBeNull();
     expect(screen.queryByText("View distribution")).toBeNull();
+    expect(screen.queryByText("Posts by day")).toBeNull();
 
     await waitFor(() =>
       expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(0),
@@ -413,7 +469,11 @@ describe("View distribution empty state", () => {
         "This sorts your posts into view-count buckets. It needs at least one published post.",
       ),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/all-time range/)).toBeNull();
+    expect(
+      screen.queryByText(
+        "This sorts your posts into view-count buckets. It needs at least one post in the all-time range.",
+      ),
+    ).toBeNull();
   });
 
   it("published, just not in these dates: names the span, which IS the reason", async () => {

@@ -24,7 +24,7 @@
  * ⚠️ Tailwind is 3.4 here, where `bg-[var(--x)]/NN` compiles to ZERO CSS in
  * silence. Every translucent fill below is an explicit `color-mix(...)`.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ChevronRight, Clock } from "lucide-react";
 import { ReadOnlyPostDetail } from "@/components/posts/ReadOnlyPostDetail";
@@ -213,9 +213,13 @@ function JobRow({
       data-state={row.state}
       data-needs-viewer={mine ? "true" : "false"}
       className={[
-        "relative overflow-hidden rounded-xl",
+        "group relative overflow-hidden rounded-xl",
         "border border-themed",
+        // SAME wash as PostPlannerTable rows: lighter `--surface-hover`,
+        // `transition-colors` only. Do not invent a second hover language.
         tint.row,
+        "transition-colors hover:bg-[var(--surface-hover)]",
+        onOpen ? "cursor-pointer" : "",
       ].join(" ")}
     >
       {/* The rail is the FORM half of the state encoding. The badge is the
@@ -350,6 +354,11 @@ export function EditingJobsList({
    * reload cannot leave a stale copy of the post on screen.
    */
   const [openId, setOpenId] = useState<string | null>(null);
+  const openPost = rows.find((r) => r.id === openId)?.detail ?? null;
+
+  useEffect(() => {
+    if (openId !== null && openPost == null) setOpenId(null);
+  }, [openId, openPost]);
 
   // One timestamp per render pass, shared by the sort, the tint and every
   // line. Reading Date.now() per row let a row sort into a band its own
@@ -502,10 +511,11 @@ export function EditingJobsList({
           script, the creator's video, the REFERENCE VIDEO and the clip and
           delivery trays, money-free and with no write path, which is the whole
           list the owner asked for. It is mounted here rather than per row so
-          only one copy of it exists at a time. */}
+          only one copy of it exists at a time. The shell is the app
+          `SlideoutPanel` (right drawer), not a centered modal. */}
       <ReadOnlyPostDetail
-        post={rows.find((r) => r.id === openId)?.detail ?? null}
-        open={openId !== null}
+        post={openPost}
+        open={openPost !== null}
         onClose={() => setOpenId(null)}
         assetsEndpoint={assetsEndpoint}
       />

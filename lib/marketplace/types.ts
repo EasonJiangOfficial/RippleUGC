@@ -7,10 +7,15 @@
  * (server-only). Every value here is already serialized (numbers/strings/ISO
  * dates) — no Prisma.Decimal or Date ever reaches the client.
  *
- * SECURITY: a public profile DTO NEVER carries email, contactEmail, payout/
+ * SECURITY: a public profile DTO NEVER carries the login User.email, payout/
  * payment figures, OAuth tokens, storage paths, or the internal creator user id
- * — the public identifier is the portfolio `slug`. See `buildCreatorProfile`.
+ * — the public identifier is the portfolio `slug`. Opted-in publicEmail (from
+ * formData.contactEmail) is the only email that may appear. See
+ * `buildCreatorProfile`.
  */
+
+import type { PortfolioDisplay } from "./profile-display";
+import type { PublicAnalyticsPost } from "./public-analytics";
 
 /** The four platforms the marketplace surfaces (mirrors OverviewPlatformSplit). */
 export type MarketplacePlatform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
@@ -118,6 +123,47 @@ export interface CreatorPublicProfile {
   trendingVideos: MarketplaceVideo[];
   topAccounts: MarketplaceAccount[];
   brands: MarketplaceBrand[];
+  /** Community orgs the creator is in (orgType COMMUNITY). Never mixed into brands. */
+  communities: MarketplaceBrand[];
+  /** Creator-entered niches (form.niches / marketplace tags). Hidden when empty. */
+  niches: string[];
+  /** Public-safe all-time views series. No earnings. Empty-of-data when all zeros. */
+  viewsSeries: { date: string; views: number }[];
+  /** All-time views share by platform. Same donut the creator analytics page uses. */
+  platformViews: { platform: MarketplacePlatform; value: number; pct: number }[];
+  /** Deduped video count share by platform. */
+  platformVideos: { platform: MarketplacePlatform; value: number; pct: number }[];
+  /** Posts grouped into the same view-count buckets as creator analytics. */
+  viewDistribution: { label: string; count: number }[];
+  /**
+   * Views by UGC Deal over all time. Deal names only. No pay, CPM,
+   * or earnings fields.
+   */
+  dealViews: {
+    deals: { id: string; name: string }[];
+    series: Record<string, number | string>[];
+  };
+  /** Per-day (likes + comments) / views. Rate is a 0-1 fraction. */
+  engagementSeries: {
+    date: string;
+    views: number;
+    interactions: number;
+    rate: number;
+  }[];
+  totalLikes: number;
+  totalComments: number;
+  /**
+   * Opted-in public contact email (Portfolio formData.contactEmail). NEVER the
+   * login User.email. Null when the creator has not set one.
+   */
+  publicEmail: string | null;
+  /** Hero stat + analytics chart visibility. Defaults all on. */
+  display: PortfolioDisplay;
+  /**
+   * Compact public-safe posts for client-side time-range charts.
+   * postedAt is ISO. No pay fields.
+   */
+  analyticsPosts: PublicAnalyticsPost[];
 
   /** Link to the bespoke generated portfolio site — only when it is live. */
   generatedSiteUrl: string | null;
@@ -202,10 +248,17 @@ export interface CreatorProfileSettings {
   bio: string | null;
   tagline: string | null;
   niches: string[];
+  /** Opted-in public contact email. Empty string in the editor means unset. */
+  publicEmail: string | null;
+  display: PortfolioDisplay;
   curation: {
     featuredPostIds: string[];
     featuredAccountIds: string[];
     featuredBrandIds: string[];
+    /** Live memberships the creator hid from the public UGC Deal(s) slider. */
+    hiddenBrandIds?: string[];
+    /** Catalog extras to show on the public portfolio (not a membership join). */
+    showcaseBrands?: MarketplaceBrand[];
   };
 }
 
@@ -239,4 +292,6 @@ export interface CreatorProfileEditorData {
     accounts: MarketplaceAccount[];
     brands: MarketplaceBrand[];
   };
+  /** Names from the existing Niche taxonomy, for the settings picker. */
+  suggestedNiches: string[];
 }

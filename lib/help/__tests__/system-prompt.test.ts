@@ -56,4 +56,12 @@ describe("HELP_SYSTEM_PROMPT", () => {
     expect(HELP_SYSTEM_PROMPT).toContain("2-3 sentences");
     expect(HELP_SYSTEM_PROMPT).toContain("Feedback tab");
   });
+
+  it("says the research agent can remove and detach, not only add", () => {
+    expect(HELP_SYSTEM_PROMPT).toMatch(/clear EMPTY rows/i);
+    expect(HELP_SYSTEM_PROMPT).toMatch(/EXISTING rows/i);
+    expect(HELP_SYSTEM_PROMPT).toMatch(/Add is not the only planner write/i);
+    expect(HELP_SYSTEM_PROMPT).toMatch(/confirm card/i);
+    expect(HELP_SYSTEM_PROMPT).toMatch(/Never say the research agent can only propose new rows/i);
+  });
 });

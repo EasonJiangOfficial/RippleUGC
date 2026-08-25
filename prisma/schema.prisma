@@ -605,6 +605,9 @@ model User {
   // headline/tagline, not these fields. Lengths mirror the API zod caps (CR-7).
   creatorHeadline String? @db.VarChar(160)
   creatorBio      String? @db.VarChar(1000)
+  /// Marketplace editor overlay when the creator has no Portfolio row:
+  /// { niches, publicEmail, display }. Public-safe only; never login email.
+  marketplaceProfile Json?
 
   // ─── Dual-account: brand-side humans who ALSO want a creator account ─────────
   // A first-class opt-in so a role=BRAND owner OR a brand TEAM MEMBER (editor /

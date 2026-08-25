@@ -41,7 +41,6 @@ import { SectionHeading } from "./TrendsSection";
 import {
   ChartCard,
   ChartEmpty,
-  Donut,
   PLATFORM_COLORS,
   PLATFORM_LABELS,
   axisTick,
@@ -52,6 +51,7 @@ import {
   fmtIsoDayShort,
   seqColor,
   GRID_STROKE,
+  Donut,
 } from "./chart-kit";
 import type { DonutSlice } from "./chart-kit";
 

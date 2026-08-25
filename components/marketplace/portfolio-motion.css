@@ -1,0 +1,68 @@
+/* Importers: CreatorProfileView.tsx, PortfolioMarquee.tsx.
+   Production Linear type. No overdrive display sizes. */
+
+@keyframes portfolio-marquee-x {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes portfolio-fade-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.portfolio-marquee {
+  overflow: hidden;
+  padding-inline: 4px;
+}
+
+.portfolio-marquee-track {
+  animation: portfolio-marquee-x 32s linear infinite;
+  will-change: transform;
+  padding-block: 2px;
+}
+
+.portfolio-marquee-track:hover,
+.portfolio-marquee-track:focus-within {
+  animation-play-state: paused;
+}
+
+.portfolio-hero-in {
+  animation: portfolio-fade-up 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.portfolio-slider {
+  overflow-x: auto;
+  scroll-padding-inline: 4px;
+  padding-inline: 4px;
+  scrollbar-width: thin;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .portfolio-marquee {
+    overflow-x: auto;
+    scroll-padding-inline: 4px;
+  }
+
+  .portfolio-marquee-track {
+    animation: none !important;
+    will-change: auto;
+    transform: none !important;
+  }
+
+  .portfolio-hero-in {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}

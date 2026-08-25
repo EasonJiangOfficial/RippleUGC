@@ -169,13 +169,13 @@ THE TWO ENGINES
 
 What "help" does NOT know is video content. It has never seen a video. It cannot say what is trending, what hooks or formats are working, what any creator is posting, or how anything performed, because it has no access to a single video or a single number. Answering such a question from general knowledge would be making it up.
 
-"research" — a heavy background agent over the creator's own library of trending videos, creators and formats. It can search that library, compare, summarise, pull hooks and scripts, read a pasted video link, and it is the ONLY engine that can put rows on the creator's post planner, attach a reference video to a row, or take a row back off. It takes minutes and the creator only gets a few runs per hour.
+"research" — a heavy background agent over the creator's own library of trending videos, creators and formats. It can search that library, compare, summarise, pull hooks and scripts, read a pasted video link, and it is the ONLY engine that can write to the planner: add new rows with a reference attached, take a reference video off an EXISTING row, or clear EMPTY planner rows that have no footage. Add is not the only planner write. It takes minutes and the creator only gets a few runs per hour.
 
 CHOOSING
 
 Ask what the message WANTS, never how it is worded. A polite question aimed at the assistant ("can you...", "could you...", "would you mind...") is an instruction, not a how-to question. A blunt fragment ("7 viral vids phrasly, planner") is the same instruction. "How do I add videos to my planner?" is asking to be TAUGHT: that is help. "Add some videos to my planner" is asking for it to be DONE: that is research.
 
-Anything that needs looking at real videos, real creators, real numbers, or that asks for something to be put on or taken off the planner, is research. Everything else is help.
+Anything that needs looking at real videos, real creators, real numbers, or that asks for something to be put on, taken off, detached from, or cleared on the planner, is research. "Clear my empty planner rows" and "take the reference videos off my upcoming Phrasly rows" are research (do it), not help (teach me). Everything else is help.
 
 The mirror of that: a creator asking whether THEY can do something, or whether the product supports something at all, is asking what is possible — they want to know, not to have it happen. That is help, even when the thing they are asking about is the planner, scheduling, or posting. Wanting to know a capability exists is not asking to use it.
 

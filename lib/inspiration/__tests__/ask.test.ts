@@ -324,6 +324,17 @@ describe("buildAskSystemPrompt", () => {
       }
     });
 
+    it("names both planner write tools and forbids the add-only refusal", () => {
+      for (const tier of ["lookup", "creative", "generative"] as const) {
+        const prompt = buildAskSystemPrompt(tier);
+        expect(prompt).toContain("propose_planner_rows");
+        expect(prompt).toContain("unplan_planner_rows");
+        expect(prompt).toMatch(/Add is not the only planner write/i);
+        expect(prompt).toMatch(/NEVER say you can only propose new rows/i);
+        expect(prompt).toMatch(/Confirm/i);
+      }
+    });
+
     describe("creative tier (2026-07-24 ask-latency fix — Sonnet reasoning without a web-tool grant)", () => {
       // The whole point of this tier: routine "write me hooks" / "adapt this
       // script" asks get exactly the same reasoning + deliverables framing
