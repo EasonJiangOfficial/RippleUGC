@@ -3,7 +3,10 @@
 /**
  * Callers: app/dashboard/portfolio/page.tsx, ProfileEditor.test.tsx,
  * CreatorPortfolioEditorHarness. API: GET/PUT /api/portfolio/profile.
- * Owner: two-column card grid matching /settings (SettingsColumns + Card p-4).
+ * Owner: two packed stacks inside SettingsColumns (Card p-4, space-y-4).
+ * Left: Basics, Niches, Share link, Live preview. Right: UGC deals,
+ * Visibility, What brands see. Live preview stays in the left stack so
+ * the toggle column cannot open a hole under Share link.
  * Keep every field already shipped: display name, headline, bio, public
  * contact email, niches chips, brand pickers from open UGC Deals,
  * View Portfolio top-right, full share URL + copy.
@@ -339,6 +342,10 @@ export function ProfileEditor() {
       </header>
 
       <SettingsColumns data-testid="portfolio-settings-columns">
+        <div
+          data-testid="portfolio-settings-basics-column"
+          className="space-y-4"
+        >
         <Card className="p-4">
           <SettingsCardHeader
             icon={User}
@@ -489,6 +496,67 @@ export function ProfileEditor() {
           </Card>
         )}
 
+        {preview && (
+          <Card className="p-4" data-testid="portfolio-live-preview">
+            <SettingsCardHeader
+              icon={BarChart3}
+              title="Live preview"
+              description="Your stats and work are pulled live from your connected accounts. This is what brands see."
+            />
+            <div className="flex flex-wrap gap-6">
+              {display.stats.totalViews && (
+                <PreviewStat label="Total views" value={fmtCompact(preview.totalViews)} />
+              )}
+              {display.stats.campaignViews && (
+                <PreviewStat
+                  label="UGC Deal views"
+                  value={fmtCompact(preview.campaignViews)}
+                />
+              )}
+              {display.stats.videos && (
+                <PreviewStat label="Videos" value={fmtCompact(preview.videoCount)} />
+              )}
+              {display.stats.followers && (
+                <PreviewStat label="Followers" value={fmtCompact(preview.followers)} />
+              )}
+              {display.stats.engagement && (
+                <PreviewStat
+                  label="Engagement"
+                  value={formatEngagementRate(preview.engagementRate)}
+                />
+              )}
+            </div>
+            <section
+              id="connect"
+              className="mt-4 rounded-xl border border-themed surface-card p-6"
+            >
+              <h3 className="text-2xl font-medium tracking-tight text-themed">
+                Connect with me
+              </h3>
+              <p className="mt-4 text-base text-themed">
+                <span className="mr-2 text-themed-muted">Email</span>
+                {publicEmail.trim() ? (
+                  <a
+                    href={`mailto:${publicEmail.trim()}`}
+                    className="font-medium text-[var(--color-primary)] underline underline-offset-4"
+                  >
+                    {publicEmail.trim()}
+                  </a>
+                ) : (
+                  <span className="text-themed-muted">
+                    Add a public contact email to show Connect with me.
+                  </span>
+                )}
+              </p>
+            </section>
+          </Card>
+        )}
+        </div>
+
+        <div
+          data-testid="portfolio-settings-toggles-column"
+          className="space-y-4"
+        >
         <Card className="p-4" data-testid="portfolio-ugc-deals">
           <SettingsCardHeader
             icon={Building2}
@@ -663,64 +731,9 @@ export function ProfileEditor() {
             </div>
           </div>
         </Card>
+        </div>
 
       </SettingsColumns>
-
-      {preview && (
-        <Card className="p-4">
-          <SettingsCardHeader
-            icon={BarChart3}
-            title="Live preview"
-            description="Your stats and work are pulled live from your connected accounts. This is what brands see."
-          />
-          <div className="flex flex-wrap gap-6">
-            {display.stats.totalViews && (
-              <PreviewStat label="Total views" value={fmtCompact(preview.totalViews)} />
-            )}
-            {display.stats.campaignViews && (
-              <PreviewStat
-                label="UGC Deal views"
-                value={fmtCompact(preview.campaignViews)}
-              />
-            )}
-            {display.stats.videos && (
-              <PreviewStat label="Videos" value={fmtCompact(preview.videoCount)} />
-            )}
-            {display.stats.followers && (
-              <PreviewStat label="Followers" value={fmtCompact(preview.followers)} />
-            )}
-            {display.stats.engagement && (
-              <PreviewStat
-                label="Engagement"
-                value={formatEngagementRate(preview.engagementRate)}
-              />
-            )}
-          </div>
-          <section
-            id="connect"
-            className="mt-4 rounded-xl border border-themed surface-card p-6"
-          >
-            <h3 className="text-2xl font-medium tracking-tight text-themed">
-              Connect with me
-            </h3>
-            <p className="mt-4 text-base text-themed">
-              <span className="mr-2 text-themed-muted">Email</span>
-              {publicEmail.trim() ? (
-                <a
-                  href={`mailto:${publicEmail.trim()}`}
-                  className="font-medium text-[var(--color-primary)] underline underline-offset-4"
-                >
-                  {publicEmail.trim()}
-                </a>
-              ) : (
-                <span className="text-themed-muted">
-                  Add a public contact email to show Connect with me.
-                </span>
-              )}
-            </p>
-          </section>
-        </Card>
-      )}
 
       <div className="flex items-center gap-4">
         <Button size="sm" type="button" onClick={save} isLoading={saving} disabled={saving}>
