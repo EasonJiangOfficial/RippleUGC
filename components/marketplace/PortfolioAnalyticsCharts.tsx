@@ -38,6 +38,7 @@ import {
 import {
   ChartCard,
   ChartEmpty,
+  Donut,
   PLATFORM_LABELS,
   PLATFORM_ORDER,
   axisTick,
@@ -50,7 +51,6 @@ import {
 } from "@/app/community/dashboard/charts/chart-kit";
 import type { DonutSlice } from "@/app/community/dashboard/charts/chart-kit";
 import { viewsSeriesHasData, type PublicViewsPoint } from "@/lib/marketplace/views-series";
-import { PlatformMixDonutCard } from "@/components/dashboard/PlatformMixDonutCard";
 import {
   dealViewsHasData,
   engagementSeriesHasData,
@@ -295,31 +295,47 @@ export function PortfolioAnalyticsCharts({
       ) : null}
 
       {(flags.platformViews || flags.platformVideos || flags.viewDistribution) ? (
-      <div
-        className={`grid grid-cols-1 gap-4 ${
-          (flags.platformViews || flags.platformVideos) && flags.viewDistribution
-            ? "lg:grid-cols-2"
-            : ""
-        }`}
-      >
-        {(flags.platformViews || flags.platformVideos) ? (
-        <PlatformMixDonutCard
-          viewSlices={viewSlices}
-          videoSlices={videoSlices}
-          totalViews={totalPlatformViews}
-          totalVideos={totalVideos}
-          showViews={flags.platformViews}
-          showVideos={flags.platformVideos}
-          viewEmpty={
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        {flags.platformViews ? (
+        <ChartCard
+          title="Views by platform"
+          subtitle="Share of total views"
+          icon={PieIcon}
+          height={viewSlices.length === 0 ? "auto" : 280}
+        >
+          {viewSlices.length === 0 ? (
             <ChartEmpty icon={PieIcon} message="Views show here once posts sync." />
-          }
-          videoEmpty={
+          ) : (
+            <Donut
+              slices={viewSlices}
+              centerValue={fmtCompact(totalPlatformViews)}
+              centerLabel="total views"
+            />
+          )}
+        </ChartCard>
+        ) : null}
+
+        {flags.platformVideos ? (
+        <ChartCard
+          title="Videos by platform"
+          subtitle="Posts published per platform"
+          icon={Clapperboard}
+          height={videoSlices.length === 0 ? "auto" : 280}
+        >
+          {videoSlices.length === 0 ? (
             <ChartEmpty
               icon={Clapperboard}
               message="Videos show here once posts sync."
             />
-          }
-        />
+          ) : (
+            <Donut
+              slices={videoSlices}
+              centerValue={fmtCompact(totalVideos)}
+              centerLabel="total videos"
+              valueFormatter={(n) => String(Math.round(n))}
+            />
+          )}
+        </ChartCard>
         ) : null}
 
         {flags.viewDistribution ? (

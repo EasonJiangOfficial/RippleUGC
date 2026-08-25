@@ -1,19 +1,22 @@
 "use client";
 
 /**
- * Visual-verification harness: analytics ChartCards with Posts-by-day and
- * Views-by-day month grids beside the live donut / line card language.
+ * Visual-verification harness: two platform donut cards with Chart | Calendar
+ * plus View distribution. No standalone Posts-by-day block.
  *
  * Fixture only. No fetch. Gated out of production by the page.
  */
-import { BarChart3, TrendingUp } from "lucide-react";
+import { BarChart3 } from "lucide-react";
 import {
   ChartCard,
   seqColor,
   type DonutSlice,
 } from "@/app/community/dashboard/charts/chart-kit";
-import { AnalyticsDayCalendars } from "@/components/dashboard/AnalyticsDayCalendars";
-import { PlatformMixDonutCard } from "@/components/dashboard/PlatformMixDonutCard";
+import { PlatformDonutCalendarCard } from "@/components/dashboard/PlatformMixDonutCard";
+import {
+  postsSeriesFromCadence,
+  viewsSeriesFromBands,
+} from "@/lib/analytics/month-day-grid";
 import type {
   CadencePoint,
   ViewsByPlatformPoint,
@@ -49,6 +52,9 @@ const VIEWS: ViewsByPlatformPoint[] = [
   { date: "2026-08-24", INSTAGRAM: 90, TIKTOK: 40, YOUTUBE: 0, FACEBOOK: 0, total: 130 },
 ];
 
+const VIEWS_SERIES = viewsSeriesFromBands(CADENCE, VIEWS);
+const POSTS_SERIES = postsSeriesFromCadence(CADENCE);
+
 export function AnalyticsDayCalendarsHarness() {
   return (
     <div className="min-h-screen bg-[var(--background)] p-6">
@@ -56,73 +62,43 @@ export function AnalyticsDayCalendarsHarness() {
         <p className="text-label text-themed-dim">Content</p>
         <h1 className="text-lg font-semibold text-themed">Platform mix</h1>
 
-        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
-          <PlatformMixDonutCard
-            viewSlices={VIEW_SLICES}
-            videoSlices={VIDEO_SLICES}
-            totalViews={7900}
-            totalVideos={15}
-            viewEmpty={null}
-            videoEmpty={null}
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
+          <PlatformDonutCalendarCard
+            metric="views"
+            slices={VIEW_SLICES}
+            total={7900}
+            chartEmpty={null}
+            calendarEmpty={null}
+            calendarSeries={VIEWS_SERIES}
+            calendarHasData
+            span="all-time range"
+          />
+          <PlatformDonutCalendarCard
+            metric="videos"
+            slices={VIDEO_SLICES}
+            total={15}
+            chartEmpty={null}
+            calendarEmpty={null}
+            calendarSeries={POSTS_SERIES}
+            calendarHasData
+            span="all-time range"
           />
           <ChartCard
-            title="Earnings over time"
-            subtitle="Accrued per day · all-time range"
-            icon={TrendingUp}
-            accent="var(--chart-earnings)"
+            title="View distribution"
+            subtitle="Posts grouped by view count"
+            icon={BarChart3}
+            accent="var(--chart-videos)"
             height={280}
           >
             <svg viewBox="0 0 280 160" className="h-full w-full" aria-hidden>
-              <polyline
-                fill="none"
-                stroke="var(--chart-earnings)"
-                strokeWidth="2.5"
-                points="8,120 50,108 92,90 134,96 176,62 218,48 260,40"
-              />
-              <polyline
-                fill="none"
-                stroke="var(--chart-views)"
-                strokeWidth="2"
-                opacity="0.55"
-                points="8,132 50,124 92,118 134,110 176,88 218,70 260,64"
-              />
+              <rect x="24" y="88" width="36" height="56" fill={seqColor(0)} rx="4" />
+              <rect x="72" y="40" width="36" height="104" fill={seqColor(1)} rx="4" />
+              <rect x="120" y="64" width="36" height="80" fill={seqColor(2)} rx="4" />
+              <rect x="168" y="96" width="36" height="48" fill={seqColor(3)} rx="4" />
+              <rect x="216" y="112" width="36" height="32" fill={seqColor(4)} rx="4" />
             </svg>
           </ChartCard>
         </div>
-
-        <AnalyticsDayCalendars
-          cadence={CADENCE}
-          viewsByPlatform={VIEWS}
-          span="all-time range"
-          emptyInput={{
-            span: "all-time range",
-            lastPostedAt: "2026-08-24T18:00:00.000Z",
-            allTime: true,
-          }}
-        />
-
-        <ChartCard
-          title="Views by UGC Deal"
-          subtitle="Daily views · all-time range"
-          icon={BarChart3}
-          accent="var(--chart-views)"
-          height={180}
-        >
-          <svg viewBox="0 0 280 100" className="h-full w-full" aria-hidden>
-            <polyline
-              fill="none"
-              stroke={seqColor(0)}
-              strokeWidth="2"
-              points="8,70 50,62 92,54 134,40 176,48 218,30 260,24"
-            />
-            <polyline
-              fill="none"
-              stroke={seqColor(1)}
-              strokeWidth="2"
-              points="8,80 50,78 92,74 134,68 176,60 218,58 260,50"
-            />
-          </svg>
-        </ChartCard>
       </div>
     </div>
   );
