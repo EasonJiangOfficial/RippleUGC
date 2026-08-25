@@ -7,7 +7,7 @@
  * (splitting comma lists, preserving curation, sending the hidden flag).
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { ProfileEditor } from "@/components/marketplace/ProfileEditor";
 import type { CreatorProfileEditorData } from "@/lib/marketplace/types";
 import { EMPTY_PUBLIC_CHARTS } from "@/lib/marketplace/public-analytics";
@@ -67,9 +67,20 @@ function editorData(over: Partial<CreatorProfileEditorData> = {}): CreatorProfil
   };
 }
 
-function mockFetch(get: CreatorProfileEditorData, putImpl?: () => Partial<Response>) {
+function mockFetch(
+  get: CreatorProfileEditorData,
+  putImpl?: () => Partial<Response>,
+  joinable: { id: string; name: string; color: string; logoUrl: string | null; brandLabel: string; niche: string | null; brandId?: string | null }[] = [],
+) {
   return vi.fn((url: string, init?: RequestInit) => {
+    const href = String(url);
     if (!init || init.method === undefined || init.method === "GET") {
+      if (href.includes("/api/campaigns/joinable")) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ campaigns: joinable }),
+        } as Response);
+      }
       return Promise.resolve({ ok: true, json: () => Promise.resolve(get) } as Response);
     }
     if (putImpl) {
@@ -137,6 +148,7 @@ describe("ProfileEditor", () => {
     );
     expect(screen.getByText(/\/portfolio\/jane/)).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Copy$/ })).toBeTruthy();
+    expect(screen.getByText("UGC deals")).toBeTruthy();
     expect(screen.getByText("Niches")).toBeTruthy();
     expect(screen.getByText("Public contact email")).toBeTruthy();
     expect(
@@ -264,7 +276,10 @@ describe("ProfileEditor", () => {
     expect(body.displayName).toBe("Jane Doe");
     expect(body.hidden).toBe(false);
     expect(body.display.stats.totalViews).toBe(true);
-    expect(body.curation).toEqual({ featuredPostIds: ["p1"], featuredAccountIds: [], featuredBrandIds: [] });
+    expect(body.curation.featuredPostIds).toEqual(["p1"]);
+    expect(body.curation.featuredAccountIds).toEqual([]);
+    expect(body.curation.hiddenBrandIds).toEqual([]);
+    expect(body.curation.showcaseBrands).toEqual([]);
     await waitFor(() => expect(screen.getByText("Portfolio saved.")).toBeTruthy());
     expect((screen.getByPlaceholderText("you@brandmail.com") as HTMLInputElement).value).toBe(
       "work@jane.example",
@@ -344,5 +359,66 @@ describe("ProfileEditor", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /Save portfolio/ }));
     await waitFor(() => expect(screen.getByText("Portfolio data is invalid.")).toBeTruthy());
+  });
+  it("defaults memberships as selected UGC deals", async () => {
+    vi.stubGlobal(
+      "fetch",
+      mockFetch(
+        editorData({
+          pool: {
+            videos: [],
+            accounts: [],
+            brands: [
+              { key: "b1", name: "GlowCo", logoUrl: null, websiteUrl: null },
+              { key: "b2", name: "Motion", logoUrl: null, websiteUrl: null },
+            ],
+          },
+        }),
+      ),
+    );
+    render(<ProfileEditor />);
+    await waitFor(() => expect(screen.getByText("GlowCo")).toBeTruthy());
+    const glow = screen.getByText("GlowCo").closest("label")!.querySelector("input")!;
+    const motion = screen.getByText("Motion").closest("label")!.querySelector("input")!;
+    expect(glow.checked).toBe(true);
+    expect(motion.checked).toBe(true);
+  });
+
+  it("adds an open catalog UGC deal without calling join", async () => {
+    const fetchMock = mockFetch(
+      editorData({
+        pool: {
+          videos: [],
+          accounts: [],
+          brands: [{ key: "b1", name: "GlowCo", logoUrl: null, websiteUrl: null }],
+        },
+      }),
+      undefined,
+      [
+        {
+          id: "master-folk",
+          name: "Folk",
+          color: "#111",
+          logoUrl: null,
+          brandLabel: "Folk",
+          niche: null,
+          brandId: "folk-brand",
+        },
+      ],
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    render(<ProfileEditor />);
+    const section = await waitFor(() => screen.getByTestId("portfolio-ugc-deals"));
+    await waitFor(() => expect(within(section).getByRole("button", { name: /Add/ })).toBeTruthy());
+    fireEvent.click(within(section).getByRole("button", { name: /Add/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Save portfolio/ }));
+    await waitFor(() => {
+      const putCall = fetchMock.mock.calls.find((c) => c[1]?.method === "PUT");
+      expect(putCall).toBeTruthy();
+    });
+    const putCall = fetchMock.mock.calls.find((c) => c[1]?.method === "PUT")!;
+    const body = JSON.parse((putCall[1] as RequestInit).body as string);
+    expect(body.curation.showcaseBrands.map((b: { name: string }) => b.name)).toContain("Folk");
+    expect(fetchMock.mock.calls.some((c) => /\/joinable\/[^/]+\/join/.test(String(c[0])))).toBe(false);
   });
 });

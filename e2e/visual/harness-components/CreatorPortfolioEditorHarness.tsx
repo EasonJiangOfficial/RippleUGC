@@ -19,6 +19,34 @@ function installStubFetch() {
         json: async () => HARNESS_EDITOR_DATA,
       } as unknown as Response;
     }
+    if (url.includes("/api/campaigns/joinable")) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          campaigns: [
+            {
+              id: "master-folk",
+              name: "Folk",
+              color: "#111111",
+              logoUrl: null,
+              brandLabel: "Folk",
+              niche: null,
+              brandId: "folk-brand",
+            },
+            {
+              id: "master-lovable",
+              name: "Lovable",
+              color: "#222222",
+              logoUrl: null,
+              brandLabel: "Lovable",
+              niche: null,
+              brandId: "lovable-brand",
+            },
+          ],
+        }),
+      } as unknown as Response;
+    }
     return {
       ok: false,
       status: 404,

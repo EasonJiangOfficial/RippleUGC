@@ -90,15 +90,73 @@ export function normalizePortfolioDisplay(raw: unknown): PortfolioDisplay {
   return { stats, charts };
 }
 
+export interface OverlayShowcaseBrand {
+  key: string;
+  name: string;
+  logoUrl: string | null;
+  websiteUrl: string | null;
+}
+
 export interface MarketplaceProfileOverlay {
   niches: string[];
   publicEmail: string | null;
   display: PortfolioDisplay;
+  featuredBrandIds: string[];
+  hiddenBrandIds: string[];
+  showcaseBrands: OverlayShowcaseBrand[];
 }
 
 /** True when the creator has saved the settings overlay at least once. */
 export function hasSavedMarketplaceOverlay(raw: unknown): boolean {
   return raw != null && typeof raw === "object";
+}
+
+function isSafePublicUrl(value: string): boolean {
+  return (
+    value.startsWith("https://") ||
+    value.startsWith("http://") ||
+    value.startsWith("/")
+  );
+}
+
+function parseFeaturedBrandIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const key = item.trim();
+    if (!key || key.length > 120 || seen.has(key)) continue;
+    seen.add(key);
+    out.push(key);
+    if (out.length >= 30) break;
+  }
+  return out;
+}
+
+function parseShowcaseBrands(raw: unknown): OverlayShowcaseBrand[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: OverlayShowcaseBrand[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const o = item as Record<string, unknown>;
+    const key = typeof o.key === "string" ? o.key.trim() : "";
+    const name = typeof o.name === "string" ? o.name.trim() : "";
+    if (!key || !name || key.length > 120 || name.length > 80) continue;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const logoRaw = typeof o.logoUrl === "string" ? o.logoUrl.trim() : "";
+    const siteRaw = typeof o.websiteUrl === "string" ? o.websiteUrl.trim() : "";
+    out.push({
+      key,
+      name,
+      logoUrl: logoRaw && isSafePublicUrl(logoRaw) ? logoRaw : null,
+      websiteUrl: siteRaw && isSafePublicUrl(siteRaw) ? siteRaw : null,
+    });
+    if (out.length >= 30) break;
+  }
+  return out;
 }
 
 export function parseMarketplaceOverlay(raw: unknown): MarketplaceProfileOverlay {
@@ -119,5 +177,101 @@ export function parseMarketplaceOverlay(raw: unknown): MarketplaceProfileOverlay
     niches,
     publicEmail: email,
     display: normalizePortfolioDisplay(src.display ?? src.profileDisplay),
+    featuredBrandIds: parseFeaturedBrandIds(src.featuredBrandIds),
+    hiddenBrandIds: parseFeaturedBrandIds(src.hiddenBrandIds),
+    showcaseBrands: parseShowcaseBrands(src.showcaseBrands),
   };
+}
+
+/** Joinable catalog fields the portfolio picker uses (same GET /api/campaigns/joinable). */
+export interface OpenUgcDeal {
+  id: string;
+  name: string;
+  color: string;
+  logoUrl: string | null;
+  brandLabel: string;
+  niche: string | null;
+  brandId?: string | null;
+}
+
+export function openDealCatalogKey(deal: OpenUgcDeal): string {
+  const brandId = deal.brandId?.trim();
+  if (brandId) return brandId;
+  return `open:${deal.id}`;
+}
+
+export function openDealToBrand(deal: OpenUgcDeal): OverlayShowcaseBrand {
+  const name = deal.name.trim() || deal.brandLabel.trim() || "UGC Deal";
+  return {
+    key: openDealCatalogKey(deal),
+    name,
+    logoUrl: deal.logoUrl,
+    websiteUrl: null,
+  };
+}
+
+export function filterOpenUgcDeals(
+  deals: readonly OpenUgcDeal[],
+  query: string,
+): OpenUgcDeal[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [...deals];
+  return deals.filter(
+    (d) =>
+      d.name.toLowerCase().includes(q) ||
+      d.brandLabel.toLowerCase().includes(q) ||
+      (d.niche?.toLowerCase().includes(q) ?? false),
+  );
+}
+
+/**
+ * Live memberships are the source of truth. New joins/creates appear without
+ * a portfolio save. Hidden ids are an opt-out. Catalog extras are optional
+ * showcase picks that are not memberships.
+ */
+export function resolveShowcaseDeals(
+  memberships: readonly OverlayShowcaseBrand[],
+  overlay: {
+    hiddenBrandIds?: readonly string[];
+    showcaseBrands: readonly OverlayShowcaseBrand[];
+  },
+): OverlayShowcaseBrand[] {
+  const hidden = new Set(overlay.hiddenBrandIds ?? []);
+  const out: OverlayShowcaseBrand[] = [];
+  const seen = new Set<string>();
+  for (const b of memberships) {
+    if (!b.key || hidden.has(b.key) || seen.has(b.key)) continue;
+    seen.add(b.key);
+    out.push(b);
+  }
+  for (const b of overlay.showcaseBrands) {
+    if (!b.key || hidden.has(b.key) || seen.has(b.key)) continue;
+    seen.add(b.key);
+    out.push(b);
+  }
+  return out;
+}
+
+export function parseOpenUgcDealList(raw: unknown): OpenUgcDeal[] {
+  if (!raw || typeof raw !== "object") return [];
+  const campaigns = (raw as { campaigns?: unknown }).campaigns;
+  if (!Array.isArray(campaigns)) return [];
+  const out: OpenUgcDeal[] = [];
+  for (const item of campaigns) {
+    if (!item || typeof item !== "object") continue;
+    const o = item as Record<string, unknown>;
+    if (typeof o.id !== "string" || !o.id.trim()) continue;
+    if (typeof o.name !== "string") continue;
+    out.push({
+      id: o.id,
+      name: o.name,
+      color: typeof o.color === "string" ? o.color : "#3b82f6",
+      logoUrl: typeof o.logoUrl === "string" ? o.logoUrl : null,
+      brandLabel:
+        typeof o.brandLabel === "string" ? o.brandLabel : "Ripple UGC deal",
+      niche: typeof o.niche === "string" ? o.niche : null,
+      brandId: typeof o.brandId === "string" ? o.brandId : null,
+    });
+  }
+  return out;
 }

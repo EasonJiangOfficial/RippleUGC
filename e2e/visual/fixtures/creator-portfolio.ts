@@ -103,11 +103,13 @@ export const HARNESS_PUBLIC_PORTFOLIO: CreatorPublicProfile = {
   brands: [
     { key: "b1", name: "GlowCo", logoUrl: null, websiteUrl: "https://glow.co" },
     { key: "Acme", name: "Acme", logoUrl: null, websiteUrl: null },
+    { key: "motion", name: "Motion", logoUrl: null, websiteUrl: null },
+    { key: "folk", name: "Folk", logoUrl: null, websiteUrl: null },
   ],
   communities: [
     { key: "c1", name: "Creator Catalyst", logoUrl: null, websiteUrl: null },
   ],
-  niches: ["beauty", "skincare"],
+  niches: ["Ai tool", "Design", "Finance", "Productivity", "UGC", "Study", "Fitness"],
   viewsSeries: [
     { date: "2026-08-23", views: 1200 },
     { date: "2026-08-24", views: 1800 },
@@ -214,6 +216,7 @@ export const HARNESS_EDITOR_DATA: CreatorProfileEditorData = {
     brands: [
       { key: "b1", name: "GlowCo", logoUrl: null, websiteUrl: "https://glow.co" },
       { key: "Acme", name: "Acme", logoUrl: null, websiteUrl: null },
+      { key: "motion", name: "Motion", logoUrl: null, websiteUrl: null },
     ],
   },
   suggestedNiches: ["Study apps", "Tech", "Fitness"],

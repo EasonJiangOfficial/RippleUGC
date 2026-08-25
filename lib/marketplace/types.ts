@@ -255,6 +255,10 @@ export interface CreatorProfileSettings {
     featuredPostIds: string[];
     featuredAccountIds: string[];
     featuredBrandIds: string[];
+    /** Live memberships the creator hid from the public UGC deals slider. */
+    hiddenBrandIds?: string[];
+    /** Catalog extras to show on the public portfolio (not a membership join). */
+    showcaseBrands?: MarketplaceBrand[];
   };
 }
 

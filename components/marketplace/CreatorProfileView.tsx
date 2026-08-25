@@ -45,6 +45,25 @@ function SectionHeading({ children }: { children: React.ReactNode }) {
   );
 }
 
+function NichePills({ niches }: { niches: readonly string[] }) {
+  if (niches.length === 0) return null;
+  return (
+    <ul
+      data-testid="portfolio-niches"
+      className="flex w-full flex-wrap content-start gap-2 md:grid md:grid-cols-2"
+    >
+      {niches.map((niche) => (
+        <li
+          key={niche}
+          className="inline-flex items-center rounded-full border border-themed bg-[var(--surface-secondary)] px-3 py-1 text-sm text-themed md:min-h-9 md:justify-center"
+        >
+          {niche}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function WorkTile({ video }: { video: MarketplaceVideo }) {
   const inner = (
     <div className="group relative aspect-[9/16] w-full overflow-hidden rounded-xl border border-themed surface-secondary">
@@ -136,34 +155,37 @@ function AccountCard({ account }: { account: MarketplaceAccount }) {
 
 function BrandChip({ brand }: { brand: MarketplaceBrand }) {
   const inner = (
-    <span className="flex items-center gap-2">
-      {brand.logoUrl && (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={brand.logoUrl}
-          alt={brand.name}
-          loading="lazy"
-          className="h-6 w-6 shrink-0 rounded object-cover"
-        />
-      )}
-      {brand.name}
-    </span>
-  );
-  return (
-    <div className="rounded-xl border border-themed surface-card px-4 py-3 text-sm font-medium text-themed">
-      {brand.websiteUrl ? (
-        <a
-          href={brand.websiteUrl}
-          target="_blank"
-          rel="noopener noreferrer nofollow"
-          className="hover:text-[var(--color-primary)]"
-        >
-          {inner}
-        </a>
-      ) : (
-        inner
-      )}
+    <div className="flex items-center gap-3 rounded-xl border border-themed surface-card p-4">
+      <div
+        className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg surface-secondary text-sm font-medium text-themed-muted"
+        aria-hidden="true"
+      >
+        {brand.logoUrl ? (
+          <ImageWithFallback
+            src={brand.logoUrl}
+            alt={brand.name}
+            className="h-full w-full object-cover"
+            fallback={<span>{brand.name.charAt(0)}</span>}
+          />
+        ) : (
+          brand.name.charAt(0)
+        )}
+      </div>
+      <span className="min-w-0 truncate text-sm font-medium text-themed">
+        {brand.name}
+      </span>
     </div>
+  );
+  if (!brand.websiteUrl) return inner;
+  return (
+    <a
+      href={brand.websiteUrl}
+      target="_blank"
+      rel="noopener noreferrer nofollow"
+      className="block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+    >
+      {inner}
+    </a>
   );
 }
 
@@ -190,55 +212,64 @@ export function CreatorProfileView({
   return (
     <div className="mx-auto max-w-5xl px-5 py-8 sm:py-12">
       <header className="portfolio-hero-in">
-        <div className="min-w-0">
-          <div className="flex items-start gap-4">
-            <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl surface-secondary text-2xl font-medium text-themed-muted sm:h-24 sm:w-24">
-              {profile.avatarUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={profile.avatarUrl}
-                  alt={profile.displayName}
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                initials(profile.displayName)
-              )}
+        <div
+          className={
+            niches.length > 0
+              ? "grid grid-cols-1 items-start gap-6 md:grid-cols-2 md:gap-12"
+              : "min-w-0"
+          }
+        >
+          <div className="min-w-0">
+            <div className="flex items-start gap-4">
+              <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl surface-secondary text-2xl font-medium text-themed-muted sm:h-24 sm:w-24">
+                {profile.avatarUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={profile.avatarUrl}
+                    alt={profile.displayName}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  initials(profile.displayName)
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-medium uppercase tracking-[0.18em] text-[var(--color-primary)]">
+                  Creator
+                </p>
+                <h1 className="mt-1 break-words text-3xl font-medium tracking-tight text-themed sm:text-4xl">
+                  {profile.displayName}
+                </h1>
+                {profile.location && (
+                  <p className="mt-2 text-sm text-themed-muted">{profile.location}</p>
+                )}
+              </div>
             </div>
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-medium uppercase tracking-[0.18em] text-[var(--color-primary)]">
-                Creator
+
+            {headline && (
+              <p className="mt-4 max-w-xl text-base leading-relaxed text-themed-muted">
+                {headline}
               </p>
-              <h1 className="mt-1 break-words text-3xl font-medium tracking-tight text-themed sm:text-4xl">
-                {profile.displayName}
-              </h1>
-              {profile.location && (
-                <p className="mt-2 text-sm text-themed-muted">{profile.location}</p>
-              )}
-            </div>
+            )}
+            {bio && (
+              <p
+                data-testid="portfolio-bio"
+                className="mt-3 max-w-xl whitespace-pre-line text-base leading-relaxed text-themed-muted"
+              >
+                {bio}
+              </p>
+            )}
+
+            {(publicEmail || profile.acceptsInquiries) && (
+              <a
+                href={publicEmail ? "#connect" : "#contact"}
+                className="mt-5 inline-flex min-h-11 shrink-0 items-center justify-center rounded-full bg-[var(--color-primary)] px-6 py-3 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 active:scale-[0.98]"
+              >
+                Work with {firstName}
+              </a>
+            )}
           </div>
-
-          {headline && (
-            <p className="mt-4 max-w-xl text-base leading-relaxed text-themed-muted">
-              {headline}
-            </p>
-          )}
-          {bio && (
-            <p
-              data-testid="portfolio-bio"
-              className="mt-3 max-w-xl whitespace-pre-line text-base leading-relaxed text-themed-muted"
-            >
-              {bio}
-            </p>
-          )}
-
-          {(publicEmail || profile.acceptsInquiries) && (
-            <a
-              href={publicEmail ? "#connect" : "#contact"}
-              className="mt-5 inline-flex min-h-11 shrink-0 items-center justify-center rounded-full bg-[var(--color-primary)] px-6 py-3 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 active:scale-[0.98]"
-            >
-              Work with {firstName}
-            </a>
-          )}
+          <NichePills niches={niches} />
         </div>
       </header>
 
@@ -254,22 +285,6 @@ export function CreatorProfileView({
       <section className="mt-16">
         <PortfolioAnalyticsCharts profile={profile} display={display} />
       </section>
-
-      {niches.length > 0 && (
-        <section className="mt-16">
-          <SectionHeading>Niches</SectionHeading>
-          <ul className="mt-4 space-y-2">
-            {niches.map((niche) => (
-              <li
-                key={niche}
-                className="text-lg font-medium text-themed underline decoration-[var(--color-primary)] decoration-2 underline-offset-4"
-              >
-                {niche}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
 
       {profile.trendingVideos.length > 0 && (
         <section className="mt-16">
@@ -303,9 +318,9 @@ export function CreatorProfileView({
       )}
 
       {profile.brands.length > 0 && (
-        <section className="mt-16">
-          <SectionHeading>Brands I&apos;ve worked with</SectionHeading>
-          <PortfolioMarquee label="Brands">
+        <section className="mt-16" data-testid="portfolio-ugc-deals-slider">
+          <SectionHeading>UGC deals</SectionHeading>
+          <PortfolioMarquee label="UGC deals">
             {profile.brands.map((b) => (
               <BrandChip key={b.key} brand={b} />
             ))}
