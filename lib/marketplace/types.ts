@@ -126,6 +126,29 @@ export interface CreatorPublicProfile {
   niches: string[];
   /** Public-safe 30-day views series. No earnings. Empty-of-data when all zeros. */
   viewsSeries: { date: string; views: number }[];
+  /** All-time views share by platform. Same donut the creator analytics page uses. */
+  platformViews: { platform: MarketplacePlatform; value: number; pct: number }[];
+  /** Deduped video count share by platform. */
+  platformVideos: { platform: MarketplacePlatform; value: number; pct: number }[];
+  /** Posts grouped into the same view-count buckets as creator analytics. */
+  viewDistribution: { label: string; count: number }[];
+  /**
+   * Views by UGC deal over the last 30 days. Deal names only. No pay, CPM,
+   * or earnings fields.
+   */
+  dealViews: {
+    deals: { id: string; name: string }[];
+    series: Record<string, number | string>[];
+  };
+  /** Per-day (likes + comments) / views. Rate is a 0-1 fraction. */
+  engagementSeries: {
+    date: string;
+    views: number;
+    interactions: number;
+    rate: number;
+  }[];
+  totalLikes: number;
+  totalComments: number;
   /**
    * Opted-in public contact email (Portfolio formData.contactEmail). NEVER the
    * login User.email. Null when the creator has not set one.

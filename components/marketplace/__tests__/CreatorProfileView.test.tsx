@@ -9,6 +9,7 @@ import { describe, it, expect, afterEach, beforeEach } from "vitest";
 import { render, screen, cleanup, within } from "@testing-library/react";
 import { CreatorProfileView } from "@/components/marketplace/CreatorProfileView";
 import type { CreatorPublicProfile } from "@/lib/marketplace/types";
+import { EMPTY_PUBLIC_CHARTS } from "@/lib/marketplace/public-analytics";
 
 afterEach(cleanup);
 
@@ -88,6 +89,7 @@ function makeProfile(
     communities: [],
     niches: ["beauty", "skincare"],
     viewsSeries: [],
+    ...EMPTY_PUBLIC_CHARTS,
     publicEmail: null,
     generatedSiteUrl: "https://jane.rippleugc.com",
     acceptsInquiries: true,
@@ -106,13 +108,43 @@ describe("CreatorProfileView", () => {
     expect(screen.getByText("skincare")).toBeTruthy();
   });
 
+  it("keeps the name at production heading scale, not overdrive display type", () => {
+    render(<CreatorProfileView profile={makeProfile()} />);
+    const name = screen.getByRole("heading", { level: 1, name: "Jane Doe" });
+    expect(name.className).toMatch(/text-3xl/);
+    expect(name.className).toMatch(/tracking-tight/);
+    expect(name.className).not.toMatch(/portfolio-display/);
+  });
+
+  it("renders the same non-pay analytics charts as the creator dashboard", () => {
+    render(<CreatorProfileView profile={makeProfile()} />);
+    expect(screen.getByTestId("portfolio-analytics")).toBeTruthy();
+    expect(screen.getByText("Views over time")).toBeTruthy();
+    expect(screen.getAllByText("Engagement").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("Views by UGC Deal")).toBeTruthy();
+    expect(screen.getByText("Views by platform")).toBeTruthy();
+    expect(screen.getByText("Videos by platform")).toBeTruthy();
+    expect(screen.getByText("View distribution")).toBeTruthy();
+    expect(screen.queryByText(/earning/i)).toBeNull();
+    expect(screen.queryByText(/\$/)).toBeNull();
+  });
+
+  it("puts Trending and Top performing in horizontal sliders", () => {
+    render(<CreatorProfileView profile={makeProfile()} />);
+    expect(screen.getByLabelText("Trending now")).toBeTruthy();
+    expect(screen.getByLabelText("Top performing")).toBeTruthy();
+    const trending = screen.getByRole("heading", { name: "Trending now" });
+    expect(trending.className).toMatch(/text-2xl/);
+    expect(trending.className).not.toMatch(/portfolio-section-display/);
+  });
+
   it("renders compact stat numerals", () => {
     render(<CreatorProfileView profile={makeProfile()} />);
     expect(screen.getByText("Total views")).toBeTruthy();
     expect(screen.getByText("UGC Deal views")).toBeTruthy();
     expect(screen.getByText("Videos")).toBeTruthy();
     expect(screen.getByText("Followers")).toBeTruthy();
-    expect(screen.getByText("Engagement")).toBeTruthy();
+    expect(screen.getAllByText("Engagement").length).toBeGreaterThanOrEqual(1);
     // fmtCompact(12.4M) -> "12.4M"; assert a compacted form is present.
     expect(screen.getByText(/12\.4M/)).toBeTruthy();
     expect(screen.getByText("4.2%")).toBeTruthy();
@@ -121,7 +153,7 @@ describe("CreatorProfileView", () => {
   it("renders the analytics empty state when the views series has no data", () => {
     render(<CreatorProfileView profile={makeProfile({ viewsSeries: [] })} />);
     expect(screen.getByText("Views over time")).toBeTruthy();
-    expect(screen.getByText("Views show here once posts sync.")).toBeTruthy();
+    expect(screen.getAllByText("Views show here once posts sync.").length).toBeGreaterThanOrEqual(1);
   });
 
   it("does not reserve a bio hole when bio is empty or whitespace", () => {

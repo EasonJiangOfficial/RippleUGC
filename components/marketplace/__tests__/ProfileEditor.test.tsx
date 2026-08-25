@@ -10,6 +10,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { ProfileEditor } from "@/components/marketplace/ProfileEditor";
 import type { CreatorProfileEditorData } from "@/lib/marketplace/types";
+import { EMPTY_PUBLIC_CHARTS } from "@/lib/marketplace/public-analytics";
 
 afterEach(cleanup);
 
@@ -51,6 +52,7 @@ function editorData(over: Partial<CreatorProfileEditorData> = {}): CreatorProfil
       communities: [],
       niches: ["beauty", "skincare"],
       viewsSeries: [],
+      ...EMPTY_PUBLIC_CHARTS,
       publicEmail: "jane@public.example",
       generatedSiteUrl: null,
       acceptsInquiries: true,
@@ -102,6 +104,30 @@ describe("ProfileEditor", () => {
     expect(screen.queryByText(/View your public portfolio/)).toBeNull();
     expect(screen.getByText("Hide me from the marketplace")).toBeTruthy();
     expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByTestId("portfolio-settings-columns").className).toMatch(
+      /(^|\s|:)lg:columns-2(\s|$)/,
+    );
+    expect(screen.getByTestId("portfolio-settings-columns").className).not.toMatch(
+      /grid-cols-2/,
+    );
+  });
+
+  it("packs the editor like /settings, not a max-w-3xl single column", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
+    const page = readFileSync(
+      resolve(process.cwd(), "app/dashboard/portfolio/page.tsx"),
+      "utf8",
+    );
+    expect(page).toContain("max-w-6xl");
+    expect(page).not.toContain("max-w-3xl");
+    const editor = readFileSync(
+      resolve(process.cwd(), "components/marketplace/ProfileEditor.tsx"),
+      "utf8",
+    );
+    expect(editor).toContain("SettingsColumns");
+    expect(editor).toContain("sm:grid-cols-2");
+    expect(editor).not.toContain("GlassCard");
   });
 
   it("renders the Hide toggle + live preview for a portfolio-LESS creator (no dead end)", async () => {

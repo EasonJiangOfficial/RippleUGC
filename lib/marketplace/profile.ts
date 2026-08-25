@@ -36,6 +36,10 @@ import { revalidatePath } from "next/cache";
 import { getOrCreateMarketplaceSlug } from "./slug";
 import { visibleText } from "./visible-text";
 import { buildPublicViewsSeries } from "./views-series";
+import {
+  buildPublicPortfolioCharts,
+  type PublicPortfolioCharts,
+} from "./public-analytics";
 import { listNiches } from "@/lib/inspiration/niches";
 import type {
   CreatorProfileEditorData,
@@ -142,7 +146,10 @@ interface StatsRow {
   likeCount: number;
   commentCount: number;
   /** Campaign membership lives on ConnectedAccount, not PlatformPost. */
-  connectedAccount: { campaignId: string | null } | null;
+  connectedAccount: {
+    campaignId: string | null;
+    campaign: { name: string } | null;
+  } | null;
   unifiedVideoLink: { unifiedVideoId: string } | null;
   postedAt: Date;
 }
@@ -198,7 +205,9 @@ function loadStatsRows(creatorId: string): Promise<StatsRow[]> {
       viewCount: true,
       likeCount: true,
       commentCount: true,
-      connectedAccount: { select: { campaignId: true } },
+      connectedAccount: {
+        select: { campaignId: true, campaign: { select: { name: true } } },
+      },
       unifiedVideoLink: { select: { unifiedVideoId: true } },
       postedAt: true,
     },
@@ -516,6 +525,7 @@ interface LiveProfileData {
   /** Community orgs (orgType COMMUNITY). */
   campaignCommunities: MarketplaceBrand[];
   viewsSeries: { date: string; views: number }[];
+  charts: PublicPortfolioCharts;
 }
 
 async function buildLiveProfileData(
@@ -599,6 +609,19 @@ async function buildLiveProfileData(
     campaignBrands,
     campaignCommunities,
     viewsSeries: buildPublicViewsSeries(statsRows, now),
+    charts: buildPublicPortfolioCharts(
+      statsRows.map((r) => ({
+        platform: r.platform,
+        viewCount: r.viewCount,
+        likeCount: r.likeCount,
+        commentCount: r.commentCount,
+        postedAt: r.postedAt,
+        unifiedVideoId: r.unifiedVideoLink?.unifiedVideoId ?? null,
+        dealId: r.connectedAccount?.campaignId ?? null,
+        dealName: r.connectedAccount?.campaign?.name ?? null,
+      })),
+      now,
+    ),
   };
 }
 
@@ -688,6 +711,13 @@ async function assemble(
     communities: live.campaignCommunities,
     niches,
     viewsSeries: live.viewsSeries,
+    platformViews: live.charts.platformViews,
+    platformVideos: live.charts.platformVideos,
+    viewDistribution: live.charts.viewDistribution,
+    dealViews: live.charts.dealViews,
+    engagementSeries: live.charts.engagementSeries,
+    totalLikes: live.charts.totalLikes,
+    totalComments: live.charts.totalComments,
     publicEmail: visibleText(portfolio.form.contactEmail ?? null),
     generatedSiteUrl: generatedSiteUrl(portfolio),
     acceptsInquiries: true,
@@ -743,6 +773,13 @@ async function assembleDefault(
     communities: live.campaignCommunities,
     niches: [],
     viewsSeries: live.viewsSeries,
+    platformViews: live.charts.platformViews,
+    platformVideos: live.charts.platformVideos,
+    viewDistribution: live.charts.viewDistribution,
+    dealViews: live.charts.dealViews,
+    engagementSeries: live.charts.engagementSeries,
+    totalLikes: live.charts.totalLikes,
+    totalComments: live.charts.totalComments,
     publicEmail: null,
     generatedSiteUrl: null,
     acceptsInquiries: false,

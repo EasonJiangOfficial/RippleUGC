@@ -189,8 +189,9 @@ function statsRow(over: Partial<{
     viewCount: 0,
     likeCount: 0,
     commentCount: 0,
-    connectedAccount: { campaignId: null },
+    connectedAccount: { campaignId: null, campaign: null },
     unifiedVideoLink: null,
+    postedAt: new Date("2026-08-01T00:00:00.000Z"),
     ...over,
   };
 }
@@ -815,6 +816,8 @@ describe("getPublicCreatorProfile · stats accuracy", () => {
     const profile = await getPublicCreatorProfile("katie");
     expect(profile!.totalViews).toBe(1149);
     expect(profile!.campaignViews).toBe(150);
+    expect(profile!.platformViews.find((s) => s.platform === "INSTAGRAM")?.value).toBe(1149);
+    expect(JSON.stringify(profile)).not.toMatch(/earning|cpm|payout/i);
   });
 
   it("engagementRate is (likes+comments)/views, and 0 when views are 0", async () => {
