@@ -4,6 +4,7 @@
  * viewsSeries, publicEmail). Owner: Connect with me + all prior portfolio asks.
  */
 import { fmtCompact } from "@/components/leaderboard/format";
+import { formatViewCount } from "@/lib/format-views";
 import { PlatformGlyph } from "./PlatformGlyph";
 import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { InquiryForm } from "./InquiryForm";
@@ -83,7 +84,7 @@ function WorkTile({ video }: { video: MarketplaceVideo }) {
         <div className="flex items-center gap-1.5 text-white">
           <PlatformGlyph platform={video.platform} className="h-3.5 w-3.5" />
           <span className="text-sm font-semibold tabular-nums">
-            {fmtCompact(video.views)}
+            {formatViewCount(video.views)}
           </span>
         </div>
       </div>

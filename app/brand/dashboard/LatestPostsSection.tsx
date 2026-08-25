@@ -49,6 +49,7 @@ import type {
 } from "@/lib/community/dashboard-types";
 import { timeAgo } from "@/lib/relative-time";
 import { ChartCard, ChartEmpty, fmtCompact } from "@/app/community/dashboard/charts/chart-kit";
+import { formatViewCount } from "@/lib/format-views";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import { getPlatformVideoUrl, formatHandle } from "@/lib/platform-display";
 
@@ -488,7 +489,7 @@ function LatestPostRow({
       {/* Metrics — views dominant, likes quiet beneath. */}
       <div className="shrink-0 text-right">
         <p className="text-sm font-bold leading-tight tabular-nums text-themed">
-          {fmtCompact(post.views)}
+          {formatViewCount(post.views)}
         </p>
         <p className="text-[10px] leading-tight text-themed-dim">views</p>
         <p className="mt-0.5 text-[11px] tabular-nums text-themed-muted">

@@ -96,6 +96,7 @@ import type {
   TopVideo,
   TopVideosPage,
 } from "@/lib/community/dashboard-types";
+import { NO_VIEW_READING } from "@/lib/format-views";
 
 /**
  * The custom range's From/To fields are this repo's own calendar popover
@@ -1053,5 +1054,47 @@ describe("ContentSection · community + un-wired brand UNCHANGED", () => {
     // Two platform donuts sit in this band (not a combined Views | Videos card).
     expect(screen.getByText("Views by platform")).toBeInTheDocument();
     expect(screen.getByText("Videos by platform")).toBeInTheDocument();
+  });
+});
+
+describe("per-post view count — never-measured reading", () => {
+  const MISSING: ReadonlyArray<number | null | undefined> = [0, null, undefined];
+
+  it("BrandTopVideos ranked row renders a dash, never the digit 0", () => {
+    const fetcher: FetchTopVideos = vi.fn(async () => page([], null, 0));
+    for (const missing of MISSING) {
+      const v = { ...video("unmeasured"), views: missing as unknown as number };
+      const { unmount } = render(
+        <BrandTopVideos initialVideos={[v]} fetchTopVideos={fetcher} />,
+      );
+      const row = within(screen.getByLabelText("rank 1").closest("li")!);
+      const shown = (row.getByText("views").previousElementSibling?.textContent ?? "").trim();
+      expect(shown).toBe(NO_VIEW_READING);
+      expect(shown).not.toBe("0");
+      expect(shown).not.toMatch(/\d/);
+      // Likes keep their own formatter: a zero there is a real reading.
+      expect(row.getByText("0 likes")).toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it("ContentSection community tile renders a dash, never the digit 0", () => {
+    for (const missing of MISSING) {
+      const v = { ...video("unmeasured"), views: missing as unknown as number };
+      const { container, unmount } = render(
+        <ContentSection content={content([v])} />,
+      );
+      expect(getCaption("unmeasured")).toBeInTheDocument();
+      const eye = container.querySelector(".lucide-eye");
+      expect(eye, "community tile view icon missing").not.toBeNull();
+      const shown = (eye!.parentElement?.textContent ?? "").trim();
+      expect(shown).toBe(NO_VIEW_READING);
+      expect(shown).not.toBe("0");
+      expect(shown).not.toMatch(/\d/);
+      const heart = container.querySelector(".lucide-heart");
+      expect(heart, "community tile likes icon missing").not.toBeNull();
+      expect((heart!.parentElement?.textContent ?? "").trim()).toBe("0");
+      unmount();
+    }
   });
 });

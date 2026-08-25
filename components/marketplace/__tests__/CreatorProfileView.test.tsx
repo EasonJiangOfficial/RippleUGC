@@ -9,6 +9,7 @@ import { describe, it, expect, afterEach, beforeEach } from "vitest";
 import { render, screen, cleanup, within } from "@testing-library/react";
 import { CreatorProfileView } from "@/components/marketplace/CreatorProfileView";
 import type { CreatorPublicProfile } from "@/lib/marketplace/types";
+import { NO_VIEW_READING } from "@/lib/format-views";
 import { EMPTY_PUBLIC_CHARTS } from "@/lib/marketplace/public-analytics";
 import { DEFAULT_PORTFOLIO_DISPLAY } from "@/lib/marketplace/profile-display";
 
@@ -435,5 +436,37 @@ describe("CreatorProfileView", () => {
     const hero = screen.getByRole("heading", { level: 1, name: "Jane Doe" }).parentElement!
       .parentElement!;
     expect(within(hero).getByText("JD")).toBeTruthy();
+  });
+
+  it("renders a dash, never the digit 0, on a work tile with no view reading", () => {
+    for (const missing of [0, null, undefined]) {
+      const { unmount } = render(
+        <CreatorProfileView
+          profile={makeProfile({
+            trendingVideos: [],
+            topVideos: [
+              {
+                postId: "unmeasured",
+                platform: "TIKTOK",
+                thumbnailUrl: null,
+                permalinkUrl: "https://tiktok.com/@jane/video/unmeasured",
+                caption: "never measured",
+                views: missing as unknown as number,
+                likes: 0,
+                comments: 0,
+                postedAt: "2026-01-01T00:00:00.000Z",
+              },
+            ],
+          })}
+        />,
+      );
+      const tile = screen.getByRole("link", { name: NO_VIEW_READING });
+      expect(tile.getAttribute("href")).toBe(
+        "https://tiktok.com/@jane/video/unmeasured",
+      );
+      expect(within(tile).getByText(NO_VIEW_READING)).toBeTruthy();
+      expect(within(tile).queryByText("0")).toBeNull();
+      unmount();
+    }
   });
 });

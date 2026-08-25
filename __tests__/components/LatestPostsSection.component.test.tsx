@@ -88,6 +88,7 @@ import type {
   LatestPost,
   LatestPostsPage,
 } from "@/lib/community/dashboard-types";
+import { NO_VIEW_READING } from "@/lib/format-views";
 
 function post(id: string, over: Partial<LatestPost> = {}): LatestPost {
   return {
@@ -453,5 +454,29 @@ describe("LatestPostsSection · thumbnail self-heal wiring", () => {
       "src",
       "/api/brand/posts/row-erroring/thumbnail",
     );
+  });
+});
+
+describe("LatestPostsSection · never-measured per-post views", () => {
+  it("renders a dash, never the digit 0, for 0/null/undefined views", async () => {
+    for (const missing of [0, null, undefined]) {
+      const fetcher = vi.fn<FetchLatestPosts>(async () =>
+        page(
+          [post("unmeasured", { views: missing as unknown as number, likes: 6 })],
+          null,
+          1,
+        ),
+      );
+      const { unmount } = render(
+        <LatestPostsSection fetchLatestPosts={fetcher} />,
+      );
+      const row = within((await screen.findByText("unmeasured")).closest("li")!);
+      const shown = (row.getByText("views").previousElementSibling?.textContent ?? "").trim();
+      expect(shown).toBe(NO_VIEW_READING);
+      expect(shown).not.toBe("0");
+      expect(shown).not.toMatch(/\d/);
+      expect(row.getByText("6 likes")).toBeInTheDocument();
+      unmount();
+    }
   });
 });
