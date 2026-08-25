@@ -2225,32 +2225,26 @@ const SURFACES: Surface[] = [
     settleMs: 500,
   },
   {
-    slug: "analytics-platform-mix-videos",
+    slug: "analytics-platform-views-calendar",
     path: "/review/harness/analytics-day-calendars",
     viewports: ["desktop"],
     settleMs: 500,
     action: async (page) => {
       await page
-        .getByRole("group", { name: "Platform mix" })
-        .getByRole("button", { name: "Videos" })
+        .getByRole("group", { name: "Views by platform view" })
+        .getByRole("button", { name: "Calendar" })
         .click();
     },
   },
   {
-    slug: "analytics-day-calendars",
-    path: "/review/harness/analytics-day-calendars",
-    viewports: ["desktop"],
-    settleMs: 500,
-  },
-  {
-    slug: "analytics-day-calendars-views",
+    slug: "analytics-platform-videos-calendar",
     path: "/review/harness/analytics-day-calendars",
     viewports: ["desktop"],
     settleMs: 500,
     action: async (page) => {
       await page
-        .getByRole("group", { name: "Day metric" })
-        .getByRole("button", { name: "Views" })
+        .getByRole("group", { name: "Videos by platform view" })
+        .getByRole("button", { name: "Calendar" })
         .click();
     },
   },

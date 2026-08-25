@@ -1,13 +1,20 @@
 "use client";
 
 /**
- * Views-by-platform + Videos-by-platform donuts in ONE ChartCard.
- * Tabs only switch presentation. Callers pass the same slices they already
- * fetch. When only one metric is visible (org hide toggles / portfolio
- * flags), the tabs drop and the remaining donut renders alone.
+ * One platform-mix ChartCard: the donut, plus a Calendar tab for THAT
+ * card's day series. Views by platform and Videos by platform stay two
+ * cards. Tabs only switch presentation. Same SegmentedTabs chrome as
+ * Finances Calendar | Over time.
+ *
+ * Missing view readings stay null in the grid (house dash). They are
+ * never painted as 0.
  */
-import { useEffect, useState, type ReactNode } from "react";
-import { Clapperboard, PieChart as PieIcon } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  CalendarDays,
+  Clapperboard,
+  PieChart as PieIcon,
+} from "lucide-react";
 import {
   ChartCard,
   Donut,
@@ -15,95 +22,176 @@ import {
   type DonutSlice,
 } from "@/app/community/dashboard/charts/chart-kit";
 import { ChartCardTabs } from "@/components/dashboard/ChartCardTabs";
+import {
+  MonthDayGrid,
+  MonthPager,
+  type MonthDayMetric,
+} from "@/components/dashboard/MonthDayGrid";
+import {
+  buildMonthGrid,
+  currentUtcMonthKey,
+  defaultMonthKey,
+  monthsCoveredBySeries,
+  nextMonthKey,
+  prevMonthKey,
+  type SeriesDay,
+} from "@/lib/analytics/month-day-grid";
 
-export type PlatformMixTab = "views" | "videos";
+export type PlatformDonutMetric = "views" | "videos";
+type CardTab = "chart" | "calendar";
 
-const MIX_TABS = [
-  { value: "views" as const, label: "Views" },
-  { value: "videos" as const, label: "Videos" },
+const CHART_CALENDAR_TABS = [
+  { value: "chart" as const, label: "Chart" },
+  { value: "calendar" as const, label: "Calendar" },
 ];
 
-export function PlatformMixDonutCard({
-  viewSlices,
-  videoSlices,
-  totalViews,
-  totalVideos,
-  viewEmpty,
-  videoEmpty,
-  showViews = true,
-  showVideos = true,
-  height = 280,
+function metricCopy(metric: PlatformDonutMetric): {
+  title: string;
+  chartSubtitle: string;
+  calendarSubtitle: (span: string) => string;
+  accent: string;
+  dayMetric: MonthDayMetric;
+  centerLabel: string;
+  ariaLabel: string;
+  chartIcon: typeof PieIcon;
+  integerCenter: boolean;
+} {
+  switch (metric) {
+    case "views":
+      return {
+        title: "Views by platform",
+        chartSubtitle: "Share of total views",
+        calendarSubtitle: (span) => `Views per day · ${span}`,
+        accent: "var(--chart-views)",
+        dayMetric: "views",
+        centerLabel: "total views",
+        ariaLabel: "Views by platform view",
+        chartIcon: PieIcon,
+        integerCenter: false,
+      };
+    case "videos":
+      return {
+        title: "Videos by platform",
+        chartSubtitle: "Posts published per platform",
+        calendarSubtitle: (span) => `Posts per day · ${span}`,
+        accent: "var(--chart-videos)",
+        dayMetric: "posts",
+        centerLabel: "total videos",
+        ariaLabel: "Videos by platform view",
+        chartIcon: Clapperboard,
+        integerCenter: true,
+      };
+    default: {
+      const _exhaustive: never = metric;
+      return _exhaustive;
+    }
+  }
+}
+
+export function PlatformDonutCalendarCard({
+  metric,
+  slices,
+  total,
+  chartEmpty,
+  calendarEmpty,
+  calendarSeries,
+  calendarHasData,
+  span,
   delay,
   className,
   cardKey,
 }: {
-  viewSlices: readonly DonutSlice[];
-  videoSlices: readonly DonutSlice[];
-  totalViews: number;
-  totalVideos: number;
-  viewEmpty: ReactNode;
-  videoEmpty: ReactNode;
-  showViews?: boolean;
-  showVideos?: boolean;
-  height?: number | "auto";
+  metric: PlatformDonutMetric;
+  slices: readonly DonutSlice[];
+  total: number;
+  chartEmpty: ReactNode;
+  calendarEmpty: ReactNode;
+  calendarSeries: readonly SeriesDay[];
+  calendarHasData: boolean;
+  span: string;
   delay?: number;
   className?: string;
   cardKey?: string;
 }) {
-  const both = showViews && showVideos;
-  const [tab, setTab] = useState<PlatformMixTab>(showViews ? "views" : "videos");
+  const copy = metricCopy(metric);
+  const [tab, setTab] = useState<CardTab>("chart");
+  const months = useMemo(() => {
+    const keys = monthsCoveredBySeries(calendarSeries);
+    return keys.length > 0 ? keys : [currentUtcMonthKey()];
+  }, [calendarSeries]);
+  const [month, setMonth] = useState(() =>
+    defaultMonthKey(months, currentUtcMonthKey()),
+  );
 
   useEffect(() => {
-    if (tab === "views" && !showViews && showVideos) setTab("videos");
-    if (tab === "videos" && !showVideos && showViews) setTab("views");
-  }, [tab, showViews, showVideos]);
+    setMonth((current) =>
+      months.includes(current)
+        ? current
+        : defaultMonthKey(months, currentUtcMonthKey()),
+    );
+  }, [months]);
 
-  if (!showViews && !showVideos) return null;
-
-  const active: PlatformMixTab = both ? tab : showViews ? "views" : "videos";
-  const isViews = active === "views";
+  const now = useMemo(() => new Date(), []);
+  const cells = useMemo(
+    () => buildMonthGrid(calendarSeries, month, now),
+    [calendarSeries, month, now],
+  );
+  const idx = months.indexOf(month);
+  const canPrev = idx > 0;
+  const canNext = idx >= 0 && idx < months.length - 1;
+  const isCalendar = tab === "calendar";
+  const ChartIcon = copy.chartIcon;
 
   return (
     <ChartCard
-      title={isViews ? "Views by platform" : "Videos by platform"}
+      title={copy.title}
       subtitle={
-        isViews ? "Share of total views" : "Posts published per platform"
+        isCalendar ? copy.calendarSubtitle(span) : copy.chartSubtitle
       }
-      icon={isViews ? PieIcon : Clapperboard}
-      accent={isViews ? "var(--chart-views)" : "var(--chart-videos)"}
-      height={height}
+      icon={isCalendar ? CalendarDays : ChartIcon}
+      accent={copy.accent}
+      height={isCalendar ? "auto" : 280}
       delay={delay}
       className={className}
       cardKey={cardKey}
       action={
-        both ? (
-          <ChartCardTabs
-            options={MIX_TABS}
-            value={tab}
-            onChange={setTab}
-            ariaLabel="Platform mix"
-          />
-        ) : undefined
+        <ChartCardTabs
+          options={CHART_CALENDAR_TABS}
+          value={tab}
+          onChange={setTab}
+          ariaLabel={copy.ariaLabel}
+        />
       }
     >
-      {isViews ? (
-        viewSlices.length === 0 ? (
-          viewEmpty
+      {isCalendar ? (
+        calendarHasData ? (
+          <div className="space-y-3">
+            <div className="flex justify-end">
+              <MonthPager
+                month={month}
+                canPrev={canPrev}
+                canNext={canNext}
+                onPrev={() => canPrev && setMonth(prevMonthKey(month))}
+                onNext={() => canNext && setMonth(nextMonthKey(month))}
+              />
+            </div>
+            <MonthDayGrid cells={cells} metric={copy.dayMetric} />
+          </div>
         ) : (
-          <Donut
-            slices={[...viewSlices]}
-            centerValue={fmtCompact(totalViews)}
-            centerLabel="total views"
-          />
+          calendarEmpty
         )
-      ) : videoSlices.length === 0 ? (
-        videoEmpty
+      ) : slices.length === 0 ? (
+        chartEmpty
       ) : (
         <Donut
-          slices={[...videoSlices]}
-          centerValue={fmtCompact(totalVideos)}
-          centerLabel="total videos"
-          valueFormatter={(n) => String(Math.round(n))}
+          slices={[...slices]}
+          centerValue={fmtCompact(total)}
+          centerLabel={copy.centerLabel}
+          valueFormatter={
+            copy.integerCenter
+              ? (n) => String(Math.round(n))
+              : undefined
+          }
         />
       )}
     </ChartCard>

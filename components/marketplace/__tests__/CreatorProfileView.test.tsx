@@ -133,16 +133,14 @@ describe("CreatorProfileView", () => {
     expect(name.className).not.toMatch(/portfolio-display/);
   });
 
-  it("renders the same non-pay analytics charts as the creator dashboard", () => {
+  it("renders the same non-pay analytics charts as the creator Analytics page", () => {
     render(<CreatorProfileView profile={makeProfile()} />);
     expect(screen.getByTestId("portfolio-analytics")).toBeTruthy();
     expect(screen.getByText("Views over time")).toBeTruthy();
     expect(screen.getAllByText("Engagement").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("Views by UGC Deal")).toBeTruthy();
     expect(screen.getByText("Views by platform")).toBeTruthy();
-    expect(
-      within(screen.getByRole("group", { name: "Platform mix" })).getByRole("button", { name: "Videos" }),
-    ).toBeTruthy();
+    expect(screen.getByText("Videos by platform")).toBeTruthy();
     expect(screen.getByText("View distribution")).toBeTruthy();
     expect(screen.queryByText(/earning/i)).toBeNull();
     expect(screen.queryByText(/\$/)).toBeNull();

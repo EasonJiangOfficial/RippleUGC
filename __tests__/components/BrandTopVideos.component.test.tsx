@@ -1050,10 +1050,8 @@ describe("ContentSection · community + un-wired brand UNCHANGED", () => {
     render(<ContentSection content={content([video("a")])} variant="brand" />);
     expect(queryCaption("a")).toBeNull();
     expect(screen.queryByText("Top videos")).toBeNull();
-    // Combined platform-mix card: Videos is a tab, default title is Views.
+    // Two platform donuts sit in this band (not a combined Views | Videos card).
     expect(screen.getByText("Views by platform")).toBeInTheDocument();
-    expect(
-      within(screen.getByRole("group", { name: "Platform mix" })).getByRole("button", { name: "Videos" }),
-    ).toBeInTheDocument();
+    expect(screen.getByText("Videos by platform")).toBeInTheDocument();
   });
 });

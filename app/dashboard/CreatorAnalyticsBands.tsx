@@ -15,11 +15,9 @@
  *     "totals so far" cards of comparable height — Engagement even shows an
  *     Earnings tile itself, so pairing the number with its own trend line is
  *     the natural read).
- *   - `CreatorAnalyticsBands` — platform-mix donut (Views | Videos tabs) +
- *     "View distribution": two cards at the SAME fixed height (280),
- *     rendered as `lg:grid-cols-2`. Homogeneous height within a row is what
- *     actually closes the gap; hunting for a "cleverly-matched" partner for
- *     a card of very different natural height is what kept reopening it.
+ *   - `CreatorAnalyticsBands` — "Views by platform" + "Videos by platform"
+ *     (each Chart | Calendar) + "View distribution": three cards, one row
+ *     on desktop (`lg:grid-cols-3`). Calendar lives ON each platform card.
  *
  * Both call the SAME endpoint (GET /api/dashboard/analytics-bands) through
  * the shared `useAnalyticsBandsData` hook below — each mount gets its OWN
@@ -70,6 +68,7 @@ import {
   RefreshCw,
   PieChart as PieIcon,
   BarChart3,
+  CalendarDays,
   Clapperboard,
 } from "lucide-react";
 import {
@@ -90,8 +89,11 @@ import {
   GRID_STROKE,
 } from "@/app/community/dashboard/charts/chart-kit";
 import type { DonutSlice } from "@/app/community/dashboard/charts/chart-kit";
-import { AnalyticsDayCalendars } from "@/components/dashboard/AnalyticsDayCalendars";
-import { PlatformMixDonutCard } from "@/components/dashboard/PlatformMixDonutCard";
+import { PlatformDonutCalendarCard } from "@/components/dashboard/PlatformMixDonutCard";
+import {
+  postsSeriesFromCadence,
+  viewsSeriesFromBands,
+} from "@/lib/analytics/month-day-grid";
 import type { ContentData, TrendsData } from "@/lib/community/dashboard-types";
 // Renamed on import: `lib/dashboard/range.ts` exports its OWN `DashboardWindow`
 // ({from, to} ISO bounds) — an unrelated shape from `dashboard-types.ts`'s
@@ -304,8 +306,10 @@ export function EarningsOverTimeCard({
 }
 
 /**
- * Platform-mix donut (Views | Videos tabs) + "View distribution" — two
- * equal-HEIGHT cards (shared `ChartCard` at height=280), one row on desktop.
+ * "Views by platform" + "Videos by platform" + "View distribution" — three
+ * equal-width cards, one row on desktop (`lg:grid-cols-3`). Each platform
+ * card has Chart | Calendar for THAT metric (views/day, posts/day). There
+ * is no standalone Posts-by-day / Views-by-day block.
  *
  * NO Posting-cadence card here (owner correction, 2026-07-23: "posting
  * cadence and posting consistency are basically the same thing. Get rid of
@@ -350,13 +354,12 @@ export function CreatorAnalyticsBands({
         aria-busy="true"
         aria-label="Loading creator analytics"
       >
-        {/* 2-up skeleton — platform mix + View distribution, then the day grid. */}
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          {Array.from({ length: 2 }).map((_, i) => (
+        {/* 3-up skeleton — Views/Videos-by-platform + View distribution. */}
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          {Array.from({ length: 3 }).map((_, i) => (
             <div key={i} className="chart-card skeleton-shimmer h-[280px]" />
           ))}
         </div>
-        <div className="chart-card skeleton-shimmer h-[280px]" />
       </div>
     );
   }
@@ -400,6 +403,12 @@ export function CreatorAnalyticsBands({
     }));
   const histData = content.viewDistribution.map((b, i) => ({ ...b, i }));
   const histEmpty = content.viewDistribution.every((b) => b.count === 0);
+  const viewsSeries = viewsSeriesFromBands(
+    data.trends.cadence,
+    data.trends.viewsByPlatform,
+  );
+  const postsSeries = postsSeriesFromCadence(data.trends.cadence);
+  const calendarHasData = data.trends.cadence.some((d) => d.posts > 0);
   // Subtle dim while a range switch refetches — mirrors the page's own
   // stat-strip `isRangeLoading` opacity treatment (the skeleton above only
   // covers the FIRST load).
@@ -411,25 +420,49 @@ export function CreatorAnalyticsBands({
     <div className="space-y-5">
       <SectionHeading eyebrow="Content" title="Platform mix" />
 
-      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
-        <PlatformMixDonutCard
-          viewSlices={viewSlices}
-          videoSlices={videoSlices}
-          totalViews={totalPlatformViews}
-          totalVideos={content.totalVideosDeduped ?? 0}
-          viewEmpty={
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
+        <PlatformDonutCalendarCard
+          metric="views"
+          slices={viewSlices}
+          total={totalPlatformViews}
+          chartEmpty={
             <ChartEmpty
               icon={PieIcon}
               {...chartEmptyCopy("views", emptyInput)}
             />
           }
-          videoEmpty={
+          calendarEmpty={
+            <ChartEmpty
+              icon={CalendarDays}
+              {...chartEmptyCopy("views", emptyInput)}
+            />
+          }
+          calendarSeries={viewsSeries}
+          calendarHasData={calendarHasData}
+          span={span}
+          delay={0.05}
+          className={refetchClassName}
+        />
+        <PlatformDonutCalendarCard
+          metric="videos"
+          slices={videoSlices}
+          total={content.totalVideosDeduped ?? 0}
+          chartEmpty={
             <ChartEmpty
               icon={Clapperboard}
               {...chartEmptyCopy("posts", emptyInput)}
             />
           }
-          delay={0.05}
+          calendarEmpty={
+            <ChartEmpty
+              icon={CalendarDays}
+              {...chartEmptyCopy("posts", emptyInput)}
+            />
+          }
+          calendarSeries={postsSeries}
+          calendarHasData={calendarHasData}
+          span={span}
+          delay={0.1}
           className={refetchClassName}
         />
 
@@ -505,14 +538,6 @@ export function CreatorAnalyticsBands({
           )}
         </ChartCard>
       </div>
-
-      <AnalyticsDayCalendars
-        cadence={data.trends.cadence}
-        viewsByPlatform={data.trends.viewsByPlatform}
-        span={span}
-        emptyInput={emptyInput}
-        cardClassName={refetchClassName}
-      />
     </div>
   );
 }

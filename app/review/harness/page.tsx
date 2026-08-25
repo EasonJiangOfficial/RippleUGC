@@ -14,7 +14,7 @@ export default function HarnessIndex() {
     {
       href: "/review/harness/analytics-day-calendars",
       label:
-        "Analytics — Platform mix (Views | Videos) + Posts/Views by day tabs, Earnings over time, Views by UGC Deal",
+        "Analytics — Views by platform and Videos by platform, each with Chart | Calendar, plus View distribution",
     },
     {
       href: "/review/harness/finances-earnings-calendar",

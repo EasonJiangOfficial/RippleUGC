@@ -8,7 +8,7 @@
  * very different natural height with a tall stack kept leaving gaps no
  * matter which card got moved where).
  *
- * Pinned:
+ * Pins:
  *  - `CreatorAnalyticsBands` fetches GET /api/dashboard/analytics-bands
  *    ?window=all and renders "Views by platform" sharing a row with "Videos
  *    by platform" and "View distribution" — three cards, all the shared
@@ -184,7 +184,7 @@ afterEach(() => {
 });
 
 describe("CreatorAnalyticsBands", () => {
-  it("fetches the analytics-bands payload and renders Platform mix (Views tab) + View distribution + Posts-by-day — NO Earnings, NO Posting-cadence card", async () => {
+  it("fetches the analytics-bands payload and renders Views by platform + Videos by platform + View distribution — Chart | Calendar on each platform card, NO extra day-grid block, NO Earnings, NO Posting-cadence card", async () => {
     render(<CreatorAnalyticsBands />);
 
     // No Posting-cadence card, no month-calendar browser (owner: the creator
@@ -201,16 +201,18 @@ describe("CreatorAnalyticsBands", () => {
     // EarningsOverTimeCard's job now (below), next to Engagement.
     expect(screen.getByText("Platform mix")).toBeInTheDocument();
     expect(screen.queryByText("Earnings over time")).toBeNull();
-    expect(
-      within(screen.getByRole("group", { name: "Platform mix" })).getByRole("button", { name: "Videos" }),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("Videos by platform")).toBeNull();
+    expect(screen.getByText("Videos by platform")).toBeInTheDocument();
     expect(screen.getByText("View distribution")).toBeInTheDocument();
-    expect(screen.getByText("Posts by day")).toBeInTheDocument();
+    expect(screen.queryByText("Posts by day")).toBeNull();
     expect(screen.queryByText("Views by day")).toBeNull();
     expect(
-      within(screen.getByRole("group", { name: "Day metric" })).getByRole("button", { name: "Views" }),
+      within(screen.getByRole("group", { name: "Views by platform view" })).getByRole("button", { name: "Calendar" }),
     ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("group", { name: "Videos by platform view" })).getByRole("button", { name: "Calendar" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Platform mix" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Day metric" })).toBeNull();
     expect(screen.queryByText("Top videos")).toBeNull();
 
     // Wiring: exactly ONE fetch, the bands payload — no calendar endpoint,
@@ -238,18 +240,20 @@ describe("CreatorAnalyticsBands", () => {
     expect(await screen.findByText("Views by platform")).toBeInTheDocument();
   });
 
-  it("switches platform mix to Videos and the day grid to Views without a second fetch", async () => {
+  it("switches each platform card to Calendar without a second fetch", async () => {
     render(<CreatorAnalyticsBands />);
     expect(await screen.findByText("Views by platform")).toBeInTheDocument();
-    fireEvent.click(
-      within(screen.getByRole("group", { name: "Platform mix" })).getByRole("button", { name: "Videos" }),
-    );
     expect(screen.getByText("Videos by platform")).toBeInTheDocument();
-    expect(screen.queryByText("Views by platform")).toBeNull();
     fireEvent.click(
-      within(screen.getByRole("group", { name: "Day metric" })).getByRole("button", { name: "Views" }),
+      within(screen.getByRole("group", { name: "Views by platform view" })).getByRole("button", { name: "Calendar" }),
     );
-    expect(screen.getByText("Views by day")).toBeInTheDocument();
+    expect(screen.getByText("Views per day · selected dates")).toBeInTheDocument();
+    expect(screen.getByRole("grid")).toBeInTheDocument();
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Videos by platform view" })).getByRole("button", { name: "Calendar" }),
+    );
+    expect(screen.getByText("Posts per day · selected dates")).toBeInTheDocument();
+    expect(screen.getAllByRole("grid").length).toBe(2);
     expect(screen.queryByText("Posts by day")).toBeNull();
     const urls = vi.mocked(fetch).mock.calls.map((c) => String(c[0]));
     expect(urls).toEqual(["/api/dashboard/analytics-bands?window=all"]);
