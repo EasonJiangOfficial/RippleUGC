@@ -114,6 +114,9 @@ describe("EditorDashboardView â€” activity click opens read-only detail (req H â
     // The shared read-only detail opens with the RIGHT post's script.
     const dialog = screen.getByRole("dialog");
     expect(dialog).toBeInTheDocument();
+    expect(dialog.className).toContain("right-0");
+    expect(dialog.className).toContain("inset-y-0");
+    expect(dialog.className).not.toContain("left-[50%]");
     expect(screen.getByText("BRAVO SCRIPT")).toBeInTheDocument();
     expect(screen.queryByText("ALPHA SCRIPT")).toBeNull();
 

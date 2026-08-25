@@ -213,9 +213,13 @@ function JobRow({
       data-state={row.state}
       data-needs-viewer={mine ? "true" : "false"}
       className={[
-        "relative overflow-hidden rounded-xl",
+        "group relative overflow-hidden rounded-xl",
         "border border-themed",
+        // SAME wash as PostPlannerTable rows: lighter `--surface-hover`,
+        // `transition-colors` only. Do not invent a second hover language.
         tint.row,
+        "transition-colors hover:bg-[var(--surface-hover)]",
+        onOpen ? "cursor-pointer" : "",
       ].join(" ")}
     >
       {/* The rail is the FORM half of the state encoding. The badge is the
@@ -502,7 +506,8 @@ export function EditingJobsList({
           script, the creator's video, the REFERENCE VIDEO and the clip and
           delivery trays, money-free and with no write path, which is the whole
           list the owner asked for. It is mounted here rather than per row so
-          only one copy of it exists at a time. */}
+          only one copy of it exists at a time. The shell is the app
+          `SlideoutPanel` (right drawer), not a centered modal. */}
       <ReadOnlyPostDetail
         post={rows.find((r) => r.id === openId)?.detail ?? null}
         open={openId !== null}

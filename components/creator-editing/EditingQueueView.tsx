@@ -512,7 +512,7 @@ function SubmitPanel({
         <p className="mt-0.5 text-caption text-themed-muted">
           Pick one. Everything ends up on the same board either way.
         </p>
-        <div className="mt-3 grid gap-2">
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">
           <SendPathCard
             icon={<Clapperboard className="h-4 w-4" />}
             title="Just one"
@@ -541,17 +541,19 @@ function SubmitPanel({
 
   if (mode === "batch") {
     return (
-      <BatchSendToEditorPanel
-        onSent={onSent}
-        // Back to the CHOOSER, not to the collapsed button: a creator who just
-        // sent a batch is the likeliest person to send another one.
-        onCancel={() => setMode("choose")}
-      />
+      <div className="mt-6 max-w-2xl">
+        <BatchSendToEditorPanel
+          onSent={onSent}
+          // Back to the CHOOSER, not to the collapsed button: a creator who just
+          // sent a batch is the likeliest person to send another one.
+          onCancel={() => setMode("choose")}
+        />
+      </div>
     );
   }
 
   return (
-    <section className="mt-6" data-testid="editing-submit">
+    <section className="mt-6 max-w-2xl" data-testid="editing-submit">
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-4">
         <h3 className="flex items-center gap-2 text-body-sm font-medium text-themed">
           {/* Neutral, not blue: the one accent on this view is the send
@@ -677,7 +679,7 @@ export function EditingQueueView() {
   return (
     <SendClipsAccessProvider>
       <div
-        className="mx-auto w-full max-w-3xl px-4 py-8"
+        className="mx-auto w-full max-w-7xl"
         data-testid="editing-page"
       >
         <h1 className="text-heading-3 text-themed">Editing</h1>
