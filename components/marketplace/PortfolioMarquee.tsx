@@ -2,8 +2,9 @@
 
 /**
  * Caller: CreatorProfileView (videos, Where to find me, Brands sliders).
- * Horizontal slider with peek. First card stays fully in view; extra items
- * scroll. No looping marquee — that clipped the first and last cards.
+ * Auto-moving track when there are 3+ cards. Pause on hover and focus.
+ * prefers-reduced-motion is a static, hand-scrollable row. First card stays
+ * fully in view; next card peeks.
  */
 import type { ReactNode } from "react";
 import "./portfolio-motion.css";
@@ -18,11 +19,22 @@ export function PortfolioMarquee({
   itemClassName?: string;
 }) {
   if (children.length === 0) return null;
+  const loop = children.length >= 3;
+  const items = loop ? [...children, ...children] : children;
 
   return (
-    <div className="portfolio-slider mt-4" aria-label={label}>
-      <div className="flex w-max gap-3 pr-4">
-        {children.map((child, i) => (
+    <div
+      className={loop ? "portfolio-marquee mt-4" : "portfolio-slider mt-4"}
+      aria-label={label}
+    >
+      <div
+        className={
+          loop
+            ? "portfolio-marquee-track flex w-max gap-3"
+            : "flex w-max gap-3 pr-4"
+        }
+      >
+        {items.map((child, i) => (
           <div key={`${label}-${i}`} className={`shrink-0 ${itemClassName}`}>
             {child}
           </div>

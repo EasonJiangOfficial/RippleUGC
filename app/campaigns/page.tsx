@@ -17,6 +17,20 @@
  */
 import { CampaignsPageContent } from "@/components/campaigns/CampaignsPageContent";
 
-export default function CampaignsPage() {
-  return <CampaignsPageContent />;
+export default async function CampaignsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ reason?: string }>;
+}) {
+  const { reason } = await searchParams;
+  return (
+    <>
+      {reason === "add-ugc-deal" ? (
+        <div className="border-b border-themed bg-[var(--surface-secondary)] px-4 py-3 text-sm text-themed">
+          Add a UGC Deal first. Then you can set up your portfolio.
+        </div>
+      ) : null}
+      <CampaignsPageContent />
+    </>
+  );
 }

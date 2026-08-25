@@ -17,9 +17,12 @@ export async function loadCreatorOnboardingSignals(userId: string) {
   const isTrialing = Boolean(status?.trial?.isTrialing);
   const requiresDrive = requiresDriveForPlan(plan, isTrialing);
 
-  const [campaignCount, linkedDriveCount, accountCount, plannedPostCount, publishedPostCount] =
+  const [ownedCampaignCount, joinedDealCount, linkedDriveCount, accountCount, plannedPostCount, publishedPostCount] =
     await Promise.all([
       prisma.campaign.count({ where: { userId, archivedAt: null } }),
+      prisma.connectedAccount.count({
+        where: { userId, campaignId: { not: null }, disconnectedAt: null },
+      }),
       prisma.driveWatchFolder.count({ where: { userId, driveTokenExpiry: { not: null } } }),
       // A DISCONNECTED account (disconnectedAt set) no longer backs a live
       // platform connection — only a live one should satisfy the "accounts"
@@ -48,7 +51,7 @@ export async function loadCreatorOnboardingSignals(userId: string) {
     ]);
 
   return {
-    campaignCount,
+    campaignCount: ownedCampaignCount + joinedDealCount,
     driveLinked: linkedDriveCount > 0,
     accountCount,
     plannedPostCount,

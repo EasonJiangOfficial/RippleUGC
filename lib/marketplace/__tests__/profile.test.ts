@@ -1349,6 +1349,27 @@ describe("savePortfolioProfile · hidden opt-out (no portfolio required, no IDOR
       name: "Katie Updated",
       creatorHeadline: "new headline",
       creatorBio: "new bio",
+      marketplaceProfile: {
+        niches: ["beauty", "fitness"],
+        publicEmail: "hi@public.example",
+        display: {
+          stats: {
+            totalViews: true,
+            campaignViews: true,
+            videos: true,
+            followers: true,
+            engagement: true,
+          },
+          charts: {
+            viewsOverTime: true,
+            engagement: true,
+            dealViews: true,
+            platformViews: true,
+            platformVideos: true,
+            viewDistribution: true,
+          },
+        },
+      },
     });
   });
 
@@ -1374,6 +1395,27 @@ describe("savePortfolioProfile · hidden opt-out (no portfolio required, no IDOR
         name: "Katie Updated",
         creatorHeadline: "new headline",
         creatorBio: "new bio",
+      marketplaceProfile: {
+        niches: ["beauty", "fitness"],
+        publicEmail: "hi@public.example",
+        display: {
+          stats: {
+            totalViews: true,
+            campaignViews: true,
+            videos: true,
+            followers: true,
+            engagement: true,
+          },
+          charts: {
+            viewsOverTime: true,
+            engagement: true,
+            dealViews: true,
+            platformViews: true,
+            platformVideos: true,
+            viewDistribution: true,
+          },
+        },
+      },
       },
     });
     // No portfolio → no portfolio write at all.
@@ -1461,6 +1503,27 @@ describe("savePortfolioProfile · happy save (write shape)", () => {
         name: "Katie Updated",
         creatorHeadline: "new headline",
         creatorBio: "new bio",
+      marketplaceProfile: {
+        niches: ["beauty", "fitness"],
+        publicEmail: "hi@public.example",
+        display: {
+          stats: {
+            totalViews: true,
+            campaignViews: true,
+            videos: true,
+            followers: true,
+            engagement: true,
+          },
+          charts: {
+            viewsOverTime: true,
+            engagement: true,
+            dealViews: true,
+            platformViews: true,
+            platformVideos: true,
+            viewDistribution: true,
+          },
+        },
+      },
       },
     });
     expect(mockPrisma.portfolio.update).toHaveBeenCalled();
@@ -1555,5 +1618,56 @@ describe("getPublicCreatorProfile · stress", () => {
     expect(profile!.totalViews).toBe(5000);
     expect(profile!.videoCount).toBe(5000);
     expect(profile!.topVideos).toHaveLength(12);
+  });
+});
+
+describe("savePortfolioProfile · public contact email overlay", () => {
+  it("persists public contact email on User.marketplaceProfile when there is no portfolio", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(null);
+    mockPrisma.user.findUnique.mockResolvedValue({
+      name: "Solo Katie",
+      image: null,
+      marketplaceHidden: false,
+      marketplaceSlug: "katie",
+    });
+    wireReads({ accounts: [], stats: [], display: [], trending: [] });
+    const res = await savePortfolioProfile("creator-1", {
+      ...goodInput,
+      publicEmail: "work@brand.example",
+    });
+    expect(res.ok).toBe(true);
+    const updateArg = mockPrisma.user.update.mock.calls[0][0];
+    expect(updateArg.data.marketplaceProfile.publicEmail).toBe("work@brand.example");
+    expect(updateArg.data.marketplaceProfile.niches).toEqual(["beauty", "fitness"]);
+    expect(mockPrisma.portfolio.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("getPublicCreatorProfile · overlay email (no login leak)", () => {
+  it("shows the saved public email on a portfolio-less profile", async () => {
+    mockPrisma.user.findFirst.mockResolvedValue(
+      creatorUser({
+        marketplaceProfile: {
+          niches: ["beauty"],
+          publicEmail: "work@brand.example",
+        },
+      }),
+    );
+    mockPrisma.portfolio.findFirst.mockResolvedValue(null);
+    wireReads({ accounts: [], stats: [], display: [], trending: [] });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.publicEmail).toBe("work@brand.example");
+    expect(JSON.stringify(profile)).not.toMatch(/secret-creator@private/i);
+  });
+
+  it("does not invent a public email from the login address", async () => {
+    mockPrisma.user.findFirst.mockResolvedValue(
+      creatorUser({ marketplaceProfile: null, email: "secret-creator@private.example" }),
+    );
+    mockPrisma.portfolio.findFirst.mockResolvedValue(null);
+    wireReads({ accounts: [], stats: [], display: [], trending: [] });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.publicEmail).toBeNull();
+    expect(JSON.stringify(profile)).not.toMatch(/secret-creator@private/i);
   });
 });

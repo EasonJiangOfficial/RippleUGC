@@ -8,8 +8,15 @@
  * Callers: lib/marketplace/profile.ts, PortfolioAnalyticsCharts.tsx,
  * fixtures and tests.
  */
+import type { DashboardRangeKey, DashboardWindow } from "@/lib/dashboard/range";
+import { resolveDashboardWindow } from "@/lib/dashboard/range";
 import type { MarketplacePlatform } from "./types";
-import { dayKeysEndingAt, toDateKey } from "./views-series";
+import {
+  buildPublicViewsSeries,
+  dayKeysEndingAt,
+  toDateKey,
+  type PublicViewsPoint,
+} from "./views-series";
 
 export const PUBLIC_VIEW_BUCKETS: ReadonlyArray<{
   label: string;
@@ -240,6 +247,7 @@ export function buildPublicEngagementSeries(
 export function buildPublicPortfolioCharts(
   posts: readonly PublicAnalyticsPost[],
   now: Date = new Date(),
+  days = 30,
 ): PublicPortfolioCharts {
   let totalLikes = 0;
   let totalComments = 0;
@@ -251,10 +259,93 @@ export function buildPublicPortfolioCharts(
     platformViews: buildPublicPlatformViews(posts),
     platformVideos: buildPublicPlatformVideos(posts),
     viewDistribution: buildPublicViewDistribution(posts),
-    dealViews: buildPublicDealViews(posts, now),
-    engagementSeries: buildPublicEngagementSeries(posts, now),
+    dealViews: buildPublicDealViews(posts, now, days),
+    engagementSeries: buildPublicEngagementSeries(posts, now, days),
     totalLikes,
     totalComments,
+  };
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_SERIES_DAYS = 366;
+
+function windowEndMs(to: string): number {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+    return Date.parse(`${to}T23:59:59.999Z`);
+  }
+  return new Date(to).getTime();
+}
+
+export function filterPostsInWindow(
+  posts: readonly PublicAnalyticsPost[],
+  window: DashboardWindow | null,
+): PublicAnalyticsPost[] {
+  if (!window) return [...posts];
+  const from = new Date(window.from).getTime();
+  const to = windowEndMs(window.to);
+  return posts.filter((p) => {
+    const at = postedDate(p.postedAt);
+    if (!at) return false;
+    const t = at.getTime();
+    return t >= from && t <= to;
+  });
+}
+
+function seriesDays(
+  posts: readonly PublicAnalyticsPost[],
+  window: DashboardWindow | null,
+  now: Date,
+): { days: number; end: Date } {
+  if (window) {
+    const end = new Date(windowEndMs(window.to));
+    const start = new Date(window.from);
+    const span = Math.max(
+      1,
+      Math.ceil((end.getTime() - start.getTime()) / DAY_MS),
+    );
+    return { days: Math.min(MAX_SERIES_DAYS, span), end };
+  }
+  let earliest = now;
+  for (const p of posts) {
+    const at = postedDate(p.postedAt);
+    if (at && at < earliest) earliest = at;
+  }
+  const days = Math.min(
+    MAX_SERIES_DAYS,
+    Math.max(1, Math.ceil((now.getTime() - earliest.getTime()) / DAY_MS) + 1),
+  );
+  return { days, end: now };
+}
+
+export interface PublicAnalyticsRange {
+  viewsSeries: PublicViewsPoint[];
+  charts: PublicPortfolioCharts;
+}
+
+/** Recompute every public chart from posts for a dashboard range. */
+export function buildPublicAnalyticsForRange(
+  posts: readonly PublicAnalyticsPost[],
+  range: DashboardRangeKey,
+  opts: { customStart?: string; customEnd?: string; now?: Date } = {},
+): PublicAnalyticsRange {
+  const now = opts.now ?? new Date();
+  const window = resolveDashboardWindow(range, {
+    customStart: opts.customStart,
+    customEnd: opts.customEnd,
+    now,
+  });
+  const filtered = filterPostsInWindow(posts, window);
+  const { days, end } = seriesDays(filtered, window, now);
+  return {
+    viewsSeries: buildPublicViewsSeries(
+      filtered.map((p) => ({
+        postedAt: p.postedAt ?? null,
+        viewCount: p.viewCount ?? 0,
+      })),
+      end,
+      days,
+    ),
+    charts: buildPublicPortfolioCharts(filtered, end, days),
   };
 }
 

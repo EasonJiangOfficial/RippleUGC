@@ -2,6 +2,7 @@ import type {
   CreatorProfileEditorData,
   CreatorPublicProfile,
 } from "@/lib/marketplace/types";
+import { DEFAULT_PORTFOLIO_DISPLAY } from "@/lib/marketplace/profile-display";
 
 function video(
   over: Partial<CreatorPublicProfile["topVideos"][number]> & { postId: string },
@@ -151,6 +152,36 @@ export const HARNESS_PUBLIC_PORTFOLIO: CreatorPublicProfile = {
   totalLikes: 88_000,
   totalComments: 4_200,
   publicEmail: "jane@public.example",
+  display: DEFAULT_PORTFOLIO_DISPLAY,
+  analyticsPosts: [
+    {
+      platform: "INSTAGRAM",
+      viewCount: 1200,
+      likeCount: 40,
+      commentCount: 4,
+      postedAt: "2026-08-24T12:00:00.000Z",
+      dealId: "d1",
+      dealName: "GlowCo",
+    },
+    {
+      platform: "TIKTOK",
+      viewCount: 1800,
+      likeCount: 54,
+      commentCount: 6,
+      postedAt: "2026-08-23T12:00:00.000Z",
+      dealId: "d2",
+      dealName: "Phrasly",
+    },
+    {
+      platform: "INSTAGRAM",
+      viewCount: 8_000_000,
+      likeCount: 20_000,
+      commentCount: 800,
+      postedAt: "2026-06-01T12:00:00.000Z",
+      dealId: "d1",
+      dealName: "GlowCo",
+    },
+  ],
   generatedSiteUrl: "https://jane.rippleugc.com",
   acceptsInquiries: true,
 };
@@ -169,6 +200,7 @@ export const HARNESS_EDITOR_DATA: CreatorProfileEditorData = {
     tagline: "Convert with UGC",
     niches: ["beauty", "skincare"],
     publicEmail: "jane@public.example",
+    display: DEFAULT_PORTFOLIO_DISPLAY,
     curation: {
       featuredPostIds: ["p1"],
       featuredAccountIds: [],

@@ -11,6 +11,7 @@ import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/re
 import { ProfileEditor } from "@/components/marketplace/ProfileEditor";
 import type { CreatorProfileEditorData } from "@/lib/marketplace/types";
 import { EMPTY_PUBLIC_CHARTS } from "@/lib/marketplace/public-analytics";
+import { DEFAULT_PORTFOLIO_DISPLAY } from "@/lib/marketplace/profile-display";
 
 afterEach(cleanup);
 
@@ -29,6 +30,7 @@ function editorData(over: Partial<CreatorProfileEditorData> = {}): CreatorProfil
       tagline: "Convert with UGC",
       niches: ["beauty", "skincare"],
       publicEmail: "jane@public.example",
+      display: DEFAULT_PORTFOLIO_DISPLAY,
       curation: { featuredPostIds: ["p1"], featuredAccountIds: [], featuredBrandIds: [] },
     },
     preview: {
@@ -54,6 +56,8 @@ function editorData(over: Partial<CreatorProfileEditorData> = {}): CreatorProfil
       viewsSeries: [],
       ...EMPTY_PUBLIC_CHARTS,
       publicEmail: "jane@public.example",
+      display: DEFAULT_PORTFOLIO_DISPLAY,
+      analyticsPosts: [],
       generatedSiteUrl: null,
       acceptsInquiries: true,
     },
@@ -68,13 +72,49 @@ function mockFetch(get: CreatorProfileEditorData, putImpl?: () => Partial<Respon
     if (!init || init.method === undefined || init.method === "GET") {
       return Promise.resolve({ ok: true, json: () => Promise.resolve(get) } as Response);
     }
-    const r = putImpl?.() ?? { ok: true, json: () => Promise.resolve(get) };
-    return Promise.resolve(r as Response);
+    if (putImpl) {
+      return Promise.resolve(putImpl() as Response);
+    }
+    const body = JSON.parse((init.body as string) ?? "{}") as {
+      hidden?: boolean;
+      displayName?: string;
+      niches?: string[];
+      publicEmail?: string | null;
+      display?: CreatorProfileEditorData["settings"]["display"];
+      curation?: CreatorProfileEditorData["settings"]["curation"];
+    };
+    const echoed: CreatorProfileEditorData = {
+      ...get,
+      settings: {
+        ...get.settings,
+        hidden: typeof body.hidden === "boolean" ? body.hidden : get.settings.hidden,
+        displayName: body.displayName ?? get.settings.displayName,
+        niches: body.niches ?? get.settings.niches,
+        publicEmail: body.publicEmail === undefined ? get.settings.publicEmail : body.publicEmail,
+        display: body.display ?? get.settings.display,
+        curation: body.curation ?? get.settings.curation,
+      },
+    };
+    return Promise.resolve({ ok: true, json: () => Promise.resolve(echoed) } as Response);
   });
 }
 
 describe("ProfileEditor", () => {
-  beforeEach(() => vi.unstubAllGlobals());
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      value: (query: string) => ({
+        matches: query.includes("prefers-reduced-motion"),
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      }),
+    });
+  });
   afterEach(() => vi.unstubAllGlobals());
 
   it("hydrates the form from the editor payload", async () => {
@@ -87,10 +127,11 @@ describe("ProfileEditor", () => {
       "Beauty UGC",
     );
     expect(screen.getByText(/Live preview/)).toBeTruthy();
-    expect(screen.getByText("Total views")).toBeTruthy();
-    expect(screen.getByText("UGC Deal views")).toBeTruthy();
-    expect(screen.getByText("Followers")).toBeTruthy();
-    expect(screen.getByText("Engagement")).toBeTruthy();
+    expect(screen.getAllByText("Total views").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("UGC Deal views").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Followers").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Engagement").length).toBeGreaterThan(0);
+    expect(screen.getByText("What brands see")).toBeTruthy();
     await waitFor(() =>
       expect(screen.getByRole("link", { name: "View Portfolio" })).toBeTruthy(),
     );
@@ -98,12 +139,20 @@ describe("ProfileEditor", () => {
     expect(screen.getByRole("button", { name: /^Copy$/ })).toBeTruthy();
     expect(screen.getByText("Niches")).toBeTruthy();
     expect(screen.getByText("Public contact email")).toBeTruthy();
+    expect(
+      screen.getByText("Add a public contact email to show Connect with me. Not your login email."),
+    ).toBeTruthy();
     expect((screen.getByPlaceholderText("you@brandmail.com") as HTMLInputElement).value).toBe(
       "jane@public.example",
     );
+    expect(screen.getByRole("link", { name: "jane@public.example" }).getAttribute("href")).toBe(
+      "mailto:jane@public.example",
+    );
     expect(screen.queryByText(/View your public portfolio/)).toBeNull();
     expect(screen.getByText("Hide me from the marketplace")).toBeTruthy();
-    expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("false");
+    expect(
+      screen.getByRole("switch", { name: /Hide me from the marketplace/ }).getAttribute("aria-checked"),
+    ).toBe("false");
     expect(screen.getByTestId("portfolio-settings-columns").className).toMatch(
       /(^|\s|:)lg:columns-2(\s|$)/,
     );
@@ -128,6 +177,7 @@ describe("ProfileEditor", () => {
     expect(editor).toContain("SettingsColumns");
     expect(editor).toContain("sm:grid-cols-2");
     expect(editor).not.toContain("GlassCard");
+    expect(editor).not.toContain("column-span");
   });
 
   it("renders the Hide toggle + live preview for a portfolio-LESS creator (no dead end)", async () => {
@@ -150,6 +200,7 @@ describe("ProfileEditor", () => {
             tagline: null,
             niches: [],
             publicEmail: null,
+            display: DEFAULT_PORTFOLIO_DISPLAY,
             curation: { featuredPostIds: [], featuredAccountIds: [], featuredBrandIds: [] },
           },
         }),
@@ -176,7 +227,9 @@ describe("ProfileEditor", () => {
     );
     render(<ProfileEditor />);
     await waitFor(() =>
-      expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("true"),
+      expect(
+        screen.getByRole("switch", { name: /Hide me from the marketplace/ }).getAttribute("aria-checked"),
+      ).toBe("true"),
     );
     expect(screen.getByText(/You're hidden/)).toBeTruthy();
     expect(screen.queryByText(/View your public portfolio/)).toBeNull();
@@ -210,8 +263,47 @@ describe("ProfileEditor", () => {
     expect(body.publicEmail).toBe("work@jane.example");
     expect(body.displayName).toBe("Jane Doe");
     expect(body.hidden).toBe(false);
+    expect(body.display.stats.totalViews).toBe(true);
     expect(body.curation).toEqual({ featuredPostIds: ["p1"], featuredAccountIds: [], featuredBrandIds: [] });
     await waitFor(() => expect(screen.getByText("Portfolio saved.")).toBeTruthy());
+    expect((screen.getByPlaceholderText("you@brandmail.com") as HTMLInputElement).value).toBe(
+      "work@jane.example",
+    );
+    expect(screen.getByText("fitness")).toBeTruthy();
+    expect(screen.queryByText("skincare")).toBeNull();
+  });
+
+  it("does not show Portfolio saved when the PUT payload wipes email or niches", async () => {
+    const stale = editorData({
+      settings: {
+        ...editorData().settings,
+        publicEmail: null,
+        niches: [],
+      },
+    });
+    const fetchMock = mockFetch(editorData(), () => ({
+      ok: true,
+      json: () => Promise.resolve(stale),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<ProfileEditor />);
+    await waitFor(() =>
+      expect((screen.getByPlaceholderText("Your name") as HTMLInputElement).value).toBe("Jane Doe"),
+    );
+    fireEvent.change(screen.getByPlaceholderText("you@brandmail.com"), {
+      target: { value: "work@jane.example" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("Type a niche and press Enter"), {
+      target: { value: "Cars" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Add$/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Save portfolio/ }));
+    await waitFor(() => expect(screen.getByText("Could not save.")).toBeTruthy());
+    expect(screen.queryByText("Portfolio saved.")).toBeNull();
+    expect((screen.getByPlaceholderText("you@brandmail.com") as HTMLInputElement).value).toBe(
+      "work@jane.example",
+    );
+    expect(screen.getByText("Cars")).toBeTruthy();
   });
 
   it("toggling Hide on PUTs hidden:true", async () => {
@@ -222,7 +314,7 @@ describe("ProfileEditor", () => {
       expect((screen.getByPlaceholderText("Your name") as HTMLInputElement).value).toBe("Jane Doe"),
     );
     // Flip the hide toggle, then save.
-    fireEvent.click(screen.getByRole("switch"));
+    fireEvent.click(screen.getByRole("switch", { name: /Hide me from the marketplace/ }));
     fireEvent.click(screen.getByRole("button", { name: /Save portfolio/ }));
 
     await waitFor(() => {

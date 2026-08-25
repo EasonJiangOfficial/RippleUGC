@@ -14,6 +14,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getPublicCreatorProfile } from "@/lib/marketplace/profile";
 import { CreatorProfileView } from "@/components/marketplace/CreatorProfileView";
+import { redirectOwnerFromPortfolioIfOnboardingLocked } from "@/lib/creator/require-onboarding-nav";
 
 /** Re-fetch live stats at most every 5 minutes (ISR). */
 export const revalidate = 300;
@@ -55,6 +56,7 @@ export default async function CreatorPortfolioPage({ params }: Params) {
   const { slug } = await params;
   const profile = await getPublicCreatorProfile(slug);
   if (!profile) notFound();
+  await redirectOwnerFromPortfolioIfOnboardingLocked(slug);
 
   return (
     <main className="min-h-screen bg-[var(--background)] text-themed">

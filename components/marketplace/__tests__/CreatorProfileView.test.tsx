@@ -10,6 +10,7 @@ import { render, screen, cleanup, within } from "@testing-library/react";
 import { CreatorProfileView } from "@/components/marketplace/CreatorProfileView";
 import type { CreatorPublicProfile } from "@/lib/marketplace/types";
 import { EMPTY_PUBLIC_CHARTS } from "@/lib/marketplace/public-analytics";
+import { DEFAULT_PORTFOLIO_DISPLAY } from "@/lib/marketplace/profile-display";
 
 afterEach(cleanup);
 
@@ -91,6 +92,8 @@ function makeProfile(
     viewsSeries: [],
     ...EMPTY_PUBLIC_CHARTS,
     publicEmail: null,
+    display: DEFAULT_PORTFOLIO_DISPLAY,
+    analyticsPosts: [],
     generatedSiteUrl: "https://jane.rippleugc.com",
     acceptsInquiries: true,
     ...over,
@@ -140,6 +143,7 @@ describe("CreatorProfileView", () => {
 
   it("renders compact stat numerals", () => {
     render(<CreatorProfileView profile={makeProfile()} />);
+    expect(screen.getByTestId("portfolio-stats-strip")).toBeTruthy();
     expect(screen.getByText("Total views")).toBeTruthy();
     expect(screen.getByText("UGC Deal views")).toBeTruthy();
     expect(screen.getByText("Videos")).toBeTruthy();
@@ -148,6 +152,28 @@ describe("CreatorProfileView", () => {
     // fmtCompact(12.4M) -> "12.4M"; assert a compacted form is present.
     expect(screen.getByText(/12\.4M/)).toBeTruthy();
     expect(screen.getByText("4.2%")).toBeTruthy();
+  });
+
+  it("hides a hero stat when its display toggle is off", () => {
+    render(
+      <CreatorProfileView
+        profile={makeProfile({
+          display: {
+            ...DEFAULT_PORTFOLIO_DISPLAY,
+            stats: { ...DEFAULT_PORTFOLIO_DISPLAY.stats, followers: false },
+          },
+        })}
+      />,
+    );
+    expect(screen.getByText("Total views")).toBeTruthy();
+    expect(screen.queryByText("Followers")).toBeNull();
+  });
+
+  it("renders a dashboard range control instead of a static Last 30 days label", () => {
+    render(<CreatorProfileView profile={makeProfile()} />);
+    expect(screen.getByRole("group", { name: "Analytics range" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "1d" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "All time" })).toBeTruthy();
   });
 
   it("renders the analytics empty state when the views series has no data", () => {
@@ -319,6 +345,21 @@ describe("CreatorProfileView", () => {
   it("hides the whole Connect with me section when there is no public email", () => {
     render(<CreatorProfileView profile={makeProfile({ publicEmail: null })} />);
     expect(screen.queryByText("Connect with me")).toBeNull();
+  });
+
+  it("shows a Connect placeholder on settings preview when email is empty", () => {
+    render(
+      <CreatorProfileView
+        preview
+        profile={makeProfile({ publicEmail: null })}
+      />,
+    );
+    expect(screen.getByText("Connect with me")).toBeTruthy();
+    expect(
+      screen.getByText("Add a public contact email to show Connect with me."),
+    ).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "jane@public.example" })).toBeNull();
+    expect(document.querySelector('a[href^="mailto:"]')).toBeNull();
   });
 
   it("omits empty sections without crashing", () => {

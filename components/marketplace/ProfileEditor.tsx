@@ -14,6 +14,7 @@ import {
   Building2,
   EyeOff,
   Link2,
+  SlidersHorizontal,
   Tag,
   User,
 } from "lucide-react";
@@ -25,11 +26,19 @@ import { Spinner } from "@/components/ui/Spinner";
 import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 import {
   SettingsColumns,
-  SettingsFullWidth,
   SettingsStack,
 } from "@/components/settings/SettingsLayout";
 import { fmtCompact } from "@/components/leaderboard/shared";
 import type { CreatorProfileEditorData } from "@/lib/marketplace/types";
+import {
+  DEFAULT_PORTFOLIO_DISPLAY,
+  PORTFOLIO_CHART_KEYS,
+  PORTFOLIO_CHART_LABELS,
+  PORTFOLIO_STAT_KEYS,
+  PORTFOLIO_STAT_LABELS,
+  normalizePortfolioDisplay,
+  type PortfolioDisplay,
+} from "@/lib/marketplace/profile-display";
 
 type Status = "loading" | "ready" | "error";
 type SaveMsg =
@@ -46,6 +55,22 @@ function splitList(s: string): string[] {
 
 function sharePath(slug: string): string {
   return `/portfolio/${slug}`;
+}
+
+function isEditorSavePayload(json: unknown): json is CreatorProfileEditorData {
+  if (!json || typeof json !== "object") return false;
+  const settings = (json as { settings?: unknown }).settings;
+  return !!settings && typeof settings === "object";
+}
+
+function saveKeptSubmittedFields(
+  submitted: { email: string; niches: string[] },
+  settings: CreatorProfileEditorData["settings"],
+): boolean {
+  const returnedEmail = (settings.publicEmail ?? "").trim();
+  if (submitted.email && returnedEmail !== submitted.email) return false;
+  const returned = new Set(settings.niches ?? []);
+  return submitted.niches.every((n) => returned.has(n));
 }
 
 export function ProfileEditor() {
@@ -66,6 +91,7 @@ export function ProfileEditor() {
   const [hidden, setHidden] = useState(false);
   const [publicEmail, setPublicEmail] = useState("");
   const [selectedBrandKeys, setSelectedBrandKeys] = useState<string[]>([]);
+  const [display, setDisplay] = useState<PortfolioDisplay>(DEFAULT_PORTFOLIO_DISPLAY);
 
   function hydrate(d: CreatorProfileEditorData) {
     setData(d);
@@ -77,6 +103,7 @@ export function ProfileEditor() {
     setTags(d.settings.tags.join(", "));
     setHidden(d.settings.hidden);
     setPublicEmail(d.settings.publicEmail ?? "");
+    setDisplay(normalizePortfolioDisplay(d.settings.display));
     const poolKeys = d.pool.brands.map((b) => b.key);
     const saved = d.settings.curation.featuredBrandIds;
     setSelectedBrandKeys(saved.length > 0 ? saved : poolKeys);
@@ -146,22 +173,38 @@ export function ProfileEditor() {
           tagline: tagline.trim() || null,
           niches,
           publicEmail: publicEmail.trim() || null,
+          display,
           curation: {
             ...data.settings.curation,
             featuredBrandIds: selectedBrandKeys,
           },
         }),
       });
-      const json = await res.json();
+      const json: unknown = await res.json();
       if (!res.ok) {
+        const err = json as {
+          error?: string;
+          reasons?: string[];
+          issues?: { formErrors?: string[]; fieldErrors?: Record<string, string[]> };
+        };
+        const issueReasons =
+          err.issues?.formErrors ??
+          (err.issues?.fieldErrors
+            ? Object.values(err.issues.fieldErrors).flat()
+            : undefined);
         setMsg({
           type: "error",
-          text: json?.error ?? "Could not save.",
-          reasons: json?.reasons,
+          text: err.error ?? "Could not save.",
+          reasons: err.reasons ?? issueReasons,
         });
         return;
       }
-      hydrate(json as CreatorProfileEditorData);
+      const submitted = { email: publicEmail.trim(), niches };
+      if (!isEditorSavePayload(json) || !saveKeptSubmittedFields(submitted, json.settings)) {
+        setMsg({ type: "error", text: "Could not save." });
+        return;
+      }
+      hydrate(json);
       setMsg({ type: "success", text: "Portfolio saved." });
     } catch {
       setMsg({ type: "error", text: "Network error. Please try again." });
@@ -201,7 +244,7 @@ export function ProfileEditor() {
             href={shareUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="glass-button-primary inline-flex h-11 shrink-0 items-center justify-center px-5 text-sm font-semibold"
+            className="glass-button-primary inline-flex h-9 shrink-0 items-center justify-center px-4 text-sm font-semibold"
           >
             View Portfolio
           </a>
@@ -250,7 +293,7 @@ export function ProfileEditor() {
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field
                 label="Public contact email"
-                hint="Shown on your public portfolio as a mailto link. Not your login email."
+                hint="Add a public contact email to show Connect with me. Not your login email."
               >
                 <Input
                   type="email"
@@ -316,7 +359,7 @@ export function ProfileEditor() {
                 maxLength={48}
               />
             </div>
-            <Button type="button" variant="secondary" onClick={() => addNiche(nicheDraft)}>
+            <Button type="button" size="sm" variant="secondary" onClick={() => addNiche(nicheDraft)}>
               Add
             </Button>
           </div>
@@ -352,7 +395,7 @@ export function ProfileEditor() {
               >
                 {shareUrl}
               </a>
-              <Button type="button" variant="secondary" onClick={copyShareLink}>
+              <Button type="button" size="sm" variant="secondary" onClick={copyShareLink}>
                 {copied ? "Copied" : "Copy"}
               </Button>
             </div>
@@ -416,35 +459,119 @@ export function ProfileEditor() {
             </div>
           )}
         </Card>
+
+        <Card className="p-4">
+          <SettingsCardHeader
+            icon={SlidersHorizontal}
+            title="What brands see"
+            description="Turn stats and charts on or off. Defaults are all on."
+          />
+          <div className="space-y-4">
+            <div>
+              <p className="mb-2 text-xs font-medium uppercase tracking-wide text-themed-dim">
+                Stats
+              </p>
+              <ul className="space-y-3">
+                {PORTFOLIO_STAT_KEYS.map((key) => (
+                  <li key={key}>
+                    <Toggle
+                      checked={display.stats[key]}
+                      onChange={(next) =>
+                        setDisplay((prev) => ({
+                          ...prev,
+                          stats: { ...prev.stats, [key]: next },
+                        }))
+                      }
+                      label={PORTFOLIO_STAT_LABELS[key]}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div>
+              <p className="mb-2 text-xs font-medium uppercase tracking-wide text-themed-dim">
+                Charts
+              </p>
+              <ul className="space-y-3">
+                {PORTFOLIO_CHART_KEYS.map((key) => (
+                  <li key={key}>
+                    <Toggle
+                      checked={display.charts[key]}
+                      onChange={(next) =>
+                        setDisplay((prev) => ({
+                          ...prev,
+                          charts: { ...prev.charts, [key]: next },
+                        }))
+                      }
+                      label={PORTFOLIO_CHART_LABELS[key]}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        </Card>
+
       </SettingsColumns>
 
       {preview && (
-        <SettingsFullWidth>
-          <Card className="p-4">
-            <SettingsCardHeader
-              icon={BarChart3}
-              title="Live preview"
-              description="Your stats and work are pulled live from your connected accounts. This is what brands see."
-            />
-            <div className="flex flex-wrap gap-6">
+        <Card className="p-4">
+          <SettingsCardHeader
+            icon={BarChart3}
+            title="Live preview"
+            description="Your stats and work are pulled live from your connected accounts. This is what brands see."
+          />
+          <div className="flex flex-wrap gap-6">
+            {display.stats.totalViews && (
               <PreviewStat label="Total views" value={fmtCompact(preview.totalViews)} />
+            )}
+            {display.stats.campaignViews && (
               <PreviewStat
                 label="UGC Deal views"
                 value={fmtCompact(preview.campaignViews)}
               />
+            )}
+            {display.stats.videos && (
               <PreviewStat label="Videos" value={fmtCompact(preview.videoCount)} />
+            )}
+            {display.stats.followers && (
               <PreviewStat label="Followers" value={fmtCompact(preview.followers)} />
+            )}
+            {display.stats.engagement && (
               <PreviewStat
                 label="Engagement"
                 value={formatEngagementRate(preview.engagementRate)}
               />
-            </div>
-          </Card>
-        </SettingsFullWidth>
+            )}
+          </div>
+          <section
+            id="connect"
+            className="mt-4 rounded-xl border border-themed surface-card p-6"
+          >
+            <h3 className="text-2xl font-medium tracking-tight text-themed">
+              Connect with me
+            </h3>
+            <p className="mt-4 text-base text-themed">
+              <span className="mr-2 text-themed-muted">Email</span>
+              {publicEmail.trim() ? (
+                <a
+                  href={`mailto:${publicEmail.trim()}`}
+                  className="font-medium text-[var(--color-primary)] underline underline-offset-4"
+                >
+                  {publicEmail.trim()}
+                </a>
+              ) : (
+                <span className="text-themed-muted">
+                  Add a public contact email to show Connect with me.
+                </span>
+              )}
+            </p>
+          </section>
+        </Card>
       )}
 
       <div className="flex items-center gap-4">
-        <Button onClick={save} isLoading={saving} disabled={saving}>
+        <Button size="sm" type="button" onClick={save} isLoading={saving} disabled={saving}>
           Save portfolio
         </Button>
         {msg?.type === "success" && (
