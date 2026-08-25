@@ -159,6 +159,14 @@ describe("/editing filter chips", () => {
     expect(screen.queryByTestId("editing-jobs-filters")).toBeNull();
   });
 
+  it("uses the planner list width, not a skinny centered column", async () => {
+    stubQueue([]);
+    draw();
+    const page = await screen.findByTestId("editing-page");
+    expect(page.className).toContain("max-w-7xl");
+    expect(page.className).not.toContain("max-w-3xl");
+  });
+
   it("puts the job that needs the creator first, whatever the dates say", async () => {
     // The NEWEST row needs nobody; the OLDEST needs the creator. A date sort
     // buries the one thing this page exists to surface, which is why the

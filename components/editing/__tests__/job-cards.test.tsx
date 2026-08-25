@@ -13,7 +13,7 @@
  *      true and both told the reader nothing. `PostEditAsset` has zero rows on
  *      production today, so that line was "0 clips · 0 refs" on EVERY row.
  *   3. THE CARD OPENS. A click shows the post, and a row the route could not
- *      project a detail for stays inert rather than opening an empty modal.
+ *      project a detail for stays inert rather than opening an empty slideout.
  */
 import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
@@ -120,5 +120,14 @@ describe("the card opens", () => {
   it("stays inert when the route could not project a detail", () => {
     draw([row({ detail: null })]);
     expect(screen.queryByTestId("job-open-detail")).toBeNull();
+  });
+});
+
+describe("the card hover matches the planner row", () => {
+  it("uses the same lighter wash and transition-colors", () => {
+    draw([row()]);
+    const card = screen.getByTestId("editing-job-row");
+    expect(card.className).toContain("hover:bg-[var(--surface-hover)]");
+    expect(card.className).toContain("transition-colors");
   });
 });
