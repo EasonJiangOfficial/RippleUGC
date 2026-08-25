@@ -190,6 +190,39 @@ describe("ProfileEditor", () => {
     expect(editor).toContain("sm:grid-cols-2");
     expect(editor).not.toContain("GlassCard");
     expect(editor).not.toContain("column-span");
+    // Live preview packs under Share link in the left stack. Leaving it
+    // after </SettingsColumns> reopens the hole beside the toggle column.
+    const share = editor.indexOf('title="Share link"');
+    const preview = editor.indexOf('title="Live preview"');
+    const columnsEnd = editor.indexOf("</SettingsColumns>");
+    expect(share).toBeGreaterThan(-1);
+    expect(preview).toBeGreaterThan(share);
+    expect(columnsEnd).toBeGreaterThan(preview);
+  });
+
+  it("packs Live preview under Share link instead of below the toggle column", async () => {
+    vi.stubGlobal("fetch", mockFetch(editorData()));
+    render(<ProfileEditor />);
+    await waitFor(() => expect(screen.getByText("Share link")).toBeTruthy());
+    expect(screen.getByText("Live preview")).toBeTruthy();
+
+    const left = screen.getByTestId("portfolio-settings-basics-column");
+    const right = screen.getByTestId("portfolio-settings-toggles-column");
+    expect(left.className).toContain("space-y-4");
+    expect(right.className).toContain("space-y-4");
+    expect(left.className).not.toContain("justify-between");
+    expect(left.className).not.toContain("items-stretch");
+
+    expect(within(left).getByText("Share link")).toBeTruthy();
+    expect(within(left).getByText("Live preview")).toBeTruthy();
+    expect(within(left).queryByText("What brands see")).toBeNull();
+    expect(within(right).getByText("What brands see")).toBeTruthy();
+    expect(within(right).getByText("Charts")).toBeTruthy();
+    expect(within(right).queryByText("Live preview")).toBeNull();
+
+    const shareCard = within(left).getByText("Share link").closest("[class*='p-4']");
+    const previewCard = screen.getByTestId("portfolio-live-preview");
+    expect(shareCard?.nextElementSibling).toBe(previewCard);
   });
 
   it("renders the Hide toggle + live preview for a portfolio-LESS creator (no dead end)", async () => {
