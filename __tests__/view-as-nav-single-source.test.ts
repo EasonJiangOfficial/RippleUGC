@@ -47,7 +47,7 @@ describe("View-as nav has a single source", () => {
   it("mounts <Sidebar> in exactly one non-harness file", () => {
     const out = execFileSync(
       "git",
-      ["grep", "-l", "<Sidebar", "--", "app", "components", "e2e"],
+      ["grep", "-lE", "<Sidebar([ />]|$)", "--", "app", "components", "e2e"],
       { cwd: process.cwd(), encoding: "utf8" },
     );
     const mounts = out
