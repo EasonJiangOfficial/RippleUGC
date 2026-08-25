@@ -1,0 +1,90 @@
+import { describe, it, expect } from "vitest";
+import {
+  buildPublicDealViews,
+  buildPublicPortfolioCharts,
+  buildPublicPlatformViews,
+  buildPublicViewDistribution,
+  dealViewsHasData,
+} from "@/lib/marketplace/public-analytics";
+
+const now = new Date("2026-08-24T15:00:00.000Z");
+
+describe("public portfolio analytics", () => {
+  it("splits views by platform without inventing earnings", () => {
+    const slices = buildPublicPlatformViews([
+      { platform: "INSTAGRAM", viewCount: 80 },
+      { platform: "TIKTOK", viewCount: 20 },
+    ]);
+    expect(slices.find((s) => s.platform === "INSTAGRAM")).toEqual({
+      platform: "INSTAGRAM",
+      value: 80,
+      pct: 80,
+    });
+    expect(JSON.stringify(slices)).not.toMatch(/earn|cpm|payout|\$/i);
+  });
+
+  it("uses the same view-count buckets as creator analytics", () => {
+    const buckets = buildPublicViewDistribution([
+      { platform: "TIKTOK", viewCount: 0 },
+      { platform: "TIKTOK", viewCount: 50 },
+      { platform: "TIKTOK", viewCount: 12_000 },
+    ]);
+    expect(buckets.map((b) => b.label)).toEqual([
+      "0",
+      "1-100",
+      "100-1K",
+      "1K-10K",
+      "10K-100K",
+      "100K-1M",
+      "1M+",
+    ]);
+    expect(buckets.find((b) => b.label === "1-100")?.count).toBe(1);
+    expect(buckets.find((b) => b.label === "10K-100K")?.count).toBe(1);
+  });
+
+  it("buckets UGC deal views by UTC day and omits unnamed deals", () => {
+    const dealViews = buildPublicDealViews(
+      [
+        {
+          platform: "INSTAGRAM",
+          viewCount: 40,
+          postedAt: new Date("2026-08-24T01:00:00.000Z"),
+          dealId: "d1",
+          dealName: "GlowCo",
+        },
+        {
+          platform: "TIKTOK",
+          viewCount: 99,
+          postedAt: new Date("2026-08-24T02:00:00.000Z"),
+          dealId: "orphan",
+          dealName: null,
+        },
+      ],
+      now,
+      3,
+    );
+    expect(dealViews.deals).toEqual([{ id: "d1", name: "GlowCo" }]);
+    expect(dealViewsHasData(dealViews)).toBe(true);
+    expect(dealViews.series[2]).toMatchObject({ date: "2026-08-24", d1: 40 });
+  });
+
+  it("never writes pay fields onto the public chart payload", () => {
+    const charts = buildPublicPortfolioCharts(
+      [
+        {
+          platform: "INSTAGRAM",
+          viewCount: 100,
+          likeCount: 8,
+          commentCount: 2,
+          postedAt: now,
+          dealId: "d1",
+          dealName: "GlowCo",
+        },
+      ],
+      now,
+    );
+    expect(JSON.stringify(charts)).not.toMatch(/earn|cpm|payout|revenue/i);
+    expect(charts.totalLikes).toBe(8);
+    expect(charts.totalComments).toBe(2);
+  });
+});

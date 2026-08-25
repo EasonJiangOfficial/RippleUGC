@@ -1,5 +1,5 @@
 /* Importers: CreatorProfileView.tsx, PortfolioMarquee.tsx.
-   No data files. Owner: keep overdrive + social/brand sliders + reduced-motion. */
+   Production Linear type. No overdrive display sizes. */
 
 @keyframes portfolio-marquee-x {
   from {
@@ -13,7 +13,7 @@
 @keyframes portfolio-fade-up {
   from {
     opacity: 0;
-    transform: translate3d(0, 24px, 0);
+    transform: translate3d(0, 12px, 0);
   }
   to {
     opacity: 1;
@@ -31,37 +31,13 @@
 }
 
 .portfolio-hero-in {
-  animation: portfolio-fade-up 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: portfolio-fade-up 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-.portfolio-display {
-  font-size: clamp(3rem, 12vw, 14rem);
-  font-weight: 900;
-  letter-spacing: -0.02em;
-  line-height: 0.85;
-}
-
-.portfolio-section-display {
-  font-size: clamp(2.25rem, 8vw, 6rem);
-  font-weight: 900;
-  letter-spacing: -0.02em;
-  line-height: 0.85;
-}
-
-.portfolio-hero-blur {
-  position: relative;
-}
-
-.portfolio-hero-blur::before {
-  content: attr(data-blur-text);
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  filter: blur(16px);
-  opacity: 0.28;
-  transform: translate3d(8px, 8px, 0);
-  color: var(--color-primary);
-  pointer-events: none;
+.portfolio-slider {
+  overflow-x: auto;
+  scroll-padding-inline: 4px;
+  scrollbar-width: thin;
 }
 
 @media (prefers-reduced-motion: reduce) {

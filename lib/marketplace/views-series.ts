@@ -17,11 +17,11 @@ export interface PublicViewsPoint {
   views: number;
 }
 
-function toDateKey(date: Date): string {
+export function toDateKey(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
-function dayKeysEndingAt(end: Date, days: number): string[] {
+export function dayKeysEndingAt(end: Date, days: number): string[] {
   const keys: string[] = [];
   const cursor = new Date(
     Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate()),

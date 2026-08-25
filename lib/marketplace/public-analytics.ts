@@ -1,0 +1,283 @@
+/**
+ * Public-safe chart series for /portfolio/[slug].
+ *
+ * Same non-pay visuals as the creator analytics page (views over time,
+ * engagement, views by UGC deal, platform mix, view distribution).
+ * No earnings, CPM, payout, or email fields.
+ *
+ * Callers: lib/marketplace/profile.ts, PortfolioAnalyticsCharts.tsx,
+ * fixtures and tests.
+ */
+import type { MarketplacePlatform } from "./types";
+import { dayKeysEndingAt, toDateKey } from "./views-series";
+
+export const PUBLIC_VIEW_BUCKETS: ReadonlyArray<{
+  label: string;
+  min: number;
+  max: number | null;
+}> = [
+  { label: "0", min: 0, max: 1 },
+  { label: "1-100", min: 1, max: 100 },
+  { label: "100-1K", min: 100, max: 1_000 },
+  { label: "1K-10K", min: 1_000, max: 10_000 },
+  { label: "10K-100K", min: 10_000, max: 100_000 },
+  { label: "100K-1M", min: 100_000, max: 1_000_000 },
+  { label: "1M+", min: 1_000_000, max: null },
+];
+
+const PLATFORMS: MarketplacePlatform[] = [
+  "INSTAGRAM",
+  "TIKTOK",
+  "YOUTUBE",
+  "FACEBOOK",
+];
+
+export interface PublicAnalyticsPost {
+  platform: string;
+  viewCount: number | null;
+  likeCount?: number | null;
+  commentCount?: number | null;
+  postedAt?: Date | string | null;
+  unifiedVideoId?: string | null;
+  dealId?: string | null;
+  dealName?: string | null;
+}
+
+export interface PublicPlatformSlice {
+  platform: MarketplacePlatform;
+  value: number;
+  pct: number;
+}
+
+export interface PublicViewBucket {
+  label: string;
+  count: number;
+}
+
+export interface PublicDeal {
+  id: string;
+  name: string;
+}
+
+export interface PublicDealViews {
+  deals: PublicDeal[];
+  series: Record<string, number | string>[];
+}
+
+export interface PublicEngagementPoint {
+  date: string;
+  views: number;
+  interactions: number;
+  rate: number;
+}
+
+export interface PublicPortfolioCharts {
+  platformViews: PublicPlatformSlice[];
+  platformVideos: PublicPlatformSlice[];
+  viewDistribution: PublicViewBucket[];
+  dealViews: PublicDealViews;
+  engagementSeries: PublicEngagementPoint[];
+  totalLikes: number;
+  totalComments: number;
+}
+
+export const EMPTY_PUBLIC_CHARTS: PublicPortfolioCharts = {
+  platformViews: [],
+  platformVideos: [],
+  viewDistribution: [],
+  dealViews: { deals: [], series: [] },
+  engagementSeries: [],
+  totalLikes: 0,
+  totalComments: 0,
+};
+
+function isPlatform(value: string): value is MarketplacePlatform {
+  return (PLATFORMS as string[]).includes(value);
+}
+
+function pctOf(part: number, total: number): number {
+  if (total <= 0) return 0;
+  return Math.round((part / total) * 100);
+}
+
+function postedDate(postedAt: Date | string | null | undefined): Date | null {
+  if (!postedAt) return null;
+  const at = postedAt instanceof Date ? postedAt : new Date(postedAt);
+  return Number.isNaN(at.getTime()) ? null : at;
+}
+
+export function buildPublicPlatformViews(
+  posts: readonly PublicAnalyticsPost[],
+): PublicPlatformSlice[] {
+  const views: Record<MarketplacePlatform, number> = {
+    INSTAGRAM: 0,
+    TIKTOK: 0,
+    YOUTUBE: 0,
+    FACEBOOK: 0,
+  };
+  for (const p of posts) {
+    if (!isPlatform(p.platform)) continue;
+    views[p.platform] += p.viewCount ?? 0;
+  }
+  const total = PLATFORMS.reduce((sum, plat) => sum + views[plat], 0);
+  return PLATFORMS.map((platform) => ({
+    platform,
+    value: views[platform],
+    pct: pctOf(views[platform], total),
+  }));
+}
+
+export function buildPublicPlatformVideos(
+  posts: readonly PublicAnalyticsPost[],
+): PublicPlatformSlice[] {
+  const unified = new Map<MarketplacePlatform, Set<string>>();
+  const standalone: Record<MarketplacePlatform, number> = {
+    INSTAGRAM: 0,
+    TIKTOK: 0,
+    YOUTUBE: 0,
+    FACEBOOK: 0,
+  };
+  for (const plat of PLATFORMS) unified.set(plat, new Set());
+  for (const p of posts) {
+    if (!isPlatform(p.platform)) continue;
+    if (p.unifiedVideoId) {
+      unified.get(p.platform)?.add(p.unifiedVideoId);
+    } else {
+      standalone[p.platform] += 1;
+    }
+  }
+  const counts = PLATFORMS.map((platform) => ({
+    platform,
+    value: (unified.get(platform)?.size ?? 0) + standalone[platform],
+  }));
+  const total = counts.reduce((sum, row) => sum + row.value, 0);
+  return counts.map((row) => ({ ...row, pct: pctOf(row.value, total) }));
+}
+
+export function buildPublicViewDistribution(
+  posts: readonly PublicAnalyticsPost[],
+): PublicViewBucket[] {
+  const counts = PUBLIC_VIEW_BUCKETS.map(() => 0);
+  for (const p of posts) {
+    const v = p.viewCount ?? 0;
+    for (let i = 0; i < PUBLIC_VIEW_BUCKETS.length; i += 1) {
+      const b = PUBLIC_VIEW_BUCKETS[i];
+      if (v >= b.min && (b.max === null || v < b.max)) {
+        counts[i] += 1;
+        break;
+      }
+    }
+  }
+  return PUBLIC_VIEW_BUCKETS.map((b, i) => ({
+    label: b.label,
+    count: counts[i],
+  }));
+}
+
+export function buildPublicDealViews(
+  posts: readonly PublicAnalyticsPost[],
+  now: Date = new Date(),
+  days = 30,
+): PublicDealViews {
+  const dealsById = new Map<string, string>();
+  for (const p of posts) {
+    if (!p.dealId || !p.dealName?.trim()) continue;
+    dealsById.set(p.dealId, p.dealName.trim());
+  }
+  const deals = [...dealsById.entries()]
+    .map(([id, name]) => ({ id, name }))
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .slice(0, 8);
+  if (deals.length === 0) return { deals: [], series: [] };
+
+  const keys = dayKeysEndingAt(now, days);
+  const series = keys.map((date) => {
+    const row: Record<string, number | string> = { date };
+    for (const d of deals) row[d.id] = 0;
+    return row;
+  });
+  const index = new Map(keys.map((k, i) => [k, i]));
+  for (const p of posts) {
+    if (!p.dealId || !dealsById.has(p.dealId)) continue;
+    const at = postedDate(p.postedAt);
+    if (!at) continue;
+    const i = index.get(toDateKey(at));
+    if (i === undefined) continue;
+    series[i][p.dealId] = Number(series[i][p.dealId] ?? 0) + (p.viewCount ?? 0);
+  }
+  return { deals, series };
+}
+
+export function buildPublicEngagementSeries(
+  posts: readonly PublicAnalyticsPost[],
+  now: Date = new Date(),
+  days = 30,
+): PublicEngagementPoint[] {
+  const keys = dayKeysEndingAt(now, days);
+  const byDay = new Map(
+    keys.map((k) => [k, { views: 0, interactions: 0 }]),
+  );
+  for (const p of posts) {
+    const at = postedDate(p.postedAt);
+    if (!at) continue;
+    const key = toDateKey(at);
+    const bucket = byDay.get(key);
+    if (!bucket) continue;
+    bucket.views += p.viewCount ?? 0;
+    bucket.interactions += (p.likeCount ?? 0) + (p.commentCount ?? 0);
+  }
+  return keys.map((date) => {
+    const bucket = byDay.get(date) ?? { views: 0, interactions: 0 };
+    return {
+      date,
+      views: bucket.views,
+      interactions: bucket.interactions,
+      rate: bucket.views === 0 ? 0 : bucket.interactions / bucket.views,
+    };
+  });
+}
+
+export function buildPublicPortfolioCharts(
+  posts: readonly PublicAnalyticsPost[],
+  now: Date = new Date(),
+): PublicPortfolioCharts {
+  let totalLikes = 0;
+  let totalComments = 0;
+  for (const p of posts) {
+    totalLikes += p.likeCount ?? 0;
+    totalComments += p.commentCount ?? 0;
+  }
+  return {
+    platformViews: buildPublicPlatformViews(posts),
+    platformVideos: buildPublicPlatformVideos(posts),
+    viewDistribution: buildPublicViewDistribution(posts),
+    dealViews: buildPublicDealViews(posts, now),
+    engagementSeries: buildPublicEngagementSeries(posts, now),
+    totalLikes,
+    totalComments,
+  };
+}
+
+export function platformSliceHasData(
+  slices: readonly PublicPlatformSlice[],
+): boolean {
+  return slices.some((s) => s.value > 0);
+}
+
+export function viewDistributionHasData(
+  buckets: readonly PublicViewBucket[],
+): boolean {
+  return buckets.some((b) => b.count > 0);
+}
+
+export function dealViewsHasData(dealViews: PublicDealViews): boolean {
+  return dealViews.deals.some((d) =>
+    dealViews.series.some((row) => Number(row[d.id] ?? 0) > 0),
+  );
+}
+
+export function engagementSeriesHasData(
+  series: readonly PublicEngagementPoint[],
+): boolean {
+  return series.some((p) => p.views > 0 || p.interactions > 0);
+}

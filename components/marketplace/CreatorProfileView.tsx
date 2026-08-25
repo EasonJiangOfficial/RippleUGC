@@ -38,7 +38,7 @@ export function formatEngagementRate(rate: number): string {
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <div className="text-2xl font-semibold tabular-nums text-themed sm:text-3xl">
+      <div className="text-2xl font-medium tabular-nums text-themed sm:text-3xl">
         {value}
       </div>
       <div className="mt-0.5 text-xs font-medium uppercase tracking-[0.18em] text-themed-dim">
@@ -49,12 +49,16 @@ function Stat({ label, value }: { label: string; value: string }) {
 }
 
 function SectionHeading({ children }: { children: React.ReactNode }) {
-  return <h2 className="portfolio-section-display text-themed">{children}</h2>;
+  return (
+    <h2 className="text-2xl font-medium tracking-tight text-themed sm:text-3xl">
+      {children}
+    </h2>
+  );
 }
 
 function WorkTile({ video }: { video: MarketplaceVideo }) {
   const inner = (
-    <div className="group relative aspect-[9/16] w-full overflow-hidden rounded-2xl border border-themed surface-secondary">
+    <div className="group relative aspect-[9/16] w-full overflow-hidden rounded-xl border border-themed surface-secondary">
       <PostThumbnail
         src={video.thumbnailUrl}
         alt={video.caption ?? "Creator work"}
@@ -81,35 +85,32 @@ function WorkTile({ video }: { video: MarketplaceVideo }) {
       href={video.permalinkUrl}
       target="_blank"
       rel="noopener noreferrer nofollow"
-      className="block w-[180px] max-w-[220px] shrink-0 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] sm:w-[200px]"
+      className="block w-full rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
     >
       {inner}
     </a>
   );
 }
 
-function WorkRow({ videos }: { videos: MarketplaceVideo[] }) {
+function WorkSlider({
+  label,
+  videos,
+}: {
+  label: string;
+  videos: MarketplaceVideo[];
+}) {
   return (
-    <div className="mt-5 flex gap-3 overflow-x-auto">
-      {videos.map((v) =>
-        v.permalinkUrl ? (
-          <WorkTile key={v.postId} video={v} />
-        ) : (
-          <div
-            key={v.postId}
-            className="w-[180px] max-w-[220px] shrink-0 sm:w-[200px]"
-          >
-            <WorkTile video={v} />
-          </div>
-        ),
-      )}
-    </div>
+    <PortfolioMarquee label={label} itemClassName="w-[148px] sm:w-[196px]">
+      {videos.map((v) => (
+        <WorkTile key={v.postId} video={v} />
+      ))}
+    </PortfolioMarquee>
   );
 }
 
 function AccountCard({ account }: { account: MarketplaceAccount }) {
   const body = (
-    <div className="flex items-center gap-3 rounded-2xl border border-themed surface-card p-4 transition hover:border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]">
+    <div className="flex items-center gap-3 rounded-xl border border-themed surface-card p-4 transition hover:border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]">
       <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full surface-secondary text-themed-muted">
         <ImageWithFallback
           src={account.profilePictureUrl}
@@ -137,7 +138,7 @@ function AccountCard({ account }: { account: MarketplaceAccount }) {
       href={account.profileUrl}
       target="_blank"
       rel="noopener noreferrer nofollow"
-      className="block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+      className="block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
     >
       {body}
     </a>
@@ -160,7 +161,7 @@ function BrandChip({ brand }: { brand: MarketplaceBrand }) {
     </span>
   );
   return (
-    <div className="rounded-2xl border border-themed surface-card px-4 py-3 text-sm font-medium text-themed">
+    <div className="rounded-xl border border-themed surface-card px-4 py-3 text-sm font-medium text-themed">
       {brand.websiteUrl ? (
         <a
           href={brand.websiteUrl}
@@ -201,8 +202,8 @@ export function CreatorProfileView({
         }`}
       >
         <div className="min-w-0">
-          <div className="flex items-end gap-4 sm:items-center">
-            <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-2xl surface-secondary text-2xl font-bold text-themed-muted sm:h-24 sm:w-24">
+          <div className="flex items-start gap-4">
+            <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl surface-secondary text-2xl font-medium text-themed-muted sm:h-24 sm:w-24">
               {profile.avatarUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
@@ -214,14 +215,11 @@ export function CreatorProfileView({
                 initials(profile.displayName)
               )}
             </div>
-            <div className="min-w-0">
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--color-primary)]">
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-medium uppercase tracking-[0.18em] text-[var(--color-primary)]">
                 Creator
               </p>
-              <h1
-                className="portfolio-display portfolio-hero-blur text-themed"
-                data-blur-text={profile.displayName}
-              >
+              <h1 className="mt-1 break-words text-3xl font-medium tracking-tight text-themed sm:text-4xl">
                 {profile.displayName}
               </h1>
               {profile.location && (
@@ -247,14 +245,14 @@ export function CreatorProfileView({
           {(publicEmail || profile.acceptsInquiries) && (
             <a
               href={publicEmail ? "#connect" : "#contact"}
-              className="mt-5 inline-flex shrink-0 items-center justify-center rounded-full bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-[var(--color-primary-foreground)] transition hover:opacity-90 active:scale-[0.98]"
+              className="mt-5 inline-flex min-h-11 shrink-0 items-center justify-center rounded-full bg-[var(--color-primary)] px-6 py-3 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 active:scale-[0.98]"
             >
               Work with {firstName}
             </a>
           )}
         </div>
 
-        <div className="rounded-2xl border border-themed bg-[var(--surface)] p-5 sm:p-6">
+        <div className="rounded-xl border border-themed bg-[var(--surface)] p-5 sm:p-6">
           <div className="grid grid-cols-2 gap-x-6 gap-y-4">
             <Stat label="Total views" value={fmtCompact(profile.totalViews)} />
             <Stat
@@ -271,18 +269,14 @@ export function CreatorProfileView({
         </div>
       </header>
 
-      <section className="mt-8 rounded-2xl border border-themed bg-[var(--surface)] p-4 sm:p-5">
-        <PortfolioAnalyticsCharts series={profile.viewsSeries} />
+      <section className="mt-16">
+        <PortfolioAnalyticsCharts profile={profile} />
       </section>
 
       {niches.length > 0 && (
-        <section className="mt-12">
-          <div className="bg-[var(--color-primary)] px-4 py-3 sm:px-6">
-            <h2 className="portfolio-section-display text-[var(--color-primary-foreground)]">
-              Niches
-            </h2>
-          </div>
-          <ul className="mt-5 space-y-2">
+        <section className="mt-16">
+          <SectionHeading>Niches</SectionHeading>
+          <ul className="mt-4 space-y-2">
             {niches.map((niche) => (
               <li
                 key={niche}
@@ -296,27 +290,27 @@ export function CreatorProfileView({
       )}
 
       {profile.trendingVideos.length > 0 && (
-        <section className="mt-12">
+        <section className="mt-16">
           <SectionHeading>Trending now</SectionHeading>
-          <WorkRow videos={profile.trendingVideos} />
+          <WorkSlider label="Trending now" videos={profile.trendingVideos} />
         </section>
       )}
 
       {profile.topVideos.length > 0 && (
-        <section className="mt-12">
+        <section className="mt-16">
           <SectionHeading>Top performing</SectionHeading>
-          <WorkRow videos={profile.topVideos} />
+          <WorkSlider label="Top performing" videos={profile.topVideos} />
         </section>
       )}
 
       {!hasWork && (
-        <p className="mt-12 text-sm text-themed-muted">
+        <p className="mt-16 text-sm text-themed-muted">
           Videos appear here as they sync.
         </p>
       )}
 
       {profile.topAccounts.length > 0 && (
-        <section className="mt-12">
+        <section className="mt-16">
           <SectionHeading>Where to find me</SectionHeading>
           <PortfolioMarquee label="Where to find me">
             {profile.topAccounts.map((a) => (
@@ -327,7 +321,7 @@ export function CreatorProfileView({
       )}
 
       {profile.brands.length > 0 && (
-        <section className="mt-12">
+        <section className="mt-16">
           <SectionHeading>Brands I&apos;ve worked with</SectionHeading>
           <PortfolioMarquee label="Brands">
             {profile.brands.map((b) => (
@@ -338,9 +332,9 @@ export function CreatorProfileView({
       )}
 
       {profile.communities.length > 0 && (
-        <section className="mt-12">
+        <section className="mt-16">
           <SectionHeading>Communities I&apos;m in</SectionHeading>
-          <ul className="mt-5 flex flex-wrap gap-2.5">
+          <ul className="mt-4 flex flex-wrap gap-2.5">
             {profile.communities.map((c) => (
               <li key={c.key}>
                 <BrandChip brand={c} />
@@ -353,11 +347,11 @@ export function CreatorProfileView({
       {publicEmail && (
         <section
           id="connect"
-          className="mt-14 scroll-mt-8 rounded-2xl border border-themed surface-card p-6 sm:p-8"
+          className="mt-16 scroll-mt-8 rounded-xl border border-themed surface-card p-6 sm:p-8"
         >
           <div className="flex flex-col gap-6 sm:flex-row sm:items-start">
             {profile.avatarUrl && (
-              <div className="h-28 w-28 shrink-0 overflow-hidden rounded-2xl surface-secondary">
+              <div className="h-28 w-28 shrink-0 overflow-hidden rounded-xl surface-secondary">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={profile.avatarUrl}
@@ -368,7 +362,7 @@ export function CreatorProfileView({
             )}
             <div className="min-w-0 flex-1">
               <SectionHeading>Connect with me</SectionHeading>
-              <ul className="mt-5 space-y-3 text-base text-themed">
+              <ul className="mt-4 space-y-3 text-base text-themed">
                 <li>
                   <span className="mr-2 text-themed-muted">Email</span>
                   <a
@@ -413,7 +407,7 @@ export function CreatorProfileView({
       {profile.acceptsInquiries && (
         <section
           id="contact"
-          className="mt-12 scroll-mt-8 rounded-2xl border border-themed surface-card p-6 sm:p-8"
+          className="mt-16 scroll-mt-8 rounded-xl border border-themed surface-card p-6 sm:p-8"
         >
           <SectionHeading>Work with {firstName}</SectionHeading>
           <p className="mt-2 text-sm text-themed-muted">
