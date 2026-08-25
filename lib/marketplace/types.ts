@@ -14,6 +14,9 @@
  * `buildCreatorProfile`.
  */
 
+import type { PortfolioDisplay } from "./profile-display";
+import type { PublicAnalyticsPost } from "./public-analytics";
+
 /** The four platforms the marketplace surfaces (mirrors OverviewPlatformSplit). */
 export type MarketplacePlatform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
 
@@ -154,6 +157,13 @@ export interface CreatorPublicProfile {
    * login User.email. Null when the creator has not set one.
    */
   publicEmail: string | null;
+  /** Hero stat + analytics chart visibility. Defaults all on. */
+  display: PortfolioDisplay;
+  /**
+   * Compact public-safe posts for client-side time-range charts.
+   * postedAt is ISO. No pay fields.
+   */
+  analyticsPosts: PublicAnalyticsPost[];
 
   /** Link to the bespoke generated portfolio site — only when it is live. */
   generatedSiteUrl: string | null;
@@ -240,6 +250,7 @@ export interface CreatorProfileSettings {
   niches: string[];
   /** Opted-in public contact email. Empty string in the editor means unset. */
   publicEmail: string | null;
+  display: PortfolioDisplay;
   curation: {
     featuredPostIds: string[];
     featuredAccountIds: string[];

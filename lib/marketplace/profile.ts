@@ -38,8 +38,14 @@ import { visibleText } from "./visible-text";
 import { buildPublicViewsSeries } from "./views-series";
 import {
   buildPublicPortfolioCharts,
+  type PublicAnalyticsPost,
   type PublicPortfolioCharts,
 } from "./public-analytics";
+import {
+  normalizePortfolioDisplay,
+  parseMarketplaceOverlay,
+  type PortfolioDisplay,
+} from "./profile-display";
 import { listNiches } from "@/lib/inspiration/niches";
 import type {
   CreatorProfileEditorData,
@@ -526,6 +532,7 @@ interface LiveProfileData {
   campaignCommunities: MarketplaceBrand[];
   viewsSeries: { date: string; views: number }[];
   charts: PublicPortfolioCharts;
+  analyticsPosts: PublicAnalyticsPost[];
 }
 
 async function buildLiveProfileData(
@@ -608,6 +615,16 @@ async function buildLiveProfileData(
     trendingVideos,
     campaignBrands,
     campaignCommunities,
+    analyticsPosts: statsRows.slice(0, 400).map((r) => ({
+      platform: r.platform,
+      viewCount: r.viewCount,
+      likeCount: r.likeCount,
+      commentCount: r.commentCount,
+      postedAt: r.postedAt ? r.postedAt.toISOString() : null,
+      unifiedVideoId: r.unifiedVideoLink?.unifiedVideoId ?? null,
+      dealId: r.connectedAccount?.campaignId ?? null,
+      dealName: r.connectedAccount?.campaign?.name ?? null,
+    })),
     viewsSeries: buildPublicViewsSeries(statsRows, now),
     charts: buildPublicPortfolioCharts(
       statsRows.map((r) => ({
@@ -623,6 +640,15 @@ async function buildLiveProfileData(
       now,
     ),
   };
+}
+
+function overlayDisplay(
+  formDisplay: unknown,
+  rawOverlay: unknown,
+): PortfolioDisplay {
+  const overlay = parseMarketplaceOverlay(rawOverlay);
+  if (formDisplay) return normalizePortfolioDisplay(formDisplay);
+  return overlay.display;
 }
 
 /**
@@ -719,6 +745,8 @@ async function assemble(
     totalLikes: live.charts.totalLikes,
     totalComments: live.charts.totalComments,
     publicEmail: visibleText(portfolio.form.contactEmail ?? null),
+    display: normalizePortfolioDisplay(portfolio.form.profileDisplay),
+    analyticsPosts: live.analyticsPosts,
     generatedSiteUrl: generatedSiteUrl(portfolio),
     acceptsInquiries: true,
   };
@@ -748,8 +776,10 @@ async function assembleDefault(
     headline: null,
     bio: null,
   },
+  overlayRaw: unknown = null,
 ): Promise<CreatorPublicProfile> {
   const live = await buildLiveProfileData(creatorId, now);
+  const overlay = parseMarketplaceOverlay(overlayRaw);
   return {
     slug,
     displayName: creatorName?.trim() || slug,
@@ -771,7 +801,7 @@ async function assembleDefault(
     topAccounts: live.allAccounts.slice(0, TOP_VIDEOS),
     brands: live.campaignBrands,
     communities: live.campaignCommunities,
-    niches: [],
+    niches: overlay.niches,
     viewsSeries: live.viewsSeries,
     platformViews: live.charts.platformViews,
     platformVideos: live.charts.platformVideos,
@@ -780,7 +810,9 @@ async function assembleDefault(
     engagementSeries: live.charts.engagementSeries,
     totalLikes: live.charts.totalLikes,
     totalComments: live.charts.totalComments,
-    publicEmail: null,
+    publicEmail: visibleText(overlay.publicEmail),
+    display: overlay.display,
+    analyticsPosts: live.analyticsPosts,
     generatedSiteUrl: null,
     acceptsInquiries: false,
   };
@@ -844,6 +876,8 @@ interface ResolvedCreator {
   marketplaceSlug: string | null;
   creatorHeadline: string | null;
   creatorBio: string | null;
+  /** Overlay for niches / publicEmail / display when no Portfolio row. */
+  marketplaceProfile: unknown;
   /** The creator's LISTED (or most-recent non-deleted) portfolio, or null. */
   portfolio: AssembledPortfolio | null;
 }
@@ -886,6 +920,7 @@ async function resolveCreatorBySlug(
       marketplaceSlug: true,
       creatorHeadline: true,
       creatorBio: true,
+      marketplaceProfile: true,
     },
   });
   if (user) {
@@ -897,6 +932,7 @@ async function resolveCreatorBySlug(
       marketplaceSlug: user.marketplaceSlug,
       creatorHeadline: user.creatorHeadline,
       creatorBio: user.creatorBio,
+      marketplaceProfile: user.marketplaceProfile,
       portfolio: await loadCreatorPortfolio(user.id),
     };
   }
@@ -920,6 +956,7 @@ async function resolveCreatorBySlug(
           marketplaceSlug: true,
           creatorHeadline: true,
           creatorBio: true,
+          marketplaceProfile: true,
         },
       },
     },
@@ -933,6 +970,7 @@ async function resolveCreatorBySlug(
     marketplaceSlug: row.user?.marketplaceSlug ?? null,
     creatorHeadline: row.user?.creatorHeadline ?? null,
     creatorBio: row.user?.creatorBio ?? null,
+    marketplaceProfile: row.user?.marketplaceProfile ?? null,
     portfolio: toAssembled(row),
   };
 }
@@ -968,7 +1006,18 @@ export async function getPublicCreatorProfile(
     );
     // Pin the public slug to the marketplace slug (share link), minting one
     // lazily when a legacy portfolio-slug resolution still lacks one.
-    return { ...profile, slug: publicSlug };
+    // Overlay fills email/niches/display when the form never stored them.
+    const overlay = parseMarketplaceOverlay(resolved.marketplaceProfile);
+    return {
+      ...profile,
+      slug: publicSlug,
+      publicEmail: profile.publicEmail ?? visibleText(overlay.publicEmail),
+      niches: profile.niches.length > 0 ? profile.niches : overlay.niches,
+      display: overlayDisplay(
+        resolved.portfolio.form.profileDisplay,
+        resolved.marketplaceProfile,
+      ),
+    };
   }
 
   return assembleDefault(
@@ -981,6 +1030,7 @@ export async function getPublicCreatorProfile(
       headline: resolved.creatorHeadline,
       bio: resolved.creatorBio,
     },
+    resolved.marketplaceProfile,
   );
 }
 
@@ -989,8 +1039,12 @@ export async function getPublicCreatorProfile(
 function toSettings(
   p: AssembledPortfolio,
   hidden: boolean,
+  overlayRaw: unknown = null,
 ): CreatorProfileSettings {
   const c = p.form.profileCuration;
+  const overlay = parseMarketplaceOverlay(overlayRaw);
+  const formEmail = visibleText(p.form.contactEmail ?? null);
+  const formNiches = (p.form.niches ?? []).map((n) => n.trim()).filter(Boolean);
   return {
     hidden,
     listed: p.marketplaceListed,
@@ -999,8 +1053,9 @@ function toSettings(
     displayName: p.form.displayName,
     bio: p.form.bio ?? null,
     tagline: p.form.tagline ?? null,
-    niches: p.form.niches,
-    publicEmail: p.form.contactEmail ?? null,
+    niches: formNiches.length > 0 ? formNiches : overlay.niches,
+    publicEmail: formEmail ?? overlay.publicEmail,
+    display: overlayDisplay(p.form.profileDisplay, overlayRaw),
     curation: {
       featuredPostIds: c?.featuredPostIds ?? [],
       featuredAccountIds: c?.featuredAccountIds ?? [],
@@ -1019,6 +1074,7 @@ const EDITOR_USER_SELECT = {
   marketplaceSlug: true,
   creatorHeadline: true,
   creatorBio: true,
+  marketplaceProfile: true,
 } as const;
 
 /**
@@ -1062,6 +1118,7 @@ export async function getCreatorProfileEditorData(
   // DEFAULT preview from live data so the Hide toggle + preview render; the
   // portfolio-only fields stay empty.
   if (!assembled) {
+    const overlay = parseMarketplaceOverlay(user?.marketplaceProfile);
     const preview = await assembleDefault(
       creatorId,
       slug ?? "",
@@ -1072,6 +1129,7 @@ export async function getCreatorProfileEditorData(
         headline: user?.creatorHeadline ?? null,
         bio: user?.creatorBio ?? null,
       },
+      user?.marketplaceProfile,
     );
     return {
       hasPortfolio: false,
@@ -1085,8 +1143,9 @@ export async function getCreatorProfileEditorData(
         displayName: name ?? "",
         bio: user?.creatorBio ?? null,
         tagline: null,
-        niches: [],
-        publicEmail: null,
+        niches: overlay.niches,
+        publicEmail: overlay.publicEmail,
+        display: overlay.display,
         curation: { featuredPostIds: [], featuredAccountIds: [], featuredBrandIds: [] },
       },
       preview,
@@ -1100,7 +1159,7 @@ export async function getCreatorProfileEditorData(
     hasPortfolio: true,
     slug: slug ?? assembled.slug,
     status: assembled.status,
-    settings: toSettings(assembled, hidden),
+    settings: toSettings(assembled, hidden, user?.marketplaceProfile),
     preview: profile,
     pool,
     suggestedNiches: await loadSuggestedNicheNames(),
@@ -1133,17 +1192,16 @@ export const savePortfolioProfileSchema = z.object({
   bio: z.string().trim().max(1200).nullable().default(null),
   tagline: z.string().trim().max(160).nullable().default(null),
   niches: z.array(z.string().trim().min(1).max(48)).max(8).default([]),
-  publicEmail: z
-    .string()
-    .trim()
-    .max(254)
-    .nullable()
-    .optional()
-    .transform((v) => {
-      if (!v) return null;
-      return v;
+  publicEmail: z.preprocess(
+    (v) => (typeof v === "string" && !v.trim() ? null : v),
+    z.string().trim().email().max(254).nullable().optional().default(null),
+  ),
+  display: z
+    .object({
+      stats: z.record(z.boolean()).optional(),
+      charts: z.record(z.boolean()).optional(),
     })
-    .pipe(z.string().email().max(254).nullable()),
+    .optional(),
   curation: z
     .object({
       featuredPostIds: z.array(z.string().min(1).max(64)).max(12).default([]),
@@ -1201,8 +1259,15 @@ export async function savePortfolioProfile(
   if (row && !assembled)
     return { ok: false, status: 409, error: "Portfolio data is invalid." };
 
-  // Always persist visibility, name, headline, and bio on User — none of
-  // these need a Portfolio row. creatorBio is VarChar(1000).
+  // Always persist visibility, name, headline, bio, and the marketplace
+  // overlay (niches / publicEmail / display). Those fields must save even
+  // when the creator has no Portfolio row — otherwise Connect with me
+  // never appears on the public page.
+  const marketplaceProfile = {
+    niches: input.niches,
+    publicEmail: input.publicEmail,
+    display: normalizePortfolioDisplay(input.display),
+  };
   await prisma.user.update({
     where: { id: creatorId },
     data: {
@@ -1210,6 +1275,7 @@ export async function savePortfolioProfile(
       name: input.displayName,
       creatorHeadline: input.headline,
       creatorBio: input.bio ? input.bio.slice(0, 1000) : input.bio,
+      marketplaceProfile,
     },
   });
 
@@ -1226,6 +1292,7 @@ export async function savePortfolioProfile(
       tagline: input.tagline ?? undefined,
       niches: input.niches,
       contactEmail: input.publicEmail ?? undefined,
+      profileDisplay: marketplaceProfile.display,
       profileCuration: {
         featuredPostIds: input.curation.featuredPostIds,
         featuredAccountIds: input.curation.featuredAccountIds,

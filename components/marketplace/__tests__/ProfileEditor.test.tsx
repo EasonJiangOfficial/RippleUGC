@@ -11,6 +11,7 @@ import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/re
 import { ProfileEditor } from "@/components/marketplace/ProfileEditor";
 import type { CreatorProfileEditorData } from "@/lib/marketplace/types";
 import { EMPTY_PUBLIC_CHARTS } from "@/lib/marketplace/public-analytics";
+import { DEFAULT_PORTFOLIO_DISPLAY } from "@/lib/marketplace/profile-display";
 
 afterEach(cleanup);
 
@@ -29,6 +30,7 @@ function editorData(over: Partial<CreatorProfileEditorData> = {}): CreatorProfil
       tagline: "Convert with UGC",
       niches: ["beauty", "skincare"],
       publicEmail: "jane@public.example",
+      display: DEFAULT_PORTFOLIO_DISPLAY,
       curation: { featuredPostIds: ["p1"], featuredAccountIds: [], featuredBrandIds: [] },
     },
     preview: {
@@ -54,6 +56,8 @@ function editorData(over: Partial<CreatorProfileEditorData> = {}): CreatorProfil
       viewsSeries: [],
       ...EMPTY_PUBLIC_CHARTS,
       publicEmail: "jane@public.example",
+      display: DEFAULT_PORTFOLIO_DISPLAY,
+      analyticsPosts: [],
       generatedSiteUrl: null,
       acceptsInquiries: true,
     },
@@ -74,7 +78,21 @@ function mockFetch(get: CreatorProfileEditorData, putImpl?: () => Partial<Respon
 }
 
 describe("ProfileEditor", () => {
-  beforeEach(() => vi.unstubAllGlobals());
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      value: (query: string) => ({
+        matches: query.includes("prefers-reduced-motion"),
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      }),
+    });
+  });
   afterEach(() => vi.unstubAllGlobals());
 
   it("hydrates the form from the editor payload", async () => {
@@ -98,8 +116,14 @@ describe("ProfileEditor", () => {
     expect(screen.getByRole("button", { name: /^Copy$/ })).toBeTruthy();
     expect(screen.getByText("Niches")).toBeTruthy();
     expect(screen.getByText("Public contact email")).toBeTruthy();
+    expect(
+      screen.getByText("Add a public contact email to show Connect with me. Not your login email."),
+    ).toBeTruthy();
     expect((screen.getByPlaceholderText("you@brandmail.com") as HTMLInputElement).value).toBe(
       "jane@public.example",
+    );
+    expect(screen.getByRole("link", { name: "jane@public.example" }).getAttribute("href")).toBe(
+      "mailto:jane@public.example",
     );
     expect(screen.queryByText(/View your public portfolio/)).toBeNull();
     expect(screen.getByText("Hide me from the marketplace")).toBeTruthy();

@@ -2,6 +2,7 @@ import type {
   CreatorProfileEditorData,
   CreatorPublicProfile,
 } from "@/lib/marketplace/types";
+import { DEFAULT_PORTFOLIO_DISPLAY } from "@/lib/marketplace/profile-display";
 
 function video(
   over: Partial<CreatorPublicProfile["topVideos"][number]> & { postId: string },
@@ -151,6 +152,8 @@ export const HARNESS_PUBLIC_PORTFOLIO: CreatorPublicProfile = {
   totalLikes: 88_000,
   totalComments: 4_200,
   publicEmail: "jane@public.example",
+  display: DEFAULT_PORTFOLIO_DISPLAY,
+  analyticsPosts: [],
   generatedSiteUrl: "https://jane.rippleugc.com",
   acceptsInquiries: true,
 };
@@ -169,6 +172,7 @@ export const HARNESS_EDITOR_DATA: CreatorProfileEditorData = {
     tagline: "Convert with UGC",
     niches: ["beauty", "skincare"],
     publicEmail: "jane@public.example",
+    display: DEFAULT_PORTFOLIO_DISPLAY,
     curation: {
       featuredPostIds: ["p1"],
       featuredAccountIds: [],

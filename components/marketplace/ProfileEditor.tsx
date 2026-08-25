@@ -154,10 +154,15 @@ export function ProfileEditor() {
       });
       const json = await res.json();
       if (!res.ok) {
+        const issueReasons =
+          json?.issues?.formErrors ??
+          (json?.issues?.fieldErrors
+            ? Object.values(json.issues.fieldErrors).flat()
+            : undefined);
         setMsg({
           type: "error",
           text: json?.error ?? "Could not save.",
-          reasons: json?.reasons,
+          reasons: json?.reasons ?? issueReasons,
         });
         return;
       }
@@ -250,7 +255,7 @@ export function ProfileEditor() {
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field
                 label="Public contact email"
-                hint="Shown on your public portfolio as a mailto link. Not your login email."
+                hint="Add a public contact email to show Connect with me. Not your login email."
               >
                 <Input
                   type="email"
@@ -439,6 +444,29 @@ export function ProfileEditor() {
                 value={formatEngagementRate(preview.engagementRate)}
               />
             </div>
+            <section
+              id="connect"
+              className="mt-4 rounded-xl border border-themed surface-card p-6"
+            >
+              <h3 className="text-2xl font-medium tracking-tight text-themed">
+                Connect with me
+              </h3>
+              <p className="mt-4 text-base text-themed">
+                <span className="mr-2 text-themed-muted">Email</span>
+                {publicEmail.trim() ? (
+                  <a
+                    href={`mailto:${publicEmail.trim()}`}
+                    className="font-medium text-[var(--color-primary)] underline underline-offset-4"
+                  >
+                    {publicEmail.trim()}
+                  </a>
+                ) : (
+                  <span className="text-themed-muted">
+                    Add a public contact email to show Connect with me.
+                  </span>
+                )}
+              </p>
+            </section>
           </Card>
         </SettingsFullWidth>
       )}

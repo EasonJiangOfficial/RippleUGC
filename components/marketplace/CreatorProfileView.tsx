@@ -180,8 +180,11 @@ function BrandChip({ brand }: { brand: MarketplaceBrand }) {
 
 export function CreatorProfileView({
   profile,
+  preview = false,
 }: {
   profile: CreatorPublicProfile;
+  /** Settings live preview: show Connect even when email is empty. */
+  preview?: boolean;
 }) {
   const firstName = profile.displayName.split(" ")[0];
   const bio = visibleText(profile.bio);
@@ -190,6 +193,7 @@ export function CreatorProfileView({
   const hasWork =
     profile.trendingVideos.length > 0 || profile.topVideos.length > 0;
   const publicEmail = visibleText(profile.publicEmail);
+  const showConnect = Boolean(publicEmail) || preview;
   const ig = profile.topAccounts.find((a) => a.platform === "INSTAGRAM" && a.profileUrl);
   const tt = profile.topAccounts.find((a) => a.platform === "TIKTOK" && a.profileUrl);
   const niches = profile.niches.filter((n) => n.trim().length > 0);
@@ -344,7 +348,7 @@ export function CreatorProfileView({
         </section>
       )}
 
-      {publicEmail && (
+      {showConnect && (
         <section
           id="connect"
           className="mt-16 scroll-mt-8 rounded-xl border border-themed surface-card p-6 sm:p-8"
@@ -365,12 +369,18 @@ export function CreatorProfileView({
               <ul className="mt-4 space-y-3 text-base text-themed">
                 <li>
                   <span className="mr-2 text-themed-muted">Email</span>
-                  <a
-                    href={`mailto:${publicEmail}`}
-                    className="font-medium text-[var(--color-primary)] underline underline-offset-4"
-                  >
-                    {publicEmail}
-                  </a>
+                  {publicEmail ? (
+                    <a
+                      href={`mailto:${publicEmail}`}
+                      className="font-medium text-[var(--color-primary)] underline underline-offset-4"
+                    >
+                      {publicEmail}
+                    </a>
+                  ) : (
+                    <span className="text-themed-muted">
+                      Add a public contact email to show Connect with me.
+                    </span>
+                  )}
                 </li>
                 {ig?.profileUrl && (
                   <li>

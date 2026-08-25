@@ -102,6 +102,18 @@ async function main() {
             fullPage: true,
           });
           console.log(`wrote ${filename}`);
+          if (viewport.name === "1440") {
+            const connect = page.locator("#connect");
+            if (await connect.count()) {
+              await connect.scrollIntoViewIfNeeded();
+              await page.waitForTimeout(200);
+              const connectName = `${surface.slug}-connect--${viewport.name}--${theme}.png`;
+              await connect.screenshot({
+                path: path.join(SCREENSHOT_DIR, connectName),
+              });
+              console.log(`wrote ${connectName}`);
+            }
+          }
           await page.close();
         }
       }

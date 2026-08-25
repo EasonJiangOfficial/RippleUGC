@@ -423,6 +423,45 @@ export const PortfolioFormSchema = z.object({
         .default([]),
     })
     .optional(),
+
+  // Optional. Omitted when the creator never toggled public stats/charts
+  // so a never-touched brief stays byte-identical.
+  profileDisplay: z
+    .object({
+      stats: z
+        .object({
+          totalViews: z.boolean().default(true),
+          campaignViews: z.boolean().default(true),
+          videos: z.boolean().default(true),
+          followers: z.boolean().default(true),
+          engagement: z.boolean().default(true),
+        })
+        .default({
+          totalViews: true,
+          campaignViews: true,
+          videos: true,
+          followers: true,
+          engagement: true,
+        }),
+      charts: z
+        .object({
+          viewsOverTime: z.boolean().default(true),
+          engagement: z.boolean().default(true),
+          dealViews: z.boolean().default(true),
+          platformViews: z.boolean().default(true),
+          platformVideos: z.boolean().default(true),
+          viewDistribution: z.boolean().default(true),
+        })
+        .default({
+          viewsOverTime: true,
+          engagement: true,
+          dealViews: true,
+          platformViews: true,
+          platformVideos: true,
+          viewDistribution: true,
+        }),
+    })
+    .optional(),
 });
 
 export type PortfolioFormValues = z.infer<typeof PortfolioFormSchema>;
