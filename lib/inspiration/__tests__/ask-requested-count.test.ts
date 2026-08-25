@@ -26,6 +26,7 @@ const { prismaMock } = vi.hoisted(() => ({
     publicCreatorVideo: { findMany: vi.fn() },
     trendingFormatExampleVideo: { findMany: vi.fn() },
     publicCreator: { findMany: vi.fn() },
+    campaign: { findMany: vi.fn() },
     trendingFormat: { findMany: vi.fn() },
   },
 }));
@@ -47,6 +48,7 @@ beforeEach(() => {
   prismaMock.publicCreatorVideo.findMany.mockResolvedValue([]);
   prismaMock.trendingFormatExampleVideo.findMany.mockResolvedValue([]);
   prismaMock.publicCreator.findMany.mockResolvedValue([]);
+  prismaMock.campaign.findMany.mockResolvedValue([]);
   prismaMock.trendingFormat.findMany.mockResolvedValue([]);
 });
 

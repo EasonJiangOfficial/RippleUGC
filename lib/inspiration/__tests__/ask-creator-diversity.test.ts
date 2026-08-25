@@ -39,6 +39,7 @@ const { prismaMock } = vi.hoisted(() => ({
   prismaMock: {
     publicCreatorVideo: { findMany: vi.fn() },
     publicCreator: { findMany: vi.fn() },
+    campaign: { findMany: vi.fn() },
     trendingFormat: { findMany: vi.fn() },
     $queryRaw: vi.fn(),
   },
@@ -135,6 +136,7 @@ beforeEach(() => {
   searchTrendVideosMock.mockResolvedValue([]);
   prismaMock.publicCreatorVideo.findMany.mockResolvedValue([]);
   prismaMock.trendingFormat.findMany.mockResolvedValue([]);
+  prismaMock.campaign.findMany.mockResolvedValue([]);
   prismaMock.publicCreator.findMany.mockResolvedValue([
     { popularNicheId: AI_NICHE, popularNiche: { name: "AI Tools" } },
   ]);
