@@ -10,6 +10,7 @@
  * readings render the no-reading glyph, never a fake $0.
  */
 import { useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import {
   Calendar,
   ChevronLeft,
@@ -20,6 +21,11 @@ import {
   Video,
 } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
+import {
+  ChartCard,
+  ChartEmpty,
+} from "@/app/community/dashboard/charts/chart-kit";
+import { ChartCardTabs } from "@/components/dashboard/ChartCardTabs";
 import { MeaningIcon } from "@/components/ui/MeaningIcon";
 import { iconMeaningColor, iconMeaningTint } from "@/lib/design/icon-meaning";
 import { formatViewCount } from "@/lib/format-views";
@@ -39,6 +45,13 @@ import {
 
 const WEEKDAY_HEADERS = ["S", "M", "T", "W", "T", "F", "S"] as const;
 
+type EarningsTab = "calendar" | "trend";
+
+const EARNINGS_TABS = [
+  { value: "calendar" as const, label: "Calendar" },
+  { value: "trend" as const, label: "Over time" },
+];
+
 function fmtMoney(n: number): string {
   return n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 }
@@ -50,6 +63,7 @@ export function EarningsCalendarView({
   canNext,
   onPrev,
   onNext,
+  overTime,
 }: {
   model: EarningsCalendarModel;
   month: string;
@@ -57,54 +71,63 @@ export function EarningsCalendarView({
   canNext: boolean;
   onPrev: () => void;
   onNext: () => void;
+  overTime?: ReactNode;
 }) {
   const maxDeal = model.byDeal[0]?.earnings ?? 0;
   const { highlights: h, sidebar } = model;
+  const [tab, setTab] = useState<EarningsTab>("calendar");
+  const isCalendar = tab === "calendar";
+
+  const pager = (
+    <div className="flex items-center gap-1" role="group" aria-label="Month">
+      <button
+        type="button"
+        aria-label="Previous month"
+        disabled={!canPrev}
+        onClick={onPrev}
+        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-30"
+      >
+        <ChevronLeft className="h-3.5 w-3.5" />
+      </button>
+      <span className="min-w-[4.75rem] text-center text-label tabular-nums text-themed">
+        {formatLocalMonthHeading(month)}
+      </span>
+      <button
+        type="button"
+        aria-label="Next month"
+        disabled={!canNext}
+        onClick={onNext}
+        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-30"
+      >
+        <ChevronRight className="h-3.5 w-3.5" />
+      </button>
+    </div>
+  );
 
   return (
-    <div className="space-y-4">
-      <Card className="p-5">
-        <div className="mb-4 flex items-center gap-3">
-          <MeaningIcon
-            meaning="money"
-            icon={Calendar}
-            tile
-            tileSize={32}
-            className="h-4 w-4"
-            tileClassName="rounded-xl"
-          />
-          <div className="min-w-0">
-            <h2 className="text-body-sm text-themed">Earnings calendar</h2>
-            <p className="text-label mt-0.5 text-themed-dim">
-              Accrued per day · {formatLocalMonthHeading(month)}
-            </p>
-          </div>
-          <div className="ml-auto flex items-center gap-1">
-            <button
-              type="button"
-              aria-label="Previous month"
-              disabled={!canPrev}
-              onClick={onPrev}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-30"
-            >
-              <ChevronLeft className="h-3.5 w-3.5" />
-            </button>
-            <span className="min-w-[4.75rem] text-center text-label tabular-nums text-themed">
-              {formatLocalMonthHeading(month)}
-            </span>
-            <button
-              type="button"
-              aria-label="Next month"
-              disabled={!canNext}
-              onClick={onNext}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-30"
-            >
-              <ChevronRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_16rem]">
+    <ChartCard
+      title={isCalendar ? "Earnings calendar" : "Earnings over time"}
+      subtitle={
+        isCalendar
+          ? `Accrued per day · ${formatLocalMonthHeading(month)}`
+          : "Weekly earnings"
+      }
+      icon={isCalendar ? Calendar : TrendingUp}
+      accent="var(--chart-earnings)"
+      height={isCalendar ? "auto" : 280}
+      action={
+        <ChartCardTabs
+          options={EARNINGS_TABS}
+          value={tab}
+          onChange={setTab}
+          ariaLabel="Earnings view"
+          extra={isCalendar ? pager : undefined}
+        />
+      }
+    >
+      {isCalendar ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_16rem]">
           <div>
             <div className="mb-1.5 grid grid-cols-7 gap-1.5">
               {WEEKDAY_HEADERS.map((d, i) => (
@@ -246,7 +269,6 @@ export function EarningsCalendarView({
             </div>
           </div>
         </div>
-      </Card>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <HighlightBlock
@@ -288,7 +310,16 @@ export function EarningsCalendarView({
           hint={h.topVideo ? h.topVideo.dealName : undefined}
         />
       </div>
-    </div>
+        </div>
+      ) : (
+        overTime ?? (
+          <ChartEmpty
+            message="No earnings in this window"
+            hint="Widen the range to reach older posts."
+          />
+        )
+      )}
+    </ChartCard>
   );
 }
 
@@ -347,8 +378,10 @@ function HighlightBlock({
 
 export function EarningsCalendar({
   campaignId,
+  overTime,
 }: {
   campaignId?: string | null;
+  overTime?: ReactNode;
 }) {
   const [month, setMonth] = useState(() => localMonthKey());
   const [model, setModel] = useState<EarningsCalendarModel | null>(null);
@@ -421,6 +454,7 @@ export function EarningsCalendar({
       canNext={month < current}
       onPrev={() => setMonth(prevLocalMonthKey(month))}
       onNext={() => setMonth(nextLocalMonthKey(month))}
+      overTime={overTime}
     />
   );
 }

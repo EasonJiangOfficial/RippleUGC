@@ -140,7 +140,9 @@ describe("CreatorProfileView", () => {
     expect(screen.getAllByText("Engagement").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("Views by UGC Deal")).toBeTruthy();
     expect(screen.getByText("Views by platform")).toBeTruthy();
-    expect(screen.getByText("Videos by platform")).toBeTruthy();
+    expect(
+      within(screen.getByRole("group", { name: "Platform mix" })).getByRole("button", { name: "Videos" }),
+    ).toBeTruthy();
     expect(screen.getByText("View distribution")).toBeTruthy();
     expect(screen.queryByText(/earning/i)).toBeNull();
     expect(screen.queryByText(/\$/)).toBeNull();
@@ -160,7 +162,7 @@ describe("CreatorProfileView", () => {
     expect(screen.getByTestId("portfolio-stats-strip")).toBeTruthy();
     expect(screen.getByText("Total views")).toBeTruthy();
     expect(screen.getByText("UGC Deal views")).toBeTruthy();
-    expect(screen.getByText("Videos")).toBeTruthy();
+    expect(screen.getAllByText("Videos").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("Followers")).toBeTruthy();
     expect(screen.getAllByText("Engagement").length).toBeGreaterThanOrEqual(1);
     // fmtCompact(12.4M) -> "12.4M"; assert a compacted form is present.

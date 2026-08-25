@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Posts-by-day + Views-by-day ChartCards for the creator Analytics page.
+ * Posts-by-day + Views-by-day in ONE ChartCard for the creator Analytics page.
  *
  * Data comes from the SAME analytics-bands payload CreatorAnalyticsBands
  * already fetches (cadence + viewsByPlatform). No extra query. Missing
@@ -9,7 +9,7 @@
  *
  * The page-level time range is the series window (subtitle uses the same
  * span text as Earnings over time). The month pager only walks months that
- * exist in that series.
+ * exist in that series. Tabs switch which metric fills the same grid.
  */
 import { useEffect, useMemo, useState } from "react";
 import { CalendarDays, Eye } from "lucide-react";
@@ -34,6 +34,14 @@ import {
   viewsSeriesFromBands,
 } from "@/lib/analytics/month-day-grid";
 import { MonthDayGrid, MonthPager } from "@/components/dashboard/MonthDayGrid";
+import { ChartCardTabs } from "@/components/dashboard/ChartCardTabs";
+
+type DayTab = "posts" | "views";
+
+const DAY_TABS = [
+  { value: "posts" as const, label: "Posts" },
+  { value: "views" as const, label: "Views" },
+];
 
 export function AnalyticsDayCalendars({
   cadence,
@@ -64,6 +72,7 @@ export function AnalyticsDayCalendars({
   const [month, setMonth] = useState(() =>
     defaultMonthKey(months, currentUtcMonthKey()),
   );
+  const [tab, setTab] = useState<DayTab>("posts");
 
   useEffect(() => {
     setMonth((current) =>
@@ -87,67 +96,50 @@ export function AnalyticsDayCalendars({
   const idx = months.indexOf(month);
   const canPrev = idx > 0;
   const canNext = idx >= 0 && idx < months.length - 1;
-  const pager = (
-    <MonthPager
-      month={month}
-      canPrev={canPrev}
-      canNext={canNext}
-      onPrev={() => canPrev && setMonth(prevMonthKey(month))}
-      onNext={() => canNext && setMonth(nextMonthKey(month))}
-    />
-  );
+  const isPosts = tab === "posts";
 
   return (
-    <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
-      <ChartCard
-        title="Posts by day"
-        subtitle={`Posts per day · ${span}`}
-        icon={CalendarDays}
-        accent="var(--chart-videos)"
-        height="auto"
-        delay={0.18}
-        action={hasPosts ? pager : undefined}
-        className={cardClassName}
-      >
-        {hasPosts ? (
-          <MonthDayGrid cells={postCells} metric="posts" />
-        ) : (
-          <ChartEmpty
-            icon={CalendarDays}
-            {...chartEmptyCopy("posts", emptyInput)}
-          />
-        )}
-      </ChartCard>
-
-      <ChartCard
-        title="Views by day"
-        subtitle={`Views per day · ${span}`}
-        icon={Eye}
-        accent="var(--chart-views)"
-        height="auto"
-        delay={0.22}
-        action={
-          hasPosts ? (
-            <MonthPager
-              month={month}
-              canPrev={canPrev}
-              canNext={canNext}
-              onPrev={() => canPrev && setMonth(prevMonthKey(month))}
-              onNext={() => canNext && setMonth(nextMonthKey(month))}
-            />
-          ) : undefined
-        }
-        className={cardClassName}
-      >
-        {hasPosts ? (
-          <MonthDayGrid cells={viewCells} metric="views" />
-        ) : (
-          <ChartEmpty
-            icon={Eye}
-            {...chartEmptyCopy("views", emptyInput)}
-          />
-        )}
-      </ChartCard>
-    </div>
+    <ChartCard
+      title={isPosts ? "Posts by day" : "Views by day"}
+      subtitle={
+        isPosts ? `Posts per day · ${span}` : `Views per day · ${span}`
+      }
+      icon={isPosts ? CalendarDays : Eye}
+      accent={isPosts ? "var(--chart-videos)" : "var(--chart-views)"}
+      height="auto"
+      delay={0.18}
+      className={cardClassName}
+      action={
+        <ChartCardTabs
+          options={DAY_TABS}
+          value={tab}
+          onChange={setTab}
+          ariaLabel="Day metric"
+          extra={
+            hasPosts ? (
+              <MonthPager
+                month={month}
+                canPrev={canPrev}
+                canNext={canNext}
+                onPrev={() => canPrev && setMonth(prevMonthKey(month))}
+                onNext={() => canNext && setMonth(nextMonthKey(month))}
+              />
+            ) : undefined
+          }
+        />
+      }
+    >
+      {hasPosts ? (
+        <MonthDayGrid
+          cells={isPosts ? postCells : viewCells}
+          metric={isPosts ? "posts" : "views"}
+        />
+      ) : (
+        <ChartEmpty
+          icon={isPosts ? CalendarDays : Eye}
+          {...chartEmptyCopy(isPosts ? "posts" : "views", emptyInput)}
+        />
+      )}
+    </ChartCard>
   );
 }

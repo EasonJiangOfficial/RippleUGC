@@ -45,6 +45,7 @@ import {
   screen,
   fireEvent,
   waitFor,
+  within,
 } from "@testing-library/react";
 
 vi.mock("recharts", () => {
@@ -183,7 +184,7 @@ afterEach(() => {
 });
 
 describe("CreatorAnalyticsBands", () => {
-  it("fetches the analytics-bands payload and renders Views-by-platform sharing a row with Videos-by-platform + View distribution — NO Earnings, NO Posting-cadence card", async () => {
+  it("fetches the analytics-bands payload and renders Platform mix (Views tab) + View distribution + Posts-by-day — NO Earnings, NO Posting-cadence card", async () => {
     render(<CreatorAnalyticsBands />);
 
     // No Posting-cadence card, no month-calendar browser (owner: the creator
@@ -200,10 +201,16 @@ describe("CreatorAnalyticsBands", () => {
     // EarningsOverTimeCard's job now (below), next to Engagement.
     expect(screen.getByText("Platform mix")).toBeInTheDocument();
     expect(screen.queryByText("Earnings over time")).toBeNull();
-    expect(screen.getByText("Videos by platform")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("group", { name: "Platform mix" })).getByRole("button", { name: "Videos" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Videos by platform")).toBeNull();
     expect(screen.getByText("View distribution")).toBeInTheDocument();
     expect(screen.getByText("Posts by day")).toBeInTheDocument();
-    expect(screen.getByText("Views by day")).toBeInTheDocument();
+    expect(screen.queryByText("Views by day")).toBeNull();
+    expect(
+      within(screen.getByRole("group", { name: "Day metric" })).getByRole("button", { name: "Views" }),
+    ).toBeInTheDocument();
     expect(screen.queryByText("Top videos")).toBeNull();
 
     // Wiring: exactly ONE fetch, the bands payload — no calendar endpoint,
@@ -229,6 +236,23 @@ describe("CreatorAnalyticsBands", () => {
 
     fireEvent.click(screen.getByText("Retry"));
     expect(await screen.findByText("Views by platform")).toBeInTheDocument();
+  });
+
+  it("switches platform mix to Videos and the day grid to Views without a second fetch", async () => {
+    render(<CreatorAnalyticsBands />);
+    expect(await screen.findByText("Views by platform")).toBeInTheDocument();
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Platform mix" })).getByRole("button", { name: "Videos" }),
+    );
+    expect(screen.getByText("Videos by platform")).toBeInTheDocument();
+    expect(screen.queryByText("Views by platform")).toBeNull();
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Day metric" })).getByRole("button", { name: "Views" }),
+    );
+    expect(screen.getByText("Views by day")).toBeInTheDocument();
+    expect(screen.queryByText("Posts by day")).toBeNull();
+    const urls = vi.mocked(fetch).mock.calls.map((c) => String(c[0]));
+    expect(urls).toEqual(["/api/dashboard/analytics-bands?window=all"]);
   });
 });
 

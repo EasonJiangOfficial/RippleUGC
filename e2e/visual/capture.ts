@@ -2219,16 +2219,58 @@ const SURFACES: Surface[] = [
     },
   },
   {
+    slug: "analytics-platform-mix-views",
+    path: "/review/harness/analytics-day-calendars",
+    viewports: ["desktop"],
+    settleMs: 500,
+  },
+  {
+    slug: "analytics-platform-mix-videos",
+    path: "/review/harness/analytics-day-calendars",
+    viewports: ["desktop"],
+    settleMs: 500,
+    action: async (page) => {
+      await page
+        .getByRole("group", { name: "Platform mix" })
+        .getByRole("button", { name: "Videos" })
+        .click();
+    },
+  },
+  {
     slug: "analytics-day-calendars",
     path: "/review/harness/analytics-day-calendars",
     viewports: ["desktop"],
     settleMs: 500,
   },
   {
+    slug: "analytics-day-calendars-views",
+    path: "/review/harness/analytics-day-calendars",
+    viewports: ["desktop"],
+    settleMs: 500,
+    action: async (page) => {
+      await page
+        .getByRole("group", { name: "Day metric" })
+        .getByRole("button", { name: "Views" })
+        .click();
+    },
+  },
+  {
     slug: "finances-earnings-calendar",
     path: "/review/harness/finances-earnings-calendar",
     viewports: ["desktop"],
     settleMs: 500,
+  },
+  {
+    slug: "finances-earnings-over-time",
+    path: "/review/harness/finances-earnings-calendar",
+    viewports: ["desktop"],
+    settleMs: 500,
+    action: async (page) => {
+      await page
+        .getByRole("group", { name: "Earnings view" })
+        .getByRole("button", { name: "Over time" })
+        .click();
+    },
   },
 ];
 

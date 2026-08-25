@@ -38,7 +38,6 @@ import {
 import {
   ChartCard,
   ChartEmpty,
-  Donut,
   PLATFORM_LABELS,
   PLATFORM_ORDER,
   axisTick,
@@ -51,10 +50,10 @@ import {
 } from "@/app/community/dashboard/charts/chart-kit";
 import type { DonutSlice } from "@/app/community/dashboard/charts/chart-kit";
 import { viewsSeriesHasData, type PublicViewsPoint } from "@/lib/marketplace/views-series";
+import { PlatformMixDonutCard } from "@/components/dashboard/PlatformMixDonutCard";
 import {
   dealViewsHasData,
   engagementSeriesHasData,
-  platformSliceHasData,
   viewDistributionHasData,
   type PublicDealViews,
   type PublicEngagementPoint,
@@ -295,44 +294,32 @@ export function PortfolioAnalyticsCharts({
       </ChartCard>
       ) : null}
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        {flags.platformViews ? (
-        <ChartCard
-          title="Views by platform"
-          subtitle="Share of total views"
-          icon={PieIcon}
-          height={platformSliceHasData(profile.platformViews) ? 280 : "auto"}
-        >
-          {viewSlices.length === 0 ? (
-            <ChartEmpty message="Views show here once posts sync." />
-          ) : (
-            <Donut
-              slices={viewSlices}
-              centerValue={fmtCompact(totalPlatformViews)}
-              centerLabel="total views"
+      {(flags.platformViews || flags.platformVideos || flags.viewDistribution) ? (
+      <div
+        className={`grid grid-cols-1 gap-4 ${
+          (flags.platformViews || flags.platformVideos) && flags.viewDistribution
+            ? "lg:grid-cols-2"
+            : ""
+        }`}
+      >
+        {(flags.platformViews || flags.platformVideos) ? (
+        <PlatformMixDonutCard
+          viewSlices={viewSlices}
+          videoSlices={videoSlices}
+          totalViews={totalPlatformViews}
+          totalVideos={totalVideos}
+          showViews={flags.platformViews}
+          showVideos={flags.platformVideos}
+          viewEmpty={
+            <ChartEmpty icon={PieIcon} message="Views show here once posts sync." />
+          }
+          videoEmpty={
+            <ChartEmpty
+              icon={Clapperboard}
+              message="Videos show here once posts sync."
             />
-          )}
-        </ChartCard>
-        ) : null}
-
-        {flags.platformVideos ? (
-        <ChartCard
-          title="Videos by platform"
-          subtitle="Posts published per platform"
-          icon={Clapperboard}
-          height={platformSliceHasData(profile.platformVideos) ? 280 : "auto"}
-        >
-          {videoSlices.length === 0 ? (
-            <ChartEmpty message="Videos show here once posts sync." />
-          ) : (
-            <Donut
-              slices={videoSlices}
-              centerValue={fmtCompact(totalVideos)}
-              centerLabel="total videos"
-              valueFormatter={(n) => String(Math.round(n))}
-            />
-          )}
-        </ChartCard>
+          }
+        />
         ) : null}
 
         {flags.viewDistribution ? (
@@ -381,6 +368,7 @@ export function PortfolioAnalyticsCharts({
         </ChartCard>
         ) : null}
       </div>
+      ) : null}
     </div>
   );
 }

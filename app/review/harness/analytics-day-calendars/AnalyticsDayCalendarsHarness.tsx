@@ -6,14 +6,14 @@
  *
  * Fixture only. No fetch. Gated out of production by the page.
  */
-import { BarChart3, PieChart as PieIcon, TrendingUp, Clapperboard } from "lucide-react";
+import { BarChart3, TrendingUp } from "lucide-react";
 import {
   ChartCard,
-  Donut,
   seqColor,
   type DonutSlice,
 } from "@/app/community/dashboard/charts/chart-kit";
 import { AnalyticsDayCalendars } from "@/components/dashboard/AnalyticsDayCalendars";
+import { PlatformMixDonutCard } from "@/components/dashboard/PlatformMixDonutCard";
 import type {
   CadencePoint,
   ViewsByPlatformPoint,
@@ -56,34 +56,15 @@ export function AnalyticsDayCalendarsHarness() {
         <p className="text-label text-themed-dim">Content</p>
         <h1 className="text-lg font-semibold text-themed">Platform mix</h1>
 
-        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
-          <ChartCard
-            title="Views by platform"
-            subtitle="Share of total views"
-            icon={PieIcon}
-            accent="var(--chart-views)"
-            height={280}
-          >
-            <Donut
-              slices={VIEW_SLICES}
-              centerValue="7.9K"
-              centerLabel="total views"
-            />
-          </ChartCard>
-          <ChartCard
-            title="Videos by platform"
-            subtitle="Posts published per platform"
-            icon={Clapperboard}
-            accent="var(--chart-videos)"
-            height={280}
-          >
-            <Donut
-              slices={VIDEO_SLICES}
-              centerValue="15"
-              centerLabel="total videos"
-              valueFormatter={(n) => String(Math.round(n))}
-            />
-          </ChartCard>
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+          <PlatformMixDonutCard
+            viewSlices={VIEW_SLICES}
+            videoSlices={VIDEO_SLICES}
+            totalViews={7900}
+            totalVideos={15}
+            viewEmpty={null}
+            videoEmpty={null}
+          />
           <ChartCard
             title="Earnings over time"
             subtitle="Accrued per day · all-time range"
