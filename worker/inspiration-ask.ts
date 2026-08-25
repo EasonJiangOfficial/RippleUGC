@@ -1061,11 +1061,12 @@ const UNPLAN_TOOL_NAME = "unplan_planner_rows";
  * index outside the printed set is not "a row we cannot find" — it is proof the
  * model went outside its evidence, and the whole call is REFUSED.
  *
- * The printed set already excludes every row with footage, every published or
- * in-flight row, every past row and every row out at an editor. So the worst a
- * perfectly-adversarial model can do with this tool is offer the creator a card
- * proposing to un-plan their own empty future rows, which the creator then has
- * to press.
+ * The printed set includes empty rows AND existing rows that still have a
+ * reference (so detach can reach them). Footage rows are never deleted:
+ * `removeRefs` on a row with videoId is refused, and the round-trip re-check
+ * drops a delete if footage appeared since the list was printed. Published,
+ * in-flight, and editor-held rows stay out. The worst a perfectly-adversarial
+ * model can do is offer a confirm card, which the creator then has to press.
  */
 const UNPLAN_PLANNER_ROWS_TOOL: Record<string, unknown> = {
   type: "function",
@@ -1222,14 +1223,22 @@ export async function executeUnplanTool(
     };
   }
 
-  // ⛳ RE-ASKED AFTER THE ROUND TRIP. The list was built before an LLM call that
-  // can take a minute; a row published, filmed or handed to an editor since
-  // then must not reach the card. `listRemovableRows` is re-run rather than a
-  // bespoke query written, so there is still exactly one definition of the line.
-  const stillRemovable = new Set(
-    (await listRemovableRows(ctx.userId)).map((r) => r.id),
+  // ⛳ RE-ASKED AFTER THE ROUND TRIP, AND THE FRESH ROW IS WHAT GETS STORED.
+  // The list was built before an LLM call that can take a minute. A row that
+  // gained footage since then must not land on a delete card: Confirm DELETEs
+  // through /api/posts/[id], which destroys the storage object. Presence in
+  // the broadened list is not enough — that list now includes filmed rows so
+  // detach still works. Delete requires a fresh videoId of null.
+  const freshById = new Map(
+    (await listRemovableRows(ctx.userId)).map((r) => [r.id, r]),
   );
-  const survivors = picked.filter((p) => stillRemovable.has(p.row.id));
+  const survivors = picked.flatMap((p) => {
+    const fresh = freshById.get(p.row.id);
+    if (!fresh) return [];
+    if (p.action === "delete" && fresh.videoId != null) return [];
+    if (p.action === "detach" && fresh.referenceVideoId == null) return [];
+    return [{ row: fresh, action: p.action }];
+  });
   if (survivors.length === 0) {
     return {
       ok: false,

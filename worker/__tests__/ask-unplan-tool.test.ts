@@ -540,6 +540,47 @@ describe("worker/inspiration-ask — unplan_planner_rows", () => {
       expect(String(toolOutput().note)).toContain("no longer removable");
     });
 
+    it("a row that GAINED footage during the round trip is DROPPED from a delete even if it still has a reference", async () => {
+      // The broadened list keeps filmed rows that still have a reference, so
+      // detach still works. Delete must not ride that: Confirm DELETEs the
+      // storage object. Fresh videoId is what decides.
+      prismaMock.scheduledPost.findMany
+        .mockResolvedValueOnce([
+          plannerRow(1, { referenceVideoId: "trend-1" }),
+        ])
+        .mockResolvedValueOnce([
+          plannerRow(1, {
+            videoId: "vid-1",
+            referenceVideoId: "trend-1",
+          }),
+        ]);
+      respond(
+        { call: { name: UNPLAN, args: JSON.stringify({ removeRefs: [1] }) } },
+        { text: "Nothing to do." },
+      );
+      await run(jobData({ canPropose: true }));
+      expect(createAskRemovalProposalMock).not.toHaveBeenCalled();
+      expect(toolOutput().error).toBe("gone");
+    });
+
+    it("the same filmed+referenced row CAN still be detached", async () => {
+      const filmed = plannerRow(1, {
+        videoId: "vid-1",
+        referenceVideoId: "trend-1",
+      });
+      prismaMock.scheduledPost.findMany
+        .mockResolvedValueOnce([filmed])
+        .mockResolvedValueOnce([filmed]);
+      respond(
+        { call: { name: UNPLAN, args: JSON.stringify({ detachRefs: [1] }) } },
+        { text: "Took it off." },
+      );
+      await run(jobData({ canPropose: true }));
+      expect(storedItems()).toEqual([
+        expect.objectContaining({ postId: "post-1", action: "detach" }),
+      ]);
+    });
+
     it("EVERY row gone ⇒ refusal, nothing stored", async () => {
       prismaMock.scheduledPost.findMany
         .mockResolvedValueOnce([plannerRow(1)])

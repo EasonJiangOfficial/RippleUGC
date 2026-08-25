@@ -272,7 +272,7 @@ export function AskProposalCard({ proposalId }: { proposalId: string }) {
         const url =
           item.action === "detach"
             ? `/api/posts/${encodeURIComponent(item.postId)}/reference-video`
-            : `/api/posts/${encodeURIComponent(item.postId)}`;
+            : `/api/posts/${encodeURIComponent(item.postId)}?emptyOnly=1`;
         try {
           const res = await fetch(url, {
             method: item.action === "detach" ? "PATCH" : "DELETE",

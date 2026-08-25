@@ -110,7 +110,7 @@ describe("the list is a control", () => {
     await screen.findByRole("status");
     expect(requests()).toEqual([
       "GET /api/inspiration/ask/proposal/p1",
-      "DELETE /api/posts/post-1",
+      "DELETE /api/posts/post-1?emptyOnly=1",
     ]);
   });
 
@@ -134,8 +134,8 @@ describe("the press", () => {
     await screen.findByRole("status");
     expect(requests()).toEqual([
       "GET /api/inspiration/ask/proposal/p1",
-      "DELETE /api/posts/post-1",
-      "DELETE /api/posts/post-2",
+      "DELETE /api/posts/post-1?emptyOnly=1",
+      "DELETE /api/posts/post-2?emptyOnly=1",
     ]);
     expect(screen.getByRole("status").textContent).toContain("Removed 2 rows");
   });
@@ -221,7 +221,7 @@ describe("the press", () => {
     await screen.findByRole("status");
     const text = screen.getByRole("status").textContent ?? "";
     // The second row still went through.
-    expect(requests()).toContain("DELETE /api/posts/post-2");
+    expect(requests()).toContain("DELETE /api/posts/post-2?emptyOnly=1");
     expect(text).toContain("Removed 1 row");
     expect(text).toContain("being published right now");
     expect(text).toContain("it was left alone");
