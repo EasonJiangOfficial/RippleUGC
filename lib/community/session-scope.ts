@@ -60,22 +60,47 @@ function masterOwningOrgId(master: MasterOrgRow): string {
 }
 
 /**
- * Batch-resolve the owning org id of each requested master campaign into a map
+ * True when `master` is the campaign owner's OWN standalone program — a master
+ * with no brand whose owner is the very user that owns the sub-campaign.
+ *
+ * ⚠️ THE SUB-CAMPAIGN INHERITS ITS MASTER'S ADMISSION. The master row itself
+ * (masterCampaignId null, brandId null) is a plain personal campaign and is
+ * admitted under a COMMUNITY scope by `admitPersonal`. Before 2026-08-24 its
+ * CHILDREN were denied, because the child branch only ever compared the
+ * master's owner against `scopeOrgId` — a user id never equals a community id.
+ * Same campaign name, same owner, one shown and one hidden (production: the
+ * creator's largest bucket, 6.35M views, vanished from the leader's View-as).
+ * It is the creator's own program, so it can never BE another organisation's
+ * brand-sponsored campaign — the one exclusion the owner permits.
+ *
+ * `brandId === null` is load-bearing: a brand-linked master whose brand happens
+ * to equal the owner's id (an org-root row, `userId === brandId`) is a BRAND
+ * tenant and must keep going through the `scopeOrgId` comparison.
+ */
+function masterIsOwnPersonalProgram(
+  master: MasterOrgRow,
+  campaign: SessionScopeCampaign,
+): boolean {
+  return master.brandId === null && master.userId === campaign.userId;
+}
+
+/**
+ * Batch-resolve the owning columns of each requested master campaign into a map
  * keyed by master id. Masters that no longer exist (dangling `masterCampaignId`)
  * are simply absent from the map → the caller denies (fail closed).
  */
-async function resolveMasterOwningOrgIds(
+async function resolveMasterOrgRows(
   masterIds: readonly string[],
-): Promise<Map<string, string>> {
+): Promise<Map<string, MasterOrgRow>> {
   const distinct = [...new Set(masterIds)];
-  if (distinct.length === 0) return new Map<string, string>();
+  if (distinct.length === 0) return new Map<string, MasterOrgRow>();
 
   const rows = await prisma.campaign.findMany({
     where: { id: { in: distinct } },
     select: { id: true, brandId: true, userId: true },
   });
-  const out = new Map<string, string>();
-  for (const r of rows) out.set(r.id, masterOwningOrgId(r));
+  const out = new Map<string, MasterOrgRow>();
+  for (const r of rows) out.set(r.id, { brandId: r.brandId, userId: r.userId });
   return out;
 }
 
@@ -118,13 +143,16 @@ export async function scopeAdmitsPersonalCampaigns(
 function campaignOwnedByScopeOrg(
   scopeOrgId: string,
   campaign: SessionScopeCampaign,
-  masterOwners: Map<string, string>,
+  masterOwners: Map<string, MasterOrgRow>,
   admitPersonal: boolean,
 ): boolean {
   if (campaign.brandId !== null) return campaign.brandId === scopeOrgId;
   if (campaign.masterCampaignId !== null) {
-    const owner = masterOwners.get(campaign.masterCampaignId);
-    return owner !== undefined && owner === scopeOrgId;
+    const master = masterOwners.get(campaign.masterCampaignId);
+    if (master === undefined) return false;
+    // The creator's own standalone program — same answer its master row gets.
+    if (masterIsOwnPersonalProgram(master, campaign)) return admitPersonal;
+    return masterOwningOrgId(master) === scopeOrgId;
   }
   // Plain personal campaign — no org controls it. Community View-as admits
   // these so Analytics is not all zeros; Brand View-as still denies.
@@ -142,7 +170,7 @@ export async function filterSessionControlledCampaigns<
   T extends SessionScopeCampaign,
 >(scopeOrgId: string, campaigns: readonly T[]): Promise<T[]> {
   const [masterOwners, admitPersonal] = await Promise.all([
-    resolveMasterOwningOrgIds(
+    resolveMasterOrgRows(
       campaigns
         .filter((c) => c.brandId === null && c.masterCampaignId !== null)
         .map((c) => c.masterCampaignId as string),
@@ -172,6 +200,10 @@ export async function sessionControlsCampaign(
     select: { brandId: true, userId: true },
   });
   if (!master) return false;
+  // The creator's own standalone program — same answer its master row gets.
+  if (masterIsOwnPersonalProgram(master, campaign)) {
+    return scopeAdmitsPersonalCampaigns(scopeOrgId);
+  }
   return masterOwningOrgId(master) === scopeOrgId;
 }
 
@@ -252,6 +284,7 @@ export function campaignOwnedByScopeOrgWhere(
 export async function resolveScopeOwnedMasterIds(
   scopeOrgId: string,
   actingUserId: string,
+  options?: { admitPersonal?: boolean },
 ): Promise<string[]> {
   const replicas = await prisma.campaign.findMany({
     where: { userId: actingUserId, brandId: null, masterCampaignId: { not: null } },
@@ -270,7 +303,14 @@ export async function resolveScopeOwnedMasterIds(
     select: { id: true, brandId: true, userId: true },
   });
   return masters
-    .filter((m) => masterOwningOrgId(m) === scopeOrgId)
+    .filter(
+      (m) =>
+        masterOwningOrgId(m) === scopeOrgId ||
+        // The acting creator's OWN standalone program, admitted exactly as the
+        // set-based guard admits it (COMMUNITY only — `admitPersonal`).
+        (options?.admitPersonal === true &&
+          masterIsOwnPersonalProgram(m, { userId: actingUserId, brandId: null, masterCampaignId: null })),
+    )
     .map((m) => m.id);
 }
 
@@ -290,10 +330,12 @@ export async function connectedAccountScopeWhere(
   scopeOrgId: string,
   actingUserId: string,
 ): Promise<Prisma.ConnectedAccountWhereInput> {
-  const [ownedMasterIds, admitPersonal] = await Promise.all([
-    resolveScopeOwnedMasterIds(scopeOrgId, actingUserId),
-    scopeAdmitsPersonalCampaigns(scopeOrgId),
-  ]);
+  // Sequenced, not Promise.all: the master resolution needs the COMMUNITY/BRAND
+  // answer to decide whether the acting user's own standalone masters count.
+  const admitPersonal = await scopeAdmitsPersonalCampaigns(scopeOrgId);
+  const ownedMasterIds = await resolveScopeOwnedMasterIds(scopeOrgId, actingUserId, {
+    admitPersonal,
+  });
   const campaignWhere = campaignOwnedByScopeOrgWhere(scopeOrgId, ownedMasterIds, {
     admitPersonal,
   });
