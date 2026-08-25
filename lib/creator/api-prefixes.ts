@@ -156,6 +156,13 @@ export const CREATOR_SELF_SCOPED_API_ROUTES = [
   "/api/videos/from-drive",
   "/api/videos/from-drive-folder",
   "/api/videos/presign",
+  // Multipart counterparts of presign (files over MULTIPART_THRESHOLD_BYTES).
+  // Each handler is requireSession + Video row scoped to session userId:
+  // create writes `userId` / `${userId}/…`; complete and abort look up
+  // `where: { id, userId }`. storagePath is never taken from the body.
+  "/api/videos/multipart/create",
+  "/api/videos/multipart/complete",
+  "/api/videos/multipart/abort",
   "/api/videos/serve",
 
   // ── /api/user — profile / plan / avatar / onboarding-complete / enable-creator.
