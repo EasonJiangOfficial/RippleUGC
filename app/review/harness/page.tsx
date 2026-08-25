@@ -22,6 +22,11 @@ export default function HarnessIndex() {
         "UGC deal — Revenue Tracking card + the relocated deal status control (?mode=view|edit, ?earnings=empty|some, ?archived=1). Measured by e2e/visual/tools/dealgap.mjs",
     },
     {
+      href: "/review/harness/deal-view-window-banner?state=shown",
+      label:
+        "UGC Deal view-window warning — shown vs hidden (?state=shown|hidden)",
+    },
+    {
       href: "/review/harness/settings-visibility-cards",
       label:
         "Settings → What people see — Creators + Team members tabs, loaded vs load-FAILED (Save locked)",
