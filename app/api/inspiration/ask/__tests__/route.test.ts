@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 const {
   requireProUserMock,
+  userFindUniqueMock,
   retrieveAskContextMock,
   askQueueAddMock,
   trendAskQueryCreateMock,
@@ -20,6 +21,7 @@ const {
   }
   return {
     requireProUserMock: vi.fn(),
+    userFindUniqueMock: vi.fn(),
     retrieveAskContextMock: vi.fn(),
     askQueueAddMock: vi.fn(),
     trendAskQueryCreateMock: vi.fn(),
@@ -48,6 +50,11 @@ vi.mock("@/lib/prisma", () => ({
     // can scope retrieval to the creators actually attached to that campaign.
     campaign: { findMany: campaignFindManyMock },
     niche: { findUnique: nicheFindUniqueMock, findMany: nicheFindManyMock },
+    // 2026-08-16: the route re-reads the caller's entitlement columns to
+    // decide FULL vs LIMITED agent depth. Admission is still
+    // requireSoftwareFeatureUser (LITE included) — this only chooses how deep
+    // the retrieval goes and whether pasted links are transcribed.
+    user: { findUnique: userFindUniqueMock },
   },
 }));
 vi.mock("@/lib/queue", () => ({
@@ -105,6 +112,15 @@ beforeEach(() => {
   // The prose branch: with no `nicheId` posted, the route reads the (global,
   // admin-authored) niche list and looks for a name the question mentions.
   nicheFindManyMock.mockResolvedValue([]);
+  // Default: a genuinely paying PRO subscriber, i.e. the FULL agent. Every
+  // pre-existing assertion in this file describes the full-depth behaviour, so
+  // this default keeps them describing the same thing.
+  userFindUniqueMock.mockResolvedValue({
+    plan: "PRO",
+    trialEndsAt: null,
+    stripeSubscriptionId: "sub_live",
+    trialDecisionMade: true,
+  });
 });
 
 describe("GET /api/inspiration/ask", () => {
@@ -505,7 +521,7 @@ describe("POST /api/inspiration/ask", () => {
   // and that an UNTIMED question is left exactly as it was.
   describe("time-window scoping", () => {
     beforeEach(() => {
-      // NOTE: renamed from requireMaxUserMock when the PRO/MAX parity lane
+      // NOTE: renamed from requireProUserMock when the PRO/MAX parity lane
       // moved the Ask route off requireMaxUser — the research agent is now a
       // PRO-and-above feature. Semantic conflict: both lanes merged cleanly.
       requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
@@ -766,7 +782,7 @@ describe("POST /api/inspiration/ask — a reference skips retrieval", () => {
   const IG = "https://www.instagram.com/p/DcUI7_MSZJ0/";
 
   beforeEach(() => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     retrieveAskContextMock.mockResolvedValue({
       citations: [citation],
       videoBlocks: ["[1] ..."],
@@ -952,7 +968,7 @@ describe("POST /api/inspiration/ask — a referenced video is the ONLY source", 
   const TT = "https://www.tiktok.com/@someone/video/7412345678901234567";
 
   beforeEach(() => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     retrieveAskContextMock.mockResolvedValue({
       citations: [citation],
       videoBlocks: ["[1] ..."],

@@ -15,7 +15,11 @@ import {
 import { toNum } from "@/lib/money";
 import { startOfDay, subDays } from "date-fns";
 import { requireAdmin } from "@/lib/admin-auth";
-import { ADMIN_OVERRIDE_SUBSCRIPTION_ID, cancelStripeSubscription } from "@/lib/plan";
+import {
+  ADMIN_OVERRIDE_SUBSCRIPTION_ID,
+  cancelStripeSubscription,
+  isRealStripeSubscriptionId,
+} from "@/lib/plan";
 import { z } from "zod";
 import { monthlyRevenueDetail } from "@/lib/pricing-revenue";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";

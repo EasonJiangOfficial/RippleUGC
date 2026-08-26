@@ -14,9 +14,16 @@ import {
   syncBrandInspirationForCreator,
   syncGroupInspirationForCreator,
 } from "@/lib/brand-inspiration";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import { campaignPlatformTakenMessage } from "@/lib/accounts/campaign-slot-conflict";
-import { routeHandler } from "@/lib/api/json-boundary";
+import {
+  ADMIN_CONTROLLED_CONNECT_MESSAGE,
+  isAdminControlledConnect,
+} from "@/lib/connected-account/admin-connect-policy";
+import {
+  refuseAdminControlledCampaignWrite,
+  adminControlledCampaignWriteResponse,
+} from "@/lib/connected-account/campaign-bind-guard";
 
 const schema = z.object({
   accountId: z.string().min(1),

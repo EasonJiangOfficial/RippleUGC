@@ -19,7 +19,7 @@ import {
   postingPausedResponseBody,
 } from "@/lib/posting/maintenance";
 import type { PublishJobData } from "@/lib/queue";
-import { canCreatePost, incrementPostUsage, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
+import { canCreatePost, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getPublicUrlSafe } from "@/lib/media/safe-url";
 import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
@@ -28,7 +28,6 @@ import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { TERMINAL_PHASES } from "@/lib/planner/creative-phase";
 import { comparePlannerWireOrder } from "@/lib/planner/wire-order";
 import { PLANNER_ROW_CAP, PLANNER_HIDDEN_HEADER } from "@/lib/planner/window";
-import { shouldScheduleWarmupAtCreation } from "@/lib/posts/warmup-gate";
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
 import { notifyApprovalRequest } from "@/lib/messaging";
@@ -48,6 +47,28 @@ import { createScheduledPostRow } from "@/lib/scheduling/create";
 import { effectivePlan } from "@/lib/plan";
 import { requireLinkedAccountCampaign } from "@/lib/posts/require-linked-account-campaign";
 import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
+import { isScheduleCreditsRefusedError } from "@/lib/scheduling/hooks";
+import { CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
+import {
+  enqueueScheduledPublish,
+  ExternalSheetHandoffError,
+} from "@/lib/scheduling/enqueue";
+import {
+  MANAGED_FULFILMENT_SELECT,
+  type ManagedFulfilmentUser,
+} from "@/lib/va/managed-creator";
+import {
+  batchOperationKey,
+  beginBatchOperation,
+  claimBatchOperation,
+  readBatchOperation,
+  releaseBatchOperation,
+} from "@/lib/idempotency/batch-operations";
+import {
+  findBatchOperation,
+  isDuplicateBatchOperation,
+  recordBatchOperation,
+} from "@/lib/idempotency/batch-operation-record";
 
 const createSchema = z.object({
   /**
@@ -467,8 +488,7 @@ export async function POST(req: NextRequest) {
   //   - Approval: a held post that's later approved publishes via a 5-min
   //     buffer, so reserve the lead time up front and ignore postNow.
   // Otherwise 30 sec is enough for BullMQ to pick up the publish job.
-  const willRunWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts);
-  const needsLeadTime = willRunWarmup || needsApproval;
+  const needsLeadTime = needsApproval;
   // postNow opts into the absolute minimum buffer (10 sec) — barely
   // enough for BullMQ to pick up the job. Only honored when there's
   // no lead-time requirement, since approval needs real lead time and can't
@@ -787,28 +807,6 @@ export async function POST(req: NextRequest) {
       // than that). Tells the user to warm up the accounts this post targets.
       await enqueuePostReminder(post.id, scheduledDate);
 
-    }
-
-    // Warmup is enqueued by the publish worker (the SINGLE authoritative
-    // enqueue site — worker/index.ts), which runs the pre-post warmup right
-    // before publishing (blocking until it finishes) and the post-post warmup
-    // right after. The worker gates that on `post.warmupScheduled`, so this
-    // route's only warmup responsibility is to RECORD the per-post decision:
-    // set the flag true iff warmup is wanted (per-post runWarmup override on)
-    // AND at least one selected account is warmup-eligible (autoWarmup +
-    // cookies on a browser-bot platform). YouTube is API-only, never warms up.
-    //
-    // This single flag is the end-to-end gate: runWarmup=false leaves it
-    // false (no warmup anywhere), and the "Cancel warmup" button / cancel
-    // paths clear it (so the worker skips warmup too). It also drives the
-    // "Cancel warmup" button visibility in the planner slideout.
-    const willScheduleWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts);
-
-    if (willScheduleWarmup) {
-      await prisma.scheduledPost.update({
-        where: { id: post.id },
-        data: { warmupScheduled: true },
-      });
     }
 
     // TOMBSTONE (2026-08-08): this route used to RECORD the per-post warmup
