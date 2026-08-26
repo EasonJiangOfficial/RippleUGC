@@ -139,8 +139,6 @@ import {
   sendTokenExpiryEmail,
   sendTrialBudgetEmail,
 } from "@/lib/notifications";
-import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
-import { countTrialPostsPublished } from "@/lib/trial-posts";
 import type {
   PublishJobData,
   MatchJobData,

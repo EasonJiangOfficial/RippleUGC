@@ -63,8 +63,6 @@ const mockPrisma = vi.hoisted(() => {
       findUnique: vi.fn(),
       update: vi.fn(),
     },
-    // (4c) Stale editor<->creator link teardown: a plain scoped deleteMany.
-    editorAssignment: { deleteMany: vi.fn() },
     scheduledPost: { updateMany: vi.fn() },
     vaWarmupTask: { updateMany: vi.fn(), deleteMany: vi.fn() },
     warmupTask: { deleteMany: vi.fn() },

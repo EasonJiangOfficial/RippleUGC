@@ -372,9 +372,6 @@ const mockPrisma = vi.hoisted(() => ({
   // the file dies with `Cannot read properties of undefined (reading
   // 'deleteMany')`. A scoped run that skips this file reports green. Any model
   // the function touches must exist here.
-  editorAssignment: {
-    deleteMany: vi.fn(async () => ({ count: 0 })),
-  },
   // (A2) Ultra pool teardown surfaces — no pool rows in these fixtures, so the
   // EditTask/ScheduledPost cleanup is a no-op (selectivity covered by the
   // pool-org-cleanup unit tests).
