@@ -26,6 +26,9 @@ import { safeInternalPath } from "@/lib/safe-redirect";
 import { TRIAL_INCLUDES_SENTENCE } from "@/app/trial-copy";
 import { SOLD_TIERS } from "@/lib/pricing-display";
 
+/** Mirrors the server's `min(8)` so the ordinary case never round-trips. */
+const MIN_PASSWORD_LENGTH = 8;
+
 /**
  * RIPPLE x LINEAR redesign: left-aligned heading above a token-driven
  * AuthCard — Google first, "or continue with", labeled fields, footer strip.

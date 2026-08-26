@@ -201,6 +201,53 @@ async function choosePath(user: ReturnType<typeof userEvent.setup>, path: "Post"
   await user.click(screen.getByRole("button", { name: /^Just one/ }));
 }
 
+/**
+ * Press Continue until the screen titled `heading` is showing.
+ *
+ * DERIVED, NOT COUNTED — 2026-08-03. These walks used to be literal runs of
+ * `await user.click(continueButton())` with a `// → caption` comment on each,
+ * and adding one Plan-only step broke eight of them at once, none for a reason
+ * that had anything to do with what they assert. The flow's length is already
+ * data-dependent by design (`stepsForPath` drops the campaign step), so a
+ * hard-coded step count was never a property worth pinning HERE; the shape is
+ * pinned exactly once, in `__tests__/lib/planner/composer-steps.test.ts`, and in
+ * the one test below whose actual subject is the sequence of screens.
+ *
+ * The cap is a real assertion, not a convenience: it fails loudly if the target
+ * screen is unreachable, so a broken flow cannot make a test silently pass by
+ * spinning forever or by stopping somewhere else.
+ */
+async function advanceTo(
+  user: ReturnType<typeof userEvent.setup>,
+  heading: string,
+  maxSteps = 8,
+) {
+  for (let i = 0; i < maxSteps; i++) {
+    if (stepHeading() === heading) return;
+    await user.click(continueButton());
+  }
+  expect({ reached: stepHeading(), wanted: heading }).toEqual({
+    reached: heading,
+    wanted: heading,
+  });
+}
+
+/** The same walk, backwards. Same reasoning as `advanceTo`. */
+async function backTo(
+  user: ReturnType<typeof userEvent.setup>,
+  heading: string,
+  maxSteps = 8,
+) {
+  for (let i = 0; i < maxSteps; i++) {
+    if (stepHeading() === heading) return;
+    await user.click(screen.getByRole("button", { name: /Back/ }));
+  }
+  expect({ reached: stepHeading(), wanted: heading }).toEqual({
+    reached: heading,
+    wanted: heading,
+  });
+}
+
 describe("the campaign is the FIRST step on both paths", () => {
   it("Post opens on the campaign screen, not the uploader", async () => {
     const user = userEvent.setup();

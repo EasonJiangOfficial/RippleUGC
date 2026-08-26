@@ -3,9 +3,7 @@
 import { Check, X } from "lucide-react";
 import { TRIAL_SHORT_LABEL } from "@/app/trial-copy";
 
-import { Check, X } from "lucide-react";
 import { Table, type TableColumn } from "@/components/ui/Table";
-import { TRIAL_FREE_POSTS } from "@/app/trial-copy";
 
 const competitors = [
   {

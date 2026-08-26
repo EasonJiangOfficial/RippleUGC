@@ -132,13 +132,12 @@ import {
   DEFAULT_INSTAGRAM_SETTINGS,
   type InstagramSettings,
 } from "@/components/posts/InstagramPostSettings";
-// ⚠️ `PlatformsStep` MOVED OUT OF THIS FILE (2026-08). The batch POST flow
-// needs the identical accounts roster and the identical TikTok/YouTube/
-// Instagram compliance controls — a batch that publishes has to clear exactly
-// the gates `POST /api/posts` enforces for one post — and a second copy would
-// be a second place for the TikTok privacy mirror to rot. It is a verbatim
-// move; see ./ComposerPlatformsStep.tsx.
-import { PlatformsStep } from "@/components/posts/composer/ComposerPlatformsStep";
+import {
+  FacebookIcon,
+  InstagramIcon,
+  TikTokIcon,
+  YouTubeIcon,
+} from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { Toggle } from "@/components/ui/Toggle";
@@ -185,6 +184,8 @@ import {
 } from "@/lib/planner/batch-handoff";
 import { uploadEditAssetFile } from "@/lib/upload/edit-asset-upload";
 import { safeJson } from "@/lib/safe-json";
+import { MAX_INGREDIENTS_PER_REQUEST } from "@/lib/editor/ingredients";
+import { startCreditTopup } from "@/components/credits/start-topup";
 import { campaignEdgeColors } from "@/lib/campaign-edge-color";
 import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { formatHandle } from "@/lib/platform-display";
@@ -678,6 +679,36 @@ export function NewVideoComposer({
   } | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
 
+  // ─── The Plan path's editor handoff (owner, 2026-08-03) ───────────────────
+  // Ingredients staged for an EditRequest, plus the OPTIONAL automated pass.
+  //
+  // ⚠️ `autoEdit` INITIALISES FALSE AND THAT IS STILL THE PRODUCT DECISION.
+  // It now means "have an editor edit this for me" (owner, 2026-08-08: "auto
+  // editing is human editing… the editor is doing it for them"), and OFF is the
+  // right default HERE because the creator WALKS onto the assets step — nothing
+  // they did asked for a paid editor job. (The planner-row slideout starts it
+  // ON, because there you got in by pressing "Send this to an editor".)
+  // `resetAll` puts it back to false for the same reason, so the second post of
+  // a session never inherits the first one's opt-in.
+  const [assets, setAssets] = useState<StagedIngredient[]>([]);
+  const [autoEdit, setAutoEdit] = useState(false);
+  /**
+   * The creator's directions for the editor (owner, 2026-08-08: "allow a place
+   * for notes/directions along with material upload"). Lands on
+   * `EditRequest.notes`, which already existed and already reaches the editor's
+   * board — this is the input half that was missing.
+   */
+  const [editorNotes, setEditorNotes] = useState("");
+  const [assetsUploading, setAssetsUploading] = useState(false);
+  const [assetsError, setAssetsError] = useState<string | null>(null);
+  // The editing gate (plan + credit balance). Fetched LAZILY, the first time the
+  // creator actually reaches the assets step — never on mount. Most composer
+  // sessions are the Post path and never need it, and Q6's "the block must be
+  // visible BEFORE the user composes" is satisfied by having it in hand when
+  // that screen renders rather than by fetching it for everyone.
+  const [editGate, setEditGate] = useState<EditRequestGateDto | null>(null);
+  const gateFetchedRef = useRef(false);
+
   // Re-measure whenever the text or the step changes: the box is unmounted
   // between steps, so its height has to be set again on the way back in.
   useEffect(() => {
@@ -736,6 +767,10 @@ export function NewVideoComposer({
     () => campaigns.find((c) => c.id === campaignId) ?? null,
     [campaigns, campaignId],
   );
+
+  // The rail belongs to the campaign. No per-post switch.
+  const composerCampaignBoosted = campaign?.fulfilment === "BOOSTED";
+  const premiumRail = composerCampaignBoosted;
 
   const campaignById = useMemo(
     () => new Map(campaigns.map((c) => [c.id, c])),
@@ -2602,6 +2637,163 @@ export function NewVideoComposer({
     },
     [batchItems, gapHours, path, runPlanItem, runPostItem, scheduledAt, timesByRef],
   );
+
+  // ─── Plan-path ingredients (owner, 2026-08-03) ────────────────────────────
+
+  /**
+   * Fetch the editing gate ONCE, lazily. Called when the assets step mounts.
+   *
+   * `gateFetchedRef` (not the state) is the lock — two renders in the same tick
+   * both see `editGate === null` and would both fetch.
+   */
+  const loadEditGate = useCallback(async () => {
+    if (gateFetchedRef.current) return;
+    gateFetchedRef.current = true;
+    try {
+      const res = await fetch("/api/editing/requests");
+      if (!res.ok) return;
+      const body = await safeJson<{ gate?: EditRequestGateDto }>(res);
+      if (body?.gate) setEditGate(body.gate);
+    } catch {
+      // Silent. A missing gate leaves the step in its loading shape, which
+      // offers nothing and blocks nothing — the Plan flow stays walkable.
+    }
+  }, []);
+
+  /**
+   * Stage files for the editor.
+   *
+   * THE SAME TWO-PHASE HANDSHAKE THE MARKETPLACE HAS ALWAYS USED (it was the
+   * /editing board's; since 2026-08-08 it is also the planner row slideout's,
+   * via lib/editor/ingredient-upload-client.ts), and deliberately not a second
+   * upload path: presign (server-derived key, byte length bound INTO the
+   * signature) → PUT straight to storage → keep only the returned
+   * `storagePath`. The browser never names a key and never influences the
+   * `kind`, `contentType`, `sizeBytes` or `filename` that eventually reach the
+   * database — those are re-derived from the stored object at submit time.
+   *
+   * Files are uploaded ONE AT A TIME on purpose: `existingCount`/`existingBytes`
+   * are how the presign route applies the per-request caps, and a parallel
+   * fan-out would send the same stale totals with every call and sail past both.
+   */
+  const handleAssetFiles = useCallback(
+    async (files: FileList) => {
+      setAssetsError(null);
+      setAssetsUploading(true);
+      // Read from a local running copy rather than `assets`: the state updates
+      // below are async, so a second file in the same batch would otherwise be
+      // presigned against the totals from before the first one.
+      let staged = [...assets];
+      try {
+        for (const file of Array.from(files)) {
+          if (staged.length >= MAX_INGREDIENTS_PER_REQUEST) {
+            setAssetsError(
+              `A request can hold at most ${MAX_INGREDIENTS_PER_REQUEST} files.`,
+            );
+            break;
+          }
+          const presign = await fetch("/api/editing/requests/upload-url", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              filename: file.name,
+              contentType: file.type,
+              sizeBytes: file.size,
+              existingCount: staged.length,
+              existingBytes: staged.reduce((n, a) => n + a.sizeBytes, 0),
+            }),
+          });
+          const target = await safeJson<{
+            uploadUrl?: string;
+            storagePath?: string;
+            filename?: string;
+            kind?: StagedIngredient["kind"];
+            contentType?: string;
+            error?: string;
+          }>(presign);
+          if (!presign.ok || !target?.uploadUrl || !target.storagePath) {
+            // The route's `error` is already user-facing copy (unsupported
+            // type, too large, too many, plan not eligible).
+            setAssetsError(target?.error ?? "That file couldn't be uploaded.");
+            break;
+          }
+          const put = await fetch(target.uploadUrl, {
+            method: "PUT",
+            headers: { "Content-Type": target.contentType ?? file.type },
+            body: file,
+          });
+          if (!put.ok) {
+            setAssetsError("That upload didn't finish. Try again.");
+            break;
+          }
+          staged = [
+            ...staged,
+            {
+              storagePath: target.storagePath,
+              filename: target.filename ?? file.name,
+              kind: target.kind ?? "VIDEO",
+              sizeBytes: file.size,
+            },
+          ];
+          setAssets(staged);
+        }
+      } catch {
+        setAssetsError("Network error while uploading. Try again.");
+      } finally {
+        setAssetsUploading(false);
+      }
+    },
+    [assets],
+  );
+
+  /**
+   * Take a staged file back out.
+   *
+   * The bytes are DISCARDED AT THE MOMENT OF ABANDONMENT rather than left for
+   * the TTL sweep — same reasoning as the /editing board. The DELETE re-asserts
+   * ownership per key server-side, so this cannot become an
+   * arbitrary-object-deletion primitive.
+   */
+  const handleAssetRemove = useCallback((storagePath: string) => {
+    setAssets((prev) => prev.filter((a) => a.storagePath !== storagePath));
+    setAssetsError(null);
+    void fetch("/api/editing/requests/upload-url", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ storagePaths: [storagePath] }),
+    }).catch(() => undefined);
+  }, []);
+
+  /**
+   * ⛳ THE WAY OUT OF THE COMPOSER'S CREDIT WALL.
+   *
+   * When `assetsStepRefusal` reports INSUFFICIENT_CREDITS the whole assets step
+   * collapses to the refusal panel — no toggle, no uploader — so before this
+   * the creator had nothing to act on and only the sidebar to discover. It was
+   * the last unlinked credit wall in the product.
+   *
+   * ⚠️ `startCreditTopup`, NOT A `/credits` LINK. It preflights
+   * `GET /api/credits/packs` and REFUSES to navigate when nothing is sellable
+   * (no Stripe price configured) or the plan is not credit-metered — walking
+   * someone to a page that can only say no is the dead end that module exists
+   * to delete. The error is returned, never thrown, so it lands on the toast
+   * this flow already has.
+   *
+   * `"create"` is the origin TOKEN — not a path. Nothing here or on the server
+   * accepts a caller-supplied URL, so no caller can steer the redirect.
+   */
+  const handleBuyCredits = useCallback(async () => {
+    const res = await startCreditTopup("create");
+    if (!res.ok) toast.error(res.error);
+  }, [toast]);
+
+  // Fetch the editing gate the first time the assets step is reached — never
+  // on mount. Most composer sessions are the Post path and never touch this.
+  // `loadEditGate` is itself idempotent (a ref lock), so a re-render of the
+  // same step cannot re-fetch.
+  useEffect(() => {
+    if (step === "assets") void loadEditGate();
+  }, [step, loadEditGate]);
 
   // ─── Reference picker ─────────────────────────────────────────────────────
 

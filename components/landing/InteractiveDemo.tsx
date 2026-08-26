@@ -19,6 +19,8 @@ import {
   Activity,
   Plus,
   Video,
+  ChevronLeft,
+  ChevronRight,
   Download,
   RefreshCw,
   Sparkles,
@@ -40,6 +42,7 @@ const TABS = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
   { id: "deals", label: "UGC Deals", icon: Folders },
   { id: "planner", label: "Auto Poster", icon: ListVideo },
+  { id: "calendar", label: "Calendar", icon: CalendarDays },
   { id: "inspiration", label: "Inspiration", icon: Sparkles },
   { id: "editing", label: "Editing", icon: Scissors },
   { id: "analytics", label: "Analytics", icon: LayoutDashboard },
@@ -62,6 +65,9 @@ const TAB_PATHS: Record<TabId, string> = {
   // There is no `/calendar` route. The calendar is a VIEW inside the Auto
   // Poster's Planner tab (app/posts/create/page.tsx), so the tab links there.
   calendar: "/posts/create?tab=planner",
+  inspiration: "/inspiration",
+  editing: "/posts/create",
+  analytics: "/dashboard",
   finances: "/finances",
 };
 
@@ -305,13 +311,15 @@ function DemoDashboard() {
   );
 }
 
-function DemoInspiration() {
-  const creators = [
-    { name: "@skincare.sarah", niche: "Skincare", views: "1.2M", platform: "ig" },
-    { name: "@dailygrwm", niche: "Beauty", views: "890K", platform: "tt" },
-    { name: "@haulqueen", niche: "Fashion", views: "2.4M", platform: "ig" },
+function DemoCampaigns() {
+  const igData = [2, 1, 3, 2, 4, 3, 5, 4, 6, 5, 7, 5];
+  const ttData = [1, 2, 1, 3, 2, 4, 2, 3, 4, 3, 5, 4];
+
+  const campaigns = [
+    { name: "Summer Skincare", color: "#2563eb", posts: 8, accounts: [{ platform: "ig", name: "brandstudio" }, { platform: "tt", name: "brandstudio" }] },
+    { name: "Morning Routine", color: "#8b5cf6", posts: 12, accounts: [{ platform: "ig", name: "myshop" }] },
+    { name: "Product Reviews", color: "#10b981", posts: 5, accounts: [{ platform: "tt", name: "collab.co" }, { platform: "ig", name: "collab.co" }] },
   ];
-  const formats = ["GRWM", "Unboxing", "Day in my life", "Product review"];
 
   return (
     <div className="space-y-3">
@@ -381,6 +389,69 @@ function DemoInspiration() {
               <div className="flex items-center gap-0.5 mt-1 mb-1.5">
                 <CalendarClock className="w-2 h-2 text-blue-400" />
                 <span className="text-[7px] text-gray-400">{c.posts} scheduled</span>
+              </div>
+              <div className="flex flex-wrap gap-0.5">
+                {c.accounts.map((a) => (
+                  <div key={a.name + a.platform} className="flex items-center gap-0.5 bg-gray-50 rounded-full px-1 py-0.5">
+                    {a.platform === "ig" ? <Instagram className="w-1.5 h-1.5 text-pink-500" /> : <TikTokIcon className="w-1.5 h-1.5 text-gray-700" />}
+                    <span className="text-[6px] text-gray-500 truncate max-w-[30px]">@{a.name}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DemoInspiration() {
+  const creators = [
+    { name: "@skincare.sarah", niche: "Skincare", views: "1.2M", platform: "ig" },
+    { name: "@dailygrwm", niche: "Beauty", views: "890K", platform: "tt" },
+    { name: "@haulqueen", niche: "Fashion", views: "2.4M", platform: "ig" },
+  ];
+  const formats = ["GRWM", "Unboxing", "Day in my life", "Product review"];
+
+  return (
+    <div className="space-y-3">
+      <div>
+        <div className="text-sm font-bold text-themed">Inspiration</div>
+        <p className="text-[9px] text-themed-dim mt-0.5">Trending creators, formats, and an AI research agent for your niche.</p>
+      </div>
+
+      {/* Research agent */}
+      <div className="bg-[var(--sel)] p-2.5 flex items-center gap-2">
+        <div className="p-1.5 bg-[var(--accent-fill)] text-white shrink-0">
+          <Sparkles className="h-2.5 w-2.5" />
+        </div>
+        <div className="min-w-0">
+          <p className="text-[9px] font-semibold text-[var(--color-primary)]">Research agent</p>
+          <p className="text-[7px] text-themed-dim">&quot;What&apos;s trending in skincare this week?&quot;</p>
+        </div>
+      </div>
+
+      {/* Trending formats */}
+      <div className="bg-[var(--surface)] border border-[var(--hairline)] p-2.5">
+        <div className="text-[9px] font-semibold text-themed mb-1.5">Trending formats</div>
+        <div className="flex flex-wrap gap-1">
+          {formats.map((f) => (
+            <span key={f} className="text-[7px] px-1.5 py-0.5 border border-[var(--hairline)] text-themed-muted">{f}</span>
+          ))}
+        </div>
+      </div>
+
+      {/* Popular creators */}
+      <div>
+        <p className="text-[9px] font-semibold text-themed-muted mb-1.5">Popular in your niche</p>
+        <div className="space-y-1">
+          {creators.map((c) => (
+            <div key={c.name} className="flex items-center gap-2 bg-[var(--surface)] border border-[var(--hairline)] p-1.5">
+              <div className="w-6 h-6 bg-[var(--surface-secondary)] shrink-0" />
+              <div className="flex-1 min-w-0">
+                <p className="text-[8px] font-medium text-themed truncate">{c.name}</p>
+                <p className="text-[7px] text-themed-dim">{c.niche}</p>
               </div>
               <div className="flex items-center gap-1 shrink-0">
                 <span className="text-[7px] text-themed-dim tabular-nums">{c.views}</span>
@@ -492,23 +563,52 @@ function DemoPostPlanner() {
   );
 }
 
-function DemoEditing() {
-  const requests = [
-    { desc: "Summer Skincare: GRWM cut", status: "DELIVERED", color: "text-[var(--color-success)]" },
-    { desc: "Morning Routine: hook variants", status: "IN PROGRESS", color: "text-[var(--color-primary)]" },
-    { desc: "Date Night: caption pass", status: "AWAITING CREDITS", color: "text-[var(--color-warning)]" },
+function DemoCalendar() {
+  const OFFSET = 3; // April 2026 starts on Wednesday
+  const DAYS_IN_MONTH = 30;
+  const totalCells = Math.ceil((OFFSET + DAYS_IN_MONTH) / 7) * 7;
+  const cells: (number | null)[] = [
+    ...Array(OFFSET).fill(null),
+    ...Array.from({ length: DAYS_IN_MONTH }, (_, i) => i + 1),
+    ...Array(totalCells - OFFSET - DAYS_IN_MONTH).fill(null),
   ];
+
+  const postsByDay: Record<number, { status: string; platform: string }[]> = {
+    2: [{ status: "PUBLISHED", platform: "ig" }],
+    3: [{ status: "PUBLISHED", platform: "tt" }],
+    5: [{ status: "SCHEDULED", platform: "ig" }, { status: "SCHEDULED", platform: "tt" }],
+    7: [{ status: "PUBLISHED", platform: "ig" }],
+    9: [{ status: "PUBLISHED", platform: "tt" }],
+    10: [{ status: "FAILED", platform: "ig" }],
+    12: [{ status: "PUBLISHED", platform: "ig" }, { status: "PUBLISHED", platform: "tt" }],
+    14: [{ status: "SCHEDULED", platform: "ig" }],
+    16: [{ status: "SCHEDULED", platform: "tt" }],
+    17: [{ status: "PUBLISHED", platform: "ig" }],
+    19: [{ status: "SCHEDULED", platform: "ig" }, { status: "SCHEDULED", platform: "tt" }],
+    21: [{ status: "PUBLISHED", platform: "tt" }],
+    23: [{ status: "SCHEDULED", platform: "ig" }],
+    26: [{ status: "SCHEDULED", platform: "ig" }, { status: "SCHEDULED", platform: "tt" }],
+    28: [{ status: "SCHEDULED", platform: "ig" }],
+  };
+
+  const STATUS_DOT: Record<string, string> = {
+    PUBLISHED: "bg-emerald-500",
+    SCHEDULED: "bg-blue-500",
+    FAILED: "bg-red-400",
+  };
 
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
         <div>
-          <div className="text-sm font-bold text-themed">Editing</div>
-          <p className="text-[9px] text-themed-muted">Send raw footage, get an edited post back.</p>
+          <div className="text-sm font-bold text-gray-900">Calendar</div>
+          <p className="text-[9px] text-gray-500">View and manage your posting schedule.</p>
         </div>
-        <button className="flex items-center gap-0.5 bg-[var(--accent-fill)] text-white px-2 py-1 text-[7px] font-medium">
-          <Plus className="w-2 h-2" /> New Request
-        </button>
+        <div className="flex rounded-lg overflow-hidden border border-gray-200">
+          {["Month", "Week", "Day"].map((v, i) => (
+            <span key={v} className={`text-[7px] px-1.5 py-0.5 font-medium ${i === 0 ? "bg-blue-50 text-blue-600" : "bg-white text-gray-400"}`}>{v}</span>
+          ))}
+        </div>
       </div>
 
       <div className="bg-white border border-gray-100 rounded-xl p-2.5">
@@ -560,6 +660,66 @@ function DemoEditing() {
           <CalendarDays className="w-3 h-3 text-blue-500" />
           <div className="text-[9px] font-semibold text-gray-900">Upcoming Posts</div>
         </div>
+        <div className="space-y-1">
+          {[
+            { date: "Apr 5, 9:00 AM", desc: "Morning routine GRWM", platform: "ig", status: "SCHEDULED" },
+            { date: "Apr 5, 12:00 PM", desc: "Serum review reel", platform: "tt", status: "SCHEDULED" },
+            { date: "Apr 7, 10:00 AM", desc: "Date night outfit haul", platform: "ig", status: "SCHEDULED" },
+          ].map((p) => (
+            <div key={p.desc} className="flex items-center gap-1.5 p-1 rounded-lg bg-gray-50/70">
+              <div className="w-4 h-4 rounded-md bg-blue-600/10 border border-blue-600/20 flex items-center justify-center shrink-0">
+                <Video className="w-2 h-2 text-blue-500" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-[8px] font-medium text-gray-900 truncate">{p.desc}</p>
+                <p className="text-[7px] text-gray-400">{p.date}</p>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <span className="text-[6px] px-1 py-px rounded font-medium bg-blue-600/10 text-blue-600">Scheduled</span>
+                {p.platform === "ig" ? <Instagram className="w-2.5 h-2.5 text-pink-500" /> : <TikTokIcon className="w-2.5 h-2.5 text-gray-900" />}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DemoEditing() {
+  const requests = [
+    { desc: "Summer Skincare: GRWM cut", status: "DELIVERED", color: "text-[var(--color-success)]" },
+    { desc: "Morning Routine: hook variants", status: "IN PROGRESS", color: "text-[var(--color-primary)]" },
+    { desc: "Date Night: caption pass", status: "AWAITING CREDITS", color: "text-[var(--color-warning)]" },
+  ];
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between">
+        <div>
+          <div className="text-sm font-bold text-themed">Editing</div>
+          <p className="text-[9px] text-themed-muted">Send raw footage, get an edited post back.</p>
+        </div>
+        <button className="flex items-center gap-0.5 bg-[var(--accent-fill)] text-white px-2 py-1 text-[7px] font-medium">
+          <Plus className="w-2 h-2" /> New Request
+        </button>
+      </div>
+
+      <div className="bg-[var(--surface)] border border-[var(--hairline)] p-2.5 grid grid-cols-3 gap-1.5">
+        {[
+          { label: "Credits", value: "6" },
+          { label: "Open Requests", value: "2" },
+          { label: "Delivered", value: "14" },
+        ].map((s) => (
+          <div key={s.label} className="bg-[var(--background)] p-1.5">
+            <p className="text-[7px] text-themed-dim">{s.label}</p>
+            <p className="text-[11px] font-semibold text-themed tabular-nums">{s.value}</p>
+          </div>
+        ))}
+      </div>
+
+      <div>
+        <p className="text-[9px] font-semibold text-themed-muted mb-1.5">Your Requests</p>
         <div className="space-y-1">
           {requests.map((r) => (
             <div key={r.desc} className="flex items-center gap-2 bg-[var(--surface)] border border-[var(--hairline)] p-1.5">
@@ -923,6 +1083,7 @@ export function InteractiveDemo({ mouseX = 0, mouseY = 0, onHoverChange }: Inter
     dashboard: <DemoDashboard />,
     deals: <DemoCampaigns />,
     planner: <DemoPostPlanner />,
+    calendar: <DemoCalendar />,
     inspiration: <DemoInspiration />,
     editing: <DemoEditing />,
     analytics: <DemoDashboard />,

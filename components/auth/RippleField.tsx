@@ -69,6 +69,21 @@ function readFieldBg(): string {
       .trim() || FIELD_BG_FALLBACK
   );
 }
+
+function readRippleRgb(): string {
+  const primary =
+    getComputedStyle(document.documentElement)
+      .getPropertyValue("--color-primary")
+      .trim() || "#2563eb";
+  return hexToRgb(primary);
+}
+
+function hexToRgb(hex: string): string {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex.trim());
+  if (!m) return "37, 99, 235";
+  return `${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)}`;
+}
+
 /** A crest below this height is invisible — the fade-out death threshold. */
 const MIN_VISIBLE = 0.012;
 const HEIGHT_GAIN = 0.6;
@@ -124,13 +139,6 @@ export function RippleField({ className }: { className?: string }) {
     }
     if (!ctx) return;
     const c = ctx;
-
-    // The tokens, resolved once per mount. Both are theme-STABLE (`--loud` and
-    // `--loud-link` are declared identically in Day and Night), so there is
-    // nothing to re-read when the theme flips.
-    const fieldBg = readToken("--loud") || FIELD_BG_FALLBACK;
-    const rippleRgb =
-      hexToRgbTriplet(readToken("--loud-link")) ?? RIPPLE_RGB_FALLBACK;
 
     let w = 0;
     let h = 0;
