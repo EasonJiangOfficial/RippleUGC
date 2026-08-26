@@ -4,7 +4,9 @@ import React, {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { errorValueToMessage } from "@/lib/api/error-message";
@@ -81,6 +83,32 @@ function coerceToastMessage(message: unknown): string {
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<readonly ToastItem[]>([]);
 
+  /**
+   * Every in-flight auto-dismiss timer, so unmount can cancel all of them.
+   *
+   * A ref-tracked SET rather than an effect return, because the timers are not
+   * created by an effect — `addToast` is an event-handler callback, so React's
+   * normal `useEffect(() => () => clearTimeout(t))` contract cannot reach
+   * them. Without this the 4s timer outlives the provider and fires
+   * `setToasts` into a torn-down tree.
+   *
+   * That is not only a React warning. Under vitest it fires AFTER the
+   * environment has been disposed, which surfaces as a `window is not defined`
+   * UNHANDLED REJECTION — and a suite with zero failed tests and
+   * `Errors 1 error` still EXITS 1 (the class PR #745 had to fix once before,
+   * seen again on a loaded machine 2026-08-24). An agent reading only
+   * "Tests 0 failed" calls that green while the gate disagrees.
+   */
+  const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
+
+  useEffect(
+    () => () => {
+      for (const t of timers.current) clearTimeout(t);
+      timers.current.clear();
+    },
+    [],
+  );
+
   const addToast = useCallback((type: ToastType, rawMessage: string) => {
     const id = `toast-${Date.now()}-${nextId++}`;
     const message = coerceToastMessage(rawMessage);
@@ -88,9 +116,11 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     setToasts((prev) => [...prev, toast]);
 
     // Auto-dismiss after 4 seconds
-    setTimeout(() => {
+    const timer = setTimeout(() => {
+      timers.current.delete(timer);
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 4000);
+    timers.current.add(timer);
   }, []);
 
   const dismiss = useCallback((id: string) => {

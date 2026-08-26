@@ -46,13 +46,13 @@ export function HiddenCampaignDisclosure({
     const one = hidden === 1;
     const other =
       hidden > 0
-        ? ` ${hidden} campaign${one ? "" : "s"} owned by another organisation ${
+        ? ` ${hidden} UGC Deal${one ? "" : "s"} owned by another organisation ${
             one ? "is" : "are"
           } excluded too.`
         : "";
     return (
       <Note>
-        {`Every figure below counts only this creator's posts in your organisation's campaigns. Their personal posts and any work for other organisations are excluded.${other}`}
+        {`Every figure below counts only this creator's posts in your organisation's UGC Deals. Their personal posts and any work for other organisations are excluded.${other}`}
       </Note>
     );
   }
@@ -61,8 +61,8 @@ export function HiddenCampaignDisclosure({
   const one = hidden === 1;
   return (
     <Note>
-      {`Showing this creator's own and your organisation's campaigns only. ${hidden} ${
-        one ? "campaign" : "campaigns"
+      {`Showing this creator's own and your organisation's UGC Deals only. ${hidden} ${
+        one ? "UGC Deal" : "UGC Deals"
       } owned by another organisation ${
         one ? "is" : "are"
       } excluded from these totals.`}

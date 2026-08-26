@@ -95,8 +95,18 @@ const NOTICES: Readonly<Record<DiscordLinkStatus, DiscordLinkNotice>> = {
     status: "linked",
     tone: "success",
     title: "Discord connected",
+    // ⚠️ THE "AND WHAT IT DOES NOT DO" HALF IS THE POINT, not padding. Owner,
+    // 2026-08-24: "I connected my discord but it didnt do anything, it didnt
+    // set my status, create a new private chat support chat for me". Nothing
+    // was broken. Connecting records your Discord account id so a slash
+    // command can resolve to your Ripple account; the private support and
+    // editing channels come from the guild sweep
+    // (lib/discord/provisioning.ts) once you are a MEMBER OF THE SERVER, and
+    // that is a different act from pressing this button. A success message
+    // that only lists what we store leaves the reader to guess which of the
+    // two they just did, and the guess they made was "it is broken".
     message:
-      "Your Discord account is connected. We only keep your Discord account id. We never post as you, and we do not store a Discord token.",
+      "Your Discord account is connected, so the Ripple bot knows who you are when you use /remind and /note. It does not open your private channels. Those are created for you after you join the Ripple server, and they can take a few minutes to appear. We only keep your Discord account id. We never post as you, and we do not store a Discord token.",
     retryLabel: null,
   },
   already_linked: {

@@ -74,8 +74,14 @@ export async function GET(req: NextRequest) {
         // restrict). `where: {}` off-impersonation → byte-identical.
         where: accountScopeWhere ? { connectedAccount: accountScopeWhere } : {},
         select: {
-          viewCount: true,
-          platformPostId: true,
+          // The linked PlatformPost is the ONLY source of views and the ONLY
+          // correct dedupe key. `PostTarget.viewCount` is write-dead (PR #1553
+          // deleted its only writer), and `PostTarget.platformPostId` is the
+          // PROVIDER's id ("18096976457163692"), which the dedupe set below
+          // compared against `PlatformPost.id` (a cuid) — the two can never be
+          // equal, so the skip never fired and every published post produced a
+          // zero-view "scheduled" entry AND a full "synced" entry.
+          platformPost: { select: { id: true, viewCount: true } },
           // connectedAccountId feeds the reassignment-escape post-filter below.
           connectedAccountId: true,
           connectedAccount: { select: { platform: true } },
@@ -125,7 +131,7 @@ export async function GET(req: NextRequest) {
   const countedPlatformPostIds = new Set<string>();
   for (const sp of scheduledPosts) {
     for (const t of usableTargetsFor(sp.targets)) {
-      if (t.platformPostId) countedPlatformPostIds.add(t.platformPostId);
+      if (t.platformPost) countedPlatformPostIds.add(t.platformPost.id);
     }
   }
 
@@ -169,7 +175,10 @@ export async function GET(req: NextRequest) {
     graphEntries.push({
       date: sp.scheduledAt.toISOString(),
       status: sp.status,
-      views: usableTargets.reduce((sum, t) => sum + (t.viewCount ?? 0), 0),
+      views: usableTargets.reduce(
+        (sum, t) => sum + (t.platformPost?.viewCount ?? 0),
+        0,
+      ),
       platforms,
       source: "scheduled",
     });

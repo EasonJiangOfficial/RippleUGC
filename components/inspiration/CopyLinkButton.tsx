@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Link as LinkIcon, Check } from "lucide-react";
 import { useToast } from "@/lib/toast-context";
+import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
 
 /**
  * CopyLinkButton — small overlay button for an inspiration video tile that
@@ -28,6 +29,7 @@ export function CopyLinkButton({
 }) {
   const toast = useToast();
   const [copied, setCopied] = useState(false);
+  const armTimeout = useUnmountSafeTimeout();
 
   const platformName =
     platform === "TIKTOK"
@@ -50,7 +52,7 @@ export function CopyLinkButton({
       await navigator.clipboard.writeText(postUrl);
       setCopied(true);
       toast.success("Link copied");
-      setTimeout(() => setCopied(false), 2000);
+      armTimeout(() => setCopied(false), 2000);
     } catch {
       toast.error("Couldn't copy link");
     }

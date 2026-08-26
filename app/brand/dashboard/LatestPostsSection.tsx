@@ -48,9 +48,10 @@ import type {
   LatestPostsPage,
 } from "@/lib/community/dashboard-types";
 import { timeAgo } from "@/lib/relative-time";
-import { ChartCard, fmtCompact } from "@/app/community/dashboard/charts/chart-kit";
+import { ChartCard, ChartEmpty, fmtCompact } from "@/app/community/dashboard/charts/chart-kit";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import { getPlatformVideoUrl, formatHandle } from "@/lib/platform-display";
+import { formatViewCount } from "@/lib/format-views";
 
 /**
  * Fetch one page of latest posts. Injectable so tests (and future callers)
@@ -227,20 +228,25 @@ export function LatestPostsSection({
               Retry
             </button>
           </div>
-        ) : posts.length === 0 ? (
+        ) : posts.length === 0 && isLoading ? (
           <div className="flex flex-col items-center justify-center py-12 text-center">
-            {isLoading ? (
-              <RippleLoader variant="inline" />
-            ) : (
-              <>
-                <History className="mb-3 h-10 w-10 text-themed-dim" />
-                <p className="text-sm text-themed-muted">
-                  No posts yet. Posts appear here as your creators&apos;
-                  content syncs.
-                </p>
-              </>
-            )}
+            <RippleLoader variant="inline" />
           </div>
+        ) : posts.length === 0 ? (
+          /* The shared `ChartEmpty` strip, NOT a centred poster — and it must
+             be the WHOLE body so `ChartCard` sees it as its only child and
+             collapses the shell (see `collapsed` in chart-kit). The
+             Top-Videos card beside this one already did; this one kept a
+             ~290px poster, so on a creator with nothing published the grid
+             row stayed tall and the collapse bought nothing.
+             Copy is scope-neutral on purpose: the old sentence said "as your
+             creators' content syncs", which is false on the CREATOR
+             dashboard, where these are the viewer's own posts. */
+          <ChartEmpty
+            icon={History}
+            message="No posts yet"
+            hint="Posts appear here as published content syncs."
+          />
         ) : (
           <>
             <ul className="space-y-1">
@@ -483,7 +489,7 @@ function LatestPostRow({
       {/* Metrics — views dominant, likes quiet beneath. */}
       <div className="shrink-0 text-right">
         <p className="text-sm font-bold leading-tight tabular-nums text-themed">
-          {fmtCompact(post.views)}
+          {formatViewCount(post.views)}
         </p>
         <p className="text-[10px] leading-tight text-themed-dim">views</p>
         <p className="mt-0.5 text-[11px] tabular-nums text-themed-muted">

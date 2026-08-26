@@ -23,7 +23,13 @@ export type ProviderName =
   | "POST_FOR_ME"
   | "OUTSTAND";
 
-const PROVIDER_NAMES: readonly ProviderName[] = [
+/**
+ * Exported so the support-matrix guard
+ * (lib/accounts/__tests__/no-unusable-live-accounts-guard.test.ts) can sweep
+ * EVERY provider rather than a hand-copied list that silently goes stale the
+ * next time one is added.
+ */
+export const PROVIDER_NAMES: readonly ProviderName[] = [
   "META_DIRECT",
   "TIKTOK_DIRECT",
   "YOUTUBE_DIRECT",
@@ -42,6 +48,32 @@ export function isProviderName(value: unknown): value is ProviderName {
     typeof value === "string" &&
     (PROVIDER_NAMES as readonly string[]).includes(value)
   );
+}
+
+/**
+ * Providers we have STOPPED publishing through. The name stays in
+ * {@link ProviderName} because stored `ConnectedAccount.provider` rows still
+ * carry it and every read of that column has to stay valid — retiring a
+ * provider is not the same as forgetting it ever existed.
+ *
+ * OUTSTAND (2026-08-24): the owner cancelled the subscription. The API answers
+ * HTTP 402 `subscription_inactive` on every route, so every stored row against
+ * it is dead regardless of what its timestamps say.
+ *
+ * Two things consult this, and both must:
+ *   - `lib/accounts/token-expired.ts` — a retired row reads as expired, so the
+ *     creator is told to reconnect instead of discovering it at publish time.
+ *   - `lib/accounts/retire-superseded.ts` — a retired row can never be the
+ *     SURVIVOR of a cross-provider duplicate. Without that clause the
+ *     "newest row wins" rule keeps the dead row and retires the working one.
+ *
+ * Remove a name from here only when the provider comes back, never to quieten
+ * a banner.
+ */
+const RETIRED_PROVIDERS: readonly string[] = ["OUTSTAND"];
+
+export function isRetiredProvider(provider: string): boolean {
+  return RETIRED_PROVIDERS.includes(provider);
 }
 
 /** YouTube privacy values — match the YouTube Data API `privacyStatus` enum
@@ -127,7 +159,6 @@ export interface SyncResult {
  *   - lib/providers/meta-direct.ts        — direct IG Graph API
  *   - lib/providers/tiktok-direct.ts      — direct TikTok Content Posting API
  *   - lib/providers/post-for-me.ts        — Post for Me (postforme.dev)
- *   - lib/providers/outstand.ts           — Outstand (api.outstand.so)
  */
 export interface PostingProvider {
   readonly name: ProviderName;

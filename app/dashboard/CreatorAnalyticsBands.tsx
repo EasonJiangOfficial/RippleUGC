@@ -15,14 +15,9 @@
  *     "totals so far" cards of comparable height — Engagement even shows an
  *     Earnings tile itself, so pairing the number with its own trend line is
  *     the natural read).
- *   - `CreatorAnalyticsBands` — "Views by platform" + "Videos by platform" +
- *     "View distribution": three cards that all use the SAME shared
- *     `ChartCard` at the SAME fixed height (280), rendered as `lg:grid-cols-3`
- *     — the identical pattern the brand/community trio already proves
- *     gap-free (same component, same height, same grid). Homogeneous height
- *     within a row is what actually closes the gap; hunting for a
- *     "cleverly-matched" partner for a card of very different natural height
- *     is what kept reopening it.
+ *   - `CreatorAnalyticsBands` — "Views by platform" + "Videos by platform"
+ *     (each Chart | Calendar) + "View distribution": three cards, one row
+ *     on desktop (`lg:grid-cols-3`). Calendar lives ON each platform card.
  *
  * Both call the SAME endpoint (GET /api/dashboard/analytics-bands) through
  * the shared `useAnalyticsBandsData` hook below — each mount gets its OWN
@@ -73,6 +68,7 @@ import {
   RefreshCw,
   PieChart as PieIcon,
   BarChart3,
+  CalendarDays,
   Clapperboard,
 } from "lucide-react";
 import {
@@ -83,18 +79,21 @@ import {
 import {
   ChartCard,
   ChartEmpty,
-  Donut,
   PLATFORM_LABELS,
   PLATFORM_ORDER,
   axisTick,
   chartTooltipStyle,
   chartTooltipItemStyle,
   chartTooltipLabelStyle,
-  fmtCompact,
   seqColor,
   GRID_STROKE,
 } from "@/app/community/dashboard/charts/chart-kit";
 import type { DonutSlice } from "@/app/community/dashboard/charts/chart-kit";
+import { PlatformDonutCalendarCard } from "@/components/dashboard/PlatformMixDonutCard";
+import {
+  postsSeriesFromCadence,
+  viewsSeriesFromBands,
+} from "@/lib/analytics/month-day-grid";
 import type { ContentData, TrendsData } from "@/lib/community/dashboard-types";
 // Renamed on import: `lib/dashboard/range.ts` exports its OWN `DashboardWindow`
 // ({from, to} ISO bounds) — an unrelated shape from `dashboard-types.ts`'s
@@ -253,6 +252,12 @@ export function EarningsOverTimeCard({
    *  the page from the SAME range key `range` resolves from. Defaults to the
    *  all-time label — matching the default `range` of null. */
   earningsSpan = "all-time range",
+  /** The selected range has no lower bound (`rangeIsAllTime(rangeKey)`).
+   *  Suppresses the empty states' "pick a longer range" advice, which is
+   *  false when the range is already as wide as it goes. NOT derivable from
+   *  `range === null` here: null also means a custom pick still missing a
+   *  bound. */
+  allTime = true,
 }: {
   delay?: number;
   /** The page-level range window (`app/dashboard/page.tsx`'s `win`,
@@ -262,6 +267,7 @@ export function EarningsOverTimeCard({
    *  skips the refetch and keeps the current data on screen. */
   rangePending?: boolean;
   earningsSpan?: string;
+  allTime?: boolean;
 }) {
   const { data, error, retry, isRefetching } = useAnalyticsBandsData(
     range,
@@ -292,7 +298,7 @@ export function EarningsOverTimeCard({
       <EarningsCard
         earnings={data.trends.earnings}
         span={earningsSpan}
-        empty={trendsEmptyInput(data.trends, earningsSpan)}
+        empty={trendsEmptyInput(data.trends, earningsSpan, allTime)}
         delay={delay}
       />
     </div>
@@ -301,9 +307,9 @@ export function EarningsOverTimeCard({
 
 /**
  * "Views by platform" + "Videos by platform" + "View distribution" — three
- * equal-width, equal-HEIGHT cards (all the shared `ChartCard` at height=280),
- * one row on desktop (matches the brand/community trio's own proven-gap-free
- * `lg:grid-cols-3`).
+ * equal-width cards, one row on desktop (`lg:grid-cols-3`). Each platform
+ * card has Chart | Calendar for THAT metric (views/day, posts/day). There
+ * is no standalone Posts-by-day / Views-by-day block.
  *
  * NO Posting-cadence card here (owner correction, 2026-07-23: "posting
  * cadence and posting consistency are basically the same thing. Get rid of
@@ -317,6 +323,9 @@ export function CreatorAnalyticsBands({
   range = null,
   rangePending = false,
   span = "selected dates",
+  /** See `EarningsOverTimeCard`'s `allTime`. Defaults false: "selected dates"
+   *  is a bounded-sounding default, so the wider-range advice still applies. */
+  allTime = false,
 }: {
   /** The page-level range window (`app/dashboard/page.tsx`'s `win`,
    *  forwarded verbatim), or null for "All time" (`window=all`). */
@@ -327,6 +336,7 @@ export function CreatorAnalyticsBands({
   /** Human span for the empty states (e.g. "last 30 days") — the page's
    *  `earningsSpanLabel(rangeKey)`, the SAME text the earnings card shows. */
   span?: string;
+  allTime?: boolean;
 }) {
   const { data, error, retry, isRefetching } = useAnalyticsBandsData(
     range,
@@ -358,7 +368,7 @@ export function CreatorAnalyticsBands({
   // The same all-time + in-range facts the earnings card uses, so these three
   // cards say WHICH dates they cover and whether anything exists outside them
   // instead of a bare "yet".
-  const emptyInput = trendsEmptyInput(data.trends, span);
+  const emptyInput = trendsEmptyInput(data.trends, span, allTime);
   const totalPlatformViews = content.platformViews.reduce(
     (s, p) => s + p.views,
     0,
@@ -393,6 +403,12 @@ export function CreatorAnalyticsBands({
     }));
   const histData = content.viewDistribution.map((b, i) => ({ ...b, i }));
   const histEmpty = content.viewDistribution.every((b) => b.count === 0);
+  const viewsSeries = viewsSeriesFromBands(
+    data.trends.cadence,
+    data.trends.viewsByPlatform,
+  );
+  const postsSeries = postsSeriesFromCadence(data.trends.cadence);
+  const calendarHasData = data.trends.cadence.some((d) => d.posts > 0);
   // Subtle dim while a range switch refetches — mirrors the page's own
   // stat-strip `isRangeLoading` opacity treatment (the skeleton above only
   // covers the FIRST load).
@@ -405,52 +421,50 @@ export function CreatorAnalyticsBands({
       <SectionHeading eyebrow="Content" title="Platform mix" />
 
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
-        <ChartCard
-          title="Views by platform"
-          subtitle="Share of total views"
-          icon={PieIcon}
-          accent="var(--chart-views)"
-          height={280}
-          delay={0.05}
-          className={refetchClassName}
-        >
-          {viewSlices.length === 0 ? (
+        <PlatformDonutCalendarCard
+          metric="views"
+          slices={viewSlices}
+          total={totalPlatformViews}
+          chartEmpty={
             <ChartEmpty
               icon={PieIcon}
               {...chartEmptyCopy("views", emptyInput)}
             />
-          ) : (
-            <Donut
-              slices={viewSlices}
-              centerValue={fmtCompact(totalPlatformViews)}
-              centerLabel="total views"
+          }
+          calendarEmpty={
+            <ChartEmpty
+              icon={CalendarDays}
+              {...chartEmptyCopy("views", emptyInput)}
             />
-          )}
-        </ChartCard>
-
-        <ChartCard
-          title="Videos by platform"
-          subtitle="Posts published per platform"
-          icon={Clapperboard}
-          accent="var(--chart-videos)"
-          height={280}
-          delay={0.1}
+          }
+          calendarSeries={viewsSeries}
+          calendarHasData={calendarHasData}
+          span={span}
+          delay={0.05}
           className={refetchClassName}
-        >
-          {videoSlices.length === 0 ? (
+        />
+        <PlatformDonutCalendarCard
+          metric="videos"
+          slices={videoSlices}
+          total={content.totalVideosDeduped ?? 0}
+          chartEmpty={
             <ChartEmpty
               icon={Clapperboard}
               {...chartEmptyCopy("posts", emptyInput)}
             />
-          ) : (
-            <Donut
-              slices={videoSlices}
-              centerValue={fmtCompact(content.totalVideosDeduped ?? 0)}
-              centerLabel="total videos"
-              valueFormatter={(n) => String(Math.round(n))}
+          }
+          calendarEmpty={
+            <ChartEmpty
+              icon={CalendarDays}
+              {...chartEmptyCopy("posts", emptyInput)}
             />
-          )}
-        </ChartCard>
+          }
+          calendarSeries={postsSeries}
+          calendarHasData={calendarHasData}
+          span={span}
+          delay={0.1}
+          className={refetchClassName}
+        />
 
         <ChartCard
           title="View distribution"
@@ -465,15 +479,15 @@ export function CreatorAnalyticsBands({
             <ChartEmpty
               icon={BarChart3}
               message="Nothing to group yet"
-              // Two different facts, and the span explains only ONE of them.
+              // Three facts, and a span explains only one of them.
               // `lastPostedAt === null` means nothing has ever been published,
               // so no date range would fill this card and naming one is a
-              // false lead. It also read wrong out loud: with All time
-              // selected, `earningsSpanLabel("all")` is "all-time range", so
-              // the old single sentence told a creator with no posts at all to
-              // widen a range that is already as wide as it goes.
+              // false lead. `allTime` means the range is already as wide as it
+              // goes, so "at least one post in the all-time range" told a
+              // creator to widen what cannot widen. Only a bounded range with
+              // posts outside it gets the dates said out loud.
               hint={
-                emptyInput.lastPostedAt === null
+                emptyInput.lastPostedAt === null || allTime
                   ? "This sorts your posts into view-count buckets. It needs at least one published post."
                   : `This sorts your posts into view-count buckets. It needs at least one post in the ${span}.`
               }

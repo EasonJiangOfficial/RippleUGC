@@ -419,6 +419,10 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/editor/posts/[id]/deliveries/route.ts": "exempt: editor role surface (middleware-confined; not view-as lane)", // GET does not call resolveActingUserId -> fences on requireEditor().creatorUserIds; the editor's OWN outbound files (PostEditDelivery), no connected-account or platform-post data
   "app/api/editor/posts/[id]/edit-assets/route.ts": "exempt: editor role surface (middleware-confined; not view-as lane)", // GET does not call resolveActingUserId -> fences on requireEditor().creatorUserIds; carries no connected-account or platform-post data at all
   "app/api/editor/videos/[id]/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/editor/videos/multipart/abort/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/editor/videos/multipart/complete/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/editor/videos/multipart/create/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/editor/videos/presign/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/editor/videos/route.ts": "exempt: editor role surface (middleware-confined; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/feedback/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/finances/post-payment/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
@@ -460,8 +464,6 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/oauth/instagram/callback/route.ts": "exempt: OAuth flow (no acting-user widening)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/oauth/instagram/debug/route.ts": "exempt: OAuth flow (no acting-user widening)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/oauth/instagram/route.ts": "exempt: OAuth flow (no acting-user widening)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
-  "app/api/oauth/outstand/callback/route.ts": "exempt: OAuth flow (no acting-user widening)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
-  "app/api/oauth/outstand/start/route.ts": "exempt: OAuth flow (no acting-user widening)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/oauth/post-for-me/callback/route.ts": "exempt: OAuth flow (no acting-user widening)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/oauth/slack/callback/route.ts": "exempt: OAuth flow (no acting-user widening)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/oauth/slack/route.ts": "exempt: OAuth flow (no acting-user widening)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
@@ -563,7 +565,6 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/stripe/portal/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/stripe/warmup-checkout/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/stripe/webhook/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
-  "app/api/targets/[id]/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/team-invite/[token]/accept/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/team-invite/[token]/route.ts": "exempt: public capability-token (no session acting-user)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/telemetry/oauth/route.ts": "mutation-only (middleware-blocked)", // POST-only 204 OAuth-failure beacon sink; no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
@@ -616,7 +617,6 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/webhooks/discord/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/webhooks/paypal/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/webhooks/paypal-platform/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
-  "app/api/webhooks/outstand/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/webhooks/post-for-me/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/webhooks/sapient/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/webhooks/slack/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie

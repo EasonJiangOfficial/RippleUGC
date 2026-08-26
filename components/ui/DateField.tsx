@@ -13,7 +13,7 @@
  * there is no UTC off-by-one: the day the user clicks is the day stored.
  */
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
-import { toDateTimeValue, fromDateTimeValue } from "@/lib/date-only";
+import { toDateTimeValue, toDateInputValue } from "@/lib/date-only";
 
 // Re-export so callers get the field + the "today" helper from one import.
 export { todayLocalISODate } from "@/lib/date-only";
@@ -52,7 +52,7 @@ export function DateField({
   return (
     <DateTimePicker
       value={toDateTimeValue(value)}
-      onChange={(v) => onChange(fromDateTimeValue(v))}
+      onChange={(v) => onChange(toDateInputValue(v))}
       dateOnly
       allowPast={allowPast}
       min={toDateTimeValue(min ?? "") || undefined}

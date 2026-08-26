@@ -114,6 +114,7 @@ function makePlatformPost(opts: {
   viewCount?: number;
   mediaType?: string;
   platformPostId?: string;
+  caption?: string;
   postedAt?: Date;
   unifiedVideoId?: string;
   paymentPerVideoSnapshot?: number | null;
@@ -138,7 +139,7 @@ function makePlatformPost(opts: {
     id: opts.id ?? "pp-1",
     platform: "INSTAGRAM",
     platformPostId: opts.platformPostId ?? "ig-001",
-    caption: "test caption",
+    caption: opts.caption ?? "test caption",
     mediaUrl: null,
     viewCount: opts.viewCount ?? 1000,
     likeCount: 50,
@@ -672,6 +673,31 @@ describe("GET /api/finances", () => {
 
     expect(body.summary.totalEarned).toBe(0);
     expect(body.earnings).toHaveLength(0); // nothing payable to show
+  });
+
+  it("still returns unpaid synced posts as contentRows for calendar counts", async () => {
+    authedSession();
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      makeCampaign({ paymentPerVideo: null }),
+    ]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost({
+        paymentPerVideoSnapshot: null,
+        viewBonusesSnapshot: [],
+        viewCount: 12_400,
+        postedAt: new Date("2026-08-24T09:00:00Z"),
+        caption: "organic hook",
+      }),
+    ]);
+
+    const res = await GET(getRequest());
+    const body = await res.json();
+    expect(body.earnings).toHaveLength(0);
+    expect(body.summary.totalEarned).toBe(0);
+    expect(body.contentRows).toHaveLength(1);
+    expect(body.contentRows[0].totalViews).toBe(12_400);
+    expect(body.contentRows[0].description).toBe("organic hook");
+    expect(body.contentRows[0].postedAt).toBe("2026-08-24T09:00:00.000Z");
   });
 
   it("tiers-only CPM snapshot (null flat rate) still pays through the tier schedule", async () => {

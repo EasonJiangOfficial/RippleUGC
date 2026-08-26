@@ -1,186 +1,127 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect } from '@playwright/test';
 import { login, TEST_USER_EMAIL, TEST_USER_PASSWORD, navigateTo } from './helpers';
-
-// ─── Helper: create a campaign via the UI and return its URL ────────────────
-
-async function createCampaignAndNavigate(page: Page): Promise<string> {
-  await navigateTo(page, '/campaigns');
-
-  const campaignName = `E2E Settings ${Date.now()}`;
-
-  // Open the create modal
-  await page.getByRole('button', { name: /New UGC Deal/ }).click();
-  await expect(page.getByText('New UGC Deal').last()).toBeVisible({ timeout: 5_000 });
-
-  await page.getByPlaceholder('Campaign name').fill(campaignName);
-
-  // Wait for the API response after clicking Create
-  const [response] = await Promise.all([
-    page.waitForResponse(
-      (r) => r.url().includes('/api/campaigns') && r.request().method() === 'POST',
-      { timeout: 15_000 },
-    ),
-    page.getByRole('button', { name: 'Create' }).click(),
-  ]);
-
-  // Wait for the campaign card to appear in the list
-  await expect(page.getByText(campaignName)).toBeVisible({ timeout: 15_000 });
-
-  // Click the campaign card to navigate to its detail page
-  await page.getByText(campaignName).click();
-
-  // Wait for the campaign detail page to load
-  await page.waitForURL('**/campaigns/**', { timeout: 15_000 });
-  await page.waitForLoadState('networkidle');
-
-  return page.url();
-}
+import {
+  createFixtureCampaign,
+  deleteFixtureCampaigns,
+} from './helpers/campaign-fixture';
 
 // ─── Tests ──────────────────────────────────────────────────────────────────
 
-test.describe('Campaign Settings — Daily Video Target', () => {
-  let campaignUrl: string;
+// ⚠️ THREE THINGS HERE HAD ROTTED, AND EACH HID THE NEXT.
+//
+// 1. The card is titled "Posting Target". It was "Daily Video Target" when
+//    these specs were written (`app/campaigns/[id]/page.tsx` — formerly
+//    "Budget & Target", #958), so the very first assertion never matched and
+//    nothing below it ever ran.
+// 2. Behind that, the range is 1–30, not 1–10. `input[type="number"][min="1"]
+//    [max="10"]` therefore resolved to nothing even once the card was found.
+// 3. And the Edit button was reached by counting every "Edit" on the page and
+//    taking `nth(1)`. The page has three; which one is second is an accident
+//    of layout.
+//
+// All three are the copy-keyed-selector failure documented above `login()`.
+// The card exposes `data-testid="budget-target-card"` and the input
+// `id="daily-target-input"` — those are what it IS, so this file uses them
+// and stops guessing.
+test.describe('Campaign Settings — Posting Target', () => {
+  let campaignId: string;
+
+  // The campaign is seeded, not clicked into existence. The old helper drove
+  // the "New UGC Deal" modal's name field, which no longer exists — creating
+  // your own now routes to the /campaigns/new wizard — and it minted one deal
+  // per test against a plan cap of 3 with no cleanup. See the fixture header.
+  test.beforeAll(async () => {
+    campaignId = await createFixtureCampaign();
+  });
+  test.afterAll(deleteFixtureCampaigns);
 
   test.beforeEach(async ({ page }) => {
     await login(page, TEST_USER_EMAIL, TEST_USER_PASSWORD);
     await page.waitForURL('**/dashboard', { timeout: 15_000 });
 
-    // Create a fresh campaign and navigate to it
-    campaignUrl = await createCampaignAndNavigate(page);
+    await navigateTo(page, `/campaigns/${campaignId}`);
   });
 
-  test('Daily Video Target section is visible', async ({ page }) => {
-    await expect(page.getByText('Daily Video Target')).toBeVisible({
-      timeout: 10_000,
-    });
+  /** The Posting Target card, and the controls inside it. */
+  const card = (page: import('@playwright/test').Page) =>
+    page.getByTestId('budget-target-card');
+  const targetInput = (page: import('@playwright/test').Page) =>
+    page.locator('#daily-target-input');
+
+  test('Posting Target section is visible', async ({ page }) => {
+    await expect(card(page)).toBeVisible({ timeout: 10_000 });
 
     // The current value text ("1 video per day") should also be present
-    await expect(page.getByText(/video.* per day/)).toBeVisible();
+    await expect(card(page).getByText(/video.* per day/)).toBeVisible();
   });
 
   test('clicking Edit shows the number input', async ({ page }) => {
-    await expect(page.getByText('Daily Video Target')).toBeVisible({
-      timeout: 10_000,
-    });
+    await expect(card(page)).toBeVisible({ timeout: 10_000 });
 
-    // Click the pencil / Edit button next to Daily Video Target
-    // The button has text "Edit" and is inside the Daily Video Target card
-    const dailyTargetCard = page
-      .locator('text=Daily Video Target')
-      .locator('../..')
-      .locator('..');
+    await card(page).getByRole('button', { name: 'Edit' }).click();
 
-    const editButton = page
-      .locator('text=Daily Video Target')
-      .locator('../../../../..')
-      .getByRole('button', { name: 'Edit' })
-      .first();
-
-    // Try a broader selector — the Edit button for Daily Video Target is
-    // the second Edit button on the page (first is for Default Hashtags)
-    const allEditButtons = page.getByRole('button', { name: 'Edit' });
-    const count = await allEditButtons.count();
-
-    // Prefer the second "Edit" button (Daily Video Target), fall back to first
-    const targetEditBtn = count >= 2 ? allEditButtons.nth(1) : allEditButtons.first();
-    await targetEditBtn.click();
-
-    // The number input (min=1, max=10) should now be visible
-    const numInput = page.locator('input[type="number"][min="1"][max="10"]');
-    await expect(numInput).toBeVisible({ timeout: 5_000 });
+    await expect(targetInput(page)).toBeVisible({ timeout: 5_000 });
   });
 
-  test('can change daily video target value with the number input', async ({ page }) => {
-    await expect(page.getByText('Daily Video Target')).toBeVisible({
-      timeout: 10_000,
-    });
+  test('can change the posting target with the number input', async ({ page }) => {
+    await expect(card(page)).toBeVisible({ timeout: 10_000 });
+    await card(page).getByRole('button', { name: 'Edit' }).click();
 
-    const allEditButtons = page.getByRole('button', { name: 'Edit' });
-    const count = await allEditButtons.count();
-    const targetEditBtn = count >= 2 ? allEditButtons.nth(1) : allEditButtons.first();
-    await targetEditBtn.click();
-
-    const numInput = page.locator('input[type="number"][min="1"][max="10"]');
+    const numInput = targetInput(page);
     await expect(numInput).toBeVisible({ timeout: 5_000 });
 
-    // Change value to 3
     await numInput.fill('3');
     await expect(numInput).toHaveValue('3');
   });
 
-  test('saving the daily video target persists the updated value', async ({ page }) => {
-    await expect(page.getByText('Daily Video Target')).toBeVisible({
-      timeout: 10_000,
-    });
+  test('saving the posting target persists the updated value', async ({ page }) => {
+    await expect(card(page)).toBeVisible({ timeout: 10_000 });
+    await card(page).getByRole('button', { name: 'Edit' }).click();
 
-    const allEditButtons = page.getByRole('button', { name: 'Edit' });
-    const count = await allEditButtons.count();
-    const targetEditBtn = count >= 2 ? allEditButtons.nth(1) : allEditButtons.first();
-    await targetEditBtn.click();
-
-    const numInput = page.locator('input[type="number"][min="1"][max="10"]');
+    const numInput = targetInput(page);
     await expect(numInput).toBeVisible({ timeout: 5_000 });
-
-    // Set value to 5
     await numInput.fill('5');
 
-    // Click Save
-    const saveButton = page.getByRole('button', { name: 'Save' }).last();
-    await saveButton.click();
+    await card(page).getByRole('button', { name: 'Save' }).click();
 
-    // After save, the edit form should close and the display value should update
+    // After save, the edit form closes and the display value updates.
     await expect(numInput).not.toBeVisible({ timeout: 5_000 });
-    await expect(page.getByText('5 videos per day')).toBeVisible({
+    await expect(card(page).getByText('5 videos per day')).toBeVisible({
       timeout: 10_000,
     });
   });
 
-  test('cancel discards changes to daily video target', async ({ page }) => {
-    await expect(page.getByText('Daily Video Target')).toBeVisible({
-      timeout: 10_000,
-    });
+  test('cancel discards changes to the posting target', async ({ page }) => {
+    await expect(card(page)).toBeVisible({ timeout: 10_000 });
 
-    // Note the current displayed value
-    const displayText = page.getByText(/video.* per day/).first();
-    const initialText = await displayText.textContent();
+    const displayed = card(page).getByText(/video.* per day/).first();
+    const initialText = (await displayed.textContent())?.trim();
 
-    const allEditButtons = page.getByRole('button', { name: 'Edit' });
-    const count = await allEditButtons.count();
-    const targetEditBtn = count >= 2 ? allEditButtons.nth(1) : allEditButtons.first();
-    await targetEditBtn.click();
-
-    const numInput = page.locator('input[type="number"][min="1"][max="10"]');
+    await card(page).getByRole('button', { name: 'Edit' }).click();
+    const numInput = targetInput(page);
+    await expect(numInput).toBeVisible({ timeout: 5_000 });
     await numInput.fill('9');
 
-    // Click Cancel
-    await page.getByRole('button', { name: 'Cancel' }).last().click();
+    await card(page).getByRole('button', { name: 'Cancel' }).click();
 
-    // Input should be gone
     await expect(numInput).not.toBeVisible({ timeout: 5_000 });
-
-    // Original value should be restored in the display
     if (initialText) {
-      await expect(page.getByText(initialText.trim())).toBeVisible({
+      await expect(card(page).getByText(initialText)).toBeVisible({
         timeout: 5_000,
       });
     }
   });
 
-  test('daily video target input enforces 1–10 range', async ({ page }) => {
-    await expect(page.getByText('Daily Video Target')).toBeVisible({
-      timeout: 10_000,
-    });
+  test('posting target input enforces the 1–30 range', async ({ page }) => {
+    await expect(card(page)).toBeVisible({ timeout: 10_000 });
+    await card(page).getByRole('button', { name: 'Edit' }).click();
 
-    const allEditButtons = page.getByRole('button', { name: 'Edit' });
-    const count = await allEditButtons.count();
-    const targetEditBtn = count >= 2 ? allEditButtons.nth(1) : allEditButtons.first();
-    await targetEditBtn.click();
-
-    const numInput = page.locator('input[type="number"][min="1"][max="10"]');
+    const numInput = targetInput(page);
     await expect(numInput).toBeVisible({ timeout: 5_000 });
 
-    // Verify HTML min/max attributes
+    // 1–30, not 1–10: the cap was widened in the app and this assertion was
+    // never updated, which is what made the input locator match nothing.
     await expect(numInput).toHaveAttribute('min', '1');
-    await expect(numInput).toHaveAttribute('max', '10');
+    await expect(numInput).toHaveAttribute('max', '30');
   });
 });

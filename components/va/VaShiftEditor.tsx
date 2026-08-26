@@ -12,6 +12,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { Clock, ChevronDown, ChevronUp } from "lucide-react";
+import { TimeField } from "@/components/ui/TimeField";
 
 interface WorkingHours {
   start: string;
@@ -242,11 +243,12 @@ export function VaShiftEditor({
                   <span className="text-[10px] font-medium uppercase tracking-wide text-[var(--glass-text-muted)]">
                     Shift start
                   </span>
-                  <input
-                    type="time"
+                  <TimeField
                     value={start}
                     disabled={useDefault}
-                    onChange={(e) => setStart(e.target.value)}
+                    onChange={setStart}
+                    ariaLabel="Shift start"
+                    size="sm"
                     className={`${inputCls} disabled:opacity-50`}
                   />
                 </label>
@@ -254,11 +256,12 @@ export function VaShiftEditor({
                   <span className="text-[10px] font-medium uppercase tracking-wide text-[var(--glass-text-muted)]">
                     Shift end
                   </span>
-                  <input
-                    type="time"
+                  <TimeField
                     value={end}
                     disabled={useDefault}
-                    onChange={(e) => setEnd(e.target.value)}
+                    onChange={setEnd}
+                    ariaLabel="Shift end"
+                    size="sm"
                     className={`${inputCls} disabled:opacity-50`}
                   />
                 </label>

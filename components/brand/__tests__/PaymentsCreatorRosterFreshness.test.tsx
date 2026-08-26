@@ -298,6 +298,42 @@ describe("PaymentsCreatorRoster — refresh-views loop", () => {
     expect(outcome).toHaveTextContent(/refreshed 3 accounts/i);
   });
 
+  /**
+   * ⚠️ REGRESSION GUARD (#1519 → ticket 384bf947). One chip can stand for
+   * several live rows collapsed to a single handle. Refreshing only the
+   * visible survivor left the hidden row's counted views permanently
+   * unrefreshable from this screen.
+   */
+  it("POSTs every id behind a COLLAPSED chip, not just the visible one", async () => {
+    const { calls } = installFetch(() => ({
+      cycle: { id: "cycle-open" },
+      mode: "live",
+      creators: [
+        rc({
+          accounts: [
+            {
+              id: "pfm",
+              platform: "INSTAGRAM",
+              username: "alice_ig",
+              refreshIds: ["pfm", "outstand"],
+            },
+          ],
+          viewsSyncedAt: agoIso(10 * HOUR),
+        }),
+      ],
+    }));
+    render(<PaymentsCreatorRoster cycle={CYCLE} />);
+    await screen.findByTestId("views-freshness");
+    fireEvent.click(refreshBtn());
+
+    await waitFor(() => expect(refreshPosts(calls)).toHaveLength(2));
+    expect(
+      refreshPosts(calls)
+        .map((c) => c.body?.accountId)
+        .sort(),
+    ).toEqual(["outstand", "pfm"]);
+  });
+
   it("a thrown/blocked account does NOT abort the loop — every account is still attempted", async () => {
     const { calls } = installFetch(
       () => ({

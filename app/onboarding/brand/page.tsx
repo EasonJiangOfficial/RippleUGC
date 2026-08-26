@@ -2649,7 +2649,7 @@ export default function BrandOnboardingPage() {
         </div>
 
         {/* Bottom nav — manual prev/next in case user wants to skip driver popover */}
-        <div className="sticky bottom-0 z-[40] flex items-center justify-between gap-3 px-4 sm:px-6 py-3 border-t border-themed bg-[color-mix(in_srgb,var(--surface)_80%,transparent)] backdrop-blur-md">
+        <div className="sticky bottom-0 z-[40] flex items-center justify-between gap-3 px-4 sm:px-6 py-3 border-t border-themed bg-[var(--surface)]">
           <Button
             variant="ghost"
             size="sm"

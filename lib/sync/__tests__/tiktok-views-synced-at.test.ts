@@ -7,7 +7,13 @@ import axios from "axios";
 
 vi.mock("axios");
 vi.mock("@/lib/prisma", () => ({
-  prisma: { platformPost: { upsert: vi.fn() } },
+  prisma: {
+    // getSiteSettings' only query. The sync reads the SITE view-freeze window
+    // when its caller supplies none, instead of silently falling through to
+    // the hardcoded 14-day default (ticket dab2c1e3).
+    siteSettings: {
+      findUnique: async () => ({ id: "default", viewFreezeDays: 14 }),
+    }, platformPost: { upsert: vi.fn() } },
 }));
 vi.mock("@/lib/sync/campaign-pay-snapshot", () => ({
   loadCampaignPaySnapshot: vi.fn(async () => ({})),

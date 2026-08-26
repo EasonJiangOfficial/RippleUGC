@@ -172,11 +172,10 @@ export async function GET(
       },
       select: { amount: true, createdAt: true, sentAt: true, confirmedAt: true },
     }),
-    // PUBLIC marketplace profile link for the header's "View profile ↗"
+    // PUBLIC marketplace portfolio link for the header's "View portfolio ↗"
     // button — the same batch helper the brand ROSTER (GET /api/brand/creators)
     // and the community creator-detail route already use. Resolves to null
-    // unless the creator has a LISTED, non-deleted portfolio, so the button
-    // simply doesn't render for unlisted creators.
+    // unless the creator is a non-hidden CREATOR with a marketplaceSlug.
     getPublicProfileUrls([creatorId]),
   ]);
 

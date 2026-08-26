@@ -160,8 +160,11 @@ describe("direct TikTok — a 24h grace window, one refresh cycle", () => {
  * read `provider === "POST_FOR_ME"` an Outstand row fell through to the
  * expiry branch, found nothing, and reported HEALTHY — green badge, still
  * selectable in the composer, failing only at publish time. Nine live accounts
- * were in that state. lib/providers/outstand-reconcile.ts genuinely stamps
- * `needsReauthAt` from the `account.token_expired` webhook; nothing read it.
+ * were in that state. The Outstand reconciler genuinely stamped
+ * `needsReauthAt` from the `account.token_expired` webhook and nothing read
+ * it. That whole provider — client, OAuth routes, webhook, cron — was deleted
+ * in PR #1509; only its ConnectedAccount rows survive, and this file locks
+ * down the rule that keeps them reading as dead.
  */
 describe("OUTSTAND — retired, so every row is dead", () => {
   const outstand = (overrides: Partial<Account> = {}) =>
@@ -227,5 +230,95 @@ describe("OUTSTAND — retired, so every row is dead", () => {
         account({ provider: "POST_FOR_ME", tokenExpiresAt: subHours(NOW, 500) }),
       ),
     ).toBe(false);
+  });
+});
+
+/**
+ * PROVIDER_PLATFORM_MISMATCH — an account that can NEVER work must SAY so.
+ *
+ * lib/providers/platform-support.ts declares META_DIRECT: ["INSTAGRAM"], and
+ * ConnectedAccount.provider defaults to META_DIRECT in the schema, so a create
+ * that omitted `provider` stamped FACEBOOK and TIKTOK rows as META_DIRECT.
+ * Production carried exactly two such rows (one FACEBOOK, one TIKTOK). Every
+ * publish and every sync against them threw PROVIDER_PLATFORM_MISMATCH, and
+ * because their `tokenExpiresAt` was fine the card painted HEALTHY and stayed
+ * selectable in the composer — the failure was permanent AND silent.
+ *
+ * The credential's freshness is irrelevant here: only a reconnect to a
+ * provider that serves the platform can fix it, so the card has to be loud.
+ */
+describe("support-matrix mismatch — permanently unusable, so never healthy", () => {
+  it("reports a META_DIRECT/FACEBOOK row dead — META_DIRECT serves INSTAGRAM only", () => {
+    expect(
+      isAccountTokenExpired(
+        account({ provider: "META_DIRECT", platform: "FACEBOOK" }),
+      ),
+    ).toBe(true);
+  });
+
+  it("reports a META_DIRECT/TIKTOK row dead", () => {
+    expect(
+      isAccountTokenExpired(
+        account({ provider: "META_DIRECT", platform: "TIKTOK" }),
+      ),
+    ).toBe(true);
+  });
+
+  it("stays dead with a perfectly FRESH token — freshness cannot fix the pair", () => {
+    expect(
+      isAccountTokenExpired(
+        account({
+          provider: "META_DIRECT",
+          platform: "FACEBOOK",
+          tokenExpiresAt: addHours(NOW, 24 * 60),
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it("gets no TikTok grace window — the pair is illegal, not merely stale", () => {
+    expect(
+      isAccountTokenExpired(
+        account({
+          provider: "META_DIRECT",
+          platform: "TIKTOK",
+          tokenExpiresAt: addHours(NOW, 72),
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it("is case-insensitive about platform, like the TikTok grace branch", () => {
+    expect(
+      isAccountTokenExpired(
+        account({ provider: "META_DIRECT", platform: "facebook" }),
+      ),
+    ).toBe(true);
+  });
+
+  it("leaves every LEGAL pair exactly as it was", () => {
+    // The regression edge: this must not become "all direct providers are
+    // dead". META_DIRECT/INSTAGRAM is the pair the matrix allows.
+    expect(
+      isAccountTokenExpired(
+        account({ provider: "META_DIRECT", platform: "INSTAGRAM" }),
+      ),
+    ).toBe(false);
+    expect(
+      isAccountTokenExpired(
+        account({ provider: "TIKTOK_DIRECT", platform: "TIKTOK" }),
+      ),
+    ).toBe(false);
+    expect(
+      isAccountTokenExpired(
+        account({ provider: "YOUTUBE_DIRECT", platform: "YOUTUBE" }),
+      ),
+    ).toBe(false);
+    // POST_FOR_ME serves all four.
+    for (const platform of ["INSTAGRAM", "TIKTOK", "YOUTUBE", "FACEBOOK"]) {
+      expect(
+        isAccountTokenExpired(account({ provider: "POST_FOR_ME", platform })),
+      ).toBe(false);
+    }
   });
 });

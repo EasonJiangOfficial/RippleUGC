@@ -43,7 +43,9 @@
  *      possible there — a mismatch would prove nothing.
  *
  * This is NOT a literal platformUserId column comparison (the schema has
- * none) — it is a proxy that gives the same non-false-match guarantee.
+ * none) — it is a proxy, and a weaker one: a handle is re-assignable and the
+ * PublicCreator copy is a cached scrape value, so it can drift. Treat it as
+ * a strong signal, not a guarantee of identity.
  * Flagged for the orchestrator: adding a real `platformUserId`-shaped column
  * to PublicCreator would let TikTok match on identity alone (cold start,
  * zero prior scrapes), but requires a schema migration this PR intentionally
@@ -204,9 +206,16 @@ export async function findConnectedPfmAccount(
 // ─── Freshness guard ─────────────────────────────────────────────────────────
 
 /**
- * True when this account's PlatformPost data was synced within
- * PLATFORM_POST_STALE_MS. False (never usable) when there is no synced row
- * at all, or the freshest one has no viewsSyncedAt watermark.
+ * ACCOUNT-LEVEL, NOT ROW-LEVEL. True when the account's SINGLE freshest
+ * PlatformPost row was synced within PLATFORM_POST_STALE_MS. False (never
+ * usable) when the account has no PlatformPost row carrying a viewsSyncedAt
+ * watermark at all.
+ *
+ * This is NOT a per-row freshness promise and must not be read as one. One
+ * recently-stamped row makes the WHOLE account read fresh, so an account can
+ * pass this gate while most of its rows are stale or carry a real
+ * measurement with a null viewsSyncedAt. Anything that needs per-row
+ * freshness must check that row's own viewsSyncedAt.
  */
 export async function isPlatformPostSyncFresh(
   connectedAccountId: string,

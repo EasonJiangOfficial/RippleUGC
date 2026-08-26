@@ -31,6 +31,7 @@ import { encrypt } from "@/lib/encrypt";
 import { matchQueue, matchJobId } from "@/lib/queue";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { postForMeProvider } from "@/lib/providers/post-for-me";
+import { assignedProvider } from "@/lib/providers/platform-support";
 import { syncFollowerCount } from "@/lib/sync/follower-sync";
 import { retireSupersededAccounts } from "@/lib/accounts/retire-superseded";
 import {
@@ -646,6 +647,7 @@ export async function reconcilePfmAccounts(args: {
       existing?.username,
     );
     const storedDisplayName = resolvePfmStoredDisplayName(sa, platform);
+    const provider = assignedProvider("POST_FOR_ME", platform);
 
     const account = await prisma.connectedAccount.upsert({
       where: {
@@ -655,7 +657,7 @@ export async function reconcilePfmAccounts(args: {
         userId,
         platform,
         platformUserId,
-        provider: "POST_FOR_ME",
+        provider,
         providerAccountId: sa.id,
         username: storedUsername,
         ...(storedDisplayName ? { displayName: storedDisplayName } : {}),
@@ -670,7 +672,7 @@ export async function reconcilePfmAccounts(args: {
         ...attachCampaignData,
       },
       update: {
-        provider: "POST_FOR_ME",
+        provider,
         providerAccountId: sa.id,
         username: storedUsername,
         ...(storedDisplayName ? { displayName: storedDisplayName } : {}),
@@ -724,8 +726,9 @@ export async function reconcilePfmAccounts(args: {
     });
 
     // RETIRE THE ROW THIS RECONNECT SUPERSEDED — the return leg of the
-    // provider move. `app/api/oauth/outstand/callback/route.ts` has always
-    // done this for POST_FOR_ME → OUTSTAND; the reverse direction did not, so
+    // provider move. The Outstand callback always did this for
+    // POST_FOR_ME → OUTSTAND (that route was deleted with the provider in
+    // PR #1509); the reverse direction did not, so
     // a creator who moved back to Post for Me kept a LIVE Outstand row for the
     // same handle. Outstand is a RETIRED_PROVIDER, so
     // `isAccountTokenExpired` calls every such row dead regardless of its

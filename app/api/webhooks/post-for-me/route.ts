@@ -237,9 +237,9 @@ async function handleAccountEvent(
 
   // RETIRE THE ROW THIS CONNECT SUPERSEDED — the missing third leg.
   //
-  // `app/api/oauth/outstand/callback/route.ts` and `lib/providers/pfm-reconcile.ts`
-  // both call this after their upsert; THIS route, which its own comment above
-  // calls "the PRIMARY connect path", did not. That gap is why 247 duplicate
+  // `lib/providers/pfm-reconcile.ts` calls this after its upsert (so did the
+  // Outstand callback, before PR #1509 deleted that provider); THIS route,
+  // which its own comment above calls "the PRIMARY connect path", did not. That gap is why 247 duplicate
   // Instagram PlatformPost rows accumulated: the upsert keys on
   // `(userId, platform, platformUserId)`, which never matches across providers
   // (Outstand hands back `2823…`, Post for Me `17841…` IGSIDs), so connecting

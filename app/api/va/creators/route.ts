@@ -20,6 +20,7 @@ import { startOfDay } from "date-fns";
 import { prisma } from "@/lib/prisma";
 import { requireVa } from "@/lib/va/auth";
 import { resolveDisplayImage } from "@/lib/resolve-image";
+import { collapseLiveAccountCards } from "@/lib/accounts/collapse-live-cards";
 
 /** Post statuses that are still "upcoming" from a scheduling standpoint. */
 const UPCOMING_STATUSES = [
@@ -61,6 +62,11 @@ export async function GET() {
         autoWarmup: true,
         cookieLinkedAt: true,
         cookieExpiresAt: true,
+        // Credential fields so collapseLiveAccountCards can keep the
+        // usable row when Outstand + Post for Me share a handle.
+        provider: true,
+        tokenExpiresAt: true,
+        needsReauthAt: true,
       },
       orderBy: { createdAt: "asc" },
     }),
@@ -84,7 +90,10 @@ export async function GET() {
     }),
   ]);
 
-  const accountsByCreator = groupBy(accounts, (a) => a.userId);
+  // Collapse duplicate live rows (same platform + handle) to the usable
+  // credential before painting chips.
+  const uniqueAccounts = collapseLiveAccountCards(accounts);
+  const accountsByCreator = groupBy(uniqueAccounts, (a) => a.userId);
   const postsByCreator = groupBy(upcomingPosts, (p) => p.userId);
 
   // Preserve the assignment order (createdAt asc from the guard) rather than

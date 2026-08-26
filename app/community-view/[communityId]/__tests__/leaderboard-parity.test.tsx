@@ -501,8 +501,6 @@ describe("leaderboard parity · source-derived (from the tree)", () => {
       /(?:function|const)\s+RankBadge\b/.test(sourceOf(rel)),
     );
     expect(definers).toEqual([
-      "app/communities/[id]/page.tsx",
-      "components/brand/Leaderboard.tsx",
       "components/campaigns/CampaignCreatorLeaderboard.tsx",
       "components/campaigns/CampaignLeaderboard.tsx",
       // THE canonical one.
@@ -538,9 +536,7 @@ describe("leaderboard parity · source-derived (from the tree)", () => {
   it("confines medal emoji to the known, deliberately-untouched surfaces", () => {
     const offenders = SOURCES.filter((rel) => MEDAL_PATTERN.test(sourceOf(rel)));
     expect(offenders).toEqual([
-      "app/communities/[id]/page.tsx",
       "app/onboarding/brand/page.tsx",
-      "components/brand/Leaderboard.tsx",
       "components/campaigns/CampaignCreatorLeaderboard.tsx",
       "components/campaigns/CampaignLeaderboard.tsx",
       "components/org/CreatorRankBadge.tsx",

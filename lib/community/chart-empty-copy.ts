@@ -48,6 +48,14 @@ export interface ChartEmptyInput {
   lastPostedAt?: string | null | undefined;
   /** Published posts INSIDE the selected range. */
   postsInRange?: number | undefined;
+  /**
+   * The selected range has no lower bound (`lib/dashboard/range.ts`'s
+   * `rangeIsAllTime`). Every "pick a longer date range" hint below is FALSE
+   * when this is true — there is no longer range — so the advice is swapped
+   * rather than the sentence being left to read as nonsense. Defaults to
+   * false so an omitting caller keeps today's copy.
+   */
+  allTime?: boolean | undefined;
 }
 
 /** "1 post" / "4 posts" — the count is a fact, so it has to read like one. */
@@ -149,7 +157,7 @@ export function chartEmptyCopy(
   metric: ChartEmptyMetric,
   input: ChartEmptyInput,
 ): ChartEmptyCopy {
-  const { span, lastPostedAt, postsInRange } = input;
+  const { span, lastPostedAt, postsInRange, allTime } = input;
   const noun = NOUN[metric];
 
   // No all-time context in the payload: name the dates, claim nothing else.
@@ -157,7 +165,9 @@ export function chartEmptyCopy(
     return {
       cause: "unknown",
       message: `No ${noun} in the ${span}`,
-      hint: "Pick a longer date range at the top of the page to look further back.",
+      hint: allTime
+        ? "This already covers your whole history, so there is no wider range to try."
+        : "Pick a longer date range at the top of the page to look further back.",
     };
   }
 

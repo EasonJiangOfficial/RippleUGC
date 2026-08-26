@@ -40,6 +40,12 @@ vi.mock("axios", async () => {
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    // getSiteSettings' only query. The sync reads the SITE view-freeze window
+    // when its caller supplies none, instead of silently falling through to
+    // the hardcoded 14-day default (ticket dab2c1e3).
+    siteSettings: {
+      findUnique: async () => ({ id: "default", viewFreezeDays: 14 }),
+    },
     postViewSnapshot: {
       findFirst: vi.fn().mockResolvedValue(null),
       create: vi.fn().mockResolvedValue({ id: "snap-mock" }),
@@ -194,18 +200,18 @@ describe("POST_FOR_ME syncPosts — YouTube default thumbnail (i.ytimg)", () => 
   });
 
   it("the Ripple-phantom PROMOTION path carries the i.ytimg fallback too", async () => {
+    // The phantom read is identified by scheduledPostTargetId + viewsSyncedAt
+    // rather than an id prefix — see the promotion comment in post-for-me.ts.
     mockPlatformPostFindMany.mockImplementation(async (args: unknown) => {
-      const where = (args as { where?: { platformPostId?: unknown } }).where;
-      if (
-        where &&
-        typeof where.platformPostId === "object" &&
-        where.platformPostId !== null
-      ) {
+      const where = (args as { where?: { scheduledPostTargetId?: unknown } })
+        .where;
+      if (where && where.scheduledPostTargetId) {
         return [
           {
             id: "phantom-yt-1",
             caption: "my short",
             postedAt: new Date("2026-06-01T10:00:00Z"),
+            platformPostId: "v_pub_file~v2-1.767489104274261812",
           },
         ];
       }

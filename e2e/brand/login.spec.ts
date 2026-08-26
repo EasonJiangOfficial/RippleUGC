@@ -53,10 +53,19 @@ test.describe("Role-based login guards", () => {
     await expect(page).toHaveURL(/\/login\/brand/);
   });
 
-  test("creator signs in at /login → lands on /dashboard", async ({ page }) => {
+  // ⚠️ The creator's post-login landing is `/posts/create`, not `/dashboard`
+  // — `lib/account-home.ts#resolveLoginRedirect` falls back through
+  // `safeInternalPath(raw, "/posts/create")`. This test waited for
+  // `/dashboard|/campaigns` and timed out on a page the app was never going
+  // to serve. What it is actually guarding is that a creator signing in at
+  // the CREATOR page is let through, so it asserts the landing the product
+  // really has.
+  test("creator signs in at /login → lands on the creator app", async ({
+    page,
+  }) => {
     await login(page, CREATOR_EMAILS[0], CREATOR_PASSWORD, null, {
-      expectURL: /\/(dashboard|campaigns)(\/|$)/,
+      expectURL: /\/(posts\/create|dashboard|campaigns)(\/|$)/,
     });
-    expect(page.url()).toMatch(/\/(dashboard|campaigns)(\/|$)/);
+    expect(page.url()).toMatch(/\/(posts\/create|dashboard|campaigns)(\/|$)/);
   });
 });

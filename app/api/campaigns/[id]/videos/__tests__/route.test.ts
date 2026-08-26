@@ -25,10 +25,14 @@ vi.mock("@/lib/session", () => ({
 const mockPrisma = vi.hoisted(() => ({
   campaign: { findFirst: vi.fn() },
   platformPost: { findMany: vi.fn() },
+  // Read by getSiteSettings for `effectiveViewFreezeDays` — see the
+  // view-freeze describe block at the bottom of this file.
+  siteSettings: { findUnique: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
 import { GET } from "../route";
+import { invalidateSettingsCache } from "@/lib/site-settings";
 
 function makeRequest(): NextRequest {
   return new NextRequest("http://localhost/api/campaigns/c1/videos");
@@ -57,6 +61,13 @@ function platformPost(overrides: Record<string, unknown>) {
 beforeEach(() => {
   vi.clearAllMocks();
   mockRequireSession.mockResolvedValue({ userId: "u1", error: null });
+  // getSiteSettings memoises in module scope for 30 s — without this the
+  // first test's site value would leak into every later one.
+  invalidateSettingsCache();
+  mockPrisma.siteSettings.findUnique.mockResolvedValue({
+    id: "default",
+    viewFreezeDays: 14,
+  });
 });
 
 describe("GET /api/campaigns/[id]/videos", () => {
@@ -84,7 +95,7 @@ describe("GET /api/campaigns/[id]/videos", () => {
     const res = await GET(makeRequest(), { params });
     const body = await res.json();
 
-    expect(body).toEqual({ videos: [] });
+    expect(body).toEqual({ videos: [], effectiveViewFreezeDays: 14 });
     expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
   });
 
@@ -128,6 +139,9 @@ describe("GET /api/campaigns/[id]/videos", () => {
         cpmTiers: true,
         cpmMode: true,
         cpmMinViews: true,
+        // Per-campaign view-freeze override, resolved into the response's
+        // `effectiveViewFreezeDays`.
+        viewFreezeDays: true,
       },
     });
     // The findMany's `in` filter only ever sees the ids Prisma's own
@@ -332,5 +346,66 @@ describe("GET /api/campaigns/[id]/videos", () => {
     expect(new Date(body.videos[0].postedAt).toISOString()).toBe(
       "2026-05-12T00:00:00.000Z",
     );
+  });
+});
+
+/**
+ * `effectiveViewFreezeDays` — the campaign's REAL counting window.
+ *
+ * app/campaigns/[id]/page.tsx has read this field off this route's payload
+ * since the "older videos / lifetime views" banner shipped, but NOTHING ever
+ * sent it: `applyVideosPayload` left its state at null forever and the banner
+ * fell through to `resolveViewFreezeDays(campaign.viewFreezeDays, null)` — a
+ * hardcoded 14 that agrees with the rest of the system only while
+ * `SiteSettings.viewFreezeDays` happens to equal 14 (it does today; ticket
+ * dab2c1e3). These cases pin that the route resolves and sends it.
+ */
+describe("GET /api/campaigns/[id]/videos — effectiveViewFreezeDays", () => {
+  it("sends the SITE window when the campaign has no override", async () => {
+    mockPrisma.siteSettings.findUnique.mockResolvedValue({
+      id: "default",
+      viewFreezeDays: 45,
+    });
+    mockPrisma.campaign.findFirst.mockResolvedValueOnce({
+      connectedAccounts: [{ id: "acc-1" }],
+      viewFreezeDays: null,
+    });
+    mockPrisma.platformPost.findMany.mockResolvedValueOnce([]);
+
+    const body = await (await GET(makeRequest(), { params })).json();
+
+    // 45, NOT the 14-day default the page was silently using.
+    expect(body.effectiveViewFreezeDays).toBe(45);
+  });
+
+  it("the per-campaign override wins over the site window", async () => {
+    mockPrisma.siteSettings.findUnique.mockResolvedValue({
+      id: "default",
+      viewFreezeDays: 14,
+    });
+    mockPrisma.campaign.findFirst.mockResolvedValueOnce({
+      connectedAccounts: [{ id: "acc-1" }],
+      viewFreezeDays: 60,
+    });
+    mockPrisma.platformPost.findMany.mockResolvedValueOnce([]);
+
+    const body = await (await GET(makeRequest(), { params })).json();
+
+    expect(body.effectiveViewFreezeDays).toBe(60);
+  });
+
+  it("is sent even when the campaign has no connected accounts", async () => {
+    mockPrisma.siteSettings.findUnique.mockResolvedValue({
+      id: "default",
+      viewFreezeDays: 45,
+    });
+    mockPrisma.campaign.findFirst.mockResolvedValueOnce({
+      connectedAccounts: [],
+      viewFreezeDays: null,
+    });
+
+    const body = await (await GET(makeRequest(), { params })).json();
+
+    expect(body.effectiveViewFreezeDays).toBe(45);
   });
 });

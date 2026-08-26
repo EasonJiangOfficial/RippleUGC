@@ -24,6 +24,7 @@ import { ViewsOverTimeChart, type ViewHistorySeriesInput } from "@/components/po
 import { format } from "date-fns";
 import { timeAgo } from "@/lib/relative-time";
 import { getPlatformPostUrl, formatHandle } from "@/lib/platform-display";
+import { formatViewCount } from "@/lib/format-views";
 import {
   isTargetlessIncomplete,
   targetlessIncompleteReason,
@@ -78,7 +79,9 @@ interface PostTarget {
   readonly platformPostId: string | null;
   readonly status: string;
   readonly publishedAt: string | null;
-  readonly viewCount: number | null;
+  // NOTE: no `viewCount`. `PostTarget.viewCount` is write-dead since PR #1553
+  // deleted its only writer; views come from the linked PlatformPost via
+  // `metrics.viewCount` and nowhere else.
   readonly linkId?: string;
   readonly unifiedVideoId?: string;
   /** When a FAILED target has a cap auto-retry scheduled (TikTok daily-limit),
@@ -1470,7 +1473,11 @@ export default function PostDetailPage() {
         <h3 className="text-sm font-semibold text-themed mb-4">Platform Performance</h3>
         <div className="space-y-3">
           {post.targets.map((target) => {
-            const views = target.metrics?.viewCount ?? target.viewCount ?? 0;
+            // `?? target.viewCount ?? 0` used to sit here. `PostTarget.viewCount`
+            // is write-dead (PR #1553 deleted its only writer), so it could only
+            // ever turn "no reading" into a fabricated 0. `formatViewCount(null)`
+            // renders the em dash instead.
+            const views = target.metrics?.viewCount ?? null;
             const likes = target.metrics?.likeCount ?? 0;
             const comments = target.metrics?.commentCount ?? 0;
 
@@ -1600,7 +1607,7 @@ export default function PostDetailPage() {
                 <div className="flex items-center flex-wrap gap-3 sm:gap-5 sm:ml-auto">
                   <div className="flex items-center gap-1 text-sm text-themed-muted">
                     <Eye className="w-3.5 h-3.5 text-[var(--link)]" />
-                    <span>{fmtNumber(views)}</span>
+                    <span>{formatViewCount(views)}</span>
                   </div>
                   <div className="flex items-center gap-1 text-sm text-themed-muted">
                     <Heart className="w-3.5 h-3.5 text-[var(--link)]" />

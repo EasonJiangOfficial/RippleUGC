@@ -228,8 +228,18 @@ describe("GET /api/brand/pay-cycles/[id]/roster — scoping", () => {
       (c: { id: string }) => c.id === "creator-a",
     );
     expect(alice.accounts).toEqual([
-      { id: "acc-a-ig", platform: "INSTAGRAM", username: "alice_ig" },
-      { id: "acc-a-tt", platform: "TIKTOK", username: "alice_tt" },
+      {
+        id: "acc-a-ig",
+        platform: "INSTAGRAM",
+        username: "alice_ig",
+        refreshIds: ["acc-a-ig"],
+      },
+      {
+        id: "acc-a-tt",
+        platform: "TIKTOK",
+        username: "alice_tt",
+        refreshIds: ["acc-a-tt"],
+      },
     ]);
   });
 
@@ -255,7 +265,7 @@ describe("GET /api/brand/pay-cycles/[id]/roster — scoping", () => {
 
   it("finds per-creator campaign accounts/posts even when the cycle is on the brand-owned campaign", async () => {
     mocks.prisma.connectedAccount.findMany.mockResolvedValue([
-      { userId: "creator-a", platform: "INSTAGRAM", username: "alice_creator_campaign" },
+      { id: "acc-a-own", userId: "creator-a", platform: "INSTAGRAM", username: "alice_creator_campaign" },
     ]);
     mocks.prisma.platformPost.findMany.mockResolvedValue([
       post("creator-a", {
@@ -276,7 +286,12 @@ describe("GET /api/brand/pay-cycles/[id]/roster — scoping", () => {
     );
 
     expect(alice.accounts).toEqual([
-      { platform: "INSTAGRAM", username: "alice_creator_campaign" },
+      {
+        id: "acc-a-own",
+        platform: "INSTAGRAM",
+        username: "alice_creator_campaign",
+        refreshIds: ["acc-a-own"],
+      },
     ]);
     expect(alice.videoCount).toBe(1);
     expect(alice.totalViews).toBe(5000);
@@ -734,3 +749,194 @@ describe("GET /api/brand/pay-cycles/[id]/roster — payoutMethod (owner directiv
     );
   });
 });
+
+describe("GET /api/brand/pay-cycles/[id]/roster — duplicate live rows collapse to one chip", () => {
+  function twin(overrides: Record<string, unknown> = {}) {
+    return {
+      id: "acc-1",
+      userId: "creator-a",
+      platform: "INSTAGRAM",
+      username: "quadtradewayz",
+      provider: "POST_FOR_ME",
+      tokenExpiresAt: null,
+      needsReauthAt: null,
+      ...overrides,
+    };
+  }
+
+  it("selects credential fields so collapse can keep the usable row", async () => {
+    await GET(req(), params());
+    expect(mocks.prisma.connectedAccount.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({
+          provider: true,
+          tokenExpiresAt: true,
+          needsReauthAt: true,
+        }),
+      }),
+    );
+  });
+
+  it("does not return two chips for the same platform + handle", async () => {
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([
+      twin({ id: "outstand", provider: "OUTSTAND" }),
+      twin({ id: "pfm", provider: "POST_FOR_ME" }),
+    ]);
+
+    const res = await GET(req(), params());
+    const body = await res.json();
+    const alice = body.creators.find(
+      (c: { id: string }) => c.id === "creator-a",
+    );
+    expect(alice.accounts).toHaveLength(1);
+  });
+
+  it("keeps the usable Post for Me id, not the retired Outstand credential", async () => {
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([
+      twin({ id: "outstand", provider: "OUTSTAND" }),
+      twin({ id: "pfm", provider: "POST_FOR_ME" }),
+    ]);
+
+    const res = await GET(req(), params());
+    const body = await res.json();
+    const alice = body.creators.find(
+      (c: { id: string }) => c.id === "creator-a",
+    );
+    expect(alice.accounts[0].id).toBe("pfm");
+    expect(alice.accounts[0]).toEqual({
+      id: "pfm",
+      platform: "INSTAGRAM",
+      username: "quadtradewayz",
+      // The chip stands for BOTH live rows — winner first. See the
+      // "collapsed rows stay visible to freshness and refresh" block below.
+      refreshIds: ["pfm", "outstand"],
+    });
+  });
+
+  it("still keeps the usable credential when the retired row is listed second", async () => {
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([
+      twin({ id: "pfm", provider: "POST_FOR_ME" }),
+      twin({ id: "outstand", provider: "OUTSTAND" }),
+    ]);
+
+    const res = await GET(req(), params());
+    const body = await res.json();
+    const alice = body.creators.find(
+      (c: { id: string }) => c.id === "creator-a",
+    );
+    expect(alice.accounts).toHaveLength(1);
+    expect(alice.accounts[0].id).toBe("pfm");
+  });
+
+  it("between two live aggregator rows, keeps the one that is not expired", async () => {
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([
+      twin({
+        id: "dead",
+        provider: "POST_FOR_ME",
+        needsReauthAt: new Date("2026-08-01T00:00:00Z"),
+      }),
+      twin({ id: "live", provider: "POST_FOR_ME", needsReauthAt: null }),
+    ]);
+
+    const res = await GET(req(), params());
+    const body = await res.json();
+    const alice = body.creators.find(
+      (c: { id: string }) => c.id === "creator-a",
+    );
+    expect(alice.accounts).toHaveLength(1);
+    expect(alice.accounts[0].id).toBe("live");
+  });
+});
+
+/**
+ * ⚠️ REGRESSION GUARD (#1519 → ticket 384bf947).
+ *
+ * A collapsed card HIDES a row, it does not retire it. #1519 collapsed the
+ * account list BEFORE building `creatorByAccountId`, so a hidden account's
+ * freshness watermark no longer resolved to a creator and fell straight out
+ * of the min()/null roll-up documented four lines above it. The screen then
+ * printed "synced 10m ago" over a basis containing views nobody had ever
+ * fetched — read immediately before approving a payout. The hidden account
+ * was also unreachable from the Refresh views loop, which posts chip ids, so
+ * the stale half could never be corrected from that screen.
+ *
+ * Measured on production 2026-08-25: 16 live collapse groups; 13 where the
+ * survivor is more than an hour fresher than a hidden sibling, and 2 where a
+ * hidden sibling had NEVER been read at all.
+ */
+describe("GET /api/brand/pay-cycles/[id]/roster — collapsed rows stay visible to freshness and refresh", () => {
+  const FRESH = new Date("2026-08-25T12:00:00Z");
+  const STALE = new Date("2026-08-01T00:00:00Z");
+
+  function twin(overrides: Record<string, unknown> = {}) {
+    return {
+      id: "acc-1",
+      userId: "creator-a",
+      platform: "INSTAGRAM",
+      username: "quadtradewayz",
+      provider: "POST_FOR_ME",
+      tokenExpiresAt: null,
+      needsReauthAt: null,
+      ...overrides,
+    };
+  }
+
+  beforeEach(() => {
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([
+      twin({ id: "pfm", provider: "POST_FOR_ME" }),
+      twin({ id: "outstand", provider: "OUTSTAND" }),
+    ]);
+  });
+
+  it("reports the WORST freshness in a collapsed group, not the survivor's", async () => {
+    mocks.prisma.platformPost.groupBy.mockResolvedValue([
+      { connectedAccountId: "pfm", _max: { viewsSyncedAt: FRESH } },
+      { connectedAccountId: "outstand", _max: { viewsSyncedAt: STALE } },
+    ]);
+
+    const res = await GET(req(), params());
+    const body = await res.json();
+    const alice = body.creators.find(
+      (c: { id: string }) => c.id === "creator-a",
+    );
+    expect(alice.viewsSyncedAt).toBe(STALE.toISOString());
+    expect(alice.viewsSyncedAt).not.toBe(FRESH.toISOString());
+  });
+
+  it("a NEVER-read hidden row nulls the roll-up instead of vanishing from it", async () => {
+    mocks.prisma.platformPost.groupBy.mockResolvedValue([
+      { connectedAccountId: "pfm", _max: { viewsSyncedAt: FRESH } },
+      { connectedAccountId: "outstand", _max: { viewsSyncedAt: null } },
+    ]);
+
+    const res = await GET(req(), params());
+    const body = await res.json();
+    const alice = body.creators.find(
+      (c: { id: string }) => c.id === "creator-a",
+    );
+    expect(alice.viewsSyncedAt).toBeNull();
+  });
+
+  it("exposes every hidden row on the chip so Refresh views can reach it", async () => {
+    const res = await GET(req(), params());
+    const body = await res.json();
+    const alice = body.creators.find(
+      (c: { id: string }) => c.id === "creator-a",
+    );
+    expect(alice.accounts).toHaveLength(1);
+    expect(alice.accounts[0].refreshIds).toEqual(["pfm", "outstand"]);
+  });
+
+  it("an uncollapsed chip still carries exactly its own id", async () => {
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([
+      twin({ id: "pfm", provider: "POST_FOR_ME" }),
+    ]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+    const alice = body.creators.find(
+      (c: { id: string }) => c.id === "creator-a",
+    );
+    expect(alice.accounts[0].refreshIds).toEqual(["pfm"]);
+  });
+});
+

@@ -41,13 +41,17 @@ export interface RouteClassification {
    * `/editor` — the editor dashboard. An EDITOR account's ONLY surface. Always
    * shell-less: editors must never see the creator sidebar/nav. Auth is
    * enforced by middleware (bounces non-editors) + the page's requireEditor.
+   * Also EXEMPT from AppLayout's org-onboarding bounce: a BRAND-role seat in
+   * an un-onboarded org cannot finish `/onboarding/brand` (that tour is the
+   * org owner's), so ejecting them there walls them out of this workspace.
    */
   isEditor: boolean;
   /**
    * `/va` (+ `/va/*`) — the virtual-assistant workspace. Auth-required (NOT
    * public) but always shell-less: a VA never wears the creator/brand sidebar
    * (its nav must show ONLY the VA workspace). The middleware /va gate is the
-   * security boundary; this only controls chrome.
+   * security boundary; this only controls chrome. Also EXEMPT from AppLayout's
+   * org-onboarding bounce, for the same seat-holder reason as {@link isEditor}.
    */
   isVaWorkspace: boolean;
   /**

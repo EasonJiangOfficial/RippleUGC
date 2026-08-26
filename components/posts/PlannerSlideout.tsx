@@ -10,6 +10,7 @@ import {
   initialReferenceFromPost,
 } from "@/lib/planner/reference-video";
 import { getPlatformPostUrl, formatHandle } from "@/lib/platform-display";
+import { formatViewCount } from "@/lib/format-views";
 import { Badge } from "@/components/ui/Badge";
 import { MeaningIcon } from "@/components/ui/MeaningIcon";
 import { Button } from "@/components/ui/Button";
@@ -59,6 +60,7 @@ import {
 } from "@/lib/planner/drive-fill";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
 import { RawClipsArea } from "@/components/posts/RawClipsArea";
+import { BatchSendToEditorEntry } from "@/components/posts/composer/BatchSendToEditorPanel";
 import {
   PostingPausedNote,
   usePostingPaused,
@@ -1292,6 +1294,11 @@ export function PlannerSlideout({
       return;
 
     const eventSource = new EventSource(`/api/posts/${existingPost.id}/events`);
+    // The onerror fallback below arms a 5s refetch that calls setExistingPost.
+    // It is effect-scoped, so it must be cancelled alongside the stream —
+    // otherwise a slideout closed inside that window is written into after it
+    // is gone.
+    let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
 
     eventSource.onmessage = (event) => {
       try {
@@ -1316,7 +1323,7 @@ export function PlannerSlideout({
     eventSource.onerror = () => {
       // SSE connection lost — fall back to a single refetch after 5s
       eventSource.close();
-      setTimeout(() => {
+      fallbackTimer = setTimeout(() => {
         fetch(`/api/posts/${existingPost.id}`)
           .then((res) => (res.ok ? res.json() : null))
           .then((post) => {
@@ -1326,7 +1333,10 @@ export function PlannerSlideout({
       }, 5000);
     };
 
-    return () => eventSource.close();
+    return () => {
+      eventSource.close();
+      if (fallbackTimer !== undefined) clearTimeout(fallbackTimer);
+    };
   }, [existingPost?.id, existingPost?.status]);
 
   // Post-mutation refetch used by every save/reschedule/retry/replace handler
@@ -3304,7 +3314,7 @@ export function PlannerSlideout({
                       })()}
                       {t.metrics && (
                         <p className="text-[10px] text-themed-dim mt-0.5">
-                          {fmtNumber(t.metrics.viewCount)} views · {fmtNumber(t.metrics.likeCount)} likes
+                          {formatViewCount(t.metrics.viewCount)} views · {fmtNumber(t.metrics.likeCount)} likes
                         </p>
                       )}
                       {t.status === "PUBLISHING" && (
@@ -4168,6 +4178,19 @@ export function PlannerSlideout({
             size="panel"
           />
         </RawClipsArea>
+
+        {/* ── "Many at once", the third surface of the batch send ───────────
+            Owner, 2026-08-20: the single-vs-batch choice must reach the
+            planner slide-out too, not only the editing page. This form fills
+            in ONE row, so the batch is offered as a way OUT of it rather than
+            a mode inside it: the panel mints its own rows and hands each one
+            over, and this row is left exactly as the creator left it.
+            It renders nothing for a creator with no assigned editor — the
+            guard lives inside the entry, beside every other one. */}
+        <BatchSendToEditorEntry
+          brandId={existingPost?.campaign?.brandId ?? null}
+          onSent={onPostCreated}
+        />
 
         {/* Video upload */}
         <div>

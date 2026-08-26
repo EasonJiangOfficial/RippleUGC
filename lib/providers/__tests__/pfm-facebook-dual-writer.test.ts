@@ -45,6 +45,12 @@ vi.mock("axios", async () => {
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    // getSiteSettings' only query. The sync reads the SITE view-freeze window
+    // when its caller supplies none, instead of silently falling through to
+    // the hardcoded 14-day default (ticket dab2c1e3).
+    siteSettings: {
+      findUnique: async () => ({ id: "default", viewFreezeDays: 14 }),
+    },
     postViewSnapshot: {
       findFirst: vi.fn().mockResolvedValue(null),
       create: vi.fn().mockResolvedValue({ id: "snap-mock" }),
@@ -70,6 +76,23 @@ vi.mock("@/lib/capacity/instrument", async () => {
   >("@/lib/capacity/instrument");
   return { ...actual, meterPostForMePublish: vi.fn() };
 });
+
+/**
+ * Fixture timestamps are RELATIVE to now, never hardcoded.
+ *
+ * lib/providers/post-for-me.ts freezes a post once it is past its campaign's
+ * view-counting window (default 14 days). A hardcoded `posted_at` therefore
+ * drifts out of that window as wall-clock time passes and silently changes
+ * which branch these tests exercise. `RECENT_MS` keeps every fixture two days
+ * old — comfortably inside any window — so the assertions below stay about
+ * what they are actually testing. Freeze behaviour has its own file:
+ * lib/providers/__tests__/pfm-view-freeze.test.ts.
+ */
+const RECENT_MS = Date.now() - 2 * 24 * 60 * 60 * 1000;
+/** ISO timestamp `offsetSeconds` from the shared recent base. */
+function recentIso(offsetSeconds = 0): string {
+  return new Date(RECENT_MS + offsetSeconds * 1000).toISOString();
+}
 
 function makeAccount(platform: Platform, overrides: Partial<ConnectedAccount> = {}): ConnectedAccount {
   return {
@@ -139,7 +162,7 @@ describe("(a) FACEBOOK ordinary update path — sparse feed never clobbers", () 
     feedWith({
       platform: "facebook",
       platform_post_id: "fb_native_1",
-      posted_at: "2026-06-01T10:00:00Z",
+      posted_at: recentIso(),
       caption: "hello",
       media: [],
       metrics: {},
@@ -165,7 +188,7 @@ describe("(a) FACEBOOK ordinary update path — sparse feed never clobbers", () 
     feedWith({
       platform: "facebook",
       platform_post_id: "fb_native_2",
-      posted_at: "2026-06-01T10:00:00Z",
+      posted_at: recentIso(),
       caption: "hi",
       media: [],
       metrics: null,
@@ -184,7 +207,7 @@ describe("(a) FACEBOOK ordinary update path — sparse feed never clobbers", () 
     feedWith({
       platform: "facebook",
       platform_post_id: "fb_native_3",
-      posted_at: "2026-06-01T10:00:00Z",
+      posted_at: recentIso(),
       caption: "partial",
       media: [],
       metrics: { comments: 21 },
@@ -207,7 +230,7 @@ describe("(a) FACEBOOK ordinary update path — sparse feed never clobbers", () 
     feedWith({
       platform: "facebook",
       platform_post_id: "fb_native_4",
-      posted_at: "2026-06-01T10:00:00Z",
+      posted_at: recentIso(),
       caption: "real",
       media: [],
       metrics: { video_views: 900, reactions_total: 12, comments: 3, shares: 2 },
@@ -234,13 +257,13 @@ describe("(a) FACEBOOK phantom-promotion path — sparse feed never clobbers", (
       {
         id: "phantom-dbid",
         caption: "shared reel caption",
-        postedAt: new Date("2026-06-01T10:00:00Z"),
+        postedAt: new Date(RECENT_MS),
       },
     ]);
     feedWith({
       platform: "facebook",
       platform_post_id: "fb_native_promoted",
-      posted_at: "2026-06-01T10:00:00Z",
+      posted_at: recentIso(),
       caption: "shared reel caption",
       media: [],
       metrics: {}, // sparse
@@ -278,13 +301,13 @@ describe("(a) FACEBOOK phantom-promotion path — sparse feed never clobbers", (
       {
         id: "phantom-dbid-2",
         caption: "another caption",
-        postedAt: new Date("2026-06-01T10:00:00Z"),
+        postedAt: new Date(RECENT_MS),
       },
     ]);
     feedWith({
       platform: "facebook",
       platform_post_id: "fb_native_promoted_2",
-      posted_at: "2026-06-01T10:00:00Z",
+      posted_at: recentIso(),
       caption: "another caption",
       media: [],
       metrics: { video_views: 4242, reactions_total: 9 },
@@ -324,7 +347,7 @@ describe("(b) Instagram/TikTok/YouTube — sparse zero-guard extended (owner dec
       feedWith({
         platform: "instagram",
         platform_post_id: "ig_1",
-        posted_at: "2026-06-01T10:00:00Z",
+        posted_at: recentIso(),
         caption: "ig",
         media: [{ thumbnail_url: "https://cdn/t.jpg" }],
         metrics: {},
@@ -349,7 +372,7 @@ describe("(b) Instagram/TikTok/YouTube — sparse zero-guard extended (owner dec
       feedWith({
         platform: "instagram",
         platform_post_id: "ig_null",
-        posted_at: "2026-06-01T10:00:00Z",
+        posted_at: recentIso(),
         caption: "ig-null",
         media: [{ thumbnail_url: "https://cdn/t.jpg" }],
         metrics: null,
@@ -368,7 +391,7 @@ describe("(b) Instagram/TikTok/YouTube — sparse zero-guard extended (owner dec
       feedWith({
         platform: "instagram",
         platform_post_id: "ig_2",
-        posted_at: "2026-06-01T10:00:00Z",
+        posted_at: recentIso(),
         caption: "ig2",
         media: [{ thumbnail_url: "https://cdn/t.jpg" }],
         metrics: { views: 100, likes: 5, comments: 2, shares: 1, saved: 3 },
@@ -393,7 +416,7 @@ describe("(b) Instagram/TikTok/YouTube — sparse zero-guard extended (owner dec
       feedWith({
         platform: "instagram",
         platform_post_id: "ig_decrease",
-        posted_at: "2026-06-01T10:00:00Z",
+        posted_at: recentIso(),
         caption: "ig-decrease",
         media: [{ thumbnail_url: "https://cdn/t.jpg" }],
         // A tiny positive number — if the guard were a "never decrease"
@@ -418,7 +441,7 @@ describe("(b) Instagram/TikTok/YouTube — sparse zero-guard extended (owner dec
       feedWith({
         platform: "instagram",
         platform_post_id: "ig_partial",
-        posted_at: "2026-06-01T10:00:00Z",
+        posted_at: recentIso(),
         caption: "ig-partial",
         media: [{ thumbnail_url: "https://cdn/t.jpg" }],
         metrics: { comments: 21 },
@@ -446,13 +469,13 @@ describe("(b) Instagram/TikTok/YouTube — sparse zero-guard extended (owner dec
           id: "phantom-acc-A",
           connectedAccountId: "acc-A",
           caption: "shared reel caption",
-          postedAt: new Date("2026-06-01T10:00:00Z"),
+          postedAt: new Date(RECENT_MS),
         },
         {
           id: "phantom-acc-B",
           connectedAccountId: "acc-B",
           caption: "shared reel caption",
-          postedAt: new Date("2026-06-01T10:00:00Z"),
+          postedAt: new Date(RECENT_MS),
         },
       ];
       mockFindMany.mockImplementation(
@@ -465,7 +488,7 @@ describe("(b) Instagram/TikTok/YouTube — sparse zero-guard extended (owner dec
       feedWith({
         platform: "instagram",
         platform_post_id: "ig_native_promoted",
-        posted_at: "2026-06-01T10:00:00Z",
+        posted_at: recentIso(),
         caption: "shared reel caption",
         media: [{ thumbnail_url: "https://cdn/t.jpg" }],
         metrics: { views: 50 },
@@ -496,7 +519,7 @@ describe("(b) Instagram/TikTok/YouTube — sparse zero-guard extended (owner dec
       feedWith({
         platform: "tiktok",
         platform_post_id: "tt_1",
-        posted_at: "2026-06-01T10:00:00Z",
+        posted_at: recentIso(),
         caption: "tt",
         media: [{ thumbnail_url: "https://cdn/t.jpg" }],
         metrics: {},
@@ -519,7 +542,7 @@ describe("(b) Instagram/TikTok/YouTube — sparse zero-guard extended (owner dec
       feedWith({
         platform: "tiktok",
         platform_post_id: "tt_zero",
-        posted_at: "2026-06-01T10:00:00Z",
+        posted_at: recentIso(),
         caption: "tt-zero",
         media: [{ thumbnail_url: "https://cdn/t.jpg" }],
         metrics: { view_count: 0, like_count: 0, comment_count: 0, share_count: 0 },
@@ -538,7 +561,7 @@ describe("(b) Instagram/TikTok/YouTube — sparse zero-guard extended (owner dec
       feedWith({
         platform: "tiktok",
         platform_post_id: "tt_2",
-        posted_at: "2026-06-01T10:00:00Z",
+        posted_at: recentIso(),
         caption: "tt2",
         media: [{ thumbnail_url: "https://cdn/t.jpg" }],
         metrics: { view_count: 5000, like_count: 50, comment_count: 2, share_count: 1 },
@@ -562,7 +585,7 @@ describe("(b) Instagram/TikTok/YouTube — sparse zero-guard extended (owner dec
       feedWith({
         platform: "tiktok",
         platform_post_id: "tt_decrease",
-        posted_at: "2026-06-01T10:00:00Z",
+        posted_at: recentIso(),
         caption: "tt-decrease",
         media: [{ thumbnail_url: "https://cdn/t.jpg" }],
         metrics: { view_count: 7, like_count: 0 },
@@ -581,7 +604,7 @@ describe("(b) Instagram/TikTok/YouTube — sparse zero-guard extended (owner dec
       feedWith({
         platform: "tiktok",
         platform_post_id: "tt_partial",
-        posted_at: "2026-06-01T10:00:00Z",
+        posted_at: recentIso(),
         caption: "tt-partial",
         media: [{ thumbnail_url: "https://cdn/t.jpg" }],
         metrics: { comment_count: 9 },
@@ -603,7 +626,7 @@ describe("(b) Instagram/TikTok/YouTube — sparse zero-guard extended (owner dec
       feedWith({
         platform: "youtube",
         platform_post_id: "yt_1",
-        posted_at: "2026-06-01T10:00:00Z",
+        posted_at: recentIso(),
         caption: "yt",
         media: [{ thumbnail_url: "https://cdn/t.jpg" }],
         metrics: {},
@@ -626,7 +649,7 @@ describe("(b) Instagram/TikTok/YouTube — sparse zero-guard extended (owner dec
         feedWith({
           platform: "youtube",
           platform_post_id: "yt_2",
-          posted_at: "2026-06-01T10:00:00Z",
+          posted_at: recentIso(),
           caption: "yt2",
           media: [{ thumbnail_url: "https://cdn/t.jpg" }],
           // `saved: 99` is a stray field YouTube's DTO doesn't define — still
@@ -654,7 +677,7 @@ describe("(b) Instagram/TikTok/YouTube — sparse zero-guard extended (owner dec
       feedWith({
         platform: "youtube",
         platform_post_id: "yt_decrease",
-        posted_at: "2026-06-01T10:00:00Z",
+        posted_at: recentIso(),
         caption: "yt-decrease",
         media: [{ thumbnail_url: "https://cdn/t.jpg" }],
         metrics: { views: 12, likes: 0, comments: 0, shares: 0 },
@@ -675,7 +698,7 @@ describe("(b) Instagram/TikTok/YouTube — sparse zero-guard extended (owner dec
       feedWith({
         platform: "youtube",
         platform_post_id: "yt_partial",
-        posted_at: "2026-06-01T10:00:00Z",
+        posted_at: recentIso(),
         caption: "yt-partial",
         media: [{ thumbnail_url: "https://cdn/t.jpg" }],
         metrics: { shares: 4 },
@@ -721,7 +744,7 @@ describe("(d) CREATE branch — a metric-less item must not claim freshness", ()
       feedWith({
         platform: slug,
         platform_post_id: `${slug}_new_1`,
-        posted_at: "2026-06-01T10:00:00Z",
+        posted_at: recentIso(),
         caption: "no metrics at all",
         media: [],
         metrics: {},
@@ -742,7 +765,7 @@ describe("(d) CREATE branch — a metric-less item must not claim freshness", ()
     feedWith({
       platform: "facebook",
       platform_post_id: "fb_new_2",
-      posted_at: "2026-06-01T10:00:00Z",
+      posted_at: recentIso(),
       caption: "reactions but no views",
       media: [],
       metrics: { reactions_total: 12, comments: 3 },
@@ -762,7 +785,7 @@ describe("(d) CREATE branch — a metric-less item must not claim freshness", ()
     feedWith({
       platform: "facebook",
       platform_post_id: "fb_new_3",
-      posted_at: "2026-06-01T10:00:00Z",
+      posted_at: recentIso(),
       caption: "real views",
       media: [],
       metrics: { video_views: 4321, reactions_total: 7 },

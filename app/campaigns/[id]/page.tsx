@@ -30,6 +30,9 @@ import { DocumentList } from "@/components/brand/DocumentList";
 import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
 import { CreatorPayoutPrompt } from "@/components/creator/CreatorPayoutPrompt";
 import { RequiredPlatformsNudge } from "@/components/creator/RequiredPlatformsNudge";
+import { DealViewWindowBanner } from "@/components/campaigns/DealViewWindowBanner";
+import { dealViewWindowRisk } from "@/lib/campaigns/deal-view-window";
+import { resolveViewFreezeDays } from "@/lib/view-freeze";
 import { parseBrandThemeColors, readableForeground } from "@/lib/brand-theme";
 import { isFinishedCampaignPostStatus } from "@/lib/campaigns/scheduled-post-window";
 import { PayoutInfoCard } from "@/components/creator/PayoutInfoCard";
@@ -574,6 +577,23 @@ export default function CampaignDetailPage() {
 
   // Synced videos (unified + standalone)
   const [campaignVideos, setCampaignVideos] = useState<CampaignVideo[]>([]);
+  /** Resolved campaign-over-site freeze window from GET /videos. */
+  const [effectiveViewFreezeDays, setEffectiveViewFreezeDays] = useState<
+    number | null
+  >(null);
+
+  const applyVideosPayload = (vd: {
+    videos?: CampaignVideo[];
+    effectiveViewFreezeDays?: unknown;
+  }) => {
+    setCampaignVideos(vd.videos ?? []);
+    if (
+      typeof vd.effectiveViewFreezeDays === "number" &&
+      Number.isFinite(vd.effectiveViewFreezeDays)
+    ) {
+      setEffectiveViewFreezeDays(vd.effectiveViewFreezeDays);
+    }
+  };
 
   // Section collapse
   const [postsOpen, setPostsOpen] = useState(true);
@@ -1305,7 +1325,7 @@ export default function CampaignDetailPage() {
       }
       if (videosRes.ok) {
         const vd = await videosRes.json();
-        setCampaignVideos(vd.videos ?? []);
+        applyVideosPayload(vd);
       }
       if (graphRes.ok) {
         const gd = await graphRes.json();
@@ -1603,7 +1623,7 @@ export default function CampaignDetailPage() {
         const videosRes = await fetch(`/api/campaigns/${id}/videos`);
         if (videosRes.ok) {
           const vd = await videosRes.json();
-          setCampaignVideos(vd.videos ?? []);
+          applyVideosPayload(vd);
         }
         setGalleryRefreshToken((t) => t + 1);
       }, 5000);
@@ -1713,27 +1733,6 @@ export default function CampaignDetailPage() {
     }
   };
 
-  const handleUpdateViews = async (targetId: string, viewCount: number) => {
-    const res = await fetch(`/api/targets/${targetId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ viewCount }),
-    });
-    if (res.ok) {
-      setCampaign((prev) => {
-        if (!prev) return prev;
-        return {
-          ...prev,
-          scheduledPosts: prev.scheduledPosts.map((post) => ({
-            ...post,
-            targets: post.targets.map((t) =>
-              t.id === targetId ? { ...t, viewCount } : t
-            ),
-          })),
-        };
-      });
-    }
-  };
 
   // Revenue calculations — must be before early returns to satisfy Rules of Hooks
   const payPerVideo = campaign?.paymentPerVideo ?? 0;
@@ -1779,6 +1778,21 @@ export default function CampaignDetailPage() {
     // basePayMinViews must be a dependency — calcPay gates base pay on it, so
     // a campaign rate edit that changes the view minimum has to recompute.
   }, [campaignVideos, payPerVideo, bonusTiers, bonusMode, campaign?.basePayMinViews, cpmRateVal, cpmViewUnitVal, cpmCapViewsVal, cpmTiersVal, cpmModeVal, cpmMinViewsVal, campaign?.viewAggregationMode]);
+
+  // Both the banner's visibility AND the exposure its dismissal baselines
+  // against come from one pass — see deal-view-window-dismiss.ts.
+  const viewWindowRisk = useMemo(() => {
+    if (!campaign) return { atRiskPosts: 0, atRiskViews: 0 };
+    const freezeDays =
+      effectiveViewFreezeDays ??
+      resolveViewFreezeDays(campaign.viewFreezeDays, null);
+    return dealViewWindowRisk({
+      posts: campaignVideos.flatMap((video) => video.posts),
+      dealCreatedAt: campaign.createdAt,
+      freezeDays,
+    });
+  }, [campaign, campaignVideos, effectiveViewFreezeDays]);
+  const showViewWindowBanner = viewWindowRisk.atRiskPosts > 0;
   // Retainer (Stack 2): the campaign's fixed PER-PAY-CYCLE amount, paid to
   // every active roster member regardless of views. retainerAmount arrives as
   // a Decimal (may be a string) and is inactive unless enabled AND > 0 —
@@ -2198,6 +2212,12 @@ export default function CampaignDetailPage() {
       <RequiredPlatformsNudge
         requiredPlatforms={campaign.requiredPlatforms ?? []}
         connectedPlatforms={campaign.connectedAccounts.map((a) => a.platform)}
+      />
+
+      <DealViewWindowBanner
+        visible={showViewWindowBanner}
+        dealId={campaign.id}
+        atRiskViews={viewWindowRisk.atRiskViews}
       />
 
       {/* Brand onboarding documents (only for brand campaigns) */}

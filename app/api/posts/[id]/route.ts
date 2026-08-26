@@ -948,8 +948,13 @@ async function getHandler(_req: NextRequest, { params }: Params) {
 
   // Compute total views across all targets — shown in the UI as the
   // post's combined reach.
+  // `PostTarget.viewCount` is NOT a fallback here. PR #1553 deleted its only
+  // writer, so the column is write-dead: 8301 of 8303 rows hold 0 and the two
+  // that don't are QA fixtures. Reading it added nothing and, on
+  // `bestPlatformViews` below, re-opened the money path #1553 closed —
+  // `PlatformPost.viewCount` is the sole source of truth for views.
   const totalViews = enrichedTargets.reduce(
-    (sum, t) => sum + (t.metrics?.viewCount ?? t.viewCount ?? 0),
+    (sum, t) => sum + (t.metrics?.viewCount ?? 0),
     0
   );
 
@@ -959,7 +964,7 @@ async function getHandler(_req: NextRequest, { params }: Params) {
   // calcPay: two targets at 600 views each must NOT clear a 1000-view
   // minimum just because 600 + 600 = 1200.
   const bestPlatformViews = enrichedTargets.reduce(
-    (max, t) => Math.max(max, t.metrics?.viewCount ?? t.viewCount ?? 0),
+    (max, t) => Math.max(max, t.metrics?.viewCount ?? 0),
     0
   );
 
@@ -1530,6 +1535,34 @@ async function patchHandler(req: NextRequest, { params }: Params) {
       handOffEditorChoice = handOffEditorUserId ?? null;
     }
     footageWorkflowPatch = { ...(footagePlan.patch as Record<string, unknown>) };
+    // ─── THE REMAKE UNHOOK ────────────────────────────────────────────────
+    // Leaving `editedVideoId` set publishes the video the creator just asked
+    // to be remade. The phase flip to EDITING holds the row (reason 1 of
+    // lib/posts/editor-hold.ts) only until the editor finishes the NEXT round
+    // — and FINISH accepts NO file (the cut may go over by Drive, see
+    // app/api/editor/videos/[id]/route.ts). On that path the phase flips back
+    // to FEEDBACK with the OLD `editedVideoId` still sitting there. If the
+    // creator had already pressed "Use this video" then
+    // `videoId === editedVideoId`, so `hasUnacceptedEdit` is false, nothing
+    // holds the row, and Ripple publishes the rejected cut at its scheduled
+    // time with no warning.
+    //
+    // Both pointers are cleared HERE and not in `planFootageTransition`: that
+    // function is pure, does not know the ids, and is guarded by
+    // lib/footage/__tests__/workflow.test.ts against writing any video
+    // pointer. The `supersededVideoId` ledger row below reads the pre-read
+    // `post.editedVideoId`, so the history survives the clear.
+    //
+    // The equality test is the whole guard on `videoId`: on a row where it
+    // still holds the creator's OWN raw clips it does not match, and their
+    // footage survives untouched.
+    if (footageAction === "REQUEST_REVISION" && post.editedVideoId) {
+      footageWorkflowPatch.editedVideoId = null;
+      footageWorkflowPatch.editorDeliveredAt = null;
+      if (post.videoId === post.editedVideoId) {
+        footageWorkflowPatch.videoId = null;
+      }
+    }
     if (footagePlan.setFootageApproved) {
       footageWorkflowPatch.footageApprovedAt = new Date();
     }
@@ -3826,6 +3859,17 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
     },
   });
   if (!post) return NextResponse.json({ error: "Not found" }, { status: 404 });
+
+  // The research agent's confirm card only offers EMPTY rows. Confirm can
+  // land an hour later; if footage was attached since then, refuse rather
+  // than destroy it. The planner UI omits this flag and can still delete
+  // filmed rows on purpose.
+  if (_req.nextUrl.searchParams.get("emptyOnly") === "1" && post.videoId) {
+    return NextResponse.json(
+      { error: "This row has footage now, so it was left alone." },
+      { status: 403 },
+    );
+  }
 
   if (post.status === "PUBLISHED" || post.status === "PARTIALLY_PUBLISHED") {
     return NextResponse.json(

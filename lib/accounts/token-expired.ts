@@ -11,8 +11,8 @@
  * real platform credential, so our `tokenExpiresAt` is null and meaningless
  * for those rows. `needsReauthAt` is the honest signal instead — stamped by
  * the publish path on a HARD credential failure (lib/posts/needs-reauth.ts)
- * and by the Outstand `account.token_expired` webhook
- * (lib/providers/outstand-reconcile.ts).
+ * (the Outstand `account.token_expired` webhook used to stamp it too, until
+ * the provider was retired and its code deleted on 2026-08-24).
  * Direct providers: a real `tokenExpiresAt` expiry, with a 24h grace window
  * for TikTok (one refresh cycle) so a transient gap doesn't alarm.
  *
@@ -28,13 +28,27 @@
  * second reason, `accountNeedsProviderReconnect` ("stored against an
  * aggregator other than the one NON_ADMIN_PROVIDER names"), and surfaces had
  * to consult both. It was wrong: publishing routes per-row on
- * ConnectedAccount.provider, never on the env var, so ten live OUTSTAND rows
- * publish perfectly well while the default points at Post for Me. Deleted
- * 2026-08-20; do not reintroduce a provider-mismatch predicate here.
+ * ConnectedAccount.provider, never on the env var, so an OUTSTAND row
+ * published perfectly well while the default pointed at Post for Me. Deleted
+ * 2026-08-20; do not reintroduce an env-var-mismatch predicate here.
  *
- * RETIRED PROVIDERS (2026-08-20). Outstand is no longer a publishing provider
- * and its code is being removed. Ten live OUTSTAND rows across four creators
- * still exist, so those creators are told to reconnect BEFORE the removal
+ * ⚠️ That is NOT the same thing as the SUPPORT-MATRIX check below
+ * ({@link providerSupportsPlatform}). "Stored against a provider other than
+ * the default" is fine. "Stored against a provider that cannot serve this
+ * platform at all" is not: it throws PROVIDER_PLATFORM_MISMATCH on every
+ * publish and every sync, forever, and no reconnect happens because nothing
+ * ever told the creator. Production carried a META_DIRECT/FACEBOOK row and a
+ * META_DIRECT/TIKTOK row in exactly that state (META_DIRECT serves INSTAGRAM
+ * only), both painting as healthy cards.
+ *
+ * RETIRED PROVIDERS (2026-08-20). The list itself lives in
+ * lib/providers/types.ts (`isRetiredProvider`) because the duplicate-account
+ * repair in lib/accounts/retire-superseded.ts needs the same answer.
+ * Outstand is no longer a publishing provider
+ * and its code is being removed. As of 2026-08-25 ONE live OUTSTAND row
+ * remains (plus 3 already disconnected) — the "ten live rows across four
+ * creators" this comment used to claim was a stale count from 2026-08-20.
+ * That creator is told to reconnect BEFORE the removal
  * lands, rather than discovering it as a publish failure afterwards. A
  * retired provider is dead by definition, so it does not wait for an OBSERVED
  * failure (`needsReauthAt`) the way a live aggregator does.
@@ -47,14 +61,10 @@
  * exactly as before; only new composer selection is blocked.
  */
 import { addHours, isBefore } from "date-fns";
+import type { Platform } from "@prisma/client";
 import { holdsPlaceholderToken } from "@/lib/providers/placeholder-token";
-
-/**
- * Providers we have STOPPED publishing through. Every stored row against one
- * is dead regardless of what its timestamps say. Remove a name from here only
- * when the provider comes back, never to quieten the banner.
- */
-const RETIRED_PROVIDERS: readonly string[] = ["OUTSTAND"];
+import { providerSupportsPlatform } from "@/lib/providers/platform-support";
+import { isRetiredProvider } from "@/lib/providers/types";
 
 export function isAccountTokenExpired(account: {
   provider: string;
@@ -62,7 +72,21 @@ export function isAccountTokenExpired(account: {
   tokenExpiresAt: Date | null;
   needsReauthAt: Date | null;
 }): boolean {
-  if (RETIRED_PROVIDERS.includes(account.provider)) return true;
+  if (isRetiredProvider(account.provider)) return true;
+  // Forbidden by the support matrix => PROVIDER_PLATFORM_MISMATCH on every
+  // publish and every sync, forever. The stored credential may be perfectly
+  // fresh, which is exactly why `tokenExpiresAt` cannot catch this and the
+  // card painted healthy while the account could never work. Only a reconnect
+  // fixes it, so say so on the card instead of failing silently.
+  if (
+    !providerSupportsPlatform(
+      account.provider,
+      // Upper-cased for the same reason the TikTok branch below does it: the
+      // callers type this as `string`, not the Prisma enum.
+      account.platform.toUpperCase() as Platform,
+    )
+  )
+    return true;
   if (holdsPlaceholderToken(account.provider))
     return account.needsReauthAt != null;
   if (!account.tokenExpiresAt) return false;

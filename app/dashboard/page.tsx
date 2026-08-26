@@ -12,6 +12,7 @@ import { Confetti } from "@/components/ui/Confetti";
 import { ConsistencyHeatmap } from "@/components/dashboard/ConsistencyHeatmap";
 import { HiddenCampaignDisclosure } from "@/components/dashboard/HiddenCampaignDisclosure";
 import { AnimatedNumber, formatCompactNumber } from "@/app/dashboard/animated-number";
+import { fmtCompact } from "@/app/dashboard/format";
 import { EngagementCard } from "@/app/dashboard/EngagementCard";
 import { SectionHeading } from "@/app/community/dashboard/charts/TrendsSection";
 import { useToast } from "@/lib/toast-context";
@@ -121,6 +122,7 @@ import {
   earningsSpanLabel,
   encodeDashboardRangeParams,
   parseDashboardRangeParams,
+  rangeIsAllTime,
   resolveDashboardWindow,
   viaRippleLabel,
 } from "@/lib/dashboard/range";
@@ -212,12 +214,6 @@ interface InstagramInsightsResponse {
 
 function sumSeries(series: readonly DashboardAccountInsightDataPoint[]): number {
   return series.reduce((sum, p) => sum + p.value, 0);
-}
-
-function fmtCompact(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
 }
 
 /**
@@ -1083,6 +1079,7 @@ export default function DashboardPage() {
             range={win}
             rangePending={customPending}
             earningsSpan={earningsSpanLabel(rangeKey)}
+            allTime={rangeIsAllTime(rangeKey)}
           />
         </div>
       </div>
@@ -1106,6 +1103,7 @@ export default function DashboardPage() {
         range={win}
         rangePending={customPending}
         span={earningsSpanLabel(rangeKey)}
+        allTime={rangeIsAllTime(rangeKey)}
       />
 
       {/* ── Top Videos + Latest Posts (owner correction 2026-07-20) ──

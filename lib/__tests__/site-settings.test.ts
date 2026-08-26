@@ -40,6 +40,9 @@ import {
   getPayoutLaunchAllowlist,
   getWisePayoutsEnabled,
   invalidateSettingsCache,
+  isTransientSiteSettingsReadError,
+  SITE_SETTINGS_ID,
+  SITE_SETTINGS_UNIQUE_WHERE,
 } from "@/lib/site-settings";
 
 function row(
@@ -87,6 +90,11 @@ describe("K-5: PURE READ — never a write-capable upsert/create", () => {
     findUnique.mockResolvedValue(row());
     await getSiteSettings();
     expect(findUnique).toHaveBeenCalledTimes(1);
+    expect(SITE_SETTINGS_UNIQUE_WHERE).toEqual({ id: SITE_SETTINGS_ID });
+    expect(SITE_SETTINGS_ID).toBe("default");
+    expect(findUnique).toHaveBeenCalledWith({
+      where: SITE_SETTINGS_UNIQUE_WHERE,
+    });
     expect(findUnique).toHaveBeenCalledWith({ where: { id: "default" } });
     // The read/preview path AND the funding-locked transfer path both reach here;
     // a write would make the GET a writer + take a second pooled connection under lock.
@@ -238,5 +246,67 @@ describe("caching + #6 kill-switch freshness", () => {
     await getStripeConnectEnabled({ fresh: true }); // fresh OFF, refreshes cache
     // A subsequent CACHED read now returns the refreshed OFF value.
     await expect(getStripeConnectEnabled()).resolves.toBe(false);
+  });
+});
+
+const PRODUCTION_CHECKOUT_TIMEOUT = Object.assign(
+  new Error(
+    "\nInvalid `prisma.siteSettings.findUnique()` invocation in\n" +
+      "/app/lib/site-settings.ts:128:41\n\n" +
+      "  125   return cached;\n" +
+      "→ 128 const row = await prisma.siteSettings.findUnique(\n" +
+      "Error in connector: Error querying the database: FATAL: (ECHECKOUTTIMEOUT) " +
+      "unable to check out connection from the pool after 15000ms in Transaction mode",
+  ),
+  { name: "PrismaClientKnownRequestError" },
+);
+
+describe("getSiteSettings — findUnique where shape + transient pooler retry", () => {
+  it("classifies the production Auto View Refresh banner as transient", () => {
+    expect(isTransientSiteSettingsReadError(PRODUCTION_CHECKOUT_TIMEOUT)).toBe(
+      true,
+    );
+    expect(
+      isTransientSiteSettingsReadError(
+        Object.assign(new Error("column does not exist"), { code: "P2022" }),
+      ),
+    ).toBe(false);
+  });
+
+  it("retries a transient ECHECKOUTTIMEOUT and returns the LIVE row (never fail-closed defaults)", async () => {
+    findUnique
+      .mockRejectedValueOnce(PRODUCTION_CHECKOUT_TIMEOUT)
+      .mockRejectedValueOnce(PRODUCTION_CHECKOUT_TIMEOUT)
+      .mockResolvedValueOnce(row({ stripeConnectEnabled: true }));
+
+    const settings = await getSiteSettings({ retries: 3, retryDelayMs: 0 });
+
+    expect(findUnique).toHaveBeenCalledTimes(3);
+    for (const call of findUnique.mock.calls) {
+      expect(call[0]).toEqual({ where: { id: "default" } });
+      expect(call[0]).toEqual({ where: SITE_SETTINGS_UNIQUE_WHERE });
+    }
+    // Fail-closed defaults would flip Connect OFF. The job must load the row.
+    expect(settings.stripeConnectEnabled).toBe(true);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("throws after retries are exhausted — does not swallow into absent-row defaults", async () => {
+    findUnique.mockRejectedValue(PRODUCTION_CHECKOUT_TIMEOUT);
+    await expect(
+      getSiteSettings({ retries: 2, retryDelayMs: 0 }),
+    ).rejects.toThrow(/ECHECKOUTTIMEOUT/);
+    expect(findUnique).toHaveBeenCalledTimes(3);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("does not retry a non-transient Prisma error (request paths fail fast by default)", async () => {
+    const missingColumn = Object.assign(
+      new Error("The column `SiteSettings.nope` does not exist"),
+      { code: "P2022" },
+    );
+    findUnique.mockRejectedValue(missingColumn);
+    await expect(getSiteSettings()).rejects.toThrow(/does not exist/);
+    expect(findUnique).toHaveBeenCalledTimes(1);
   });
 });

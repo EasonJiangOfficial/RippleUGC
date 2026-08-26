@@ -40,6 +40,7 @@ import {
 import { derivePostTitle } from "@/lib/planner/post-title";
 import { displayStatusLabel } from "@/lib/posts/targetless-status";
 import { formatHandle } from "@/lib/platform-display";
+import { PLANNER_REFRESH_EVENT } from "@/lib/planner/refresh";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -267,6 +268,14 @@ export function PostCalendar() {
 
   useEffect(() => {
     fetchPosts();
+  }, [fetchPosts]);
+
+  useEffect(() => {
+    const handler = () => {
+      void fetchPosts();
+    };
+    window.addEventListener(PLANNER_REFRESH_EVENT, handler);
+    return () => window.removeEventListener(PLANNER_REFRESH_EVENT, handler);
   }, [fetchPosts]);
 
   // ─── Reschedule via PATCH ───────────────────────────────────────────────

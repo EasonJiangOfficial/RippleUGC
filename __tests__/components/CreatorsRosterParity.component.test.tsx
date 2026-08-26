@@ -159,8 +159,8 @@ function row(
       { platform: "INSTAGRAM", username: "handle", profileUrl: null },
     ],
     about: { headline: "Headline", bio: "Bio" },
-    portfolioUrl: "/creators/portfolio",
-    publicProfileUrl: "/creators/public",
+    portfolioUrl: "/portfolio/portfolio",
+    publicProfileUrl: "/portfolio/public",
     deals: [{ campaignName: "Campaign", brandName: "Brand" }],
     joinedAt: "2024-01-01T00:00:00.000Z",
     status: null,
@@ -423,7 +423,7 @@ describe("Creator-roster parity · both PAGES render the same roster, money asid
       expect(
         w.queryByRole("button", { name: /show connected accounts/i }),
       ).toBeNull();
-      expect(w.getByRole("link", { name: /portfolio/i })).toBeTruthy();
+      expect(w.getByRole("link", { name: /^Portfolio/ })).toBeTruthy();
       expect(w.getByText("Campaign — Brand")).toBeTruthy();
       expect(w.getByRole("button", { name: /analytics/i })).toBeTruthy();
 
@@ -433,7 +433,7 @@ describe("Creator-roster parity · both PAGES render the same roster, money asid
       expect(w.getByRole("link", { name: "ada" })).toBeTruthy();
       expect(w.getByText("@handle")).toBeTruthy();
       expect(w.getByText(/avg \/ video/)).toBeTruthy();
-      expect(w.getByRole("link", { name: /view profile/i })).toBeTruthy();
+      expect(w.getByRole("link", { name: /view portfolio/i })).toBeTruthy();
 
       // Shared on both from the start.
       expect(w.getByRole("button", { name: /view as/i })).toBeTruthy();

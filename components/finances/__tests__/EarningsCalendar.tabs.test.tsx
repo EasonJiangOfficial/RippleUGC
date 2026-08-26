@@ -1,0 +1,85 @@
+// @vitest-environment jsdom
+/**
+ * EarningsCalendarView tabs — Calendar | Over time only switch presentation.
+ * Same model, no extra fetch.
+ */
+import React from "react";
+import { describe, it, expect, vi } from "vitest";
+import { fireEvent, render, screen , within } from "@testing-library/react";
+
+vi.mock("framer-motion", () => {
+  const cache = new Map<string, unknown>();
+  const passthrough = (tag: string) => {
+    if (!cache.has(tag)) {
+      cache.set(
+        tag,
+        React.forwardRef((props: Record<string, unknown>, ref: unknown) => {
+          const { initial, animate, exit, transition, whileHover, whileTap, ...rest } =
+            props;
+          return React.createElement(tag, { ...rest, ref });
+        }),
+      );
+    }
+    return cache.get(tag);
+  };
+  return {
+    AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
+    motion: new Proxy({}, { get: (_t, tag: string) => passthrough(tag) }),
+  };
+});
+
+import { EarningsCalendarView } from "@/components/finances/EarningsCalendar";
+import { buildEarningsCalendar } from "@/lib/finances/earnings-calendar";
+
+const MODEL = buildEarningsCalendar({
+  rows: [
+    {
+      campaignId: "deal-1",
+      campaignName: "Glow Serum",
+      description: "hook take",
+      postedAt: "2026-08-03T14:00:00",
+      totalViews: 412,
+      basePay: 0,
+      bonus: 0,
+      totalEarned: 25,
+      tier: null,
+      excluded: false,
+    },
+  ],
+  lines: [],
+  month: "2026-08",
+  now: new Date("2026-08-24T18:00:00"),
+  thisMonth: 25,
+  avgPerVideo: 25,
+});
+
+describe("EarningsCalendarView tabs", () => {
+  it("defaults to Calendar and swaps to Over time without changing the model", () => {
+    render(
+      <EarningsCalendarView
+        model={MODEL}
+        month="2026-08"
+        canPrev
+        canNext={false}
+        onPrev={() => undefined}
+        onNext={() => undefined}
+        overTime={<div>Trend fixture</div>}
+      />,
+    );
+
+    expect(screen.getByText("Earnings calendar")).toBeInTheDocument();
+    expect(screen.getByText("By UGC Deal")).toBeInTheDocument();
+    expect(screen.queryByText("Trend fixture")).toBeNull();
+
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Earnings view" })).getByRole("button", {
+        name: "Over time",
+      }),
+    );
+
+    expect(screen.getByText("Earnings over time")).toBeInTheDocument();
+    expect(screen.getByText("Trend fixture")).toBeInTheDocument();
+    expect(screen.queryByText("By UGC Deal")).toBeNull();
+    expect(screen.queryByLabelText("Previous month")).toBeNull();
+  });
+});

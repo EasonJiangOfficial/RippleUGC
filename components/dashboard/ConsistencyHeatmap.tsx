@@ -352,6 +352,16 @@ export function ConsistencyHeatmap() {
   // data-scoping bug and is not one: the two numbers were viewport widths.
   const displayDays = data?.windowDays ?? DEFAULT_WINDOW_DAYS;
 
+  // Nothing has EVER been published: every one of the ~500 cells is the empty
+  // zero-state swatch, so the grid is ~200px of blank checkerboard saying
+  // nothing. It also makes the header lie twice over — "last N days" frames a
+  // window that contains no data, and the streak row is three zeroes. The
+  // empty-state collapse that landed for the chart-kit cards never reached
+  // this one because it is a plain `Card`, not a `ChartCard`. Same rule
+  // applied by hand: an empty card should be short, and it must still say the
+  // panel exists and what fills it.
+  const hasPosts = (data?.totalPosts ?? 0) > 0;
+
   // Month labels above the grid — one label at the first week-column
   // whose first non-null day lands in a new month. Every column (including
   // zero-state padding) carries a real date, so this stays correct across
@@ -384,11 +394,13 @@ export function ConsistencyHeatmap() {
           <h2 className="text-sm font-semibold text-themed truncate">
             Posting consistency
           </h2>
-          <span className="text-xs text-themed-dim ml-1">
-            last {displayDays} days
-          </span>
+          {data && hasPosts && (
+            <span className="text-xs text-themed-dim ml-1">
+              last {displayDays} days
+            </span>
+          )}
         </div>
-        {data && (
+        {data && hasPosts && (
           <div className="flex items-center gap-4 text-xs text-themed-muted">
             <span className="inline-flex items-center gap-1.5">
               <Flame className="h-3.5 w-3.5 text-[var(--color-primary)]" />
@@ -420,6 +432,17 @@ export function ConsistencyHeatmap() {
         </div>
       ) : error ? (
         <div className="text-center py-8 text-xs text-themed-dim">{error}</div>
+      ) : data && !hasPosts ? (
+        /* Left-aligned two-line strip, matching chart-kit's `ChartEmpty` —
+           not a centred poster, and no `measureRef`: with no grid to fit
+           there is nothing to measure and no widen-fetch to trigger. */
+        <div className="min-w-0 py-1 text-left">
+          <p className="text-body-sm text-themed-muted">No posting history yet</p>
+          <p className="text-label mt-1 max-w-[56ch] leading-relaxed text-themed-dim">
+            Publish your first post and your day-by-day posting rhythm fills in
+            here.
+          </p>
+        </div>
       ) : data ? (
         <div
           ref={measureRef}

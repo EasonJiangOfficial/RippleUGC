@@ -541,19 +541,19 @@ describe("OrgCreatorsRoster · per-card actions", () => {
     ).toBe(true);
   });
 
-  it("renders the marketplace 'View profile' action only for a listed creator", () => {
+  it("renders the marketplace 'View portfolio' action only when a public URL exists", () => {
     renderRoster({
       creators: [
-        creator({ id: "listed", name: "Listed", publicProfileUrl: "/creators/listed" }),
+        creator({ id: "listed", name: "Listed", publicProfileUrl: "/portfolio/listed" }),
         creator({ id: "unlisted", name: "Unlisted" }),
       ],
     });
     const link = within(cardFor("Listed")).getByRole("link", {
-      name: /view profile/i,
+      name: /view portfolio/i,
     });
-    expect(link.getAttribute("href")).toBe("/creators/listed");
+    expect(link.getAttribute("href")).toBe("/portfolio/listed");
     expect(
-      within(cardFor("Unlisted")).queryByRole("link", { name: /view profile/i }),
+      within(cardFor("Unlisted")).queryByRole("link", { name: /view portfolio/i }),
     ).toBeNull();
   });
 });
@@ -958,8 +958,8 @@ describe("OrgCreatorsRoster · emerald is the money accent, not a link accent", 
     renderRoster({
       creators: sample().map((c) => ({
         ...c,
-        portfolioUrl: "/creators/x",
-        publicProfileUrl: "/creators/y",
+        portfolioUrl: "/portfolio/x",
+        publicProfileUrl: "/portfolio/y",
       })),
     });
     const anchors = Array.from(document.querySelectorAll("a"));

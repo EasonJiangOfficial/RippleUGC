@@ -1,11 +1,13 @@
 /**
- * Guard: no product surface may render the browser's NATIVE date picker.
+ * Guard: no product surface may render the browser's NATIVE date or time
+ * picker.
  *
  * ═══ WHAT KEEPS BREAKING ═══════════════════════════════════════════════════
- * `<input type="date">` and `<input type="datetime-local">` hand the field to
- * the operating system's own picker. It ignores every theme token we own, so
- * on the dark shell it opens as a bright white OS panel, and its trigger glyph
- * is a browser-drawn calendar icon that no amount of CSS reliably restyles.
+ * `<input type="date">`, `<input type="datetime-local">` and
+ * `<input type="time">` hand the field to the operating system's own picker.
+ * It ignores every theme token we own, so on the dark shell it opens as a
+ * bright white OS panel, and its trigger glyph is a browser-drawn calendar or
+ * clock icon that no amount of CSS reliably restyles.
  *
  * The owner has reported this as a bug THREE separate times — the batch
  * composer's schedule rows, the dashboard's custom range, and again on the
@@ -15,11 +17,25 @@
  * a tripwire has now demonstrably failed three times, which is why this file
  * exists rather than a fourth round of edits.
  *
+ * ═══ WHY `time` IS IN HERE TOO ═════════════════════════════════════════════
+ * It was not, at first, and five native `<input type="time">` survived the
+ * sweep that retired the eight date inputs — a VA shift start and end, an
+ * auto-post interval start, its custom slots, and a weekly meeting time. The
+ * guard advertised a protection it only half provided, so those five read as
+ * approved rather than as missed. A time input is the SAME defect one control
+ * over: its value, its trigger glyph and its drop-down are all browser-painted
+ * and answer to no theme token of ours — including the `--:-- --` it shows
+ * when empty. (The dead CSS rule that used to fight the calendar version of
+ * that glyph is gone from app/globals.css; nothing rendered it any more.) All
+ * five are now TimeField, so this pattern needs no allowlist.
+ *
  * ═══ WHAT TO USE INSTEAD ═══════════════════════════════════════════════════
  *   date + time  → `components/ui/DateTimePicker.tsx`
  *   date only    → `components/ui/DateField.tsx` (the same picker in
  *                  `dateOnly` mode, speaking plain `YYYY-MM-DD` so it is a
  *                  drop-in for a native date input's value contract)
+ *   time only    → `components/ui/TimeField.tsx` (the same picker in
+ *                  `timeOnly` mode, speaking plain `HH:MM`)
  *
  * ═══ WHY IT SCANS THE WHOLE FILE, NOT LINE BY LINE ═════════════════════════
  * A line-based scan is the obvious implementation and it is the wrong one.
@@ -100,11 +116,17 @@ function stripComments(src: string): string {
 }
 
 /**
- * `type` = `date` | `datetime-local`, in any JSX spelling Prettier can produce:
- * `type="date"`, `type='date'`, `type={"date"}`, and any of those with the
- * whitespace already collapsed out by the caller.
+ * `type` = `date` | `datetime-local` | `time`, in any JSX spelling Prettier can
+ * produce: `type="date"`, `type='date'`, `type={"date"}`, and any of those with
+ * the whitespace already collapsed out by the caller.
+ *
+ * `datetime-local` is listed FIRST on purpose. Alternation is ordered, so with
+ * `date` leading, `type="datetime-local"` would try `date`, fail on the closing
+ * quote, and only match on backtracking — correct here, but one regex edit away
+ * from not being. Longest-first removes the dependency on that.
  */
-const NATIVE_DATE_ATTR = /\btype=\{?\s*["']\s*(date|datetime-local)\s*["']/g;
+const NATIVE_DATE_ATTR =
+  /\btype=\{?\s*["']\s*(datetime-local|date|time)\s*["']/g;
 
 function nativeDateTypesIn(src: string): string[] {
   const flat = stripComments(src).replace(/\s+/g, " ");
@@ -129,15 +151,25 @@ describe("no native date inputs", () => {
     expect(nativeDateTypesIn(`<input type="datetime-local" />`)).toEqual([
       "datetime-local",
     ]);
+    // `time` — the shape five inputs slipped through on. Pinned in every
+    // spelling, and pinned NOT to be swallowed by the `date` alternative.
+    expect(nativeDateTypesIn(`<input type="time" />`)).toEqual(["time"]);
+    expect(nativeDateTypesIn(`<input type='time' />`)).toEqual(["time"]);
+    expect(nativeDateTypesIn(`<Input type={"time"} />`)).toEqual(["time"]);
     // Prose and commented-out code are not occurrences.
     expect(nativeDateTypesIn(`/** was <input type="date"> once */`)).toEqual([]);
     expect(nativeDateTypesIn(`// <input type="date" />`)).toEqual([]);
     // Near-misses must not trip it.
     expect(nativeDateTypesIn(`<XAxis dataKey="date" />`)).toEqual([]);
     expect(nativeDateTypesIn(`const sortBy: SortBy = "date";`)).toEqual([]);
+    expect(nativeDateTypesIn(`<XAxis dataKey="time" />`)).toEqual([]);
+    expect(nativeDateTypesIn(`const range = { type: "time" };`)).toEqual([]);
+    // Types that merely START with a banned word are not banned.
+    expect(nativeDateTypesIn(`<input type="timezone" />`)).toEqual([]);
+    expect(nativeDateTypesIn(`<input type="datetime" />`)).toEqual([]);
   });
 
-  it("renders no <input type='date'> or type='datetime-local'", () => {
+  it("renders no native date, datetime-local or time input", () => {
     const offenders = sourceFiles
       .map((file) => ({
         file: relative(REPO_ROOT, file),
@@ -148,9 +180,10 @@ describe("no native date inputs", () => {
 
     expect(
       offenders,
-      `Native OS date pickers ignore our theme tokens and open as a white ` +
-        `panel on the dark shell. Use <DateField> for a date, or ` +
-        `<DateTimePicker> for a date + time.\nOffenders:\n${offenders.join("\n")}`,
+      `Native OS date and time pickers ignore our theme tokens and open as a ` +
+        `white panel on the dark shell. Use <DateField> for a date, ` +
+        `<TimeField> for a time, or <DateTimePicker> for a date + time.\n` +
+        `Offenders:\n${offenders.join("\n")}`,
     ).toEqual([]);
   });
 });

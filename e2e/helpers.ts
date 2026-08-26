@@ -14,6 +14,22 @@ export const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
  */
 export const STORAGE_STATE = 'e2e/.auth/user.json';
 
+/**
+ * The brand and brand-linked-creator equivalents.
+ *
+ * ⚠️ ONE STATE PER IDENTITY, FOR THE SAME REASON THERE IS ONE FOR THE CREATOR.
+ * `lib/auth/credentials.ts` rate-limits `login:<email>` to 10 attempts per 15
+ * minutes, and it counts PER EMAIL — so the single creator state above did
+ * nothing for `e2e/brand/**`, whose ~30 specs each signed in again as
+ * `testbrand@rippleugc.com` in their own `beforeEach`. The eleventh onwards
+ * were served "Too many attempts. Please try again later." on the login page,
+ * which from inside a spec reads as a missing heading, not as a rate limit.
+ * That is why the whole brand block looked like a seeding gap after the users
+ * were seeded and still failed.
+ */
+export const BRAND_STORAGE_STATE = 'e2e/.auth/brand.json';
+export const CREATOR_STORAGE_STATE = 'e2e/.auth/creator.json';
+
 // ─── Unique email generator for registration tests ─────────────────────────
 
 export function uniqueEmail(): string {
@@ -173,9 +189,19 @@ export async function waitForToast(page: Page, text?: string): Promise<void> {
 }
 
 // ─── Navigate helper ────────────────────────────────────────────────────────
+// waitUntil: 'domcontentloaded', NEVER 'networkidle'. Playwright's default
+// test timeout is 30s, and the FIRST navigation after a nuked `.next` spends
+// that budget in Next's compile before the network ever goes idle — observed
+// as `page.goto: Test timeout of 30000ms exceeded ... waiting until
+// "networkidle"` on whichever spec happens to touch a heavy route first
+// (e2e/finances.spec.ts:23 while gating PR #1494). Readiness is the caller's
+// existing `expect(...).toBeVisible({ timeout })`. Callers that intercept a
+// request already wait themselves (several `waitForLoadState('networkidle')`
+// after this helper). `__tests__/e2e-navigateTo-waituntil.guard.test.ts`
+// fails the unit suite if this drifts back.
 
 export async function navigateTo(page: Page, path: string): Promise<void> {
-  await page.goto(path, { waitUntil: 'networkidle' });
+  await page.goto(path, { waitUntil: 'domcontentloaded' });
 }
 
 // ─── Wait for app to load (spinner gone) ────────────────────────────────────

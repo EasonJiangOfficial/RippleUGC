@@ -5,6 +5,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mockPrisma = vi.hoisted(() => ({
   user: { findUnique: vi.fn(), update: vi.fn() },
+  portfolio: { findFirst: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -18,6 +19,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockPrisma.user.findUnique.mockResolvedValue(null);
   mockPrisma.user.update.mockResolvedValue({});
+  mockPrisma.portfolio.findFirst.mockResolvedValue(null);
 });
 
 describe("slugifyName", () => {
@@ -62,6 +64,25 @@ describe("generateUniqueMarketplaceSlug", () => {
   it("lets a user keep its own slug via exceptUserId", async () => {
     mockPrisma.user.findUnique.mockResolvedValue({ id: "me" });
     expect(await generateUniqueMarketplaceSlug("Jane Doe", "me")).toBe("jane-doe");
+  });
+
+  it("treats a live Portfolio.slug as taken even when no User.marketplaceSlug matches", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(null);
+    mockPrisma.portfolio.findFirst.mockImplementation(
+      ({ where }: { where: { slug: string } }) =>
+        Promise.resolve(where.slug === "jane-doe" ? { id: "p-other" } : null),
+    );
+    expect(await generateUniqueMarketplaceSlug("Jane Doe")).toBe("jane-doe-2");
+  });
+
+  it("lets a user keep a slug that belongs to their own Portfolio row", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(null);
+    mockPrisma.portfolio.findFirst.mockResolvedValue(null);
+    expect(await generateUniqueMarketplaceSlug("Jane Doe", "me")).toBe("jane-doe");
+    const pfWhere = mockPrisma.portfolio.findFirst.mock.calls[0][0].where;
+    expect(pfWhere.slug).toBe("jane-doe");
+    expect(pfWhere.status).toEqual({ not: "DELETED" });
+    expect(pfWhere.NOT).toEqual({ userId: "me" });
   });
 });
 

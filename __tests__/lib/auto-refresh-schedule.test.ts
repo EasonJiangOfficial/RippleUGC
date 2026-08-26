@@ -17,6 +17,7 @@
  */
 import { describe, it, expect } from "vitest";
 import {
+  isAutoRefreshSettingsLoadFailure,
   shouldRunAutoRefresh,
   type AutoRefreshDecision,
 } from "@/lib/auto-refresh-schedule";
@@ -215,5 +216,33 @@ describe("shouldRunAutoRefresh — disabled + corrupt settings never run", () =>
         reason: "invalid-hour",
       });
     }
+  });
+});
+
+describe("isAutoRefreshSettingsLoadFailure — settings never loaded", () => {
+  it("matches the production Auto View Refresh Prisma banner", () => {
+    expect(
+      isAutoRefreshSettingsLoadFailure(
+        "\nInvalid `prisma.siteSettings.findUnique()` invocation in\n" +
+          "/app/lib/site-settings.ts:128:41\n",
+      ),
+    ).toBe(true);
+  });
+
+  it("matches the prefixed heartbeat written after this fix", () => {
+    expect(
+      isAutoRefreshSettingsLoadFailure(
+        "settings-load-failed: FATAL: (ECHECKOUTTIMEOUT)",
+      ),
+    ).toBe(true);
+  });
+
+  it("does NOT match a mid-sync failure (same-day retry would hit rate limits)", () => {
+    expect(
+      isAutoRefreshSettingsLoadFailure(
+        "failed after 12 users, 40 synced: provider down",
+      ),
+    ).toBe(false);
+    expect(isAutoRefreshSettingsLoadFailure(undefined)).toBe(false);
   });
 });

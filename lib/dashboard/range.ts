@@ -189,6 +189,14 @@ export function viaRippleLabel(range: DashboardRangeKey): string {
  * `default` is deliberately NOT folded in with `all`: an unrecognised key is
  * an unknown span, so it claims no duration at all rather than asserting a
  * window nobody asked for.
+ *
+ * ⚠️ GRAMMAR IS NOT THE WHOLE CONTRACT. "all-time range" slots into both
+ * templates, but a span is also used to tell a creator to WIDEN the dates, and
+ * for `all` there is nothing wider — which is how the view-distribution card
+ * came to tell a creator with zero posts "It needs at least one post in the
+ * all-time range". Callers that give date advice must branch on
+ * {@link rangeIsAllTime} rather than reading the label; `chartEmptyCopy`'s
+ * `allTime` input is that branch, made once for the whole copy family.
  */
 export function earningsSpanLabel(range: DashboardRangeKey): string {
   switch (range) {
@@ -207,4 +215,12 @@ export function earningsSpanLabel(range: DashboardRangeKey): string {
     default:
       return "selected range";
   }
+}
+
+/**
+ * True when the selected range has NO lower bound, so no wider range exists.
+ * The one fact `earningsSpanLabel`'s string cannot carry — see its doc.
+ */
+export function rangeIsAllTime(range: DashboardRangeKey): boolean {
+  return range === "all";
 }

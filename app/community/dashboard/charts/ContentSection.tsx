@@ -41,7 +41,6 @@ import { SectionHeading } from "./TrendsSection";
 import {
   ChartCard,
   ChartEmpty,
-  Donut,
   PLATFORM_COLORS,
   PLATFORM_LABELS,
   axisTick,
@@ -52,8 +51,10 @@ import {
   fmtIsoDayShort,
   seqColor,
   GRID_STROKE,
+  Donut,
 } from "./chart-kit";
 import type { DonutSlice } from "./chart-kit";
+import { formatViewCount } from "@/lib/format-views";
 
 
 interface ContentSectionProps {
@@ -393,7 +394,7 @@ function TopVideoCard({ video }: TopVideoCardProps) {
           <div className="flex items-center gap-2 text-xs font-semibold tabular-nums">
             <span className="inline-flex items-center gap-1">
               <Eye className="h-3 w-3" />
-              {fmtCompact(video.views)}
+              {formatViewCount(video.views)}
             </span>
             <span className="inline-flex items-center gap-1 opacity-90">
               <Heart className="h-3 w-3" />

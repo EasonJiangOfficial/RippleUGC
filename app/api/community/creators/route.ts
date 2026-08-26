@@ -52,6 +52,7 @@ import {
 } from "@/lib/org/roster-row";
 import { aggregateMembers } from "../dashboard/aggregate";
 import { orgVisibleAccountWhere } from "@/lib/brand/member-visibility";
+import { collapseLiveAccountCards } from "@/lib/accounts/collapse-live-cards";
 
 /** An empty tracker payload for a member with no tracker data set. */
 const EMPTY_TRACKER: TrackerFieldsPayload = {
@@ -215,6 +216,11 @@ export async function GET() {
           platform: true,
           username: true,
           platformUserId: true,
+          // Credential fields so collapseLiveAccountCards can keep the
+          // usable row when Outstand + Post for Me share a handle.
+          provider: true,
+          tokenExpiresAt: true,
+          needsReauthAt: true,
         },
       }),
       getMarketplaceAbout(memberIds),
@@ -228,18 +234,22 @@ export async function GET() {
       prisma.progressLogEntry.findMany(
         latestEntryPerCreatorQuery(leader.communityId, memberIds),
       ),
-      // Public marketplace profile links — the same batched, listed-only read
-      // the brand roster uses for its "View profile" action. Money-free.
+      // Public marketplace portfolio links — the same batched read the brand
+      // roster uses for its "View portfolio" action. Money-free.
       getPublicProfileUrls(memberIds),
     ]);
 
+  // Collapse duplicate live rows (same platform + handle) to the usable
+  // credential before resolving profile URLs or painting chips.
+  const uniqueAccounts = collapseLiveAccountCards(connectedAccounts);
+
   // Phase 2: resolve working profile URLs from the accounts fetched above
   // (consumes step-4's result; a SECOND phase, not the same Promise.all).
-  const profileUrlByAccount = await buildProfileUrlMap(connectedAccounts);
+  const profileUrlByAccount = await buildProfileUrlMap(uniqueAccounts);
 
   // Connected accounts → per-member handle chips.
   const accountsByMember = new Map<string, OrgRosterAccount[]>();
-  for (const acc of connectedAccounts) {
+  for (const acc of uniqueAccounts) {
     const list = accountsByMember.get(acc.userId) ?? [];
     list.push({
       platform: acc.platform,
@@ -297,15 +307,14 @@ export async function GET() {
         bio: cf?.creatorBio ?? market?.bio ?? null,
       },
       // Canonical portfolio URL: the leader-typed BrandMembership.portfolioUrl
-      // takes priority; otherwise derive the marketplace profile from the
+      // takes priority; otherwise derive the marketplace portfolio from the
       // creator's OWN marketplaceSlug when they are a non-hidden CREATOR (NOT
-      // conditioned on a listed portfolio — that's only the legacy fallback,
-      // profile.ts:735). Every candidate is re-validated http(s)/relative-only
-      // inside the shared builder.
+      // conditioned on a listed Portfolio row). Every candidate is re-validated
+      // http(s)/relative-only inside the shared builder.
       portfolioUrlCandidates: [
         membership?.portfolioUrl ?? null,
         cf && cf.role === "CREATOR" && !cf.marketplaceHidden && cf.marketplaceSlug
-          ? `/creators/${cf.marketplaceSlug}`
+          ? `/portfolio/${cf.marketplaceSlug}`
           : null,
       ],
       publicProfileUrl: profileUrls.get(row.creatorId) ?? null,

@@ -52,7 +52,10 @@ export async function GET(_req: NextRequest) {
         where: { status: "PUBLISHED" },
         select: {
           userId: true,
-          targets: { select: { viewCount: true } },
+          // Views come from the linked PlatformPost. `PostTarget.viewCount` is
+          // write-dead since PR #1553 deleted its only writer, so this card's
+          // "total views" read 0 for every campaign.
+          targets: { select: { platformPost: { select: { viewCount: true } } } },
         },
       },
     },
@@ -66,7 +69,10 @@ export async function GET(_req: NextRequest) {
     const totalViews = campaign.scheduledPosts.reduce(
       (sum, post) =>
         sum +
-        post.targets.reduce((tSum, t) => tSum + (t.viewCount ?? 0), 0),
+        post.targets.reduce(
+          (tSum, t) => tSum + (t.platformPost?.viewCount ?? 0),
+          0,
+        ),
       0
     );
 

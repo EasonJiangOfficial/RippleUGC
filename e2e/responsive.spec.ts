@@ -45,7 +45,7 @@ test.describe('Mobile Responsiveness', () => {
     // The standalone "Manual Upload" block is gone — the post form is the
     // planner slideout now. See e2e/helpers.ts#openPlannerSlideout.
     if (!(await openPlannerSlideout(page))) {
-      test.skip();
+      test.skip(true, "Planner has no rows for this user — not a selector bug");
       return;
     }
 
@@ -88,9 +88,13 @@ test.describe('Mobile Responsiveness', () => {
     await page.getByTestId('planner-view-control').first().click();
     await page.getByRole('menuitemradio', { name: 'Calendar' }).click();
 
-    await expect(page.getByRole('button', { name: /month/i })).toBeVisible({
-      timeout: 10_000,
-    });
+    // `{ exact: true }`, not /month/i: the calendar also renders "Previous
+    // month" and "Next month" arrow buttons, so the loose regex resolved to
+    // three elements and failed strict mode. This is the forward-merge from
+    // origin/main surfacing — the arrows gained aria-labels there.
+    await expect(
+      page.getByRole('button', { name: 'month', exact: true }),
+    ).toBeVisible({ timeout: 10_000 });
 
     // The month grid is wider than a 390px viewport, so it scrolls INSIDE its
     // own box — the page body must not (app/posts/create/page.tsx:404).

@@ -15,6 +15,12 @@
 
 set -o pipefail
 
+# Shared with scripts/main-canary.sh: the full-suite mutex, the verdict rules,
+# and the starvation re-check. Resolved from THIS script's own location, not the
+# tree being checked, so it works whatever worktree the session is in.
+HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$HOOK_DIR/../../scripts/fullsuite.sh"
+
 INPUT=$(cat)
 STOP_HOOK_ACTIVE=$(echo "$INPUT" | jq -r '.stop_hook_active // false')
 
@@ -81,6 +87,10 @@ cd "$TARGET_DIR" || exit 0
 # Name the tree in every message below. The failure this fixes was invisible
 # precisely because the output never said which branch it was talking about.
 CHECKED_TREE=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "?")
+CHECKED_SHA=$(git rev-parse --short HEAD 2>/dev/null || echo "?")
+CHECKED_DIRTY=""
+[ -n "$(git status --porcelain 2>/dev/null | head -1)" ] && CHECKED_DIRTY="+dirty"
+CHECKED_TREE="$CHECKED_TREE $CHECKED_SHA$CHECKED_DIRTY"
 if [ "$TARGET_DIR" != "$CLAUDE_PROJECT_DIR" ]; then
   CHECKED_TREE="$CHECKED_TREE @ ${TARGET_DIR##*/}"
 fi
@@ -95,6 +105,16 @@ if [ -z "$UNCOMMITTED_CODE" ]; then
   # Also check if the most recent commit touched code (could be the session's work).
   RECENT_CODE=$(git log -1 --name-only --pretty=format: 2>/dev/null | \
     grep -E '\.(ts|tsx|js|jsx|prisma)$' | head -1)
+  # ⚠️ A MERGE COMMIT LISTS NO FILES. `git log -1 --name-only` prints nothing for
+  # one, so a clean tree whose HEAD is a merge made this gate exit 0 in silence —
+  # measured, not theorised. That is the worst possible moment to skip: the repo
+  # CLAUDE.md names forward-merging origin/main as the ONE thing that keeps the
+  # local gate as strong as the CI it replaced, because a stale branch can be
+  # green on its own while main has since added a test it breaks. Always run on
+  # a merge.
+  if [ -z "$RECENT_CODE" ] && git rev-parse -q --verify HEAD^2 >/dev/null 2>&1; then
+    RECENT_CODE="<merge commit>"
+  fi
   if [ -z "$RECENT_CODE" ]; then
     exit 0
   fi
@@ -140,44 +160,49 @@ fi
 # mandatory — webstorage off, and a raised heap. Never scope this to a glob:
 # scoped runs merged red twice (#721, #728) by skipping suites that import the
 # changed module.
-TEST_OUTPUT=$(NODE_OPTIONS="--no-experimental-webstorage --max-old-space-size=5120" npx vitest run 2>&1)
-TEST_EXIT=$?
-
-# The vitest test-count line, e.g.:
-#   "Tests  3 failed | 2061 passed | 17 skipped (2081)"  → has a failed count
-#   "Tests  2064 passed | 17 skipped (2081)"             → 0 failed
-TEST_SUMMARY=$(echo "$TEST_OUTPUT" | grep -E "^ *Tests +[0-9]" | tail -1)
-
-# Pull the integer immediately before the word "failed" on that line.
-# Empty when the summary has no "failed" token (i.e. 0 tests failed).
-FAILED_COUNT=$(echo "$TEST_SUMMARY" | grep -oE "[0-9]+ failed" | grep -oE "^[0-9]+" | head -1)
-
-# Vitest prints "FAIL <file>" / " FAIL <file>" for each failing test file.
-FAILED_LINES=$(echo "$TEST_OUTPUT" | grep -E "^ *FAIL " | head -10)
-
-TESTS_FAILED=0
-# Real failure 1: vitest reported one or more failed tests.
-if [ -n "$FAILED_COUNT" ] && [ "$FAILED_COUNT" -gt 0 ] 2>/dev/null; then
-  TESTS_FAILED=1
-fi
-# Real failure 2: a test file is listed as FAIL.
-if [ -n "$FAILED_LINES" ]; then
-  TESTS_FAILED=1
-fi
-# Real failure 3: vitest never produced a summary line — it crashed before
-# running tests (config error, import failure, etc.). A non-zero exit with no
-# summary is a genuine failure, not unhandled-rejection noise.
-if [ -z "$TEST_SUMMARY" ] && [ "$TEST_EXIT" -ne 0 ]; then
-  TESTS_FAILED=1
+# ⚠️ ONE FULL SUITE AT A TIME. Until 2026-08-24 this hook ran the suite with no
+# regard for what else was on the box, and that MANUFACTURED FALSE REDS: at
+# 01:03 it reported `Tests 1 failed | 28097 passed`, and the single named file
+# passed 3 of 3 in 1.05 seconds run alone, same tree, same commit, at load
+# 47.41. A false red costs a real investigation every time and is
+# indistinguishable from the true red this gate exists to catch.
+#
+# So it QUEUES rather than competes. Queuing beats skipping: skipping loses
+# coverage, and this hook is the only thing that runs the suite before work is
+# called done. The wait is bounded so the gate cannot hang forever behind a
+# wedged lock; if it times out we still run, and say so.
+FULLSUITE_LOCK_OWNER="stop-hook:$CHECKED_TREE"
+CONTENDED=0
+if fullsuite_lock_acquire "${FULLSUITE_LOCK_WAIT:-1500}"; then
+  [ "$FULLSUITE_LOCK_WAITED" -gt 0 ] &&
+    echo "[hook] waited ${FULLSUITE_LOCK_WAITED}s for the full-suite lock" >&2
+else
+  CONTENDED=1
+  echo "[hook] ⚠️  full-suite lock still held after ${FULLSUITE_LOCK_WAITED}s — running anyway, under contention" >&2
 fi
 
-if [ "$TESTS_FAILED" -ne 0 ]; then
+fullsuite_run
+TEST_EXIT=$FULLSUITE_EXIT
+TEST_SUMMARY=$FULLSUITE_SUMMARY
+VERDICT=$(fullsuite_verdict)
+
+# A red under load is not evidence. Re-run only the named files, alone. If they
+# all pass alone it was CPU starvation, not a regression — that is the manual
+# disproof that has burned two full agent runs on this repo.
+if [ "$VERDICT" = "fail" ]; then
+  echo "[hook] red — re-running the failing files alone to rule out CPU starvation (load $(fullsuite_load_average))..." >&2
+  VERDICT=$(fullsuite_recheck_failed_alone "$FULLSUITE_FAILED_FILES")
+fi
+
+fullsuite_lock_release
+
+if [ "$VERDICT" = "fail" ] || [ "$VERDICT" = "crash" ]; then
   echo "" >&2
   echo "❌ Tests failed in [$CHECKED_TREE]. Summary: ${TEST_SUMMARY:-<no summary — vitest crashed>}" >&2
   echo "" >&2
-  if [ -n "$FAILED_LINES" ]; then
-    echo "Failing test files:" >&2
-    echo "$FAILED_LINES" >&2
+  if [ -n "$FULLSUITE_FAILED_FILES" ]; then
+    echo "Failing test files (each re-checked ALONE and still failing):" >&2
+    echo "$FULLSUITE_FAILED_FILES" >&2
     echo "" >&2
   fi
   echo "Fix the failures before finishing. (Run: NODE_OPTIONS=\"--no-experimental-webstorage --max-old-space-size=5120\" npx vitest run)" >&2
@@ -185,9 +210,17 @@ if [ "$TESTS_FAILED" -ne 0 ]; then
 fi
 
 ELAPSED=$(($(date +%s) - START))
-if [ "$TEST_EXIT" -ne 0 ]; then
-  echo "[hook] ✅ [$CHECKED_TREE] type-check clean + $TEST_SUMMARY (${ELAPSED}s) — 0 test failures (vitest exit $TEST_EXIT was unhandled-rejection noise, not a test failure)" >&2
-else
-  echo "[hook] ✅ [$CHECKED_TREE] type-check clean + $TEST_SUMMARY (${ELAPSED}s)" >&2
-fi
+case "$VERDICT" in
+  flaky)
+    # Failed in the full run, passes alone. Report it, do NOT block on it.
+    echo "[hook] ⚠️  [$CHECKED_TREE] $TEST_SUMMARY — but every failing file PASSES ALONE at load $(fullsuite_load_average). CPU starvation, not a regression: $(echo "$FULLSUITE_FAILED_FILES" | tr '\n' ' ')(${ELAPSED}s)" >&2 ;;
+  teardown)
+    # vitest exits 1 on an unhandled rejection AFTER the tests, with ZERO failed
+    # tests (#745; live suspect fac479b2, a 4s toast timer firing past teardown).
+    echo "[hook] ✅ [$CHECKED_TREE] type-check clean + $TEST_SUMMARY (${ELAPSED}s) — 0 test failures. vitest exit $TEST_EXIT is a TEARDOWN error, not a failure: ${FULLSUITE_ERRORS_LINE# }" >&2 ;;
+  *)
+    NOTE=""
+    [ "$CONTENDED" = "1" ] && NOTE=" (ran under lock contention)"
+    echo "[hook] ✅ [$CHECKED_TREE] type-check clean + $TEST_SUMMARY (${ELAPSED}s)$NOTE" >&2 ;;
+esac
 exit 0

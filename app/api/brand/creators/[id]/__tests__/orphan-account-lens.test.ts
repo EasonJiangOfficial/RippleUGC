@@ -31,7 +31,7 @@ import {
 const mocks = vi.hoisted(() => ({
   getServerSession: vi.fn(),
   prisma: {
-    user: { findUnique: vi.fn() },
+    user: { findUnique: vi.fn(), findMany: vi.fn() },
     brandTeamMember: { findMany: vi.fn() },
     brandMembership: { findUnique: vi.fn() },
     campaign: { findFirst: vi.fn(), create: vi.fn() },
@@ -39,8 +39,7 @@ const mocks = vi.hoisted(() => ({
     scheduledPost: { findMany: vi.fn() },
     platformPost: { findMany: vi.fn() },
     payment: { findMany: vi.fn(), aggregate: vi.fn() },
-    // getPublicProfileUrls() -> prisma.portfolio.findMany (public marketplace
-    // profile link on the creator-detail payload).
+    // getPublicProfileUrls() -> prisma.user.findMany (marketplaceSlug).
     portfolio: { findMany: vi.fn() },
   },
   getOrCreateBrandCampaign: vi.fn(),
@@ -279,6 +278,7 @@ function seed(posts: readonly LensPost[] = POSTS) {
     },
   });
   mocks.prisma.scheduledPost.findMany.mockResolvedValue([]);
+  mocks.prisma.user.findMany.mockResolvedValue([]);
   mocks.prisma.portfolio.findMany.mockResolvedValue([]);
   mocks.prisma.payment.findMany.mockResolvedValue([]);
   mocks.prisma.payment.aggregate.mockResolvedValue({ _sum: { amount: 0 } });

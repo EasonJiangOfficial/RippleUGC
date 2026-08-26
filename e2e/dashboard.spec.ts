@@ -89,24 +89,33 @@ test.describe('Dashboard', () => {
       timeout: 10_000,
     });
 
-    // Either the empty state message or at least one post card is rendered.
-    const emptyState = page.getByText(
-      "No posts yet. Posts appear here as your creators' content syncs.",
+    // Latest Posts is the card that used to be the Recent Activity PostCards.
+    // PR #1501 replaced the centred poster (and the old "your creators'
+    // content syncs" sentence) with ChartEmpty. Pin the locator on the
+    // attribute, not the sentence: copy has already moved once, and
+    // ChartEmpty also appears on Top Videos / analytics bands, so this
+    // MUST stay scoped to the Latest Posts card.
+    const latestPosts = page.locator(
+      '[data-tutorial="recent-activity"] [data-dashboard-card="latestPosts"]',
     );
-    const hasEmpty = await emptyState.isVisible();
+    await expect(latestPosts).toBeVisible();
 
-    if (!hasEmpty) {
-      // If there are posts, at least one PostCard container should exist.
-      // PostCards render inside the "space-y-3" container under Recent Activity.
-      const activitySection = page
-        .locator('[data-tutorial="recent-activity"]');
-      await expect(activitySection).toBeVisible();
+    const emptyState = latestPosts.locator('[data-chart-empty="true"]');
+    // Filled body is a <ul> of LatestPostRow <li>s. The old PostCard
+    // stack (space-y-3 children) is gone, so a class-name locator here
+    // would be as dead as the sentence above.
+    const postItems = latestPosts.locator('ul > li');
 
-      // At least one child element exists in the posts list
-      const postItems = activitySection.locator('.space-y-3 > *');
-      await expect(postItems.first()).toBeVisible();
-    } else {
+    // Self-fetch: loading shows a spinner, not either of these. Wait until
+    // the card settles before branching, or `hasEmpty` is always false.
+    await expect(emptyState.or(postItems.first())).toBeVisible({
+      timeout: 10_000,
+    });
+
+    if (await emptyState.isVisible()) {
       await expect(emptyState).toBeVisible();
+    } else {
+      await expect(postItems.first()).toBeVisible();
     }
   });
 

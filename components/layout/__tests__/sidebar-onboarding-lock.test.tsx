@@ -6,11 +6,11 @@
  * in the sidebar — greyed out, unclickable, with copy explaining what
  * unlocks it — never disappear from the nav. This file pins that contract
  * for the routes the sidebar actually links to (Finances, the pro-gated
- * Inspiration item, and Analytics — the Tools and Campaigns nav items were
- * removed in UI cleanup batch 2; Campaigns/Accounts now live as tabs on the
- * Auto Poster); the full NAV_RULES → copy matrix (including routes no
- * longer in the nav, e.g. /accounts, /dashboard/portfolio, /video-feedback)
- * is pinned in lib/creator/__tests__/onboarding-roadmap-shared.test.ts.
+ * Inspiration item, Analytics, and Portfolio — the Tools and Campaigns nav
+ * items were removed in UI cleanup batch 2; Campaigns/Accounts now live as
+ * tabs on the Auto Poster); the full NAV_RULES → copy matrix (including
+ * routes no longer in the nav, e.g. /accounts, /video-feedback) is pinned in
+ * lib/creator/__tests__/onboarding-roadmap-shared.test.ts.
  *
  * Analytics (owner directive, 2026-07-22): while the roadmap gate is active
  * (the SAME "plan" step that gates Referrals and drives the /dashboard
@@ -152,6 +152,7 @@ describe("Sidebar · onboarding-locked items are RENDERED, not absent", () => {
   it.each([
     ["Finances", "/finances", "accounts" as const, "Locked — Connect your accounts to unlock"],
     ["Analytics", "/dashboard", "plan" as const, "Locked — Plan your first week to unlock"],
+    ["Portfolio", "/dashboard/portfolio", "campaign" as const, "Locked — Set up your campaign to unlock"],
   ])("%s is present, greyed, and href-neutralized when %s is incomplete", (name, href, stepId, reason) => {
     stubRoadmap(buildSteps({ [stepId]: { completed: false, skipped: false } }));
     render(<SidebarContent />);
@@ -282,6 +283,14 @@ describe("Sidebar · proOnly plan gate is UNCHANGED (regression pin)", () => {
     const link = await screen.findByRole("link", { name: "Inspiration" });
     expect(link.getAttribute("href")).toBe("/inspiration");
     expect(link.getAttribute("aria-disabled")).toBeNull();
+  });
+});
+
+describe("Sidebar · Portfolio nav item", () => {
+  it("renders Portfolio pointing at /dashboard/portfolio", () => {
+    render(<SidebarContent />);
+    const link = screen.getByRole("link", { name: "Portfolio" });
+    expect(link.getAttribute("href")).toBe("/dashboard/portfolio");
   });
 });
 

@@ -1,7 +1,20 @@
 import { test, expect } from '@playwright/test';
 import { login, TEST_USER_EMAIL, TEST_USER_PASSWORD, navigateTo } from './helpers';
+import {
+  connectAccountForTestUser,
+  disconnectAccountForTestUser,
+} from './helpers/connected-account';
 
 test.describe('Finances', () => {
+  // `/finances` is gated on the "accounts" onboarding step
+  // (NAV_RULES["/finances"] = "accounts"), and app/finances/layout.tsx
+  // redirects away server-side when it is incomplete — so without this the
+  // three tests below assert about a page they never reach. Scoped here, and
+  // removed again, rather than seeded globally: see the fixture's header for
+  // why completing that step for every spec is not a safe shortcut.
+  test.beforeAll(connectAccountForTestUser);
+  test.afterAll(disconnectAccountForTestUser);
+
   test.beforeEach(async ({ page }) => {
     await login(page, TEST_USER_EMAIL, TEST_USER_PASSWORD);
     await page.waitForURL('**/dashboard', { timeout: 15_000 });

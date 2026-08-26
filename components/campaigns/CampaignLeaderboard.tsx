@@ -29,6 +29,7 @@ import {
 import { TikTokIcon, InstagramIcon } from "@/components/ui/PlatformIcon";
 import { formatHandle } from "@/lib/platform-display";
 import { UserAvatar } from "@/components/ui/UserAvatar";
+import { formatViewCount } from "@/lib/format-views";
 
 type View = "creators" | "videos";
 
@@ -562,7 +563,7 @@ function VideoRow({ entry }: { entry: VideoEntry }) {
       </div>
       <div className="flex items-center gap-1 text-sm font-semibold text-themed shrink-0 tabular-nums">
         <Eye className="w-3.5 h-3.5 text-themed-dim" />
-        {fmtViews(entry.views)}
+        {formatViewCount(entry.views)}
       </div>
       {entry.postUrl && (
         <ExternalLink className="w-3.5 h-3.5 text-themed-dim shrink-0" />

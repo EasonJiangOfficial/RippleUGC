@@ -1,7 +1,7 @@
 /**
  * Integration tests for lib/sync/youtube-sync.ts
  *
- * Tests the syncYouTubePosts and refreshYouTubeViews functions.
+ * Tests the syncYouTubePosts function.
  * All HTTP (axios) and Prisma calls are mocked so no network or DB access occurs.
  *
  * Covered:
@@ -20,6 +20,12 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 vi.mock("axios");
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    // getSiteSettings' only query. The sync reads the SITE view-freeze window
+    // when its caller supplies none, instead of silently falling through to
+    // the hardcoded 14-day default (ticket dab2c1e3).
+    siteSettings: {
+      findUnique: async () => ({ id: "default", viewFreezeDays: 14 }),
+    },
     postViewSnapshot: {
       findFirst: vi.fn().mockResolvedValue(null),
       create: vi.fn().mockResolvedValue({ id: "snap-mock" }),
@@ -48,7 +54,6 @@ import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import {
   syncYouTubePosts,
   syncYouTubeChannelStats,
-  refreshYouTubeViews,
 } from "@/lib/sync/youtube-sync";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
