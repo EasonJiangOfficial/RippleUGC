@@ -350,7 +350,12 @@ interface SidebarContentProps {
 }
 
 /** The Ripple wordmark, theme-swapped. Local static assets, so no fallback. */
-function RippleWordmark({ className }: { readonly className?: string }) {
+// Exported for AppLayout's mobile header, which renders the wordmark outside
+// the sidebar. Production kept this file-local while its own AppLayout did not
+// use it; V2's AppLayout imports it, and the 2026-08-26 catch-up merge paired
+// production's Sidebar with V2's AppLayout. Exporting is the smaller, safer
+// reconciliation than forking a second wordmark.
+export function RippleWordmark({ className }: { readonly className?: string }) {
   return (
     <>
       {/* eslint-disable-next-line @next/next/no-img-element */}

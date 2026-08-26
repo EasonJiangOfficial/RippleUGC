@@ -588,7 +588,12 @@ export async function middleware(req: NextRequest) {
   //    403'd (API); anonymous page hits go to /login.
   const isVaPage = pathname === "/va" || pathname.startsWith("/va/");
   const isVaApi = pathname.startsWith("/api/va");
-  // The public ICS feed (isPublicCalendarFeed, defined above) bypasses the VA
+  // There is NO public bypass of the VA gate any more: the ICS feed and the
+  // whole in-app warmup product it fed were deleted (see the tombstone above),
+  // and production's leftover `!isPublicCalendarFeed` guard came across in the
+  // 2026-08-26 catch-up merge referencing a name that no longer exists. Dropping
+  // the guard rather than restoring the name is the strictly safer resolution and
+  // the one the tombstone asks for. The old comment continued:
   // blanket for its EXACT GET path only — token-authed in the route.
   {
     const token = await getToken({
@@ -634,7 +639,7 @@ export async function middleware(req: NextRequest) {
         }
         return NextResponse.redirect(new URL("/va", req.url));
       }
-    } else if (!isPublicCalendarFeed && (isVaPage || isVaApi)) {
+    } else if (isVaPage || isVaApi) {
       // Non-VA reaching the VA surface. An owner previewing a VA seat (verified
       // above) is admitted here — that IS the feature.
       if (!adminActingAs && !previewingVaSeat) {
