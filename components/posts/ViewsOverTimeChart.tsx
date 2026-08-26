@@ -29,6 +29,7 @@ import { format, subDays } from "date-fns";
 import { Card } from "@/components/shadcn/card";
 import { TrendingUp } from "lucide-react";
 import { formatHandle } from "@/lib/platform-display";
+import { formatCompactCount } from "@/lib/format-views";
 
 export interface ViewHistoryPoint {
   readonly capturedAt: string;
@@ -76,9 +77,10 @@ function seriesColor(platform: string, index: number): string {
 }
 
 function fmtViews(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
+  if (n < 1_000) return n.toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 interface ChartPoint {

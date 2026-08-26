@@ -44,7 +44,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { PostingCadenceCalendar } from "@/components/charts/PostingCadenceCalendar";
 import type { CadenceData, DateRangePreset } from "@/lib/brand/creator-cadence";
 import { loadedTerminalThumbPixel } from "@/lib/inspiration/thumbnail-proxy";
-import { formatViewCount } from "@/lib/format-views";
+import { formatViewCount, formatCompactCount } from "@/lib/format-views";
 
 interface CadenceVideo {
   videoId: string;
@@ -77,9 +77,9 @@ const PRESETS: { value: DateRangePreset; label: string }[] = [
 ];
 
 function fmtNum(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return String(n);
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 function fmtDate(iso: string): string {
