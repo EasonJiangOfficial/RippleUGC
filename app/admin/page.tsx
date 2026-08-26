@@ -14,6 +14,12 @@ import {
   LayoutTemplate,
   AlertOctagon,
   Megaphone,
+  Link2,
+  GraduationCap,
+  Map as MapIcon,
+  Route as RouteIcon,
+  FolderOpen,
+  PhoneCall,
   Gift,
   FileText,
   Film,
@@ -35,6 +41,13 @@ import AdminInspirationTab from "./components/AdminInspirationTab";
 import AdminPortfolioBuilderTab from "./components/AdminPortfolioBuilderTab";
 import AdminSystemHealthTab from "./components/AdminSystemHealthTab";
 import AdminEditJobQueue from "./components/AdminEditJobQueue";
+import AdminBoostedAccountsTab from "./components/AdminBoostedAccountsTab";
+import AdminPartnerCallsTab from "./components/AdminPartnerCallsTab";
+import AdminEditorsTab from "./components/AdminEditorsTab";
+import AdminEditorCourseTab from "./components/AdminEditorCourseTab";
+import AdminEditorRoadmapTab from "./components/AdminEditorRoadmapTab";
+import AdminCreatorRoadmapTab from "./components/AdminCreatorRoadmapTab";
+import AdminEditorResourcesTab from "./components/AdminEditorResourcesTab";
 import { AdminNav, type AdminNavItem } from "./components/AdminNav";
 import { useAdminTab } from "@/lib/hooks/useAdminTab";
 import {
@@ -638,12 +651,38 @@ export default function AdminPage() {
     { id: "stats", label: "Stats", icon: BarChart3 },
     { id: "manage", label: "Manage", icon: Users },
     { id: "campaigns", label: "UGC Deals", icon: Megaphone },
+    { id: "boosted-accounts", label: "Boosted Accounts", icon: Link2 },
+    // Beside Boosted Accounts on purpose: a row in the partner-call queue is
+    // resolved by attaching an account on that tab.
+    { id: "partner-calls", label: "Partner Calls", icon: PhoneCall },
     { id: "settings", label: "Settings", icon: Settings },
     { id: "referrals", label: "Referrals", icon: Gift },
     { id: "costs", label: "Costs", icon: DollarSign },
     { id: "invoices", label: "Invoices", icon: FileText },
     { id: "inspiration-content", label: "Inspiration", icon: Sparkles },
     { id: "portfolio-builder", label: "Portfolio Builder", icon: LayoutTemplate },
+    // TOMBSTONE (2026-08-14): the `ultra-managed` "Managed Creators" tab was
+    // deleted with the Ripple-operated managed-creator program (owner: "VA and
+    // editor service should be on brand and community side not ripple side").
+    // The VA/editor product itself lives on, org-side: /brand/team/va,
+    // /community/team/va and the VA's own /va workspace. Do not re-add a
+    // Ripple-run roster tab here.
+    { id: "editors", label: "Editors", icon: Film },
+    // Ripple's own editor-training course. The learner half is /editor/course.
+    { id: "editor-course", label: "Editor Course", icon: GraduationCap },
+    {
+      id: "editor-roadmap",
+      label: "Editor Roadmap",
+      icon: MapIcon,
+      hint: "Ripple editors",
+    },
+    {
+      id: "creator-roadmap",
+      label: "Creator Roadmap",
+      icon: RouteIcon,
+      hint: "Creator onboarding",
+    },
+    { id: "editor-resources", label: "Editor Resources", icon: FolderOpen },
     {
       id: "system-health",
       label: "System Health",
@@ -739,6 +778,20 @@ export default function AdminPage() {
             />
           ) : activeTab === "campaigns" ? (
             <AdminCampaignsTab />
+          ) : activeTab === "editors" ? (
+            <AdminEditorsTab />
+          ) : activeTab === "editor-course" ? (
+            <AdminEditorCourseTab />
+          ) : activeTab === "editor-roadmap" ? (
+            <AdminEditorRoadmapTab />
+          ) : activeTab === "creator-roadmap" ? (
+            <AdminCreatorRoadmapTab />
+          ) : activeTab === "editor-resources" ? (
+            <AdminEditorResourcesTab />
+          ) : activeTab === "boosted-accounts" ? (
+            <AdminBoostedAccountsTab />
+          ) : activeTab === "partner-calls" ? (
+            <AdminPartnerCallsTab />
           ) : activeTab === "settings" ? (
             <>
               <AdminSettingsTab

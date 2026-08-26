@@ -18,6 +18,13 @@ interface StudentHead {
   email: string;
 }
 
+function initials(name: string | null, email: string): string {
+  const base = (name ?? email).trim();
+  const parts = base.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return base.slice(0, 2).toUpperCase();
+}
+
 export default function EditorStudentPlannerPage() {
   const params = useParams<{ creatorId: string }>();
   const creatorId = params?.creatorId;

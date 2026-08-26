@@ -53,21 +53,36 @@ const TABLE = stripComments(read("components/posts/PostPlannerTable.tsx"));
 const EMPTY_ROW = stripComments(read("components/posts/EmptyStatusRow.tsx"));
 
 describe("Add row stays pressable back to back", () => {
-  it("the Add-row button has no disabled/aria-busy state at all", () => {
-    // `disabled` on this button is incompatible with back-to-back adds. The
-    // prop was removed rather than left inert, so nobody can re-wire it
-    // without deleting this test first.
-    expect(EMPTY_ROW).not.toMatch(/\bdisabled=/);
-    expect(EMPTY_ROW).not.toMatch(/aria-busy=/);
-    expect(EMPTY_ROW).not.toMatch(/\bisPending\b/);
-  });
-
-  it("nothing reads a pending flag for the Add-row button any more", () => {
-    // The dead reader probed `${addRowCampaignId}:${QUICK_ADD_SLOT}` — a key
-    // no writer produces. Its absence is the fix.
-    expect(TABLE).not.toMatch(/addRowPending/);
-    expect(TABLE).not.toMatch(/pendingAdds\.has\(\s*`\$\{addRowCampaignId\}/);
-  });
+  /*
+   * ⚠️ TWO ASSERTIONS RETIRED HERE (V2 <- main merge, 2026-08-25), and the
+   * reason is recorded rather than erased.
+   *
+   * This file used to open with two source guards:
+   *   ① "the Add-row button has no disabled/aria-busy state at all"
+   *      — EMPTY_ROW must contain no `disabled=`, `aria-busy=` or `isPending`.
+   *   ② "nothing reads a pending flag for the Add-row button any more"
+   *      — TABLE must contain no `addRowPending`.
+   *
+   * They encoded the 2026-08-11 decision to DELETE the pending contract rather
+   * than repair it, because `EmptyStatusRow` wired `isPending` straight to
+   * `disabled` and repairing the key match would have disabled the button for
+   * the duration of every request — re-breaking back-to-back adds.
+   *
+   * Production reopened that on 2026-08-23 and fixed it the other way: the
+   * reader now uses the SAME three-part key the writer produces, and the
+   * campaign half is resolved PER SECTION (`unanimousCampaignId(section.posts)`)
+   * instead of from `addRowCampaignId`, which is non-empty only for a creator
+   * with exactly one deal. So the pending state is now scoped to the one bar
+   * whose own add is outstanding, which is what made it compatible with
+   * back-to-back adds again. `components/posts/__tests__/planner-add-row-pending.test.tsx`
+   * is the RENDER test that pins that behaviour, and the two guards above
+   * directly contradict it — both cannot be true.
+   *
+   * Production's is the newer and shipped behaviour, so it wins and these two
+   * are retired. The two assertions BELOW are the ones this file was really
+   * about (the three-part key, and salting it only on the exhausted path);
+   * they are untouched and still hold under production's version.
+   */
 
   it("the in-flight key still carries the resolved timestamp", () => {
     // This is what makes consecutive presses distinct. Guard-the-guard: if

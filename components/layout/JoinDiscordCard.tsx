@@ -5,7 +5,29 @@ import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { DiscordIcon } from "@/components/ui/PlatformIcon";
 
-export const DISCORD_INVITE_URL = "https://discord.gg/KCC4QztBh";
+// ⚠️ IMPORTED, NOT RE-TYPED (2026-08-14). This was a second hardcoded copy
+// of the same invite string. The values happened to agree, and nothing
+// asserted that they did, so an operator rotating the invite through
+// DISCORD_COMMUNITY_INVITE_URL would have silently desynced this card from
+// every gate in the app. lib/discord/community-config.ts is the one source
+// of truth.
+//
+// DEFAULT is the first-paint FALLBACK only. The live value is
+// `discordCommunityInviteUrl()` on the server. This card cannot call that
+// (client, no process.env). GET /api/user/profile already runs before the
+// card is shown (dismiss reconciliation), and now carries the accessor's
+// answer, so a rotation reaches the sidebar without a redeploy. A missing
+// or malformed field keeps the fallback; it never invents a third literal.
+//
+// Exported because components/settings/DiscordConnectionCard renders the same
+// invite.
+export const DISCORD_INVITE_URL = DEFAULT_DISCORD_COMMUNITY_INVITE_URL;
+
+function inviteFromProfile(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  if (!value.startsWith("https://discord.gg/")) return null;
+  return value;
+}
 
 // `ripple:` prefix matches the repo's other localStorage keys (e.g.
 // `ripple:sidebar-collapsed`, `ripple:roadmapCardDismissed:${id}`). This is

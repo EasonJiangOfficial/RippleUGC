@@ -12,7 +12,7 @@ import {
 } from "@/lib/pricing-display";
 
 interface PlanEarningsBadgeProps {
-  plan: "pro" | "max";
+  plan: SoldTier;
   className?: string;
 }
 
@@ -45,6 +45,13 @@ export function PlanEarningsBadge({
   const [open, setOpen] = useState(false);
   const e = computePlanEarnings(plan);
 
+  /**
+   * THE ASSUMPTION, IN ONE LINE, SO A READER CAN FALSIFY IT. Every figure in
+   * it is interpolated from the same call that produced the headline — there
+   * is no sentence here that can be true of a number the card is not showing.
+   */
+  const assumption = `${e.videosPerDay} videos/day × ${e.minutesSavedPerVideo} min automated × ${DAYS_PER_MONTH} days = ${formatHours(e.hoursSavedPerMonth)} hrs back, reinvested at ${FLOW_DEFAULTS.minutesPerLeg.ideate + FLOW_DEFAULTS.minutesPerLeg.film + FLOW_DEFAULTS.minutesPerLeg.edit + FLOW_DEFAULTS.minutesPerLeg.post} min a video and ${formatUSD(FLOW_DEFAULTS.basePayPerVideo)} base pay.`;
+
   return (
     <div
       className={`relative inline-flex ${className}`}
@@ -56,9 +63,9 @@ export function PlanEarningsBadge({
         onClick={() => setOpen((o) => !o)}
         className="inline-flex cursor-help items-center gap-1.5 text-[13px] font-medium text-[var(--color-success)]"
       >
-        <TrendingUp className="w-3.5 h-3.5 shrink-0" />
+        <TrendingUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
         Make up to {formatUSD(e.monthlyEarnings)}+/mo
-        <Info className="w-3 h-3 text-[var(--text-faint)]" />
+        <Info className="w-3 h-3 text-[var(--text-faint)]" aria-hidden="true" />
       </button>
 
       {open && (
@@ -66,43 +73,17 @@ export function PlanEarningsBadge({
           <p className="mb-2 text-[13px] font-medium text-[var(--text-primary)]">
             Why {formatUSD(e.monthlyEarnings)}+/mo?
           </p>
-          <ul className="flex flex-col gap-1.5 text-[12px] leading-relaxed text-[var(--text-muted)]">
-            <li>
-              RippleUGC automates upload &amp; cross-posting, about{" "}
-              <span className="font-medium text-[var(--text-primary)]">
-                {a.minutesSavedPerVideo} min saved
-              </span>{" "}
-              per video.
-            </li>
-            <li>
-              {PLAN_LABEL[plan]}:{" "}
-              <span className="font-medium text-[var(--text-primary)]">
-                {e.brands} brands × {a.videosPerBrandPerDay}/day ={" "}
-                {e.videosPerDay} videos/day
-              </span>
-              .
-            </li>
-            <li>
-              That&apos;s ~
-              <span className="font-medium text-[var(--text-primary)]">
-                {e.hoursSavedPerMonth} hrs
-              </span>{" "}
-              back each month, enough to film{" "}
-              <span className="font-medium text-[var(--text-primary)]">
-                ~{e.extraVideosPerMonth} more videos
-              </span>
-              .
-            </li>
-            <li>
-              At ${a.payPerVideo}/video, that&apos;s{" "}
-              <span className="font-medium text-[var(--color-success)]">
-                ~{formatUSD(e.monthlyEarnings)}+/month
-              </span>{" "}
-              in extra earning potential.
-            </li>
-          </ul>
-          <p className="mt-2 text-[10px] text-[var(--text-faint)]">
-            Rough estimate. Doesn&apos;t include view bonuses.
+          <p className="text-[12px] leading-relaxed text-[var(--text-muted)]">
+            {PLAN_LABEL[plan]}: {assumption}
+          </p>
+          <p className="mt-2 text-[10px] leading-relaxed text-[var(--text-faint)]">
+            Bound by{" "}
+            {e.boundBy === "plan-posting-cap"
+              ? "this plan's posting cap"
+              : e.boundBy === "working-day"
+                ? "an 8-hour day"
+                : "the brands modelled"}
+            . Rough estimate; you still need the campaigns.
           </p>
         </div>
       )}

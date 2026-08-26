@@ -122,9 +122,9 @@ export function StepBasics({
             : "Failed to create UGC deal";
         throw new Error(msg);
       }
-      const campaign = parseWizardCampaign(data);
-      if (!campaign) throw new Error("Unexpected response. Please try again");
-      onCreated(campaign);
+      const created = parseWizardCampaign(data);
+      if (!created) throw new Error("Unexpected response. Please try again");
+      onCreated(created);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create UGC deal");
     } finally {
@@ -136,7 +136,7 @@ export function StepBasics({
     <motion.div variants={stepListVariants} initial="hidden" animate="show">
       <StepHeading
         icon={Folders}
-        kicker="Step 1"
+        kicker="Step 2"
         title="Create your UGC deal"
         sub="A UGC deal groups everything for one content project: accounts, scheduled posts, views, and earnings. Give it a name and color; you'll set up the rest over the next few screens."
       />
@@ -195,8 +195,8 @@ export function StepBasics({
       <StepError message={error} />
 
       <StepActions
-        primaryLabel="Create UGC deal"
-        onPrimary={() => void handleCreate()}
+        primaryLabel={campaign ? "Continue" : "Create UGC deal"}
+        onPrimary={() => void handleContinue()}
         primaryDisabled={name.trim().length === 0}
         loading={busy}
         onBack={onBack}

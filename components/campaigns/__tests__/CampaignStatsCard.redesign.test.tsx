@@ -1,25 +1,20 @@
 // @vitest-environment jsdom
 /**
- * Regression coverage for CampaignStatsCard's surface + loading state.
+ * R3-W2 regression coverage: CampaignStatsCard's GlassCard -> shadcn Card and
+ * hand-rolled StatsSkeleton -> shadcn Skeleton swap (redesign plan §5.4/§1
+ * "GlassCard retired ... shadcn primitives with our tokens").
  *
- * The ASSERTIONS ARE UNCHANGED IN INTENT — "the card is drawn with the design
- * system, and the loading state is the design system's placeholder, neither
- * hand-rolled" — only in what the design system IS. Ripple V2.1
- * (docs/design/ripple-v2-visual-spec.md) moved both:
+ * These assert REAL rendered markup, not just "doesn't throw":
+ *  - While loading, the skeleton placeholders are shadcn `Skeleton` elements
+ *    (bg-primary/10 + animate-pulse baked into the primitive itself), NOT the
+ *    old hand-rolled `surface-secondary` blocks wrapped in a manual
+ *    `animate-pulse` div.
+ *  - Once loaded, the card surface is the shadcn `Card` (`rounded-xl border
+ *    bg-card` — see components/shadcn/card.tsx), not the retired
+ *    `GlassCard`/`surface-card` motion wrapper.
  *
- *  - § Components: the card is "raised bg + hairline ... FLAT ... no lift, no
- *    shadow" = `app/globals.css`'s `.surface-card`. shadcn's `Card` still
- *    ships `rounded-xl ... shadow`, exactly the blur shadow the spec kills, so
- *    the V2.1 restyle drops it.
- *  - § Motion / § Texture: "motion is an event, never an ambience", and
- *    `e2e/visual/design-language-audit.mjs` FAILS on any
- *    `animation-iteration-count: infinite` outside RippleLoader. shadcn's
- *    `Skeleton` is `animate-pulse` — an infinite loop — so the placeholder is
- *    static now. That is the stronger assertion: zero pulsing blocks, not
- *    "at least nine of them".
- *
- * A mutation that reintroduced GlassCard, a shadowed/rounded plate, or a
- * pulsing skeleton would turn these red.
+ * A mutation that reverted either swap (e.g. put GlassCard back, or dropped
+ * the Skeleton primitive for a plain animate-pulse div) would turn these red.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
@@ -82,7 +77,7 @@ describe("CampaignStatsCard — R3-W2 shadcn swap", () => {
     expect(container.querySelector(".surface-secondary")).toBeNull();
   });
 
-  it("renders the V2.1 flat card surface (not GlassCard, not a shadowed plate) once loaded", async () => {
+  it("renders the shadcn Card surface (not GlassCard) once loaded", async () => {
     global.fetch = vi.fn(() =>
       Promise.resolve({
         ok: true,
@@ -96,19 +91,15 @@ describe("CampaignStatsCard — R3-W2 shadcn swap", () => {
       expect(screen.getByText("UGC Deal performance")).toBeTruthy();
     });
 
-    // globals.css `.surface-card` — raised background, 1px hairline,
-    // `border-radius: var(--radius)` (0). GlassCard rendered `glass-panel`;
-    // shadcn Card rendered `bg-card rounded-xl shadow`. Neither may return.
-    const cardRoot = container.querySelector(".surface-card");
+    // shadcn Card's own base classes (components/shadcn/card.tsx) — GlassCard
+    // never rendered `bg-card`; it rendered `surface-card` (or `glass-panel`).
+    const cardRoot = container.querySelector(".bg-card");
     expect(cardRoot).not.toBeNull();
+    expect(cardRoot?.getAttribute("class") ?? "").toMatch(/rounded-xl/);
+    expect(cardRoot?.getAttribute("class") ?? "").toMatch(/border/);
 
-    // Depth is structural in V2.1 — no blur shadow, no rounded plate.
-    const cls = cardRoot?.getAttribute("class") ?? "";
-    expect(cls).not.toMatch(/shadow/);
-    expect(cls).not.toMatch(/rounded-(?:xl|2xl|3xl|lg)/);
-
-    // The retired wrappers must not reappear.
-    expect(container.querySelector(".bg-card")).toBeNull();
+    // The retired wrapper must not reappear.
+    expect(container.querySelector(".surface-card")).toBeNull();
     expect(container.querySelector(".glass-panel")).toBeNull();
   });
 

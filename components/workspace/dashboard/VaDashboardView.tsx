@@ -1,36 +1,27 @@
 "use client";
 
-/**
- * VaDashboardView — the VA's own workspace home: their SHIFT and their assigned
- * creators.
- *
- * TOMBSTONE (2026-08-08): this was a warmup dashboard. It rendered
- * "Warmups done" / "Today x/y" / "Completion rate" tiles, a warmup-completion
- * trend chart, a per-creator warmup breakdown, a "Today's queue" bar chart
- * linking to `/va/warmup`, and a warmup activity feed — all fed by
- * `GET /api/va/dashboard` (`lib/va/dashboard.ts`) with a
- * `GET /api/va/performance` (`lib/va/analytics.ts`) fallback. Every one of those
- * read the `WarmupTask` table. The in-app warmup product was deleted, so the
- * warmup surfaces went with it and what remains is the part that was never
- * warmup: the shift editor and the assigned-creator grid, both fed by
- * `GET /api/va/creators`.
- */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import { useSession } from "next-auth/react";
-import { CalendarClock, Link2, Users } from "lucide-react";
+import {
+  CalendarClock,
+  Flame,
+  Link2,
+  Percent,
+  Users,
+} from "lucide-react";
 import { Spinner } from "@/components/ui/Spinner";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { AssignedPersonGrid } from "@/components/workspace/AssignedPersonGrid";
-import { VaShiftCard } from "./VaShiftCard";
-import type { VaDashboardResponse } from "./types";
-import { greeting } from "./format";
-import { useMemo } from "react";
-import dynamic from "next/dynamic";
+import type { WorkspacePeriod } from "@/lib/workspace/period";
 import { WorkspacePeriodTabs } from "./WorkspacePeriodTabs";
 import { WorkspaceOverviewTiles } from "./WorkspaceOverviewTiles";
 import { WorkspacePersonBreakdown } from "./WorkspacePersonBreakdown";
 import { WorkspaceActivityFeed } from "./WorkspaceActivityFeed";
 import { WorkspaceQueueBars } from "./WorkspaceQueueBars";
+import { VaShiftCard } from "./VaShiftCard";
+import type { VaDashboardResponse } from "./types";
+import { greeting } from "./format";
 import {
   greetingNameForPreview,
   usePreviewRoleStatus,
@@ -51,6 +42,8 @@ const WorkspaceTrendChart = dynamic(
 
 interface VaAccount {
   id: string;
+  autoWarmup: boolean;
+  cookieLinked: boolean;
 }
 
 interface VaCreator {
@@ -62,14 +55,21 @@ interface VaCreator {
   upcomingCount: number;
 }
 
-export interface VaDashboardViewProps {
-  initialCreators?: VaCreator[] | null;
+function formatRate(rate: number | null | undefined): string {
+  if (rate == null || !Number.isFinite(rate)) return "—";
+  return `${Math.round(rate * 100)}%`;
 }
 
-export function VaDashboardView({ initialCreators = null }: VaDashboardViewProps) {
+export interface VaDashboardViewProps {
+  initialData?: VaDashboardResponse | null;
+}
+
+export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
   const { data: session } = useSession();
-  const [creators, setCreators] = useState<VaCreator[] | null>(initialCreators);
-  const [loading, setLoading] = useState(!initialCreators);
+  const [period, setPeriod] = useState<WorkspacePeriod>("30d");
+  const [dashboard, setDashboard] = useState<VaDashboardResponse | null>(initialData);
+  const [creators, setCreators] = useState<VaCreator[] | null>(null);
+  const [loading, setLoading] = useState(!initialData);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -147,10 +147,10 @@ export function VaDashboardView({ initialCreators = null }: VaDashboardViewProps
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [period]);
 
   useEffect(() => {
-    if (initialCreators) return;
+    if (initialData) return;
     void load();
   }, [load, initialData]);
 
@@ -228,7 +228,7 @@ export function VaDashboardView({ initialCreators = null }: VaDashboardViewProps
     );
   }
 
-  if (loading && !creators) {
+  if (loading && !dashboard) {
     return (
       <div className="flex min-h-[40vh] items-center justify-center">
         <Spinner />
@@ -236,31 +236,13 @@ export function VaDashboardView({ initialCreators = null }: VaDashboardViewProps
     );
   }
 
-  const people = (creators ?? []).map((c) => ({
-    id: c.id,
-    name: c.name,
-    email: c.email,
-    image: c.image,
-    href: `/va/${c.id}`,
-    stats: [
-      { label: "connected accounts", value: c.accounts.length, icon: Link2 },
-      { label: "upcoming posts", value: c.upcomingCount, icon: CalendarClock },
-    ],
-  }));
-
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="text-heading-3 text-themed">
-            {greeting()}, {displayName.split(" ")[0]}
-          </h1>
-          <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
-            Warmup progress and creator assignments for today.
-          </p>
-        </div>
-        <WorkspacePeriodTabs value={period} onChange={setPeriod} />
-      </div>
+      <PageHeader
+        title={`${greeting()}, ${displayName.split(" ")[0]}`}
+        description="Warmup progress and creator assignments for today."
+        actions={<WorkspacePeriodTabs value={period} onChange={setPeriod} />}
+      />
 
       <WorkspaceOverviewTiles tiles={overviewTiles} loading={loading} columns={6} />
 

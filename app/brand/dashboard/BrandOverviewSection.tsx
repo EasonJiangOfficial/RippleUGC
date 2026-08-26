@@ -735,7 +735,8 @@ export function BrandOverviewSection({
               label="Qualified"
               value={fmtCompact(data.qualifiedVideos?.total ?? 0)}
               icon={CheckCircle2}
-              accent={ACCENT.positive}
+              meaning="content"
+              index={2}
               delta={null}
               caption={
                 (data.qualifiedVideos?.viewMinimum ?? 0) > 0

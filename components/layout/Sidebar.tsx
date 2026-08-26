@@ -6,6 +6,7 @@ import Link from "next/link";
 
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
+import { SidebarCredits } from "@/components/credits/SidebarCredits";
 import {
   TRIAL_FREE_POSTS,
   trialPostsRemaining,
@@ -349,12 +350,8 @@ interface SidebarContentProps {
   collapsed?: boolean;
 }
 
-/** The Ripple wordmark, theme-swapped. Local static assets, so no fallback. */
-// Exported for AppLayout's mobile header, which renders the wordmark outside
-// the sidebar. Production kept this file-local while its own AppLayout did not
-// use it; V2's AppLayout imports it, and the 2026-08-26 catch-up merge paired
-// production's Sidebar with V2's AppLayout. Exporting is the smaller, safer
-// reconciliation than forking a second wordmark.
+/** The Ripple wordmark, theme-swapped. Local static assets, so no fallback.
+ *  Exported: AppLayout's mobile top bar renders the same pair. */
 export function RippleWordmark({ className }: { readonly className?: string }) {
   return (
     <>
@@ -1256,6 +1253,21 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
           nav so a long hybrid nav (Creator + Brand + Community + Admin) never
           paints over the account menu. */}
       <div className="relative z-10 shrink-0 bg-[var(--surface)]">
+      {/* Hyper Credits readout (owner: "in the nav bar add the credits bar and
+          also getting more credits") — directly below the nav, above the plan
+          CTAs and the profile row.
+
+          MOUNTED ONLY FOR AN ACCOUNT THAT COULD BE METERED. `hasCreatorIdentity`
+          is the same predicate that decides whether creator nav items render at
+          all, and `hasProAccess` (PRO/MAX/ADMIN/trialing) is a superset of the
+          credit-metered plans — so a FREE/LITE creator never even issues the
+          /api/credits/balance request. SidebarCredits ALSO returns null on a
+          non-metered payload, which is the enforcement that matters (owner spec
+          Q8); this gate only saves the fetch. */}
+      {hasCreatorIdentity && hasProAccess && (
+        <SidebarCredits collapsed={collapsed} onError={(m) => toast.error(m)} />
+      )}
+
       {/* Plan CTAs — hidden in the icon rail (no room for the promo cards). */}
       {!collapsed && (
       <>

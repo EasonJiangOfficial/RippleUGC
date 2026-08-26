@@ -8,19 +8,23 @@ import { Toggle } from "@/components/ui/Toggle";
 import { Check, ChevronLeft, X } from "lucide-react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
-import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
+import {
+  PLAN_FEATURES,
+  PLAN_LIMITS,
+  type PlanFeature,
+} from "@/lib/plan-features";
 import {
   PLAN_CARD_TAGLINES,
   PRICING,
   UGC_VIDEO_RATE,
   vidsForPrice,
+  SOLD_TIERS,
+  type SoldTier,
 } from "@/lib/pricing-display";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
-import { TRIAL_LIMIT_SENTENCE } from "@/app/trial-copy";
 import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { safeInternalPath } from "@/lib/safe-redirect";
-import { Sparkles } from "lucide-react";
 import { planRefusalAction } from "@/lib/plan/refusal-action";
 
 /**
@@ -152,8 +156,7 @@ function PricingPageInner() {
       key: "lite",
       label: "Ripple Lite",
       badge: "Entry",
-      badgeIcon: Sparkles,
-      highlighted: false,
+      primary: false,
     },
     {
       tier: "PRO",
@@ -225,8 +228,8 @@ function PricingPageInner() {
         </span>
       </div>
 
-      {/* ── Tier panels — Pro + Max ─────────────────────────────────── */}
-      <div className="mt-8 grid grid-cols-1 gap-4 md:grid-cols-2">
+      {/* ── Tier panels — Lite + Pro + Max ──────────────────────────── */}
+      <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3">
         {cards.map((c) => {
           const price = PRICING[c.key];
           const monthly = yearly ? price.yearlyMonthly : price.monthly;
@@ -341,11 +344,10 @@ function PricingPageInner() {
       {/* ── What happens if you pick nothing ────────────────────────── */}
       <p className="mt-6 max-w-[560px] text-[13px] leading-[1.6] text-[var(--text-faint)]">
         No subscription after your trial? You drop to the Free plan:{" "}
-        {PLAN_FEATURES.filter((f) => f.free !== false)
-          .slice(1, 4)
-          .map((f) => (typeof f.free === "string" ? f.free : f.name))
-          .join(" · ")}
-        . No inspiration page or research agent.
+        {PLAN_LIMITS.free.campaigns} UGC deal ·{" "}
+        {PLAN_LIMITS.free.postsPerDay} posts a day ·{" "}
+        {PLAN_LIMITS.free.refreshesPerDay} analytics refreshes. No inspiration
+        page or research agent.
       </p>
     </div>
   );

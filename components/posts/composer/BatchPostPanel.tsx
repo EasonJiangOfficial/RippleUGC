@@ -146,6 +146,25 @@ type Screen = "source" | "schedule" | "results";
 
 // ─── Component ──────────────────────────────────────────────────────────────
 
+/**
+ * ⛳ THE POST BATCH'S OWN ROW SHAPE — a NARROWING of the shared `StagedItem`.
+ *
+ * The shared staging screen serves both bulk flows, and the PLAN flow gained
+ * "a row with nothing attached yet" (owner, 2026-08-23), which made
+ * `StagedItem.source` optional and moved the caption off the row onto its own
+ * step. Neither is true here: a POST batch row IS a finished cut, and it
+ * carries its own caption, because `BatchPostRunItem` requires both.
+ *
+ * So this narrows the shared shape for this one flow rather than widening the
+ * shared one with fields the plan flow has no use for. `readonly
+ * PostStagedItem[]` is still assignable to the screen's `readonly StagedItem[]`.
+ */
+type PostStagedItem = StagedItem & {
+  readonly source: BatchSource;
+  /** This row's caption. Seeded from the filename; edited on the schedule screen. */
+  readonly description: string;
+};
+
 export function BatchPostPanel({
   campaigns,
   onBack,
@@ -160,7 +179,7 @@ export function BatchPostPanel({
 
   const [screen, setScreen] = useState<Screen>("source");
   const [source, setSource] = useState<BatchSource>("upload");
-  const [items, setItems] = useState<readonly StagedItem[]>([]);
+  const [items, setItems] = useState<readonly PostStagedItem[]>([]);
 
   // ── Drive scan ──────────────────────────────────────────────────────────
   const [folderUrl, setFolderUrl] = useState("");
@@ -422,7 +441,7 @@ export function BatchPostPanel({
       setItems((prev) => {
         const room = MAX_BATCH_ITEMS - prev.length;
         if (room <= 0) return prev;
-        const added: StagedItem[] = [];
+        const added: PostStagedItem[] = [];
         for (const file of Array.from(files).slice(0, room)) {
           added.push({
             ref: nextStagedRef(),
@@ -853,6 +872,7 @@ export function BatchPostPanel({
             scanning={scanning}
             scanError={scanError}
             onScan={scanFolder}
+            blocked={null}
             onOpenDriveAutoPost={onOpenDriveAutoPost}
             onNext={() => setScreen("schedule")}
           />

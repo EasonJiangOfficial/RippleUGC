@@ -45,6 +45,7 @@ import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import {
   BarChart3,
+  ChevronDown,
   DollarSign,
   Eye,
   Link2,
@@ -52,7 +53,6 @@ import {
   Trash2,
   Video,
 } from "lucide-react";
-import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { ViewProfileButton } from "@/components/marketplace/ViewProfileButton";
 import { fmtCompact, fmtMoney } from "@/components/leaderboard/format";
@@ -74,6 +74,14 @@ import type { OrgRosterCreator } from "@/lib/org/roster-row";
 import type { TrackerPhasePayload } from "@/lib/org/tracker";
 import { formatHandle } from "@/lib/platform-display";
 import { UserAvatar } from "@/components/ui/UserAvatar";
+
+/**
+ * Tag chip — 1px hairline border, 2px radius, transparent fill (V2.1 § Status).
+ * NOT uppercased: these carry handles and campaign names, which are DATA, and
+ * a handle is case-bearing.
+ */
+const CHIP =
+  "inline-flex items-center gap-1 rounded-[2px] border border-current px-1.5 py-0.5 font-mono text-mono-data text-themed-muted";
 
 /** Which org's roster this is — drives ONLY the detail href and the noun. */
 export type OrgRosterKind = "brand" | "community";

@@ -26,10 +26,6 @@ import Link from "next/link";
 import { AuthShell, AUTH_ALT_LINK_CLASS } from "@/components/auth/AuthShell";
 import { LoginForm } from "@/components/auth/LoginForm";
 import { safeInternalPath } from "@/lib/safe-redirect";
-import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Input";
-import { AlertCircle, ShieldCheck } from "lucide-react";
-import { motion } from "framer-motion";
 
 export default function CommunityLoginPage() {
   const router = useRouter();
@@ -50,163 +46,17 @@ export default function CommunityLoginPage() {
 
   return (
     <AuthShell>
-      {twoFactor ? (
-        <>
-          <div className="mb-5 text-center">
-            <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)]">
-              <ShieldCheck size={20} className="text-[var(--color-primary)]" />
-            </div>
-            <h1 className="text-heading-3 text-themed">
-              Enter your code
-            </h1>
-            <p className="mt-1.5 text-sm text-themed-muted">
-              We emailed a 6-digit code{emailHint ? ` to ${emailHint}` : ""}.
-              It expires in 10 minutes.
-            </p>
-            {codeDelayed && (
-              <p className="mt-2 text-xs text-[var(--color-warning)]">
-                We&apos;re having trouble sending email right now, so your
-                code may take a minute or two to arrive.
-              </p>
-            )}
-          </div>
-
-          <AuthCard>
-            <form onSubmit={handleVerifyCode} className="space-y-3">
-              {error && (
-                <motion.div
-                  initial={{ opacity: 0, y: -10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="flex items-center gap-2 rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] p-2.5 text-sm text-[var(--color-danger)]"
-                >
-                  <AlertCircle size={16} />
-                  <p>{error}</p>
-                </motion.div>
-              )}
-
-              <Input
-                className="h-11"
-                type="text"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                maxLength={6}
-                placeholder="6-digit code"
-                aria-label="6-digit code"
-                icon={ShieldCheck}
-                value={code}
-                onChange={(e) =>
-                  setCode(e.target.value.replace(/\D/g, "").slice(0, 6))
-                }
-                required
-              />
-
-              <Button
-                type="submit"
-                variant="primary"
-                className="h-11 w-full text-sm"
-                isLoading={isLoading}
-                disabled={code.length !== 6}
-              >
-                Verify and sign in
-              </Button>
-            </form>
-          </AuthCard>
-
-          <button
-            type="button"
-            onClick={() => {
-              setTwoFactor(false);
-              setCode("");
-              setError("");
-            }}
-            className="mt-4 w-full text-center text-xs text-themed-dim transition-colors hover:text-themed-muted"
-          >
-            Use a different account
-          </button>
-        </>
-      ) : (
-        <>
-          <div className="mb-5 text-center">
-            <h1 className="text-heading-3 text-themed">
-              Welcome back
-            </h1>
-            <p className="mt-1.5 text-sm text-themed-muted">
-              Sign in to your community dashboard
-            </p>
-          </div>
-
-          <AuthCard>
-            <GoogleAuthButton
-              onClick={handleGoogleSignIn}
-              loading={isGoogleLoading}
-              label="Sign in with Google"
-            />
-
-            <AuthDivider />
-
-            <form onSubmit={handleSubmit} className="space-y-4">
-              {error && (
-                <motion.div
-                  initial={{ opacity: 0, y: -10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="flex items-center gap-2 rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] p-2.5 text-sm text-[var(--color-danger)]"
-                >
-                  <AlertCircle size={16} />
-                  <p>{error}</p>
-                </motion.div>
-              )}
-
-              <Input
-                label="Email address"
-                className="h-11"
-                type="email"
-                placeholder="you@example.com"
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-              />
-
-              <div>
-                <Input
-                  label="Password"
-                  className="h-11"
-                  type="password"
-                  revealable
-                  placeholder="••••••••"
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                />
-                <div className="mt-1.5 flex justify-end">
-                  <Link
-                    href="/forgot-password"
-                    className="text-xs text-themed-dim transition-colors hover:text-themed-muted"
-                  >
-                    Forgot password?
-                  </Link>
-                </div>
-              </div>
-
-              <Button
-                type="submit"
-                variant="primary"
-                className="h-11 w-full text-sm"
-                isLoading={isLoading}
-              >
-                Sign In
-              </Button>
-            </form>
-          </AuthCard>
-
-          <div className="mt-4 text-center text-xs text-themed-dim">
-            <Link href="/login" className="transition-colors hover:text-themed-muted">
-              Looking for Creator login?
-            </Link>
-          </div>
-        </>
-      )}
+      <LoginForm
+        eyebrow="Community access"
+        description="Sign in to your community dashboard"
+        googleCallbackUrl={callbackUrl}
+        onAuthenticated={handleAuthenticated}
+        altLink={
+          <Link href="/login" className={AUTH_ALT_LINK_CLASS}>
+            Looking for Creator login?
+          </Link>
+        }
+      />
     </AuthShell>
   );
 }

@@ -5081,51 +5081,35 @@ export function PlannerSlideout({
           );
         })()}
 
-        {/* Submit — gated by canPostForUser while we await Meta/TikTok app
-            review for content publishing scopes. Admin-role users (incl. the
-            seeded App Review reviewer account) keep full access so the
-            posting flow stays recordable for App Review. */}
-        {!postingEnabled ? (
-          <div className="space-y-2">
-            <Button
-              type="button"
-              variant="primary"
-              size="lg"
-              className="w-full"
-              disabled
-              aria-disabled="true"
-              title="Scheduling is coming soon"
-            >
-              Schedule Post (Coming Soon)
-            </Button>
-            <p className="text-center text-xs text-themed-dim">
-              We&apos;re polishing the scheduling pipeline. You can still draft posts, set hashtags, script, and pull inspiration. They&apos;ll save as drafts.
-            </p>
-          </div>
-        ) : (
-          <Button
-            type="submit"
-            variant="primary"
-            size="lg"
-            className="w-full"
-            isLoading={isUploading || isSubmitting}
-            // Keep the button CLICKABLE — only block while a submit is already
-            // in flight. handleSubmit() is the single source of truth for
-            // validation and surfaces a specific toast for whatever's missing
-            // (video, accounts, schedule time, TikTok/YouTube settings, etc.).
-            // A silently-disabled button with no explanation was leaving users
-            // stuck "after entering all their info" — especially because it
-            // required a campaign, which the API treats as OPTIONAL.
-            disabled={isUploading || isSubmitting}
-            // POSTING_PAUSED: scheduling is the one thing maintenance mode
-            // closes. The server already 503s this, so leaving the control live
-            // meant a creator filled the whole form and got an error at the very
-            // end. `requiresPosting` greys it with the reason beside it.
-            requiresPosting
-          >
-            Schedule Post
-          </Button>
-        )}
+        {/* Submit — ALWAYS live. The old `!postingEnabled` fork rendered a
+            disabled "Schedule Post (Coming Soon)" button; its condition was
+            `!canPostForUser(...)`, and that shim's whole body was
+            `return true;`, so the disabled arm was unreachable dead code.
+            Deleted with the shim, 2026-08-08 (see the session block above and
+            lib/feature-flags.ts's HISTORY note). POSTING_PAUSED maintenance
+            mode is a different thing and still greys it — `requiresPosting`. */}
+        <Button
+          type="submit"
+          variant="primary"
+          size="lg"
+          className="w-full"
+          isLoading={isUploading || isSubmitting}
+          // Keep the button CLICKABLE — only block while a submit is already
+          // in flight. handleSubmit() is the single source of truth for
+          // validation and surfaces a specific toast for whatever's missing
+          // (video, accounts, schedule time, TikTok/YouTube settings, etc.).
+          // A silently-disabled button with no explanation was leaving users
+          // stuck "after entering all their info" — especially because it
+          // required a campaign, which the API treats as OPTIONAL.
+          disabled={isUploading || isSubmitting}
+          // POSTING_PAUSED: scheduling is the one thing maintenance mode
+          // closes. The server already 503s this, so leaving the control live
+          // meant a creator filled the whole form and got an error at the very
+          // end. `requiresPosting` greys it with the reason beside it.
+          requiresPosting
+        >
+          Schedule Post
+        </Button>
         <PostingPausedNote />
       </form>
     );

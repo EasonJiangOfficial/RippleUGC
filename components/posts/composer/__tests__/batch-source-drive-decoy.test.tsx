@@ -17,8 +17,6 @@ function renderScreen(
   over: Partial<Parameters<typeof BatchSourceScreen>[0]> = {},
 ) {
   const props = {
-    heading: "Upload your clips",
-    subtitle: "Each one becomes its own planner row.",
     source: "upload" as const,
     onSource: vi.fn(),
     items: [] as const,
@@ -30,6 +28,7 @@ function renderScreen(
     scanError: "",
     onScan: vi.fn(),
     onNext: vi.fn(),
+    blocked: null,
     ...over,
   };
   return { ...render(<BatchSourceScreen {...props} />), props };
