@@ -111,7 +111,7 @@ const config: Config = {
   			// with the content it acts on. Sentence case, UI voice, no tracking —
   			// caps and the +8% tracking belong to `micro` labels only.
   			control: ['12px', { lineHeight: '1.4', letterSpacing: '0', fontWeight: '500' }],
-  			micro: ['11px', { lineHeight: '1.4', letterSpacing: '0.08em', fontWeight: '500' }]
+  			micro: ['11px', { lineHeight: '1.4', letterSpacing: '0.08em', fontWeight: '500' }],
 
 			// ── MERGED IN BY THE 2026-08-26 CATCH-UP MERGE ─────────────────────
 			// These lived in a SECOND `fontSize:` key on this same object. A second
