@@ -107,16 +107,21 @@ const activeTrial: DriveWatchPlanOwner = {
 };
 
 describe("drive-watch poller — survives plan lapse (#78 seam)", () => {
-  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "skips a LAPSED owner's folder
-  // while importing a VALID owner's in the SAME tick", which asserted the
-  // lapsed owner's effective plan resolves to FREE (reason "plan-lapsed").
-  // Owner ruling: the trial ends on 5 posted videos, not a date. Neither
-  // `DriveWatchPlanOwner` nor `EffectivePlanUser` carries a post count, so a
-  // past `trialEndsAt` alone can no longer end the trial — the plan stays MAX
-  // and the folder is paused as "trial-not-entitled" instead. The SAME-tick
-  // mixed-owner behaviour this test exists to prove (one owner imports, the
-  // other is skipped, in one pass) is unchanged.
-  it("skips a LAPSED owner's folder as trial-not-entitled while importing a VALID owner's in the SAME tick", () => {
+  // ⚠️ INVERTED TWICE, NEVER DELETED.
+  //
+  // 2026-08-15: the reason moved from "plan-lapsed" to "trial-not-entitled" on
+  // the premise that neither `DriveWatchPlanOwner` nor `EffectivePlanUser`
+  // carried a post count, so a past `trialEndsAt` could no longer end a trial
+  // and the plan stayed MAX.
+  //
+  // 2026-08-26: THAT PREMISE IS GONE. Production's post-budget trial rides
+  // inside `EFFECTIVE_PLAN_SELECT` (`creatorTrialGrantedAt` + the at-most-five
+  // settled `scheduledPosts`), and this fixture supplies the five — so the
+  // trial IS spent, `effectivePlan` resolves FREE, and "plan-lapsed" is once
+  // again the honest reason. The SAME-tick mixed-owner behaviour this case
+  // exists to prove (one owner imports, the other is skipped, in one pass) is
+  // unchanged, and the ACTIVE-trial case below still pins "trial-not-entitled".
+  it("skips a SPENT-trial owner's folder as plan-lapsed while importing a VALID owner's in the SAME tick", () => {
     const folders: FolderRow[] = [
       {
         id: "f-valid",
@@ -149,11 +154,18 @@ describe("drive-watch poller — survives plan lapse (#78 seam)", () => {
     expect(logged).toContain('drive-watch folder "Lapsed Trial"');
     expect(logged).toContain("row f-lapsed");
     expect(logged).toContain("user u-lapsed");
-    expect(logged).toContain("effective plan MAX");
-    expect(logged).toContain("[reason: trial-not-entitled]");
+    expect(logged).toContain("effective plan FREE");
+    expect(logged).toContain("[reason: plan-lapsed]");
   });
 
-  it("imports for an ACTIVE-trial owner (effective PRO+)", () => {
+  // ⚠️ INVERTED 2026-08-26, NOT DELETED. This asserted an ACTIVE trial IMPORTS
+  // ("effective PRO+"). It predates the `trial-not-entitled` rule the same
+  // module now carries: a trial-funded account resolves to MAX but was never
+  // entitled to Drive batch import (owner, 2026-08-14 — the trial is 5 videos
+  // with auto-posting, not the full feature set). Both halves of that rule now
+  // live in `evaluateDriveWatchPlan`, and the two cases in this file used to
+  // contradict each other. The one that survives is the rule.
+  it("pauses an ACTIVE-trial owner as trial-not-entitled (MAX, but never entitled)", () => {
     const folders: FolderRow[] = [
       {
         id: "f-trial",
@@ -167,9 +179,12 @@ describe("drive-watch poller — survives plan lapse (#78 seam)", () => {
     const onImport = vi.fn();
     const result = runPollTick(folders, warn, onImport);
 
-    expect(result.imported).toEqual(["f-trial"]);
-    expect(result.skipped).toEqual([]);
-    expect(warn).not.toHaveBeenCalled();
+    expect(result.imported).toEqual([]);
+    expect(result.skipped).toEqual(["f-trial"]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    const [logged] = warn.mock.calls[0];
+    expect(logged).toContain("effective plan MAX");
+    expect(logged).toContain("[reason: trial-not-entitled]");
   });
 
   it("fails CLOSED and logs owner-missing when the owner relation is absent", () => {

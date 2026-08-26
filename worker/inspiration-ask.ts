@@ -1773,12 +1773,6 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
     if (linkNote) {
       answer = `${answer}\n\n${linkNote}`;
     }
-    // LAST, and it has to be: `extractAskProposalMarker` anchors to the end of
-    // the answer, so a note appended after it would orphan the confirm card.
-    if (conversation.proposalId) {
-      answer = `${answer}${formatAskProposalMarker(conversation.proposalId)}`;
-    }
-
     // ⚠️ THE MARKER GOES LAST, AFTER the failed-link note, and it has to:
     // `extractAskProposalMarker` anchors to the END of the answer, so anything
     // appended after it would hide the confirm card.
