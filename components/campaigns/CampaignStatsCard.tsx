@@ -29,6 +29,7 @@ import {
   YAxis,
 } from "recharts";
 import { formatHandle } from "@/lib/platform-display";
+import { formatCompactCount } from "@/lib/format-views";
 
 type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
 
@@ -99,9 +100,10 @@ interface CampaignStatsCardProps {
 // Match the compact-number format used in dashboard + PlannerSlideout
 // (e.g. 12.4K, 1.2M) so this card visually agrees with the rest of the app.
 function fmtNumber(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
+  if (n < 1_000) return n.toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 interface MetricTileProps {

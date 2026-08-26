@@ -88,7 +88,7 @@ import { ANALYTICS_MASTER_BLOCK_KEYS } from "@/lib/org/member-blocks";
 import { MemberHeroKpiRow } from "./charts/MemberHeroKpiRow";
 import { StatTile, statTileGridClass } from "@/components/org/StatTile";
 import { UserAvatar } from "@/components/ui/UserAvatar";
-import { formatViewCount } from "@/lib/format-views";
+import { formatViewCount, formatCompactCount } from "@/lib/format-views";
 
 /**
  * The recharts-heavy money-free chart bundle (Trends · Creators · Content) is
@@ -113,9 +113,10 @@ const MemberDashboardCharts = dynamic(
 );
 
 function fmtNum(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return Math.round(n).toLocaleString();
+  if (n < 1_000) return Math.round(n).toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 function fmtPct(rate: number): string {
