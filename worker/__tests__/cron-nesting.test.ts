@@ -156,6 +156,19 @@ describe("worker — no cron is registered inside another cron's callback (#76)"
     // 47 -> 49 (2026-08-15): TWO crons added —
     // "partner-analytics-refresh" ("0 */6 * * *", role `enrich`) and
     // "discord-health" ("15 */6 * * *", role `housekeeping`).
-    expect(sites.length).toBe(49);
+    //
+    // 49 -> 51 (2026-08-26, the V2 catch-up merge). Production had added THREE
+    // this branch never had — "discord-member-provision" and its retry sibling
+    // (both "*/10 * * * *") and the retired-Groq-model check ("20 7 * * *") —
+    // and the merge dropped SIX of V2's, of which FIVE are re-registered here:
+    // "editor-pool-stale-sweep", "edit-request-timeout-sweep",
+    // "discord-health", "discord-trending-drops" and
+    // "discord-trend-drop-resume". 49 + 3 - 1 = 51.
+    //
+    // ⛔ THE ONE STILL MISSING is "facebook-metrics-refresh" ("0 */6 * * *",
+    // role `enrich`): its handler depends on `lib/apify/*`, which the merge
+    // deleted wholesale, so restoring it is an Apify-subsystem decision rather
+    // than a merge repair. When that lands this becomes 52.
+    expect(sites.length).toBe(51);
   });
 });

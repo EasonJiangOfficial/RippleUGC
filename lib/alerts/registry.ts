@@ -101,6 +101,9 @@ export const ALERT_SOURCES = {
   CRON_SAPIENT_POLL_SWEEP: "cron/sapient-poll-sweep",
   CRON_STRIPE_CONNECT_PAYOUTS: "cron/stripe-connect-payouts",
   CRON_WISE_BATCH_PAYOUTS: "cron/wise-batch-payouts",
+  // Editor-pool stale sweep (lib/editor/stale-nudge.ts): claimed >6h nudges the
+  // editor, unclaimed >2h alerts an admin that the pool is not being drained.
+  CRON_EDITOR_POOL_STALE_SWEEP: "cron/editor-pool-stale-sweep",
   // their VA-tz day end and alerts admin per creator when the backlog builds.
   // Overdue-SCHEDULED recovery sweep (worker/index.ts, every 60s;
   // lib/posts/recover-scheduled.ts) — surfaces posts stranded past the
@@ -701,6 +704,9 @@ export const ALERT_CODES = {
   EMAIL_PRIMARY_PROVIDER_DEGRADED: "EMAIL_PRIMARY_PROVIDER_DEGRADED",
   // Capacity early-warning (system-health/capacity feature)
   CAPACITY_NEAR_LIMIT: "CAPACITY_NEAR_LIMIT",
+  // Editor pool: a task sat AVAILABLE past the unclaimed SLA (~2h) — admin
+  // visibility that the pool is not being drained.
+  EDITOR_POOL_TASK_UNCLAIMED: "EDITOR_POOL_TASK_UNCLAIMED",
   // Drive watch (fail-closed): a folder with a RAW inbox has NO READY
   // folder configured — the poll SKIPS it entirely (never falls back to the
   // legacy single folder, which may be RAW) until admin sets readyFolderId.

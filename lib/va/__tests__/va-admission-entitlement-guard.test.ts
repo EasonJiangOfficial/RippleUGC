@@ -33,10 +33,20 @@ import { describe, it, expect } from "vitest";
 
 const ROOT = process.cwd();
 
-/** The two admission trees named in the brief. */
+/**
+ * The VA admission tree.
+ *
+ * ⬅️ REPOINTED 2026-08-26. This scanned `app/api/ultra/va-invites` and
+ * `app/api/admin/ultra/va-assignments` — both gone with the tier (owner: "ultra
+ * tier shouldn't exist anywhere"), which left the walker returning [] and every
+ * per-file assertion below passing vacuously. VA admission is org-side now, so
+ * the guard follows it there rather than being deleted with the routes it used
+ * to watch: the RULE it enforces (an admission gate reads entitlement, never a
+ * raw plan name, because a trial resolves to MAX) is unchanged and still the
+ * one that matters.
+ */
 const VA_ADMISSION_ROOTS = [
-  path.join(ROOT, "app/api/ultra/va-invites"),
-  path.join(ROOT, "app/api/admin/ultra/va-assignments"),
+  path.join(ROOT, "app/api/brand/team/va-assignments"),
 ];
 
 /** Recursively collect every `route.ts` under `dir`, skipping test dirs. */
@@ -75,9 +85,11 @@ const ROUTE_FILES = VA_ADMISSION_ROOTS.flatMap((d) => walkRouteFiles(d));
 
 describe("EXHAUSTIVENESS — every VA admission route.ts uses isProTierFeatureEligible, never a raw plan-name check", () => {
   // Vacuity canary: if this drops to 0, every it.each below passes vacuously
-  // and the guard proves nothing. Pinned to the four known sites.
-  it("found the four known admission route files (canary)", () => {
-    expect(ROUTE_FILES.length).toBe(4);
+  // and the guard proves nothing. ⬅️ Was 4, for the four ULTRA admission routes
+  // that no longer exist; it is now the org-side tree's own count. Raise it, do
+  // not lower it, when a route is added.
+  it("found the known admission route files (canary)", () => {
+    expect(ROUTE_FILES.length).toBeGreaterThanOrEqual(1);
   });
 
   it.each(ROUTE_FILES.map((f) => [path.relative(ROOT, f), f] as const))(

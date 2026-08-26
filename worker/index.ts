@@ -158,7 +158,28 @@ import {
 // NOT widen the worker/Next.js boundary violation.
 import { createScheduledPostRow } from "@/lib/scheduling/create";
 import { isScheduleCreditsRefusedError } from "@/lib/scheduling/hooks";
-import { EDIT_GATE_REQUEST_SELECT } from "@/lib/posts/edit-gates";
+import { runDiscordHealthSweep } from "./discord-health";
+import {
+  runTrendingDropSweep,
+  runTrendingDropResumeSweep,
+} from "./trending-drops";
+import { sweepStalePoolTasks } from "@/lib/editor/stale-nudge";
+import { sweepEditRequestTimeouts } from "@/lib/editor/request-sweep";
+import { reconcileEditorReleaseAlerts } from "@/lib/alerts/editor-releases";
+import { sweepOrphanEditRequestIngredients } from "@/lib/editor/ingredient-storage";
+// ⛔ The auto-edit publish gates (owner 2026-08-04). See the hold in the
+// publish processor and lib/posts/edit-gates.ts for the full argument.
+import {
+  evaluateEditGates,
+  EDIT_GATE_EXPLANATION,
+  EDIT_GATE_LABEL,
+  EDIT_GATE_REQUEST_SELECT,
+  EDIT_GATE_RESCHEDULE_EXPLANATION,
+} from "@/lib/posts/edit-gates";
+import {
+  notifyCreatorPostHeldByEditGate,
+  notifyCreatorPostNeedsReschedule,
+} from "@/lib/editor/notifications";
 import { capRetryPendingMessage } from "@/lib/posts/cap-retry";
 import { loadEffectivePlan } from "@/lib/credits/effective-plan";
 import { runCreditCycle } from "@/lib/credits/cycle-driver";
@@ -670,6 +691,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
       return;
     }
 
+
     // Stale job check:
     // Every code path that enqueues a publish-post job MUST set
     // `post.publishJobId = job.id` in the same flow (see: app/api/posts/route.ts,
@@ -738,6 +760,49 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
       console.log(`[worker] Post ${scheduledPostId} was rejected — skipping`);
       return;
     }
+
+   const editGate = evaluateEditGates(post, post.plannedEditRequests ?? []);
+    if (editGate.applies && !editGate.mayPublish) {
+      const why = editGate.blocking
+        ? `${EDIT_GATE_LABEL[editGate.blocking]} (${editGate.blocking})`
+        : "every gate is clear but the scheduled time has passed";
+      console.log(
+        `[worker] Post ${scheduledPostId} is held by the auto-edit gates — ${why}; not publishing`,
+      );
+      await prisma.postLog
+        .create({
+          data: {
+            scheduledPostId,
+            level: "WARN",
+            message: editGate.blocking
+              ? `Held: not published. ${EDIT_GATE_EXPLANATION[editGate.blocking]}`
+              : `Held: not published. ${EDIT_GATE_RESCHEDULE_EXPLANATION}`,
+          },
+        })
+        .catch((e) => {
+          console.error(
+            `[worker] failed to write edit-gate hold PostLog for ${scheduledPostId}:`,
+            e instanceof Error ? e.message : e,
+          );
+        });
+      // Best-effort, and deliberately AFTER the refusal is already decided: a
+      // notification that fails must never be able to turn a hold into a
+      // publish. The sweep re-announces on its own tick if this write is lost.
+      if (editGate.blocking) {
+        await notifyCreatorPostHeldByEditGate(
+          scheduledPostId,
+          post.userId,
+          editGate.blocking,
+        ).catch(() => false);
+      } else {
+        await notifyCreatorPostNeedsReschedule(
+          scheduledPostId,
+          post.userId,
+        ).catch(() => false);
+      }
+      return;
+    }
+
 
     // EDITOR HOLD (regressions from #1349 and #1351 — see lib/posts/editor-hold.ts).
     // TWO reasons, one predicate: the row is still out at the editor, OR the
@@ -5761,3 +5826,167 @@ if (roles.has("housekeeping")) cron.schedule("*/45 * * * *", () => {
 
 writeWorkerStarted().catch(() => {});
 console.log("[worker] Started. Waiting for jobs...");
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⬅️ RE-REGISTERED BY THE V2 CATCH-UP MERGE (2026-08-26)
+//
+// The merge took production's cron block, which dropped five V2 registrations.
+// For four of them the REGISTRATION IS THE FEATURE: without the tick, an
+// AVAILABLE edit request never times out and never refunds, a stale pool task
+// never nudges anyone, a Discord guild's dead invite is never noticed, and the
+// trending-drop sweep never runs. Handlers all still exist; only the wiring was
+// lost.
+//
+// ⛔ ONE IS NOT BACK: `runFacebookMetricsRefresh` ("0 */6 * * *", role
+// `enrich`). Its handler (worker/facebook-metrics-refresh.ts) depends on
+// `lib/apify/*`, which the merge deleted wholesale — restoring it is an Apify
+// subsystem decision, not a merge repair. Flagged to the integrator.
+// ═══════════════════════════════════════════════════════════════════════════
+
+// ─── editor POOL stale nudge (Inc 6b) ────────────────────────────────────────
+//
+// TOMBSTONE (2026-08-14): the sibling `editor-pool-mint` cron and
+// `mintPoolTasksForOpenUltraRows` were deleted with the Ripple-operated
+// managed-creator program. That sweep required `ultraScriptDroppedAt != null`,
+// which only the deleted `ultra-script-drop` cron ever set, so it was a
+// permanent no-op once that cron went. The per-creator RAW-arrival sibling
+// `mintOpenUltraRowsForCreator` is deliberately LEFT in lib/editor/pool-mint.ts:
+// it is wired into the shared Drive tick via lib/editor/raw-footage-signal.ts,
+// and unpicking that reaches into the live editing marketplace.
+//
+// stale: claimed >6h → editor reminder; unclaimed >2h → admin alert. A GLOBAL
+// system sweep riding EditTask indexes; runs every 5 minutes.
+if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
+  void safeWithCronLock("editor-pool-stale-sweep", 5 * 60 * 1000, async () => {
+    const summary = await sweepStalePoolTasks();
+    if (summary.nudged > 0 || summary.unclaimedStale > 0) {
+      console.log(
+        `[cron] editor-pool-stale-sweep: ${summary.nudged} nudged, ${summary.unclaimedStale} unclaimed>2h`,
+      );
+    }
+  });
+});
+
+// ─── EDITING MARKETPLACE: the Q14 timeout sweep (V2) ─────────────────────────
+//
+// Owner spec Q14 ("auto-refund on timeout, both cases"), two timers in one pass:
+//   - AVAILABLE past its claim deadline (24h)     → cancel + refund 4 credits;
+//   - CLAIMED  past its delivery deadline (72h)   → RETURN TO THE POOL first, and
+//     only a request that has already had that second chance is cancelled+refunded.
+//
+// ⚠️ THIS SWEEP MOVES MONEY (refunds), so its safety properties matter:
+//   - every transition is a compare-and-set, so two overlapping ticks cannot both
+//     act on one row (proven by a concurrent-sweep test, not assumed);
+//   - refunds go through lib/credits' `refundCredits`, whose per-reference LEDGER
+//     BOUND makes a double refund impossible even if a retry re-derives a
+//     different idempotency key;
+//   - each row fail-softs, so one poisoned row cannot stall the sweep.
+//
+// Prisma-only lib logic (lib/editor/request-sweep.ts imports no next/*), so it is
+// safe in this process. 5-minute cadence: the windows are hours long, so tick
+// granularity is irrelevant and a cheap indexed scan is all this costs.
+if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
+  void safeWithCronLock("edit-request-timeout-sweep", 5 * 60 * 1000, async () => {
+    const summary = await sweepEditRequestTimeouts();
+    if (
+      summary.cancelledUnclaimed > 0 ||
+      summary.returnedToPool > 0 ||
+      summary.cancelledAbandoned > 0 ||
+      summary.failed > 0
+    ) {
+      console.log(
+        `[cron] edit-request-timeout-sweep: ${summary.cancelledUnclaimed} unclaimed-cancelled, ` +
+          `${summary.returnedToPool} returned-to-pool, ${summary.cancelledAbandoned} abandoned-cancelled, ` +
+          `${summary.refundedCredits} credits refunded, ${summary.failed} failed`,
+      );
+    }
+
+    // ── ABANDONED INGREDIENT UPLOADS ────────────────────────────────────────
+    // Ingredients are PUT straight to S3 before the request that references them
+    // exists, so a creator who stages files and then walks away leaves bytes
+    // nothing points at. Rejected and creator-removed uploads are deleted
+    // synchronously; this is the third case — genuine abandonment — and without
+    // it we would silently pay to store it forever.
+    //
+    // Deliberately folded into THIS tick rather than given its own cron: it is
+    // edit-request housekeeping, it already holds the right lock, and a separate
+    // schedule would be a second thing to forget. It fail-softs on its own so a
+    // LIST/DELETE error can never stop the refund sweep above from having run.
+    try {
+      const orphans = await sweepOrphanEditRequestIngredients();
+      if (orphans.deleted > 0) {
+        console.log(
+          `[cron] edit-request-ingredient-sweep: ${orphans.deleted} abandoned ingredient(s) deleted ` +
+            `of ${orphans.scanned} scanned`,
+        );
+      }
+    } catch (err) {
+      console.error("[cron] edit-request-ingredient-sweep failed:", err);
+    }
+
+    // ── "IS AN EDITOR HANDING BACK TOO MANY JOBS?" ──────────────────────────
+    // Owner, 2026-08-15: "if theres an editor thats cancelling a lot of jobs I
+    // should get notified". Same reasoning as the ingredient sweep above for
+    // folding it into THIS tick rather than giving it its own cron: it is
+    // edit-request housekeeping, it already holds the right lock, and a separate
+    // schedule is a second thing to forget.
+    //
+    // ⚠️ IT IS NOT PER-RELEASE. One grouped index scan returns only editors
+    // already past the absolute floor (usually none), and the resolve pass is
+    // bounded by the number of OPEN incidents — so a quiet platform costs two
+    // indexed reads and zero writes, rather than the write-per-tick shape that
+    // once produced 100 writes for an answer of 0. `reconcileEditorReleaseAlerts`
+    // never throws, so this cannot stop the refund sweep above from having run.
+    const releaseAlerts = await reconcileEditorReleaseAlerts();
+    if (releaseAlerts.recorded > 0 || releaseAlerts.resolved > 0) {
+      console.log(
+        `[cron] editor-release-alerts: ${releaseAlerts.recorded} recorded, ` +
+          `${releaseAlerts.resolved} resolved, ${releaseAlerts.candidates} candidate(s) checked`,
+      );
+    }
+  });
+});
+
+// ─── Discord guild health: every 6 hours ───────────────────────────────────
+// runDiscordHealthChecks used to have exactly one caller (an admin click).
+// A dead invite or missing category stayed silent until someone opened the
+// panel. This tick is the same pattern as discord-member-provision: one
+// housekeeping lock, one alert on a DEFINITIVE fail, quiet when clean.
+if (roles.has("housekeeping")) cron.schedule("15 */6 * * *", () => {
+  void safeWithCronLock("discord-health", 5 * 60 * 1000, async () => {
+    const summary = await runDiscordHealthSweep();
+    if (summary.failed > 0 || summary.stoppedReason) {
+      console.log(
+        `[cron] discord health: ${summary.failed} failed, ${summary.unknown} unknown, ` +
+          `${summary.passed} passed` +
+          (summary.stoppedReason ? `. stopped: ${summary.stoppedReason}` : ""),
+      );
+    }
+  });
+});
+
+// 15:00 UTC daily — selects + claims candidates for every DUE, enabled,
+// unblocked feed config and enqueues one "deliver" job per claim. This is
+// the ONLY code path allowed to write DiscordTrendingFeedConfig.lastDropDay
+// (plan §4.1) — never calls Discord itself.
+if (roles.has("housekeeping")) cron.schedule("0 15 * * *", () => {
+  void safeWithCronLock("discord-trending-drops", 10 * 60 * 1000, async () => {
+    const summary = await runTrendingDropSweep();
+    console.log(
+      `[cron] discord trend drop sweep: ${summary.configsDue}/${summary.configsSwept} due, ` +
+        `${summary.claimed} claimed, ${summary.skipped} skipped, ${summary.errors} error(s)`,
+    );
+  });
+});
+
+// Every 5 minutes — re-enqueues any delivery whose progress stalled (a
+// crash, a kill-switch pause, or a 429/5xx backoff whose nextAttemptAt has
+// passed). What makes a mid-sequence crash self-healing (plan §8.2).
+if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
+  void safeWithCronLock("discord-trend-drop-resume", 4 * 60 * 1000, async () => {
+    const summary = await runTrendingDropResumeSweep();
+    if (summary.enqueued > 0) {
+      console.log(`[cron] discord trend drop resume: ${summary.enqueued} re-enqueued`);
+    }
+  });
+});

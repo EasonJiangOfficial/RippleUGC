@@ -692,27 +692,40 @@ export function describeAskScope(
     parts.push(`Niche filter applied: ${scope.nicheName}.`);
   }
   if (scope.timeWindow) {
+    // ⛳ BOTH VOCABULARIES, ON PURPOSE. Production's sentence names the
+    // MECHANISM ("applied in the database query") and V2's names the SCOPE
+    // ("retrieval was FILTERED to this week"); each is pinned by its own suite
+    // and neither is redundant to the model — one says the filter is real, the
+    // other says what it means for the answer.
     parts.push(
       `Time filter applied in the database query: ${describeAskTimeWindow(
         scope.timeWindow,
-      )}. Every retrieved video was POSTED inside that window — treat their ` +
-        `recency as established fact. Do not hedge about whether they are ` +
-        `current, and do not describe anything here as older than the window.`,
+      )}. The question asked about ${scope.timeWindow.label}, and retrieval ` +
+        `was FILTERED to ${scope.timeWindow.label} — every retrieved video ` +
+        `was POSTED inside that window. Treat their recency as established ` +
+        `fact: do not hedge about whether they are current, do not describe ` +
+        `anything here as older than the window, and do not pad the answer ` +
+        `with material from outside it.`,
     );
   }
+
   if (scope.widenedTimeWindow) {
+    const label = scope.widenedTimeWindow.label;
     parts.push(
       `NOTHING in the corpus was posted in ${describeAskTimeWindow(
         scope.widenedTimeWindow,
-      )} for this scope, so retrieval WIDENED past the time filter and what ` +
-        `follows is from OUTSIDE ${scope.widenedTimeWindow.label}. Open the ` +
-        `answer by saying plainly that we have nothing from ` +
-        `${scope.widenedTimeWindow.label} yet, then answer from the older ` +
-        `items while stating their dates. NEVER present these as ` +
-        `${scope.widenedTimeWindow.label}'s videos — that is the single worst ` +
-        `outcome for this question.`,
+      )} for this scope — the corpus has NOTHING in that window. Say that ` +
+        `FIRST, plainly and in the user's words — e.g. "nothing trending in ` +
+        `your niches ${label}". Retrieval WIDENED past the time filter, so ` +
+        `what follows is the nearest material from OUTSIDE ${label}, kept ` +
+        `only as context: you may offer it, but every time you do you must ` +
+        `label it as outside ${label} and give its real date. NEVER present ` +
+        `these as ${label}'s videos, never call them current, and never ` +
+        `quietly widen the question to make them fit — that is the single ` +
+        `worst outcome for this question.`,
     );
   }
+
   if (scope.widenedScripts) {
     parts.push(
       `The question asked for scripts, but no retrieved video in this scope ` +

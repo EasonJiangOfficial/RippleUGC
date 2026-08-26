@@ -799,7 +799,7 @@ export const ASK_SCRIPT_EXCERPT_CHARS = 1200;
 export function formatVideoBlock(
   v: TrendVideoSearchResult,
   index: number,
-  options: { includeTranscript?: boolean } = {},
+  options: { includeTranscript?: boolean; marker?: AskCitationWindowMarker } = {},
 ): string {
   const stats = `${v.viewCount.toLocaleString()} views, ${v.likeCount.toLocaleString()} likes`;
   const lines = [
@@ -823,6 +823,17 @@ export function formatVideoBlock(
     } else {
       lines.push(`    script: (no transcript stored for this video)`);
     }
+  }
+  {
+    // ⚠ OUTSIDE <window>, on the block the model actually reads. Same line the
+    // creator and format blocks carry — a card badged "outside this week" under
+    // a prompt that never said so is how the answer ends up calling old
+    // material current.
+    const warn = windowMarkerLine(
+      options.marker,
+      v.postedAt.toISOString().slice(0, 10),
+    );
+    if (warn) lines.push(warn);
   }
   return lines.join("\n");
 }
@@ -1926,8 +1937,16 @@ async function retrieveVideosOnce(
     // THE FIX: the parsed window becomes a WHERE clause on `postedAt`, not a
     // sentence in the prompt. Before this, a time phrase only picked a model
     // tier (SOFT_FRESHNESS_PATTERNS) and retrieval searched the whole corpus.
-    postedAfter: scope.timeWindow?.start,
-    postedBefore: scope.timeWindow?.end,
+    // SPREAD, not `postedAfter: undefined`. An untimed question must send a
+    // byte-identical query to the pre-window code — and `{ postedAfter:
+    // undefined }` still HAS the key, which is what a caller inspecting the
+    // args sees. Same convention as `postedAtWindowFilter` returning `{}`.
+    ...(scope.timeWindow
+      ? {
+          postedAfter: scope.timeWindow.start,
+          postedBefore: scope.timeWindow.end,
+        }
+      : {}),
     requireTranscript: scope.requireTranscript,
     // A "most popular / top / best" question is answered by our own
     // viewCount column, not by cosine distance to the question text.
@@ -2601,17 +2620,40 @@ export async function retrieveAskContext(
       ? tokenizeAskQuestionForNames(question)
       : [];
 
+  // The window is "satisfied" only when every ENABLED path that returned
+  // anything returned it from INSIDE the window. A path that had to drop the
+  // window makes the whole retrieval out-of-window as far as the answer is
+  // concerned: the user asked one question about one period.
+  const timeWindowSatisfied = !(
+    videoOutcome.widenedTimeWindow !== null ||
+    creatorOutcome.outsideWindow === true ||
+    formatOutcome.outsideWindow === true
+  );
+
   const scopeNote = describeAskScope(intent, {
     campaignName: filters.campaignName,
     nicheName: filters.nicheName,
     widenedTokens: widenedTokens.length > 0 ? widenedTokens : null,
     videosBelowSimilarityFloor,
     weakMatchTokens: videoWeakMatchTokens,
+    unmatchedSubjectTokens:
+      unmatchedSubjectTokens.length > 0 ? unmatchedSubjectTokens : null,
     // Exactly one of these two is ever non-null: the window held and is
     // announced as an applied filter, or it emptied the corpus and is
     // announced as a widening the answer must open by admitting.
-    timeWindow: videoOutcome.appliedTimeWindow,
-    widenedTimeWindow: videoOutcome.widenedTimeWindow,
+    // ⛳ THE VIDEO PATH FIRST, THEN THE WHOLE RETRIEVAL. `appliedTimeWindow` /
+    // `widenedTimeWindow` are the VIDEO ladder's own verdict and stay
+    // authoritative when it returned something. A creator- or format-only ask
+    // never touches that ladder, so without the fallback the scope note said
+    // nothing about the window at all — and a format answer rendered under a
+    // "this week" question with two-month-old material is exactly the lie this
+    // section exists to stop.
+    timeWindow:
+      videoOutcome.appliedTimeWindow ??
+      (timeWindow && timeWindowSatisfied ? timeWindow : null),
+    widenedTimeWindow:
+      videoOutcome.widenedTimeWindow ??
+      (timeWindow && !timeWindowSatisfied ? timeWindow : null),
     requestedCount,
     scriptMode: scriptMode && !videoOutcome.widenedScripts,
     widenedScripts: videoOutcome.widenedScripts,
@@ -2662,10 +2704,25 @@ export async function retrieveAskContext(
   for (const kind of order) {
     if (kind === "video") {
       for (const rv of rankedVideos) {
-        const cite: AskVideoCitation = { ...rv.citation, index: n };
+        // The video ladder dropped the window for EVERYTHING it returned, so
+        // every one of these items is older than the question asked for. Badge
+        // it on the citation (the card) and on the block (the prompt).
+        const cite: AskVideoCitation = {
+          ...rv.citation,
+          index: n,
+          ...(videoOutcome.widenedTimeWindow
+            ? {
+                outsideRequestedWindow: true,
+                requestedWindowLabel: videoOutcome.widenedTimeWindow.label,
+              }
+            : {}),
+        };
         citations.push(cite);
         blocks.push(
-          formatVideoBlock(rv.rendered, n, { includeTranscript: scriptMode }),
+          formatVideoBlock(rv.rendered, n, {
+            includeTranscript: scriptMode,
+            marker: cite,
+          }),
         );
         n++;
       }
@@ -2685,16 +2742,6 @@ export async function retrieveAskContext(
       }
     }
   }
-
-  // The window is "satisfied" only when every ENABLED path that returned
-  // anything returned it from INSIDE the window. A path that had to drop the
-  // window makes the whole retrieval out-of-window as far as the answer is
-  // concerned: the user asked one question about one period.
-  const timeWindowSatisfied = !(
-    videoOutcome.widenedTimeWindow !== null ||
-    creatorOutcome.outsideWindow === true ||
-    formatOutcome.outsideWindow === true
-  );
 
   return {
     citations,

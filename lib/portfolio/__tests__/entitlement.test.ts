@@ -42,7 +42,7 @@ describe("isFreePortfolioPlan — every plan gets the portfolio", () => {
   it("MAX is entitled — including a MAX TRIAL with no real subscription", () => {
     expect(
       isFreePortfolioPlan({
-        plan,
+        plan: "MAX",
         stripeSubscriptionId: REAL_SUB,
         adminRole: "USER",
       }),

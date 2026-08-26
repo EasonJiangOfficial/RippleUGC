@@ -50,6 +50,7 @@ import {
   TRIAL_FREE_POSTS,
 } from "@/lib/trial-gate";
 import { countTrialPostsPublished } from "@/lib/trial-posts";
+import { countTrialPostsPublished as countTrialPostsPublishedFromRow } from "@/lib/trial-gate";
 import type { PrismaTx } from "@/lib/credits/tx";
 // `isCreditMeteredPlan` is still used by `impersonationViewPlanStatus`, which
 // is a SYNTHETIC status object for a leader viewing-as: there is no user row,
@@ -1159,16 +1160,30 @@ export async function getPlanStatus(userId: string) {
   // Read unconditionally so `trial.postsUsed` / `postsRemaining` below are
   // truthful on every status object, not just for accounts mid-trial. Hoisted
   // above the trial-state block because that block is now derived FROM it.
-  const trialPostsPublished = await countTrialPostsPublished(userId);
+  // ⛳ DERIVED FROM THE ROW, NOT A SECOND QUERY. `EFFECTIVE_PLAN_SELECT` already
+  // carries the at-most-five settled posts (production's post-budget trial), so
+  // the sync counter in lib/trial-gate.ts answers from what was just read. V2's
+  // version awaited `countTrialPostsPublished(userId)` here, which was one extra
+  // round trip AND a second source of truth for the same number.
+  const trialPostsPublished = countTrialPostsPublishedFromRow(user);
   const hasTrial = user.trialEndsAt !== null;
   const trialBudgetSpent = hasTrial && trialPostsPublished >= TRIAL_FREE_POSTS;
-  const isTrialing = hasTrial && !trialBudgetSpent;
+  // ⛳ `isTrialFunded`, NOT A BARE MARKER TEST. Is RIPPLE paying for this
+  // account's access right now? A PAYING subscriber holding a stale marker (or
+  // a STRIPE-NATIVE trial, which is a different thing) must never light up the
+  // trial rail — V2 spelled this `hasTrial && !trialBudgetSpent`, which said
+  // yes for exactly that cohort.
+  const isTrialing = isTrialFunded({ ...user, trialPostsPublished });
 
   const plan = effectivePlan({
     plan: user.plan,
     trialEndsAt: user.trialEndsAt,
     stripeSubscriptionId: user.stripeSubscriptionId,
     trialDecisionMade: user.trialDecisionMade,
+    // ⛳ THE BUDGET, PASSED. Without it `needsTrialDecision` inside
+    // `effectivePlan` reads 0 spent and a creator who has posted all five keeps
+    // MAX on this payload — the free-MAX leak, one layer up.
+    trialPostsPublished,
   });
   const isAdmin = plan === "ADMIN";
   /**
@@ -1248,10 +1263,17 @@ export async function getPlanStatus(userId: string) {
     // a made trial decision keeps meaning what it always meant, while a
     // genuinely-FREE creator (raw `user.plan`, not the trial-adjusted
     // `plan` local below) is walled off at /pricing/decide regardless.
-    needsFreePlanUpgrade({
-      plan: user.plan,
-      isCoachingAccount: user.isCoachingAccount,
-    });
+    // ⛳ AND NOT WHILE RIPPLE IS STILL PAYING FOR THEM. A creator mid-trial
+    // STORES `FREE` and resolves to MAX — walling them at /pricing/decide on
+    // video two would take away the five videos the trial exists to give. The
+    // wall is for a creator whose free plan is all they have; `isTrialing` is
+    // `isTrialFunded`, so it goes false the moment the fifth video lands and
+    // the wall arrives then, which is exactly when it should.
+    (!isTrialing &&
+      needsFreePlanUpgrade({
+        plan: user.plan,
+        isCoachingAccount: user.isCoachingAccount,
+      }));
 
   // ⚠️ NEW 2026-08-14 — THE SINGLE SOURCE OF TRUTH FOR CLIENT-SIDE PRO/MAX
   // FEATURE GATES. `isPro`/`isMax` below are TIER-membership booleans and

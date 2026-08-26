@@ -235,7 +235,27 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // provider. The owner cancelled the Outstand subscription on 2026-08-24,
     // the API answers HTTP 402 on every route, and the whole implementation
     // is deleted — so the safety net had nothing left to reconcile.
-    expect(cronLineIdxs.length).toBe(44);
+    // 44 -> 51 (2026-08-26, the V2 catch-up merge). This branch's crons are the
+    // UNION of both sides. Production's 44 gain V2's SEVEN that the merge had
+    // dropped or that production never had:
+    //   "editor-pool-stale-sweep"      (*/5)     org-side editor marketplace
+    //   "edit-request-timeout-sweep"   (*/5)     Q14 auto-refund on timeout
+    //   "edit-request-ingredient-sweep"(*/5)     orphan ingredient cleanup
+    //   "editor-release-alerts"        (*/5)     release-rate reconciler
+    //   "discord-health"               (15 */6)
+    //   "discord-trending-drops"       (0 15)
+    //   "discord-trend-drop-resume"    (*/5)
+    //
+    // ⛔ "facebook-metrics-refresh" is deliberately NOT among them: production
+    // removed the whole Apify integration (see the 44 -> 42 entry above) and
+    // that decision stands — Facebook view metrics come from the Post for Me
+    // feed sync now. Its handler is not restored either.
+    //
+    // ⚠️ "editor-pool-stale-sweep" IS restored even though the 48 -> 44 entry
+    // above removed it with the Ultra pool. Its handler rides the ORG-SIDE
+    // EditTask marketplace, which the owner ruled must live; only the Ripple-
+    // operated mint sibling was Ultra's.
+    expect(cronLineIdxs.length).toBe(51);
   });
 
   it("does not register the retired Outstand reconcile cron", () => {

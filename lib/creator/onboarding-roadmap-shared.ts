@@ -403,14 +403,22 @@ export interface CreatorOnboardingSignals {
   partnerCallSatisfied?: boolean;
 }
 
-export function requiresDriveForPlan(plan: CreatorPlan, isTrialing: boolean): boolean {
-  if (plan === "FREE" && !isTrialing) return false;
-  return (
-    plan === "PRO" ||
-    plan === "MAX" ||
-    plan === "ADMIN" ||
-    isTrialing
-  );
+/**
+ * ⬅️ ALWAYS FALSE, AND KEPT ON PURPOSE. The "drive" step was REMOVED from
+ * `CreatorOnboardingStepId` (see the tombstone on that union): linking Google
+ * Drive is a POWER-USER shortcut, not a checklist obligation, and the step's
+ * job is carried by the in-app upload path every creator already lands on.
+ *
+ * The merge restored production's tier-branching body under V2's tombstone
+ * comment, which re-armed a requirement for a step that no longer exists —
+ * `lib/creator/__tests__/no-drive-onboarding.test.ts` is what caught it. The
+ * signature stays so the call site and the tier reasoning above stay readable.
+ */
+export function requiresDriveForPlan(
+  _plan: CreatorPlan,
+  _isTrialing: boolean,
+): false {
+  return false;
 }
 
 export function buildCreatorOnboardingRoadmap(

@@ -26,21 +26,46 @@
  * A creator's video is NEVER routed to another creator's channel.
  */
 import { prisma } from "@/lib/prisma";
+import { publishPostEvent } from "@/lib/redis-pubsub";
 import { decrypt } from "@/lib/encrypt";
 import { postQueue, type PublishJobData } from "@/lib/queue";
 import {
-  isPostingPaused,
-  POSTING_PAUSED_MESSAGE,
-} from "@/lib/posting/maintenance";
-import { publishPostEvent } from "@/lib/redis-pubsub";
+  MANAGED_FULFILMENT_SELECT,
+  isVaManagedFulfilmentActive,
+  type ManagedFulfilmentUser,
+} from "@/lib/va/managed-creator";
+import {
+  resolvePublishDestination,
+  SHEET_HANDOFF_CLAIM_DATA,
+} from "@/lib/scheduling/destination";
+import {
+  isScheduleCreditsRefusedError,
+  recordScheduledPostPublishable,
+} from "@/lib/scheduling/hooks";
+import { loadEffectivePlan } from "@/lib/credits/effective-plan";
+import { writeScheduledPostToHandoffSheet } from "@/lib/sheets/handoff-writer";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { sendApprovalDecisionEmail } from "@/lib/email/approval-decision";
 import * as discord from "./discord";
 import * as slack from "./slack";
 import { normalizeRejectReason } from "./decision";
+
+/**
+ * The atomic approval claim matched no row — a concurrent approval won the
+ * FOR UPDATE lock, or the post had already left PENDING_APPROVAL. Thrown from
+ * INSIDE the charge transaction so the debit rolls back with it, then caught
+ * immediately outside and mapped to the ordinary "already {status}" answer.
+ */
+class ApprovalClaimLostError extends Error {
+  constructor() {
+    super("approval claim lost");
+    this.name = "ApprovalClaimLostError";
+  }
+}
 import { resolveMessagingSourceCampaignId } from "./source-campaign";
 import { postSharedRejectionFeedback } from "./feedback";
 import type { ApprovalPostInfo } from "./discord";
+import { premiumApproveCredits } from "@/lib/plan/premium-rail";
 
 // Re-export for the existing import sites (the resolver moved to its own
 // module so ./feedback.ts can use it without importing this barrel back).
@@ -178,6 +203,36 @@ export async function notifyApprovalRequest(
   const baseUrl = process.env.NEXTAUTH_URL ?? "http://localhost:3000";
   const submittedBy = post.user?.name || post.user?.email || "Unknown";
 
+  // ⛳ WHAT APPROVING WILL COST THE CREATOR — READ HERE, NOT ASKED OF THE CALLER
+  // (2026-08-16). Pressing Approve in a mapped Discord/Slack channel CHARGES the
+  // creator (`handleApprovalDecision`, below), and that channel is the widest
+  // approve surface in the product — anyone in it can click. The four in-app
+  // surfaces have warned since the charge moved to approval; the bots did not.
+  //
+  // Resolved from the ROW rather than threaded through `PostForNotification` on
+  // purpose. An optional field means a caller can omit it, and omitting it is
+  // indistinguishable from a free post — the price would silently vanish the
+  // next time someone adds a second notify site. One indexed read on a path that
+  // already issues five is not the cost worth optimising against that.
+  //
+  // `premiumApproveCredits` is the SAME function the brand queue, the VA queue
+  // and the planner call, so no two surfaces can quote different numbers.
+  // Failure is non-fatal: notify must never throw (a held post has to stay
+  // decidable on-site), so a lost read degrades to today's behaviour — no line —
+  // rather than to a wrong price.
+  let approveCredits: number | null = null;
+  try {
+    const row = await prisma.scheduledPost.findUnique({
+      where: { id: post.id },
+      select: { premiumRail: true, _count: { select: { targets: true } } },
+    });
+    if (row?.premiumRail) {
+      approveCredits = premiumApproveCredits(row._count.targets);
+    }
+  } catch (err) {
+    console.warn("[messaging] Failed to price the approval (no cost shown):", err);
+  }
+
   const postInfo: ApprovalPostInfo = {
     id: post.id,
     description: post.description,
@@ -185,6 +240,7 @@ export async function notifyApprovalRequest(
     videoUrl: videoUrl || `${baseUrl}/posts/${post.id}`,
     campaignName: post.campaign.name,
     submittedBy,
+    approveCredits,
   };
 
   for (const integration of integrations) {
@@ -439,9 +495,21 @@ export async function handleApprovalDecision(
       id: true,
       status: true,
       scheduledAt: true,
+      // Ultra-managed dispatch detection (see the APPROVED branch): the creator's
+      // ROSTER MEMBERSHIP alone decides whether the approval routes through the
+      // dispatch choke point — see lib/va/managed-creator.ts for why this is a
+      // membership question and NOT the plan question spec Q17 might suggest.
+      // TRAP C1: userId must be selected so dispatch can resolve the
+      // VA/campaign roster.
       userId: true,
       campaignId: true,
       videoId: true,
+      // The creator's per-post fulfilment rail (2026-08-08). Read here because
+      // the approval re-resolves the publish destination from this row and has
+      // no `ScheduleIntent` to carry the choice — see the
+      // `resolvePublishDestination` call in the APPROVED branch.
+      premiumRail: true,
+      user: { select: MANAGED_FULFILMENT_SELECT },
     },
   });
 
@@ -471,6 +539,18 @@ export async function handleApprovalDecision(
       };
     }
   }
+
+  // ⛔ TOMBSTONE (2026-08-26). A VA-managed creator's approvals used to route
+  // through `dispatchUltraPost` (lib/ultra/dispatch), a second choke point that
+  // owned its own atomic PENDING_APPROVAL → SCHEDULED claim, grid time, publish
+  // enqueue and reminders. `lib/ultra/**` is GONE — owner ruling, "ultra tier
+  // shouldn't exist anywhere" — and it must not come back, so every approval
+  // now takes the ONE path below.
+  //
+  // Nothing about the destination or the charge is lost with it: the block
+  // below resolves `resolvePublishDestination` and charges the premium rail for
+  // EVERY approval, managed or not, which is the seam that actually decides
+  // whether a human publishes the post.
 
   if (decision === "APPROVED") {
     const timeUntilScheduled = post.scheduledAt.getTime() - Date.now();
@@ -506,28 +586,199 @@ export async function handleApprovalDecision(
         : null;
     }
 
-    // POSTING MAINTENANCE MODE: refuse an APPROVE before the atomic
-    // PENDING_APPROVAL → SCHEDULED claim. The post stays PENDING_APPROVAL and
-    // fully decidable — nothing is cancelled, rejected or lost — so the brand
-    // simply approves again once posting is back on. Every caller surfaces
-    // `error` to the user (the approve routes map it to a 4xx `{error}`), so
-    // this is a legible refusal, not a silent no-op. REJECT is unaffected.
-    if (isPostingPaused()) {
-      return { success: false, error: POSTING_PAUSED_MESSAGE };
-    }
+    // ⛳ V2 DESTINATION SEAM (spec Q4) — BYPASS SITE 4 of 4, CLOSED.
+    //
+    // This block minted a `publish-post` job for ANY approved post, without ever
+    // consulting `resolvePublishDestination`. A PRO/MAX post that spec Q4 routes
+    // to the staff Sheet therefore auto-published the moment a brand approved
+    // it, silently — and the worker's handoff lock could not catch it, because
+    // this path never wrote `publishHandoff` at all.
+    //
+    // Resolved BEFORE the claim so the marker rides INSIDE the atomic
+    // PENDING_APPROVAL → SCHEDULED write: the row is never observable as
+    // SCHEDULED-with-neither-rail, which is the window the recovery sweep would
+    // use to drag it onto the publish queue.
+    //
+    // `hasTargets` is not asked for — see PublishDestinationIntent. `hasVideo`
+    // comes from the row we already read.
+    //
+    // ⛳ ONE PLAN READ FOR BOTH ANSWERS (Codex gpt-5.6, 2026-08, HIGH). The
+    // destination and the charge are the same decision seen from two sides, so
+    // they are computed from ONE snapshot rather than each reloading the plan.
+    // Threading it is what makes "went to the partner" and "paid for the
+    // partner" impossible to disagree, even across a mid-approval plan change.
+    //
+    // ⚠️ AND IT IS ONLY READ WHEN IT CAN CHANGE AN ANSWER. `resolvePublishRouting`
+    // returns AUTO_PUBLISH on its FIRST line for any post that did not opt in,
+    // and `resolvePublishDestination` returns PUBLISH_QUEUE for any row with no
+    // video — so for every other post both the rail and its price are the
+    // default no matter what the plan says. Reading it anyway would put a user
+    // query (and, below, the whole credit path) on every approval in the product
+    // to re-derive a constant.
+    const railMatters = Boolean(post.videoId) && post.premiumRail === true;
+    const approvalPlan = railMatters ? await loadEffectivePlan(post.userId) : null;
+    const railIntent = {
+      origin: "BRAND_APPROVAL",
+      userId: post.userId,
+      hasVideo: Boolean(post.videoId),
+      willPublish: true,
+      // ⛳ THE RAIL, FROM THE ROW. Since 2026-08-08 the partner rail is a
+      // per-post CHOICE and this path holds no `ScheduleIntent`. Omitting it
+      // would approve an opted-in post onto the free API rail after the
+      // creator paid credits for the partner one.
+      premiumRail: post.premiumRail,
+      // ⛳ THE CAMPAIGN GATE (2026-08-12) — `resolvePublishDestination`
+      // re-derives `campaignBoosted` fresh from this id. Without it a
+      // campaign un-boosted between schedule and approval would still be
+      // handed off here.
+      campaignId: post.campaignId,
+      ...(approvalPlan ? { plan: approvalPlan } : {}),
+    } as const;
 
+    const handOffToSheet =
+      (await resolvePublishDestination(railIntent)) === "EXTERNAL_SHEET";
+
+    // ⛳ AND THIS IS WHERE IT IS PAID FOR.
+    //
+    // A held post is NOT charged at creation any more — it had no rail then, and
+    // `resolvePublishDestination` says exactly that by returning PUBLISH_QUEUE
+    // for every `willPublish: false` intent. THIS call is the moment the rail is
+    // chosen and persisted, so it is the moment the premium price falls due.
+    //
+    // BEFORE the claim, deliberately: a refusal throws and the post is left
+    // exactly as unpublishable as it already was — still PENDING_APPROVAL, no
+    // job, no Sheet row, re-approvable once the creator tops up.
+    //
+    // It cannot double-charge: `scheduledPostChargeKey` is a function of the post
+    // id, so a post that DID pay at creation (an unheld one later sent back for
+    // approval) replay-acks here instead of paying twice.
+    //
+    // `origin` is the SEAM's name, not the row's birth origin, which this handler
+    // does not know — the publish seam ignores origin entirely (its docblock,
+    // point 1) and it reaches only the ledger memo. `campaignId`/`hasTargets` are
+    // likewise supplied only to satisfy `ScheduleIntent`.
+    //
+    // ⛳ THE `railMatters` GUARD IS NOT AN OPTIMISATION. The seam's own rail gate
+    // (`isPremiumRailIntent` → `resolvePublishRouting`) is GUARANTEED to answer
+    // "free" for a post that did not opt in — that is the function's first line —
+    // so skipping it changes no outcome, it only keeps the credit path off every
+    // approval in the product. ⛔ IF THE API RAIL EVER COSTS CREDITS THIS GUARD
+    // BECOMES A FREE RAIL: delete it and let the seam decide.
+    // ⛳ THE CHARGE AND THE CLAIM COMMIT TOGETHER (2026-08-12).
+    //
+    // Two things moved into this transaction, and each closes a hole:
+    //
+    //   · THE PLATFORM COUNT. The charge is priced per platform, and the seam
+    //     reads that count itself when the caller has none to give (this path
+    //     holds no `ScheduleIntent`). Read outside a transaction it was not
+    //     fenced to the delivery: a retarget committing between the count and
+    //     the claim meant N platforms handed to the partner at an (N−1)-platform
+    //     price. The `FOR UPDATE` below takes the same row lock the retarget
+    //     path takes, so one lands entirely before the other.
+    //   · THE ROLLBACK. A refusal used to leave the post un-claimed because the
+    //     charge ran first; now it leaves it un-claimed because the whole
+    //     transaction unwinds. Same guarantee, obtained structurally.
+    //
+    // `handOffToSheet` — the destination resolved above — is PASSED to the
+    // charge rather than re-derived by it. That is what makes "handed to the
+    // partner" and "billed for the partner" the same fact: this path and the
+    // seam used to each read `Campaign.fulfilment` independently, so a campaign
+    // un-boosted in between routed one way and billed the other.
+    //
+    // ⛳ AND, LIKE THE CHARGE ITSELF, THE TRANSACTION IS SCOPED BY `railMatters`.
+    // A post that never opted in cannot be billed, so wrapping EVERY approval in
+    // the product in a locked transaction would buy nothing and put a row lock
+    // on the hottest path here. Free approvals keep the bare atomic claim they
+    // have always used, byte for byte.
     // Atomic claim: only the winner transitions PENDING_APPROVAL → SCHEDULED.
     // rejectionReason is cleared so feedback from a PREVIOUS reject → re-queue
     // cycle can't linger on a now-approved post.
-    const claim = await prisma.scheduledPost.updateMany({
-      where: { id: postId, status: "PENDING_APPROVAL" },
-      data: {
-        status: "SCHEDULED",
-        publishJobId: jobId,
-        rejectionReason: null,
-        ...(newScheduledAt ? { scheduledAt: newScheduledAt } : {}),
-      },
-    });
+    const claimPost = (db: Pick<typeof prisma, "scheduledPost">) =>
+      db.scheduledPost.updateMany({
+        // ⛳ THE VIDEO IS PINNED — see the anchor note on `data` below. Strictly
+        // stronger than a status-only claim: a cut swapped between the read
+        // above and this write makes the claim match 0 rows, so the approval is
+        // REFUSED rather than releasing (and anchoring) a video the brand never
+        // saw. Mirrors lib/review-link/actions.ts's stamp precondition.
+        where: { id: postId, status: "PENDING_APPROVAL", videoId: post.videoId },
+        data: {
+          status: "SCHEDULED",
+          rejectionReason: null,
+          // ⛳ WHICH CUT THIS DECISION WAS ABOUT, in the SAME atomic statement.
+          // Without it the row leaves here SCHEDULED, with a live publishJobId
+          // and a NULL anchor — and NULL is what defeats every guard that stops
+          // an unreviewed cut from publishing: `supersedesPriorDecision` (PATCH
+          // /api/posts/[id]) re-holds only when this is non-null, and G3
+          // (lib/posts/edit-gates.ts) blocks only when it names a DIFFERENT
+          // video. The creator could swap the video afterwards and the original
+          // delayed job published a cut no reviewer had ever seen.
+          //
+          // NOT `reviewDecidedVia` / `reviewDecidedAt`. Those two are the PUBLIC
+          // LINK's provenance: the link path stamps them BEFORE calling this
+          // handler and rolls them back keyed on the exact `reviewDecidedAt` it
+          // wrote (lib/review-link/actions.ts), so overwriting either from here
+          // would strand a PUBLIC_LINK stamp on a failed decision — the
+          // confidentiality bug that rollback exists to prevent. The schema's
+          // own contract is that `reviewDecidedVia` is NULL for an
+          // authenticated decision. Only the anchor is missing, so only the
+          // anchor is added.
+          reviewDecidedVideoId: post.videoId,
+          ...(newScheduledAt ? { scheduledAt: newScheduledAt } : {}),
+          ...(handOffToSheet ? SHEET_HANDOFF_CLAIM_DATA : { publishJobId: jobId }),
+        },
+      });
+    const claim = await (railMatters
+      ? prisma.$transaction(async (tx) => {
+          await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${postId} FOR UPDATE`;
+          await recordScheduledPostPublishable(
+            {
+              ...railIntent,
+              origin: "CREATOR_API",
+              campaignId: post.campaignId,
+              hasTargets: true,
+              tx,
+            },
+            postId,
+            handOffToSheet ? "EXTERNAL_SHEET" : "PUBLISH_QUEUE",
+          );
+          const claimed = await claimPost(tx);
+          // ⛳ THE CLAIM MUST DECIDE THE CHARGE, NOT FOLLOW IT.
+          // `updateMany` matching zero rows is NOT an error, so without this
+          // throw the transaction COMMITS the debit above and then reports
+          // "already SCHEDULED" — the creator pays for a post nobody released.
+          // Reachable two ways: a concurrent approval that won the FOR UPDATE
+          // lock first, and an approval arriving for a post that had already
+          // left PENDING_APPROVAL (rejected, cancelled, approved elsewhere).
+          // Throwing rolls the debit back with the claim — the same rule the
+          // release-from-hold seam follows: a refusal leaves no charge behind.
+          if (claimed.count === 0) throw new ApprovalClaimLostError();
+          return { count: claimed.count, refusal: null as null | string };
+        })
+      : claimPost(prisma).then((claimed) => ({
+          count: claimed.count,
+          refusal: null as null | string,
+        }))
+    )
+      .catch((err: unknown) => {
+        // The claim lost its race (or the post was no longer pending). The
+        // debit rolled back with it; fall through to the same "already X"
+        // answer an unclaimed post has always produced.
+        if (err instanceof ApprovalClaimLostError) {
+          return { count: 0, refusal: null as null | string };
+        }
+        if (isScheduleCreditsRefusedError(err)) {
+          // The creator's balance, not the brand's problem — but the brand is who
+          // is looking at the button, so they get the sentence that says why the
+          // approval did not take and that it can be retried.
+          console.warn(
+            `[messaging] approval of ${postId} refused for credits (${err.reason}); post stays PENDING_APPROVAL`,
+          );
+          return { count: 0, refusal: err.message };
+        }
+        throw err;
+      });
+
+    if (claim.refusal) return { success: false, error: claim.refusal };
 
     if (claim.count === 0) {
       const fresh = await prisma.scheduledPost.findUnique({
@@ -553,28 +804,50 @@ export async function handleApprovalDecision(
     // PENDING_APPROVAL and clear publishJobId so the brand can simply retry
     // approve. The happy path stays atomic — the row is only released once, and
     // only AFTER the job is safely enqueued.
-    try {
-      await postQueue.add(
-        "publish-post",
-        { scheduledPostId: postId } satisfies PublishJobData,
-        { delay: publishDelayMs, jobId },
-      );
-    } catch (err) {
-      // Roll back ONLY the row we just claimed (guard on the jobId we minted so
-      // we never clobber a concurrent winner — there is none here since the
-      // claim was atomic, but the guard keeps the reset strictly scoped).
-      await prisma.scheduledPost.updateMany({
-        where: { id: postId, status: "SCHEDULED", publishJobId: jobId },
-        data: { status: "PENDING_APPROVAL", publishJobId: null },
-      });
-      console.error(
-        `[messaging] enqueue failed for ${postId}; reset to PENDING_APPROVAL (retryable):`,
-        err,
-      );
-      return {
-        success: false,
-        error: "Failed to schedule the post for publishing. Please retry.",
-      };
+    if (handOffToSheet) {
+      // The row is already marked and jobless; put it in front of staff.
+      //
+      // ⛔ NO ROLLBACK ON FAILURE, and that is deliberate — the exact opposite
+      // of the enqueue branch below. Rolling back to PENDING_APPROVAL here
+      // would be unsound: a failed `values:append` is not proof that nothing was
+      // appended, so a re-approve could append a SECOND row for a post staff are
+      // already holding, and a human would post it twice. The marked-but-unwritten
+      // row is instead owned by `recoverPendingSheetHandoffs`
+      // (lib/sheets/handoff-recovery.ts), which retries idempotently and alerts
+      // on what it cannot place. The approval itself DID commit, so this returns
+      // success.
+      const written = await writeScheduledPostToHandoffSheet(postId);
+      if (!written.ok) {
+        console.error(
+          `[messaging] staff-Sheet handoff failed for approved post ${postId} ` +
+            `(${written.kind}): ${written.error} — row stays SHEET_PENDING; the ` +
+            `handoff recovery sweep owns it from here.`,
+        );
+      }
+    } else {
+      try {
+        await postQueue.add(
+          "publish-post",
+          { scheduledPostId: postId } satisfies PublishJobData,
+          { delay: publishDelayMs, jobId },
+        );
+      } catch (err) {
+        // Roll back ONLY the row we just claimed (guard on the jobId we minted so
+        // we never clobber a concurrent winner — there is none here since the
+        // claim was atomic, but the guard keeps the reset strictly scoped).
+        await prisma.scheduledPost.updateMany({
+          where: { id: postId, status: "SCHEDULED", publishJobId: jobId },
+          data: { status: "PENDING_APPROVAL", publishJobId: null },
+        });
+        console.error(
+          `[messaging] enqueue failed for ${postId}; reset to PENDING_APPROVAL (retryable):`,
+          err,
+        );
+        return {
+          success: false,
+          error: "Failed to schedule the post for publishing. Please retry.",
+        };
+      }
     }
 
     await prisma.postTarget.updateMany({
@@ -589,8 +862,18 @@ export async function handleApprovalDecision(
     // reasonless reject explicitly nulls it so a stale reason from a previous
     // cycle never masquerades as this decision's feedback.
     const claim = await prisma.scheduledPost.updateMany({
-      where: { id: postId, status: "PENDING_APPROVAL" },
-      data: { status: "REJECTED", rejectionReason: reason },
+      // `videoId` pinned, and the anchor stamped, for the same two reasons as
+      // the APPROVED claim above — here it is what makes "Resubmit for review"
+      // refusable. Owner 2026-07-31: "I just hit resubmit without doing
+      // anything and it worked". `resubmitGateFor` compares the attached video
+      // against this column; a NULL anchor made that comparison vacuous and let
+      // the identical denied cut go straight back into the reviewer's queue.
+      where: { id: postId, status: "PENDING_APPROVAL", videoId: post.videoId },
+      data: {
+        status: "REJECTED",
+        rejectionReason: reason,
+        reviewDecidedVideoId: post.videoId,
+      },
     });
 
     if (claim.count === 0) {

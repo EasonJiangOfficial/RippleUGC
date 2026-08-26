@@ -187,8 +187,12 @@ describe("coverage invariant — every worker/ BullMQ queue is owned exactly onc
   // 21 → 22 (2026-08-02): worker/lesson-transcode.ts registers `lesson-transcode`.
   // 22 → 21: the ULTRA plan was deleted, taking the `va-warmup-reminder` queue
   // with it (it was hard-gated on plan ULTRA at enqueue and at fire time).
-  it("index.ts registers exactly 21 queues across ROLE_QUEUES", () => {
-    expect(flatRoleQueues.length).toBe(21);
+  // 21 → 22 (2026-08-26, the V2 catch-up merge): "discord-trend-drop", the
+  // BullMQ queue behind the Discord trending-drop sweep and its resume tick.
+  // Both crons were dropped by the merge and are re-registered in
+  // worker/index.ts; the queue they feed is counted here.
+  it("index.ts registers exactly 22 queues across ROLE_QUEUES", () => {
+    expect(flatRoleQueues.length).toBe(22);
   });
 
   it("every known queue is owned by exactly one place (no orphan)", () => {

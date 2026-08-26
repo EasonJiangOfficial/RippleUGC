@@ -126,7 +126,10 @@ describe("effectivePlan", () => {
           trialDecisionMade: false,
         }),
       ),
-    ).toBe("MAX");
+      // ⬅️ RESTORED. The merge replaced this with "MAX" while leaving the case
+      // name and its comment intact — the whole point is that a SPENT trial
+      // must NOT fall back to the stored MAX.
+    ).toBe("FREE");
   });
 
   it("gates the exact boundary — the FIFTH posted video, not the sixth", () => {
@@ -386,8 +389,18 @@ describe("getPlanStatus", () => {
       new Date("2026-06-05T12:00:00.000Z"), // yesterday
       new Date("2026-06-09T12:00:00.000Z"), // three days out
     ]) {
-      mockUserFindUnique.mockResolvedValue(userRow({ trialEndsAt }));
-      mockScheduledPostCount.mockResolvedValue(5); // all 5 videos settled
+      // ⬅️ The budget rides on the ROW now (EFFECTIVE_PLAN_SELECT carries the
+      // at-most-five settled posts), which is how every neighbouring case
+      // spells it. `scheduledPost.count` is the DAILY create counter and says
+      // nothing about the trial.
+      mockUserFindUnique.mockResolvedValue(
+        userRow({
+          trialEndsAt,
+          scheduledPosts: Array.from({ length: 5 }, (_, i) => ({
+            createdAt: new Date(`2026-06-0${i + 1}T00:00:00.000Z`),
+          })),
+        }),
+      );
 
       const status = await getPlanStatus("u1");
 
@@ -397,7 +410,6 @@ describe("getPlanStatus", () => {
       expect(status!.trialUser).toBe(false);
       expect(status!.needsDecision).toBe(true);
     }
-    mockScheduledPostCount.mockResolvedValue(0);
   });
 
   it("does NOT flag trialExpired for a PAID user whose trial date is in the past", async () => {

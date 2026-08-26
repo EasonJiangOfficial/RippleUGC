@@ -90,10 +90,16 @@ import type { PrismaTx } from "@/lib/credits/tx";
  * status in `schema.prisma` is a compile error here rather than a silently
  * empty filter.
  */
-export const TRIAL_COUNTED_POST_STATUSES = [
-  "PUBLISHED",
-  "PARTIALLY_PUBLISHED",
-] as const satisfies readonly PostStatus[];
+/**
+ * ⬅️ RE-EXPORTED, NOT RE-DECLARED (catch-up merge, 2026-08-26). Production
+ * defines this set in lib/trial-gate.ts, beside `TRIAL_POSTS_SELECT` which
+ * filters on it. Two copies of "what counts as posted" is exactly the drift
+ * that a trial budget cannot survive, so there is one, and this is the alias
+ * the ~dozen existing importers of this module keep using.
+ */
+import { TRIAL_COUNTED_POST_STATUSES } from "@/lib/trial-gate";
+
+export { TRIAL_COUNTED_POST_STATUSES };
 
 /**
  * When this account's trial STARTED, or `null` if nothing stamped a start.
