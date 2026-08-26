@@ -50,6 +50,11 @@ function user(overrides: Partial<TrialGateUser> = {}): TrialGateUser {
   };
 }
 
+/** A trial whose `trialEndsAt` is in the future. Only the COUNT ever gates. */
+function trialing(overrides: Partial<TrialGateUser> = {}): TrialGateUser {
+  return user({ trialEndsAt: FUTURE, ...overrides });
+}
+
 describe("needsTrialDecision — gate fires", () => {
   it("gates a user who has posted all five free videos and has not decided (plan still MAX)", () => {
     expect(needsTrialDecision(user({ scheduledPosts: SPENT }), NOW)).toBe(true);

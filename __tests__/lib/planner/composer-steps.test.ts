@@ -60,7 +60,7 @@ const NONE: ComposerFlowOptions = { campaignCount: 0 };
  * A creator whose tier has NO editing surface at all.
  *
  * ⚠️ THIS WAS CALLED `LITE` UNTIL 2026-08-15 AND IS RENAMED, NOT DELETED. LITE
- * no longer sets `editingAvailable: false` — the owner reversed that (*"make sure
+ * no longer sets `autoEditingAvailable: false` — the owner reversed that (*"make sure
  * lite auto-editing in any of the flows is greyed out … and allows them to skip
  * it"*), so `EDITING_SURFACE_HIDDEN_PLANS` is empty and every real tier now gets
  * `true`. NOTHING in the product passes `false` today. The dimension survives for
@@ -69,7 +69,7 @@ const NONE: ComposerFlowOptions = { campaignCount: 0 };
  */
 const NO_EDITING: ComposerFlowOptions = {
   campaignCount: 3,
-  editingAvailable: false,
+  autoEditingAvailable: false,
 };
 
 describe("the two paths", () => {
@@ -325,18 +325,18 @@ describe("canAdvance", () => {
     it("STILL never blocks with the editor off and nothing attached", () => {
       // The surviving half of the old guard. This is the default, and it is
       // what keeps the Plan path walkable without ever touching this step.
-      expect(canAdvance("assets", withPair(false, 0))).toBe(true);
-      expect(blockedReason("assets", withPair(false, 0))).toBeNull();
+      expect(canAdvance("clips", withPair(false, 0))).toBe(true);
+      expect(blockedReason("clips", withPair(false, 0))).toBeNull();
     });
 
     it("advances with the editor on and material attached", () => {
-      expect(canAdvance("assets", withPair(true, 1))).toBe(true);
-      expect(blockedReason("assets", withPair(true, 1))).toBeNull();
+      expect(canAdvance("clips", withPair(true, 1))).toBe(true);
+      expect(blockedReason("clips", withPair(true, 1))).toBeNull();
     });
 
     it("BLOCKS the editor on with an empty tray, and says which way to move", () => {
-      expect(canAdvance("assets", withPair(true, 0))).toBe(false);
-      expect(blockedReason("assets", withPair(true, 0))).toBe(
+      expect(canAdvance("clips", withPair(true, 0))).toBe(false);
+      expect(blockedReason("clips", withPair(true, 0))).toBe(
         "Add at least one file for the editor, or turn editing off.",
       );
     });
@@ -345,8 +345,8 @@ describe("canAdvance", () => {
       // Reachable by uploading and then turning the toggle back off, which is
       // also exactly the state a creator mid-composer was left in when this
       // shipped. Both exits are one click and the sentence names them.
-      expect(canAdvance("assets", withPair(false, 2))).toBe(false);
-      expect(blockedReason("assets", withPair(false, 2))).toBe(
+      expect(canAdvance("clips", withPair(false, 2))).toBe(false);
+      expect(blockedReason("clips", withPair(false, 2))).toBe(
         "Turn editing on to send these files, or remove them.",
       );
     });
@@ -354,8 +354,8 @@ describe("canAdvance", () => {
     it("the two blocked states give DIFFERENT sentences", () => {
       // One says "add files", the other says "remove files". A shared
       // "assets step incomplete" would tell the creator nothing.
-      expect(blockedReason("assets", withPair(true, 0))).not.toBe(
-        blockedReason("assets", withPair(false, 2)),
+      expect(blockedReason("clips", withPair(true, 0))).not.toBe(
+        blockedReason("clips", withPair(false, 2)),
       );
     });
   });

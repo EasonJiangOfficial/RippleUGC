@@ -11,10 +11,20 @@ import { describe, it, expect, vi } from "vitest";
 
 import {
   driveShareLink,
-  runBatchPlan,
+  runBatchPlan as runBatchPlanRaw,
+  type BatchRunArgs,
   type BatchRunDeps,
   type BatchRunItem,
 } from "@/lib/planner/batch-plan-run";
+
+/**
+ * `batchRunId` is REQUIRED on main (it is the `BatchOperation` identity that
+ * makes a retry a replay rather than a second row) and V2's panel did not mint
+ * one, so V2's cases omit it. Supplying one default here keeps every case
+ * below exercising the same runner main ships, without weakening the contract.
+ */
+const runBatchPlan = (args: Omit<BatchRunArgs, "batchRunId"> & { batchRunId?: string }) =>
+  runBatchPlanRaw({ batchRunId: "run-test", ...args });
 import type { BatchOutcome } from "@/lib/planner/batch-plan";
 
 // ─── Harness ────────────────────────────────────────────────────────────────
